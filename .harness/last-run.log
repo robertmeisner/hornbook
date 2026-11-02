@@ -1,70 +1,63 @@
 Discovery: root=C:/Users/rober/Documents/Projects/dev-harness workflows=27 bundled=25 global=0 project=2 installed=0
-Warning: 'harness-task' declares keys the engine ignores:
-  - Node 'implement': 'systemPrompt' is not supported on this node type (loop) — it is ignored at run time.
 Running workflow: harness-task
 Working directory: C:/Users/rober/Documents/Projects/dev-harness
 
-{"level":40,"time":1793660577029,"pid":35144,"hostname":"Victus","module":"git","codebaseName":"dev-harness","msg":"worktree.invalid_codebase_name_format"}
-{"level":40,"time":1793660577032,"pid":35144,"hostname":"Victus","module":"git","codebaseName":"dev-harness","msg":"worktree.invalid_codebase_name_format"}
+{"level":40,"time":1793661199174,"pid":53948,"hostname":"Victus","module":"git","codebaseName":"dev-harness","msg":"worktree.invalid_codebase_name_format"}
+{"level":40,"time":1793661199176,"pid":53948,"hostname":"Victus","module":"git","codebaseName":"dev-harness","msg":"worktree.invalid_codebase_name_format"}
 Dispatching workflow: **harness-task**
 🚀 **Starting workflow**: `harness-task`
 
 > Plan, design review, implement until checks pass, fresh-context review, one fix pass, final gate. Use for substantive repository changes; not for questions.
-[workflow] Transcript: C:\Users\rober\.archon\workspaces\_local\dev-harness\logs\e30f748f-a140-489c-8631-525740b1ccac.jsonl
+[workflow] Transcript: C:\Users\rober\.archon\workspaces\_local\dev-harness\logs\b00ec8b6-b7a3-4239-ad5d-631f3bd25b1d.jsonl
 [provenance] Started
-[provenance] Completed (619ms)
+[provenance] Completed (743ms)
 [plan] Started  (codex/gpt-6.1-terra)
-I’ll use ds-blueprint and ds-principles to inspect the existing builder and write a reviewable plan. The repository will remain untouched.
+I’ll use ds-blueprint and ds-principles to inspect the affected code and write the requested plan. I’ll keep the repository unchanged.
 
-The release already contains the inputs needed for the comparison: its lock, rendered policy and workflows, checks, and Archon settings. I’m recording a design that compares those artifacts directly and tests the CLI’s observable output.
+The current activation combines release bookkeeping with applying Codex configuration and hooks. I’ll separate those operations in the plan and include a real Git-status check for two sync runs, alongside byte comparisons for the tracked state files.
 
-Wrote the plan to [plan.md](C:/Users/rober/.archon/workspaces/_local/dev-harness/artifacts/runs/e30f748f-a140-489c-8631-525740b1ccac/plan.md). It covers the proposed data shape, files, alternative considered, and checks for each acceptance point.
+Wrote the plan to [plan.md](C:/Users/rober/.archon/workspaces/_local/dev-harness/artifacts/runs/b00ec8b6-b7a3-4239-ad5d-631f3bd25b1d/plan.md). It compares two designs and covers the files, migration, and acceptance checks.
 
-No repository files were edited. The plan file write completed with exit code 0. Implementation and tests were not run.
-[plan] Completed (40.1s)
+No repository files were edited, and no implementation tests were run. The blueprint sketches are described in the plan; they were not created or compiled because this was a planning-only request.
+[plan] Completed (48s)
 [design-review] Started  (codex/gpt-6.1-terra)
-{"verdict":"approve","findings":"No material gaps found. The plan covers the requested comparisons, CLI and JSON output, fixture-based tests, version bump, and generated-file boundary. Source inspection confirms the proposed release artifact locations and use of diffLocks."}
-[design-review] Completed (21.2s)
+{"verdict":"changes","findings":"[Major] plan.md, Design and Acceptance checks: The plan does not explain how `local.json` becomes ignored in an existing clone whose tracked `.harness/.gitignore` predates this change. `syncLocal` cannot update that tracked file while also leaving Git status clean, so its first write can create an untracked `.harness/local.json`. Define a local-only bootstrap, such as an entry in Git’s info/exclude, and test twice on a fixture with the old tracked ignore file and no local state.\n\n[Major] plan.md, Design: The helper applies changes before writing their ownership records. If it fails after adding a hook or config block but before writing `local.json`, a retry or uninstall may lack the record needed to remove those changes. Specify a recoverable write sequence or reconciliation strategy that preserves user content, and test an interruption at that boundary."}
+[design-review] Completed (19.2s)
 [design-gate] Started
-[design-gate] Completed (335ms)
+[design-gate] Completed (309ms)
 [implement] Started  (codex/gpt-6.1-terra)
-I’ll use Ponytail, ds-principles, and the managed-delivery workflow. I’ll inspect the supplied plan and existing release format first, then implement and verify the change within the requested source boundary.The implementation is blocked at delivery admission. The supplied [plan](C:/Users/rober/.archon/workspaces/_local/dev-harness/artifacts/runs/e30f748f-a140-489c-8631-525740b1ccac/plan.md) explicitly says implementation is pending admission; the design review alone does not establish READY.
+I’ll read the harness policy and the requested skills first, then inspect the plan, current state handling, and repository status. I’ll use Ponytail and the engineering principles to keep the change small and make retries recoverable.I did not implement or commit the change. The branch is clean: `rtk git status --short --branch` reported only `## hb/local-state`.
 
-The [managed-delivery skill](C:/Users/rober/.codex/skills/managed-delivery/SKILL.md) requires “implementation begins after READY” and an actual-subagent Grill before READY. The harness policy assigns orchestration to Archon and says a workflow node does not start its own review loop. The task therefore needs to return to the existing Archon delivery route for admission before implementation can resume.
+The supplied plan has two unresolved major design findings: how an existing clone ignores `local.json` without changing a tracked file, and how ownership records survive an interruption during local setup. The [managed-delivery skill](C:/Users/rober/.codex/skills/managed-delivery/SKILL.md) requires that “Unresolved material questions prevent READY” and that “implementation begins after READY.” The harness policy assigns workflow review and retries to Archon, so this implementation node cannot run its own review loop.
 
-No files were changed or committed. `rtk git status --short --branch` showed a clean `hb/add-diff-command` branch. Tests and independent review were not run.
-Loop node 'implement' completed after 1 iteration
-[implement] Completed (39.6s)
-[verify] Started
-[verify] Completed (21.5s)
-[review] Started  (codex/gpt-6.1-terra)
-{"verdict":"changes","findings":"[Blocker] The requested capability is absent from this branch. `git merge-base HEAD main` returned HEAD (`8f0a286650a2556aa30243ed568de36754bed53e`), and the diff from that merge base to HEAD is empty. `node bin/hb.mjs diff` printed usage with no diff command; package.json remains at 0.1.0. The implementation, usage entry, fixture tests, and version bump are all missing. The command check proves the missing behavior against the real CLI; comparison behavior cannot be verified until it exists."}
-[review] Completed (25s)
-[fix] Started  (codex/gpt-6.1-terra)
-I’ll inspect the builder’s existing release format and project instructions, then implement and verify the requested command within the stated boundaries.
+Archon needs to route the plan through repair and targeted recheck before implementation can proceed. No files were changed, and no tests were run.
+I’ll read the harness policy first, then apply Ponytail and the engineering principles to the implementation and its closest checks.I could not implement or commit the change. The supplied plan still has two unresolved major review findings: how an existing clone ignores `local.json`, and how local ownership survives an interruption.
 
-I’m applying the managed-delivery skill’s existing-work continuation rule to this review fix. I’ll keep the changes limited to the requested builder capability and use an independent review of the resulting candidate.
+The [managed-delivery skill](C:/Users/rober/.codex/skills/managed-delivery/SKILL.md) says “Unresolved material questions prevent READY” and “implementation begins after READY.” The [harness policy](C:/Users/rober/.archon/workspaces/_local/dev-harness/worktrees/hb/local-state/.archon/workflows/harness/.shared/policy.md) assigns workflow retries to Archon, so this implementation node cannot repair and re-review its own plan. Archon needs to route those findings through repair and targeted recheck before implementation.
 
-The command now compares release metadata and artifacts, with text and JSON output. I’m running the fixture suite and checking the candidate for scope and behavior before committing.
+`git status --short --branch` returned `## hb/local-state`. No files were changed, no commit was made, and no tests were run.
+I’ll read the harness policy first, then use Ponytail and ds-principles to guide the implementation and focused checks.I couldn’t implement or commit the change because the supplied plan still has two unresolved major findings: how existing clones ignore `local.json`, and how ownership survives an interruption during local changes.
 
-The first test run exposed that release metadata does not contain the full lock entries; the comparison now reads the bundled locks. The generated workflow also changes when release identity changes, so the fixture assertion has been corrected to reflect the actual files.
+The [managed-delivery skill](C:/Users/rober/.codex/skills/managed-delivery/SKILL.md) says “Unresolved material questions prevent READY” and “implementation begins after READY.” The [harness policy](C:/Users/rober/.archon/workspaces/_local/dev-harness/worktrees/hb/local-state/.archon/workflows/harness/.shared/policy.md) assigns workflow retries to Archon, so this implementation node cannot repair and re-review its own plan. Archon needs to route the findings through plan repair and targeted recheck first.
 
-Implemented and committed `hb diff <release-a> <release-b> [--json]` in commit `6d55985`. It compares component locks, policy, workflow files, checks, and Archon settings. The builder version is now `0.2.0`.
-
-Verification: `rtk proxy node --test test/harness.test.mjs` passed all 17 tests. Independent review and owner acceptance remain pending.
-[fix] Completed (1m51s)
-[recheck] Started  (codex/gpt-6.1-terra)
-{"verdict":"approve","findings":"The blocker is resolved by commit 6d55985: the branch adds the diff command, usage entry, release comparison test, and version bump to 0.2.0. No new material problems were identified in the changes reviewed. `node --test test/harness.test.mjs` passed all 17 tests, including the CLI diff test."}
-[recheck] Completed (36.2s)
+`git status --short --branch` returned `## hb/local-state`. No files were changed, no tests were run, and no commit was made.
+{"level":40,"time":1793661335349,"pid":53948,"hostname":"Victus","module":"workflow.dag-executor","nodeId":"implement","maxIterations":3,"msg":"loop_node.max_iterations_reached"}
+Loop node 'implement' exceeded max iterations (3) without a passing 'until_bash' check
+{"level":50,"time":1793661335350,"pid":53948,"hostname":"Victus","module":"workflow.dag-executor","nodeId":"implement","error":"Loop node 'implement' exceeded max iterations (3) without a passing 'until_bash' check","maxIterations":3,"msg":"loop_node.failed"}
+{"level":40,"time":1793661335355,"pid":53948,"hostname":"Victus","module":"workflow.dag-executor","layerIdx":4,"nodeCount":1,"msg":"dag_layer_had_failures"}
+[implement] Failed: Loop node 'implement' exceeded max iterations (3) without a passing 'until_bash' check
+[verify] Skipped (upstream failed: implement)
+[review] Skipped (upstream failed: implement)
+[fix] Skipped (upstream failed: implement)
+[recheck] Skipped (upstream failed: implement)
+{"level":50,"time":1793661335636,"pid":53948,"hostname":"Victus","module":"workflow.dag-executor","err":{"type":"mi","message":"'$review.output.verdict' references field 'verdict', but node 'review' did not run (skipped or pending), so it has no output to read. Guard this reference with a 'when:' condition, or fix the dependency.","stack":"OutputRefError: '$review.output.verdict' references field 'verdict', but node 'review' did not run (skipped or pending), so it has no output to read. Guard this reference with a 'when:' condition, or fix the dependency.\n    at ef (B:/~BUN/root/archon-windows-x64.exe:247:4952)\n    at uan (B:/~BUN/root/archon-windows-x64.exe:17236:9977)\n    at Qp (B:/~BUN/root/archon-windows-x64.exe:247:1399)\n    at dr (B:/~BUN/root/archon-windows-x64.exe:17232:24338)\n    at XZe (B:/~BUN/root/archon-windows-x64.exe:17270:34901)\n    at processTicksAndRejections (native:7:39)","nodeId":"review","field":"verdict","reason":"producer-not-run","name":"OutputRefError"},"nodeId":"final-gate","msg":"dag_node_pre_execution_failed"}
+Node 'final-gate' failed before execution: '$review.output.verdict' references field 'verdict', but node 'review' did not run (skipped or pending), so it has no output to read. Guard this reference with a 'when:' condition, or fix the dependency.
+{"level":40,"time":1793661335641,"pid":53948,"hostname":"Victus","module":"workflow.dag-executor","layerIdx":9,"nodeCount":1,"msg":"dag_layer_had_failures"}
+❌ DAG workflow 'harness-task' completed with failures: 'implement': Loop node 'implement' exceeded max iterations (3) without a passing 'until_bash' check; 'final-gate': '$review.output.verdict' references field 'verdict', but node 'review' did not run (skipped or pending), so it has no output to read. Guard this reference with a 'when:' condition, or fix the dependency.
 [final-gate] Started
-{"level":50,"time":1793660901190,"pid":35144,"hostname":"Victus","module":"workflow.dag-executor","exitCode":1,"killed":false,"stdoutTail":"harness dev-harness-0.2.0 verified\npass test (npm test)","nodeId":"final-gate","nodeType":"bash","isTimeout":false,"msg":"dag_node_failed"}
-{"level":40,"time":1793660901198,"pid":35144,"hostname":"Victus","module":"workflow.dag-executor","layerIdx":9,"nodeCount":1,"msg":"dag_layer_had_failures"}
-❌ DAG workflow 'harness-task' completed with failures: 'final-gate': Bash node 'final-gate' failed [exit 1]: harness dev-harness-0.2.0 verified
-pass test (npm test)
-[final-gate] Failed: Bash node 'final-gate' failed [exit 1]: harness dev-harness-0.2.0 verified
-pass test (npm test)
+[final-gate] Failed: '$review.output.verdict' references field 'verdict', but node 'review' did not run (skipped or pending), so it has no output to read. Guard this reference with a 'when:' condition, or fix the dependency.
   Usage (recorded totals; completeness unknown):
     Cost: unknown
-    Input tokens: 1109458
-    Output tokens: 6846
+    Input tokens: 525517
+    Output tokens: 5484
 Error: Workflow failed: Workflow did not complete successfully

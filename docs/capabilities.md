@@ -1,0 +1,44 @@
+# Capabilities
+
+Environment tested: Windows 11, Node 24, Claude Code 2.1.312, Codex CLI 0.165.0, Archon 0.13.2, RTK 1.1.0 (`rtk-oss`) and 0.48.0 (user install).
+
+## Support matrix
+
+| Combination | State | Evidence or reason |
+|---|---|---|
+| Windows + Codex + Archon worktree runs | Tested and supported | `docs/evidence.md` run ids |
+| Windows + Claude Code interactive, `hb-*` skills-directory plugins | Tested for loading with an isolated config | Needs the workspace trust dialog in each folder |
+| Archon Web UI on Windows | Tested | `hb ui`, port 3090 |
+| Build, install, activate, rollback, uninstall in temp projects | Tested | `npm test`, acceptance run |
+| Archon + Claude provider | Blocked | `claude auth status` is logged out. Run `claude auth login`, set `archon.provider` to `claude`, rebuild |
+| Linux and macOS | Untested | Assets are pinned; nothing has run there |
+| Interactive Codex policy block | Untested in a session | Needs the project trusted in Codex |
+| Project `.codex/hooks.json` RTK hook | Untested in a session | Needs `/hooks` trust per hash; Archon has no bypass |
+| Portal CLI with AiKA (original Shunt) | Blocked | No Spotify Portal instance, no `portal-cli`, no `jq` |
+| Codex plugin-scoped installs | Unsupported | `codex plugin` has no project scope; would change `~/.codex/config.toml` |
+| EGM skills on Codex | Unsupported | Upstream forbids skill-only installs; Codex workflow nodes use its persona files |
+
+## Behavior map
+
+| Behavior | Class | Mechanism | Verification |
+|---|---|---|---|
+| Failed mandatory check blocks later stages | Enforced | Archon bash node failure, `depends_on` | Selftest run with `FAIL` |
+| Final gate cannot be skipped by a conditional stage | Enforced | `hb build` gate rules, `trigger_rule: all_done` | `gate rules reject skippable gates` test |
+| Harness pinned during development | Enforced | Materialized copies, `hb activate` is the only writer | `candidates and component edits leave the active harness pinned` test |
+| Drift detected | Enforced | `hb doctor`, in-run `gate.mjs verify`, `hb run` host check | Drift tests |
+| Tamper resistance against an agent in a run | Guided | Tamper-evident only: agents have full access; the host check is the verdict | Design decision |
+| User files never overwritten | Enforced | Ledger ownership, preflight collision refusal | `install preserves user content`, `a collision refuses` tests |
+| Retry limits | Enforced | Archon `max_iterations: 3`; one fix pass | Workflow source |
+| No nested orchestrators in workflows | Enforced at build | `archon.workflowSkills` allowlist | `build rejects a skill` test |
+| Nested orchestration inside a model's own turn | Guided | Policy text | None; models can ignore it |
+| Effective policy in workflow nodes | Enforced delivery, Guided compliance | Generated `systemPrompt` | PoC token test; run transcripts |
+| Effective policy in interactive Claude | Enforced delivery, Guided compliance | `hb-core` `SessionStart` hook | PoC; hook fired in worktree and main |
+| Effective policy in interactive Codex | Guided | `.codex/config.toml` block; needs trust | Not exercised |
+| Lean code | Guided | Ponytail skill and hooks; review node | Review findings |
+| Quiet tools | Guided, partly Enforced | Policy; `read-guard` on Claude; gate logs to artifacts | `read-guard` test |
+| RTK command rewriting, Claude | Enforced | User-level `rtk hook claude`, fails open | Existing hook; `rtk gain` |
+| RTK command rewriting, Codex through Archon | Unavailable | Hooks need per-hash trust that Archon cannot grant | Decision record |
+| Design review, fresh context | Enforced | `context: fresh`, `mutates_checkout: false` | Run transcripts |
+| Independent review before merge | Enforced in `harness-task` | Review node plus final gate on verdict | Run nodes |
+| Token and cost visibility | Partly available | Archon token totals; Codex reports no cost or resolved model | `run-record.json`, labelled unknown |
+| Shunt I/O delegation | Unavailable | Blocked prerequisites; `read-guard` is a separate substitute | `hb doctor` shows blocked |

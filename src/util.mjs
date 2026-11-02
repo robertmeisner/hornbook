@@ -7,6 +7,8 @@ import path from 'node:path';
 export const userHome = () => process.env.HB_HOME ?? os.homedir();
 export const storeDir = () => path.join(userHome(), '.dev-harness');
 
+export const HARNESS_GITIGNORE = 'build/\nreleases/\npending.json\nruns.jsonl\nlast-run.log\n';
+
 export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 // Line endings are normalized because core.autocrlf rewrites bytes on checkout.

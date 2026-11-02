@@ -98,7 +98,7 @@ test('composes remote and local components into a locked release', async () => {
   assert.match(fs.readFileSync(path.join(rel, 'skills/up-skill/SKILL.md'), 'utf8'), /two/);
   const release = readJson(path.join(rel, 'release.json'));
   assert.ok(release.builder.fingerprint);
-  assert.deepEqual(release.gates['harness-selftest'], ['provenance', 'required-check', 'final-gate']);
+  assert.deepEqual(release.gates['harness-selftest'], ['provenance', 'required-check', 'verdict-gate', 'final-gate']);
 });
 
 test('a pinned lock survives upstream moving; update shows the diff', async () => {
@@ -271,6 +271,8 @@ test('gate rules reject skippable gates', () => {
   assert.throws(() => checkGateRules('w', conditional), /conditional ancestors/);
   assert.deepEqual(checkGateRules('w', `${conditional}    trigger_rule: all_done\n`), ['b']);
   assert.throws(() => checkGateRules('w', '  - id: a\n'), /no # hb:gate/);
+  assert.throws(() => checkGateRules('w', `${ok}      test "$a.output.verdict" = approve\n`), /assign node output/);
+  assert.deepEqual(checkGateRules('w', `${ok}    when: "$a.output.x == 'y'"\n`.replace('    when', '  - id: b\n    when')), ['a']);
 });
 
 test('in-run gate passes on an activated project, including CRLF checkouts, and fails on drift', async () => {

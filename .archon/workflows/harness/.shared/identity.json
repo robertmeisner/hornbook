@@ -1,12 +1,12 @@
 {
-  "release": "dev-harness-0.4.0",
-  "lockFingerprint": "0c2ebb49c80e29bb2d87c4642307146347eee29b311381b58421594d7a2146d8",
+  "release": "dev-harness-0.5.0",
+  "lockFingerprint": "c07aff841dda1befa045b5e5eae59132d99bc7c4e368847aa5178bf7d093a39f",
   "builder": {
     "version": "0.2.0",
     "fingerprint": "a1b771b4285036e46ce179d139222ea0ceb626c6394c276ff1c1d6eb27de183c",
-    "revision": "0bf080142d830159267b7b415c2823dbe13b77f6"
+    "revision": "073483a655ff375e3d46f14d95f4d6bcc031b91f"
   },
   "provider": "codex",
   "model": "gpt-6.1-terra",
-  "effort": "medium"
+  "effort": "high"
 }

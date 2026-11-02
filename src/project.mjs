@@ -165,6 +165,7 @@ function applyLocal(project, release, dir) {
     } else if (rtk) skipped.push('RTK tool not installed; Codex hook not added (run hb tools)');
   }
 
+  setGitExclude(project, '**/.harness/local.json', true);
   writeJson(path.join(stateDir(project), 'local.json'), { entries, skipped });
   return { skipped };
 }

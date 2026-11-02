@@ -5,6 +5,7 @@ import { runWorkflow, serve, installTools } from '../src/archon.mjs';
 import { buildRelease, builderIdentity, lockProject } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
+import { diffReleases, printDiff } from '../src/diff.mjs';
 import { activate, install, readActive, rollback, uninstall } from '../src/project.mjs';
 import { exists } from '../src/util.mjs';
 import { validateRelease } from '../src/validate.mjs';
@@ -15,6 +16,7 @@ const USAGE = `hb <command> [--project dir]
   apply                                 init if needed, build, install, activate
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   update [component...]                 re-resolve remote versions and show the diff
+  diff <release-a> <release-b> [--json] compare two releases
   validate <release-dir>                check a candidate in a disposable project
   install <release-dir> [--no-activate] add a release to the project
   activate <release-id> [--force]       make an installed release active
@@ -56,6 +58,12 @@ const commands = {
   async update() {
     const { diff, lock } = await lockProject(project, { refresh: true, only: args });
     show({ lockFingerprint: lock.fingerprint, changes: diff });
+  },
+  diff() {
+    if (args.length !== 2) throw new Error('diff requires two release directories');
+    const result = diffReleases(path.resolve(args[0]), path.resolve(args[1]));
+    if (opts.json) show(result);
+    else printDiff(result);
   },
   validate() {
     const r = validateRelease(path.resolve(args[0]));

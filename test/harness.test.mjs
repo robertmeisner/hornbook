@@ -101,6 +101,29 @@ test('composes remote and local components into a locked release', async () => {
   assert.deepEqual(release.gates['harness-selftest'], ['provenance', 'required-check', 'verdict-gate', 'final-gate']);
 });
 
+test('diff compares built releases in text and JSON', async () => {
+  const dir = builderProject();
+  const first = await buildRelease(dir);
+  const manifest = readJson(path.join(dir, 'harness.json'));
+  manifest.version = '1.0.1';
+  manifest.policy = { append: ['New rule'] };
+  manifest.checks = { ok: 'new check', added: 'test' };
+  manifest.archon.model = 'new-model';
+  delete manifest.components.mine;
+  writeJson(path.join(dir, 'harness.json'), manifest);
+  const second = await buildRelease(dir);
+  const cli = path.join(repoRoot, 'bin/hb.mjs');
+  const json = JSON.parse(execFileSync(process.execPath, [cli, 'diff', first.dir, second.dir, '--json'], { encoding: 'utf8' }));
+  assert.ok(json.components.some((line) => line.startsWith('- mine ')));
+  assert.equal(json.policy, 'changed');
+  assert.ok(Object.values(json.workflows).includes('changed'));
+  assert.deepEqual(json.checks.ok, { from: 'node -e 0', to: 'new check' });
+  assert.deepEqual(json.archon.model, { from: 'm', to: 'new-model' });
+  const output = execFileSync(process.execPath, [cli, 'diff', first.dir, second.dir], { encoding: 'utf8' });
+  assert.match(output, /Policy: changed/);
+  assert.match(output, /- mine /);
+});
+
 test('a pinned lock survives upstream moving; update shows the diff', async () => {
   const dir = builderProject();
   await lockProject(dir);

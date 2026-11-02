@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readActive, readLedger, releasePath } from './project.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
-import { exists, git, hashFile, readJson, run, writeFile, writeJson } from './util.mjs';
+import { exists, git, hashFile, readJson, run, writeJson } from './util.mjs';
 
 function activeRelease(project) {
   const { release } = readActive(project);

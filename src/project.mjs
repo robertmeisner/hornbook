@@ -154,7 +154,7 @@ export function activate(project, id, { force = false, action = 'activate' } = {
 
   const active = readActive(project);
   writeJson(pendingFile(project), { target: id, from: active.release, action });
-  writeFile(path.join(stateDir(project), '.gitignore'), 'releases/\npending.json\nruns.jsonl\n');
+  writeFile(path.join(stateDir(project), '.gitignore'), 'releases/\npending.json\nruns.jsonl\nlast-run.log\n');
   for (const rel of stale) {
     fs.rmSync(path.join(project, rel));
     pruneEmptyDirs(project, rel);

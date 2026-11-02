@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { runWorkflow, serve, installTools, archonBin, archonEnv } from '../src/archon.mjs';
+import { runWorkflow, serve, installTools } from '../src/archon.mjs';
 import { buildRelease, builderIdentity, lockProject } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
-import { activate, install, readActive, releasePath, rollback, uninstall, verify } from '../src/project.mjs';
-import { exists, run } from '../src/util.mjs';
+import { activate, install, readActive, rollback, uninstall } from '../src/project.mjs';
+import { exists } from '../src/util.mjs';
+import { validateRelease } from '../src/validate.mjs';
 
 const USAGE = `hb <command> [--project dir]
 
@@ -14,6 +15,7 @@ const USAGE = `hb <command> [--project dir]
   apply                                 init if needed, build, install, activate
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   update [component...]                 re-resolve remote versions and show the diff
+  validate <release-dir>                check a candidate in a disposable project
   install <release-dir> [--no-activate] add a release to the project
   activate <release-id> [--force]       make an installed release active
   rollback [--to <release-id>]          return to the previous release
@@ -54,6 +56,11 @@ const commands = {
   async update() {
     const { diff, lock } = await lockProject(project, { refresh: true, only: args });
     show({ lockFingerprint: lock.fingerprint, changes: diff });
+  },
+  validate() {
+    const r = validateRelease(path.resolve(args[0]));
+    show(r);
+    if (!r.ok) process.exitCode = 1;
   },
   install: () => show(install(project, path.resolve(args[0]), { activateNow: !opts['no-activate'], force: opts.force })),
   activate: () => show(activate(project, args[0], { force: opts.force })),

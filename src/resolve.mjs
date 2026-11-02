@@ -1,0 +1,158 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { exists, git, run, sha256, storeDir, treeHash, walk } from './util.mjs';
+
+const repoUrl = (s) => s.url ?? `https://github.com/${s.repo}`;
+
+const compareVersions = (a, b) => {
+  const [x, y] = [a, b].map((v) => v.split('.').map(Number));
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+};
+
+// `constraint` is a version prefix: "5" means 5.x.y, "0.13" means 0.13.x.
+export function latestStable(refs, constraint) {
+  const tags = {};
+  for (const line of refs.split('\n')) {
+    const m = line.match(/^(\w+)\s+refs\/tags\/(v?(\d+\.\d+\.\d+))(\^\{\})?$/);
+    if (!m) continue;
+    const version = m[3];
+    if (constraint && version !== constraint && !version.startsWith(`${constraint}.`)) continue;
+    tags[version] = { tag: m[2], version, commit: m[4] || !tags[version] ? m[1] : tags[version].commit };
+  }
+  const best = Object.keys(tags).sort(compareVersions).pop();
+  return best ? tags[best] : null;
+}
+
+function pinRemote(source) {
+  const url = repoUrl(source);
+  const refs = run('git', ['ls-remote', '--tags', url]).stdout;
+  const stable = latestStable(refs, source.constraint);
+  if (stable) return stable;
+  if (source.constraint) throw new Error(`${url}: no stable release matches ${source.constraint}`);
+  const commit = run('git', ['ls-remote', url, 'HEAD']).stdout.split(/\s/)[0];
+  return { tag: null, version: commit.slice(0, 12), commit };
+}
+
+// Line endings stay as committed so shell hooks keep working.
+export function snapshotGit(source, commit) {
+  const dir = path.join(storeDir(), 'cache', 'git', commit);
+  if (exists(path.join(dir, '.hb-complete'))) return dir;
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const url = repoUrl(source);
+  run('git', ['init', '-q'], { cwd: dir });
+  if (!git(dir, 'fetch', '-q', '--depth', '1', url, commit).ok) run('git', ['fetch', '-q', url], { cwd: dir });
+  run('git', ['-c', 'core.autocrlf=false', 'checkout', '-q', commit], { cwd: dir });
+  fs.rmSync(path.join(dir, '.git'), { recursive: true, force: true });
+  fs.writeFileSync(path.join(dir, '.hb-complete'), '');
+  return dir;
+}
+
+const SKIP = new Set(['.git', 'node_modules', '.hb-complete']);
+
+// `include` entries are path prefixes relative to the component root.
+function selectFiles(root, include) {
+  const files = walk(root, SKIP);
+  if (!include) return files;
+  return files.filter((f) => include.some((p) => f === p || f.startsWith(`${p}/`)));
+}
+
+function detectLicense(snapshot) {
+  const file = fs.readdirSync(snapshot).find((f) => /^licen[cs]e/i.test(f));
+  if (!file) return 'UNKNOWN';
+  const text = fs.readFileSync(path.join(snapshot, file), 'utf8').slice(0, 2000);
+  if (/Apache License/i.test(text)) return 'Apache-2.0';
+  if (/MIT License|Permission is hereby granted/i.test(text)) return 'MIT';
+  return 'UNKNOWN';
+}
+
+function resolveLocal(c) {
+  const root = path.resolve(c.source.baseDir, c.source.path);
+  if (!exists(root)) throw new Error(`local component not found: ${root}`);
+  const files = selectFiles(root, c.include);
+  const inGit = git(root, 'rev-parse', 'HEAD');
+  const dirty = !inGit.ok || git(root, 'status', '--porcelain', '--', '.').stdout.trim() !== '';
+  return {
+    source: { type: 'local', path: c.source.path },
+    version: `local-${treeHash(root, files).slice(0, 12)}`,
+    commit: dirty ? null : inGit.stdout.trim(),
+    snapshot: dirty ? 'content' : 'git+content',
+    treeSha256: treeHash(root, files),
+    license: c.license ?? 'project',
+  };
+}
+
+async function fetchText(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  return res.text();
+}
+
+async function resolveTool(c, pinned) {
+  if (pinned) return pinned;
+  const url = repoUrl(c.source);
+  const stable = latestStable(run('git', ['ls-remote', '--tags', url]).stdout, c.source.constraint);
+  if (!stable) throw new Error(`${url}: no stable release`);
+  const sums = await fetchText(`${url}/releases/download/${stable.tag}/${c.checksums ?? 'checksums.txt'}`);
+  const assets = {};
+  for (const [platform, name] of Object.entries(c.assets)) {
+    const sum = sums.split('\n').map((l) => l.trim().split(/\s+\*?/)).find((p) => p[1] === name)?.[0];
+    if (!sum) throw new Error(`${c.source.repo} ${stable.tag}: no checksum for ${name}`);
+    assets[platform] = { name, sha256: sum };
+  }
+  return {
+    source: { type: 'github-release', repo: c.source.repo },
+    version: stable.version,
+    tag: stable.tag,
+    commit: stable.commit,
+    assets,
+    license: c.license ?? 'UNKNOWN',
+  };
+}
+
+// Returns the lock entry; a pinned remote entry is reused unless `refresh` is set.
+export async function resolveComponent(id, c, pinned, refresh = false) {
+  const keep = refresh ? undefined : pinned;
+  if (c.kind === 'tool') return { kind: c.kind, ...(await resolveTool(c, keep)) };
+  if (c.source.type === 'local') return { kind: c.kind, ...resolveLocal(c) };
+  const pin = keep ?? pinRemote(c.source);
+  const snapshot = snapshotGit(c.source, pin.commit);
+  const root = c.source.path ? path.join(snapshot, c.source.path) : snapshot;
+  const files = selectFiles(root, c.include);
+  if (!files.length) throw new Error(`${id}: nothing selected from ${pin.commit}`);
+  return {
+    kind: c.kind,
+    source: { type: 'git', repo: c.source.repo ?? c.source.url, path: c.source.path },
+    version: pin.version,
+    tag: pin.tag ?? null,
+    commit: pin.commit,
+    treeSha256: treeHash(root, files),
+    license: c.license ?? detectLicense(snapshot),
+  };
+}
+
+// Absolute directory and file list of a resolved component's content.
+export function componentContent(c, entry) {
+  const root = c.source.type === 'local'
+    ? path.resolve(c.source.baseDir, c.source.path)
+    : path.join(snapshotGit(c.source, entry.commit), c.source.path ?? '');
+  return { root, files: selectFiles(root, c.include) };
+}
+
+export function lockFingerprint(components) {
+  const ids = Object.keys(components).sort();
+  return sha256(JSON.stringify(ids.map((id) => [id, components[id].version, components[id].commit ?? null, components[id].treeSha256 ?? null])));
+}
+
+export function diffLocks(before = {}, after = {}) {
+  const lines = [];
+  for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const [a, b] = [before[id], after[id]];
+    if (!a) lines.push(`+ ${id} ${b.version}`);
+    else if (!b) lines.push(`- ${id} ${a.version}`);
+    else if (a.version !== b.version || a.commit !== b.commit || a.treeSha256 !== b.treeSha256) {
+      lines.push(`~ ${id} ${a.version} -> ${b.version}`);
+    }
+  }
+  return lines;
+}

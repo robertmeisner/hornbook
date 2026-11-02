@@ -1,0 +1,304 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test, { after, before } from 'node:test';
+import { buildRelease, checkGateRules, lockProject } from '../src/build.mjs';
+import { setComponent } from '../src/edit.mjs';
+import { activate, install, readActive, rollback, uninstall, verify } from '../src/project.mjs';
+import { latestStable } from '../src/resolve.mjs';
+import { readJson, writeFile, writeJson } from '../src/util.mjs';
+
+const repoRoot = path.resolve(import.meta.dirname, '..');
+const components = (c) => path.join(repoRoot, 'components', c);
+let tmp;
+let n = 0;
+
+const sh = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe' });
+
+function upstream(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  sh(dir, 'init', '-q', '-b', 'main');
+  sh(dir, 'config', 'user.email', 't@t');
+  sh(dir, 'config', 'user.name', 't');
+  writeFile(path.join(dir, 'LICENSE'), 'MIT License\n');
+  const commit = (body, tag) => {
+    writeFile(path.join(dir, 'skills/up-skill/SKILL.md'), `---\nname: up-skill\ndescription: x\n---\n${body}\n`);
+    sh(dir, 'add', '-A');
+    sh(dir, 'commit', '-qm', body);
+    sh(dir, 'tag', tag);
+  };
+  commit('one', 'v1.0.0');
+  commit('two', 'v1.1.0');
+  commit('three', 'v2.0.0-rc.1');
+  return dir;
+}
+
+function builderProject(extra = {}) {
+  const dir = path.join(tmp, `builder-${++n}`);
+  fs.mkdirSync(dir, { recursive: true });
+  writeFile(path.join(dir, 'mine/my-skill/SKILL.md'), '---\nname: my-skill\ndescription: x\n---\nmine\n');
+  writeJson(path.join(dir, 'harness.json'), {
+    name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
+    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail'] },
+    checks: { ok: 'node -e 0' },
+    components: {
+      up: { kind: 'skills', source: { type: 'git', url: path.join(tmp, 'up'), path: 'skills', constraint: '1' } },
+      mine: { kind: 'skills', source: { type: 'local', path: 'mine' } },
+      core: { kind: 'plugin', source: { type: 'local', path: components('core') } },
+      'read-guard': { kind: 'plugin', source: { type: 'local', path: components('read-guard') } },
+      policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },
+      workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-selftest'] },
+      ...extra,
+    },
+  });
+  return dir;
+}
+
+function userProject() {
+  const dir = path.join(tmp, `project-${++n}`);
+  fs.mkdirSync(dir, { recursive: true });
+  writeFile(path.join(dir, 'AGENTS.md'), 'user agents\n');
+  writeFile(path.join(dir, 'CLAUDE.md'), 'user claude\n');
+  writeFile(path.join(dir, '.claude/settings.json'), '{"theme":"mine"}\n');
+  writeFile(path.join(dir, '.claude/skills/user-skill/SKILL.md'), 'user\n');
+  writeFile(path.join(dir, '.codex/config.toml'), 'model = "x"\n\n[profiles.a]\nb = 1\n');
+  return dir;
+}
+
+function snapshot(dir, paths) {
+  return Object.fromEntries(paths.map((p) => [p, fs.readFileSync(path.join(dir, p), 'utf8')]));
+}
+const USER_FILES = ['AGENTS.md', 'CLAUDE.md', '.claude/settings.json', '.claude/skills/user-skill/SKILL.md'];
+
+before(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-test-'));
+  process.env.HB_HOME = path.join(tmp, 'home');
+  upstream(path.join(tmp, 'up'));
+});
+after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+test('picks the newest stable tag inside the constraint', () => {
+  const refs = 'a\trefs/tags/v1.0.0\nb\trefs/tags/v1.2.0\nc\trefs/tags/v1.2.0^{}\nd\trefs/tags/v2.0.0\ne\trefs/tags/v2.1.0-rc.1\nf\trefs/tags/dev-9.9.9\n';
+  assert.deepEqual(latestStable(refs, '1'), { tag: 'v1.2.0', version: '1.2.0', commit: 'c' });
+  assert.equal(latestStable(refs).version, '2.0.0');
+  assert.equal(latestStable(refs, '3'), null);
+});
+
+test('composes remote and local components into a locked release', async () => {
+  const dir = builderProject();
+  const { dir: rel } = await buildRelease(dir);
+  const lock = readJson(path.join(dir, 'harness.lock.json'));
+  assert.equal(lock.components.up.version, '1.1.0');
+  assert.match(lock.components.up.commit, /^[0-9a-f]{40}$/);
+  assert.equal(lock.components.up.license, 'MIT');
+  assert.equal(lock.components.mine.snapshot, 'content');
+  assert.ok(lock.components.mine.treeSha256);
+  assert.match(fs.readFileSync(path.join(rel, 'skills/up-skill/SKILL.md'), 'utf8'), /two/);
+  const release = readJson(path.join(rel, 'release.json'));
+  assert.ok(release.builder.fingerprint);
+  assert.deepEqual(release.gates['harness-selftest'], ['provenance', 'required-check', 'final-gate']);
+});
+
+test('a pinned lock survives upstream moving; update shows the diff', async () => {
+  const dir = builderProject();
+  await lockProject(dir);
+  const first = readJson(path.join(dir, 'harness.lock.json')).components.up.commit;
+  const up = path.join(tmp, 'up');
+  writeFile(path.join(up, 'skills/up-skill/SKILL.md'), '---\nname: up-skill\ndescription: x\n---\nfour\n');
+  sh(up, 'add', '-A');
+  sh(up, 'commit', '-qm', 'four');
+  sh(up, 'tag', 'v1.2.0');
+  await lockProject(dir);
+  assert.equal(readJson(path.join(dir, 'harness.lock.json')).components.up.commit, first);
+  const { diff } = await lockProject(dir, { refresh: true });
+  assert.deepEqual(diff, ['~ up 1.1.0 -> 1.2.0']);
+});
+
+test('install preserves user content, is idempotent, and uninstall removes only owned files', async () => {
+  const { dir: rel } = await buildRelease(builderProject());
+  const p = userProject();
+  const original = snapshot(p, USER_FILES);
+  const first = install(p, rel);
+  assert.equal(first.activated, true);
+  assert.ok(fs.existsSync(path.join(p, '.claude/skills/hb-core/.claude-plugin/plugin.json')));
+  assert.ok(fs.existsSync(path.join(p, '.agents/skills/my-skill/SKILL.md')));
+  assert.ok(fs.existsSync(path.join(p, '.archon/workflows/harness/harness-selftest/harness-selftest.yaml')));
+  assert.deepEqual(snapshot(p, USER_FILES), original);
+  const toml = fs.readFileSync(path.join(p, '.codex/config.toml'), 'utf8');
+  assert.ok(toml.indexOf('developer_instructions') < toml.indexOf('[profiles.a]'));
+  assert.deepEqual(verify(p), []);
+
+  const ledger = fs.readFileSync(path.join(p, '.harness/ledger.json'), 'utf8');
+  assert.equal(install(p, rel).noop, true);
+  assert.equal(fs.readFileSync(path.join(p, '.harness/ledger.json'), 'utf8'), ledger);
+
+  const res = uninstall(p);
+  assert.deepEqual(res.kept, []);
+  assert.deepEqual(snapshot(p, USER_FILES), original);
+  assert.equal(fs.readFileSync(path.join(p, '.codex/config.toml'), 'utf8'), 'model = "x"\n\n[profiles.a]\nb = 1\n');
+  assert.equal(fs.existsSync(path.join(p, '.harness')), false);
+  assert.equal(fs.existsSync(path.join(p, '.archon')), false);
+  assert.equal(fs.existsSync(path.join(p, '.agents')), false);
+});
+
+test('a collision refuses before writing anything', async () => {
+  const { dir: rel } = await buildRelease(builderProject());
+  const p = userProject();
+  writeFile(path.join(p, '.claude/skills/hb-core/mine.md'), 'user file\n');
+  assert.throws(() => install(p, rel), /collision: .*hb-core\/mine\.md/);
+  assert.equal(fs.existsSync(path.join(p, '.archon')), false);
+  assert.equal(readActive(p).release, null);
+});
+
+test('user developer_instructions are kept and reported', async () => {
+  const { dir: rel } = await buildRelease(builderProject());
+  const p = userProject();
+  writeFile(path.join(p, '.codex/config.toml'), 'developer_instructions = "mine"\n');
+  const res = install(p, rel);
+  assert.equal(fs.readFileSync(path.join(p, '.codex/config.toml'), 'utf8'), 'developer_instructions = "mine"\n');
+  assert.match(res.skipped.join(), /developer_instructions/);
+});
+
+test('retry after an interrupted activation adopts matching files', async () => {
+  const b = builderProject();
+  const { dir: rel } = await buildRelease(b);
+  const p = userProject();
+  install(p, rel, { activateNow: false });
+  const src = path.join(rel, 'claude/hb-core/hooks/hooks.json');
+  writeFile(path.join(p, '.claude/skills/hb-core/hooks/hooks.json'), fs.readFileSync(src));
+  const res = activate(p, readJson(path.join(rel, 'release.json')).id);
+  assert.equal(res.adopted, 1);
+  assert.deepEqual(verify(p), []);
+});
+
+test('candidates and component edits leave the active harness pinned; rollback restores it', async () => {
+  const b = builderProject();
+  const { dir: rel1 } = await buildRelease(b);
+  const p = userProject();
+  install(p, rel1);
+  const pinned = fs.readFileSync(path.join(p, '.agents/skills/my-skill/SKILL.md'), 'utf8');
+
+  writeFile(path.join(b, 'mine/my-skill/SKILL.md'), '---\nname: my-skill\ndescription: x\n---\nedited\n');
+  const { dir: rel2, id: id2 } = await buildRelease(b, { bump: 'minor' });
+  assert.equal(readActive(p).release, 'fixture-1.0.0');
+  assert.equal(fs.readFileSync(path.join(p, '.agents/skills/my-skill/SKILL.md'), 'utf8'), pinned);
+
+  install(p, rel2, { activateNow: false });
+  assert.equal(readActive(p).release, 'fixture-1.0.0');
+  activate(p, id2);
+  assert.match(fs.readFileSync(path.join(p, '.agents/skills/my-skill/SKILL.md'), 'utf8'), /edited/);
+  rollback(p);
+  assert.equal(readActive(p).release, 'fixture-1.0.0');
+  assert.equal(fs.readFileSync(path.join(p, '.agents/skills/my-skill/SKILL.md'), 'utf8'), pinned);
+  assert.deepEqual(readActive(p).history.map((h) => h.action), ['activate', 'activate', 'rollback']);
+});
+
+test('disabling a component only needs a manifest change', async () => {
+  const b = builderProject();
+  await buildRelease(b);
+  setComponent(b, 'read-guard', { enabled: false });
+  const { dir } = await buildRelease(b, { bump: 'patch' });
+  assert.equal(fs.existsSync(path.join(dir, 'claude/hb-read-guard')), false);
+  assert.equal(readJson(path.join(dir, 'release.json')).components['read-guard'].enabled, false);
+});
+
+test('edited owned files block rollback and survive uninstall', async () => {
+  const b = builderProject();
+  const { dir: rel1 } = await buildRelease(b);
+  writeFile(path.join(b, 'mine/my-skill/SKILL.md'), '---\nname: my-skill\ndescription: x\n---\nv2\n');
+  const { dir: rel2 } = await buildRelease(b, { bump: 'patch' });
+  const p = userProject();
+  install(p, rel1);
+  install(p, rel2);
+  const edited = path.join(p, '.agents/skills/my-skill/SKILL.md');
+  fs.appendFileSync(edited, 'local edit\n');
+  assert.match(verify(p).join(), /modified/);
+  assert.throws(() => rollback(p), /modified/);
+  assert.equal(readActive(p).release, 'fixture-1.0.1');
+  assert.deepEqual(uninstall(p).kept, ['.agents/skills/my-skill/SKILL.md']);
+  assert.match(fs.readFileSync(edited, 'utf8'), /local edit/);
+});
+
+test('a project extends a base and adds its own component', async () => {
+  const base = builderProject();
+  const p = userProject();
+  writeFile(path.join(p, 'extra/extra-skill/SKILL.md'), '---\nname: extra-skill\ndescription: x\n---\nx\n');
+  writeJson(path.join(p, 'harness.json'), {
+    name: 'child', version: '0.1.0', extends: path.join(base, 'harness.json'),
+    policy: { append: ['Project rule: always X.'] },
+    components: { extra: { kind: 'skills', source: { type: 'local', path: 'extra' } }, 'read-guard': null },
+  });
+  const { dir } = await buildRelease(p);
+  const release = readJson(path.join(dir, 'release.json'));
+  assert.ok(release.skills['extra-skill'] && release.skills['up-skill']);
+  assert.equal(release.components['read-guard'], undefined);
+  assert.match(fs.readFileSync(path.join(dir, 'policy.md'), 'utf8'), /Project rule/);
+});
+
+test('reuses an identical user skill instead of copying it', async () => {
+  const b = builderProject();
+  const m = readJson(path.join(b, 'harness.json'));
+  m.components.mine.reuse = 'user-if-identical';
+  writeJson(path.join(b, 'harness.json'), m);
+  const { dir } = await buildRelease(b);
+  const home = process.env.HB_HOME;
+  fs.cpSync(path.join(b, 'mine/my-skill'), path.join(home, '.agents/skills/my-skill'), { recursive: true });
+  const p = userProject();
+  assert.equal(install(p, dir).reused, 1);
+  assert.equal(fs.existsSync(path.join(p, '.agents/skills/my-skill')), false);
+  assert.ok(fs.existsSync(path.join(p, '.claude/skills/my-skill/SKILL.md')));
+  fs.rmSync(path.join(home, '.agents'), { recursive: true });
+});
+
+test('build rejects a skill outside the workflow allowlist', async () => {
+  const b = builderProject();
+  const wf = path.join(tmp, `wf-${++n}`);
+  fs.cpSync(components('workflows'), wf, { recursive: true });
+  fs.appendFileSync(path.join(wf, 'harness-selftest/harness-selftest.yaml'), '# {{skill:ds-ship}}\n');
+  const m = readJson(path.join(b, 'harness.json'));
+  m.components.workflows.source.path = wf;
+  writeJson(path.join(b, 'harness.json'), m);
+  await assert.rejects(buildRelease(b), /ds-ship is not in archon\.workflowSkills/);
+});
+
+test('gate rules reject skippable gates', () => {
+  const ok = '  - id: a # hb:gate\n    bash: x\n';
+  assert.deepEqual(checkGateRules('w', ok), ['a']);
+  assert.throws(() => checkGateRules('w', '  - id: a # hb:gate\n    when: "x"\n'), /must not use when/);
+  const conditional = '  - id: a\n    when: "x"\n  - id: b # hb:gate\n    depends_on: [a]\n';
+  assert.throws(() => checkGateRules('w', conditional), /conditional ancestors/);
+  assert.deepEqual(checkGateRules('w', `${conditional}    trigger_rule: all_done\n`), ['b']);
+  assert.throws(() => checkGateRules('w', '  - id: a\n'), /no # hb:gate/);
+});
+
+test('in-run gate passes on an activated project, including CRLF checkouts, and fails on drift', async () => {
+  const { dir: rel, id } = await buildRelease(builderProject());
+  const p = userProject();
+  install(p, rel);
+  const yaml = fs.readFileSync(path.join(p, '.archon/workflows/harness/harness-selftest/harness-selftest.yaml'), 'utf8');
+  const digest = yaml.match(/verify \S+ ([0-9a-f]{64})/)[1];
+  const gate = (...a) => spawnSync(process.execPath, ['.archon/workflows/harness/.shared/gate.mjs', ...a], { cwd: p, encoding: 'utf8' });
+  assert.equal(gate('verify', id, digest).status, 0);
+  const hooks = path.join(p, '.claude/skills/hb-core/hooks/hooks.json');
+  fs.writeFileSync(hooks, fs.readFileSync(hooks, 'utf8').replace(/\n/g, '\r\n'));
+  assert.equal(gate('verify', id, digest).status, 0);
+  fs.appendFileSync(hooks, ' ');
+  const bad = gate('verify', id, digest);
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /drifted/);
+  assert.match(gate('verify', 'other-1.0.0', digest).stderr, /activation not pushed/);
+});
+
+test('read-guard denies unbounded reads of large files only', () => {
+  const big = path.join(tmp, 'big.txt');
+  fs.writeFileSync(big, 'x\n'.repeat(600));
+  const small = path.join(tmp, 'small.txt');
+  fs.writeFileSync(small, 'x\n');
+  const hook = (input) => spawnSync(process.execPath, [path.join(components('read-guard'), 'hooks/guard.mjs')], { input: JSON.stringify({ tool_input: input }), encoding: 'utf8' });
+  assert.match(hook({ file_path: big }).stdout, /"deny"/);
+  assert.equal(hook({ file_path: big, offset: 1, limit: 10 }).stdout, '');
+  assert.equal(hook({ file_path: small }).stdout, '');
+  assert.equal(hook({ file_path: path.join(tmp, 'absent') }).status, 0);
+});

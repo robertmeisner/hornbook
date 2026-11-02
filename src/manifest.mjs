@@ -1,0 +1,67 @@
+import path from 'node:path';
+import { exists, readJson, writeJson } from './util.mjs';
+
+export const MANIFEST = 'harness.json';
+export const LOCK = 'harness.lock.json';
+const KINDS = new Set(['plugin', 'skills', 'workflows', 'policy', 'tool']);
+
+function absolutize(components, baseDir) {
+  for (const c of Object.values(components)) {
+    if (c?.source?.type === 'local') c.source.baseDir = baseDir;
+  }
+  return components;
+}
+
+const builderRoot = path.resolve(import.meta.dirname, '..');
+
+function resolveExtends(ref, baseDir) {
+  const file = ref.startsWith('hb:') ? path.join(builderRoot, 'profiles', ref.slice(3)) : path.resolve(baseDir, ref);
+  return exists(path.join(file, MANIFEST)) ? path.join(file, MANIFEST) : file;
+}
+
+// Merge order is base first, then the extending project; components merge by id.
+export function loadManifest(projectDir) {
+  const load = (file) => {
+    const raw = readJson(file);
+    const dir = path.dirname(file);
+    const own = { ...raw, components: absolutize(structuredClone(raw.components ?? {}), dir) };
+    if (!raw.extends) {
+      own.components = Object.fromEntries(Object.entries(own.components).filter(([, c]) => c));
+      return own;
+    }
+    const base = load(resolveExtends(raw.extends, dir));
+    const components = { ...base.components };
+    for (const [id, c] of Object.entries(own.components)) {
+      if (c === null) delete components[id];
+      else components[id] = { ...components[id], ...c };
+    }
+    return {
+      ...base,
+      ...own,
+      components,
+      archon: { ...base.archon, ...own.archon },
+      checks: { ...base.checks, ...own.checks },
+      policy: { append: [...(base.policy?.append ?? []), ...(own.policy?.append ?? [])] },
+    };
+  };
+  const manifest = load(path.join(projectDir, MANIFEST));
+  validate(manifest);
+  return manifest;
+}
+
+export function validate(m) {
+  const fail = (msg) => {
+    throw new Error(`${MANIFEST}: ${msg}`);
+  };
+  if (!m.name) fail('name is required');
+  if (!/^\d+\.\d+\.\d+$/.test(m.version ?? '')) fail('version must be x.y.z');
+  for (const [id, c] of Object.entries(m.components)) {
+    if (!KINDS.has(c.kind)) fail(`${id}: unknown kind ${c.kind}`);
+    if (!['git', 'local', 'github-release'].includes(c.source?.type)) fail(`${id}: unknown source type`);
+    if (c.kind === 'tool' && c.source.type !== 'github-release') fail(`${id}: tools need a github-release source`);
+    if (c.source.type === 'github-release' && !c.assets) fail(`${id}: assets required`);
+  }
+}
+
+export const readProjectManifest = (dir) => readJson(path.join(dir, MANIFEST));
+export const writeProjectManifest = (dir, m) => writeJson(path.join(dir, MANIFEST), m);

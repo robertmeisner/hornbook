@@ -1,0 +1,30 @@
+name: harness-selftest
+description: Proves the harness gates without any model. A message containing FAIL makes the required check fail, which must block every later stage.
+provider: {{provider}}
+nodes:
+  - id: provenance # hb:gate
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-selftest selftest
+
+  - id: required-check # hb:gate
+    depends_on: [provenance]
+    bash: |
+      set -euo pipefail
+      case "$ARGUMENTS" in
+        *FAIL*) echo "deliberate failure requested" >&2; exit 7 ;;
+      esac
+      node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
+
+  - id: after-check
+    depends_on: [required-check]
+    bash: |
+      set -euo pipefail
+      echo "reached after-check"
+
+  - id: final-gate # hb:gate
+    depends_on: [after-check]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}

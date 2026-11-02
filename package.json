@@ -1,0 +1,12 @@
+{
+  "name": "dev-harness",
+  "version": "0.1.0",
+  "description": "Builds versioned, locally installable AI coding harnesses from remote and local components.",
+  "type": "module",
+  "bin": { "hb": "bin/hb.mjs" },
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "MIT"
+}

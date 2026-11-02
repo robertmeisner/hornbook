@@ -61,6 +61,8 @@ nodes:
         Design review: $design-review.output.findings
         Previous iteration: $LOOP_PREV_OUTPUT
 
+        You are the bounded implementer for this stage. Design review findings are inputs: resolve each one in your implementation with the simplest correct choice, and record any choice in the commit message. They are not a reason to stop.
+
         Use {{skill:ponytail}} and {{skill:ds-principles}}. Implement the plan with tests. Run the checks closest to your change. Commit your work on this branch. Do not edit generated harness paths.
 
   - id: verify # hb:gate
@@ -99,8 +101,8 @@ nodes:
       Fix these review findings and nothing else, then commit: $review.output.findings
 
   - id: recheck
-    depends_on: [fix]
-    when: "$review.output.verdict == 'changes'"
+    depends_on: [review, fix]
+    trigger_rule: none_failed_min_one_success
     context: fresh
     mutates_checkout: false
     systemPrompt: {{policy}}
@@ -112,16 +114,18 @@ nodes:
       required: [verdict, findings]
       additionalProperties: false
     prompt: |
-      You have no earlier context. Check whether the latest commits on this branch fix these findings, without new material problems: $review.output.findings
+      You have no earlier context. The first reviewer's verdict was $review.output.verdict with these findings: $review.output.findings
+
+      If that verdict was approve, reply with verdict approve and do nothing else. Otherwise check whether the latest commits on this branch fix those findings, without new material problems. Do not edit anything.
 
   - id: final-gate # hb:gate
-    depends_on: [review, recheck]
+    depends_on: [recheck]
     trigger_rule: all_done
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
-      review=$review.output.verdict
-      recheck=$recheck.output.verdict
-      test "$review" = approve || test "$recheck" = approve
+      verdict=$recheck.output.verdict
+      test "$verdict" = approve

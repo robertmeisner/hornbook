@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.2.0 35b817d2790bd5d34aa1838c7e5f05c09d75d8de280066992e5bbc21406269a0
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.3.0 8574fdb53626e8d558007dbe004a5419e325eeb563699916236d5226695b74ef
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
 
   - id: plan
@@ -41,16 +41,19 @@ nodes:
     depends_on: [design-review]
     bash: |
       set -euo pipefail
-      test "$design-review.output.verdict" != reject
+      verdict=$design-review.output.verdict
+      test -n "$verdict"
+      test "$verdict" != reject
 
   - id: implement
     depends_on: [design-gate]
-    systemPrompt: "# Effective harness policy\n\nThis is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.\n\n- Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.\n- Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.\n- Quiet tools: use targeted searches and line ranges, avoid rereading unchanged content, and run the checks closest to the change first. Full logs stay in run artifacts.\n- RTK: where the host hook is active, commands are rewritten automatically. Use a plain command only when RTK rejects it before the command runs. Never repeat a command that may already have had side effects. `rtk proxy <cmd>` gives raw output.\n- Orchestration: Archon owns the outer workflow, run state and retry limits. A workflow node does its assigned stage once. It does not start sessions, spawn orchestration skills or run its own review loop.\n- Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated. Change the component source and build a new release instead.\n- Secrets stay out of run records, logs and commits.\n"
     loop:
       fresh_context: true
       max_iterations: 3
-      until_bash: node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
+      until_bash: node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
       prompt: |
+        Read and follow .archon/workflows/harness/.shared/policy.md first.
+
         Task: $ARGUMENTS
 
         Plan: $ARTIFACTS_DIR/plan.md
@@ -63,6 +66,7 @@ nodes:
     depends_on: [implement]
     bash: |
       set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
 
   - id: review
@@ -113,7 +117,9 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.2.0 35b817d2790bd5d34aa1838c7e5f05c09d75d8de280066992e5bbc21406269a0
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.3.0 8574fdb53626e8d558007dbe004a5419e325eeb563699916236d5226695b74ef
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
-      test "$review.output.verdict" = approve || test "$recheck.output.verdict" = approve
+      review=$review.output.verdict
+      recheck=$recheck.output.verdict
+      test "$review" = approve || test "$recheck" = approve

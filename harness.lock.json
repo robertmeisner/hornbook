@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "dev-harness",
-  "fingerprint": "267b0d1a414325337758585680c1c31366d7880c6164dd4f72e28387f7dc3015",
+  "fingerprint": "29b4d4ae8cb554f12a05ea0e4e0caa4b580ea5e32b76a7f1c65f64616375282d",
   "components": {
     "archon": {
       "kind": "tool",
@@ -110,7 +110,7 @@
         "path": "../../components/core"
       },
       "version": "local-6e55714aa67e",
-      "commit": "be125bb67c66ca4bb15b30db5e63e0704dc20788",
+      "commit": "4dcc05cefb16506a87c71113c183297ee7bda843",
       "snapshot": "git+content",
       "treeSha256": "6e55714aa67e956ef8623a8f1cf99cc2ce26e0db40893aee4fbf9ca809154d19",
       "license": "project"
@@ -122,7 +122,7 @@
         "path": "../../components/read-guard"
       },
       "version": "local-2d83f7831a25",
-      "commit": "be125bb67c66ca4bb15b30db5e63e0704dc20788",
+      "commit": "4dcc05cefb16506a87c71113c183297ee7bda843",
       "snapshot": "git+content",
       "treeSha256": "2d83f7831a253080378573441d78bae8fc905c0b59cbfcf1db22dd1c33a5c1e3",
       "license": "project"
@@ -134,7 +134,7 @@
         "path": "../../components/policy"
       },
       "version": "local-b001d2e444ff",
-      "commit": "be125bb67c66ca4bb15b30db5e63e0704dc20788",
+      "commit": "4dcc05cefb16506a87c71113c183297ee7bda843",
       "snapshot": "git+content",
       "treeSha256": "b001d2e444ffb705347983761920d54bf8ba662dfa000f7612c35f91d1394443",
       "license": "project"
@@ -146,8 +146,8 @@
         "path": "../../components/workflows"
       },
       "version": "local-e74ccc4539bb",
-      "commit": null,
-      "snapshot": "content",
+      "commit": "4dcc05cefb16506a87c71113c183297ee7bda843",
+      "snapshot": "git+content",
       "treeSha256": "e74ccc4539bb80af1d0f1b6d1eec1153e66b0a67cd3e3ea8d87099ec2b5941df",
       "license": "project"
     }

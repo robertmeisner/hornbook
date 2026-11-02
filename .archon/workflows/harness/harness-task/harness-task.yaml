@@ -3,13 +3,11 @@ description: Plan, design review, implement until checks pass, fresh-context rev
 provider: codex
 model: gpt-6.1-terra
 effort: medium
-budget:
-  max_work_units: 24
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.1.0 f9cab50a33d564d32abf363f3e0ac5f9a0efeabd0f3f86724b12316163b572c1
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.2.0 35b817d2790bd5d34aa1838c7e5f05c09d75d8de280066992e5bbc21406269a0
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
 
   - id: plan
@@ -115,7 +113,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.1.0 f9cab50a33d564d32abf363f3e0ac5f9a0efeabd0f3f86724b12316163b572c1
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.2.0 35b817d2790bd5d34aa1838c7e5f05c09d75d8de280066992e5bbc21406269a0
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
       test "$review.output.verdict" = approve || test "$recheck.output.verdict" = approve

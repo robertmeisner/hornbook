@@ -150,7 +150,7 @@ export function diffLocks(before = {}, after = {}) {
     const [a, b] = [before[id], after[id]];
     if (!a) lines.push(`+ ${id} ${b.version}`);
     else if (!b) lines.push(`- ${id} ${a.version}`);
-    else if (a.version !== b.version || a.commit !== b.commit || a.treeSha256 !== b.treeSha256) {
+    else if (a.version !== b.version || a.treeSha256 !== b.treeSha256 || (b.source.type !== 'local' && a.commit !== b.commit)) {
       lines.push(`~ ${id} ${a.version} -> ${b.version}`);
     }
   }

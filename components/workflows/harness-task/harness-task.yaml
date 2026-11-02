@@ -3,8 +3,6 @@ description: Plan, design review, implement until checks pass, fresh-context rev
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}
-budget:
-  max_work_units: 24
 nodes:
   - id: provenance # hb:gate
     bash: |

@@ -331,10 +331,14 @@ test('read-guard denies unbounded reads of large files only', () => {
 
 test('clone sync preserves tracked state and local ownership', async () => {
   const { dir: rel } = await buildRelease(builderProject());
-  for (const mode of ['absent', 'tracked', 'conflict', 'becomes-tracked']) {
+  for (const mode of ['absent', 'tracked', 'conflict', 'becomes-tracked', 'legacy-ignore']) {
     const p = userProject();
     fs.rmSync(path.join(p, '.codex/config.toml'));
     install(p, rel);
+    if (mode === 'legacy-ignore') {
+      const ignore = path.join(p, '.harness/.gitignore');
+      fs.writeFileSync(ignore, fs.readFileSync(ignore, 'utf8').replace('local.json\n', ''));
+    }
     const config = path.join(p, '.codex/config.toml');
     if (mode === 'absent') fs.rmSync(config);
     if (mode === 'conflict') writeFile(config, 'model = "other"\n');
@@ -345,7 +349,7 @@ test('clone sync preserves tracked state and local ownership', async () => {
     sh(p, 'add', '-A');
     sh(p, 'commit', '-qm', 'fixture');
     const tracked = mode === 'absent' ? null : fs.readFileSync(config, 'utf8');
-    const state = snapshot(p, ['.harness/ledger.json', '.harness/active.json']);
+    const state = snapshot(p, ['.harness/ledger.json', '.harness/active.json', '.harness/.gitignore']);
     assert.equal(readJson(path.join(p, '.harness/ledger.json')).entries, undefined);
     for (let i = 0; i < 2; i++) {
       const result = syncLocal(p);

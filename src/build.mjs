@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCK, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
-import { copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
+import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
 export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const builderVersion = () => readJson(path.join(builderRoot, 'package.json')).version;
@@ -110,7 +110,7 @@ export async function buildRelease(dir, { bump, outDir } = {}) {
   if (bump) bumpVersion(dir, bump);
   const { manifest, lock, diff } = await lockProject(dir);
   const id = `${manifest.name}-${manifest.version}`;
-  const out = path.resolve(outDir ?? path.join(dir, 'dist/releases'), id);
+  const out = path.resolve(outDir ?? path.join(dir, '.harness/build'), id);
   const tmp = `${out}.tmp`;
   fs.rmSync(tmp, { recursive: true, force: true });
 
@@ -192,7 +192,7 @@ export async function buildRelease(dir, { bump, outDir } = {}) {
     if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
     return { id, dir: out, diff, unchanged: true };
   }
-  fs.mkdirSync(path.dirname(out), { recursive: true });
+  writeFile(path.join(dir, '.harness/.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);
   return { id, dir: out, diff, unchanged: false };
 }

@@ -24,6 +24,9 @@ function addLocalRemote(dir) {
     run('git', ['init', '-q', '--bare', bare]);
   }
   run('git', ['remote', 'add', 'origin', bare], { cwd: dir });
+  const branch = git(dir, 'branch', '--show-current').stdout.trim();
+  // Archon needs origin/HEAD to pick a worktree base.
+  if (git(dir, 'push', '-q', '-u', 'origin', branch).ok) git(dir, 'remote', 'set-head', 'origin', branch);
   return bare;
 }
 

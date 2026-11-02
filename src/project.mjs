@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { toolInstalled, toolPath } from './tools.mjs';
-import { copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
+import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
 
 const stateDir = (p) => path.join(p, '.harness');
 const releasesDir = (p) => path.join(stateDir(p), 'releases');
@@ -154,7 +154,7 @@ export function activate(project, id, { force = false, action = 'activate' } = {
 
   const active = readActive(project);
   writeJson(pendingFile(project), { target: id, from: active.release, action });
-  writeFile(path.join(stateDir(project), '.gitignore'), 'releases/\npending.json\nruns.jsonl\nlast-run.log\n');
+  writeFile(path.join(stateDir(project), '.gitignore'), HARNESS_GITIGNORE);
   for (const rel of stale) {
     fs.rmSync(path.join(project, rel));
     pruneEmptyDirs(project, rel);

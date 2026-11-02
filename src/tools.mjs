@@ -25,7 +25,9 @@ export async function installTool(name, tool) {
   const file = path.join(dir, asset.name);
   fs.writeFileSync(file, bytes);
   if (/\.(zip|tar\.gz)$/.test(asset.name)) {
-    run('tar', ['-xf', asset.name], { cwd: dir });
+    // Git for Windows puts a GNU tar on PATH that cannot read zip files.
+    const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
+    run(tar, ['-xf', asset.name], { cwd: dir });
     fs.rmSync(file);
   }
   const bin = toolPath(name, tool);

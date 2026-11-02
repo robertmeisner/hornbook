@@ -49,7 +49,7 @@ nodes:
   - id: implement
     depends_on: [design-gate]
     loop:
-      fresh_context: true
+      fresh_context: false
       max_iterations: 3
       until_bash: node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
       prompt: |
@@ -63,7 +63,9 @@ nodes:
 
         You are the bounded implementer for this stage. Design review findings are inputs: resolve each one in your implementation with the simplest correct choice, and record any choice in the commit message. They are not a reason to stop.
 
-        Use {{skill:ponytail}} and {{skill:ds-principles}}. Implement the plan with tests. Run the checks closest to your change. Commit your work on this branch. Do not edit generated harness paths.
+        Use {{skill:ponytail}} and {{skill:ds-principles}}. Implement the plan with tests. Run the checks closest to your change. Do not edit generated harness paths.
+
+        The deliverable of this stage is a commit on this branch. Edit the files now and commit before you end your turn. A reply without a commit fails this stage. If a command fails, fix the command and continue.
 
   - id: verify # hb:gate
     depends_on: [implement]

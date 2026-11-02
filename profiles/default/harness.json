@@ -5,7 +5,7 @@
   "archon": {
     "provider": "codex",
     "model": "gpt-6.1-terra",
-    "effort": "medium",
+    "effort": "high",
     "workflowSkills": ["ds-blueprint", "ds-principles", "ds-blast-radius", "ds-explain", "ponytail"]
   },
   "checks": {},

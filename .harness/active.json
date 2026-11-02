@@ -1,10 +1,10 @@
 {
-  "release": "dev-harness-0.5.0",
-  "lockFingerprint": "c07aff841dda1befa045b5e5eae59132d99bc7c4e368847aa5178bf7d093a39f",
+  "release": "dev-harness-0.6.0",
+  "lockFingerprint": "077bd0a62b083f0c4df64ac8c6f3ea97f2c997aaf53f6f744fcf64ed33880103",
   "builder": {
-    "version": "0.2.0",
-    "fingerprint": "a1b771b4285036e46ce179d139222ea0ceb626c6394c276ff1c1d6eb27de183c",
-    "revision": "073483a655ff375e3d46f14d95f4d6bcc031b91f"
+    "version": "0.3.0",
+    "fingerprint": "c813e0224c91379c698130413dd20572bdfb11b26f71a9cda2bccf3a436ff416",
+    "revision": "cedebf291879dc7473f06f32504acf24c2298ce0"
   },
   "previous": null,
   "history": []

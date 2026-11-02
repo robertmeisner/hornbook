@@ -108,7 +108,18 @@ function applyCodexHook(project, command, skipped) {
   const hook = { matcher: 'Bash', hooks: [{ type: 'command', command }] };
   if (!JSON.stringify(data.hooks.PreToolUse).includes(JSON.stringify(command))) data.hooks.PreToolUse.push(hook);
   writeJson(file, data);
+  setGitExclude(project, rel, true);
   return { file: rel, kind: 'codex-hook', command, created: !existed };
+}
+
+// The hook holds an absolute tool path, so it must not reach a commit.
+function setGitExclude(project, rel, present) {
+  const res = git(project, 'rev-parse', '--git-path', 'info/exclude');
+  if (!res.ok) return;
+  const file = path.resolve(project, res.stdout.trim());
+  const lines = (exists(file) ? fs.readFileSync(file, 'utf8') : '').split('\n').filter((l) => l !== rel);
+  if (present) lines.splice(Math.max(lines.length - 1, 0), 0, rel);
+  writeFile(file, lines.join('\n'));
 }
 
 function revertEntries(project, entries, warnings) {
@@ -126,6 +137,7 @@ function revertEntries(project, entries, warnings) {
       if (!list.length) delete data.hooks?.PreToolUse;
       if (e.created && !Object.keys(data.hooks ?? {}).length && Object.keys(data).length <= 1) fs.rmSync(file);
       else writeJson(file, data);
+      setGitExclude(project, e.file, false);
     } else warnings.push(`unknown entry kind ${e.kind}`);
     pruneEmptyDirs(project, e.file);
   }

@@ -2,12 +2,12 @@ name: harness-task
 description: Plan, design review, implement until checks pass, fresh-context review, one fix pass, final gate. Use for substantive repository changes; not for questions.
 provider: codex
 model: gpt-6.1-terra
-effort: medium
+effort: high
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.4.0 0dd3fc2cbb9aa0f327377889f70aa5618b1589666a5486eebf58ee9073dfcbba
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.5.0 96aa8e1a5c2ee1f0871a3d1fa52a1eb6dbe487e3da504af9f16d97d710ba18c8
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
 
   - id: plan
@@ -48,7 +48,7 @@ nodes:
   - id: implement
     depends_on: [design-gate]
     loop:
-      fresh_context: true
+      fresh_context: false
       max_iterations: 3
       until_bash: node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
       prompt: |
@@ -62,7 +62,9 @@ nodes:
 
         You are the bounded implementer for this stage. Design review findings are inputs: resolve each one in your implementation with the simplest correct choice, and record any choice in the commit message. They are not a reason to stop.
 
-        Use $ponytail and $ds-principles. Implement the plan with tests. Run the checks closest to your change. Commit your work on this branch. Do not edit generated harness paths.
+        Use $ponytail and $ds-principles. Implement the plan with tests. Run the checks closest to your change. Do not edit generated harness paths.
+
+        The deliverable of this stage is a commit on this branch. Edit the files now and commit before you end your turn. A reply without a commit fails this stage. If a command fails, fix the command and continue.
 
   - id: verify # hb:gate
     depends_on: [implement]
@@ -121,7 +123,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.4.0 0dd3fc2cbb9aa0f327377889f70aa5618b1589666a5486eebf58ee9073dfcbba
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.5.0 96aa8e1a5c2ee1f0871a3d1fa52a1eb6dbe487e3da504af9f16d97d710ba18c8
       node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

@@ -116,9 +116,11 @@ nodes:
       required: [verdict, findings]
       additionalProperties: false
     prompt: |
-      You have no earlier context. The first reviewer's verdict was $review.output.verdict with these findings: $review.output.findings
+      You have no earlier context. Task: $ARGUMENTS
 
-      If that verdict was approve, reply with verdict approve and do nothing else. Otherwise check whether the latest commits on this branch fix those findings, without new material problems. Do not edit anything.
+      The first reviewer's verdict was $review.output.verdict with these findings: $review.output.findings
+
+      If that verdict was approve, reply with verdict approve and do nothing else. Otherwise check whether the latest commits on this branch fix those findings, without new material problems inside the task's scope. Anything the task excludes is not a finding. Do not edit anything.
 
   - id: final-gate # hb:gate
     depends_on: [recheck]

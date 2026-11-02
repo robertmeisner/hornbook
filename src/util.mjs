@@ -1,0 +1,77 @@
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export const userHome = () => process.env.HB_HOME ?? os.homedir();
+export const storeDir = () => path.join(userHome(), '.dev-harness');
+
+export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+
+// Line endings are normalized because core.autocrlf rewrites bytes on checkout.
+export function hashFile(file) {
+  return sha256(fs.readFileSync(file).toString('latin1').replace(/\r\n/g, '\n'));
+}
+
+export const exists = (p) => fs.existsSync(p);
+
+export function readJson(file, fallback) {
+  if (fallback !== undefined && !exists(file)) return fallback;
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+export function writeFile(file, content) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+}
+
+export const writeJson = (file, data) => writeFile(file, JSON.stringify(data, null, 2) + '\n');
+
+export function copyFile(from, to) {
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.copyFileSync(from, to);
+}
+
+// Sorted POSIX-style relative paths of every file under dir.
+export function walk(dir, skip = new Set(['.git', 'node_modules'])) {
+  const out = [];
+  const visit = (rel) => {
+    for (const entry of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+      if (skip.has(entry.name)) continue;
+      const child = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) visit(child);
+      else out.push(child);
+    }
+  };
+  if (exists(dir)) visit('');
+  return out.sort();
+}
+
+export function treeHash(dir, files = walk(dir)) {
+  return sha256(files.map((f) => `${f}\0${hashFile(path.join(dir, f))}\n`).join(''));
+}
+
+export function copyTree(from, to, files = walk(from)) {
+  for (const f of files) copyFile(path.join(from, f), path.join(to, f));
+}
+
+export function pruneEmptyDirs(root, rel) {
+  for (let d = path.dirname(rel); d !== '.' && d !== ''; d = path.dirname(d)) {
+    const full = path.join(root, d);
+    if (!exists(full) || fs.readdirSync(full).length) return;
+    fs.rmdirSync(full);
+  }
+}
+
+export function run(cmd, args, opts = {}) {
+  const { allowFail, ...spawnOpts } = opts;
+  const res = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...spawnOpts });
+  if (res.error && !allowFail) throw new Error(`${cmd}: ${res.error.message}`);
+  if (res.status !== 0 && !allowFail) {
+    throw new Error(`${cmd} ${args.join(' ')} exited ${res.status}: ${(res.stderr ?? '').trim().slice(-800)}`);
+  }
+  return { ok: res.status === 0, status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
+}
+
+export const git = (cwd, ...args) => run('git', args, { cwd, allowFail: true });

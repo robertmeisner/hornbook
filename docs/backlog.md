@@ -1,0 +1,37 @@
+# Backlog
+
+This is the project's one authoritative task record.
+
+## DH-1: Modular AI harness builder, self-hosted
+
+- **State:** IMPLEMENTING (READY recorded below)
+- **Outcome:** `hb` builds versioned harnesses from remote and local components, installs them additively into any project, and develops itself under an installed release.
+- **PO / acceptance owner:** Robert (requester; no other PO or delegation was appointed).
+- **Implementation / integration:** Claude Code coordinating session, this repository.
+- **Baseline:** empty directory, `requirements.md` of 0 bytes, no git history.
+- **Scope:** sections 1 to 11 of the request, plus: never overwrite `AGENTS.md`; projects can extend the harness; own tools inspired by upstream are allowed where upstream cannot run.
+- **Excluded:** pushing to GitHub, global agent settings, external paid services.
+- **Acceptance:** section 10 criteria, evidence in `docs/evidence.md`.
+- **Design:** `docs/decision-record.md`.
+
+### Receipts
+
+**R1. Grill, decision record v1, 2026-11-02.** Two actual subagents with fresh context: lifecycle and additive safety; scope and enforcement. Coordinator adjudicated:
+
+| Finding | Disposition |
+|---|---|
+| Marketplace names are per user; scope contradiction | Accepted. Replaced by tracked skills-directory plugins (tested). |
+| Drift hash fails with `core.autocrlf` | Accepted. Hashes normalize CRLF. |
+| Activation does not reach unpushed worktrees; gate self-attesting | Accepted. Release id and digest in generated workflows; host post-run verdict; claim is tamper-evident only. |
+| No transaction; crash wedges retry | Accepted. Preflight, `pending.json`, adoption, `active.json` last. |
+| Existing Codex config means refusal; hooks trust; ignore rules; team clones; modified files | Accepted. Entry-level ownership, non-gating Codex hooks, `check-ignore` report, `hb sync`, `--force`. |
+| Codex policy and hooks not delivered in Archon | Accepted. Per-node `systemPrompt`; hooks marked unavailable there. |
+| Skipped nodes do not fail a run; `evidence_policy` is presence-only | Accepted. Gate rules enforced at build. |
+| Run record and capability matrix missing | Accepted. Added. |
+| Nested loops; unenumerated skills; Ponytail undecided | Accepted. Allowlist, workflow-safe subset, Ponytail is the lean-rule source. |
+| APM rejected on wrong grounds | Accepted. Row corrected after a real spike. Decision unchanged, with stated reasons. |
+| read-guard should be deferred | Rejected. The user asked for own inspired tools. Kept small, labelled unmeasured, disableable. |
+
+**R2. Targeted recheck, v2, same reviewer.** Findings 1 to 8 and 10 resolved, 9 partly open (how a teammate obtains `hb`). New, accepted as doctor checks: same-named plugin shadows `hb-*` silently; tracked `.claude/skills` stops read-through of personal untracked skills in worktrees; desktop worktrees load the main checkout's copy. No blockers remain.
+
+**READY, 2026-11-02.** Outcome, ownership, baseline, criteria and route are recorded above. Implementation is in the session's working directory; there is no other integration target.

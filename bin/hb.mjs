@@ -1,0 +1,103 @@
+#!/usr/bin/env node
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { runWorkflow, serve, installTools, archonBin, archonEnv } from '../src/archon.mjs';
+import { buildRelease, builderIdentity, lockProject } from '../src/build.mjs';
+import { addComponent, initProject, setComponent } from '../src/edit.mjs';
+import { doctor, printDoctor } from '../src/doctor.mjs';
+import { activate, install, readActive, releasePath, rollback, uninstall, verify } from '../src/project.mjs';
+import { exists, run } from '../src/util.mjs';
+
+const USAGE = `hb <command> [--project dir]
+
+  init [--local-remote]                 write harness.json for this project
+  apply                                 init if needed, build, install, activate
+  build [--bump patch|minor|major]      build a candidate release; activates nothing
+  update [component...]                 re-resolve remote versions and show the diff
+  install <release-dir> [--no-activate] add a release to the project
+  activate <release-id> [--force]       make an installed release active
+  rollback [--to <release-id>]          return to the previous release
+  uninstall                             remove harness-owned content
+  doctor [--json]                       report components, drift and blockers
+  tools                                 install pinned tools for the active release
+  sync                                  tools plus machine-local entries, for a fresh clone
+  component add <id> <kind> (--git owner/repo | --local path) [--path sub]
+  component remove|enable|disable <id>
+  component set <id> <key> <json>
+  run <workflow> <message> [--branch b] [--no-worktree]
+  ui [--port n]                         open Archon's Web UI server
+  version`;
+
+const { values: opts, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
+    'no-activate': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
+    port: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' },
+  },
+});
+const [cmd, ...args] = positionals;
+const project = path.resolve(opts.project ?? '.');
+const show = (o) => console.log(JSON.stringify(o, null, 2));
+
+const commands = {
+  init: () => show(initProject(project, { localRemote: opts['local-remote'] })),
+  async apply() {
+    if (!exists(path.join(project, 'harness.json'))) initProject(project, {});
+    const built = await buildRelease(project);
+    show(install(project, built.dir, { force: opts.force }));
+  },
+  async build() {
+    const b = await buildRelease(project, { bump: opts.bump });
+    show({ release: b.id, dir: b.dir, unchanged: b.unchanged, lockDiff: b.diff });
+  },
+  async update() {
+    const { diff, lock } = await lockProject(project, { refresh: true, only: args });
+    show({ lockFingerprint: lock.fingerprint, changes: diff });
+  },
+  install: () => show(install(project, path.resolve(args[0]), { activateNow: !opts['no-activate'], force: opts.force })),
+  activate: () => show(activate(project, args[0], { force: opts.force })),
+  rollback: () => show(rollback(project, { to: opts.to, force: opts.force })),
+  uninstall: () => show(uninstall(project)),
+  doctor() {
+    const r = doctor(project);
+    if (opts.json) show(r);
+    else printDoctor(r);
+    if (r.drift.length) process.exitCode = 1;
+  },
+  async tools() { show(await installTools(project)); },
+  async sync() {
+    const tools = await installTools(project);
+    show({ tools, ...activate(project, readActive(project).release, { action: 'sync' }) });
+  },
+  component() {
+    const [sub, id, ...rest] = args;
+    if (sub === 'add') addComponent(project, id, rest[0], { git: opts.git, local: opts.local, path: opts.path });
+    else if (sub === 'remove') setComponent(project, id, null);
+    else if (sub === 'enable') setComponent(project, id, { enabled: true });
+    else if (sub === 'disable') setComponent(project, id, { enabled: false });
+    else if (sub === 'set') setComponent(project, id, { [rest[0]]: JSON.parse(rest[1]) });
+    else throw new Error(USAGE);
+    console.log(`harness.json updated; run hb build to produce a candidate`);
+  },
+  async run() {
+    const r = await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'] });
+    show({ run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: r.tokens });
+    if (r.verdict !== 'passed') process.exitCode = 1;
+  },
+  async ui() { process.exitCode = await serve(project, opts.port); },
+  version: () => show({ builder: builderIdentity(), activeHarness: readActive(project).release }),
+};
+
+const handler = commands[cmd];
+if (!handler) {
+  console.log(USAGE);
+  process.exitCode = cmd ? 2 : 0;
+} else {
+  try {
+    await handler();
+  } catch (err) {
+    console.error(`hb: ${err.message}`);
+    process.exitCode = 1;
+  }
+}

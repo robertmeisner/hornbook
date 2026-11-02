@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { buildRelease, checkGateRules, lockProject } from '../src/build.mjs';
+import { doctor, skillWarnings } from '../src/doctor.mjs';
 import { setComponent } from '../src/edit.mjs';
 import { activate, install, readActive, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { latestStable } from '../src/resolve.mjs';
@@ -78,6 +79,38 @@ before(() => {
   upstream(path.join(tmp, 'up'));
 });
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+test('skill warnings cover untracked and shadowed skills', () => {
+  const p = userProject();
+  const skill = (name, content = 'project') => writeFile(path.join(p, `.claude/skills/${name}/SKILL.md`), content);
+  const personal = (name, content) => writeFile(path.join(process.env.HB_HOME, `.claude/skills/${name}/SKILL.md`), content);
+  skill('tracked');
+  skill('owned');
+  skill('same');
+  skill('hb-plugin');
+  personal('owned', 'different');
+  personal('same', 'project');
+  personal('hb-plugin', 'different');
+  personal('missing', 'different');
+  const ledger = { files: Object.fromEntries(['owned/SKILL.md', 'owned/extra', 'same/SKILL.md', 'hb-plugin/SKILL.md', 'missing/SKILL.md'].map((f) => [`.claude/skills/${f}`, 'hash'])) };
+  assert.deepEqual(skillWarnings(p, ledger).length, 1);
+  assert.match(skillWarnings(p, ledger)[0], /personal skill owned.*takes precedence.*different content/);
+  sh(p, 'init', '-q');
+  sh(p, 'add', '.claude/skills/tracked/SKILL.md');
+  const warnings = skillWarnings(p, ledger);
+  assert.equal(warnings.length, 2);
+  assert.match(warnings[0], /user-skill.*missing from git worktrees.*Claude Code.*main checkout/);
+  assert.match(warnings[1], /personal skill owned/);
+  sh(p, 'add', '.claude/skills/user-skill/SKILL.md');
+  personal('owned', 'project');
+  assert.deepEqual(skillWarnings(p, ledger), []);
+});
+
+test('skill warnings appear in doctor without an active release', () => {
+  const p = userProject();
+  sh(p, 'init', '-q');
+  assert.match(doctor(p).warnings.join('\n'), /user-skill.*missing from git worktrees/);
+});
 
 test('picks the newest stable tag inside the constraint', () => {
   const refs = 'a\trefs/tags/v1.0.0\nb\trefs/tags/v1.2.0\nc\trefs/tags/v1.2.0^{}\nd\trefs/tags/v2.0.0\ne\trefs/tags/v2.1.0-rc.1\nf\trefs/tags/dev-9.9.9\n';

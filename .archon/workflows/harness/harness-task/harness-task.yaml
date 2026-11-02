@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.5.0 96aa8e1a5c2ee1f0871a3d1fa52a1eb6dbe487e3da504af9f16d97d710ba18c8
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.6.0 5ab01f34218c45c2b989c3b44be1ed1c543abe3f8ee344ec1a502dd4bf71c923
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
 
   - id: plan
@@ -114,16 +114,18 @@ nodes:
       required: [verdict, findings]
       additionalProperties: false
     prompt: |
-      You have no earlier context. The first reviewer's verdict was $review.output.verdict with these findings: $review.output.findings
+      You have no earlier context. Task: $ARGUMENTS
 
-      If that verdict was approve, reply with verdict approve and do nothing else. Otherwise check whether the latest commits on this branch fix those findings, without new material problems. Do not edit anything.
+      The first reviewer's verdict was $review.output.verdict with these findings: $review.output.findings
+
+      If that verdict was approve, reply with verdict approve and do nothing else. Otherwise check whether the latest commits on this branch fix those findings, without new material problems inside the task's scope. Anything the task excludes is not a finding. Do not edit anything.
 
   - id: final-gate # hb:gate
     depends_on: [recheck]
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.5.0 96aa8e1a5c2ee1f0871a3d1fa52a1eb6dbe487e3da504af9f16d97d710ba18c8
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.6.0 5ab01f34218c45c2b989c3b44be1ed1c543abe3f8ee344ec1a502dd4bf71c923
       node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

@@ -42,17 +42,19 @@ nodes:
     depends_on: [design-review]
     bash: |
       set -euo pipefail
-      test "$design-review.output.verdict" != reject
+      verdict=$design-review.output.verdict
+      test -n "$verdict"
+      test "$verdict" != reject
 
   - id: implement
     depends_on: [design-gate]
-    systemPrompt: {{policy}}
-    #hb-claude skills: [ponytail, ds-principles]
     loop:
       fresh_context: true
       max_iterations: 3
-      until_bash: node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
+      until_bash: node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
       prompt: |
+        Read and follow .archon/workflows/harness/.shared/policy.md first.
+
         Task: $ARGUMENTS
 
         Plan: $ARTIFACTS_DIR/plan.md
@@ -65,6 +67,7 @@ nodes:
     depends_on: [implement]
     bash: |
       set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
 
   - id: review
@@ -119,4 +122,6 @@ nodes:
       node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
-      test "$review.output.verdict" = approve || test "$recheck.output.verdict" = approve
+      review=$review.output.verdict
+      recheck=$recheck.output.verdict
+      test "$review" = approve || test "$recheck" = approve

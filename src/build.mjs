@@ -58,6 +58,9 @@ function coreDigest(releaseDir) {
 
 // A skipped ancestor would let a run complete without its gate executing.
 export function checkGateRules(name, yaml) {
+  // Archon injects single-quoted values, so a quoted reference compares against literal quotes.
+  const quoted = yaml.split('\n').find((l) => /"\$[\w-]+\.output/.test(l) && !/^\s+when:/.test(l));
+  if (quoted) throw new Error(`${name}: assign node output to a variable before quoting it: ${quoted.trim()}`);
   const nodes = new Map();
   let cur;
   for (const line of yaml.split('\n')) {
@@ -169,6 +172,8 @@ export async function buildRelease(dir, { bump, outDir } = {}) {
         copyFile(path.join(src.root, f), path.join(tmp, 'archon/harness/.shared', sub, f.slice(rel.length + 1)));
       }
     }
+    // Loop nodes ignore systemPrompt, so they read the policy from this file.
+    writeFile(path.join(tmp, 'archon/harness/.shared/policy.md'), policy);
     writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), manifest.checks ?? {});
     writeJson(path.join(tmp, 'archon/harness/.shared/identity.json'), {
       release: id, lockFingerprint: lock.fingerprint, builder, provider: manifest.archon.provider,

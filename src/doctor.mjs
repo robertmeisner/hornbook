@@ -41,12 +41,36 @@ function pushState(project, id) {
   return JSON.parse(shown.stdout).release === id ? `pushed to ${base}` : `not pushed: ${base} has ${JSON.parse(shown.stdout).release}`;
 }
 
+export function skillWarnings(project, ledger) {
+  const warnings = [];
+  const root = path.join(project, '.claude/skills');
+  const owned = new Set(Object.keys(ledger.files).map((file) => /^\.claude\/skills\/([^/]+)\//.exec(file)?.[1]).filter(Boolean));
+  const repo = git(project, 'rev-parse', '--is-inside-work-tree');
+  if (!repo.ok && !/not a git repository/i.test(repo.stderr)) throw new Error(`git rev-parse failed: ${repo.stderr}`);
+  if (repo.ok && repo.stdout.trim() === 'true' && exists(root)) {
+    for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory() || owned.has(entry.name)) continue;
+      const tracked = git(project, 'ls-files', '--', `:(literal).claude/skills/${entry.name}/`);
+      if (!tracked.ok) throw new Error(`git ls-files failed: ${tracked.stderr}`);
+      if (!tracked.stdout.trim()) warnings.push(`untracked project skill ${entry.name} will be missing from git worktrees: a tracked .claude/skills directory stops Claude Code reading through to untracked skills in the main checkout`);
+    }
+  }
+  for (const name of owned) {
+    if (name.startsWith('hb-')) continue;
+    const local = path.join(root, name);
+    const personal = path.join(userHome(), '.claude/skills', name);
+    if (exists(local) && exists(personal) && treeHash(local) !== treeHash(personal)) warnings.push(`personal skill ${name} takes precedence over the pinned project copy and has different content`);
+  }
+  return warnings;
+}
+
 export function doctor(project) {
   const active = readActive(project);
+  const ledger = readLedger(project);
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project) };
+  report.warnings.push(...skillWarnings(project, ledger));
   if (!active.release) return report;
   const release = readJson(path.join(releasePath(project, active.release), 'release.json'));
-  const ledger = readLedger(project);
   const local = readLocal(project);
   const auth = agentAuth();
   const plugins = claudePlugins(project);

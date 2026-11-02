@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { readActive, readLedger, releasePath, verify } from './project.mjs';
+import { readActive, readLedger, readLocal, releasePath, verify } from './project.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util.mjs';
 
@@ -47,6 +47,7 @@ export function doctor(project) {
   if (!active.release) return report;
   const release = readJson(path.join(releasePath(project, active.release), 'release.json'));
   const ledger = readLedger(project);
+  const local = readLocal(project);
   const auth = agentAuth();
   const plugins = claudePlugins(project);
   const exercised = new Set();
@@ -62,7 +63,7 @@ export function doctor(project) {
       row.installed = toolInstalled(id, release.tools[id]);
       if (id === 'rtk') {
         row.active = userHookHasRtk() ? 'claude: user-level hook' : 'claude: no hook';
-        row.active += ledger.entries.some((e) => e.kind === 'codex-hook') ? ', codex: project hook (needs /hooks trust)' : ', codex: no hook';
+        row.active += local.entries.some((e) => e.kind === 'codex-hook') ? ', codex: project hook (needs /hooks trust)' : ', codex: no hook';
       }
       if (id === 'archon') row.authenticated = `codex ${auth.codex}, claude ${auth.claude}`;
     } else if (c.kind === 'plugin' && c.enabled) {
@@ -95,7 +96,7 @@ export function doctor(project) {
   if (plugins && !plugins.some((p) => p.id === 'hb-core@skills-dir')) {
     report.warnings.push('hb-* plugins are not loading: accept the Claude Code workspace trust dialog in this folder');
   }
-  report.warnings.push(...(ledger.skipped ?? []));
+  report.warnings.push(...(local.skipped ?? []));
   return report;
 }
 

@@ -6,7 +6,7 @@ import { buildRelease, builderIdentity, lockProject } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
-import { activate, install, readActive, rollback, uninstall } from '../src/project.mjs';
+import { activate, install, readActive, rollback, syncLocal, uninstall } from '../src/project.mjs';
 import { exists } from '../src/util.mjs';
 import { validateRelease } from '../src/validate.mjs';
 
@@ -83,7 +83,7 @@ const commands = {
   async tools() { show(await installTools(project)); },
   async sync() {
     const tools = await installTools(project);
-    show({ tools, ...activate(project, readActive(project).release, { action: 'sync' }) });
+    show({ tools, ...syncLocal(project) });
   },
   component() {
     const [sub, id, ...rest] = args;

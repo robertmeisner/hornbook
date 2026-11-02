@@ -10,7 +10,8 @@ const activeFile = (p) => path.join(stateDir(p), 'active.json');
 const pendingFile = (p) => path.join(stateDir(p), 'pending.json');
 
 export const readActive = (p) => readJson(activeFile(p), { release: null, history: [] });
-export const readLedger = (p) => readJson(ledgerFile(p), { files: {}, reused: {}, entries: [] });
+export const readLedger = (p) => readJson(ledgerFile(p), { files: {}, reused: {} });
+export const readLocal = (p) => readJson(path.join(stateDir(p), 'local.json'), { entries: [], skipped: [] });
 export const releasePath = (p, id) => path.join(releasesDir(p), id);
 
 const BLOCK_START = '# >>> dev-harness (managed, regenerated on activation)';
@@ -83,7 +84,12 @@ function applyCodexConfig(project, policy, skipped) {
   }
   // Root keys must precede any TOML table, so the block goes first.
   const block = `${BLOCK_START}\ndeveloper_instructions = ${JSON.stringify(policy)}\n${BLOCK_END}\n`;
+  if (git(project, 'ls-files', '--error-unmatch', '.codex/config.toml').ok) {
+    if (text !== block + body) skipped.push('.codex/config.toml is tracked; policy not added');
+    return null;
+  }
   writeFile(file, block + body);
+  setGitExclude(project, '.codex/config.toml', true);
   return { file: '.codex/config.toml', kind: 'toml-block', created: !text };
 }
 
@@ -125,11 +131,12 @@ function setGitExclude(project, rel, present) {
 function revertEntries(project, entries, warnings) {
   for (const e of entries) {
     const file = path.join(project, e.file);
-    if (!exists(file)) continue;
+    if (!exists(file) || git(project, 'ls-files', '--error-unmatch', e.file).ok) continue;
     if (e.kind === 'toml-block') {
       const rest = stripBlock(fs.readFileSync(file, 'utf8'));
       if (rest.trim() || !e.created) fs.writeFileSync(file, rest);
       else fs.rmSync(file);
+      setGitExclude(project, e.file, false);
     } else if (e.kind === 'codex-hook') {
       const data = readJson(file);
       const list = (data.hooks?.PreToolUse ?? []).filter((h) => !h.hooks?.some((x) => x.command === e.command));
@@ -141,6 +148,33 @@ function revertEntries(project, entries, warnings) {
     } else warnings.push(`unknown entry kind ${e.kind}`);
     pruneEmptyDirs(project, e.file);
   }
+}
+
+function applyLocal(project, release, dir) {
+  revertEntries(project, readLocal(project).entries, []);
+  const skipped = [];
+  const entries = [];
+  if (release.agents.includes('codex')) {
+    const policy = fs.readFileSync(path.join(dir, 'policy.md'), 'utf8');
+    const cfg = applyCodexConfig(project, policy, skipped);
+    if (cfg) entries.push(cfg);
+    const rtk = release.tools.rtk;
+    if (rtk && toolInstalled('rtk', rtk)) {
+      const hook = applyCodexHook(project, `"${toolPath('rtk', rtk).replaceAll('\\', '/')}" hook codex`, skipped);
+      if (hook) entries.push(hook);
+    } else if (rtk) skipped.push('RTK tool not installed; Codex hook not added (run hb tools)');
+  }
+
+  writeJson(path.join(stateDir(project), 'local.json'), { entries, skipped });
+  return { skipped };
+}
+
+export function syncLocal(project) {
+  const id = readActive(project).release;
+  if (!id) throw new Error('no active release');
+  const dir = releasePath(project, id);
+  if (!exists(path.join(dir, 'release.json'))) throw new Error(`release ${id} is not installed in ${project}`);
+  return { id, ...applyLocal(project, readJson(path.join(dir, 'release.json')), dir) };
 }
 
 export function activate(project, id, { force = false, action = 'activate' } = {}) {
@@ -168,21 +202,9 @@ export function activate(project, id, { force = false, action = 'activate' } = {
     owned[rel] = hashFile(path.join(project, rel));
   }
 
-  revertEntries(project, ledger.entries, []);
-  const skipped = [];
-  const entries = [];
-  if (release.agents.includes('codex')) {
-    const policy = fs.readFileSync(path.join(dir, 'policy.md'), 'utf8');
-    const cfg = applyCodexConfig(project, policy, skipped);
-    if (cfg) entries.push(cfg);
-    const rtk = release.tools.rtk;
-    if (rtk && toolInstalled('rtk', rtk)) {
-      const hook = applyCodexHook(project, `"${toolPath('rtk', rtk).replaceAll('\\', '/')}" hook codex`, skipped);
-      if (hook) entries.push(hook);
-    } else if (rtk) skipped.push('RTK tool not installed; Codex hook not added (run hb tools)');
-  }
+  const { skipped } = applyLocal(project, release, dir);
 
-  writeJson(ledgerFile(project), { release: id, files: owned, reused, entries, skipped });
+  writeJson(ledgerFile(project), { release: id, files: owned, reused });
   const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString() }];
   writeJson(activeFile(project), { release: id, lockFingerprint: release.lockFingerprint, builder: release.builder, previous: active.release, history });
   fs.rmSync(pendingFile(project));
@@ -229,7 +251,7 @@ export function uninstall(project) {
     fs.rmSync(file);
     pruneEmptyDirs(project, rel);
   }
-  revertEntries(project, ledger.entries, kept);
+  revertEntries(project, readLocal(project).entries, kept);
   fs.rmSync(stateDir(project), { recursive: true, force: true });
   return { removed: Object.keys(ledger.files).length - kept.length, kept };
 }

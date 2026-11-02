@@ -6,7 +6,7 @@ import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { buildRelease, checkGateRules, lockProject } from '../src/build.mjs';
 import { setComponent } from '../src/edit.mjs';
-import { activate, install, readActive, rollback, uninstall, verify } from '../src/project.mjs';
+import { activate, install, readActive, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { latestStable } from '../src/resolve.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 
@@ -326,4 +326,48 @@ test('read-guard denies unbounded reads of large files only', () => {
   assert.equal(hook({ file_path: big, offset: 1, limit: 10 }).stdout, '');
   assert.equal(hook({ file_path: small }).stdout, '');
   assert.equal(hook({ file_path: path.join(tmp, 'absent') }).status, 0);
+});
+
+
+test('clone sync preserves tracked state and local ownership', async () => {
+  const { dir: rel } = await buildRelease(builderProject());
+  for (const mode of ['absent', 'tracked', 'conflict', 'becomes-tracked']) {
+    const p = userProject();
+    fs.rmSync(path.join(p, '.codex/config.toml'));
+    install(p, rel);
+    const config = path.join(p, '.codex/config.toml');
+    if (mode === 'absent') fs.rmSync(config);
+    if (mode === 'conflict') writeFile(config, 'model = "other"\n');
+    if (mode !== 'becomes-tracked') fs.rmSync(path.join(p, '.harness/local.json'));
+    sh(p, 'init', '-q');
+    sh(p, 'config', 'user.email', 't@t');
+    sh(p, 'config', 'user.name', 't');
+    sh(p, 'add', '-A');
+    sh(p, 'commit', '-qm', 'fixture');
+    const tracked = mode === 'absent' ? null : fs.readFileSync(config, 'utf8');
+    const state = snapshot(p, ['.harness/ledger.json', '.harness/active.json']);
+    assert.equal(readJson(path.join(p, '.harness/ledger.json')).entries, undefined);
+    for (let i = 0; i < 2; i++) {
+      const result = syncLocal(p);
+      if (mode === 'conflict') assert.match(result.skipped.join(), /tracked/);
+      assert.deepEqual(snapshot(p, Object.keys(state)), state);
+      assert.equal(sh(p, 'status', '--porcelain'), '');
+      const cli = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'sync', '--project', p], { encoding: 'utf8' });
+      assert.equal(cli.status, 0, cli.stderr);
+      assert.equal(sh(p, 'status', '--porcelain'), '');
+    }
+    if (tracked) assert.equal(fs.readFileSync(config, 'utf8'), tracked);
+    uninstall(p);
+    if (tracked) assert.equal(fs.readFileSync(config, 'utf8'), tracked);
+  }
+});
+
+test('activation and uninstall tolerate missing local state', async () => {
+  const { dir: rel } = await buildRelease(builderProject());
+  const p = userProject();
+  const { id } = install(p, rel);
+  fs.rmSync(path.join(p, '.harness/local.json'));
+  activate(p, id);
+  fs.rmSync(path.join(p, '.harness/local.json'));
+  assert.doesNotThrow(() => uninstall(p));
 });

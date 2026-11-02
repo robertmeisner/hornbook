@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "dev-harness",
-  "fingerprint": "6516d967db0c84f6975ad2aeb9f4d7b23e6bea42ea11fe8c98d253b688d3bf65",
+  "fingerprint": "0c2ebb49c80e29bb2d87c4642307146347eee29b311381b58421594d7a2146d8",
   "components": {
     "archon": {
       "kind": "tool",
@@ -110,7 +110,7 @@
         "path": "../../components/core"
       },
       "version": "local-6e55714aa67e",
-      "commit": "cbfc821fa633a4a427f2fa40cee447513b755d40",
+      "commit": "0bf080142d830159267b7b415c2823dbe13b77f6",
       "snapshot": "git+content",
       "treeSha256": "6e55714aa67e956ef8623a8f1cf99cc2ce26e0db40893aee4fbf9ca809154d19",
       "license": "project"
@@ -122,7 +122,7 @@
         "path": "../../components/read-guard"
       },
       "version": "local-2d83f7831a25",
-      "commit": "cbfc821fa633a4a427f2fa40cee447513b755d40",
+      "commit": "0bf080142d830159267b7b415c2823dbe13b77f6",
       "snapshot": "git+content",
       "treeSha256": "2d83f7831a253080378573441d78bae8fc905c0b59cbfcf1db22dd1c33a5c1e3",
       "license": "project"
@@ -133,10 +133,10 @@
         "type": "local",
         "path": "../../components/policy"
       },
-      "version": "local-b001d2e444ff",
-      "commit": "cbfc821fa633a4a427f2fa40cee447513b755d40",
+      "version": "local-30ff8842897a",
+      "commit": "0bf080142d830159267b7b415c2823dbe13b77f6",
       "snapshot": "git+content",
-      "treeSha256": "b001d2e444ffb705347983761920d54bf8ba662dfa000f7612c35f91d1394443",
+      "treeSha256": "30ff8842897a544b8c9802827054498d3cffe041c5dbbf48cc78aac84bfbef2d",
       "license": "project"
     },
     "workflows": {
@@ -145,10 +145,10 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-666f7376be3c",
-      "commit": "cbfc821fa633a4a427f2fa40cee447513b755d40",
+      "version": "local-cdc18a96190b",
+      "commit": "0bf080142d830159267b7b415c2823dbe13b77f6",
       "snapshot": "git+content",
-      "treeSha256": "666f7376be3c4794308b89a2d0600d8f72c1e575b22e10b0bf14e8d432a01376",
+      "treeSha256": "cdc18a96190b67c34a5cb143e780446463adb68efeec0dac0a9dff376387de08",
       "license": "project"
     }
   }

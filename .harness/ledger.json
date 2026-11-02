@@ -133,9 +133,13 @@
       "file": ".codex/config.toml",
       "kind": "toml-block",
       "created": true
+    },
+    {
+      "file": ".codex/hooks.json",
+      "kind": "codex-hook",
+      "command": "\"C:/Users/rober/.dev-harness/tools/rtk/1.1.0/rtk.exe\" hook codex",
+      "created": true
     }
   ],
-  "skipped": [
-    "RTK tool not installed; Codex hook not added (run hb tools)"
-  ]
+  "skipped": []
 }

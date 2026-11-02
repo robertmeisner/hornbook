@@ -44,7 +44,7 @@ export function verifyRun(project, runId, workflow) {
   const problems = required.filter((g) => states[g] !== 'completed').map((g) => `gate ${g} is ${states[g] ?? 'absent'}`);
   const ledger = readLedger(project);
   const wt = detail.working_path;
-  if (exists(wt)) {
+  if (wt && exists(wt)) {
     for (const [f, h] of Object.entries(ledger.files)) {
       const file = path.join(wt, f);
       if (!exists(file) || hashFile(file) !== h) problems.push(`surface changed in run: ${f}`);
@@ -70,7 +70,8 @@ export function verifyRun(project, runId, workflow) {
 export async function runWorkflow(project, workflow, message, { branch, noWorktree } = {}) {
   const bin = archonBin(project);
   const before = new Set(archonJson(project, ['workflow', 'runs']).runs.map((r) => r.id));
-  const where = noWorktree ? ['--no-worktree'] : ['--branch', branch ?? `hb/${workflow}-${Date.now()}`];
+  const base = git(project, 'branch', '--show-current').stdout.trim();
+  const where = noWorktree ? ['--no-worktree'] : ['--branch', branch ?? `hb/${workflow}-${Date.now()}`, '--base', base];
   const log = path.join(project, '.harness', `last-run.log`);
   const code = await new Promise((resolve, reject) => {
     const child = spawn(bin, ['workflow', 'run', workflow, ...where, message], { cwd: project, env: archonEnv(), stdio: ['ignore', 'pipe', 'pipe'] });

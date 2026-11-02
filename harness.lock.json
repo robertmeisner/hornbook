@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "dev-harness",
-  "fingerprint": "29b4d4ae8cb554f12a05ea0e4e0caa4b580ea5e32b76a7f1c65f64616375282d",
+  "fingerprint": "6516d967db0c84f6975ad2aeb9f4d7b23e6bea42ea11fe8c98d253b688d3bf65",
   "components": {
     "archon": {
       "kind": "tool",
@@ -62,7 +62,7 @@
       "version": "5.3.3",
       "tag": "v5.3.3",
       "commit": "7801d061243d7b753bad0e0b3c057cd250b11755",
-      "treeSha256": "f5ad2f35407f7341ebb28b38105481c26448c8782334f19fb780a6d99c1e9180",
+      "treeSha256": "6726d3df1276b2879010edd05116ad4208f88efd6eac2b3915cd6dc7f7d5e4d9",
       "license": "MIT"
     },
     "egm": {
@@ -110,7 +110,7 @@
         "path": "../../components/core"
       },
       "version": "local-6e55714aa67e",
-      "commit": "4dcc05cefb16506a87c71113c183297ee7bda843",
+      "commit": "cbfc821fa633a4a427f2fa40cee447513b755d40",
       "snapshot": "git+content",
       "treeSha256": "6e55714aa67e956ef8623a8f1cf99cc2ce26e0db40893aee4fbf9ca809154d19",
       "license": "project"
@@ -122,7 +122,7 @@
         "path": "../../components/read-guard"
       },
       "version": "local-2d83f7831a25",
-      "commit": "4dcc05cefb16506a87c71113c183297ee7bda843",
+      "commit": "cbfc821fa633a4a427f2fa40cee447513b755d40",
       "snapshot": "git+content",
       "treeSha256": "2d83f7831a253080378573441d78bae8fc905c0b59cbfcf1db22dd1c33a5c1e3",
       "license": "project"
@@ -134,7 +134,7 @@
         "path": "../../components/policy"
       },
       "version": "local-b001d2e444ff",
-      "commit": "4dcc05cefb16506a87c71113c183297ee7bda843",
+      "commit": "cbfc821fa633a4a427f2fa40cee447513b755d40",
       "snapshot": "git+content",
       "treeSha256": "b001d2e444ffb705347983761920d54bf8ba662dfa000f7612c35f91d1394443",
       "license": "project"
@@ -145,10 +145,10 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-e74ccc4539bb",
-      "commit": "4dcc05cefb16506a87c71113c183297ee7bda843",
+      "version": "local-666f7376be3c",
+      "commit": "cbfc821fa633a4a427f2fa40cee447513b755d40",
       "snapshot": "git+content",
-      "treeSha256": "e74ccc4539bb80af1d0f1b6d1eec1153e66b0a67cd3e3ea8d87099ec2b5941df",
+      "treeSha256": "666f7376be3c4794308b89a2d0600d8f72c1e575b22e10b0bf14e8d432a01376",
       "license": "project"
     }
   }

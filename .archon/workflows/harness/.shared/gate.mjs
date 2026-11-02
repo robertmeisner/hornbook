@@ -53,6 +53,13 @@ function checks(outDir) {
   if (results.some((r) => r.exitCode !== 0)) process.exit(1);
 }
 
+function commits(base) {
+  const res = spawnSync('git', ['rev-list', '--count', `${base}..HEAD`], { encoding: 'utf8' });
+  if (res.status !== 0) die(`cannot compare with ${base}: ${res.stderr.trim()}`);
+  if (Number(res.stdout) === 0) die(`no commits on this branch since ${base}`);
+  console.log(`${res.stdout.trim()} commit(s) since ${base}`);
+}
+
 function provenance(outDir, runId, workflow, task) {
   const git = (...a) => spawnSync('git', a, { encoding: 'utf8' }).stdout.trim();
   const identity = readJson(`${SHARED}/identity.json`);
@@ -70,5 +77,6 @@ function provenance(outDir, runId, workflow, task) {
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === 'verify') verify(...args);
 else if (cmd === 'checks') checks(...args);
+else if (cmd === 'commits') commits(...args);
 else if (cmd === 'provenance') provenance(...args);
 else die(`unknown command ${cmd}`);

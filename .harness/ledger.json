@@ -1,5 +1,5 @@
 {
-  "release": "dev-harness-0.9.0",
+  "release": "dev-harness-0.10.1",
   "files": {
     ".claude/skills/hb-core/.claude-plugin/plugin.json": "de5e7563566641a8d96ede8f115db82dfc70cfb6593ef75930e045f048289b02",
     ".claude/skills/hb-core/hooks/hooks.json": "3b257370e9fbbbf9cd0d0c9b3ef0f7625fd1da08f7c1bc38cb81e1570b924a7d",
@@ -97,11 +97,11 @@
     ".archon/workflows/harness/.shared/egm/style.md": "9d0d59d7fac7ee479f9beea22d28b8ea20b6fea0215e06bd292a14eb2bb3b692",
     ".archon/workflows/harness/.shared/egm/synthesizer.md": "432a5863fdede112525dfa97007d624e65040f3c94113d18f66fd0d7dcb9cba0",
     ".archon/workflows/harness/.shared/egm/zoom_out.md": "adc9d7b7db4c304866e61d5e5e446502231abe188ce64656939305e07ae7995f",
-    ".archon/workflows/harness/.shared/gate.mjs": "42ad849923215b82606d73cb4a6bde734e3f2c34183489ba41dd1aca85ca814c",
-    ".archon/workflows/harness/.shared/identity.json": "8c1957da5599079c67bb49369e6a8d451c8e19d03163233af063017aebe03d47",
+    ".archon/workflows/harness/.shared/gate.mjs": "4350299ccff905c953fa5b30255e52699f3319f5af5f0b2233a9efb1b37b6961",
+    ".archon/workflows/harness/.shared/identity.json": "7f7eadb378bd833e53e156137466df27843017bd83b1319fb1bc5ea3093db42b",
     ".archon/workflows/harness/.shared/policy.md": "5e59d2f8b0b66c80e7376b4fbefc981d392f0ebf69d37eaa44e061a0217e6edf",
-    ".archon/workflows/harness/harness-selftest/harness-selftest.yaml": "9a4eb4e9041d8ae9262dc2286740e41c5066f5430ebf64e1b4b3c7824b26042b",
-    ".archon/workflows/harness/harness-task/harness-task.yaml": "6ac59d21c7eb4c234e841c5f451b7f2fdd5348112ea8731600fb94e8c497c5c9",
+    ".archon/workflows/harness/harness-selftest/harness-selftest.yaml": "a485e24426834d1b288786c391fb2ec17f8eac789262f6e7dfa01e9e7e2934d9",
+    ".archon/workflows/harness/harness-task/harness-task.yaml": "dff439d4d93fe5e716e789ed8af9b6572f4147afa95883a9f42bc4b5f8585733",
     ".agents/skills/ponytail/SKILL.md": "9badd22a32e19cb884e46dfa8d3aae82bb81dfa5484105b8b4f0262df823a509"
   },
   "preexisting": {},

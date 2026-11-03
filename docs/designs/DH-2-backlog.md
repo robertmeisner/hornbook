@@ -53,6 +53,14 @@ Owner decisions:
 
 The working tree is never touched by the commit itself. `save <id>` commits the task file the person edited in `backlog/`, using the same procedure.
 
+**Layout.** The ledger branch's root is the store root. It holds `tasks/`, `receipts/`, `versions/`, `config.yml` and `hb.json` directly, so its checkout at `<project>/backlog/` is the `backlog/` folder Backlog.md expects.
+
+**Spike, 2026-11-03, Windows 11, git 2.5x.** Run from scratchpad scripts `ledger-spike.mjs` and `ledger-race.mjs`:
+
+- **Nested worktree:** a worktree of the ledger branch inside the project, excluded through `.git/info/exclude`, works and leaves the main checkout clean.
+- **Plumbing:** commits made with plumbing never touch the working tree.
+- **Race:** four separate processes in four clones, three rounds, claimed one task at once. In each round exactly one won. The other three had their first push rejected, re-read the tip, and were refused with the name of the receipt holding the claim.
+
 **Order.** The ledger is linear, because only fast-forward pushes are possible, so receipt order is ledger commit order. `at` is informational, and skew beyond 10 minutes from the commit's position is reported. `verify` checks four things:
 
 - every ledger commit is a fast-forward of the one before it;

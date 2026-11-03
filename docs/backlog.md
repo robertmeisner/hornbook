@@ -13,8 +13,8 @@ Confirmed by Robert on 2026-11-03. Backlog management comes first because the re
 
 ## DH-2: Backlog management and grooming in the harness
 
-- **State:** REFINING, Grill of design v1 PENDING. Next action: coordinator adjudicates Grill findings.
-- **Design:** `docs/designs/DH-2-backlog.md` v1.
+- **State:** REFINING. Grill of v1 done (2 actual subagents, 3 blockers, all findings adjudicated in the design); recheck of v2 PENDING; one owner question open (Archon nodes as native delegation). Next action: reviewers recheck v2; Robert answers the owner question; Robert publishes READY.
+- **Design:** `docs/designs/DH-2-backlog.md` v2.
 - **Owner decisions, 2026-11-03:** order as above; one file per task; migrate this file into the new store; the harness ships its own delivery rules. Added requirement: the harness stays easy to extend.
 - **PO / acceptance owner:** Robert. **Coordinator:** Claude Code session in this repository.
 - **Outcome:** every project using the harness has one authoritative backlog that agents on any supported host groom and move through managed-delivery states, with the gates checked by the harness instead of by agent memory.

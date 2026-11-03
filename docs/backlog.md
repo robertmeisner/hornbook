@@ -13,8 +13,8 @@ Confirmed by Robert on 2026-11-03. Backlog management comes first because the re
 
 ## DH-2: Backlog management and grooming in the harness
 
-- **State:** REFINING. Grill of v1 and recheck of v2 done (2 actual subagents); v3 repairs every finding and adds multi-agent claiming. Recheck of v3 PENDING. Next action: reviewers recheck v3; Robert publishes READY.
-- **Design:** `docs/designs/DH-2-backlog.md` v3.
+- **State:** REFINING. Grill of v1 and rechecks of v2 and v3 done (2 actual subagents); v4 moves the backlog to its own ledger branch to resolve the v3 concurrency blocker. Recheck of v4 PENDING. Next action: reviewers recheck v4; Robert publishes READY.
+- **Design:** `docs/designs/DH-2-backlog.md` v4.
 - **Owner decisions, later on 2026-11-03:** Archon workflow nodes on the configured provider count as independent reviewers. Added requirement: several agents work the backlog at once, take tasks, and who took what is visible.
 - **Owner decisions, 2026-11-03:** order as above; one file per task; migrate this file into the new store; the harness ships its own delivery rules. Added requirement: the harness stays easy to extend.
 - **PO / acceptance owner:** Robert. **Coordinator:** Claude Code session in this repository.

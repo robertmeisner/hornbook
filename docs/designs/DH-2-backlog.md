@@ -1,6 +1,6 @@
 # DH-2 design: backlog management and grooming
 
-Version 3, 2026-11-03. Task: DH-2 in `docs/backlog.md`. PO and acceptance owner: Robert. Version 1 was grilled and version 2 rechecked; the dispositions are at the end.
+Version 4, 2026-11-03. Task: DH-2 in `docs/backlog.md`. PO and acceptance owner: Robert. Versions 1 to 3 were grilled and rechecked; the dispositions are at the end.
 
 ## Requirements
 
@@ -12,46 +12,79 @@ From Robert, 2026-11-03:
 - Workflows are repeatable, and an eval (DH-4) can prove it.
 - Several agents work the backlog at once. They take tasks, and anyone can see who took what.
 
-Owner decisions already made:
+Owner decisions:
 
 - Backlog first.
 - One file per task.
 - This repository's `docs/backlog.md` moves into the new store.
 - The harness ships its own delivery rules.
-- Archon workflow nodes on the project's configured provider count as independent reviewers, even when the coordinating session runs on another host.
+- Archon workflow nodes on the project's configured provider count as independent reviewers.
 
 ## Principles
 
-- **Pinned gate code.** The gate logic ships inside the pinned release, so a project's gates are versioned with its harness and do not depend on which builder a teammate has.
-- **Host-side writes.** `hb` writes every receipt on the host, in the main checkout. It commits receipts in a commit that touches only `backlog/`, and refuses if other changes are staged. Pushing stays with the coordinator. An Archon run never writes `backlog/`; its final gate fails if it does.
-- **Format.** The task file format is compatible with Backlog.md (MIT). We do not adopt its CLI or MCP server, because:
-  - its setup writes agent instruction files and user-scope MCP config;
-  - its releases have no checksum file;
-  - it has no gates.
+- **Own branch.** The backlog lives on its own branch, `hb/backlog`, shared through the project's git remote. Code branches never contain it.
+- **Atomic writes.** Every backlog write is one atomic, pushed commit: a task edit, a receipt, a claim or a heartbeat. The task script makes the commit with compare-and-swap. A rejected push means someone else wrote first, so the script re-evaluates and retries. The same rule covers every writer, so there is no local-versus-pushed split.
+- **Remote required.** The project needs a remote. `hb init --local-remote` already provides one, and Archon needs one anyway.
+- **Push permission.** Pushing to `hb/backlog` is a project permission. It is separate from the base branch, so branch protection on the base branch and CI on it are unaffected. Without that permission, backlog writes are refused with that reason.
+- **Pinned gate code.** The gate logic ships inside the pinned release as `.harness/bin/task.mjs`.
+- **Format.** The task file format is compatible with Backlog.md (MIT). We do not adopt its tool, because its setup writes agent instruction files and user-scope MCP config, its releases have no checksum file, and it has no gates.
+- **State and gates.** Gates are pure functions of one ledger commit. State is derived. The checks are tamper-evident, not tamper-proof, as in DH-1.
 
-  A person may still view our tasks on a Backlog.md board. Acceptance criterion 11 tests this.
-- **State and gates.** Gates are pure functions of the backlog files, the receipts and the git state. State is derived, and gates are tamper-evident only, as in DH-1.
+## Ledger
+
+**Branch and checkout.**
+
+- **Branch:** `hb/backlog`. Its tip on the remote is authoritative.
+- **Checkout:** `task.mjs init` creates the branch, or adopts an existing one. It also adds a git worktree of the branch at `<project>/backlog/` and excludes `backlog/` in `.git/info/exclude`. People and Backlog.md work in that folder like any other.
+
+**Reads.**
+
+- Every read and gate first fetches `origin/hb/backlog`. It then evaluates that commit, never the working files.
+- Output names the ledger commit.
+- `--no-fetch` uses the last fetched commit.
+- Unsaved edits in the `backlog/` checkout are reported as "unsaved".
+
+**Writes.**
+
+1. Build the new commit with plumbing on top of the fetched tip: a temporary index (`GIT_INDEX_FILE`), `read-tree`, `update-index`, `write-tree` and `commit-tree -p <tip>`.
+2. Push `<sha>:refs/heads/hb/backlog`. The push is a fast-forward or nothing.
+3. On rejection, fetch, re-evaluate the gate and retry, at most three times. After that, report "contention".
+4. After success, fast-forward the `backlog/` checkout if it is clean. Otherwise report that it is behind.
+
+The working tree is never touched by the commit itself. `save <id>` commits the task file the person edited in `backlog/`, using the same procedure.
+
+**Order.** The ledger is linear, because only fast-forward pushes are possible, so receipt order is ledger commit order. `at` is informational, and skew beyond 10 minutes from the commit's position is reported. `verify` checks four things:
+
+- every ledger commit is a fast-forward of the one before it;
+- no committed receipt is modified or deleted;
+- every commit was made by the script's procedure, including a trailer recording the script hash;
+- the script hash matches a release in the tracked `active.json` history.
+
+**Archon runs.**
+
+- **Reads:** runs read the ledger from the fetched ref, with `task.mjs show --ref origin/hb/backlog`.
+- **Writes:** runs never write it. Their final gate checks `git diff --quiet $CHECKOUT_BASELINE HEAD -- backlog/`, so a run cannot even add the folder to a code branch.
 
 ## Task files
 
-- **Location:** tasks live at `backlog/tasks/<prefix-lowercase>-<n> - <Sanitized-Title>.md`, named the way Backlog.md does: a lowercase prefix, and the title through Backlog.md's sanitizer. An example is `dh-2 - Backlog-management-and-grooming.md`.
-- **Lookup:** tasks are looked up by the front matter `id`, which is `DH-2`, not by file name.
+**Location:** `backlog/tasks/<prefix-lowercase>-<n> - <Sanitized-Title>.md`, named the way Backlog.md does. Tasks are looked up by the front matter `id`, for example `DH-2`.
 
-Front matter uses Backlog.md's names:
+**Front matter.** Backlog.md's fields:
 
 - `id`, `title`, `status`
 - `dependencies`, `ordinal`
 - `created_date`, `updated_date`
 - `labels`, `references`
 
-The harness adds its own fields, which Backlog.md keeps as source text:
+The harness adds these fields:
 
-- `po`, `owner`, `implementer`: actor ids
+- `po`, `owner`, `coordinator`
+- `implementer`: one actor id, or a pool such as `pool:agents`
 - `condition`, `next`
 - `baseline`: the planning baseline
 - `integration`, `environment`, `paths`, `permissions`
 
-Body sections use Backlog.md's sections and markers:
+**Body.** Backlog.md's sections, using its markers:
 
 - Description
 - Acceptance Criteria
@@ -64,364 +97,385 @@ The harness adds three marked blocks:
 
 - `<!-- HB:SCOPE:BEGIN/END -->`
 - `<!-- HB:EXCLUDED:BEGIN/END -->`
-- `<!-- HB:QUESTIONS:BEGIN/END -->`: a checklist; each item is marked `material` or not.
+- `<!-- HB:QUESTIONS:BEGIN/END -->`, a checklist whose items are marked `material` or not.
 
-`backlog/config.yml` holds only:
+**Configuration.**
 
-- `task_prefix`
-- `statuses: [IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE, DONE]`
-- `default_status: IDEA`
-
-Backlog.md rewrites this file from its own fields, so harness settings live in `backlog/hb.json`: the stale threshold, size limits and enabled rules.
-
-`init` refuses an existing store whose statuses it cannot map, and adopts one it can.
-
-The parser reads the YAML subset that Backlog.md writes. Its fixtures come from files a pinned Backlog.md has saved, as in acceptance criterion 11.
+- `backlog/config.yml` holds only `task_prefix`, `statuses: [IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE, DONE]` and `default_status: IDEA`.
+- Harness settings go in `backlog/hb.json`: the stale threshold, the lease length, size limits and enabled rules.
+- `init` refuses a store whose statuses it cannot map.
+- The parser reads the YAML subset that Backlog.md writes. Its fixtures come from files Backlog.md saved.
 
 ## Task version
 
 The version is SHA-256 over canonical JSON of the parsed normative values. Normative content:
 
-- Description
-- Scope
-- Excluded
-- Acceptance Criteria
-- Definition of Done
-- Implementation Plan
-- `po`, `owner`, `implementer`
+- Description, Scope, Excluded
+- Acceptance Criteria, Definition of Done, Implementation Plan
+- `po`, `owner`, `coordinator`, `implementer`
 - `dependencies`, `baseline`, `integration`, `environment`, `paths`, `permissions`
 
-Before hashing, each value is normalized:
+Normalization applies the following rules:
 
-- CRLF becomes LF.
-- A leading BOM is removed.
-- Trailing whitespace on each line is removed.
-- Text is converted to Unicode NFC.
-- Sections are put in a fixed order.
-- List order is kept.
+- Convert CRLF to LF.
+- Strip the BOM.
+- Remove trailing whitespace.
+- Convert to NFC.
+- Use a fixed section order.
+- Keep list order.
 
-Test vectors are part of the test suite.
+Test vectors cover these rules.
 
-No command writes normative fields as a side effect. A `claim`, for example, records the claimed baseline in its own receipt.
-
-Every version that gets a receipt is snapshotted to `backlog/versions/<hash>.json`.
+No command writes normative fields as a side effect. Every version that gets a receipt is snapshotted to `backlog/versions/<hash>.json`.
 
 ## Receipts
 
-Each receipt is its own file: `backlog/receipts/<id>/<at>-<type>-<sha8>.json`. A committed receipt is never modified or deleted. Receipts are ordered by `at`. `verify` fails when a receipt dated before the start of an epoch was committed after it.
+**File:** each receipt is one file, `backlog/receipts/<id>/<at>-<type>-<sha8>.json`.
 
-Fields:
+**Fields:**
 
 | Field | Content |
 |---|---|
 | `task`, `type`, `at`, `taskVersion` | |
-| `stage` | Which stage it belongs to; derived from the type |
-| `actor` | `{kind, id, host, model, session}`. `kind` is `human`, `agent`, `subagent` or `workflow-node`. A workflow node's `id` is `<run-id>:<node-id>` |
+| `stage` | Derived from the type |
+| `actor` | `{kind, id, host, model, session}`, see Identity |
 | `role` | |
 | `channel` | Required for human decisions: an Archon run and event id, or a verbatim quote and where it was said |
 | `revision`, `tree` | Where code exists |
 | `scope`, `result`, `findings`, `evidence` | |
 | `harness` | `{release, scriptHash}` |
 
-Types:
+**Types by stage:**
 
 | Stage | Types |
 |---|---|
-| REFINING | `draft`, `grill`, `adjudication`, `recheck` with `subject: task` |
-| READY | `po-decision` with `{outcome: approve or decline, for: ready}` |
-| IMPLEMENTING | `claim`, `run` |
-| REVIEW | `review`, `adjudication`, `recheck` with `subject: code` |
+| REFINING | `draft`, `grill`, `adjudication`, `recheck` (subject task) |
+| READY | `po-decision` `{approve or decline, for: ready}` |
+| IMPLEMENTING | `claim`, `heartbeat`, `run` |
+| REVIEW | `review`, `adjudication`, `recheck` (subject code) |
 | VERIFY | `verify` |
-| ACCEPTANCE | `owner-decision` with `{outcome: accept or reject, returnTo, scope, residuals}` |
+| ACCEPTANCE | `owner-decision` `{accept or reject, returnTo, scope, residuals}` |
 | Any | `scope-change`, `checkpoint`, `resume`, `release`, `delegation`, `dependency-override`, `migrated` |
+
+`record` refuses the types that have their own command: `claim`, `heartbeat`, `release` and the decisions.
 
 ## Derived state and gates
 
-- **Status:** the front matter `status` is a copy that `hb` writes. A mismatch is drift.
-- **Epochs:** a reset happens when one of these receipts is written:
+The front matter `status` is a copy that `hb` writes, and a mismatch is drift. The task is in the furthest stage whose gate passes on valid receipts, provided every earlier gate also passes.
 
-  | Receipt | Invalidates receipts of |
-  |---|---|
-  | `owner-decision` reject | The `returnTo` stage and every later stage |
-  | `scope-change` | REFINING and later |
-  | `release` | IMPLEMENTING and later. The next claim also needs a new `po-decision` approve for the current version; the Grill receipts stay valid. |
+**Invalidation.** These receipts invalidate later work, in ledger order:
 
-  Receipts for earlier stages stay valid.
+| Receipt | Invalidates |
+|---|---|
+| `owner-decision` reject | The `returnTo` stage and later |
+| `scope-change` | READY and later. Refining receipts stay valid, and the new version needs a `draft` and a `recheck` like any repair. The PO may set `regrill: true` to also invalidate the Grill. |
+| `release` | IMPLEMENTING and later. Readmission needs a new `po-decision`; the Grill stays valid. |
 
-The task is in the furthest stage whose gate passes on valid receipts, provided every earlier gate also passes. The gates:
+A normative edit after READY with no `scope-change` receipt fails the READY gate on the new version anyway. `groom` reports it as `ready-invalidated`.
+
+**Gates:**
 
 | Into | Gate |
 |---|---|
-| READY | <ul><li>Every normative section is non-empty, and no question marked material is open.</li><li>A `draft` receipt exists for V0 and for every later version.</li><li>There is a `grill` for V0. If V is not V0, there is a `recheck` (subject task) for V.</li><li>Grill and recheck actors differ by `id` and `session` from every `draft` actor of the versions they cover.</li><li>Every material finding in those receipts has a disposition in an `adjudication`.</li><li>A `po-decision` approve for V exists, from the actor named in `po` or a delegate for READY.</li></ul> |
-| IMPLEMENTING | <ul><li>Each dependency is DONE or has a `dependency-override`.</li><li>A `claim` exists for V, the only active one, by an actor matching the `implementer` responsibility (see Multiple agents). It records the task branch `hb/task/<id>` and the claim baseline, which is the `origin/<base>` commit.</li><li>A re-claim by the same implementer is allowed.</li></ul> |
-| REVIEW | Commits exist on the task branch after the claim baseline. |
-| VERIFY | <ul><li>A `review` covers the claim baseline up to the reviewed task-branch head, so it reviews the whole batch.</li><li>Its actor differs by `id` from every implementer actor in `claim` and `run` receipts.</li><li>Every material finding has a disposition in an `adjudication`.</li><li>After any repair, a code `recheck` covers the new head.</li></ul> |
-| ACCEPTANCE | <ul><li>A `verify` names the integrated revision, which must be reachable from `integration`, and the checks that were run.</li><li>The task's own change, as the patch-id of the claim baseline up to the reviewed head, equals its counterpart in the integrated revision, or a code `recheck` covers the difference.</li><li>Other tasks landing on the base branch in the meantime do not need a recheck.</li></ul> |
-| DONE | An `owner-decision` accept that binds the `verify` receipt, from the actor named in `owner` or a delegate for acceptance. |
+| READY | <ul><li>All normative sections are non-empty, and no question marked material is open.</li><li>A `draft` exists for V0 and for each later version.</li><li>A `grill` exists for V0, and a task `recheck` exists for V if V is not V0.</li><li>Reviewer actors differ by `id` and `session` from the draft actors of the versions they cover.</li><li>Every material finding in those receipts is dispositioned in an `adjudication`.</li><li>A `po-decision` approve exists for V, dated after the last `adjudication`, from the `po` actor or a delegate.</li></ul> |
+| IMPLEMENTING | <ul><li>Each dependency is DONE or has a `dependency-override`.</li><li>Exactly one active `claim` exists for V, by an actor matching `implementer`.</li><li>The claim names the task branch `hb/task/<id>`, created and pushed by the claim from `origin/<base>`, and the claim baseline.</li><li>The batch baseline is the first claim baseline in the epoch. A takeover continues on the same task branch.</li></ul> |
+| REVIEW | Code commits exist on the task branch after the batch baseline. |
+| VERIFY | <ul><li>A `review` covers the batch baseline up to the reviewed task-branch head, from an actor that differs by `id` from every implementer actor.</li><li>Every material finding is adjudicated.</li><li>After a repair, a code `recheck` covers the new head.</li></ul> |
+| ACCEPTANCE | <ul><li>A `verify` names the integrated revision (reachable from `integration`), the compared commit range and the checks that were run.</li><li>The patch-id of batch baseline..reviewed head equals the task's counterpart in the integrated range, or a code `recheck` covers the difference.</li></ul> |
+| DONE | An `owner-decision` accept that binds the `verify`, from the `owner` actor or a delegate. |
 
-- **Pause:** a `checkpoint` with condition PAUSED refuses any claim or advance until a `resume` with a human channel.
-- **Identity:** roles are checked by comparing `actor.id` with the task's `po`, `owner` and `implementer` fields and with `delegation` receipts, not by the role an actor claims. All checks are tamper-evident only.
-- **Migrated tasks:** a `migrated` receipt sets a legacy starting stage, "legacy, unverified", and gates apply from there. It also carries the verbatim history.
+**Pause.** A `checkpoint` with PAUSED refuses claims and advances until a `resume` with a human channel.
 
-## Commands
+**Identity checks.** `hb` compares `actor.id` with the task's role fields and with `delegation` receipts.
 
-The release carries `.harness/bin/task.mjs`, an owned, tracked, zero-dependency script.
+**Two claims.** Two active claims cannot both land, because each claim evaluates the gate on the tip it extends. If tampering produces two anyway, the first in ledger order wins and the other is reported as superseded.
 
-- **Who runs it:** skills, Archon nodes, CI and teammates without `hb` all run `node .harness/bin/task.mjs <command>`.
-- **The real integrity check:** `hb task` forwards to the script after comparing it with the installed release's content hash. `verify` also compares each receipt's `scriptHash` with the hash recorded in that release.
-- **The script's self-check:** it only catches accidental edits.
+**Migrated tasks.** A `migrated` receipt carries the legacy stage ("legacy, unverified") and the verbatim history. For a task in IMPLEMENTING or later, it also carries the legacy implementer, task branch and batch baseline, and acts as its claim.
 
-| Command | Does |
-|---|---|
-| `init` | Creates or adopts a store |
-| `new <title>` | Allocates the next id on the current branch. `verify` and `groom` report duplicates. |
-| `list [--status] [--json]`, `show <id> [--json]` | |
-| `groom [<id>] [--json] [--now <iso>]` | |
-| `status <id> [--json]` | The derived state, and each gate's result and reason |
-| `record <id> <type> --file <receipt.json>` | Validates the receipt, stamps `harness`, writes it and commits it |
-| `ready <id> --channel …` | Records a PO approve and reports the gate |
-| `claim <id> --as …`, `next --as …`, `heartbeat <id> --as …` | |
-| `who [--json]`, `history [--actor] [--task] [--json]` | |
-| `accept <id> --channel …`, `reject <id> --to <stage> --reason … --channel …` | |
-| `pause <id>`, `resume <id> --channel …`, `release <id>` | |
-| `verify [--json]` | |
-| `migrate <file> --stage <id>=<stage> …` | |
+## Identity
 
-- **Determinism:** every `--json` output is deterministic for the same files, receipts, git state and `now`.
-- **Time:** `now` defaults to the HEAD commit time and is printed in the output.
+Every writing command takes `--as <name>`, or reads `HB_ACTOR`. A write without one is refused. Fields per host:
+
+| Host | `id` | `host` | `session` | `model` |
+|---|---|---|---|---|
+| Claude Code session | `claude:<name>` | `claude` | `--session`, or `HB_SESSION`, or `unknown` | `--model`, or `unknown` |
+| Codex session | `codex:<name>` | `codex` | the same | the same |
+| Archon node | `archon:<run>:<node>` | the provider, e.g. `codex` | `<run>:<node>` | the model Archon records |
+| Human | `human:<name>` | `human` | the channel | none |
+
+- **Unknown values:** a value the host does not give is the literal `unknown`, so output has the same shape on every host.
+- **One session per id:** a claim is refused when the same actor id already holds a live claim from a different session.
+- **Sub-agents:** they inherit `HB_ACTOR`. Their reviews then fail the independence check, which fails safe. The skill tells agents to pass `--as` when they start sub-agents.
+- **Strength:** every identity field is self-declared and tamper-evident only.
 
 ## Multiple agents
 
-Requirement from Robert, 2026-11-03: several agents work the backlog at once. Each agent takes a task, and anyone can see who took what.
+**Claiming.**
 
-### Identity
-
-Every command that writes takes `--as <actor-id>`, or reads `HB_ACTOR`.
-
-- **Format:** the id is `<host>:<name>`, for example `claude:dh-coordinator`, `codex:worker-2` or `archon:<run>:<node>`.
-- **Recorded detail:** each receipt also records `host`, `model` and `session` where the host exposes them.
-- **Refusal:** a write without an actor is refused.
-- **Strength:** identity is self-declared and tamper-evident, like every other check here.
-
-### Claiming
-
-- **Responsibility, not person:** a task's `implementer` field names a responsibility: one actor id, or a pool such as `pool:agents`.
-- **Who may claim:** an actor may claim only when it matches that responsibility.
-- **One claim at a time:** a task has at most one active claim.
-
-**Atomic claims.** The coordination point is the project's shared git remote, on the base branch. Pushing a claim is a project permission: a project without push permission uses local mode only. `claim` works like this:
-
-1. Fetch `origin/<base>`.
-2. Evaluate the gate on that state: the task is READY or re-claimable, it has no other active claim, and its `paths` do not overlap any other active claim.
-3. Make a commit on top of `origin/<base>` containing only the `claim` receipt.
-4. Push it.
-
-A rejected non-fast-forward push means another agent changed the backlog first. `claim` then fetches, re-evaluates and retries, at most three times. Exactly one of two racing agents wins, and the loser gets the reason, for example "claimed by codex:worker-2 at …".
-
-Without a remote, a lock file created exclusively in the git common directory serialises claims between worktrees on one machine.
-
-**Taking the next task.** `next --as <actor>` picks the first task by `ordinal` that is READY, has its dependencies done, matches the actor's responsibility and has no path overlap. It claims that task in the same atomic step.
+- **`claim <id>`:** evaluates the gate on the fetched tip: READY or re-claimable, no other active claim, and no `paths` overlap with another active claim. It then commits the claim and the new task branch atomically.
+- **`next`:** picks the first eligible task by `ordinal`, then claims it. If its push is rejected, it chooses again on the new tip rather than retrying the same task.
 
 **Leases.**
 
-- **Length:** a claim holds a lease, 24 hours by default (set in `hb.json`).
-- **Renewal:** any receipt written by the claimant renews it, and so does `heartbeat`.
-- **Expiry:** an expired lease is reported by `who` and `groom`. It does not free the task by itself.
-- **Takeover:** another agent can take over only after a `release` from the claimant, the coordinator or the PO, with a reason. The `release` keeps the history.
+- **Length:** 24 hours by default.
+- **Renewal:** the claimant's receipts renew the lease, and so do `run` receipts naming the claimant and `heartbeat`. Every one of these is a pushed write, so other machines see it.
+- **Expiry:** `who` and `groom` judge expiry by the wall clock. An expired lease is reported, but the task is not freed.
+- **Takeover:** needs a `release` from the claimant, the `coordinator` or the `po`, with a reason.
 
-### Seeing who took what
+**Seeing who took what.**
 
-- **`who [--json]`:** lists active claims. For each one it shows the task, actor id, kind, host, model, session, branch, paths, claim time, lease expiry and last activity.
-- **`history [--actor <id>] [--task <id>] [--json]`:** lists every claim, release, run, review and decision, in order, from receipts.
-- **Archon runs:** each run's `run` receipt names the claiming actor and the node actors, so the Web UI run and the backlog link both ways.
+- **`who [--json]`:** for every active claim, shows the task, `actor` fields, task branch, paths, claim time, lease expiry and last activity.
+- **`history [--actor] [--task] [--json]`:** shows every claim, release, run, review and decision, in ledger order.
+- **Archon:** each `run` receipt names the claimant and the node actors, so the backlog and the Web UI link to each other.
+
+## Commands
+
+`hb task` forwards to `.harness/bin/task.mjs` after comparing the script with the installed release's content hash. The script's own check only catches accidents.
+
+| Command | |
+|---|---|
+| `init` | Creates or adopts the ledger branch and the checkout |
+| `new <title>`, `save <id>` | |
+| `list`, `show <id> [--ref]` | |
+| `groom [<id>]`, `status <id>` | |
+| `who`, `history` | |
+| `record <id> <type> --file` | |
+| `ready <id> --channel` | |
+| `claim <id>`, `next`, `heartbeat <id>` | |
+| `accept <id> --channel`, `reject <id> --to <stage> --reason --channel` | |
+| `pause`, `resume --channel`, `release --reason` | |
+| `verify` | |
+| `migrate <file> --stage <id>=<stage> …` | |
+
+- **JSON output:** every read takes `--json`, and those outputs are deterministic for the same ledger commit and `--now`.
+- **Time:** without `--now`, time-based rules use the wall clock. Tests and DH-4 pass `--now`.
 
 ## Grooming
 
-The report is deterministic. Built-in rules:
+The report is deterministic for one ledger commit and `--now`. Built-in rules:
 
-- `missing-ready-items`
-- `material-questions`
-- `stale`
-- `blocked-without-next`
-- `dependency-not-done-or-cycle`
-- `ordinal-gap-or-duplicate`
-- `oversized`
-- `overlap`
-- `ready-invalidated`
-- `duplicate-id`
-- `status-drift`
-- `unadjudicated-findings`
-- `expired-lease`
-- `claim-without-activity`
+- `missing-ready-items`, `material-questions`
+- `stale`, `blocked-without-next`, `dependency-not-done-or-cycle`
+- `ordinal-gap-or-duplicate`, `oversized`, `overlap`
+- `ready-invalidated`, `duplicate-id`, `status-drift`
+- `unadjudicated-findings`, `expired-lease`, `claim-without-activity`
+- `unsaved-edits`
 
 Rules are modules exporting `{ id, check(task, backlog, config) }`.
 
-- **Project rules:** these are local components of the new kind `backlog-rules`. They install to the tracked, owned path `.harness/rules/<component>/`, and load in sorted order.
-- **Build:** the build refuses duplicate rule ids.
+- **Project rules:** these are local components of kind `backlog-rules`. They install to the tracked, owned path `.harness/rules/<component>/` and load in sorted order. The build refuses duplicate rule ids.
 - **Scope:** rules run only in `groom`.
-
-Both `.harness/bin` and `.harness/rules` join the owned roots, the desired files, the surface files, the `gate.mjs verify` roots and `coreDigest`. `uninstall` keeps an edited owned file in these roots, and keeps `.harness/` while anything kept remains in it.
+- **Ownership:** `.harness/bin` and `.harness/rules` join the owned roots, the desired files, the surface files, the `gate.mjs verify` roots and `coreDigest`.
+- **Uninstall:** it keeps edited owned files, and keeps `.harness/` while kept files remain. It never touches the `backlog/` checkout or the ledger branch.
 
 ## harness-groom workflow
 
-1. **`load`** (bash): runs `node .harness/bin/task.mjs show <id> --json` and saves the task, including its version.
-2. **`draft`**: a context-holding author writes a proposed revision to `$ARTIFACTS_DIR/proposal.md`.
-3. **`grill-*`**: two or three parallel reviewer nodes, fresh-context and read-only, using EGM personas. They return structured findings.
-4. **`synthesize`**: merges and deduplicates the findings, without dispositions.
-5. **`po-decision`**: `wait: { attention, form: approval }`. A spike on 2026-11-03 with Archon 0.13.2 found:
-   - The CLI exits 0 while paused.
-   - `approve` and `reject` both continue the run.
-   - The next node receives `{"decision","text"}`.
-6. **`final-gate`** (bash, `# hb:gate`): `backlog/` must be untouched.
+1. **`load`** (bash): reads the task and its version from `origin/hb/backlog`.
+2. **`draft`:** a context-holding author writes `$ARTIFACTS_DIR/proposal.md`.
+3. **`grill-*`:** two or three parallel fresh-context, read-only reviewer nodes using EGM personas. They return structured findings.
+4. **`synthesize`:** merges the findings, without dispositions.
+5. **`po-decision`:** `wait: { attention, form: approval }`. The 2026-11-03 spike with Archon 0.13.2 showed:
+   - the CLI exits 0 while paused;
+   - `approve` and `reject` both continue the run;
+   - the next node receives `{"decision","text"}`.
+6. **`final-gate`** (bash, `# hb:gate`): checks that `backlog/` is untouched since `$CHECKOUT_BASELINE`.
 
-`hb run` reports "paused" and gives no verdict while paused. `hb run --check <run>` finishes the job on the host:
+While the run is paused, `hb run` reports "paused" and no verdict. `hb run --check <run>` then records the outcome. Each step below is an atomic ledger write:
 
-1. If the task's current version still equals the version `load` saw, apply the proposal and write `draft`, with the drafter node as actor. Otherwise refuse and report the conflict.
-2. Write one `grill` per reviewer node.
-3. Write `po-decision` from the PO's decision and words: approve or decline.
-4. Report the READY gate. It passes only once an `adjudication` covers every material finding. Dispositions are the coordinator's work outside the workflow, so a first `harness-groom` run normally ends with the PO's approval recorded and the gate reporting unadjudicated findings.
-5. After the coordinator's `adjudication` and repairs, a recheck (a `harness-groom --recheck` run or a native subagent) and a new `po-decision` for the repaired version complete READY.
+1. **Proposal:** if the task's version on the tip still equals the version `load` saw, write the proposal and a `draft` receipt with the drafter node as actor. Otherwise refuse and report the conflict.
+2. **Grill:** write one `grill` per reviewer node.
+3. **Decision:** write a `po-decision` from the PO's choice and words.
+4. **Gate:** report the READY gate. It normally shows unadjudicated findings at this point.
+
+The coordinator's `adjudication` and any repair then follow, then a recheck (a `harness-groom --recheck` run, or a native subagent), then a new `po-decision` dated after the adjudication. That completes READY.
 
 ## harness-task integration
 
 `hb run harness-task --task <id>` works as follows:
 
-- **Admission:** it accepts READY, or IMPLEMENTING with a claim by the same implementer.
+- **Admission:** it requires an active claim by the actor that is running it.
+- **Starting point:** it starts the run from the task branch with `--base hb/task/<id>`, so a re-run continues the earlier work.
 - **Input:** it passes the full normative task.
-- **Run branch:** each run starts from `origin/<base>`, as Archon does. Its `run` receipt records `checkout_baseline`, and a difference from the claim baseline is reported.
-- **Head capture:** a bash node captures the head and tree before `review`, and its `review` and code `recheck` receipts bind the head that node saw.
-- **Final gate:** it also checks that `backlog/` is untouched.
-- **Merging runs:** the coordinator merges run branches into `hb/task/<id>`. The REVIEW gate reviews that branch. When a task has one run and its branch becomes the task branch, the run's review covers the batch.
+- **Receipts:** it records `run` with `checkout_baseline`, and a `review` and code `recheck` bound to the heads those nodes saw. A bash node captures the head before `review`.
+- **Final gate:** it includes the `backlog/` check.
+- **Afterwards:** the coordinator fast-forwards or merges the run branch into `hb/task/<id>`.
 
 ## Delivery rules
 
-The `delivery` local component is a plugin with the skill `hb-delivery`. It reaches Claude as a namespaced plugin skill, and Codex through `.agents/skills`.
+The `delivery` local component is a plugin that ships the `hb-delivery` skill. Claude gets it as a namespaced plugin skill; Codex gets it through `.agents/skills`.
 
-- **Relation to managed-delivery:** the skill does not contradict managed-delivery. It uses the same roles, states and terms, and adds the commands and the owner decision on Archon reviewers. An agent that follows managed-delivery without calling the script writes no receipts, so the gates refuse: the harness makes that visible and does not hide it.
+- **Fidelity:** it does not contradict managed-delivery. It uses the same roles, states and terms, and adds the commands and the owner decision on Archon reviewers. Work done without the script writes no receipts, so the gates refuse it, visibly.
 - **Workflow nodes:** nodes get the rules through `systemPrompt` and `.shared/policy.md`.
 
 ## Extension points
 
 - **Grooming rules:** `backlog-rules` components.
-- **Workflows:** `workflows` components. The build refuses two components writing the same workflow path.
-- **Hosts:** deferred to DH-3.
+- **Workflows:** `workflows` components. The build refuses duplicate workflow paths.
+- **Hosts:** DH-3.
 - **Store:** an internal module with a fixed set of receipt types.
 
 ## Parity and repeatability
 
-- **Repeated runs:** `list`, `show`, `groom`, `status` and `verify` produce byte-identical `--json` output across two runs.
-- **Across hosts:** the outputs are identical between a direct run, a Claude Code session and a Codex session.
-- **Isolation:** host sessions run with isolated home directories. Claude uses the isolated trusted config from `hb validate`. Codex uses an isolated `CODEX_HOME`, which needs its own sign-in. If that sign-in is unavailable, the Codex check is recorded as BLOCKED with that reason.
+For one ledger commit and `--now`, the `--json` outputs of `list`, `show`, `groom`, `status`, `who`, `history` and `verify` are byte-identical in each of these cases:
+
+- across two runs;
+- between a direct run, a Claude Code session and a Codex session.
+
+Host sessions run in isolated home directories:
+
+- **Claude:** uses the isolated trusted config from `hb validate`.
+- **Codex:** uses an isolated `CODEX_HOME`, which needs its own sign-in. If that sign-in is unavailable, the check is recorded as BLOCKED.
 
 ## Migration
 
-`migrate docs/backlog.md --stage DH-1=DONE --stage DH-2=<current> --stage DH-3=IDEA …` works as follows:
+`migrate docs/backlog.md --stage DH-1=DONE --stage DH-2=IMPLEMENTING --stage DH-3=IDEA --stage DH-4=IDEA --stage DH-5=IDEA` writes the ledger:
 
-- **Files created:** the task files, and one `migrated` receipt per task with its legacy stage.
-- **Verbatim history:** DH-1's R1 to R5 receipts and its acceptance go, verbatim, into its Implementation Notes. DH-2's legacy record goes into its own notes the same way.
-- **When:** migration runs during DH-2's implementation. DH-2 therefore migrates at its legacy stage then, IMPLEMENTING, after READY is recorded in `docs/backlog.md`. The real `review`, `verify` and `owner-decision` gates apply from that point.
-- **Old file:** `docs/backlog.md` becomes a pointer.
+- **Tasks:** creates the task files.
+- **Receipts:** writes one `migrated` receipt per task. DH-2's receipt carries its legacy implementer, task branch and batch baseline.
+- **History:** copies DH-1's R1 to R5 receipts and acceptance verbatim, and DH-2's legacy record.
+
+On the base branch, `docs/backlog.md` becomes a pointer.
 
 ## Acceptance criteria
 
-1. **Gates:** every gate refuses when its prerequisite is missing and passes when it is present. Tests on a temp project cover:
-   - a stale version;
-   - self-grill and self-review;
-   - unadjudicated findings;
-   - a reject to IMPLEMENTING that keeps the READY receipts;
-   - a scope change back to REFINING;
-   - a re-claim after a blocked run;
-   - release followed by re-admission;
-   - pause and resume;
-   - a missing delegation;
-   - an integrated change differing from the reviewed one;
-   - unrelated base-branch changes that need no recheck;
-   - a clock-skewed receipt.
-2. **Versioning:** a normative edit after READY returns the task to REFINING. A CRLF-only or whitespace-only edit keeps the version. A claim does not change the version.
-3. **Concurrency:** receipts from two branches merge without conflicts. Duplicate ids are reported. Editing or deleting a committed receipt fails `verify`.
-4. **Grooming:** each rule fires on a fixture and stays quiet on a clean one. A `backlog-rules` component adds a rule without builder edits, and the rule works in an Archon worktree and a fresh clone.
-5. **harness-groom:** a real run on DH-3 pauses in the Web UI, then records `draft`, `grill` and `po-decision` on the host and reports the READY gate. A second run is declined and records the decline without resetting the Grill receipts. An edit made to the task during the run is refused.
-6. **harness-task:** a real `harness-task --task` run on a small READY task records `claim`, `run`, `review` and a code `recheck`, each bound to the head that node saw. Its final gate fails when the run touches `backlog/`.
-7. **Parity and repeatability:** as defined above. A missing Codex sign-in is recorded as BLOCKED, not passed.
-8. **Store safety:** install, update, rollback and uninstall leave `backlog/` byte-identical.
-9. **Migration:** this repository is migrated, DH-1's history is preserved verbatim, DH-1 derives as legacy DONE, DH-2 as IMPLEMENTING, and `verify` passes.
-10. **Rules fidelity:** an independent reviewer finds no contradiction between `hb-delivery` and managed-delivery.
-11. **Backlog.md compatibility:** with Backlog.md 1.55.3 run through `npx` in a scratch copy:
-    - it lists our tasks;
-    - after it edits a task, the `po`, `paths` and `HB:*` blocks survive and `verify` still reads the file;
-    - files it saved become the parser fixtures.
-12. **Multiple agents:**
-    - Two agents race to claim one task and exactly one wins. This is tested in two worktrees of one checkout, and in two clones sharing a bare remote.
+1. **Gates.** Every gate refuses when its prerequisite is missing and passes when it is present. Tests cover:
+   - a stale version
+   - self-grill and self-review
+   - unadjudicated findings, and a PO decision made before adjudication
+   - a reject to IMPLEMENTING that keeps READY
+   - a scope change with and without `regrill`
+   - a normative edit without a scope change
+   - a re-run on the task branch
+   - release followed by readmission
+   - pause and resume
+   - a missing delegation
+   - an integrated change that differs from the review
+   - unrelated base-branch changes
+   - a superseded duplicate claim
+2. **Versioning.** A CRLF-only or whitespace-only edit keeps the version. A claim does not change the version.
+3. **Ledger.**
+   - Concurrent writes from two clones both land, or one retries.
+   - A non-fast-forward or force-pushed ledger fails `verify`.
+   - A modified or deleted receipt fails `verify`.
+   - Duplicate ids are reported.
+   - Skew is reported.
+4. **Grooming.** Each rule fires on a fixture and stays quiet on a clean one. A `backlog-rules` component works in an Archon worktree and a fresh clone without builder edits.
+5. **harness-groom.** A real run on DH-3 pauses in the Web UI, then records `draft`, `grill` and `po-decision` and reports the gate. A declined run keeps the Grill receipts. A concurrent task edit is refused.
+6. **harness-task.** A real `--task` run on a small claimed task records `run`, `review` and a code `recheck`, each bound to the head that node saw. A re-run continues on the task branch. A run that touches `backlog/` fails.
+7. **Parity and repeatability,** as defined above. A missing Codex sign-in is recorded as BLOCKED, not passed.
+8. **Store safety.** Install, update, rollback and uninstall leave the `backlog/` checkout and the ledger branch unchanged.
+9. **Migration.**
+   - This repository is migrated.
+   - DH-1's history is verbatim.
+   - DH-1 derives as legacy DONE and DH-2 as legacy IMPLEMENTING with its claim.
+   - `verify` passes.
+10. **Rules fidelity.** An independent reviewer finds no contradiction between `hb-delivery` and managed-delivery.
+11. **Backlog.md compatibility.** Run in a scratch copy of the `backlog/` checkout with `npx -p backlog.md@1.55.3 backlog`:
+    - Backlog.md lists our tasks.
+    - After it edits a task, `save` commits the edit, the harness fields and `HB:*` blocks survive, and `verify` reads the file.
+    - Files it saved become the parser fixtures.
+12. **Multiple agents.**
+    - Two agents racing for one task, from two worktrees and from two clones: exactly one wins, and the other is told who holds it.
     - Two agents calling `next` get different tasks.
-    - A path overlap refuses the second claim.
+    - A path overlap refuses the claim.
+    - A heartbeat from one machine is visible on another.
     - An expired lease is reported but not freed.
-    - A takeover needs a `release`.
-    - `who` and `history` report the actor, host, session and times recorded in the receipts.
+    - A takeover needs a `release` and continues on the task branch.
+    - `who` and `history` show the recorded actor fields.
 
 ## Excluded
 
 - Hosted tracker adapters.
 - A board UI.
-- `refs/hb` pinning.
+- Offline writes.
 - DH-3 to DH-5 content.
 - Changes to Robert's global files.
 
 ## Review record
 
-**Grill of version 1, 2026-11-03.** Two actual subagents with fresh context:
+### Grill of version 1, 2026-11-03
+
+Two actual subagents with fresh context:
 
 - **A:** delivery fidelity, gate soundness and Archon integration.
 - **B:** store, Backlog.md, invocation, extensibility and parity.
 
-Every finding was accepted, except where a note follows:
-
 | Finding | Severity | Disposition |
 |---|---|---|
-| A1 Reject has no return | blocker | Stage-scoped epochs |
+| A1 Reject has no return | blocker | Stage-scoped invalidation |
 | A2 Migrated tasks wedge | blocker | `migrated` receipt with a legacy stage |
-| A3 Receipts written in a worktree | blocker | Written and committed on the host; final gates check `backlog/` |
-| A4 `approval:` deprecated | should | `wait` approval node, spiked. The claim that a reject cancels the run does not hold for the `wait` form. |
-| A5 Repair needs a new Grill | should | Grill of V0 plus a recheck of V |
-| A6 Dispositions conflict with append-only | should | `adjudication` receipt |
-| A7 Identity cannot be checked | should | Actor id compared with task fields and delegations; `channel`; tamper-evident only |
-| A8 Version scope and normalization | should | Parsed values, normalization rules, test vectors, snapshots |
-| A9, B2 JSONL conflicts | should | One file per receipt |
-| A10 Squash or rebase | should | Tree and patch-id; `refs/hb` excluded |
-| A11 Integration not gated | should | `verify` and the patch-id comparison |
-| A12 harness-task bindings | should | Task branch, re-claim, head capture, full task input |
-| A13 No pause or release | should | `checkpoint`, `resume`, `release` |
+| A3 Receipts in a worktree | blocker | Ledger branch written only by the script; runs never write it |
+| A4 `approval:` deprecated | should | `wait` node, spiked. A reject does not cancel the run in that form. |
+| A5 Repair needs a new Grill | should | Grill of V0 plus recheck of V |
+| A6 Dispositions versus append-only | should | `adjudication` receipt |
+| A7 Identity | should | Identity table; ids compared with role fields; tamper-evident |
+| A8 Version spec | should | Parsed values, normalization, test vectors, snapshots |
+| A9, B2 JSONL conflicts | should | One file per receipt on a linear ledger |
+| A10, A11 Squash, rebase, integration | should | Patch-id comparison, `verify` with range |
+| A12 harness-task bindings | should | Task branch, `--base hb/task/<id>`, head capture |
+| A13 Pause and release | should | `checkpoint`, `resume`, `release` |
 | A14 Provider rule | should | Owner decision: Archon nodes count |
 | A15 Stricter than the skill | nit | Material questions only; `dependency-override` |
-| A16, B8 Acceptance gaps | should | Criteria 1 to 7, 10 and 11 |
-| B1 Field names, collision | should | Backlog.md format; `init` adopts or refuses |
+| A16, B8 Acceptance gaps | should | Criteria 1 to 12 |
+| B1 Backlog.md format | should | Compatible format; `init` adopts or refuses |
 | B3 `hb` unreachable | should | `.harness/bin/task.mjs` |
 | B4 Rules bypass the pin | should | `backlog-rules` kind |
 | B5 Over-built | nit | Internal store |
-| B6 Workflow overwrite | nit | Build refuses duplicate paths |
-| B7 Conflict with global instructions | should | "Does not contradict"; a carve-out line in the global files is offered as a user-side step |
+| B6 Workflow overwrite | nit | Build refuses duplicates |
+| B7 Global instruction conflict | should | "Does not contradict"; the carve-out stays a user-side step |
 
-**Recheck of version 2, 2026-11-03, same reviewers.** A: 7 resolved, 8 partly, 1 open. B: 5 resolved, 3 partly. New findings, all accepted:
+### Recheck of version 2
 
-| Finding | Severity | Disposition in version 3 |
+All findings below are accepted.
+
+| Finding | Severity | Disposition |
 |---|---|---|
-| A1 rest, N4 An epoch drops earlier stages | blocker | Epochs invalidate only the named stage and later stages |
-| A2 rest DH-2 forced to REFINING | should | `migrate --stage`; DH-2 at IMPLEMENTING |
-| A3 rest Receipts not committed | should | `hb` commits a `backlog/`-only commit |
-| A6 rest, N1 READY with unadjudicated findings | should | READY requires adjudication of every material finding |
-| N2 PO decline recorded as `reject` | should | `po-decision` and `owner-decision` are separate types |
-| N3 Approval overwrites edits | should | Version check before applying the proposal |
-| A7 rest Self-declared roles; undefined node id | should | Ids compared with task fields; node id is `<run>:<node>`; a `draft` receipt is required |
-| A8 rest Claim writes the baseline | should | No command writes normative fields |
-| A10, A11 rest Tree equality is the wrong test | should | Patch-id of the task's own change |
-| A12 rest Batch head undefined | should | Task branch `hb/task/<id>` |
-| A13 rest No `resume` type | should | Added |
-| A15 nit `release` forces a re-Grill | nit | `release` keeps the Grill; it needs only a new `po-decision` |
-| N5 Clock skew | nit | Order by `at`; `verify` checks commit order |
-| B1 rest, N1 File names hidden from Backlog.md | should | Lowercase prefix and its sanitizer; criterion 11 |
-| N2 `hb:` block lost from `config.yml` | should | `backlog/hb.json` |
-| B4 rest, N3 Rules have no install path | should | `.harness/rules/<component>/`, owned and tracked |
-| N4 `stale` depends on the clock | should | `--now`, defaulting to the HEAD commit time |
-| N5 Self-hash is weak | should | Forwarder and `verify` compare against the release |
-| N6 Uninstall deletes an edited script | nit | Keeps it, and keeps `.harness/` while kept files remain |
-| N7 YAML subset | nit | Fixtures from files Backlog.md saved |
-| B7 rest Wording | nit | "Does not contradict" |
+| Epochs drop earlier stages | blocker | Stage-scoped invalidation |
+| DH-2 migrates to REFINING | should | `--stage`; legacy claim fields |
+| Receipts not committed | should | Every write is an atomic ledger commit |
+| READY with unadjudicated findings | should | Adjudication required; decision dated after it |
+| PO decline recorded as `reject` | should | `po-decision` and `owner-decision` |
+| Approval overwrites edits | should | Version check |
+| Self-declared roles | should | Ids compared with task fields |
+| Claim writes the baseline | should | No normative side effects |
+| Tree equality | should | Patch-id |
+| Batch head | should | Task branch |
+| No `resume` | should | Added |
+| `release` forces a re-Grill | nit | It needs only a new decision |
+| Clock skew | nit | Ledger order |
+| File names hidden from Backlog.md | should | Lowercase prefix and sanitizer |
+| `hb:` block lost from config | should | `hb.json` |
+| Rules install path | should | `.harness/rules/` |
+| Clock-dependent `stale` | should | `--now` |
+| Weak self-hash | should | Forwarder and release check |
+| Uninstall deletes an edited script | nit | Keeps it |
+| YAML subset | nit | Fixtures from Backlog.md |
+| Wording | nit | Fixed |
+
+### Recheck of version 3
+
+Multiple agents was added in version 3. All findings below are accepted.
+
+| Finding | Severity | Disposition in version 4 |
+|---|---|---|
+| A-N6 Local lock excludes nothing | blocker | Lock mode dropped; remote required; ledger branch with compare-and-swap |
+| B-M1, A-N9 Pushed claims versus local receipts | should | One write rule for every write |
+| B-M2 Receipt commits on task branches | should | The ledger is separate from code branches |
+| B-M3 Lock mode corrupts checkouts | should | Lock mode dropped |
+| A-N7 Two claims survive a merge | should | The ledger is linear; first wins; `record` refuses `claim` |
+| A-N8 Untouched-backlog gate breaks | should | `$CHECKOUT_BASELINE..HEAD` |
+| A-N10 Leases visible only after push | should | Heartbeats are pushed writes |
+| A12 rest Re-run base, batch baseline | should | `--base hb/task/<id>`; first claim baseline |
+| A2 rest DH-2 has no claim | should | `migrated` carries the claim fields |
+| A1 rest Scope-change asymmetry | should | `scope-change` invalidates READY and later; `regrill` is optional |
+| N5 rest Rebase reorders receipts | should | Ledger order; skew reported |
+| B-M4 Identity parity | should | Identity table with `unknown` placeholders; one Archon form; one session per id |
+| B-M5 Leases never expire on a quiet repository | should | Wall clock unless `--now` |
+| B-M6 Old script hashes cannot be checked | nit | Ledger commit trailer and tracked `active.json` history |
+| B-M7 Heartbeat unspecified | nit | `heartbeat` type; run receipts renew |
+| A6 nit Decision before adjudication | nit | Decision dated after adjudication |
+| A7 nit Id forms; no coordinator | nit | One form; `coordinator` field |
+| A10 nit Compared range | nit | `verify` names it |
+| A-N11 `next` retries the same task | nit | Re-chooses; reports "contention" |
+| A-N12 Inherited `HB_ACTOR` | nit | Documented; fails safe |
+| B N1 `npx` command | nit | Named |

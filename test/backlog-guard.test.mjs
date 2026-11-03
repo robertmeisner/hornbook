@@ -201,6 +201,19 @@ describe('dry run', () => {
     // A batch already recorded is unchanged on a second dry run.
     task(project, ['record-batch', '--file', batch], { as: 'claude:coord' });
     assert.equal(JSON.parse(run(project, ['record-batch', '--file', batch, '--dry-run', '--json'], { as: 'claude:coord' }).stdout).unchanged, true);
+    const recorded = snapshot(project, remote);
+    // init --adopt on an existing ledger is unchanged, not "no ledger".
+    const adopt = run(project, ['init', '--adopt', '--dry-run'], { as: 'claude:coord' });
+    assert.equal(adopt.status, 0, adopt.stderr);
+    assert.ok(adopt.stdout.startsWith('dry run: nothing to write (unchanged)'), adopt.stdout);
+    // A dry run is refused where the real write is, as in workflow runs.
+    for (const args of [['new', 'Probe'], ['new', 'Probe', '--dry-run'], ['new', 'Probe', '--dry-run', '--json']]) {
+      const res = run(project, args, { as: 'claude:coord', env: { HB_READONLY: '1' } });
+      assert.equal(res.status, 1, args.join(' '));
+      assert.equal(res.stdout, '');
+      assert.match(res.stderr, /this process may only read the backlog/);
+    }
+    assert.deepEqual(snapshot(project, remote), recorded);
   });
 });
 

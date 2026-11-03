@@ -1,0 +1,22 @@
+{
+  "node": "grill-structure",
+  "round": 2,
+  "version": "36771348641aa38b6775a915210cd1e9f38de03d4aef36fdbe3d14fbe7f16ae5",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should",
+      "text": "The plan leaves no way to test AC #1 and AC #5 at the point where they apply. AC #8 asks for tests of #1 to #7. AC #1 (\"exits 1 before Archon is spawned; no Archon run or worktree is created\") and AC #5 (the check is skipped for --no-worktree runs, runs without --task and other workflows) are about how `runWorkflow` is wired, not about `checkTaskBranch`. Plan step 4 only tests `checkTaskBranch` against temp repositories. `runWorkflow` (src/archon.mjs:106-108) calls `archonBin` (which needs an active release with an installed Archon tool) and `archonJson(project, ['workflow','runs'])` before it reaches the task branch. No existing test calls `runWorkflow`, and the permissions rule out Archon runs. So the implementer has to guess how to prove these criteria: a stub Archon binary, a new exported preflight function, or nothing. In that last case #1 and #5 could be ticked from unit tests of the check alone, with the call site never tested. Recommendation: name a testable seam. For example, export a pure preflight such as `preflightRun(project, workflow, { task, noWorktree, actor })` that `runWorkflow` calls before any spawn, and state that #1 and #5 are verified against it. Or say explicitly how the wiring is to be tested."
+    },
+    {
+      "id": "S2",
+      "severity": "should",
+      "text": "The proposal assumes Archon builds the run's worktree from origin's task branch, but this is not stated or checked. The new check reads `refs/remotes/origin/hb/task/<ID>` after a fetch. But `runWorkflow` passes Archon `--base hb/task/<ID>`, a bare branch name (src/archon.mjs:114-116). If Archon resolves that to a local `refs/heads/hb/task/<ID>` when one exists, a stale local branch gets past a check that only looks at origin, and the run still fails at the provenance node. That is the exact waste this task is meant to remove. AC #4 (\"a branch fixed on origin from another checkout passes without any local update\") would then pass while the outcome fails. Recommendation: confirm which ref Archon uses for --base and record it in the proposal. If it can use a local branch, either check the ref Archon will actually use (the local branch when present) or pass Archon the origin ref explicitly."
+    },
+    {
+      "id": "S3",
+      "severity": "should",
+      "text": "The fix route assumes `origin/<integration>` already holds the active release. The refusal always tells the user to merge `origin/<integration>` into the task branch and push it. If the activation of the active release has not been pushed to the integration branch on origin, that merge changes nothing. This can happen when the integration branch is itself a task branch, as with DH-33's `hb/task/DH-2`, or when the activation was committed only locally. The next run is then refused with the same advice, so the promised \"clear explanation of how to fix the branch\" does not hold, and no criterion covers this case. Recommendation: the check should also read `.harness/ledger.json` on `origin/<integration>`. If that file also names a different release, the message should say the activation must first be pushed to the integration branch, and not offer the merge. Add an acceptance criterion and a test for this case."
+    }
+  ]
+}

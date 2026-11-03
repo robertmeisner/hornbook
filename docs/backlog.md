@@ -4,7 +4,7 @@ This is the project's one authoritative task record.
 
 ## Order
 
-Proposed by the coordinator on 2026-11-03, pending Robert's confirmation. Backlog management comes first because the requester stated that the harness cannot work without it, and the other tasks should be groomed and tracked through it.
+Confirmed by Robert on 2026-11-03. Backlog management comes first because the requester stated that the harness cannot work without it, and the other tasks should be groomed and tracked through it.
 
 1. DH-2 Backlog management and grooming
 2. DH-3 Same harness on every host
@@ -13,7 +13,9 @@ Proposed by the coordinator on 2026-11-03, pending Robert's confirmation. Backlo
 
 ## DH-2: Backlog management and grooming in the harness
 
-- **State:** REFINING. Next action: Robert confirms the order and the open choices below; then the coordinator runs an actual-subagent Grill.
+- **State:** REFINING, Grill of design v1 PENDING. Next action: coordinator adjudicates Grill findings.
+- **Design:** `docs/designs/DH-2-backlog.md` v1.
+- **Owner decisions, 2026-11-03:** order as above; one file per task; migrate this file into the new store; the harness ships its own delivery rules. Added requirement: the harness stays easy to extend.
 - **PO / acceptance owner:** Robert. **Coordinator:** Claude Code session in this repository.
 - **Outcome:** every project using the harness has one authoritative backlog that agents on any supported host groom and move through managed-delivery states, with the gates checked by the harness instead of by agent memory.
 - **Draft scope:**
@@ -24,7 +26,6 @@ Proposed by the coordinator on 2026-11-03, pending Robert's confirmation. Backlo
   - `harness-task` takes a task id, reads its acceptance criteria and writes its run, review and verdict receipts back to the task, bound to commits.
   - The same commands and skill text on Claude Code and Codex.
 - **Excluded (draft):** hosted trackers such as GitHub Issues or Linear in the first version; only the adapter boundary for them.
-- **Open owner choices:** default store format (one file per task, or one Markdown file like this one); whether to migrate this file into the new store; whether the user's global `managed-delivery` skill is reused as-is or the harness ships its own derived copy.
 
 ## DH-3: Same harness on every host
 

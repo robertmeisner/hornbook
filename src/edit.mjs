@@ -19,12 +19,12 @@ function detectChecks(dir) {
 function addLocalRemote(dir) {
   if (git(dir, 'remote', 'get-url', 'origin').ok) return null;
   const bare = path.join(storeDir(), 'remotes', `${path.basename(dir)}-${sha256(path.resolve(dir)).slice(0, 8)}.git`);
+  const branch = git(dir, 'branch', '--show-current').stdout.trim();
   if (!exists(bare)) {
     fs.mkdirSync(bare, { recursive: true });
-    run('git', ['init', '-q', '--bare', bare]);
+    run('git', ['init', '-q', '--bare', '-b', branch, bare]);
   }
   run('git', ['remote', 'add', 'origin', bare], { cwd: dir });
-  const branch = git(dir, 'branch', '--show-current').stdout.trim();
   // Archon needs origin/HEAD to pick a worktree base.
   if (git(dir, 'push', '-q', '-u', 'origin', branch).ok) git(dir, 'remote', 'set-head', 'origin', branch);
   return bare;

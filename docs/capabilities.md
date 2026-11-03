@@ -28,10 +28,11 @@ Environment tested: Windows 11, Node 24, Claude Code 2.1.312, Codex CLI 0.165.0,
 | Drift detected | Enforced | `hb doctor`, in-run `gate.mjs verify`, `hb run` host check | Drift tests |
 | Tamper resistance against an agent in a run | Guided | Tamper-evident only: agents have full access; the host check is the verdict | Design decision |
 | User files never overwritten | Enforced | Ledger ownership, preflight collision refusal | `install preserves user content`, `a collision refuses` tests |
-| Retry limits | Enforced | Archon `max_iterations: 3`; one fix pass | Workflow source |
+| Retry limits | Enforced | Archon `max_iterations: 3`; one fix pass | Runs `b00ec8b6`, `7c1dedf6` stopped at the limit |
+| Implementer must produce work | Enforced | `gate.mjs commits` in the loop condition, verify and final gate | Run `7c1dedf6` |
 | No nested orchestrators in workflows | Enforced at build | `archon.workflowSkills` allowlist | `build rejects a skill` test |
 | Nested orchestration inside a model's own turn | Guided | Policy text | None; models can ignore it |
-| Effective policy in workflow nodes | Enforced delivery, Guided compliance | Generated `systemPrompt` | PoC token test; run transcripts |
+| Effective policy in workflow nodes | Enforced delivery, Guided compliance | Generated `systemPrompt`; loop nodes ignore it, so they read `.shared/policy.md` | PoC token test; run transcripts |
 | Effective policy in interactive Claude | Enforced delivery, Guided compliance | `hb-core` `SessionStart` hook | PoC; hook fired in worktree and main |
 | Effective policy in interactive Codex | Guided | `.codex/config.toml` block; needs trust | Not exercised |
 | Lean code | Guided | Ponytail skill and hooks; review node | Review findings |

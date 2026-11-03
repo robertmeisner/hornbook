@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, taskVersion } from './lib/format.mjs';
 import { BRANCH, REMOTE_REF, addedOrder, casWrite, checkLastSeen, dirtyFiles, ensureCheckout, fetchLedger, git, readTree, syncCheckout, tip } from './lib/ledger.mjs';
 import { leaseOf, loadRules, pathClaim, pathsOverlap } from './lib/groom.mjs';
-import { STAGE, buildModel, deriveTask, makeActor, readRefs, snapshotFile, validReceipts, validateReceipt } from './lib/state.mjs';
+import { STAGE, buildModel, delegated, deriveTask, makeActor, readRefs, snapshotFile, validReceipts, validateReceipt } from './lib/state.mjs';
+import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run']);
@@ -276,6 +277,59 @@ const commands = {
       return changes.length ? { message: batch.message ?? 'Record run', changes } : null;
     });
     print(opts, { ledger: res.commit, unchanged: !!res.unchanged }, res.unchanged ? 'already recorded' : 'recorded');
+  },
+
+  // The open material findings an adjudication must weigh, read from the same model as the gates.
+  findings(opts) {
+    const model = load(opts);
+    const t = task(model, opts._[0]);
+    const d = model.derived(t.id);
+    const subject = selectSubject(d.stage, opts.subject);
+    const findings = d.open[subject].map(({ deferred, ...f }) => f);
+    print(opts, { id: t.id, stage: d.stage, condition: d.condition, subject, taskVersion: t.version, ledger: model.commit, findings },
+      (x) => x.findings.map((e) => `${e.severity.padEnd(8)} ${e.receipt}#${e.finding} ${e.text}`).join('\n') || `no open material ${subject} findings`);
+  },
+
+  // Records the coordinator's confirmation of an adjudication proposal. Every check runs again on each write attempt.
+  adjudicate(opts) {
+    const id = opts._[0];
+    const actor = makeActor(opts);
+    const { run, subject, digest } = opts;
+    if (!run || !opts.proposal || !opts.artifacts) throw new Error('usage: adjudicate <id> --run R --subject task|code --proposal FILE --digest SHA256 --artifacts DIR --as A');
+    selectSubject('IDEA', subject ?? '');
+    if (!DIGEST.test(digest ?? '')) throw new Error('--digest must be the 64-character lowercase sha256 shown when the proposal was inspected');
+    const bytes = fs.readFileSync(opts.proposal);
+    const first = checkProposal(bytes, { run, task: id, subject, taskVersion: null, selection: [] });
+    if (first.digest !== digest) throw new Error(`the proposal's sha256 is ${first.digest}, not the inspected ${digest}; inspect it again`);
+    if (!first.proposal) throw new Error(first.problems.join('; '));
+    const evidence = evidenceProblems(first.proposal, { artifacts: opts.artifacts, repo: PROJECT });
+    if (evidence.length) throw new Error(`unavailable evidence: ${evidence.join('; ')}`);
+    const sources = (findings) => [...new Map(findings.map((f) => [f.receipt, { receipt: f.receipt, hash: f.hash }])).values()].sort((a, b) => (a.receipt < b.receipt ? -1 : 1));
+    const bound = { subject, taskVersion: first.proposal.taskVersion, proposalDigest: digest, sources: sources(first.proposal.findings) };
+    let existing = null;
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      const globals = model.receipts.get('*') ?? [];
+      const { valid } = validReceipts(model.receipts.get(id) ?? [], t, globals);
+      // An identical retry finds its own receipt before the (now consumed) selection is recomputed.
+      const prior = valid.find((r) => r.type === 'adjudication' && r.run === run);
+      if (prior) {
+        const same = prior.actor.id === actor.id && JSON.stringify(Object.keys(bound).map((k) => prior[k])) === JSON.stringify(Object.values(bound));
+        if (!same) throw new Error(`run ${run} was already adjudicated in ${prior.file} with a different actor, subject, version, digest or sources`);
+        existing = prior.file;
+        return null;
+      }
+      const d = model.derived(id);
+      if (d.condition === 'PAUSED') throw new Error(`${id} is paused; nothing recorded`);
+      if (actor.id !== t.meta.coordinator && !delegated([...globals, ...valid], 'coordinator', actor, t)) throw new Error(`${actor.id} is not the coordinator (${t.meta.coordinator}) or a delegate`);
+      const { problems } = checkProposal(bytes, { run, task: id, subject, taskVersion: t.version, selection: d.open[subject] });
+      if (problems.length) throw new Error(`stale or invalid proposal, nothing recorded: ${problems.join('; ')}`);
+      const dispositions = first.proposal.findings.map((f) => ({ receipt: f.receipt, finding: f.finding, severity: f.severity, disposition: f.disposition, reason: f.reason, evidence: f.evidence }));
+      const receipt = newReceipt('adjudication', id, { ...bound, run, dispositions }, actor, 'coordinator');
+      return { message: `Adjudicate ${id} (${subject}) from run ${run.slice(0, 8)}`, changes: [receipt], result: receipt[0] };
+    });
+    const receipt = existing ?? res.result;
+    print(opts, { id, run, receipt, ledger: res.commit, unchanged: !!res.unchanged }, existing ? `run ${run} was already recorded in ${existing}` : `recorded ${receipt}`);
   },
 
   ready(opts) {
@@ -565,11 +619,14 @@ const HELP = `usage: task.mjs <command> [args]
   groom [<id>] | who | history [--actor A] [--task T] | verify
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
   record-batch --file batch.json       several receipts in one commit, idempotent per run and node
+  findings <id> [--subject task|code]  open material findings an adjudication weighs (read only)
+  adjudicate <id> --run R --subject S --proposal F --digest D --artifacts DIR
+                                       record a confirmed harness-adjudicate proposal (coordinator)
   ready <id> --channel "<PO words>" [--decline]
   claim <id> | next | heartbeat <id> | release <id> --reason R
   accept <id> --channel C | reject <id> --to STAGE --reason R --channel C
   pause <id> --reason R | resume <id> --channel C | scope-change <id> --reason R [--regrill]
-  delegate <task|*> --role po|owner --delegate <actor> --channel C | override <id> --dependency D --reason R
+  delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R
   migrate <file.md> --stage ID=STATUS ... [--claim ID=actor,branch,baseline] --po A --coordinator A
 Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.`;
 

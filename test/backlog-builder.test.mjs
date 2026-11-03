@@ -75,6 +75,17 @@ test('builds refuse duplicate grooming rule ids and a second component writing t
   await assert.rejects(buildRelease(builder({ workflows: wf, again: wf }), { outDir: fs.mkdtempSync(path.join(os.tmpdir(), 'o-')) }), /already provided by another workflows component/);
 });
 
+test('a built release ships harness-adjudicate with its gates', async () => {
+  const wf = { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-adjudicate'] };
+  const built = await buildRelease(builder({ workflows: wf }), { outDir: fs.mkdtempSync(path.join(os.tmpdir(), 'o-')) });
+  const release = JSON.parse(fs.readFileSync(path.join(built.dir, 'release.json'), 'utf8'));
+  assert.deepEqual(release.gates['harness-adjudicate'], ['provenance', 'final-gate']);
+  const yaml = fs.readFileSync(path.join(built.dir, 'archon/harness/harness-adjudicate/harness-adjudicate.yaml'), 'utf8');
+  assert.match(yaml, /gate.mjs save-adjudication/);
+  assert.doesNotMatch(yaml, /{{w+}}/, 'every token is rendered');
+  assert.ok(fs.existsSync(path.join(built.dir, 'bin/lib/adjudicate.mjs')), 'the task script ships its adjudication check');
+});
+
 test('install, a new release, rollback and uninstall leave the backlog checkout and ledger untouched', async () => {
   const b = builder();
   const v1 = await buildRelease(b, { outDir: path.join(b, 'out') });

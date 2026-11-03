@@ -180,6 +180,63 @@ function settled(outDir) {
   console.log(`round ${round.n} settled`);
 }
 
+const adjudicate = () => import(pathToFileURL(path.resolve('.harness/bin/lib/adjudicate.mjs')).href);
+
+// Snapshots the open material findings for "<id> <subject>" and copies each source receipt, checking its hash.
+async function loadFindings(outDir, args) {
+  const [id, subject] = String(args).trim().split(/\s+/);
+  if (!id || !subject) die('message must be "<task id> <task|code>"');
+  const fetched = git('fetch', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*');
+  if (fetched.status !== 0) die(`cannot fetch: ${fetched.stderr.trim()}`);
+  const res = spawnSync(process.execPath, ['.harness/bin/task.mjs', 'findings', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
+  if (res.status !== 0) die(`cannot load findings for ${id}: ${res.stderr.trim()}`);
+  const selection = JSON.parse(res.stdout);
+  if (selection.condition === 'PAUSED') die(`${id} is paused`);
+  if (!selection.findings.length) die(`${id} has no open material ${subject} findings`);
+  for (const receipt of new Set(selection.findings.map((f) => f.receipt))) {
+    const blob = spawnSync('git', ['cat-file', 'blob', `${selection.ledger}:${receipt}`], { maxBuffer: 1 << 28 });
+    if (blob.status !== 0) die(`source receipt ${receipt} is unavailable at ledger ${selection.ledger}`);
+    if (sha256(blob.stdout) !== selection.findings.find((f) => f.receipt === receipt).hash) die(`source receipt ${receipt} does not match its hash`);
+    fs.mkdirSync(path.dirname(path.join(outDir, 'evidence', receipt)), { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'evidence', receipt), blob.stdout);
+  }
+  // Code findings are judged at the head they describe, so each head must be readable here.
+  for (const h of new Set(selection.findings.map((f) => f.head).filter(Boolean))) if (git('cat-file', '-e', `${h}^{commit}`).status !== 0) die(`reviewed head ${h} is not available`);
+  writeJson(path.join(outDir, 'selection.json'), selection);
+  const show = spawnSync(process.execPath, ['.harness/bin/task.mjs', 'show', id, '--ref', selection.ledger, '--json'], { encoding: 'utf8' });
+  if (show.status !== 0) die(`cannot load ${id}: ${show.stderr.trim()}`);
+  fs.writeFileSync(path.join(outDir, 'evidence', 'task.json'), show.stdout);
+  console.log(`${id} ${subject}: ${selection.findings.length} open material finding(s) at ledger ${selection.ledger.slice(0, 12)}`);
+}
+
+async function checkAdjudication(outDir, bytes) {
+  const { checkProposal, evidenceProblems } = await adjudicate();
+  const selection = readJson(path.join(outDir, 'selection.json'));
+  const { run } = readJson(path.join(outDir, 'provenance.json'));
+  const { proposal, digest, problems } = checkProposal(bytes, { run, task: selection.id, subject: selection.subject, taskVersion: selection.taskVersion, selection: selection.findings });
+  if (proposal && !problems.length) problems.push(...evidenceProblems(proposal, { artifacts: outDir, repo: '.' }));
+  if (problems.length) die(`proposal refused: ${problems.join('; ')}`);
+  return digest;
+}
+
+// Turns the proposer's output into proposal.json; nothing is written unless every check passes.
+async function saveAdjudication(outDir) {
+  const { buildProposal } = await adjudicate();
+  const file = path.join(outDir, 'proposal.json');
+  fs.rmSync(file, { force: true });
+  let output;
+  try { output = JSON.parse(stdin()); } catch (e) { die(`the proposer output is not JSON: ${e.message}`); }
+  const bytes = buildProposal(readJson(path.join(outDir, 'selection.json')), output, readJson(path.join(outDir, 'provenance.json')).run);
+  const digest = await checkAdjudication(outDir, bytes);
+  fs.writeFileSync(file, bytes);
+  console.log(`proposal sha256 ${digest}`);
+}
+
+async function finalAdjudication(outDir) {
+  const file = path.join(outDir, 'proposal.json');
+  if (!fs.existsSync(file)) die('no proposal.json');
+  console.log(`proposal sha256 ${await checkAdjudication(outDir, fs.readFileSync(file))}`);
+}
 
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === 'verify') verify(...args);
@@ -195,4 +252,7 @@ else if (cmd === 'proposal') await proposal(...args);
 else if (cmd === 'save-grill') saveGrill(...args);
 else if (cmd === 'save-synthesis') saveSynthesis(...args);
 else if (cmd === 'settled') settled(...args);
+else if (cmd === 'load-findings') await loadFindings(args[0], args.slice(1).join(' '));
+else if (cmd === 'save-adjudication') await saveAdjudication(...args);
+else if (cmd === 'check-adjudication') await finalAdjudication(...args);
 else die(`unknown command ${cmd}`);

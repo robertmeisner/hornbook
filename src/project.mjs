@@ -183,9 +183,11 @@ function hookInvalid(project) {
 }
 
 function applyLocal(project, release, dir, skipHook = hookInvalid(project)) {
-  revertEntries(project, readLocal(project).entries, [], skipHook);
+  const recorded = readLocal(project).entries;
+  revertEntries(project, recorded, [], skipHook);
   const skipped = skipHook ? ['.codex/hooks.json is invalid JSON or has invalid shape; hook not added'] : [];
-  const entries = [];
+  // A hook left in an unreadable file stays recorded so a later sync can still remove it.
+  const entries = skipHook ? recorded.filter((e) => e.kind === 'codex-hook') : [];
   if (release.agents.includes('codex')) {
     const policy = fs.readFileSync(path.join(dir, 'policy.md'), 'utf8');
     const cfg = applyCodexConfig(project, policy, skipped);

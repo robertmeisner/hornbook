@@ -98,7 +98,8 @@ export function expandRounds(text, name) {
   for (let i = 0; i < lines.length;) {
     if (!nodeStart(lines[i])) { out.push(lines[i++]); continue; }
     let end = i + 1;
-    while (end < lines.length && !nodeStart(lines[end]) && !/^\S/.test(lines[end])) end++;
+    // A node ends at the next node, a top-level key, or a comment at node indentation.
+    while (end < lines.length && !nodeStart(lines[end]) && !/^\S/.test(lines[end]) && !/^ {2}#/.test(lines[end])) end++;
     const block = lines.slice(i, end);
     const at = block.findIndex((l) => /^    hb_rounds:\s*$/.test(l));
     if (at < 0) { out.push(...block); i = end; continue; }
@@ -120,7 +121,11 @@ export function expandRounds(text, name) {
       else inner.at(-1).lines.push(shifted);
     }
     const ids = inner.map((n) => n.id);
+    // Inner nodes exist once per round, so nothing outside the loop may name them.
+    const outside = [...lines.slice(0, i), ...lines.slice(end)].join('\n');
+    for (const id of ids) if (new RegExp(`\\$${id}\\.output|depends_on: \\[[^\\]]*(?<![\\w-])${id}(?![\\w-])`).test(outside)) throw new Error(`${name}: ${id} is inside ${cycle}; outside nodes may only depend on ${cycle}`);
     for (const n of inner) {
+      if (/# hb:gate/.test(n.lines[0])) throw new Error(`${name}: ${cycle}.${n.id}: a gate cannot sit inside a loop; gate on ${cycle} instead`);
       if (n.lines.some((l) => /^    depends_on:\s*$/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: write depends_on inline`);
       n.deps = n.lines.find((l) => /^    depends_on: \[/.test(l))?.match(/\[(.*)\]/)[1].split(',').map((s) => s.trim()).filter(Boolean) ?? [];
       n.root = !n.deps.some((d) => ids.includes(d));

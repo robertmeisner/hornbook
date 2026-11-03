@@ -65,7 +65,7 @@ describe('backlog claims', () => {
     const results = await Promise.all([run(p.project, 'codex:a'), ...others.map((d, i) => run(d, `codex:${'bcd'[i]}`))]);
     const winners = results.filter((r) => r.code === 0);
     assert.equal(winners.length, 1, JSON.stringify(results));
-    for (const r of results.filter((x) => x.code !== 0)) assert.match(r.err, new RegExp(`claimed by ${winners[0].as}|contention`));
+    for (const r of results.filter((x) => x.code !== 0)) assert.match(r.err, new RegExp(`claimed by ${winners[0].as}`));
   });
 
 });

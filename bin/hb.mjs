@@ -36,13 +36,16 @@ const USAGE = `hb <command> [--project dir]
   version`;
 
 // hb task forwards to the project's pinned script, after checking it against the installed release.
-if (process.argv[2] === 'task') {
-  const projectDir = path.resolve(process.env.HB_PROJECT_DIR ?? '.');
+const taskAt = process.argv.indexOf('task');
+if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--project' || all[i - 1] === '--project')) {
+  const flag = process.argv.indexOf('--project');
+  const projectDir = path.resolve(flag > 1 && flag < taskAt ? process.argv[flag + 1] : '.');
   const drift = verify(projectDir).filter((p) => /\.harness\/(bin|rules)\//.test(p));
   const script = path.join(projectDir, '.harness/bin/task.mjs');
   if (!exists(script)) { console.error('hb: this project has no backlog component; add it to harness.json and activate'); process.exit(1); }
   if (drift.length) { console.error(`hb: the task script differs from the active release:\n  ${drift.join('\n  ')}`); process.exit(1); }
-  const res = spawnSync(process.execPath, [script, ...process.argv.slice(3)], { stdio: 'inherit', cwd: projectDir });
+  // HB_PROJECT pins the script to the project whose release was just verified.
+  const res = spawnSync(process.execPath, [script, ...process.argv.slice(taskAt + 1)], { stdio: 'inherit', cwd: projectDir, env: { ...process.env, HB_PROJECT: projectDir } });
   process.exit(res.status ?? 1);
 }
 
@@ -127,7 +130,8 @@ const commands = {
     const r = opts.check ? await checkRun(project, opts.check, actor)
       : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor });
     show({ run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: r.tokens, recorded: r.recorded });
-    if (r.verdict === 'paused') console.log(`paused for a decision: open http://localhost:3090/console/r/${r.run}, then run hb run --check ${r.run} --as <you>`);
+    for (const w of r.ledgerWrites ?? []) console.log(`ledger written during the run: ${w}`);
+    if (r.verdict === 'paused') console.log(`paused: open the run in hb ui, then run hb run --check ${r.run} --as <you>`);
     else if (r.verdict !== 'passed') process.exitCode = 1;
   },
   async ui() { process.exitCode = await serve(project, opts.port); },

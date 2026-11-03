@@ -133,3 +133,31 @@ nodes:
   assert.throws(() => expandRounds(src.replace('max: 2', 'max: 0'), 'w.yaml'), /needs max, until_bash and nodes/);
   assert.throws(() => expandRounds(src.replace('depends_on: [review]', 'depends_on:\n            - review'), 'w.yaml'), /inline/);
 });
+
+test('run recording: groom rounds become drafts, a Grill and rechecks; review files must match Archon nodes', async () => {
+  const { buildBatch, reviewProblems } = await import('../src/archon.mjs');
+  const art = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-art-'));
+  const task = '---\nid: DH-9\ntitle: x\nstatus: REFINING\npo: human:robert\nowner: human:robert\n---\n';
+  writeJson(path.join(art, 'task.json'), { id: 'DH-9', version: 'v0', meta: { po: 'human:robert' } });
+  for (const n of [1, 2]) {
+    writeJson(path.join(art, `rounds/${n}/round.json`), { n, version: `v${n}` });
+    writeFile(path.join(art, `rounds/${n}/proposal.md`), task.replace('title: x', `title: round ${n}`));
+    for (const g of ['grill-structure', 'grill-risk']) writeJson(path.join(art, `rounds/${n}/${g}.json`), { node: g, round: n, version: `v${n}`, findings: n === 1 ? [{ id: 'S1', severity: 'should', text: 't' }] : [] });
+  }
+  writeFile(path.join(art, 'proposal.md'), task.replace('title: x', 'title: round 2'));
+  const record = { run: 'run1', workflow: 'harness-groom', status: 'completed', provenance: { task: 'DH-9', provider: 'codex', requestedModel: 'm' } };
+  const { id, batch } = buildBatch(record, { actor: 'claude:coord', artifacts: art, status: {} });
+  assert.equal(id, 'DH-9');
+  assert.deepEqual(batch.receipts.map((r) => `${r.type}:${r.node}:${r.taskVersion}`), [
+    'draft:draft-r1:v1', 'grill:grill-structure-r1:v1', 'grill:grill-risk-r1:v1',
+    'draft:draft-r2:v2', 'recheck:grill-structure-r2:v2', 'recheck:grill-risk-r2:v2']);
+  assert.ok(batch.receipts.every((r) => r.actor.id === `archon:run1:${r.node}`));
+  assert.ok(!batch.receipts.some((r) => r.type === 'po-decision'), 'a run never records a PO decision');
+  assert.equal(batch.snapshots.length, 2);
+  assert.equal(batch.proposal.expectVersion, 'v0');
+  assert.equal(buildBatch({ ...record, status: 'failed' }, { actor: 'claude:coord', artifacts: art, status: {} }).batch.proposal, undefined, 'a run that did not settle keeps the evidence but changes no task');
+  const nodes = [{ nodeId: 'review-r1', state: 'completed', outputPreview: '{"verdict":"changes","findings":[]}' }, { nodeId: 'review-r2', state: 'completed', outputPreview: '{"verdict":"approve","findings":[]}' }];
+  assert.deepEqual(reviewProblems(nodes, [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }]), []);
+  assert.match(reviewProblems(nodes, [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }, { n: 3, verdict: 'approve' }]).join(), /3 review file\(s\) for 2/);
+  assert.match(reviewProblems(nodes, [{ n: 1, verdict: 'approve' }, { n: 2, verdict: 'approve' }]).join(), /did not output/);
+});

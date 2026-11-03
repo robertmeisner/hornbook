@@ -1,0 +1,52 @@
+---
+name: hb-delivery
+description: Deliver work in a project that uses the dev-harness backlog. Covers taking a task, refining it to READY, implementing, independent review, verifying the integrated result and owner acceptance, recorded with node .harness/bin/task.mjs. Use whenever you start, groom, claim, implement, review or close a backlog task here.
+---
+
+# Delivery with the harness backlog
+
+These are the managed-delivery rules: one authoritative backlog, a user-appointed PO and acceptance owner, actual independent review, verified integration, and explicit owner acceptance. They are implemented here with commands that record each step as a receipt on the project's `hb/backlog` branch. Nothing here grants spend, push to code branches, deployment, database or provider authority. The user's current scope and pauses always win.
+
+## Who you are
+
+Every write names you: `--as <host>:<name>`, for example `--as claude:coordinator` or `--as codex:worker-2`. Add `--session <id>` and `--model <name>` when your host gives you them. When you start a subagent, give it its own `--as`; an inherited name makes its review count as yours, so the gates refuse it.
+
+Run everything as `node .harness/bin/task.mjs <command>` from the project root, or `hb task <command>` where the builder is installed.
+
+## The backlog
+
+- `list`, `show <id>`, `status <id>`, `who`, `history`, `groom` read it. Add `--json` for exact output.
+- Tasks live in `backlog/tasks/*.md`, a checkout of `hb/backlog`. Edit a task file there, then `save <id>`. Never commit to that folder with git yourself, and never add it to a code branch.
+- State is derived from receipts, never from the file's `status` field. `status <id>` lists every gate and what it still needs.
+
+## Stages and what moves a task
+
+IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE, DONE. PENDING or BLOCKED goes in the task's `condition` and `next` fields, with the responsible actor and next action.
+
+1. **Refine (PO, or the coordinator for the PO).** Fill these in and `save`:
+   - Outcome (Description), Scope, Excluded, Acceptance Criteria, Definition of Done, Implementation Plan.
+   - `po`, `owner`, `coordinator`, `implementer` (an actor id or `pool:agents`).
+   - `baseline`, `integration`, `environment`, `paths`, `permissions`.
+   - Open questions go in Open Questions. Prefix blocking ones with `material:`.
+2. **Grill.** At least one actual reviewer who did not draft the version reviews it. That is a native subagent, or a fresh-context Archon workflow node on the project's configured provider; the owner decided that both count. The reviewer records `record <id> grill --file findings.json`, with findings as `{id, severity: blocker|should|nit, text}`. Never write a grill for a version you drafted, and never invent a reviewer.
+3. **Adjudicate.** The coordinator inspects the evidence, repairs the task, and records `record <id> adjudication` with a disposition for every blocker and should finding. A repaired version needs a `recheck` (subject `task`) from an independent reviewer.
+4. **READY (the PO only).** `ready <id> --channel "<the PO's words and where>"`. Record only words the PO actually said. A later normative edit needs a recheck and a new decision.
+5. **Take a task.** `next` gives you the first task you may take, or `claim <id>` takes a named one. A claim is exclusive and pushed atomically. If it is refused, read the reason (who holds it, overlapping paths, not READY) and take another task; do not retry the same claim in a loop. Work only on `hb/task/<id>`. `heartbeat <id>` keeps the lease alive during long work.
+6. **Implement** against the claim baseline in isolation. Run the checks the task promises. Commit to the task branch.
+7. **Independent review of the whole batch.** A reviewer who is not an implementer reviews claim baseline..head and records `review` with `base`, `head` and findings. Repairs get a code `recheck` for the new head. The coordinator adjudicates material findings.
+8. **Verify the integrated result.** Integrate only into the task's `integration` target under the project's rules, rerun the checks on the integrated revision, and record `verify` with `integrated`, `integration`, the compared `range`, `reviewedHead` and `checks`.
+9. **Acceptance (the owner, or the owner's recorded delegate).** `accept <id> --channel "<words>"` or `reject <id> --to <STAGE> --reason … --channel …`. Never infer acceptance from silence, a review or an earlier approval.
+
+`pause`, `resume --channel`, `release --reason`, `scope-change --reason [--regrill]`, `delegate` and `override` cover the rest. A paused task refuses claims until a human resumes it.
+
+## Rules that do not bend
+
+- One authoritative backlog: this one. Do not keep a second task list.
+- The author of a batch never reviews it. Self-review, role-play and fabricated reviewers never count.
+- Bind evidence to exact commits. A check you did not run is not evidence; a failing check is reported with its output.
+- Workflow nodes are bounded assignments. A node does its stage once and never starts its own delivery process or review panel.
+- If a command refuses, the gate is telling you what is missing. Supply it; do not work around it.
+
+## Without the script
+
+If `.harness/bin/task.mjs` is unavailable, follow the same stages in plain text in the task and say which receipts are missing. The gates will refuse such work until the receipts exist, which is intended.

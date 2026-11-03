@@ -1,0 +1,352 @@
+// Backlog model, receipt validation and derived state. Gates read only the model and the git objects receipts name.
+import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, sha256, taskVersion } from './format.mjs';
+import { git } from './ledger.mjs';
+
+export const STAGE = Object.fromEntries(STATUSES.map((s, i) => [s, i]));
+const TYPE_STAGE = {
+  draft: 'REFINING', grill: 'REFINING', 'po-decision': 'READY', claim: 'IMPLEMENTING', heartbeat: 'IMPLEMENTING', run: 'IMPLEMENTING',
+  review: 'REVIEW', verify: 'VERIFY', 'owner-decision': 'ACCEPTANCE',
+};
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'dependency-override', 'migrated']);
+export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL]);
+const MATERIAL = new Set(['blocker', 'should']);
+
+export function receiptStage(r) {
+  if (r.type === 'adjudication' || r.type === 'recheck') return r.subject === 'code' ? 'REVIEW' : 'REFINING';
+  return TYPE_STAGE[r.type] ?? null;
+}
+
+const REQUIRED = {
+  draft: ['taskVersion'], grill: ['taskVersion', 'findings'], adjudication: ['subject', 'dispositions'], recheck: ['subject', 'findings'],
+  'po-decision': ['outcome', 'taskVersion', 'channel'], claim: ['taskVersion', 'branch', 'baseline'], heartbeat: [], run: ['run', 'head', 'verdict'],
+  review: ['base', 'head', 'findings'], verify: ['integrated', 'integration', 'range', 'reviewedHead', 'checks'],
+  'owner-decision': ['outcome', 'channel'], 'scope-change': ['reason'], checkpoint: ['condition', 'reason'], resume: ['channel'],
+  release: ['reason'], delegation: ['role', 'delegate', 'scope', 'channel'], 'dependency-override': ['dependency', 'reason'],
+  migrated: ['legacyStage', 'history'],
+};
+
+export function validateReceipt(r) {
+  const problems = [];
+  if (!TYPES.has(r.type)) return [`unknown receipt type ${r.type}`];
+  for (const k of ['task', 'type', 'at', 'actor', 'role', 'harness']) if (r[k] === undefined) problems.push(`missing ${k}`);
+  for (const k of ['id', 'kind', 'host', 'session', 'model']) if (!r.actor?.[k]) problems.push(`missing actor.${k}`);
+  for (const k of REQUIRED[r.type]) if (r[k] === undefined || r[k] === '') problems.push(`missing ${k}`);
+  if ((r.type === 'adjudication' || r.type === 'recheck') && !['task', 'code'].includes(r.subject)) problems.push('subject must be task or code');
+  if (r.type === 'recheck' && r.subject === 'task' && !r.taskVersion) problems.push('missing taskVersion');
+  if (r.type === 'recheck' && r.subject === 'code' && !r.head) problems.push('missing head');
+  if (r.type === 'po-decision' && !['approve', 'decline'].includes(r.outcome)) problems.push('outcome must be approve or decline');
+  if (r.type === 'owner-decision' && !['accept', 'reject'].includes(r.outcome)) problems.push('outcome must be accept or reject');
+  if (r.type === 'owner-decision' && r.outcome === 'accept' && !r.verify) problems.push('accept must name the verify receipt');
+  if (r.type === 'owner-decision' && r.outcome === 'reject' && !STAGE[r.returnTo]) problems.push('reject needs returnTo');
+  if (r.type === 'migrated' && STAGE[r.legacyStage] === undefined) problems.push('legacyStage must be a status');
+  for (const f of r.findings ?? []) if (!f.id || !f.severity) problems.push('each finding needs id and severity');
+  return problems;
+}
+
+// --- model ---
+
+export function buildModel(files, order) {
+  const tasks = new Map();
+  const receipts = new Map();
+  const errors = [];
+  const versions = new Set();
+  let config = {}, hb = {};
+  let seq = order.size;
+  for (const [name, text] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    try {
+      if (name === 'config.yml') config = parseYaml(text.replace(/\r\n/g, '\n'));
+      else if (name === 'hb.json') hb = JSON.parse(text);
+      else if (/^versions\/[0-9a-f]{64}\.json$/.test(name)) versions.add(name.slice(9, -5));
+      else if (/^tasks\/[^/]+\.md$/.test(name)) {
+        const task = parseTask(text);
+        const id = task.meta.id;
+        if (!id) throw new Error('no id');
+        if (tasks.has(id)) errors.push(`duplicate id ${id}: ${tasks.get(id).file}, ${name}`);
+        else tasks.set(id, { id, file: name, raw: text, ...task, version: taskVersion(task) });
+      } else if (/^receipts\/[^/]+\/[^/]+\.json$/.test(name)) {
+        const data = JSON.parse(text);
+        const problems = validateReceipt(data);
+        if (problems.length) errors.push(`${name}: ${problems.join(', ')}`);
+        const pos = order.get(name) ?? { index: seq++, commit: null };
+        const list = receipts.get(data.task) ?? [];
+        list.push({ ...data, file: name, order: pos.index, commit: pos.commit });
+        receipts.set(data.task, list);
+      }
+    } catch (e) { errors.push(`${name}: ${e.message}`); }
+  }
+  for (const list of receipts.values()) list.sort((a, b) => a.order - b.order);
+  return { tasks, receipts, errors, versions, config, hb };
+}
+
+// --- identity ---
+
+export function makeActor(opts, env = process.env) {
+  const id = opts.as || env.HB_ACTOR;
+  if (!id || !/^[a-z]+:\S+$/.test(id)) throw new Error('name the actor with --as <host:name> or HB_ACTOR');
+  const [prefix] = id.split(':');
+  const kind = opts.kind || (prefix === 'human' ? 'human' : prefix === 'archon' ? 'workflow-node' : 'agent');
+  const host = opts.host || (prefix === 'archon' ? env.HB_PROVIDER || 'unknown' : prefix);
+  const session = opts.session || env.HB_SESSION || (prefix === 'archon' ? id.split(':').slice(1).join(':') : 'unknown');
+  return { kind, id, host, model: opts.model || env.HB_MODEL || 'unknown', session };
+}
+
+const matchesResponsibility = (actor, field) => {
+  if (!field) return false;
+  if (field === 'pool:any') return true;
+  if (field === 'pool:agents') return actor.kind !== 'human';
+  return field.split(',').map((s) => s.trim()).includes(actor.id);
+};
+
+// --- derivation ---
+
+function invalidate(valid, from, { regrill = false, readyToo = false } = {}) {
+  return valid.filter((r) => {
+    const s = receiptStage(r);
+    if (s === null) return true;
+    if (readyToo && s === 'READY') return false;
+    if (regrill && s === 'REFINING' && r.type !== 'draft') return false;
+    return STAGE[s] < STAGE[from];
+  });
+}
+
+export function validReceipts(list) {
+  let valid = [];
+  let legacy = null;
+  const drop = (stage) => { if (legacy && STAGE[legacy.legacyStage] >= STAGE[stage]) legacy = { ...legacy, legacyStage: STATUSES[STAGE[stage] - 1] }; };
+  for (const r of list) {
+    if (r.type === 'owner-decision' && r.outcome === 'reject') { valid = invalidate(valid, r.returnTo); drop(r.returnTo); }
+    else if (r.type === 'scope-change') { valid = invalidate(valid, 'READY', { regrill: r.regrill }); drop('READY'); }
+    else if (r.type === 'release') { valid = invalidate(valid, 'IMPLEMENTING', { readyToo: true }); drop('READY'); }
+    if (r.type === 'migrated') legacy = r;
+    valid.push(r);
+  }
+  return { valid, legacy };
+}
+
+const delegated = (valid, role, actor, task) => valid.some((r) => r.type === 'delegation' && r.role === role && r.delegate === actor.id
+  && (r.scope === '*' || r.scope === task) && r.actor.kind === 'human');
+
+function materialUnresolved(sources, adjudications) {
+  const done = new Set(adjudications.flatMap((a) => a.dispositions.map((d) => `${d.receipt}#${d.finding}`)));
+  return sources.flatMap((r) => (r.findings ?? []).filter((f) => MATERIAL.has(f.severity) && !done.has(`${r.file}#${f.id}`)).map((f) => `${r.file}#${f.id}`));
+}
+
+// One ref listing per model instead of one rev-parse per task.
+export function readRefs(repo) {
+  const refs = new Map();
+  if (!repo) return refs;
+  for (const line of git(repo, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/remotes/origin', 'refs/heads']).out.split('\n')) {
+    const [sha, ref] = line.split(' ');
+    if (ref) refs.set(ref, sha);
+  }
+  return refs;
+}
+
+function gitSha(model, ref) {
+  return model.refs?.get(ref) ?? null;
+}
+
+function patchId(repo, a, b) {
+  const diff = git(repo, ['diff', '--no-color', '--binary', a, b, '--', '.', ':(exclude)backlog'], { allowFail: true });
+  if (!diff.ok) return null;
+  if (!diff.out) return 'empty';
+  const res = git(repo, ['patch-id', '--stable'], { input: `${diff.out}\n`, allowFail: true });
+  return res.out.split(' ')[0] || 'empty';
+}
+
+export function activeClaim(valid, legacy) {
+  let claim = null;
+  for (const r of valid) {
+    if (r.type === 'claim') claim = r;
+    if (r.type === 'release') claim = null;
+  }
+  if (!claim && legacy?.claim && STAGE[legacy.legacyStage] >= STAGE.IMPLEMENTING) {
+    claim = { ...legacy.claim, type: 'claim', actor: { id: legacy.claim.implementer }, file: legacy.file, order: legacy.order, at: legacy.at, legacy: true };
+  }
+  return claim;
+}
+
+// Returns { stage, condition, gates, claim, inputs } for one task.
+export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set() } = {}) {
+  if (memo.has(id)) return memo.get(id);
+  const task = model.tasks.get(id);
+  if (!task) throw new Error(`no task ${id}`);
+  if (stack.has(id)) return { stage: 'REFINING', cycle: true, gates: [] };
+  stack.add(id);
+  const list = model.receipts.get(id) ?? [];
+  const { valid, legacy } = validReceipts(list);
+  const V = task.version;
+  const legacyAt = (stage) => legacy && STAGE[legacy.legacyStage] >= STAGE[stage] && (!legacy.taskVersion || legacy.taskVersion === V);
+  const gates = [];
+  const inputs = {};
+  const gate = (into, reasons, extra = {}) => { gates.push({ into, ok: reasons.length === 0, reasons, ...extra }); return reasons.length === 0; };
+  const of = (type, pred = () => true) => valid.filter((r) => r.type === type && pred(r));
+  const last = (arr) => arr[arr.length - 1];
+
+  // READY
+  let ok;
+  if (legacyAt('READY')) ok = gate('READY', [], { legacy: true });
+  else {
+    const reasons = [];
+    for (const k of NORMATIVE_SECTIONS) {
+      const v = task.sections[k];
+      if (SECTIONS[k].list ? !v.length : !v) reasons.push(`section ${SECTIONS[k].title} is empty`);
+    }
+    for (const k of ['po', 'owner', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'permissions']) if (!task.meta[k]) reasons.push(`field ${k} is empty`);
+    if (!task.meta.paths?.length) reasons.push('field paths is empty');
+    const material = openQuestions(task).filter((q) => q.material);
+    if (material.length) reasons.push(`${material.length} material question(s) open`);
+    const drafts = of('draft');
+    const draftActors = (ver) => drafts.filter((d) => d.taskVersion === ver).map((d) => d.actor);
+    // A review by a drafter of the version it covers does not count.
+    const independent = (r, ver) => draftActors(ver).length > 0 && draftActors(ver).every((a) => a.id !== r.actor.id && (a.session === 'unknown' || a.session !== r.actor.session));
+    const grills = of('grill');
+    const counted = grills.filter((g) => independent(g, g.taskVersion));
+    const grill = last(counted);
+    if (!grills.length) reasons.push('no grill receipt');
+    else if (!grill) reasons.push(draftActors(last(grills).taskVersion).length ? 'no independent grill: grill by the drafter' : 'no draft receipt for the grilled version');
+    else {
+      const V0 = grill.taskVersion;
+      const sources = counted.filter((r) => r.taskVersion === V0);
+      if (V !== V0) {
+        if (!draftActors(V).length) reasons.push('no draft receipt for the current version');
+        const rechecks = of('recheck', (r) => r.subject === 'task' && r.taskVersion === V);
+        const good = rechecks.filter((r) => independent(r, V));
+        if (!rechecks.length) reasons.push('the current version differs from the grilled one and has no recheck');
+        else if (!good.length) reasons.push('no independent recheck: recheck by the drafter');
+        sources.push(...good);
+      }
+      const adjudications = of('adjudication', (r) => r.subject === 'task');
+      const open = materialUnresolved(sources, adjudications);
+      if (open.length) reasons.push(`unadjudicated material findings: ${open.join(', ')}`);
+      const lastAdj = last(adjudications)?.order ?? -1;
+      const decision = last(of('po-decision', (r) => r.taskVersion === V));
+      if (!decision || decision.outcome !== 'approve') reasons.push(decision ? 'the PO declined this version' : 'no PO approval for the current version');
+      else {
+        if (decision.order < lastAdj) reasons.push('the PO approval predates the last adjudication');
+        if (decision.actor.id !== task.meta.po && !delegated(valid, 'po', decision.actor, id)) reasons.push(`${decision.actor.id} is not the PO (${task.meta.po}) or a delegate`);
+      }
+    }
+    ok = gate('READY', reasons);
+  }
+
+  // IMPLEMENTING
+  const claim = activeClaim(valid, legacy);
+  const claims = of('claim');
+  const batchBaseline = legacy?.claim?.baseline ?? claims[0]?.baseline ?? null;
+  if (ok) {
+    if (legacyAt('IMPLEMENTING') && claim) ok = gate('IMPLEMENTING', [], { legacy: true });
+    else {
+      const reasons = [];
+      for (const dep of task.meta.dependencies ?? []) {
+        if (of('dependency-override', (r) => r.dependency === dep).length) continue;
+        if (!model.tasks.has(dep)) { reasons.push(`dependency ${dep} does not exist`); continue; }
+        const d = deriveTask(model, dep, { repo, memo, stack });
+        if (d.stage !== 'DONE') reasons.push(`dependency ${dep} is ${d.cycle ? 'in a cycle' : d.stage}`);
+      }
+      if (!claim) reasons.push('no active claim');
+      else {
+        if (!claim.legacy && claim.taskVersion !== V) reasons.push('the claim is for another version');
+        if (!claim.legacy && !matchesResponsibility(claim.actor, task.meta.implementer)) reasons.push(`${claim.actor.id} does not match implementer ${task.meta.implementer}`);
+      }
+      ok = gate('IMPLEMENTING', reasons);
+    }
+  }
+
+  // REVIEW
+  const branchRef = `refs/remotes/origin/hb/task/${id}`;
+  const runHead = last(of('run'))?.head ?? null;
+  const taskHead = gitSha(model, branchRef) || runHead;
+  inputs.taskBranch = taskHead;
+  if (ok) {
+    const reasons = [];
+    if (!batchBaseline) reasons.push('no batch baseline');
+    else if (!taskHead) reasons.push('no task branch head');
+    else if (repo) {
+      const count = git(repo, ['rev-list', '--count', `${batchBaseline}..${taskHead}`], { allowFail: true });
+      if (!count.ok) reasons.push(`cannot compare ${batchBaseline}..${taskHead}`);
+      else if (Number(count.out) === 0) reasons.push('no commits after the batch baseline');
+    }
+    ok = gate('REVIEW', reasons);
+  }
+
+  // VERIFY
+  const implementers = new Set([claim?.actor?.id, ...claims.map((c) => c.actor.id), ...of('run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
+  const review = last(of('review', (r) => r.base === batchBaseline));
+  const codeRechecks = of('recheck', (r) => r.subject === 'code');
+  const reviewedHead = last([review, ...codeRechecks].filter(Boolean).sort((a, b) => a.order - b.order))?.head ?? null;
+  if (ok) {
+    const reasons = [];
+    if (!review) reasons.push(`no review covering the batch from ${batchBaseline}`);
+    else {
+      if (implementers.has(review.actor.id)) reasons.push(`${review.file}: review by an implementer`);
+      for (const r of codeRechecks) if (implementers.has(r.actor.id)) reasons.push(`${r.file}: recheck by an implementer`);
+      const open = materialUnresolved([review, ...codeRechecks.filter((r) => r.order > review.order)], of('adjudication', (r) => r.subject === 'code'));
+      if (open.length) reasons.push(`unadjudicated material findings: ${open.join(', ')}`);
+      if (taskHead && reviewedHead !== taskHead) reasons.push(`task branch head ${taskHead.slice(0, 12)} is not covered by a review or recheck`);
+    }
+    ok = gate('VERIFY', reasons);
+  }
+
+  // ACCEPTANCE
+  const verify = last(of('verify'));
+  if (ok) {
+    const reasons = [];
+    if (!verify) reasons.push('no verify receipt');
+    else if (repo) {
+      const target = gitSha(model, `refs/remotes/origin/${verify.integration}`) ?? gitSha(model, `refs/heads/${verify.integration}`);
+      inputs.integration = target;
+      if (!target || !git(repo, ['merge-base', '--is-ancestor', verify.integrated, target], { allowFail: true }).ok) reasons.push(`${verify.integrated} is not reachable from ${verify.integration}`);
+      const reviewed = patchId(repo, batchBaseline, verify.reviewedHead);
+      const integrated = patchId(repo, verify.range.base, verify.range.head);
+      if (verify.reviewedHead !== reviewedHead) reasons.push('verify names a head that was not the last reviewed one');
+      if (reviewed !== integrated && !codeRechecks.some((r) => r.head === verify.range.head && r.order > verify.order - 1)) reasons.push('the integrated change differs from the reviewed one and has no recheck');
+    }
+    ok = gate('ACCEPTANCE', reasons);
+  }
+
+  // DONE
+  if (ok) {
+    if (legacyAt('DONE')) ok = gate('DONE', [], { legacy: true });
+    else {
+      const reasons = [];
+      const decision = last(of('owner-decision', (r) => r.outcome === 'accept'));
+      if (!decision) reasons.push('no owner acceptance');
+      else {
+        if (decision.verify !== verify?.file) reasons.push('the acceptance does not bind the current verify receipt');
+        if (decision.actor.id !== task.meta.owner && !delegated(valid, 'owner', decision.actor, id)) reasons.push(`${decision.actor.id} is not the owner (${task.meta.owner}) or a delegate`);
+      }
+      ok = gate('DONE', reasons);
+    }
+  }
+  // Legacy DONE skips the code gates it predates.
+  if (legacyAt('DONE') && !gates.every((g) => g.ok)) {
+    gates.length = 0;
+    for (const s of STATUSES.slice(2)) gates.push({ into: s, ok: true, reasons: [], legacy: true });
+  }
+
+  const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
+  const stage = passed.length ? passed[passed.length - 1].into : list.length || task.meta.status !== 'IDEA' ? 'REFINING' : 'IDEA';
+  let paused = false;
+  for (const r of valid) { if (r.type === 'checkpoint' && r.condition === 'PAUSED') paused = true; if (r.type === 'resume') paused = false; }
+  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, claim: claim && summarizeClaim(claim), batchBaseline, reviewedHead, inputs };
+  stack.delete(id);
+  memo.set(id, result);
+  return result;
+}
+
+function summarizeClaim(c) {
+  return { actor: c.actor, branch: c.branch, baseline: c.baseline, paths: c.paths ?? [], at: c.at, receipt: c.file, legacy: !!c.legacy };
+}
+
+export function lastActivity(list, actorId) {
+  let at = null;
+  for (const r of list) if (r.actor?.id === actorId || r.claimant === actorId) at = r.at;
+  return at;
+}
+
+export function snapshotFile(task) {
+  return [`versions/${task.version}.json`, `${JSON.stringify({ version: task.version, values: normativeValues(task) }, null, 2)}\n`];
+}
+
+export const versionOf = (task) => sha256(canonical(normativeValues(task)));

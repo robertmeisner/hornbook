@@ -3,4 +3,4 @@ releases/
 pending.json
 local.json
 runs.jsonl
-last-run.log
+last-run*.log

@@ -18,8 +18,9 @@ export const repoRoot = (cwd) => git(cwd, ['rev-parse', '--show-toplevel']).out;
 
 export function fetchLedger(repo) {
   // Task branches come along, so gates and claims see them without another round trip.
+  // A glob refspec with no matches succeeds and --prune drops stale refs, so any failure is a real one.
   const res = git(repo, ['fetch', '-q', '--prune', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*'], { allowFail: true });
-  if (!res.ok && !/couldn't find remote ref|not found/i.test(res.err)) throw new Error(`cannot fetch ${BRANCH}: ${res.err}`);
+  if (!res.ok) throw new Error(`cannot fetch ${BRANCH} from origin: ${res.err}`);
   return tip(repo);
 }
 

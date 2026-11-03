@@ -116,7 +116,7 @@ hb task who
 hb task history --task APP-1
 ```
 
-Edit a task's file in `backlog/tasks/`, then `save` it. State is derived from receipts, such as Grill findings, adjudications, PO and owner decisions, claims, runs, reviews and verification, and never from the `status` field. `status` shows every gate and what it still needs. `claim` and `next` are exclusive across clones: the first push wins, and the others are told who holds the task. `who` and `history` show who took what. Every write names its actor with `--as <host>:<name>`.
+Edit a task's file in `backlog/tasks/`, then `save` it. State is derived from receipts, such as Grill findings, adjudications, PO and owner decisions, claims, runs, reviews and verification, and never from the `status` field. `status` shows every gate and what it still needs. `claim` and `next` are exclusive across clones: the first push wins, and the others are told who holds the task. A task cannot be taken while its paths overlap a claim on a task that is not yet in VERIFY, ACCEPTANCE or DONE. Claims are kept after review, but from VERIFY on they no longer hold their paths; a task that goes back to an earlier stage holds them again. `who` and `history` show who took what. Every write names its actor with `--as <host>:<name>`.
 
 Agents follow the `hb-delivery` skill, which ships to Claude Code and Codex. Without `hb` installed, run `node .harness/bin/task.mjs <command>`.
 

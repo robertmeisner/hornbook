@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, taskVersion } from './lib/format.mjs';
 import { BRANCH, REMOTE_REF, addedOrder, casWrite, checkLastSeen, dirtyFiles, ensureCheckout, fetchLedger, git, readTree, syncCheckout, tip } from './lib/ledger.mjs';
-import { leaseOf, loadRules, pathsOverlap } from './lib/groom.mjs';
+import { leaseOf, loadRules, pathClaim, pathsOverlap } from './lib/groom.mjs';
 import { STAGE, buildModel, deriveTask, makeActor, readRefs, snapshotFile, validReceipts, validateReceipt } from './lib/state.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
@@ -512,7 +512,7 @@ function claimPlan(model, id, actor, opts) {
   const paths = t.meta.paths ?? [];
   for (const other of model.tasks.keys()) {
     if (other === id) continue;
-    const c = model.derived(other).claim;
+    const c = pathClaim(model, other);
     if (c && pathsOverlap(paths, c.paths)) throw refuse(`${id} paths overlap ${other}, claimed by ${c.actor.id}`);
   }
   if (!current && !['pool:any', 'pool:agents'].includes(t.meta.implementer) && !t.meta.implementer.split(',').map((s) => s.trim()).includes(actor.id)) throw refuse(`${actor.id} does not match implementer ${t.meta.implementer}`);

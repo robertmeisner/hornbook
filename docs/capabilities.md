@@ -45,3 +45,11 @@ Environment tested: Windows 11, Node 24, Claude Code 2.1.312, Codex CLI 0.165.0,
 | Independent review before merge | Enforced in `harness-task` | Review node plus final gate on verdict | Run nodes |
 | Token and cost visibility | Partly available | Archon token totals; Codex reports no cost or resolved model | `run-record.json`, labelled unknown |
 | Shunt I/O delegation | Unavailable | Blocked prerequisites; `read-guard` is a separate substitute | `hb doctor` shows blocked |
+| One authoritative backlog, written by many agents | Enforced | Ledger branch `hb/backlog`; every write is a compare-and-swap push from the pinned task script | `backlog-claims` race test; spike with 4 processes |
+| Delivery gates: READY, claim, review, verify, acceptance | Enforced on derived state, tamper-evident | Gates derived from receipts; independence compared by actor id and session; human decisions need a channel | `backlog-ready` and `backlog-flow` tests |
+| Identity of who took what | Guided, tamper-evident | `--as` is self-declared; every receipt and ledger commit records it | `who` and `history` tests |
+| Exclusive task claims and leases | Enforced | Atomic claim push of the receipt and task branch; path-overlap refusal; leases reported, never silently freed | `backlog-claims` tests |
+| Grooming report | Enforced, deterministic | Built-in rules plus `backlog-rules` components | `backlog-flow` grooming test |
+| Bounded refinement and review loops | Enforced | Archon `loop_group` with `max_iterations`; exceeding it fails the run | Probe runs on 2026-11-03 |
+| Same backlog results on Claude Code and Codex | Tested | Same script and skill on both hosts; output compared byte for byte | Parity check in `docs/evidence.md` |
+| Backlog.md compatibility | Tested with 1.55.3 | Same file format; extra fields and sections survive its edits | Fixture test |

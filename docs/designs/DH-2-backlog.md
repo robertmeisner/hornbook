@@ -303,7 +303,7 @@ Rules are modules exporting `{ id, check(task, backlog, config) }`.
 
 While the run is paused, `hb run` reports "paused" and no verdict. `hb run --check <run>` then records the outcome in one atomic, idempotent ledger commit:
 
-1. **Proposal:** if the task's version on the tip still equals the version `load` saw, write the proposal and a `draft` receipt with the drafter node as actor. Otherwise refuse and report the conflict.
+1. **Proposal:** if a `draft` from this run and node already exists, skip this step, which makes `--check` idempotent. Otherwise, if the task's version on the tip still equals the version `load` saw, write the proposal and a `draft` receipt with the drafter node as actor. If the version has changed, the proposal is refused and the conflict reported. The `grill` and `po-decision` receipts are still recorded against the proposal's snapshotted version, so the review isn't lost.
 2. **Grill:** write one `grill` per reviewer node.
 3. **Decision:** write a `po-decision` from the PO's choice and words.
 4. **Gate:** report the READY gate. It normally shows unadjudicated findings at this point.
@@ -392,7 +392,7 @@ On the base branch, `docs/backlog.md` becomes a pointer.
    - DH-1 derives as legacy DONE and DH-2 as legacy IMPLEMENTING with its claim.
    - `verify` passes.
 10. **Rules fidelity.** An independent reviewer finds no contradiction between `hb-delivery` and managed-delivery.
-11. **Backlog.md compatibility.** Run in a scratch copy of the `backlog/` checkout with `npx -p backlog.md@1.55.3 backlog`:
+11. **Backlog.md compatibility.** Set up a scratch project that holds a copy of the checkout as `backlog/`. Run `npx -p backlog.md@1.55.3 backlog` from that project's root:
     - Backlog.md lists our tasks.
     - After it edits a task, `save` commits the edit, the harness fields and `HB:*` blocks survive, and `verify` reads the file.
     - Files it saved become the parser fixtures.
@@ -520,3 +520,5 @@ Neither reviewer found a blocker, and all of their earlier items are resolved. A
 | A-N16 `--check` half-recorded | should | One commit, idempotent per run and node |
 | A-N17 `save` without a `draft` wedges READY | should | `save` writes a `draft` |
 | A-N19 Fetch in runs; force-push detection | nit | Explicit fetch; last-seen tip stored |
+
+**Confirmation at `9b8c752`.** Both reviewers confirmed every repair and found nothing material. Three nits, all fixed: a false conflict when `--check` re-runs, receipts kept when a proposal is refused, and the working directory for criterion 11.

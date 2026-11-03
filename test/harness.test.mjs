@@ -466,6 +466,20 @@ test('pinned remote snapshot tampering is refused', async () => {
   } finally { fs.writeFileSync(file, original); }
 });
 
+test('changed constraint cannot accept tampered snapshot at the same commit', async () => {
+  const b = builderProject(); await lockProject(b);
+  const lock = readJson(path.join(b, 'harness.lock.json'));
+  const file = path.join(process.env.HB_HOME, '.dev-harness/cache/git', lock.components.up.commit, 'skills/up-skill/SKILL.md');
+  const original = fs.readFileSync(file);
+  const manifest = readJson(path.join(b, 'harness.json'));
+  manifest.components.up.source.constraint = lock.components.up.version;
+  writeJson(path.join(b, 'harness.json'), manifest);
+  try {
+    fs.writeFileSync(file, 'tampered');
+    await assert.rejects(lockProject(b), /treeSha256 mismatch/);
+  } finally { fs.writeFileSync(file, original); }
+});
+
 test('tool source constraint changes resolve a new pin', async () => {
   const fetchOriginal = globalThis.fetch;
   globalThis.fetch = async () => ({ ok: true, text: async () => `${'a'.repeat(64)}  tool.zip` });
@@ -658,6 +672,24 @@ test('invalid hook shapes survive activation and local sync', async () => {
     const file = path.join(p, '.codex/hooks.json');
     writeFile(file, content);
     assert.match(install(p, dir).skipped.join(), /invalid/);
+    assert.match(syncLocal(p).skipped.join(), /invalid/);
+    assert.equal(fs.readFileSync(file, 'utf8'), content);
+  }
+});
+
+test('malformed hook entries are skipped with an existing recorded hook', async () => {
+  const { dir } = await buildRelease(builderProject());
+  for (const content of ['{"hooks":{"PreToolUse":[null]}}', '{"hooks":{"PreToolUse":[{"hooks":[null]}]}}', '{"hooks":{"PreToolUse":[{"hooks":{}}]}}']) {
+    const p = userProject();
+    const { id } = install(p, dir);
+    const file = path.join(p, '.codex/hooks.json');
+    writeFile(file, content);
+    const local = path.join(p, '.harness/local.json');
+    const recorded = readJson(local);
+    recorded.entries.push({ file: '.codex/hooks.json', kind: 'codex-hook', command: 'old', created: false });
+    writeJson(local, recorded);
+    assert.match(activate(p, id).skipped.join(), /invalid/);
+    writeJson(local, recorded);
     assert.match(syncLocal(p).skipped.join(), /invalid/);
     assert.equal(fs.readFileSync(file, 'utf8'), content);
   }

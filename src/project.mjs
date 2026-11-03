@@ -173,7 +173,12 @@ function hookInvalid(project) {
   if (!exists(file)) return false;
   try {
     const data = readJson(file);
-    return !data || typeof data !== 'object' || Array.isArray(data) || (data.hooks !== undefined && (!data.hooks || typeof data.hooks !== 'object' || Array.isArray(data.hooks))) || (data.hooks?.PreToolUse !== undefined && !Array.isArray(data.hooks.PreToolUse));
+    const object = (value) => value && typeof value === 'object' && !Array.isArray(value);
+    const list = data?.hooks?.PreToolUse;
+    if (!object(data) || (data.hooks !== undefined && !object(data.hooks))) return true;
+    if (list === undefined) return false;
+    return !Array.isArray(list) || list.some((entry) => !object(entry) ||
+      (entry.hooks !== undefined && (!Array.isArray(entry.hooks) || entry.hooks.some((hook) => !object(hook)))));
   } catch { return true; }
 }
 

@@ -2,6 +2,49 @@
 
 This is the project's one authoritative task record.
 
+## Order
+
+Proposed by the coordinator on 2026-11-03, pending Robert's confirmation. Backlog management comes first because the requester stated that the harness cannot work without it, and the other tasks should be groomed and tracked through it.
+
+1. DH-2 Backlog management and grooming
+2. DH-3 Same harness on every host
+3. DH-4 Harness eval
+4. DH-5 Full Elephant-Goldfish workflow
+
+## DH-2: Backlog management and grooming in the harness
+
+- **State:** REFINING. Next action: Robert confirms the order and the open choices below; then the coordinator runs an actual-subagent Grill.
+- **PO / acceptance owner:** Robert. **Coordinator:** Claude Code session in this repository.
+- **Outcome:** every project using the harness has one authoritative backlog that agents on any supported host groom and move through managed-delivery states, with the gates checked by the harness instead of by agent memory.
+- **Draft scope:**
+  - A backlog component with a task store. Default store: plain files in the project. The existing project store stays authoritative where one exists; `hb` reads and writes it through a store adapter.
+  - `hb task` commands: create, list, show, groom, ready, claim, record a receipt, accept, done. A transition fails visibly when its gate is missing, for example READY without a Grill receipt for the current task version, or DONE without the owner's acceptance.
+  - Grooming: report tasks that are missing READY items, stale, blocked, unordered, too large or overlapping, and propose splits. Grooming may draft; only the PO publishes READY.
+  - A `harness-groom` Archon workflow: draft refinement, fresh-context Grill reviewers, synthesis, PO decision gate.
+  - `harness-task` takes a task id, reads its acceptance criteria and writes its run, review and verdict receipts back to the task, bound to commits.
+  - The same commands and skill text on Claude Code and Codex.
+- **Excluded (draft):** hosted trackers such as GitHub Issues or Linear in the first version; only the adapter boundary for them.
+- **Open owner choices:** default store format (one file per task, or one Markdown file like this one); whether to migrate this file into the new store; whether the user's global `managed-delivery` skill is reused as-is or the harness ships its own derived copy.
+
+## DH-3: Same harness on every host
+
+- **State:** IDEA. Depends on nothing; DH-2's commands must follow it.
+- **Outcome:** the harness behaves the same in Claude Code and Codex, and a new host is added by writing one adapter, not by editing the builder.
+- **Known gaps today:** `read-guard` and Ponytail's hooks run only on Claude; EGM reviewers are plugin agents on Claude and plain persona files on Codex; Codex Archon nodes run no hooks; the builder sets one provider per workflow.
+- **Draft scope:** a host adapter interface (policy, skills, hooks, agents, workflow provider); a Codex `read-guard` on shell reads; Ponytail hooks on Codex; per-node provider and model in workflows (proved possible on 2026-11-03: one Archon run with a Codex node and a Claude node); a parity matrix generated from the adapters, with each gap stated.
+
+## DH-4: Harness eval
+
+- **State:** IDEA. Paid runs BLOCKED on a run cap from Robert.
+- **Outcome:** each candidate release is measured against the active release and against no harness, and activation is blocked when it degrades.
+- **Draft scope:** free deterministic checks on every build; a fixed task set in disposable repositories with hidden tests; arms for no harness, active, candidate and one-component-off ablations; metrics for pass rate, tokens, cost where reported, time, large whole-file reads and gate compliance; repeatability measured as the same stages, gate verdicts and outcome across repeated runs; parity measured as the same result on each host; `hb eval compare` with thresholds as a release gate. `claude plugin eval` covers single Claude plugins.
+
+## DH-5: Full Elephant-Goldfish workflow
+
+- **State:** IDEA.
+- **Outcome:** design work follows EGM: a context-holding author drafts the spec, a panel of fresh-context reviewers attacks it in parallel, a synthesizer merges the findings, and the PO approves before implementation.
+- **Gap today:** `harness-task` plans in a fresh context, uses one reviewer persona, has no synthesizer, keeps the plan only as a run artifact, and its design gate is automatic.
+
 ## DH-1: Modular AI harness builder, self-hosted
 
 - **State:** DONE. Accepted by Robert on 2026-11-03: builder 0.7.1 with active harness 0.10.1, as is.
@@ -65,4 +108,4 @@ Batch C's run `8b2d769c` was blocked on one narrow new issue, which the coordina
 
 **Integration.** Commit `18ac42f` on `main`, pushed to the local bare remote only. Harness 0.10.1 active, built from builder 0.7.1 at `13d5c47`. Selftest under it: `4902382d` passed, `c0d3b914` and `29153ff8` blocked as intended.
 
-**Acceptance, 2026-11-03.** Robert (acceptance owner) accepted builder 0.7.1 with active harness 0.10.1 as is, including the accepted limits in R4, R5 and `docs/evidence.md`. Open user-side steps, not part of DH-1: `claude auth login` for Archon's Claude provider, the Claude Code workspace trust dialog, Codex project trust and `/hooks` review.
+**Acceptance, 2026-11-03, DH-1.** Robert (acceptance owner) accepted builder 0.7.1 with active harness 0.10.1 as is, including the accepted limits in R4, R5 and `docs/evidence.md`. Open user-side steps, not part of DH-1: `claude auth login` for Archon's Claude provider, the Claude Code workspace trust dialog, Codex project trust and `/hooks` review.

@@ -14,6 +14,7 @@ Confirmed by Robert on 2026-11-03. Backlog management comes first because the re
 ## DH-2: Backlog management and grooming in the harness
 
 - **State:** IMPLEMENTING on branch `hb/task/DH-2` from `main` at `6edf808`. Next action: coordinator implements batch 1.
+- **Owner requirement during implementation, 2026-11-03:** workflows recur, as loops with limits. `harness-groom` repeats draft, Grill and synthesis until no material findings remain or the limit is hit. `harness-task` repeats review, fix and recheck until approval or the limit. Hitting a limit blocks the run. This changes the shape of the two workflows inside DH-2's existing scope; the batch review covers it.
 - **READY, 2026-11-03.** Robert, as PO, published READY for design v4 as recorded at `6edf808`. His words in the Claude Code chat: "Publish READY".
 - **Design:** `docs/designs/DH-2-backlog.md` v4, final at the commit that records this line. Its acceptance criteria 1 to 12 are this task's acceptance criteria.
 - **Baseline:** `main` at `9b8c752`.
@@ -70,6 +71,7 @@ Confirmed by Robert on 2026-11-03. Backlog management comes first because the re
 
 - **State:** IDEA. Paid runs BLOCKED on a run cap from Robert.
 - **Outcome:** each candidate release is measured against the active release and against no harness, and activation is blocked when it degrades.
+- **Requirement from Robert, 2026-11-03:** be prepared to update external dependencies such as Archon and release new versions safely. Add behaviour probes for every Archon behaviour the harness relies on to `hb validate`, so a new Archon that passes its own validator but changes behaviour blocks the candidate. The behaviours are output quoting, `wait` approvals, loop limits and trigger rules.
 - **Draft scope:** free deterministic checks on every build; a fixed task set in disposable repositories with hidden tests; arms for no harness, active, candidate and one-component-off ablations; metrics for pass rate, tokens, cost where reported, time, large whole-file reads and gate compliance; repeatability measured as the same stages, gate verdicts and outcome across repeated runs; parity measured as the same result on each host; `hb eval compare` with thresholds as a release gate. `claude plugin eval` covers single Claude plugins.
 
 ## DH-5: Full Elephant-Goldfish workflow

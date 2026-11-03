@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { runWorkflow, serve, installTools } from '../src/archon.mjs';
+import { checkRun, runWorkflow, serve, installTools } from '../src/archon.mjs';
 import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
@@ -29,7 +29,8 @@ const USAGE = `hb <command> [--project dir]
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
   component remove|enable|disable <id>
   component set <id> <key> <json>
-  run <workflow> <message> [--branch b] [--no-worktree]
+  run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree]
+  run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
   version`;
@@ -57,7 +58,7 @@ const { values: opts, positionals } = parseArgs({
   options: {
     project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     'no-activate': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
-    port: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' },
+    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' },
   },
 });
 const [cmd, ...args] = positionals;
@@ -122,9 +123,12 @@ const commands = {
   },
   async run() {
     await recoverRelease(project);
-    const r = await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'] });
-    show({ run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: r.tokens });
-    if (r.verdict !== 'passed') process.exitCode = 1;
+    const actor = opts.as ?? process.env.HB_ACTOR;
+    const r = opts.check ? checkRun(project, opts.check, actor)
+      : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor });
+    show({ run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: r.tokens, recorded: r.recorded });
+    if (r.verdict === 'paused') console.log(`paused for a decision: open http://localhost:3090/console/r/${r.run}, then run hb run --check ${r.run} --as <you>`);
+    else if (r.verdict !== 'passed') process.exitCode = 1;
   },
   async ui() { process.exitCode = await serve(project, opts.port); },
   version: () => show({ builder: builderIdentity(), activeHarness: readActive(project).release }),

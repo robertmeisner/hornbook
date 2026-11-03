@@ -121,7 +121,7 @@ export async function resolveComponent(id, c, pinned, refresh = false) {
   const files = selectFiles(root, c.include);
   if (!files.length) throw new Error(`${id}: nothing selected from ${pin.commit}`);
   const hash = treeHash(root, files);
-  if (keep && JSON.stringify(keep.include ?? null) === JSON.stringify(c.include ?? null) && keep.treeSha256 !== hash) throw new Error(`${id}: pinned treeSha256 mismatch`);
+  if (pinned && JSON.stringify(pinned.source) === JSON.stringify(source) && pinned.commit === pin.commit && JSON.stringify(pinned.include ?? null) === JSON.stringify(c.include ?? null) && pinned.treeSha256 !== hash) throw new Error(`${id}: pinned treeSha256 mismatch`);
   return {
     kind: c.kind,
     source,

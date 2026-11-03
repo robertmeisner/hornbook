@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { readActive, readLedger, releasePath, surfaceFiles } from './project.mjs';
+import { readActive, readLedger, releasePath, surfaceFiles, verifyReused } from './project.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, writeJson } from './util.mjs';
 
@@ -50,8 +50,9 @@ export function verifyRun(project, runId, workflow) {
       const file = path.join(wt, f);
       if (!exists(file) || hashFile(file) !== h) problems.push(`surface changed in run: ${f}`);
     }
-    for (const f of surfaceFiles(wt)) if (!ledger.files[f] && !ledger.preexisting?.[f]) problems.push(`surface changed in run: ${f}`);
+    for (const f of surfaceFiles(wt, ledger)) if (!ledger.files[f] && !ledger.preexisting?.[f]) problems.push(`surface changed in run: ${f}`);
   } else problems.push(`worktree ${wt} is gone; surfaces not verified`);
+  problems.push(...verifyReused(ledger));
   const logs = path.dirname(detail.transcript_path ?? '');
   const artifacts = path.join(path.dirname(logs), 'artifacts', 'runs', runId);
   const meta = detail.metadata ?? {};

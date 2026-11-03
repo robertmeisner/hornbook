@@ -6,7 +6,8 @@ import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { buildRelease, checkGateRules, lockProject, recoverRelease } from '../src/build.mjs';
 import { doctor, skillWarnings } from '../src/doctor.mjs';
-import { setComponent } from '../src/edit.mjs';
+import { initProject, setComponent } from '../src/edit.mjs';
+import { verifyRun } from '../src/archon.mjs';
 import { activate, install, readActive, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { latestStable, resolveComponent } from '../src/resolve.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
@@ -495,8 +496,71 @@ test('each CLI entry recovers a missing release and doctor reports failure', asy
 
 test('verify detects stray managed files', () => {
   const p = userProject();
-  writeFile(path.join(p, '.archon/workflows/harness/extra/file'), 'stray');
-  assert.match(verify(p).join('\n'), /extra\/file/);
+  for (const name of ['.archon/workflows/harness/node_modules/stray', '.claude/skills/hb-test/.git/stray']) writeFile(path.join(p, name), 'stray');
+  assert.match(verify(p).join('\n'), /node_modules\/stray/);
+  assert.match(verify(p).join('\n'), /hb-test\/\.git\/stray/);
+});
+
+test('host run verification blocks undeclared gates and nested stray files', () => {
+  const p = userProject();
+  const wt = path.join(tmp, `worktree-${++n}`);
+  fs.mkdirSync(wt, { recursive: true });
+  const release = { id: 'test', gates: { gated: ['done'] }, tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } } } };
+  writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
+  writeJson(path.join(p, '.harness/releases/test/release.json'), release);
+  writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
+  const tool = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/test', path.basename(process.execPath));
+  fs.mkdirSync(path.dirname(tool), { recursive: true });
+  fs.copyFileSync(process.execPath, tool);
+  const shim = path.join(tmp, 'archon-fixture.cjs');
+  writeFile(shim, `process.stdout.write(${JSON.stringify(JSON.stringify({ working_path: wt, nodes: [{ nodeId: 'done', state: 'completed' }], status: 'completed' }))}); process.exit(0);`);
+  const previous = process.env.NODE_OPTIONS;
+  process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  try {
+    const noGates = verifyRun(p, 'one', 'unknown');
+    assert.equal(noGates.verdict, 'blocked');
+    assert.ok(noGates.problems.includes('workflow has no declared gates'));
+    writeFile(path.join(wt, '.archon/workflows/harness/node_modules/stray'), 'stray');
+    const stray = verifyRun(p, 'two', 'gated');
+    assert.equal(stray.verdict, 'blocked');
+    assert.match(stray.problems.join('\n'), /node_modules\/stray/);
+  } finally {
+    if (previous === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = previous;
+  }
+});
+
+test('workflow gate detects unledgered nested files and tolerates absent Claude skills', () => {
+  const p = path.join(tmp, `codex-gate-${++n}`);
+  writeJson(path.join(p, '.harness/ledger.json'), { release: 'test', files: {}, preexisting: {} });
+  const gate = components('workflows/.shared/gate.mjs');
+  const emptyDigest = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+  const invoke = () => spawnSync(process.execPath, [gate, 'verify', 'test', emptyDigest], { cwd: p, encoding: 'utf8' });
+  assert.equal(invoke().status, 0);
+  writeFile(path.join(p, '.archon/workflows/harness/node_modules/stray'), 'stray');
+  const result = invoke();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /node_modules\/stray/);
+});
+
+test('local remotes distinguish projects with the same basename', () => {
+  const paths = ['one', 'two'].map((parent) => path.join(tmp, parent, 'same'));
+  for (const p of paths) { fs.mkdirSync(p, { recursive: true }); sh(p, 'init', '-q', '-b', 'main'); }
+  const remotes = paths.map((p) => initProject(p, { localRemote: true }).remote);
+  assert.notEqual(remotes[0], remotes[1]);
+  for (let i = 0; i < paths.length; i++) assert.equal(sh(paths[i], 'remote', 'get-url', 'origin').trim(), remotes[i]);
+});
+
+test('codex-only doctor handles absent Claude skills and reports workflow exercise', () => {
+  const p = path.join(tmp, `codex-doctor-${++n}`);
+  fs.mkdirSync(p, { recursive: true });
+  const release = { id: 'test', components: { ds: { kind: 'plugin', enabled: true, version: '1' }, ponytail: { kind: 'skills', enabled: true, version: '1' } }, plugins: [], skills: {}, tools: {} };
+  writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
+  writeJson(path.join(p, '.harness/releases/test/release.json'), release);
+  writeFile(path.join(p, '.harness/runs.jsonl'), JSON.stringify({ release: 'test', verdict: 'passed', workflow: 'harness-task' }) + '\n');
+  const report = doctor(p);
+  assert.ok(report.warnings.includes('set checks in harness.json'));
+  assert.equal(report.components.find((c) => c.id === 'ds').exercised, 'workflow (codex)');
+  assert.equal(report.components.find((c) => c.id === 'ponytail').exercised, 'workflow (codex)');
 });
 
 test('preexisting matching files remain unowned and survive uninstall', async () => {

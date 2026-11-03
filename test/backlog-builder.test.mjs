@@ -82,7 +82,7 @@ test('a built release ships harness-adjudicate with its gates', async () => {
   assert.deepEqual(release.gates['harness-adjudicate'], ['provenance', 'final-gate']);
   const yaml = fs.readFileSync(path.join(built.dir, 'archon/harness/harness-adjudicate/harness-adjudicate.yaml'), 'utf8');
   assert.match(yaml, /gate.mjs save-adjudication/);
-  assert.doesNotMatch(yaml, /{{w+}}/, 'every token is rendered');
+  assert.doesNotMatch(yaml, /\{\{\w+\}\}/, 'every token is rendered');
   assert.ok(fs.existsSync(path.join(built.dir, 'bin/lib/adjudicate.mjs')), 'the task script ships its adjudication check');
 });
 

@@ -13,8 +13,38 @@ Confirmed by Robert on 2026-11-03. Backlog management comes first because the re
 
 ## DH-2: Backlog management and grooming in the harness
 
-- **State:** REFINING. Grill of v1 and rechecks of v2 and v3 done (2 actual subagents); v4 moves the backlog to its own ledger branch to resolve the v3 concurrency blocker. Recheck of v4 PENDING. Next action: reviewers recheck v4; Robert publishes READY.
-- **Design:** `docs/designs/DH-2-backlog.md` v4.
+- **State:** REFINING, READY checklist complete. Grill of v1, rechecks of v2, v3 and v4, and a final confirmation are all done, with 2 actual subagents and nothing material remaining. Next action: Robert, as PO, publishes READY or sends it back.
+- **Design:** `docs/designs/DH-2-backlog.md` v4, final at the commit that records this line. Its acceptance criteria 1 to 12 are this task's acceptance criteria.
+- **Baseline:** `main` at `9b8c752`.
+- **Integration and environment:** `main` of this repository, pushed to its local bare remote. The environment is this Windows 11 machine with Node 24, git 2.56, Archon 0.13.2, Codex CLI and Claude Code.
+- **Ownership:**
+  - **Coordinator and integrator:** the Claude Code session in this repository.
+  - **Implementers:** the coordinator and `harness-task` runs on Codex.
+  - **Reviewers:** actual subagents with fresh context, plus the review nodes in the workflows. No implementer reviews its own batch.
+  - **Edit ownership:** `src/`, `bin/`, `components/`, `test/`, `profiles/`, `docs/` and the generated harness paths. One writer at a time.
+- **Permissions and resources:**
+  - Pushes to the local bare remote only.
+  - Real runs on the existing Codex and Claude logins. These are the runs criteria 5 to 7 and 12 need, similar in number to DH-1.
+  - No GitHub push and no global settings changes.
+  - The isolated Codex home for the parity check needs its own sign-in. Without it, that check is recorded as BLOCKED.
+- **Plan, one batch per step, each with tests:**
+  1. **Store core.** A new `backlog` component kind shipping `.harness/bin/task.mjs`, covering:
+     - the parser and writer;
+     - versioning;
+     - receipts;
+     - the ledger plumbing;
+     - gates;
+     - identity;
+     - claims and leases;
+     - `who`, `history` and `groom` rules.
+
+     Builder support for the `backlog` and `backlog-rules` kinds, the new owned roots, the `hb task` forwarder, and `init --adopt` from `hb sync` and `hb apply`.
+  2. **Workflows.** The baseline node, `harness-groom`, `harness-task --task`, `hb run` paused and `--check`, and host-side recording.
+  3. **Delivery component.** The `hb-delivery` skill on Claude and Codex, and the policy update.
+  4. **Migration and evidence.** Migrating this repository; parity and repeatability sessions; the Backlog.md compatibility check; the real `harness-groom` and `harness-task` runs; the multi-agent race tests.
+
+  An independent batch review covers the whole batch, then integration is verified on the final commit and the result goes to Robert for acceptance.
+- **Evidence producers:** the coordinator runs the tests and the real runs. The reviewers produce the batch review and the rules-fidelity check (criterion 10).
 - **Owner decisions, later on 2026-11-03:** Archon workflow nodes on the configured provider count as independent reviewers. Added requirement: several agents work the backlog at once, take tasks, and who took what is visible.
 - **Owner decisions, 2026-11-03:** order as above; one file per task; migrate this file into the new store; the harness ships its own delivery rules. Added requirement: the harness stays easy to extend.
 - **PO / acceptance owner:** Robert. **Coordinator:** Claude Code session in this repository.

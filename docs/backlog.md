@@ -54,3 +54,7 @@ This is the project's one authoritative task record.
 | `agents: ["codex"]` crashes doctor and gate | should | Harness batch B |
 | Block-style `depends_on` evades gate rules | nit | Rejected: only our own templates reach it, and the host check catches a skipped gate |
 | Shared bare remote for same basename; exclude lines; doctor `exercised` wording | nit | Harness batch B |
+
+Batch A's run `b730ddb3` was blocked: its final findings were all migrations from older formats, which do not apply because there are no external users. The coordinator kept the core commit, dropped the migration commit and regenerated this repository's lock. Batch B's run `d00361fb` passed.
+
+**R4. Targeted recheck, commit `1fad325`, same reviewer.** 8 of 12 resolved, no regressions. Open items go to harness batch C, except: rollback in a clone and sync after an uncommitted or later manifest are accepted limits and documented, because a clone can only rebuild the release that matches its own commit. Open nits accepted as residual: tracked Codex config block is not reported on uninstall; `release.json` gates sit outside `content`; `init --local-remote` needs a branch.

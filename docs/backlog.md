@@ -35,3 +35,22 @@ This is the project's one authoritative task record.
 **R2. Targeted recheck, v2, same reviewer.** Findings 1 to 8 and 10 resolved, 9 partly open (how a teammate obtains `hb`). New, accepted as doctor checks: same-named plugin shadows `hb-*` silently; tracked `.claude/skills` stops read-through of personal untracked skills in worktrees; desktop worktrees load the main checkout's copy. No blockers remain.
 
 **READY, 2026-11-02.** Outcome, ownership, baseline, criteria and route are recorded above. Implementation is in the session's working directory; there is no other integration target.
+
+**R3. Independent batch review, commit `52782ba`, 2026-11-03.** One actual subagent with fresh context; `npm test` rerun; repros in temp copies. Disposition, all accepted unless noted:
+
+| Finding | Severity | Route |
+|---|---|---|
+| `hb sync` fails on a real clone | blocker | Harness batch A |
+| Rebuild not idempotent | blocker | Harness batch A |
+| Lock pin not enforced on source change or tampering | should | Harness batch A |
+| Installed releases not verified | should | Harness batch A |
+| Gateless workflow reported as passed | should | Harness batch B |
+| Stray files under owned roots undetected | should | Harness batch B |
+| Reused skills unpinned | should | Harness batch B |
+| Rollback can no-op | should | Harness batch B |
+| Uninstall deletes an identical pre-existing file | should | Harness batch B |
+| No real preflight for hooks file; interrupted activation orphans | should | Harness batch B |
+| Zero configured checks pass | should | Harness batch B |
+| `agents: ["codex"]` crashes doctor and gate | should | Harness batch B |
+| Block-style `depends_on` evades gate rules | nit | Rejected: only our own templates reach it, and the host check catches a skipped gate |
+| Shared bare remote for same basename; exclude lines; doctor `exercised` wording | nit | Harness batch B |

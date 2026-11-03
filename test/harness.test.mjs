@@ -347,7 +347,7 @@ test('in-run gate passes on an activated project, including CRLF checkouts, and 
   const gate = (...a) => spawnSync(process.execPath, ['.archon/workflows/harness/.shared/gate.mjs', ...a], { cwd: p, encoding: 'utf8' });
   assert.equal(gate('verify', id, digest).status, 0);
   const hooks = path.join(p, '.claude/skills/hb-core/hooks/hooks.json');
-  fs.writeFileSync(hooks, fs.readFileSync(hooks, 'utf8').replace(/\n/g, '\r\n'));
+  fs.writeFileSync(hooks, fs.readFileSync(hooks, 'utf8').replace(/\r?\n/g, '\r\n'));
   assert.equal(gate('verify', id, digest).status, 0);
   fs.appendFileSync(hooks, ' ');
   const bad = gate('verify', id, digest);

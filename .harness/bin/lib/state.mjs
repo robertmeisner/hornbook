@@ -326,7 +326,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   }
 
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
-  const stage = passed.length ? passed[passed.length - 1].into : list.length || task.meta.status !== 'IDEA' ? 'REFINING' : 'IDEA';
+  const worked = list.some((r) => r.type !== 'migrated') || (legacy && legacy.legacyStage !== 'IDEA');
+  const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
   let paused = false;
   for (const r of valid) { if (r.type === 'checkpoint' && r.condition === 'PAUSED') paused = true; if (r.type === 'resume') paused = false; }
   const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, claim: claim && summarizeClaim(claim), batchBaseline, reviewedHead, inputs };

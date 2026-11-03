@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.11.0 03aac510bda201b4b94e5077dd9dd42167c2df992e053ecad77db5d45e159151
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.11.1 f02752d0279b60ffd1344549055d569592ebaeebe1ce7a2302d92a17c97063fc
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-groom "$ARGUMENTS"
 
   - id: load
@@ -115,7 +115,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.11.0 03aac510bda201b4b94e5077dd9dd42167c2df992e053ecad77db5d45e159151
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.11.1 f02752d0279b60ffd1344549055d569592ebaeebe1ce7a2302d92a17c97063fc
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
       test -s "$ARTIFACTS_DIR/decision.json"

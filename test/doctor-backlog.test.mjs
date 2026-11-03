@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { doctor, printDoctor } from '../src/doctor.mjs';
+import { hashFile, walk } from '../src/util.mjs';
 import { makeProject, setup, task } from './backlog-helpers.mjs';
 
 test('doctor reads a real ledger without changing the last-seen tip', () => {
@@ -24,6 +27,53 @@ test('doctor reads a real ledger without changing the last-seen tip', () => {
     assert.deepEqual(report.backlog.verify, verify);
     assert.equal(fs.existsSync(tipFile) ? fs.readFileSync(tipFile, 'utf8') : null, before);
   } finally { if (previous === undefined) delete process.env.HB_PROJECT; else process.env.HB_PROJECT = previous; }
+});
+
+test('active backlog component and CLI exit decision survive backlog failures', () => {
+  const { project } = makeProject();
+  const writeJson = (name, value) => {
+    const file = path.join(project, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(value));
+  };
+  writeJson('.harness/active.json', { release: 'test' });
+  writeJson('.harness/releases/test/release.json', {
+    id: 'test', components: { backlog: { kind: 'backlog', version: '1', enabled: true } },
+    plugins: [], skills: {}, tools: {},
+  });
+  const script = path.join(project, '.harness/bin/task.mjs');
+  const tip = 'abcdef1234567890';
+  const responses = {
+    list: { ledger: tip, tasks: [] }, who: { ledger: tip, claims: [] },
+    verify: { ledger: tip, ok: false, problems: ['broken ledger'], warnings: [] },
+  };
+  const cli = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
+  const runDoctor = () => {
+    const result = spawnSync(process.execPath, [cli, 'doctor', '--project', project, '--json'], { encoding: 'utf8' });
+    assert.equal(result.error, undefined);
+    return { status: result.status, report: JSON.parse(result.stdout) };
+  };
+  const setLedger = (drift) => {
+    const bin = path.join(project, '.harness/bin');
+    const files = Object.fromEntries(walk(bin).map((f) => [`.harness/bin/${f}`, hashFile(path.join(bin, f))]));
+    if (drift) files['missing-file'] = 'hash';
+    writeJson('.harness/ledger.json', { files, preexisting: {}, reused: {} });
+  };
+  for (const drift of [false, true]) {
+    fs.writeFileSync(script, `const data = ${JSON.stringify(responses)}; console.log(JSON.stringify(data[process.argv[2]])); if (process.argv[2] === 'verify') process.exitCode = 1;`);
+    setLedger(drift);
+    const problem = runDoctor();
+    assert.equal(problem.status, drift ? 1 : 0);
+    assert.equal(problem.report.components.find((c) => c.id === 'backlog').active, `ledger ${tip.slice(0, 12)}`);
+    assert.ok(problem.report.warnings.includes('backlog: broken ledger'));
+    fs.writeFileSync(script, "console.error('unavailable'); process.exitCode = 1;");
+    setLedger(drift);
+    const unavailable = runDoctor();
+    assert.equal(unavailable.status, problem.status);
+    assert.deepEqual(unavailable.report.backlog, { state: 'unavailable', reason: 'unavailable' });
+    assert.equal(unavailable.report.components.find((c) => c.id === 'backlog').active, 'n/a');
+    assert.deepEqual(unavailable.report.drift, problem.report.drift);
+  }
 });
 
 test('doctor reports missing installation and missing ledger on early return', () => {

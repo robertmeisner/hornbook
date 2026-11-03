@@ -147,6 +147,7 @@ const commands = {
     await recoverRelease(project);
     const actor = opts.as ?? process.env.HB_ACTOR;
     if (opts.digest !== undefined && !opts.check) throw new Error('--digest goes with --check <run-id>');
+    if (opts.subject !== undefined && opts.check) throw new Error('--subject goes with a new run; --check takes the subject from the run');
     const r = opts.check ? await checkRun(project, opts.check, actor, { digest: opts.digest })
       : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
     if (r.status === 'no-work') return console.log(r.message);

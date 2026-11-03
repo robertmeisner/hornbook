@@ -112,8 +112,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     const sel = taskScript(project, ['findings', task, ...(subject !== undefined ? ['--subject', subject] : []), '--json']);
     if (sel.condition === 'PAUSED') throw new Error(`${task} is paused; nothing to adjudicate`);
     if (!sel.findings.length) return { status: 'no-work', verdict: 'no-work', problems: [], recorded: null, message: `${task} has no open material ${sel.subject} findings; nothing to adjudicate` };
+    // Both subjects run on the current branch: a code finding is read at its own head from the shared object store.
     message = `${task} ${sel.subject}`;
-    if (sel.subject === 'code') base = `hb/task/${task}`;
   }
   const bin = archonBin(project);
   const before = new Set(archonJson(project, ['workflow', 'runs']).runs.map((r) => r.id));

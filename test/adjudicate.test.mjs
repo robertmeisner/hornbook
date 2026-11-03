@@ -238,33 +238,41 @@ describe('deferred findings', () => {
   });
 });
 
+// A copied node binary stands in for Archon: it prints the run detail and logs its arguments.
+function fakeArchon(p, root, run, prop, subject) {
+  const home = path.join(root, 'home');
+  const plat = `${process.platform}-${process.arch}`;
+  const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
+  fs.mkdirSync(path.dirname(archon), { recursive: true });
+  fs.copyFileSync(process.execPath, archon);
+  fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
+  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
+  fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
+  fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-adjudicate': ['provenance', 'final-gate'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+  const wt = path.join(root, 'wt');
+  fs.mkdirSync(wt);
+  const fixture = path.join(root, 'detail.json');
+  const detail = (over = {}) => fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-adjudicate', status: 'completed', user_message: `DH-1 ${subject}`, working_path: wt,
+    transcript_path: `${prop.root}/logs/${run}.jsonl`, runs: [], nodes: [{ nodeId: 'provenance', state: 'completed' }, { nodeId: 'final-gate', state: 'completed' }], ...over }));
+  // Only the copied binary acts as Archon; every other node process is unaffected.
+  const shim = path.join(root, 'archon-shim.cjs');
+  const argv = path.join(root, 'archon-argv.jsonl');
+  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { const fs = require('fs'); fs.appendFileSync(${JSON.stringify(argv)}, JSON.stringify(process.argv.slice(2)) + '\\n'); process.stdout.write(fs.readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
+  const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
+  const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'buffer', env });
+  detail();
+  const started = () => fs.readFileSync(argv, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((a) => a[0] === 'run'); // argv[1] is the resolved 'workflow' path under node
+  return { hb, detail, started };
+}
+const err = (r) => r.stderr.toString();
+
 describe('hb run with harness-adjudicate', () => {
   test('inspection prints the exact bytes and records nothing; only a matching digest from the coordinator confirms', () => {
     const { project: p, root } = setup();
     grill(p, [{ id: 'F1', severity: 'should', text: 'a' }]);
     const run = '11111111-2222-3333-4444-555555555555';
     const prop = propose(p, 'task', run);
-    const home = path.join(root, 'home');
-    const plat = `${process.platform}-${process.arch}`;
-    const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
-    fs.mkdirSync(path.dirname(archon), { recursive: true });
-    fs.copyFileSync(process.execPath, archon);
-    fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
-    fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
-    fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
-    fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-adjudicate': ['provenance', 'final-gate'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
-    const wt = path.join(root, 'wt');
-    fs.mkdirSync(wt);
-    const fixture = path.join(root, 'detail.json');
-    const detail = (over = {}) => fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-adjudicate', status: 'completed', user_message: 'DH-1 task', working_path: wt,
-      transcript_path: `${prop.root}/logs/${run}.jsonl`, runs: [], nodes: [{ nodeId: 'provenance', state: 'completed' }, { nodeId: 'final-gate', state: 'completed' }], ...over }));
-    // Only the copied binary acts as Archon; every other node process is unaffected.
-    const shim = path.join(root, 'archon-shim.cjs');
-    fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { process.stdout.write(require('fs').readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
-    const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
-    const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'buffer', env });
-    const err = (r) => r.stderr.toString();
-    detail();
+    const { hb, detail } = fakeArchon(p, root, run, prop, 'task');
     const before = tip(p);
     const inspect = hb('--check', run, '--as', 'claude:coord');
     assert.equal(inspect.status, 0, err(inspect));
@@ -301,10 +309,30 @@ describe('hb run with harness-adjudicate', () => {
     assert.match(err(hb('harness-adjudicate', '--task', 'DH-1', '--subject', 'x', '--as', 'claude:coord')), /must be task or code/);
     assert.match(err(hb('harness-groom', '--task', 'DH-1', '--subject', 'task', '--as', 'claude:coord')), /only for harness-adjudicate/);
     assert.match(err(hb('--digest', prop.digest, '--as', 'claude:coord')), /--digest goes with --check/);
+    assert.match(err(hb('--check', run, '--subject', 'code', '--as', 'claude:coord')), /--subject goes with a new run/);
     const none = hb('harness-adjudicate', '--task', 'DH-1', '--as', 'claude:coord');
     assert.equal(none.status, 0, err(none));
     assert.match(none.stdout.toString(), /no open material task findings; nothing to adjudicate/);
     task(p, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
     assert.match(err(hb('harness-adjudicate', '--task', 'DH-1', '--as', 'claude:coord')), /paused/);
+  });
+
+  test('a code run starts from the current branch, not the task branch, and is confirmed like a task run', () => {
+    const { project: p, root } = setup();
+    grill(p, [{ id: 'F1', severity: 'should', text: 'a' }]);
+    const head = toReview(p, [{ id: 'R1', severity: 'blocker', text: 'breaks' }]);
+    const run = '66666666-7777-8888-9999-000000000000';
+    const prop = propose(p, 'code', run, () => ({ disposition: 'rejected', reason: 'x.txt is fine', evidence: [`${head}:src/x.txt:1`] }));
+    assert.equal(prop.res.status, 0, prop.res.stderr);
+    const { hb, started } = fakeArchon(p, root, run, prop, 'code');
+    const r = hb('harness-adjudicate', '--task', 'DH-1', '--as', 'claude:coord');
+    assert.equal(r.status, 0, err(r));
+    assert.ok(r.stdout.equals(prop.bytes));
+    const [args] = started();
+    assert.equal(args.at(-1), 'DH-1 code');
+    assert.equal(args[args.indexOf('--base') + 1], git(p, 'branch', '--show-current').trim(), 'the base is the current branch');
+    const ok = hb('--check', run, '--as', 'claude:coord', '--digest', prop.digest);
+    assert.equal(ok.status, 0, err(ok));
+    assert.deepEqual(task(p, ['findings', 'DH-1', '--subject', 'code', '--json']).findings, []);
   });
 });

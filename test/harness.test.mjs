@@ -245,10 +245,12 @@ test('candidates and component edits leave the active harness pinned; rollback r
   assert.equal(readActive(p).release, 'fixture-1.0.0');
   activate(p, id2);
   assert.match(fs.readFileSync(path.join(p, '.agents/skills/my-skill/SKILL.md'), 'utf8'), /edited/);
+  activate(p, id2);
+  assert.equal(readActive(p).previous, 'fixture-1.0.0');
   rollback(p);
   assert.equal(readActive(p).release, 'fixture-1.0.0');
   assert.equal(fs.readFileSync(path.join(p, '.agents/skills/my-skill/SKILL.md'), 'utf8'), pinned);
-  assert.deepEqual(readActive(p).history.map((h) => h.action), ['activate', 'activate', 'rollback']);
+  assert.deepEqual(readActive(p).history.map((h) => h.action), ['activate', 'activate', 'activate', 'rollback']);
 });
 
 test('disabling a component only needs a manifest change', async () => {
@@ -306,6 +308,10 @@ test('reuses an identical user skill instead of copying it', async () => {
   assert.equal(fs.existsSync(path.join(p, '.agents/skills/my-skill')), false);
   assert.ok(fs.existsSync(path.join(p, '.claude/skills/my-skill/SKILL.md')));
   fs.rmSync(path.join(home, '.agents'), { recursive: true });
+  assert.match(verify(p).join(), /reused skill changed/);
+  assert.equal(install(p, dir).noop, undefined);
+  assert.ok(fs.existsSync(path.join(p, '.agents/skills/my-skill/SKILL.md')));
+  assert.deepEqual(verify(p), []);
 });
 
 test('build rejects a skill outside the workflow allowlist', async () => {
@@ -485,4 +491,73 @@ test('each CLI entry recovers a missing release and doctor reports failure', asy
   const failed = spawnSync(process.execPath, [cli, 'doctor', '--project', b], { encoding: 'utf8' });
   assert.match(failed.stdout, /rebuild failed/);
   assert.doesNotMatch(failed.stderr, /ENOENT/);
+});
+
+test('verify detects stray managed files', () => {
+  const p = userProject();
+  writeFile(path.join(p, '.archon/workflows/harness/extra/file'), 'stray');
+  assert.match(verify(p).join('\n'), /extra\/file/);
+});
+
+test('preexisting matching files remain unowned and survive uninstall', async () => {
+  const { dir: rel, id } = await buildRelease(builderProject());
+  const p = userProject();
+  const name = '.claude/skills/hb-core/hooks/hooks.json';
+  writeFile(path.join(p, name), fs.readFileSync(path.join(rel, 'claude/hb-core/hooks/hooks.json')));
+  install(p, rel);
+  assert.ok(readJson(path.join(p, '.harness/ledger.json')).preexisting[name]);
+  activate(p, id);
+  uninstall(p);
+  assert.ok(fs.existsSync(path.join(p, name)));
+});
+
+test('pending writes survive repeated interrupted retries and uninstall', async () => {
+  const { dir: rel, id } = await buildRelease(builderProject());
+  const p = userProject();
+  install(p, rel, { activateNow: false });
+  const copy = fs.copyFileSync;
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let count = 0;
+      fs.copyFileSync = (...args) => { if (++count === 2) throw new Error('interrupted'); return copy(...args); };
+      assert.throws(() => activate(p, id), /interrupted/);
+    }
+  } finally { fs.copyFileSync = copy; }
+  const pending = readJson(path.join(p, '.harness/pending.json'));
+  const names = Object.keys(pending.files).filter((name) => fs.existsSync(path.join(p, name)));
+  assert.ok(names.length >= 2);
+  uninstall(p);
+  assert.ok(names.every((name) => !fs.existsSync(path.join(p, name))));
+});
+
+test('empty gate checks fail with configuration guidance', () => {
+  const p = userProject();
+  writeJson(path.join(p, '.archon/workflows/harness/.shared/checks.json'), {});
+  const result = spawnSync(process.execPath, [components('workflows/.shared/gate.mjs'), 'checks', p], { cwd: p, encoding: 'utf8' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /set checks in harness.json/);
+});
+
+test('exclude ownership survives missing local state', async () => {
+  const { dir: rel } = await buildRelease(builderProject());
+  const p = userProject();
+  sh(p, 'init', '-q');
+  const exclude = path.join(p, '.git/info/exclude');
+  fs.appendFileSync(exclude, '\n.codex/config.toml\n');
+  install(p, rel);
+  fs.rmSync(path.join(p, '.harness/local.json'));
+  uninstall(p);
+  const text = fs.readFileSync(exclude, 'utf8');
+  assert.match(text, /^\.codex\/config\.toml$/m);
+  assert.doesNotMatch(text, /\*\*\/\.harness\/local\.json/);
+});
+
+test('activation preserves malformed hooks and reports the skip', async () => {
+  const { dir: rel } = await buildRelease(builderProject());
+  const p = userProject();
+  const file = path.join(p, '.codex/hooks.json');
+  writeFile(file, '{invalid');
+  const result = install(p, rel);
+  assert.match(result.skipped.join(), /hooks.json.*invalid JSON/);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{invalid');
 });

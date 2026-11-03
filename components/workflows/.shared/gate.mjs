@@ -19,7 +19,7 @@ function walk(dir, prefix = '') {
 }
 
 function coreDigest() {
-  const plugins = fs.readdirSync('.claude/skills', { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-'));
+  const plugins = (fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }) : []).filter((e) => e.isDirectory() && e.name.startsWith('hb-'));
   const paths = [
     ...plugins.flatMap((e) => walk(`.claude/skills/${e.name}`).map((f) => `.claude/skills/${e.name}/${f}`)),
     ...walk(SHARED).map((f) => `${SHARED}/${f}`),
@@ -31,7 +31,9 @@ function verify(release, digest) {
   if (!fs.existsSync('.harness/ledger.json')) die('no .harness/ledger.json; activation is not committed and pushed');
   const ledger = readJson('.harness/ledger.json');
   if (ledger.release !== release) die(`worktree holds ${ledger.release}, workflow expects ${release}; activation not pushed`);
-  const drift = Object.entries(ledger.files).filter(([f, h]) => !fs.existsSync(f) || hashFile(f) !== h).map(([f]) => f);
+  const drift = Object.entries({ ...ledger.files, ...ledger.preexisting }).filter(([f, h]) => !fs.existsSync(f) || hashFile(f) !== h).map(([f]) => f);
+  const roots = ['.archon/workflows/harness', ...(fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [])];
+  for (const root of roots) for (const f of walk(root)) { const rel = `${root}/${f}`; if (!ledger.files[rel] && !ledger.preexisting?.[rel]) drift.push(rel); }
   if (drift.length) die(`harness surfaces drifted: ${drift.join(', ')}`);
   if (coreDigest() !== digest) die('core digest differs from the digest built into this workflow');
   console.log(`harness ${release} verified`);
@@ -49,7 +51,7 @@ function checks(outDir) {
     if (res.status !== 0) console.log(fs.readFileSync(log, 'utf8').slice(-2000));
   }
   fs.writeFileSync(path.join(outDir, 'checks.json'), JSON.stringify(results, null, 2));
-  if (!list.length) console.log('no checks configured');
+  if (!list.length) die('set checks in harness.json');
   if (results.some((r) => r.exitCode !== 0)) process.exit(1);
 }
 

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MANIFEST, readProjectManifest, writeProjectManifest } from './manifest.mjs';
-import { exists, git, readJson, run, storeDir, writeJson } from './util.mjs';
+import { exists, git, readJson, run, storeDir, writeJson, sha256 } from './util.mjs';
 
 function detectChecks(dir) {
   const checks = {};
@@ -18,7 +18,7 @@ function detectChecks(dir) {
 
 function addLocalRemote(dir) {
   if (git(dir, 'remote', 'get-url', 'origin').ok) return null;
-  const bare = path.join(storeDir(), 'remotes', `${path.basename(dir)}.git`);
+  const bare = path.join(storeDir(), 'remotes', `${path.basename(dir)}-${sha256(path.resolve(dir)).slice(0, 8)}.git`);
   if (!exists(bare)) {
     fs.mkdirSync(bare, { recursive: true });
     run('git', ['init', '-q', '--bare', bare]);

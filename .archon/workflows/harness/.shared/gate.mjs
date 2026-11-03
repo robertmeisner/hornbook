@@ -63,9 +63,11 @@ function commits(base) {
 function provenance(outDir, runId, workflow, task) {
   const git = (...a) => spawnSync('git', a, { encoding: 'utf8' }).stdout.trim();
   const identity = readJson(`${SHARED}/identity.json`);
+  const active = readJson('.harness/active.json');
+  if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
   const record = {
     run: runId, workflow, task, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
-    release: identity.release, lockFingerprint: identity.lockFingerprint, builder: identity.builder,
+    release: identity.release, lockFingerprint: identity.lockFingerprint, builder: active.builder,
     workflowDigest: hashFile(path.join('.archon/workflows/harness', workflow, `${workflow}.yaml`)),
     provider: identity.provider, requestedModel: identity.model, effort: identity.effort,
     node: process.version, startedAt: new Date().toISOString(),

@@ -92,17 +92,44 @@ hb uninstall
 
 `hb rollback` needs the earlier release in `.harness/releases`. In a fresh clone, go back through git history instead.
 
+## Backlog
+
+The backlog lives on its own branch, `hb/backlog`, shared through the project's remote, and is checked out at `backlog/` (excluded from your code branches). Each task is one Markdown file in the Backlog.md format, so you can also view it on a Backlog.md board. Every change is one pushed commit, so several agents can work at once without overwriting each other.
+
+```bash
+hb task init --prefix APP --as claude:me
+hb task new "Rate-limit the export endpoint" --as claude:me
+hb task save APP-1 --as claude:me
+hb task groom
+hb task status APP-1
+hb task ready APP-1 --channel "chat: approved" --as human:pat
+hb task next --as codex:worker-1
+hb task who
+hb task history --task APP-1
+```
+
+Edit a task's file in `backlog/tasks/`, then `save` it. State is derived from receipts, such as Grill findings, adjudications, PO and owner decisions, claims, runs, reviews and verification, and never from the `status` field. `status` shows every gate and what it still needs. `claim` and `next` are exclusive across clones: the first push wins, and the others are told who holds the task. `who` and `history` show who took what. Every write names its actor with `--as <host>:<name>`.
+
+Agents follow the `hb-delivery` skill, which ships to Claude Code and Codex. Without `hb` installed, run `node .harness/bin/task.mjs <command>`.
+
 ## Run workflows
 
 ```bash
-hb run harness-task "Add rate limiting to the export endpoint"
+hb run harness-groom --task APP-1 --as claude:me
+hb run --check <run-id> --as claude:me
+hb run harness-task --task APP-1 --as codex:worker-1
 hb run harness-selftest "check the gates"
 hb ui
 ```
 
-`hb ui` serves Archon's Web UI at <http://localhost:3090>. `hb run` prints its own verdict from Archon's event log and a host-side check of the harness files, and writes `run-record.json` into the run's artifacts.
+`hb ui` serves Archon's Web UI at <http://localhost:3090>. `hb run` prints its own verdict from Archon's event log and a host-side check of the harness files, and writes `run-record.json` into the run's artifacts. With `--task`, it also records the run's receipts on the backlog.
 
-`harness-task` runs plan, design review, implement until checks pass, fresh-context review, one fix pass, and a final gate. Work lands on a branch in a worktree and is yours to merge.
+Both backlog workflows loop with limits:
+
+- **`harness-groom`:** repeats draft, two parallel fresh-context Grill reviewers and a synthesis until nothing material remains, three rounds at most. It then pauses for the PO's approval in the Web UI. `hb run --check` records the outcome.
+- **`harness-task`:** plans, has the design reviewed, and implements until the checks pass. It then repeats review, fix and fresh re-review until a reviewer approves the current head, three rounds at most. A final gate follows.
+
+Hitting a limit blocks the run. Work lands on a branch in a worktree and is yours to merge.
 
 ## Shared prerequisites
 

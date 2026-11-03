@@ -13,7 +13,8 @@ Confirmed by Robert on 2026-11-03. Backlog management comes first because the re
 
 ## DH-2: Backlog management and grooming in the harness
 
-- **State:** REFINING, READY checklist complete. Grill of v1, rechecks of v2, v3 and v4, and a final confirmation are all done, with 2 actual subagents and nothing material remaining. Next action: Robert, as PO, publishes READY or sends it back.
+- **State:** IMPLEMENTING on branch `hb/task/DH-2` from `main` at `6edf808`. Next action: coordinator implements batch 1.
+- **READY, 2026-11-03.** Robert, as PO, published READY for design v4 as recorded at `6edf808`. His words in the Claude Code chat: "Publish READY".
 - **Design:** `docs/designs/DH-2-backlog.md` v4, final at the commit that records this line. Its acceptance criteria 1 to 12 are this task's acceptance criteria.
 - **Baseline:** `main` at `9b8c752`.
 - **Integration and environment:** `main` of this repository, pushed to its local bare remote. The environment is this Windows 11 machine with Node 24, git 2.56, Archon 0.13.2, Codex CLI and Claude Code.

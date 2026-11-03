@@ -94,7 +94,16 @@ function newReceipt(type, taskId, fields, actor, role, at = new Date().toISOStri
 
 // Workflow runs read only; a script that differs from the active release must not write receipts.
 function guardWrite() {
-  if (process.env.HB_READONLY === '1') throw new Error('this process may only read the backlog (HB_READONLY is set, as in workflow runs)');
+  // HB_READONLY names the ledger a workflow run must not write: its project's remote. Tests inside the run
+  // use their own throwaway remotes, so they still work; "1" makes every ledger read-only.
+  const readonly = process.env.HB_READONLY;
+  if (readonly) {
+    const origin = git(PROJECT, ['remote', 'get-url', 'origin'], { allowFail: true }).out;
+    const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+    if (readonly === '1' || (origin && (origin === readonly || (!/^[a-z+]+:\/\//i.test(origin) && same(origin, readonly))))) {
+      throw new Error('this process may only read the backlog (HB_READONLY is set, as in workflow runs)');
+    }
+  }
   const file = path.join(PROJECT, '.harness/ledger.json');
   if (!fs.existsSync(file)) return;
   const hash = (f) => createHash('sha256').update(fs.readFileSync(f).toString('latin1').replace(/\r\n/g, '\n')).digest('hex');

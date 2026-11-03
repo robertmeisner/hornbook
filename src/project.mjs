@@ -155,8 +155,8 @@ function revertEntries(project, entries, warnings, skipHook = false) {
       else fs.rmSync(file);
       setGitExclude(project, e.file, false);
     } else if (e.kind === 'codex-hook') {
-      let data;
-      try { data = readJson(file); } catch { warnings.push(e.file); continue; }
+      if (hookInvalid(project)) { warnings.push(e.file); continue; }
+      const data = readJson(file);
       const list = (data.hooks?.PreToolUse ?? []).filter((h) => !h.hooks?.some((x) => x.command === e.command));
       if (data.hooks?.PreToolUse) data.hooks.PreToolUse = list;
       if (!list.length) delete data.hooks?.PreToolUse;

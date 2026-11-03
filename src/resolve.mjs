@@ -121,7 +121,10 @@ export async function resolveComponent(id, c, pinned, refresh = false) {
   const files = selectFiles(root, c.include);
   if (!files.length) throw new Error(`${id}: nothing selected from ${pin.commit}`);
   const hash = treeHash(root, files);
-  if (pinned && pinned.commit === pin.commit && JSON.stringify(pinned.include ?? null) === JSON.stringify(c.include ?? null) && pinned.treeSha256 !== hash) throw new Error(`${id}: pinned treeSha256 mismatch`);
+  // A constraint change can land on the same tree; a repo or path change selects a different one.
+  const sameTree = pinned && pinned.commit === pin.commit && ['repo', 'url', 'path'].every((k) => pinned.source[k] === source[k])
+    && JSON.stringify(pinned.include ?? null) === JSON.stringify(c.include ?? null);
+  if (sameTree && pinned.treeSha256 !== hash) throw new Error(`${id}: pinned treeSha256 mismatch`);
   return {
     kind: c.kind,
     source,

@@ -677,6 +677,33 @@ test('invalid hook shapes survive activation and local sync', async () => {
   }
 });
 
+test('uninstall finishes and keeps a wrong-shape hooks file with a recorded hook', async () => {
+  const { dir } = await buildRelease(builderProject());
+  for (const content of ['null', '{"hooks":{"PreToolUse":{}}}']) {
+    const p = userProject();
+    install(p, dir);
+    const local = path.join(p, '.harness/local.json');
+    const recorded = readJson(local);
+    recorded.entries.push({ file: '.codex/hooks.json', kind: 'codex-hook', command: 'old', created: false });
+    writeJson(local, recorded);
+    writeFile(path.join(p, '.codex/hooks.json'), content);
+    assert.deepEqual(uninstall(p).kept, ['.codex/hooks.json']);
+    assert.equal(fs.existsSync(path.join(p, '.harness')), false);
+    assert.equal(fs.readFileSync(path.join(p, '.codex/hooks.json'), 'utf8'), content);
+  }
+});
+
+test('changing source.path at the same commit is not treated as tampering', async () => {
+  const dir = builderProject();
+  await lockProject(dir);
+  const m = readJson(path.join(dir, 'harness.json'));
+  m.components.up.source.path = 'skills/up-skill';
+  m.components.up.kind = 'plugin';
+  writeJson(path.join(dir, 'harness.json'), m);
+  const { lock } = await lockProject(dir);
+  assert.equal(lock.components.up.source.path, 'skills/up-skill');
+});
+
 test('a recorded hook survives a malformed hooks file until it can be removed', async () => {
   const { dir } = await buildRelease(builderProject());
   const p = userProject();

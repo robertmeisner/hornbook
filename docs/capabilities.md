@@ -7,7 +7,8 @@ Environment tested: Windows 11, Node 24, Claude Code 2.1.312, Codex CLI 0.165.0,
 | Combination | State | Evidence or reason |
 |---|---|---|
 | Windows + Codex + Archon worktree runs | Tested and supported | `docs/evidence.md` run ids |
-| Windows + Claude Code interactive, `hb-*` skills-directory plugins | Tested for loading with an isolated config | Needs the workspace trust dialog in each folder |
+| Windows + Claude Code interactive, `hb-*` skills-directory plugins | Tested for loading with an isolated config; `hb validate` repeats it | Needs the workspace trust dialog in each folder; not yet accepted in this repository |
+| Fresh `git clone` + `hb sync` + selftest, Windows default `autocrlf=true` | Tested and supported | Run `867a39cd`, own `ARCHON_HOME` |
 | Archon Web UI on Windows | Tested | `hb ui`, port 3090 |
 | Build, install, activate, rollback, uninstall in temp projects | Tested | `npm test`, acceptance run |
 | Archon + Claude provider | Blocked | `claude auth status` is logged out. Run `claude auth login`, set `archon.provider` to `claude`, rebuild |
@@ -25,7 +26,8 @@ Environment tested: Windows 11, Node 24, Claude Code 2.1.312, Codex CLI 0.165.0,
 | Failed mandatory check blocks later stages | Enforced | Archon bash node failure, `depends_on` | Selftest run with `FAIL` |
 | Final gate cannot be skipped by a conditional stage | Enforced | `hb build` gate rules, `trigger_rule: all_done` | `gate rules reject skippable gates` test |
 | Harness pinned during development | Enforced | Materialized copies, `hb activate` is the only writer | `candidates and component edits leave the active harness pinned` test |
-| Drift detected | Enforced | `hb doctor`, in-run `gate.mjs verify`, `hb run` host check | Drift tests |
+| Drift detected, including stray files and changed reused skills | Enforced | `hb doctor`, in-run `gate.mjs verify`, `hb run` host check | Drift tests |
+| Pin integrity | Enforced | Tamper check on rebuild and update; release tree hash on activate | Lock and release tests |
 | Tamper resistance against an agent in a run | Guided | Tamper-evident only: agents have full access; the host check is the verdict | Design decision |
 | User files never overwritten | Enforced | Ledger ownership, preflight collision refusal | `install preserves user content`, `a collision refuses` tests |
 | Retry limits | Enforced | Archon `max_iterations: 3`; one fix pass | Runs `b00ec8b6`, `7c1dedf6` stopped at the limit |

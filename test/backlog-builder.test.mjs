@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -86,6 +87,35 @@ test('a built release ships harness-adjudicate with its gates', async () => {
   assert.ok(fs.existsSync(path.join(built.dir, 'bin/lib/adjudicate.mjs')), 'the task script ships its adjudication check');
 });
 
+test('built harness-groom and harness-task pass each gate call its round number, and the drafter is told not to run the scripts', async () => {
+  const b = builder({ workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-groom', 'harness-task'] } });
+  const m = JSON.parse(fs.readFileSync(path.join(b, 'harness.json'), 'utf8'));
+  m.archon.workflowSkills = ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail'];
+  writeJson(path.join(b, 'harness.json'), m);
+  const built = await buildRelease(b, { outDir: fs.mkdtempSync(path.join(os.tmpdir(), 'o-')) });
+  const release = JSON.parse(fs.readFileSync(path.join(built.dir, 'release.json'), 'utf8'));
+  assert.ok(release.gates['harness-groom'].length && release.gates['harness-task'].length, 'both pass the build\'s gate validation');
+  const read = (w) => fs.readFileSync(path.join(built.dir, `archon/harness/${w}/${w}.yaml`), 'utf8');
+  const groom = read('harness-groom');
+  const task = read('harness-task');
+  const node = (yaml, id) => yaml.match(new RegExp(`^  - id: ${id}\\n[^]*?(?=^  - id: |^  # )`, 'm'))?.[0] ?? '';
+  for (const r of [1, 2, 3]) {
+    assert.match(node(groom, `check-proposal-r${r}`), new RegExp(`gate\\.mjs proposal "\\$ARTIFACTS_DIR" ${r}\\n`));
+    assert.match(node(groom, `save-grills-r${r}`), new RegExp(`save-grill "\\$ARTIFACTS_DIR" grill-structure ${r}\\n[^]*save-grill "\\$ARTIFACTS_DIR" grill-risk ${r}\\n`));
+    assert.match(node(groom, `save-synthesis-r${r}`), new RegExp(`save-synthesis "\\$ARTIFACTS_DIR" ${r}\\n`));
+    assert.match(node(task, `save-review-r${r}`), new RegExp(`gate\\.mjs save-review "\\$ARTIFACTS_DIR" ${r}\\n`));
+  }
+  assert.match(node(groom, 'draft-r1'), /Do not run the scripts in \.archon\/workflows\/harness\/\.shared\//);
+  for (const yaml of [groom, task]) assert.doesNotMatch(yaml, /\{\{\w+\}\}/, 'every token is rendered');
+});
+
+test('a build fails on {{round}} outside an hb_rounds block', async () => {
+  const bad = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-bad-'));
+  writeFile(path.join(bad, 'bad/bad.yaml'), 'name: bad\nnodes:\n  - id: only # hb:gate\n    bash: echo {{round}}\n');
+  const b = builder({ workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-selftest'] }, bad: { kind: 'workflows', source: { type: 'local', path: bad } } });
+  await assert.rejects(buildRelease(b, { outDir: fs.mkdtempSync(path.join(os.tmpdir(), 'o-')) }), /unknown token \{\{round\}\}/);
+});
+
 test('install, a new release, rollback and uninstall leave the backlog checkout and ledger untouched', async () => {
   const b = builder();
   const v1 = await buildRelease(b, { outDir: path.join(b, 'out') });
@@ -120,7 +150,7 @@ nodes:
       until_bash: test -f "$ARTIFACTS_DIR/ok"
       nodes:
         - id: review
-          prompt: review it
+          prompt: review round {{round}}
         - id: fix
           depends_on: [review]
           when: "$review.output.verdict == 'changes'"
@@ -133,7 +163,9 @@ nodes:
   const out = expandRounds(src, 'w.yaml');
   const ids = [...out.matchAll(/^  - id: ([\w-]+)/gm)].map((m) => m[1]);
   assert.deepEqual(ids, ['start', 'review-r1', 'fix-r1', 'cycle-check-r1', 'review-r2', 'fix-r2', 'cycle-check-r2', 'cycle', 'final']);
-  assert.match(out, /- id: review-r1\n    depends_on: \[start\]/);
+  assert.match(out, /- id: review-r1\n    depends_on: \[start\]\n    prompt: review round 1\n/);
+  assert.match(out, /- id: review-r2\n[^]*?prompt: review round 2\n/);
+  assert.doesNotMatch(out, /\{\{round\}\}/, 'every {{round}} inside the loop is its round number');
   assert.match(out, /- id: review-r2\n    depends_on: \[cycle-check-r1\]\n    when: "\$cycle-check-r1\.output == 'open'"/);
   assert.match(out, /when: "\$review-r2\.output\.verdict == 'changes'"/);
   assert.match(out, /prompt: "fix \$review-r2\.output\.findings"/);
@@ -150,27 +182,34 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
   const art = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-art-'));
   const task = '---\nid: DH-9\ntitle: x\nstatus: REFINING\npo: human:robert\nowner: human:robert\n---\n';
   writeJson(path.join(art, 'task.json'), { id: 'DH-9', version: 'v0', meta: { po: 'human:robert' } });
+  const v = (n) => String(n).repeat(64);
+  const hash32 = (f) => createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 32);
+  const nodes = {};
+  const outputs = {};
   for (const n of [1, 2]) {
-    writeJson(path.join(art, `rounds/${n}/round.json`), { n, version: `v${n}` });
+    writeJson(path.join(art, `rounds/${n}/round.json`), { n, version: v(n) });
     writeFile(path.join(art, `rounds/${n}/proposal.md`), task.replace('title: x', `title: round ${n}`));
-    for (const g of ['grill-structure', 'grill-risk']) writeJson(path.join(art, `rounds/${n}/${g}.json`), { node: g, round: n, version: `v${n}`, findings: n === 1 ? [{ id: 'S1', severity: 'should', text: 't' }] : [] });
+    for (const g of ['grill-structure', 'grill-risk']) writeJson(path.join(art, `rounds/${n}/${g}.json`), { node: g, round: n, version: v(n), findings: n === 1 ? [{ id: 'S1', severity: 'should', text: 't' }] : [] });
+    for (const id of ['draft', 'check-proposal', 'grill-structure', 'grill-risk', 'save-grills']) nodes[`${id}-r${n}`] = 'completed';
+    outputs[`check-proposal-r${n}`] = `round ${n}: proposal version ${v(n)} sha256 ${hash32(path.join(art, `rounds/${n}/proposal.md`))}`;
+    outputs[`save-grills-r${n}`] = ['grill-structure', 'grill-risk'].map((g) => `${g} round ${n} sha256 ${hash32(path.join(art, `rounds/${n}/${g}.json`))}`).join('\n');
   }
   writeFile(path.join(art, 'proposal.md'), task.replace('title: x', 'title: round 2'));
-  const record = { run: 'run1', workflow: 'harness-groom', status: 'completed', provenance: { task: 'DH-9', provider: 'codex', requestedModel: 'm' } };
+  const record = { run: 'run1', workflow: 'harness-groom', status: 'completed', nodes, outputs, provenance: { task: 'DH-9', provider: 'codex', requestedModel: 'm' } };
   const { id, batch } = buildBatch(record, { actor: 'claude:coord', artifacts: art, status: {} });
   assert.equal(id, 'DH-9');
   assert.deepEqual(batch.receipts.map((r) => `${r.type}:${r.node}:${r.taskVersion}`), [
-    'draft:draft-r1:v1', 'grill:grill-structure-r1:v1', 'grill:grill-risk-r1:v1',
-    'draft:draft-r2:v2', 'recheck:grill-structure-r2:v2', 'recheck:grill-risk-r2:v2']);
+    `draft:draft-r1:${v(1)}`, `grill:grill-structure-r1:${v(1)}`, `grill:grill-risk-r1:${v(1)}`,
+    `draft:draft-r2:${v(2)}`, `recheck:grill-structure-r2:${v(2)}`, `recheck:grill-risk-r2:${v(2)}`]);
   assert.ok(batch.receipts.every((r) => r.actor.id === `archon:run1:${r.node}`));
   assert.ok(!batch.receipts.some((r) => r.type === 'po-decision'), 'a run never records a PO decision');
   assert.equal(batch.snapshots.length, 2);
   assert.equal(batch.proposal.expectVersion, 'v0');
   assert.equal(buildBatch({ ...record, status: 'failed' }, { actor: 'claude:coord', artifacts: art, status: {} }).batch.proposal, undefined, 'a run that did not settle keeps the evidence but changes no task');
-  const nodes = [{ nodeId: 'review-r1', state: 'completed', outputPreview: '{"verdict":"changes","findings":[]}' }, { nodeId: 'review-r2', state: 'completed', outputPreview: '{"verdict":"approve","findings":[]}' }];
-  assert.deepEqual(reviewProblems(nodes, [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }]), []);
-  assert.match(reviewProblems(nodes, [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }, { n: 3, verdict: 'approve' }]).join(), /3 review file\(s\) for 2/);
-  assert.match(reviewProblems(nodes, [{ n: 1, verdict: 'approve' }, { n: 2, verdict: 'approve' }]).join(), /did not output/);
+  const reviewNodes = [{ nodeId: 'review-r1', state: 'completed', outputPreview: '{"verdict":"changes","findings":[]}' }, { nodeId: 'review-r2', state: 'completed', outputPreview: '{"verdict":"approve","findings":[]}' }];
+  assert.deepEqual(reviewProblems(reviewNodes, [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }]), []);
+  assert.match(reviewProblems(reviewNodes, [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }, { n: 3, verdict: 'approve' }]).join(), /3 review file\(s\) for 2/);
+  assert.match(reviewProblems(reviewNodes, [{ n: 1, verdict: 'approve' }, { n: 2, verdict: 'approve' }]).join(), /did not output/);
 });
 
 test('hb upgrade: up to date, a failed validation activates nothing, a passing one activates and keeps rollback', async () => {

@@ -60,11 +60,13 @@ export function verifyRun(project, runId, workflow) {
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
     problems.push(...reviewProblems(detail.nodes ?? [], reviews));
   }
+  if (workflow === 'harness-groom') problems.push(...roundProblems(detail.nodes ?? [], artifacts, detail.status).map((p) => `round mismatch: round ${p.round}: ${p.problem}`));
   const meta = detail.metadata ?? {};
   const record = {
     run: runId, workflow, status: detail.status, verdict: detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
     artifacts: exists(artifacts) ? artifacts : null,
     problems, gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
+    outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
     baseline: detail.checkout_baseline?.commit ?? null, workingPath: wt,
     provenance: readJson(path.join(artifacts, 'provenance.json'), null),
     checks: readJson(path.join(artifacts, 'checks.json'), null),
@@ -229,6 +231,62 @@ export function reviewProblems(nodes, reviews) {
   return problems;
 }
 
+const GRILLS = ['grill-structure', 'grill-risk'];
+const ROUND = /^[1-9]\d*$/;
+// Raw bytes, as gate.mjs hashes them; hashFile would normalise line endings.
+const hash32 = (f) => sha256(fs.readFileSync(f)).slice(0, 32);
+const jsonOrNull = (f) => { try { return readJson(f, null); } catch { return null; } };
+
+// Round files are written inside the run, where any node could write or renumber them, so each round must
+// match what its own bash nodes printed, as Archon recorded it.
+export function roundProblems(nodes, artifacts, status) {
+  const byId = new Map(nodes.map((n) => [n.nodeId, n]));
+  const done = (id) => byId.get(id)?.state === 'completed';
+  const output = (id) => String(byId.get(id)?.outputPreview ?? '');
+  const problems = [];
+  const add = (round, problem) => problems.push({ round, problem });
+  const dir = path.join(artifacts, 'rounds');
+  const numbers = [];
+  for (const name of readDir(dir)) {
+    if (!ROUND.test(name)) { add(null, `folder rounds/${name} is not a round number`); continue; }
+    const n = Number(name);
+    numbers.push(n);
+    const at = (f) => path.join(dir, name, f);
+    const round = jsonOrNull(at('round.json'));
+    if (!round) { add(n, 'no readable round.json'); continue; }
+    if (round.n !== n) add(n, `round.json says round ${round.n}`);
+    const check = `check-proposal-r${n}`;
+    const line = done(check) && output(check).match(new RegExp(`^round ${n}: proposal version ([0-9a-f]{64}) sha256 ([0-9a-f]{32})$`, 'm'));
+    if (!line) add(n, `${check} did not complete with a round ${n} proposal line`);
+    else {
+      if (line[1] !== round.version) add(n, `round.json version ${round.version} is not ${line[1]}, which ${check} printed`);
+      if (!exists(at('proposal.md')) || hash32(at('proposal.md')) !== line[2]) add(n, `proposal.md does not match the hash ${check} printed`);
+    }
+    const save = `save-grills-r${n}`;
+    const printed = new Map(done(save) ? [...output(save).matchAll(new RegExp(`^(${GRILLS.join('|')}) round ${n} sha256 ([0-9a-f]{32})$`, 'gm'))].map((m) => [m[1], m[2]]) : []);
+    for (const g of GRILLS) {
+      const file = at(`${g}.json`);
+      if (!exists(file)) { if (printed.has(g)) add(n, `${g}.json is missing, but ${save} saved it`); continue; }
+      if (!printed.has(g)) { add(n, `${g}.json was not saved by a completed ${save}`); continue; }
+      if (hash32(file) !== printed.get(g)) add(n, `${g}.json does not match the hash ${save} printed`);
+      const grill = jsonOrNull(file);
+      if (grill?.round !== n || grill?.version !== round.version) add(n, `${g}.json is not round ${n} at version ${round.version}`);
+      if (!done(`${g}-r${n}`)) add(n, `${g}-r${n} did not complete`);
+    }
+  }
+  for (const { nodeId } of nodes) {
+    const n = Number(nodeId.match(/^check-proposal-r(\d+)$/)?.[1]);
+    if (n && done(nodeId) && !numbers.includes(n)) add(n, `${nodeId} completed but rounds/${n} is missing`);
+  }
+  if (status === 'completed' && numbers.length) {
+    const last = Math.max(...numbers);
+    const top = path.join(artifacts, 'proposal.md');
+    const snap = path.join(dir, String(last), 'proposal.md');
+    if (!exists(top) || !exists(snap) || hash32(top) !== hash32(snap)) add(last, 'the final proposal.md is not this round\'s snapshot');
+  }
+  return problems;
+}
+
 // One batch of receipts from a finished run's artifacts. Pure, so it can be tested without Archon.
 // PO decisions are never taken from a run: Archon cannot tell who approved, and adjudication comes first.
 export function buildBatch(record, { actor, artifacts, status, head, tree }) {
@@ -249,23 +307,25 @@ export function buildBatch(record, { actor, artifacts, status, head, tree }) {
     return { id, batch };
   }
   if (record.workflow !== 'harness-groom') return { id, batch: null };
-  // Every round is evidence: its draft, then a Grill in round 1 and rechecks after it.
-  const rounds = readDir(path.join(artifacts, 'rounds'));
-  for (const n of rounds) {
+  // Every round that matches Archon's record is evidence: its draft, then a Grill in round 1 and rechecks after it.
+  const nodes = Object.entries(record.nodes ?? {}).map(([nodeId, state]) => ({ nodeId, state, outputPreview: record.outputs?.[nodeId] }));
+  const problems = roundProblems(nodes, artifacts, record.status);
+  const bad = new Set(problems.map((p) => String(p.round)));
+  const rounds = readDir(path.join(artifacts, 'rounds')).filter((n) => ROUND.test(n));
+  for (const n of rounds.filter((r) => !bad.has(r))) {
     const dir = path.join(artifacts, 'rounds', n);
-    const round = readJson(path.join(dir, 'round.json'), null);
-    if (!round) continue;
+    const round = readJson(path.join(dir, 'round.json'));
     batch.snapshots.push(fs.readFileSync(path.join(dir, 'proposal.md'), 'utf8'));
     batch.receipts.push({ ...base, type: 'draft', node: `draft-r${n}`, actor: nodeActor(record, `draft-r${n}`), role: 'drafter', taskVersion: round.version });
-    for (const reviewer of ['grill-structure', 'grill-risk']) {
+    for (const reviewer of GRILLS) {
       const g = readJson(path.join(dir, `${reviewer}.json`), null);
       if (!g) continue;
       const common = { ...base, node: `${reviewer}-r${n}`, actor: nodeActor(record, `${reviewer}-r${n}`), role: 'reviewer', taskVersion: g.version, findings: g.findings, round: Number(n) };
       batch.receipts.push(Number(n) === 1 ? { ...common, type: 'grill' } : { ...common, type: 'recheck', subject: 'task' });
     }
   }
-  // Only a settled run's final proposal replaces the task; it must not have changed since the run loaded it.
-  if (record.status === 'completed' && rounds.length) {
+  // Only a settled run whose rounds all match replaces the task; it must not have changed since the run loaded it.
+  if (record.status === 'completed' && rounds.length && !problems.length) {
     const task = readJson(path.join(artifacts, 'task.json'));
     batch.proposal = { task: id, expectVersion: task.version, content: fs.readFileSync(path.join(artifacts, 'proposal.md'), 'utf8'), run: record.run };
   }

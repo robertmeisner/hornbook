@@ -1,0 +1,135 @@
+[
+  {
+    "nodeId": "provenance",
+    "state": "completed",
+    "outputPreview": "harness dev-harness-0.12.0 verified\n{\"release\":\"dev-harness-0.12.0\",\"baseline\":\"fbf9d99b35cb23bce585b043c9bc598bd9c5ccc1\"}"
+  },
+  {
+    "nodeId": "load",
+    "state": "completed",
+    "outputPreview": "DH-33 version 490be149582a at ledger 320f223b450e"
+  },
+  {
+    "nodeId": "draft-r1",
+    "state": "completed",
+    "outputPreview": "I've written the full DH-33 draft to `proposal.md` in the run's artifacts folder. The proposal check accepts it (`gate.mjs proposal` → \"round 1: proposal version 36771348641a\", exit 0). There was no e..."
+  },
+  {
+    "nodeId": "check-proposal-r1",
+    "state": "completed",
+    "outputPreview": "round 2: proposal version 36771348641a"
+  },
+  {
+    "nodeId": "grill-risk-r1",
+    "state": "completed",
+    "outputPreview": "{\"findings\":[{\"id\":\"R1\",\"severity\":\"should\",\"text\":\"The fix advice assumes origin/<integration> already holds the active release, and nothing checks that. Both routes rebuild the task branch from orig..."
+  },
+  {
+    "nodeId": "grill-structure-r1",
+    "state": "completed",
+    "outputPreview": "{\"findings\":[{\"id\":\"S1\",\"severity\":\"should\",\"text\":\"The plan leaves no way to test AC #1 and AC #5 at the point where they apply. AC #8 asks for tests of #1 to #7. AC #1 (\\\"exits 1 before Archon is sp..."
+  },
+  {
+    "nodeId": "save-grills-r1",
+    "state": "completed",
+    "outputPreview": ""
+  },
+  {
+    "nodeId": "synthesize-r1",
+    "state": "completed",
+    "outputPreview": "{\"findings\":[{\"id\":\"M1\",\"severity\":\"should\",\"text\":\"[Merged from S1 (should) and R2 (should).] Nothing in the plan tests how the check is wired into runWorkflow, but AC #1 and AC #5 depend on that wir..."
+  },
+  {
+    "nodeId": "save-synthesis-r1",
+    "state": "completed",
+    "outputPreview": "round 2: 3 material finding(s)"
+  },
+  {
+    "nodeId": "refine-cycle-check-r1",
+    "state": "completed",
+    "outputPreview": "open"
+  },
+  {
+    "nodeId": "draft-r2",
+    "state": "completed",
+    "outputPreview": "I've written the round-3 draft of DH-33 to `proposal.md` in the run folder. It resolves all three \"should\" findings and the three nits from round 2, adds no owner questions, and leaves the repository ..."
+  },
+  {
+    "nodeId": "check-proposal-r2",
+    "state": "completed",
+    "outputPreview": "round 3: proposal version 49eb0cf03ef7"
+  },
+  {
+    "nodeId": "grill-structure-r2",
+    "state": "completed",
+    "outputPreview": "{\"findings\":[]}"
+  },
+  {
+    "nodeId": "grill-risk-r2",
+    "state": "completed",
+    "outputPreview": "{\"findings\":[]}"
+  },
+  {
+    "nodeId": "save-grills-r2",
+    "state": "completed",
+    "outputPreview": ""
+  },
+  {
+    "nodeId": "synthesize-r2",
+    "state": "completed",
+    "outputPreview": "{\"findings\":[]}"
+  },
+  {
+    "nodeId": "save-synthesis-r2",
+    "state": "completed",
+    "outputPreview": "round 3: 0 material finding(s)"
+  },
+  {
+    "nodeId": "refine-cycle-check-r2",
+    "state": "completed",
+    "outputPreview": "round 3 settled\nsettled"
+  },
+  {
+    "nodeId": "draft-r3",
+    "state": "skipped"
+  },
+  {
+    "nodeId": "check-proposal-r3",
+    "state": "skipped"
+  },
+  {
+    "nodeId": "grill-structure-r3",
+    "state": "skipped"
+  },
+  {
+    "nodeId": "grill-risk-r3",
+    "state": "skipped"
+  },
+  {
+    "nodeId": "save-grills-r3",
+    "state": "skipped"
+  },
+  {
+    "nodeId": "synthesize-r3",
+    "state": "skipped"
+  },
+  {
+    "nodeId": "save-synthesis-r3",
+    "state": "skipped"
+  },
+  {
+    "nodeId": "refine-cycle-check-r3",
+    "state": "completed",
+    "outputPreview": "round 3 settled\nsettled"
+  },
+  {
+    "nodeId": "refine-cycle",
+    "state": "completed",
+    "outputPreview": "round 3 settled\nrefine-cycle settled"
+  },
+  {
+    "nodeId": "final-gate",
+    "state": "completed",
+    "outputPreview": "harness dev-harness-0.12.0 verified\nbacklog untouched\nround 3 settled"
+  }
+]

@@ -1,0 +1,32 @@
+{
+  "node": "grill-risk",
+  "round": 2,
+  "version": "36771348641aa38b6775a915210cd1e9f38de03d4aef36fdbe3d14fbe7f16ae5",
+  "findings": [
+    {
+      "id": "R1",
+      "severity": "should",
+      "text": "The fix advice assumes origin/<integration> already holds the active release, and nothing checks that. Both routes rebuild the task branch from origin/<integration>: the 'merge origin/<integration> and push' fix, and the restart route, where a new claim takes origin/<integration> as its baseline (components/backlog/task.mjs, around lines 529-533). The integration falls back to `main` when a task names none, and origin/main here holds dev-harness-0.10.1 while the active release is dev-harness-0.12.0. In that case the printed fix does nothing, and the next run fails the provenance gate with 'activation not pushed'. The plan should say whether checkTaskBranch also reads `.harness/ledger.json` on origin/<integration>, and what it prints when that branch is stale too. For example: say the activation must first be committed and pushed to <integration>, and offer neither the merge nor the restart route. Add a test case for it under AC #8."
+    },
+    {
+      "id": "R2",
+      "severity": "should",
+      "text": "Nothing in the plan tests how the check is wired into runWorkflow, yet AC #1 ('no Archon run or worktree is created') and AC #5 (no check for --no-worktree runs, runs without --task, or other workflows) depend on that wiring. Plan step 4 tests only checkTaskBranch on its own. runWorkflow calls archonBin(project) and archonJson(['workflow','runs']) on lines 107-108, before the claim check. Those calls need an installed Archon and the active release's release.json, and the claim check needs the task script, so a temp-project test of runWorkflow cannot reach the new call as planned. Those calls also run Archon, so it is unclear whether 'before Archon is spawned' means before `archon workflow run` or before any Archon process. The plan should pick one approach. Option one: move the claim check and the branch check above the archonBin and archonJson calls, and state how tests satisfy taskScript. Option two: export a small predicate, such as whether the check applies for (workflow, {task, noWorktree}), unit-test it, and state that the call site itself is only reviewed. Then name the test that covers AC #1's no-run part and AC #5."
+    },
+    {
+      "id": "R3",
+      "severity": "nit",
+      "text": "Plan step 2 treats any failed `git fetch` of the task branch as 'branch missing on origin'. A network, auth or remote failure would then be reported with the wrong cause, against AC #3's 'message naming the cause'. Telling a missing ref apart from a failed fetch would fix this: use `git ls-remote --exit-code origin refs/heads/hb/task/<ID>` (exit 2 means missing), or include git's stderr in the message."
+    },
+    {
+      "id": "R4",
+      "severity": "nit",
+      "text": "The exact text of the restart commands is not given. `hb task release` refuses to run without `--reason` (task.mjs line 327), and writes need `--as`. Spell out the three commands, for example `hb task release <ID> --reason \"stale harness branch\" --as <claimant>`, `git push origin --delete hb/task/<ID>` and `hb task claim <ID> --as <claimant>`, so the message works when pasted."
+    },
+    {
+      "id": "R5",
+      "severity": "nit",
+      "text": "status.claim.baseline can be empty for legacy or migrated claims. Then `git rev-list --count <baseline>..ref` fails, because git() uses allowFail and returns ok false. The plan should say what happens in that case, for example leave out the restart route and print only the merge fix."
+    }
+  ]
+}

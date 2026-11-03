@@ -91,6 +91,7 @@ export function checkGateRules(name, yaml) {
 
 // Archon draws a loop_group as one node, so bounded loops written as hb_rounds are unrolled into
 // visible rounds: <id>-r1..rN, a <cycle>-check-rN after each round, and a final <cycle> node that fails at the limit.
+// {{round}} in an inner node becomes its round number, so gate calls name their round instead of counting folders.
 export function expandRounds(text, name) {
   const lines = text.split('\n');
   const out = [];
@@ -137,7 +138,7 @@ export function expandRounds(text, name) {
       for (const n of inner) {
         if (n.root && r > 1 && n.lines.some((l) => /^    when:/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: the first node of a round cannot use when`);
         const deps = n.root ? (r === 1 ? outer : `${cycle}-check-r${r - 1}`) : n.deps.map((d) => (ids.includes(d) ? `${d}-r${r}` : d)).join(', ');
-        const body2 = n.lines.slice(1).filter((l) => !/^    depends_on: \[/.test(l)).map((l) => ref(l, r));
+        const body2 = n.lines.slice(1).filter((l) => !/^    depends_on: \[/.test(l)).map((l) => ref(l, r).replace(/\{\{round\}\}/g, String(r)));
         out.push(`  - id: ${n.id}-r${r}`);
         if (deps) out.push(`    depends_on: [${deps}]`);
         if (n.root && r > 1) out.push(`    when: "$${cycle}-check-r${r - 1}.output == 'open'"`);

@@ -1,0 +1,123 @@
+name: harness-groom
+description: Refine one backlog task to READY quality. A context-holding drafter writes the task, fresh-context reviewers grill it in parallel, a synthesizer merges the findings, and the cycle repeats until nothing material remains or the limit is hit. Then the PO decides. Message is the task id, for example "DH-3".
+provider: {{provider}}
+model: {{model}}
+effort: {{effort}}
+nodes:
+  - id: provenance # hb:gate
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-groom "$ARGUMENTS"
+
+  - id: load
+    depends_on: [provenance]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs load-task "$ARTIFACTS_DIR" "$ARGUMENTS"
+
+  # Draft, grill and synthesize until no material finding remains; the limit fails the run.
+  - id: refine-cycle
+    depends_on: [load]
+    loop_group:
+      max_iterations: 3
+      until_bash: node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
+      nodes:
+        - id: draft
+          systemPrompt: {{policy}}
+          #hb-claude skills: [ds-blueprint, ds-principles]
+          prompt: |
+            You are the drafter for this task. You hold the context: read $ARTIFACTS_DIR/task.json (the task as it is on the backlog), every file and document it references, and the code it touches.
+
+            If $ARTIFACTS_DIR/synthesis.json exists, it holds the previous round's merged review findings on your last draft. Resolve every blocker and should finding in this draft, or state in Open Questions why it does not apply.
+
+            Write the complete task file to $ARTIFACTS_DIR/proposal.md, in exactly the format of the "raw" field in task.json: the same front matter keys and id, and the same section markers. Fill Description (the outcome), Scope, Excluded, Acceptance Criteria (observable, one per line), Definition of Done, Implementation Plan, and the fields po, owner, coordinator, implementer, baseline, integration, environment, paths and permissions. Keep the po and owner the task already names. Prefix blocking questions with "material:". Do not edit the repository or the backlog/ folder.
+
+        - id: check-proposal
+          depends_on: [draft]
+          bash: node .archon/workflows/harness/.shared/gate.mjs proposal "$ARTIFACTS_DIR"
+
+        - id: grill-structure
+          depends_on: [check-proposal]
+          context: fresh
+          mutates_checkout: false
+          systemPrompt: {{policy}}
+          output_format: &findings
+            type: object
+            properties:
+              findings:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string }
+                    severity: { type: string, enum: [blocker, should, nit] }
+                    text: { type: string }
+                  required: [id, severity, text]
+                  additionalProperties: false
+            required: [findings]
+            additionalProperties: false
+          prompt: |
+            You have no earlier context and did not write this task. Read .archon/workflows/harness/.shared/egm/structural.md and .archon/workflows/harness/.shared/egm/design_critic.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md and the code it references.
+
+            Find missing or contradictory scope, unobservable acceptance criteria, unstated assumptions and an unclear outcome. Severity blocker or should only for material problems. Give each finding an id starting with S. Do not edit anything.
+
+        - id: grill-risk
+          depends_on: [check-proposal]
+          context: fresh
+          mutates_checkout: false
+          systemPrompt: {{policy}}
+          output_format: *findings
+          prompt: |
+            You have no earlier context and did not write this task. Read .archon/workflows/harness/.shared/egm/implementation_readiness.md and .archon/workflows/harness/.shared/egm/codebase_details.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md against the actual code.
+
+            Find what an implementer would have to guess: ownership, baseline, paths, dependencies, permissions, risky interactions and missing checks. Severity blocker or should only for material problems. Give each finding an id starting with R. Do not edit anything.
+
+        - id: save-grills
+          depends_on: [grill-structure, grill-risk]
+          bash: |
+            set -euo pipefail
+            a=$grill-structure.output
+            b=$grill-risk.output
+            printf '%s' "$a" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-structure
+            printf '%s' "$b" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-risk
+
+        - id: synthesize
+          depends_on: [save-grills]
+          context: fresh
+          mutates_checkout: false
+          systemPrompt: {{policy}}
+          output_format: *findings
+          prompt: |
+            You have no earlier context. Read .archon/workflows/harness/.shared/egm/synthesizer.md. Merge and deduplicate the reviewer findings in $ARTIFACTS_DIR/round/grill-structure.json and $ARTIFACTS_DIR/round/grill-risk.json. Keep each finding's strongest severity and reference the original ids in the text. Do not add findings of your own, and do not decide dispositions. Do not edit anything.
+
+        - id: save-synthesis
+          depends_on: [synthesize]
+          bash: |
+            set -euo pipefail
+            s=$synthesize.output
+            printf '%s' "$s" | node .archon/workflows/harness/.shared/gate.mjs save-synthesis "$ARTIFACTS_DIR"
+
+  - id: po-decision
+    depends_on: [refine-cycle]
+    wait:
+      attention: "Review the refined task in this run's artifacts (proposal.md and synthesis.json). Approve to publish it as READY, or reject with your reasons."
+      form: approval
+
+  - id: save-decision
+    depends_on: [po-decision]
+    bash: |
+      set -euo pipefail
+      d=$po-decision.output
+      printf '%s' "$d" | node .archon/workflows/harness/.shared/gate.mjs save-json "$ARTIFACTS_DIR" decision.json
+
+  - id: final-gate # hb:gate
+    depends_on: [save-decision]
+    trigger_rule: all_done
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
+      node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
+      test -s "$ARTIFACTS_DIR/decision.json"
+      test -z "$(git status --porcelain)"

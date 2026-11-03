@@ -4,7 +4,7 @@ This is the project's one authoritative task record.
 
 ## DH-1: Modular AI harness builder, self-hosted
 
-- **State:** ACCEPTANCE, PENDING. Next action: Robert accepts or rejects builder 0.7.1 with active harness 0.10.1.
+- **State:** DONE. Accepted by Robert on 2026-11-03: builder 0.7.1 with active harness 0.10.1, as is.
 - **Outcome:** `hb` builds versioned harnesses from remote and local components, installs them additively into any project, and develops itself under an installed release.
 - **PO / acceptance owner:** Robert (requester; no other PO or delegation was appointed).
 - **Implementation / integration:** Claude Code coordinating session, this repository.
@@ -63,4 +63,6 @@ Batch C's run `8b2d769c` was blocked on one narrow new issue, which the coordina
 
 **R5. Final rechecks, same reviewer.** At `c016c18`: stray files and reused skills resolved; two new issues, uninstall on a wrong-shape hooks file and a false tamper error on a path change. At `13d5c47`: both resolved, 48 of 48 tests passing. Accepted limit: a tampered cache at a newly selected path has no pinned hash to compare with.
 
-**Integration.** Commit `18ac42f` on `main`, pushed to the local bare remote only. Harness 0.10.1 active, built from builder 0.7.1 at `13d5c47`. Selftest under it: `4902382d` passed, `c0d3b914` and `29153ff8` blocked as intended. Owner acceptance has not been recorded; no acceptance delegation was given for this project.
+**Integration.** Commit `18ac42f` on `main`, pushed to the local bare remote only. Harness 0.10.1 active, built from builder 0.7.1 at `13d5c47`. Selftest under it: `4902382d` passed, `c0d3b914` and `29153ff8` blocked as intended.
+
+**Acceptance, 2026-11-03.** Robert (acceptance owner) accepted builder 0.7.1 with active harness 0.10.1 as is, including the accepted limits in R4, R5 and `docs/evidence.md`. Open user-side steps, not part of DH-1: `claude auth login` for Archon's Claude provider, the Claude Code workspace trust dialog, Codex project trust and `/hooks` review.

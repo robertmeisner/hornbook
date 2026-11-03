@@ -52,10 +52,10 @@ export const BUILTIN = [
     return ac > maxAc || steps > maxSteps ? [`${ac} criteria and ${steps} plan steps; consider splitting`] : [];
   } },
   { id: 'overlap', check: (t, b) => {
-    const mine = b.derived(t.id).claim;
+    const mine = pathClaim(b, t.id);
     if (!mine) return [];
     return [...b.tasks.keys()].filter((o) => o !== t.id).flatMap((o) => {
-      const other = b.derived(o).claim;
+      const other = pathClaim(b, o);
       return other && pathsOverlap(mine.paths, other.paths) ? [`claimed paths overlap ${o}`] : [];
     });
   } },
@@ -87,6 +87,13 @@ export const BUILTIN = [
   } },
 ];
 
+
+// A retained claim stops reserving its paths once the task's current derived stage is past review.
+const FREES_PATHS = new Set(['VERIFY', 'ACCEPTANCE', 'DONE']);
+export function pathClaim(model, id) {
+  const d = model.derived(id);
+  return FREES_PATHS.has(d.stage) ? null : d.claim;
+}
 
 export function pathsOverlap(a = [], b = []) {
   const norm = (p) => p.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');

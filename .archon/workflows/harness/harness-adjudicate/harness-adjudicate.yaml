@@ -1,0 +1,68 @@
+name: harness-adjudicate
+description: Propose dispositions for one task's open blocker and should findings. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
+provider: claude
+model: opus
+effort: high
+nodes:
+  - id: provenance # hb:gate
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.1 b50e0e0a08b9f8e92f024dfd9eb05b3cd108a90b7ffdc52ba0d2b7850bf175fb
+      node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-adjudicate "$ARGUMENTS"
+
+  - id: load
+    depends_on: [provenance]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs load-findings "$ARTIFACTS_DIR" "$ARGUMENTS"
+
+  - id: propose
+    depends_on: [load]
+    context: fresh
+    mutates_checkout: false
+    systemPrompt: "# Effective harness policy\n\nThis is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.\n\n- Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.\n- Questions to people: assume the person has no context. Before the question, explain in about three plain sentences what is being done, why it needs their decision, and what each answer would change. Then ask one clear question, with a recommendation when you have one.\n- Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.\n- Quiet tools: use targeted searches and line ranges, avoid rereading unchanged content, and run the checks closest to the change first. Full logs stay in run artifacts.\n- RTK: where the host hook is active, commands are rewritten automatically. Use a plain command only when RTK rejects it before the command runs. Never repeat a command that may already have had side effects. `rtk proxy <cmd>` gives raw output.\n- Orchestration: Archon owns the outer workflow, run state and retry limits. A workflow node is a bounded assignment: it performs its stage directly, once. It does not start sessions, spawn orchestration skills or run its own review loop. Delivery workflows with readiness or acceptance gates apply to the coordinator of the work, not to a workflow node.\n- Backlog: the project's backlog is the `hb/backlog` branch, managed only through `hb task` (or `node .harness/bin/task.mjs` where `hb` is not installed). Follow the hb-delivery skill to take, refine, implement, review and close tasks, and name yourself with `--as <host>:<name>` on every write. Workflow nodes only read the backlog. A refused command names the missing gate; supply it rather than working around it.\n- Task descriptions: every backlog task's Description opens with two to four plain sentences, for a person with no context, saying what the task achieves and why.\n- Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. Change the component source and build a new release instead.\n- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.\n- Secrets stay out of run records, logs and commits.\n"
+    output_format:
+      type: object
+      properties:
+        findings:
+          type: array
+          items:
+            type: object
+            properties:
+              receipt: { type: string }
+              finding: { type: string }
+              disposition: { type: string, enum: [accepted, rejected, deferred] }
+              reason: { type: string }
+              evidence: { type: array, items: { type: string } }
+            required: [receipt, finding, disposition, reason, evidence]
+            additionalProperties: false
+      required: [findings]
+      additionalProperties: false
+    prompt: |
+      You have no earlier context and you decide nothing: you propose, and the coordinator decides. Read $ARTIFACTS_DIR/selection.json. It lists every open blocker and should finding for this task and subject, each with its source receipt, finding id, severity, text and, for code, the head it was found at. The source receipts are copied under $ARTIFACTS_DIR/evidence/receipts/ and the task is in $ARTIFACTS_DIR/evidence/task.json.
+
+      For each finding, read the evidence and the code it describes. Judge a code finding at its own head, with git show <head>:<path>, not at the current checkout. Propose exactly one disposition:
+      - accepted: the finding is right and needs a repair, which an independent recheck will confirm later.
+      - rejected: the finding is wrong or does not apply; say why.
+      - deferred: it cannot be settled now. A deferred finding keeps blocking the next gate.
+
+      Return every finding exactly once, with its receipt and finding id unchanged, a non-empty reason, and evidence as a list of references that exist: "evidence/<file>" for a file under $ARTIFACTS_DIR/evidence/, or "<commit>:<path>" or "<commit>:<path>:<line>" for code. Do not edit anything.
+
+  - id: save-proposal
+    depends_on: [propose]
+    bash: |
+      set -euo pipefail
+      p=$propose.output
+      printf '%s' "$p" | node .archon/workflows/harness/.shared/gate.mjs save-adjudication "$ARTIFACTS_DIR"
+
+  # No confirmation node: Archon cannot record who confirmed. hb run --check shows the proposal and its sha256;
+  # hb run --check <run> --digest <sha256> records the coordinator's adjudication.
+  - id: final-gate # hb:gate
+    depends_on: [save-proposal]
+    trigger_rule: all_done
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.1 b50e0e0a08b9f8e92f024dfd9eb05b3cd108a90b7ffdc52ba0d2b7850bf175fb
+      node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
+      node .archon/workflows/harness/.shared/gate.mjs check-adjudication "$ARTIFACTS_DIR"
+      test -z "$(git status --porcelain)"

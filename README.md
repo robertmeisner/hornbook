@@ -38,7 +38,11 @@ git push
 
 `--local-remote` is only for repositories with no remote; Archon worktrees need one. Skip it if you have `origin`.
 
-`hb apply` writes `harness.json`, which you own, and detects your test commands into `checks`. Commit the generated paths: Archon worktrees contain tracked files only. Teammates need `hb` and `hb sync`, then the workspace trust dialog in Claude Code.
+`hb apply` writes `harness.json`, which you own, and detects your test commands into `checks`. A project with no checks fails its gates until you set some in `harness.json`. Commit the generated paths: Archon worktrees contain tracked files only. `.codex/config.toml` and `.codex/hooks.json` are machine-local and stay out of git.
+
+Teammates install `hb`, clone, and run `hb sync`. It rebuilds the release that matches the clone's commit, installs the tools and adds the machine-local entries. Plugins load after they accept the Claude Code workspace trust dialog, because Claude Code skips repository plugins in folders it does not trust. Codex needs the project trusted, and `/hooks` review for the RTK hook.
+
+On one machine, Archon registers one clone per remote. A second clone needs its own `ARCHON_HOME`.
 
 ## Extend it
 
@@ -85,6 +89,8 @@ hb uninstall
 ```
 
 `hb update` re-resolves remote versions and prints the lock diff. `hb uninstall` removes harness-owned content, keeps files you edited and reports them, and leaves `harness.json` and the lock.
+
+`hb rollback` needs the earlier release in `.harness/releases`. In a fresh clone, go back through git history instead.
 
 ## Run workflows
 

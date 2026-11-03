@@ -89,12 +89,71 @@ export function checkGateRules(name, yaml) {
   return gates.map(([id]) => id);
 }
 
+// Archon draws a loop_group as one node, so bounded loops written as hb_rounds are unrolled into
+// visible rounds: <id>-r1..rN, a <cycle>-check-rN after each round, and a final <cycle> node that fails at the limit.
+export function expandRounds(text, name) {
+  const lines = text.split('\n');
+  const out = [];
+  const nodeStart = (l) => /^  - id: /.test(l);
+  for (let i = 0; i < lines.length;) {
+    if (!nodeStart(lines[i])) { out.push(lines[i++]); continue; }
+    let end = i + 1;
+    while (end < lines.length && !nodeStart(lines[end]) && !/^\S/.test(lines[end])) end++;
+    const block = lines.slice(i, end);
+    const at = block.findIndex((l) => /^    hb_rounds:\s*$/.test(l));
+    if (at < 0) { out.push(...block); i = end; continue; }
+    const cycle = block[0].match(/^  - id: ([\w-]+)/)[1];
+    const outer = block.find((l) => /^    depends_on: \[/.test(l))?.match(/\[(.*)\]/)[1] ?? '';
+    const body = block.slice(at + 1);
+    const max = Number(body.find((l) => /^      max: /.test(l))?.split(':')[1]);
+    const until = body.find((l) => /^      until_bash: /.test(l))?.replace(/^      until_bash: /, '');
+    const nodesAt = body.findIndex((l) => /^      nodes:\s*$/.test(l));
+    if (!Number.isInteger(max) || max < 1 || !until || nodesAt < 0) throw new Error(`${name}: ${cycle}: hb_rounds needs max, until_bash and nodes`);
+    // Inner nodes, shifted from 8 to 2 spaces.
+    const inner = [];
+    for (const l of body.slice(nodesAt + 1)) {
+      if (!l.trim()) { inner.at(-1)?.lines.push(''); continue; }
+      if (!l.startsWith('        ')) throw new Error(`${name}: ${cycle}: unexpected line in hb_rounds: ${l.trim()}`);
+      const shifted = l.slice(6);
+      const id = shifted.match(/^  - id: ([\w-]+)/)?.[1];
+      if (id) inner.push({ id, lines: [shifted] });
+      else inner.at(-1).lines.push(shifted);
+    }
+    const ids = inner.map((n) => n.id);
+    for (const n of inner) {
+      if (n.lines.some((l) => /^    depends_on:\s*$/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: write depends_on inline`);
+      n.deps = n.lines.find((l) => /^    depends_on: \[/.test(l))?.match(/\[(.*)\]/)[1].split(',').map((s) => s.trim()).filter(Boolean) ?? [];
+      n.root = !n.deps.some((d) => ids.includes(d));
+    }
+    const leaves = ids.filter((id) => !inner.some((n) => n.deps.includes(id)));
+    const ref = (s, r) => ids.reduce((acc, id) => acc.replace(new RegExp(`\\$${id}\\.output`, 'g'), `$${id}-r${r}.output`), s);
+    for (let r = 1; r <= max; r++) {
+      out.push(`  # ${cycle}: round ${r} of ${max}`);
+      for (const n of inner) {
+        if (n.root && r > 1 && n.lines.some((l) => /^    when:/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: the first node of a round cannot use when`);
+        const deps = n.root ? (r === 1 ? outer : `${cycle}-check-r${r - 1}`) : n.deps.map((d) => (ids.includes(d) ? `${d}-r${r}` : d)).join(', ');
+        const body2 = n.lines.slice(1).filter((l) => !/^    depends_on: \[/.test(l)).map((l) => ref(l, r));
+        out.push(`  - id: ${n.id}-r${r}`);
+        if (deps) out.push(`    depends_on: [${deps}]`);
+        if (n.root && r > 1) out.push(`    when: "$${cycle}-check-r${r - 1}.output == 'open'"`);
+        out.push(...body2);
+      }
+      out.push(`  - id: ${cycle}-check-r${r}`, `    depends_on: [${[...leaves.map((l) => `${l}-r${r}`), ...(r > 1 ? [`${cycle}-check-r${r - 1}`] : [])].join(', ')}]`,
+        '    trigger_rule: all_done', '    bash: |', `      if ${until}; then echo settled; else echo open; fi`, '');
+    }
+    out.push(`  - id: ${cycle}`, `    depends_on: [${cycle}-check-r${max}]`, '    trigger_rule: all_done', '    bash: |',
+      `      if ${until}; then echo "${cycle} settled"; else echo "${cycle} reached its limit of ${max} rounds without settling"; exit 1; fi`, '');
+    i = end;
+  }
+  return out.join('\n');
+}
+
 function renderWorkflows(manifest, releaseDir, tokens) {
   const { provider, workflowSkills = [] } = manifest.archon;
   const gates = {};
   const dir = path.join(releaseDir, 'archon/harness');
   for (const f of walk(dir).filter((x) => x.endsWith('.yaml'))) {
-    let text = fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n');
+    let text = expandRounds(fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n'), f);
     for (const m of text.matchAll(/\{\{skill:([\w-]+)\}\}/g)) {
       if (!workflowSkills.includes(m[1])) throw new Error(`${f}: skill ${m[1]} is not in archon.workflowSkills`);
     }

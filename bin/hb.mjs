@@ -9,6 +9,7 @@ import { diffReleases, printDiff } from '../src/diff.mjs';
 import { spawnSync } from 'node:child_process';
 import { activate, install, readActive, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { exists } from '../src/util.mjs';
+import { upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 
 const USAGE = `hb <command> [--project dir]
@@ -16,6 +17,8 @@ const USAGE = `hb <command> [--project dir]
   init [--local-remote]                 write harness.json for this project
   apply                                 init if needed, build, install, activate
   build [--bump patch|minor|major]      build a candidate release; activates nothing
+  upgrade [component...] [--bump patch|minor|major] [--no-activate]
+                                        update pins, build, validate, activate; one step
   update [component...]                 re-resolve remote versions and show the diff
   diff <release-a> <release-b> [--json] compare two releases
   validate <release-dir>                check a candidate in a disposable project
@@ -38,8 +41,10 @@ const USAGE = `hb <command> [--project dir]
 // hb task forwards to the project's pinned script, after checking it against the installed release.
 const taskAt = process.argv.indexOf('task');
 if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--project' || all[i - 1] === '--project')) {
+  // --project may come before or after `task`; it is hb's option, so it is not passed on.
   const flag = process.argv.indexOf('--project');
-  const projectDir = path.resolve(flag > 1 && flag < taskAt ? process.argv[flag + 1] : '.');
+  const projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
+  if (flag > taskAt) process.argv.splice(flag, 2);
   const drift = verify(projectDir).filter((p) => /\.harness\/(bin|rules)\//.test(p));
   const script = path.join(projectDir, '.harness/bin/task.mjs');
   if (!exists(script)) { console.error('hb: this project has no backlog component; add it to harness.json and activate'); process.exit(1); }
@@ -78,6 +83,16 @@ const commands = {
   async build() {
     const b = await buildRelease(project, { bump: opts.bump });
     show({ release: b.id, dir: b.dir, unchanged: b.unchanged, lockDiff: b.diff });
+  },
+  async upgrade() {
+    const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'] });
+    if (opts.json) show(r);
+    else {
+      for (const line of r.lockDiff ?? []) console.log(`  ${line}`);
+      for (const f of r.failed ?? []) console.log(`  FAIL ${f.name}: ${f.detail}`);
+      console.log(r.message);
+    }
+    if (r.activated === false && r.failed?.length) process.exitCode = 1;
   },
   async update() {
     const { diff, lock } = await lockProject(project, { refresh: true, only: args });

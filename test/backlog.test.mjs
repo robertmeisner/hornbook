@@ -42,3 +42,18 @@ describe('task format', () => {
     assert.notEqual(taskVersion(parseTask(t.replace('human:a', 'human:b'))), v);
   });
 });
+
+describe('documentation', () => {
+  test('the guide names the current builder version and every hb command', () => {
+    const root = path.join(import.meta.dirname, '..');
+    const guide = fs.readFileSync(path.join(root, 'docs/guide.md'), 'utf8');
+    const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+    const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    const line = `Applies to builder ${version}`;
+    const at = guide.indexOf(line);
+    assert.ok(at >= 0 && !/\d/.test(guide[at + line.length] ?? ''), 'update docs/guide.md for this builder version');
+    const usage = fs.readFileSync(path.join(root, 'bin/hb.mjs'), 'utf8').match(/const USAGE = `([\s\S]*?)`;/)[1];
+    const commands = [...usage.matchAll(/^ {2}([a-z]+)\b/gm)].map((m) => m[1]);
+    for (const c of commands) assert.ok(readme.includes(`hb ${c}`) || guide.includes(`hb ${c}`), `document hb ${c} in README.md or docs/guide.md`);
+  });
+});

@@ -38,7 +38,7 @@ IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE, DONE. PENDING o
 8. **Verify the integrated result.** Integrate only into the task's `integration` target under the project's rules, rerun the checks on the integrated revision, and record `verify` with `integrated`, `integration`, the compared `range`, `reviewedHead` and `checks`.
 9. **Acceptance (the owner, or the owner's recorded delegate).** `accept <id> --channel "<words>"` or `reject <id> --to <STAGE> --reason … --channel …`. Never infer acceptance from silence, a review or an earlier approval.
 
-`pause`, `resume --channel`, `release --reason`, `scope-change --reason [--regrill]`, `delegate` and `override` cover the rest. While a task is paused, anything recorded for it is ignored until a human, the PO or the coordinator resumes it. Only the owner may reject, only the PO may change scope, and only the claimant, coordinator or PO may release.
+`pause`, `resume --channel`, `release --reason`, `scope-change --reason [--regrill]`, `delegate` and `override` cover the rest. While a task is paused, anything recorded for it is ignored until a person resumes it: the PO, the owner, or a human the PO delegated. Only the owner may reject, only the PO may change scope, and only the claimant, coordinator or PO may release.
 
 ## Rules that do not bend
 

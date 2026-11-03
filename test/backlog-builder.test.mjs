@@ -161,3 +161,30 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
   assert.match(reviewProblems(nodes, [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }, { n: 3, verdict: 'approve' }]).join(), /3 review file\(s\) for 2/);
   assert.match(reviewProblems(nodes, [{ n: 1, verdict: 'approve' }, { n: 2, verdict: 'approve' }]).join(), /did not output/);
 });
+
+test('hb upgrade: up to date, a failed validation activates nothing, a passing one activates and keeps rollback', async () => {
+  const { upgrade } = await import('../src/upgrade.mjs');
+  const { readActive, rollback } = await import('../src/project.mjs');
+  const b = builder();
+  const p = gitProject();
+  // Upgrade works on the project's own manifest, so the project is also the builder fixture here.
+  fs.copyFileSync(path.join(b, 'harness.json'), path.join(p, 'harness.json'));
+  const first = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  assert.equal(first.activated, true);
+  assert.equal(readActive(p).release, first.release);
+  assert.equal((await upgrade(p, { validate: () => { throw new Error('must not validate'); } })).upToDate, true);
+  // A changed local component makes a candidate; failing validation leaves the active release alone.
+  const extra = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-up-'));
+  writeFile(path.join(extra, 'x/SKILL.md'), '---\nname: x\ndescription: x\n---\nx\n');
+  const m = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+  m.components.extra = { kind: 'skills', source: { type: 'local', path: extra } };
+  writeJson(path.join(p, 'harness.json'), m);
+  const failed = await upgrade(p, { validate: () => ({ ok: false, results: [{ name: 'claude session', ok: false, detail: 'hook exited 1' }] }) });
+  assert.equal(failed.activated, false);
+  assert.equal(failed.failed.length, 1);
+  assert.equal(readActive(p).release, first.release);
+  const passed = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  assert.equal(passed.activated, true);
+  assert.equal(passed.previous, first.release);
+  assert.equal(rollback(p).id, first.release);
+});

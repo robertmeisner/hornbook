@@ -68,7 +68,7 @@ export function addedOrder(repo, commit) {
 // Only "someone wrote first" is retried: a non-fast-forward, or a remote that lost the race to update the ref.
 // A hook or permission refusal is reported as it is.
 function isRejection(output) {
-  if (/cannot lock ref|incorrect old value|is at [0-9a-f]+ but expected/i.test(output)) return true;
+  if (/is at [0-9a-f]+ but expected/i.test(output)) return true;
   if (/\[remote rejected\]/.test(output)) return false;
   return /\[rejected\][^\n]*(fetch first|non-fast-forward|stale info)|\(stale info\)/i.test(output);
 }

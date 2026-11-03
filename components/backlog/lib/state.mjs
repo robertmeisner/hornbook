@@ -128,7 +128,8 @@ export function validReceipts(list, task, globals = []) {
   for (const r of list) {
     if (validateReceipt(r).length) { skip(r, 'invalid receipt'); continue; }
     if (r.type === 'resume') {
-      if (r.actor.kind !== 'human' && ![meta.po, meta.coordinator].includes(r.actor.id)) { skip(r, `${r.actor.id} may not resume`); continue; }
+      // Only a person may lift a pause: the PO, the owner, or a human delegate of the PO.
+      if (r.actor.kind !== 'human' || !(r.actor.id === meta.po || r.actor.id === meta.owner || holds('po', r))) { skip(r, `${r.actor.id} may not resume`); continue; }
       paused = false;
     } else if (paused && !['checkpoint', 'delegation'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
     if (r.type === 'owner-decision' && r.outcome === 'reject') {
@@ -334,8 +335,16 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (!isAncestor(verify.range.base, verify.range.head)) reasons.push('the compared range base is not an ancestor of its head');
       const reviewed = patchId(repo, batchBaseline, verify.reviewedHead);
       const integrated = patchId(repo, verify.range.base, verify.range.head);
-      if (verify.reviewedHead !== reviewedHead) reasons.push('verify names a head that was not the last reviewed one');
-      if (reviewed !== integrated && !codeRechecks.some((r) => r.head === verify.range.head && !implementers.has(r.actor.id))) reasons.push('the integrated change differs from the reviewed one and has no recheck');
+      if (verify.reviewedHead !== reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${reviewedHead?.slice(0, 12)}, not ${verify.reviewedHead?.slice(0, 12)}; keep it even after an integration recheck`);
+      if (reviewed !== integrated) {
+        // A recheck of the integrated head counts only when its material findings are adjudicated.
+        const covering = codeRechecks.filter((r) => r.head === verify.range.head && !implementers.has(r.actor.id));
+        if (!covering.length) reasons.push('the integrated change differs from the reviewed one and has no recheck');
+        else {
+          const open = materialUnresolved(covering, of('adjudication', (r) => r.subject === 'code'));
+          if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${open.join(', ')}`);
+        }
+      }
     }
     ok = gate('ACCEPTANCE', reasons);
   }

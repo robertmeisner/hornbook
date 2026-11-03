@@ -10,7 +10,7 @@ Three things are versioned separately:
 
 Building a candidate or editing a component never changes the active harness. Only `hb activate` and `hb rollback` do.
 
-Design: [docs/decision-record.md](docs/decision-record.md). What works and what is blocked: [docs/capabilities.md](docs/capabilities.md).
+New here? Start with the [guide](docs/guide.md). Design: [docs/decision-record.md](docs/decision-record.md). What works and what is blocked: [docs/capabilities.md](docs/capabilities.md).
 
 ## Requirements
 
@@ -69,6 +69,14 @@ Then build, validate and activate. In `harness.json` you can also set `checks`, 
 ```
 
 ## Everyday commands
+
+To update the harness in one step (update pins, build, validate, activate only if valid):
+
+```bash
+hb upgrade
+```
+
+The same steps one by one:
 
 ```bash
 hb build --bump minor

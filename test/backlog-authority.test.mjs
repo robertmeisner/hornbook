@@ -19,7 +19,9 @@ describe('backlog authority and pauses', () => {
     task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
     assert.match(task(project, ['claim', 'DH-1'], { as: 'codex:w1', fail: true }), /paused/);
     task(project, ['resume', 'DH-1', '--channel', 'x'], { as: 'codex:w1' });
-    assert.equal(status(project, 'DH-1').condition, 'PAUSED', 'an agent cannot resume');
+    task(project, ['resume', 'DH-1', '--channel', 'x'], { as: 'claude:coord' });
+    task(project, ['resume', 'DH-1', '--channel', 'x'], { as: 'human:mallory' });
+    assert.equal(status(project, 'DH-1').condition, 'PAUSED', 'an agent, the coordinator agent and an unrelated person cannot resume');
     task(project, ['resume', 'DH-1', '--channel', 'chat: go'], { as: 'human:robert' });
     s = status(project, 'DH-1');
     assert.equal(s.condition, null);
@@ -69,7 +71,10 @@ describe('backlog authority and pauses', () => {
     const integrated = git(project, 'rev-parse', 'HEAD');
     task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'v.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead: head, checks: [] })], { as: 'claude:coord' });
     assert.match(gate(project, 'DH-1', 'ACCEPTANCE').reasons.join(), /differs from the reviewed one/);
-    task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head: integrated, findings: [] })], { as: 'claude:reviewer' });
+    task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head: integrated, findings: [{ id: 'I1', severity: 'blocker', text: 'fixup breaks x' }] })], { as: 'claude:reviewer' });
+    assert.match(gate(project, 'DH-1', 'ACCEPTANCE').reasons.join(), /integration recheck/);
+    const recheck = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'recheck').at(-1).receipt;
+    task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions: [{ receipt: recheck, finding: 'I1', disposition: 'rejected', note: 'x is unaffected' }] })], { as: 'claude:coord' });
     assert.equal(status(project, 'DH-1').stage, 'ACCEPTANCE');
   });
 

@@ -19,9 +19,17 @@ export const repoRoot = (cwd) => git(cwd, ['rev-parse', '--show-toplevel']).out;
 export function fetchLedger(repo) {
   // Task branches come along, so gates and claims see them without another round trip.
   // A glob refspec with no matches succeeds and --prune drops stale refs, so any failure is a real one.
+  const before = tip(repo);
   const res = git(repo, ['fetch', '-q', '--prune', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*'], { allowFail: true });
   if (!res.ok) throw new Error(`cannot fetch ${BRANCH} from origin: ${res.err}`);
-  return tip(repo);
+  const after = tip(repo);
+  // The forced refspec accepts a rewritten ledger; record it so verify reports it.
+  if (before && after && before !== after && !git(repo, ['merge-base', '--is-ancestor', before, after], { allowFail: true }).ok) {
+    const file = path.resolve(repo, git(repo, ['rev-parse', '--git-path', 'hb/ledger-rewrites']).out);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, `${new Date().toISOString()} ${before} replaced by ${after}\n`);
+  }
+  return after;
 }
 
 export const tip = (repo) => git(repo, ['rev-parse', '-q', '--verify', `${REMOTE_REF}^{commit}`], { allowFail: true }).out || null;
@@ -57,8 +65,12 @@ export function addedOrder(repo, commit) {
   return order;
 }
 
-function isRejection(err) {
-  return /\[rejected\]|non-fast-forward|fetch first|stale info|failed to push|atomic push failed/i.test(err);
+// Only "someone wrote first" is retried: a non-fast-forward, or a remote that lost the race to update the ref.
+// A hook or permission refusal is reported as it is.
+function isRejection(output) {
+  if (/cannot lock ref|incorrect old value|is at [0-9a-f]+ but expected/i.test(output)) return true;
+  if (/\[remote rejected\]/.test(output)) return false;
+  return /\[rejected\][^\n]*(fetch first|non-fast-forward|stale info)|\(stale info\)/i.test(output);
 }
 
 // Builds a commit on top of the fetched tip without touching any working tree, then pushes it.
@@ -103,13 +115,23 @@ export function casWrite(repo, prepare, { attempts = 3, trailers = {} } = {}) {
 }
 
 // Keeps <project>/backlog/ checked out on the ledger branch, fast-forwarded when clean.
+// -z keeps non-ASCII names unquoted; the output is read untrimmed because each entry starts with its status columns.
+export function dirtyFiles(dir) {
+  const res = spawnSync('git', ['status', '--porcelain', '-z', '-uall'], { cwd: dir, encoding: 'utf8' });
+  if (res.status !== 0) throw new Error(`git status in ${dir}: ${res.stderr.trim()}`);
+  return res.stdout.split('\0').filter(Boolean).map((l) => l.slice(3));
+}
+
 // `saved` maps checkout paths to the content this write just committed; those edits may be replaced by the tip.
 export function syncCheckout(repo, saved = new Map()) {
   const dir = path.join(repo, 'backlog');
   if (!fs.existsSync(path.join(dir, '.git'))) return 'absent';
-  const dirty = git(dir, ['status', '--porcelain', '-uall']).out.split('\n').filter(Boolean).map((l) => l.slice(3).replace(/^"|"$/g, ''));
+  const dirty = dirtyFiles(dir);
   if (dirty.length) {
-    const committed = dirty.every((f) => saved.has(f) && fs.existsSync(path.join(dir, f)) && fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n') === saved.get(f));
+    // A saved file must match what was committed; a saved deletion (null) must be gone.
+    const committed = dirty.every((f) => saved.has(f) && (saved.get(f) === null
+      ? !fs.existsSync(path.join(dir, f))
+      : fs.existsSync(path.join(dir, f)) && fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n') === saved.get(f)));
     if (!committed) return 'behind (unsaved edits)';
     git(dir, ['reset', '-q', '--hard', REMOTE_REF]);
     return 'current';

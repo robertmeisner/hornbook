@@ -5,10 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, taskVersion } from './lib/format.mjs';
-import { BRANCH, REMOTE_REF, addedOrder, casWrite, checkLastSeen, ensureCheckout, fetchLedger, git, readTree, syncCheckout, tip } from './lib/ledger.mjs';
+import { BRANCH, REMOTE_REF, addedOrder, casWrite, checkLastSeen, dirtyFiles, ensureCheckout, fetchLedger, git, readTree, syncCheckout, tip } from './lib/ledger.mjs';
 import { leaseOf, loadRules, pathsOverlap } from './lib/groom.mjs';
 import { STAGE, buildModel, deriveTask, makeActor, readRefs, snapshotFile, validReceipts, validateReceipt } from './lib/state.mjs';
 
+// Receipt types a workflow run produces; decisions, claims and releases have their own commands.
+const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run']);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT = process.env.HB_PROJECT ?? path.resolve(HERE, '../..');
 
@@ -64,7 +66,7 @@ function wrap(model, commit, opts) {
   model.derived = (id) => deriveTask(model, id, { repo: PROJECT, memo });
   model.lease = (id) => {
     const list = model.receipts.get(id) ?? [];
-    const { valid, legacy } = validReceipts(list);
+    const { valid, legacy } = validReceipts(list, model.tasks.get(id), model.receipts.get('*') ?? []);
     return leaseOf(list, valid, legacy, model.hb, now);
   };
   return model;
@@ -87,11 +89,25 @@ function newReceipt(type, taskId, fields, actor, role, at = new Date().toISOStri
   const problems = validateReceipt(data);
   if (problems.length) throw new Error(`invalid ${type} receipt: ${problems.join(', ')}`);
   const text = `${JSON.stringify(data, null, 2)}\n`;
-  return [`receipts/${taskId}/${stamp(at)}-${type}-${sha256(text).slice(0, 8)}.json`, text];
+  return [`receipts/${taskId === '*' ? '_global' : taskId}/${stamp(at)}-${type}-${sha256(text).slice(0, 8)}.json`, text];
+}
+
+// Workflow runs read only; a script that differs from the active release must not write receipts.
+function guardWrite() {
+  if (process.env.HB_READONLY === '1') throw new Error('this process may only read the backlog (HB_READONLY is set, as in workflow runs)');
+  const file = path.join(PROJECT, '.harness/ledger.json');
+  if (!fs.existsSync(file)) return;
+  const hash = (f) => createHash('sha256').update(fs.readFileSync(f).toString('latin1').replace(/\r\n/g, '\n')).digest('hex');
+  for (const [rel, want] of Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')).files ?? {})) {
+    if (!rel.startsWith('.harness/bin/')) continue;
+    const f = path.join(PROJECT, rel);
+    if (!fs.existsSync(f) || hash(f) !== want) throw new Error(`the task script differs from the active release (${rel}); restore it with hb activate before writing`);
+  }
 }
 
 // Runs prepare(model, tipFiles) on each attempt; it returns { changes: [[path, content]], result, extraRefs, leases, message }.
 function write(opts, actor, prepare, saved) {
+  guardWrite();
   const out = casWrite(PROJECT, (base) => {
     const files = readTree(PROJECT, base);
     const order = addedOrder(PROJECT, base);
@@ -186,19 +202,21 @@ const commands = {
     if (!rel) throw new Error(`no task ${id} in backlog/`);
     const content = fs.readFileSync(path.join(dir, rel), 'utf8').replace(/\r\n/g, '\n');
     const checkoutHead = git(dir, ['rev-parse', 'HEAD']).out;
-    const res = write(opts, actor, (model, files) => {
+    const saved = new Map([[rel, content]]);
+    const res = write(opts, actor, (model) => {
       const current = model.tasks.get(id);
-      const seen = git(PROJECT, ['show', `${checkoutHead}:${rel}`], { allowFail: true }).out.replace(/\r\n/g, '\n');
+      // Compare with the checkout's copy of the file as the ledger knows it, so a rename still works.
+      const seen = current ? git(PROJECT, ['show', `${checkoutHead}:${current.file}`], { allowFail: true }).out.replace(/\r\n/g, '\n') : '';
       if (current && current.raw.replace(/\r\n/g, '\n').trim() !== seen.trim()) throw new Error(`${id} changed on the ledger since your checkout; update backlog/ first (git -C backlog merge --ff-only ${REMOTE_REF})`);
-      if (current && current.raw.replace(/\r\n/g, '\n') === content) return null;
+      if (current && current.raw.replace(/\r\n/g, '\n') === content && current.file === rel) return null;
       const changes = [[rel, content]];
-      if (current && current.file !== rel) changes.push([current.file, null]);
-      const parsed = { ...parseTask(content) };
-      const version = deriveVersion(parsed);
+      if (current && current.file !== rel) { changes.push([current.file, null]); saved.set(current.file, null); }
+      const parsed = parseTask(content);
+      const version = taskVersion(parsed);
       const changed = !current || current.version !== version;
       if (changed) changes.push(newReceipt('draft', id, { taskVersion: version }, actor, 'drafter'));
       return { message: `Save ${id}`, changes, result: changed ? version : null };
-    }, new Map([[rel, content]]));
+    }, saved);
     print(opts, { id, version: res.result ?? null, ledger: res.commit, unchanged: !!res.unchanged }, res.unchanged ? `${id} unchanged` : `saved ${id}`);
   },
 
@@ -222,17 +240,26 @@ const commands = {
     const res = write(opts, actor, (model) => {
       const changes = [];
       const exists = (r) => (model.receipts.get(r.task) ?? []).some((x) => x.type === r.type && x.run && x.run === r.run && x.node === r.node);
+      // Each round's proposal is kept as a version snapshot, so every recorded version can be read back.
+      for (const content of batch.snapshots ?? []) {
+        const parsed = parseTask(content.replace(/\r\n/g, '\n'));
+        const [file, text] = snapshotFile({ ...parsed, version: taskVersion(parsed) });
+        if (!model.versions.has(taskVersion(parsed))) changes.push([file, text]);
+      }
+      // The run's draft receipts name the final version; applying the proposal is idempotent.
       if (batch.proposal) {
         const t = task(model, batch.proposal.task);
-        const already = (model.receipts.get(t.id) ?? []).some((x) => x.type === 'draft' && x.run === batch.proposal.run && x.node === batch.proposal.node);
-        if (!already) {
+        const content = batch.proposal.content.replace(/\r\n/g, '\n');
+        if (t.version !== taskVersion(parseTask(content))) {
           if (t.version !== batch.proposal.expectVersion) throw new Error(`${t.id} changed since the run loaded it; proposal refused`);
-          const content = batch.proposal.content.replace(/\r\n/g, '\n');
           changes.push([t.file, content]);
-          changes.push(newReceipt('draft', t.id, { taskVersion: deriveVersion(parseTask(content)), run: batch.proposal.run, node: batch.proposal.node }, batch.proposal.actor, 'drafter'));
         }
       }
       for (const r of batch.receipts ?? []) {
+        if (!BATCH_TYPES.has(r.type)) throw new Error(`record-batch does not write ${r.type} receipts`);
+        // A run's receipts are bound to the node that produced them; the run receipt to the recorder.
+        const expected = r.type === 'run' ? actor.id : `archon:${r.run}:${r.node}`;
+        if (!r.run || !r.node || r.actor?.id !== expected) throw new Error(`${r.type} receipt for ${r.node ?? '?'} must name actor ${expected}`);
         if (exists(r)) continue;
         const { type, task: id, actor: a, role, ...fields } = r;
         changes.push(newReceipt(type, id, fields, a, role));
@@ -265,7 +292,9 @@ const commands = {
     const res = write(opts, actor, (model) => {
       const order = [...model.tasks.values()].sort((a, b) => (a.meta.ordinal ?? 1e9) - (b.meta.ordinal ?? 1e9) || (a.id < b.id ? -1 : 1));
       for (const t of order) {
-        try { return { ...claimPlan(model, t.id, actor, opts), result: t.id }; } catch {}
+        const d = model.derived(t.id);
+        if (d.claim || STAGE[d.stage] > STAGE.READY) continue;
+        try { return { ...claimPlan(model, t.id, actor, opts), result: t.id }; } catch (e) { if (!e.refusal) throw e; }
       }
       throw new Error('no task is available for this actor');
     });
@@ -304,7 +333,7 @@ const commands = {
     const id = opts._[0];
     const actor = makeActor(opts);
     write(opts, actor, (model) => {
-      const { valid } = validReceipts(model.receipts.get(id) ?? []);
+      const { valid } = validReceipts(model.receipts.get(id) ?? [], task(model, id), model.receipts.get('*') ?? []);
       const verify = valid.filter((r) => r.type === 'verify').at(-1);
       if (!verify) throw new Error(`${id} has no verify receipt to accept`);
       return { message: `Owner accepts ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, channel: opts.channel, scope: opts.scope ?? 'as reviewed', residuals: opts.residuals ?? 'none' }, actor, 'owner')] };
@@ -321,7 +350,7 @@ const commands = {
   },
 
   'scope-change'(opts) { control(opts, 'scope-change', { reason: opts.reason, regrill: !!opts.regrill, channel: opts.channel }); },
-  delegate(opts) { control(opts, 'delegation', { role: opts.role, delegate: opts.delegate, scope: opts._[0], channel: opts.channel }); },
+  delegate(opts) { control(opts, 'delegation', { role: opts.role, delegate: opts.delegate, scope: opts._[0], channel: opts.channel }, opts._[0] === '*' ? '*' : undefined); },
   override(opts) { control(opts, 'dependency-override', { dependency: opts.dependency, reason: opts.reason, channel: opts.channel }); },
 
   list(opts) {
@@ -375,8 +404,8 @@ const commands = {
     for (const e of model.errors) findings.push({ task: null, rule: e.startsWith('duplicate id') ? 'duplicate-id' : 'unreadable', message: e });
     const dir = path.join(PROJECT, 'backlog');
     if (fs.existsSync(path.join(dir, '.git'))) {
-      const dirty = git(dir, ['status', '--porcelain'], { allowFail: true }).out;
-      if (dirty) findings.push({ task: null, rule: 'unsaved-edits', message: `unsaved edits in backlog/: ${dirty.split('\n').map((l) => l.slice(3)).join(', ')}` });
+      const dirty = dirtyFiles(dir);
+      if (dirty.length) findings.push({ task: null, rule: 'unsaved-edits', message: `unsaved edits in backlog/: ${dirty.join(', ')}` });
     }
     print(opts, { ledger: model.commit, now: model.now, rules: rules.map((r) => r.id), findings }, (x) => x.findings.map((f) => `${(f.task ?? '-').padEnd(8)} ${f.rule.padEnd(28)} ${f.message}`).join('\n') || 'no findings');
   },
@@ -390,12 +419,25 @@ const commands = {
     const changed = git(PROJECT, ['log', '--format=', '--name-status', '--diff-filter=MDR', commit, '--', 'receipts', 'versions']).out;
     if (changed) problems.push(`receipts or versions were modified or deleted:\n${changed}`);
     const known = knownScripts();
-    for (const block of git(PROJECT, ['log', '--format=%H%x01%B%x02', commit]).out.split('\x02').filter((b) => b.trim())) {
-      const [sha, body] = block.trim().split('\x01');
+    if (!known.scripts.size) warnings.push('no release history with script hashes is available; script hashes were not checked');
+    const dates = new Map();
+    for (const block of git(PROJECT, ['log', '--format=%H%x01%cI%x01%B%x02', commit]).out.split('\x02').filter((b) => b.trim())) {
+      const [sha, date, body] = block.trim().split('\x01');
+      dates.set(sha, date);
       const script = body.match(/^Hb-Script: (\S+)/m)?.[1];
+      const release = body.match(/^Hb-Release: (\S+)/m)?.[1];
       if (!script) problems.push(`${sha.slice(0, 12)}: not written by the task script`);
-      else if (known && !known.has(script)) warnings.push(`${sha.slice(0, 12)}: script ${script.slice(0, 12)} is not in this checkout's release history (newer release or tampering)`);
+      else if (known.scripts.size && !known.scripts.has(script)) {
+        if (newerRelease(release, known.newest)) warnings.push(`${sha.slice(0, 12)}: written by ${release}, newer than this checkout's ${known.newest}`);
+        else problems.push(`${sha.slice(0, 12)}: script ${script.slice(0, 12)} is not in any recorded release`);
+      }
     }
+    // `at` is informational; the ledger order decides. Report receipts far from their commit's time.
+    for (const list of model.receipts.values()) for (const r of list) {
+      const date = r.commit && dates.get(r.commit);
+      if (date && Math.abs(Date.parse(r.at) - Date.parse(date)) > 10 * 60000) warnings.push(`${r.file}: at ${r.at} is more than 10 minutes from its commit time ${date}`);
+    }
+    for (const line of rewrites()) problems.push(`ledger history was rewritten: ${line}`);
     if (!opts.ref) {
       const seen = checkLastSeen(PROJECT, commit);
       if (!seen.ok) problems.push(`ledger was force-pushed: last seen ${seen.seen.slice(0, 12)} is not an ancestor of ${commit.slice(0, 12)}`);
@@ -427,7 +469,7 @@ const commands = {
           po: opts.po ?? '', owner: opts.owner ?? opts.po ?? '', coordinator: opts.coordinator ?? '', implementer: claims[id]?.implementer ?? '', baseline: '', integration: opts.integration ?? 'main', environment: '', paths: [], permissions: '' };
         const content = renderTask(meta, { description: outcome, acceptance: [], dod: [], notes: `Migrated verbatim from ${file}. Legacy history, unverified by receipts:\n\n${body.trim()}` });
         changes.push([`tasks/${taskFileName(id, title)}`, content]);
-        const version = deriveVersion(parseTask(content));
+        const version = taskVersion(parseTask(content));
         changes.push(newReceipt('migrated', id, { legacyStage, history: `${file}#${id}`, taskVersion: version, ...(claims[id] ? { claim: claims[id] } : {}) }, actor, 'coordinator'));
       });
       return { message: `Migrate ${file}`, changes };
@@ -436,35 +478,36 @@ const commands = {
   },
 };
 
-function control(opts, type, fields) {
-  const id = opts._[0];
+function control(opts, type, fields, receiptTask) {
+  const id = receiptTask ?? opts._[0];
   const actor = makeActor(opts);
-  write(opts, actor, (model) => { task(model, id); return { message: `${type} ${id}`, changes: [newReceipt(type, id, fields, actor, opts.role ?? 'coordinator')] }; });
+  write(opts, actor, (model) => { if (id !== '*') task(model, id); return { message: `${type} ${id}`, changes: [newReceipt(type, id, fields, actor, opts.role ?? 'coordinator')] }; });
   print(opts, { id, type }, `recorded ${type} for ${id}`);
 }
 
-const deriveVersion = (parsed) => taskVersion(parsed);
+// Refusals are gate answers; next() moves on to another task only for these.
+const refuse = (message) => Object.assign(new Error(message), { refusal: true });
 
 function claimPlan(model, id, actor, opts) {
   const t = task(model, id);
   const d = model.derived(id);
   const ready = d.gates.find((g) => g.into === 'READY');
-  if (!ready?.ok) throw new Error(`${id} is not READY: ${ready?.reasons.join('; ')}`);
-  if (d.condition === 'PAUSED') throw new Error(`${id} is paused`);
+  if (!ready?.ok) throw refuse(`${id} is not READY: ${ready?.reasons.join('; ')}`);
+  if (d.condition === 'PAUSED') throw refuse(`${id} is paused`);
   const implementing = d.gates.find((g) => g.into === 'IMPLEMENTING');
   const depProblems = (implementing?.reasons ?? []).filter((r) => r.startsWith('dependency'));
-  if (depProblems.length) throw new Error(`${id}: ${depProblems.join('; ')}`);
+  if (depProblems.length) throw refuse(`${id}: ${depProblems.join('; ')}`);
   const current = d.claim;
-  if (current && current.actor.id !== actor.id) throw new Error(`${id} is claimed by ${current.actor.id} since ${current.at}`);
-  if (current && current.actor.session && current.actor.session !== actor.session && actor.session !== 'unknown') throw new Error(`${actor.id} already holds ${id} from session ${current.actor.session}`);
+  if (current && current.actor.id !== actor.id) throw refuse(`${id} is claimed by ${current.actor.id} since ${current.at}`);
+  if (current && current.actor.session && current.actor.session !== actor.session && actor.session !== 'unknown') throw refuse(`${actor.id} already holds ${id} from session ${current.actor.session}`);
   const paths = t.meta.paths ?? [];
   for (const other of model.tasks.keys()) {
     if (other === id) continue;
     const c = model.derived(other).claim;
-    if (c && pathsOverlap(paths, c.paths)) throw new Error(`${id} paths overlap ${other}, claimed by ${c.actor.id}`);
+    if (c && pathsOverlap(paths, c.paths)) throw refuse(`${id} paths overlap ${other}, claimed by ${c.actor.id}`);
   }
-  if (!current && !['pool:any', 'pool:agents'].includes(t.meta.implementer) && !t.meta.implementer.split(',').map((s) => s.trim()).includes(actor.id)) throw new Error(`${actor.id} does not match implementer ${t.meta.implementer}`);
-  if (!current && t.meta.implementer === 'pool:agents' && actor.kind === 'human') throw new Error('this task is for agents');
+  if (!current && !['pool:any', 'pool:agents'].includes(t.meta.implementer) && !t.meta.implementer.split(',').map((s) => s.trim()).includes(actor.id)) throw refuse(`${actor.id} does not match implementer ${t.meta.implementer}`);
+  if (!current && t.meta.implementer === 'pool:agents' && actor.kind === 'human') throw refuse('this task is for agents');
   const branch = `hb/task/${id}`;
   const remoteBranch = model.refs.get(`refs/remotes/origin/${branch}`) ?? null;
   const list = model.receipts.get(id) ?? [];
@@ -472,7 +515,7 @@ function claimPlan(model, id, actor, opts) {
   let baseline, extraRefs = [], leases = [];
   if (current) baseline = current.baseline;
   else if (remoteBranch) {
-    if (!priorClaims.length) throw new Error(`${branch} exists on origin but ${id} has no claim history; the coordinator resolves it`);
+    if (!priorClaims.length) throw refuse(`${branch} exists on origin but ${id} has no claim history; the coordinator resolves it`);
     baseline = priorClaims[0].baseline;
   } else {
     const base = t.meta.integration || 'main';
@@ -484,13 +527,26 @@ function claimPlan(model, id, actor, opts) {
   return { message: `${actor.id} claims ${id}`, changes: [newReceipt('claim', id, { taskVersion: t.version, branch, baseline, paths }, actor, 'implementer')], extraRefs, leases };
 }
 
-// Script hashes recorded in the activation history on origin/<base>.
+// Script hashes from the activation histories on origin/<base> and in this checkout.
 function knownScripts() {
   const base = git(PROJECT, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { allowFail: true }).out || 'origin/main';
-  const res = git(PROJECT, ['show', `${base}:.harness/active.json`], { allowFail: true });
-  if (!res.ok) return null;
-  const active = JSON.parse(res.out);
-  return new Set((active.history ?? []).map((h) => h.scriptHash).filter(Boolean));
+  const histories = [];
+  const remote = git(PROJECT, ['show', `${base}:.harness/active.json`], { allowFail: true });
+  if (remote.ok) histories.push(JSON.parse(remote.out).history ?? []);
+  try { histories.push(JSON.parse(fs.readFileSync(path.join(PROJECT, '.harness/active.json'), 'utf8')).history ?? []); } catch {}
+  const entries = histories.flat();
+  const scripts = new Set(entries.map((h) => h.scriptHash).filter(Boolean));
+  const newest = entries.map((h) => h.release).filter(Boolean).sort(compareReleases).pop() ?? null;
+  return { scripts, newest };
+}
+
+const releaseVersion = (id) => (id?.match(/(\d+)\.(\d+)\.(\d+)$/) ?? []).slice(1).map(Number);
+const compareReleases = (a, b) => { const [x, y] = [releaseVersion(a), releaseVersion(b)]; return (x[0] - y[0]) || (x[1] - y[1]) || (x[2] - y[2]) || 0; };
+const newerRelease = (release, newest) => !!release && !!newest && releaseVersion(release).length === 3 && compareReleases(release, newest) > 0;
+
+function rewrites() {
+  const file = path.resolve(PROJECT, git(PROJECT, ['rev-parse', '--git-path', 'hb/ledger-rewrites']).out);
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
 }
 
 const HELP = `usage: task.mjs <command> [args]

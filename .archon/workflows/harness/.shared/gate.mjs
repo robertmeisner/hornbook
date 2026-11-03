@@ -146,6 +146,7 @@ async function proposal(outDir) {
   fs.copyFileSync(file, path.join(rounds, String(n), 'proposal.md'));
   fs.rmSync(path.join(outDir, 'round'), { recursive: true, force: true });
   writeJson(path.join(outDir, 'round/round.json'), { n, version: taskVersion(parsed) });
+  writeJson(path.join(rounds, String(n), 'round.json'), { n, version: taskVersion(parsed) });
   console.log(`round ${n}: proposal version ${taskVersion(parsed).slice(0, 12)}`);
 }
 
@@ -179,9 +180,6 @@ function settled(outDir) {
   console.log(`round ${round.n} settled`);
 }
 
-function saveJson(outDir, name) {
-  writeJson(path.join(outDir, name), JSON.parse(stdin()));
-}
 
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === 'verify') verify(...args);
@@ -197,5 +195,4 @@ else if (cmd === 'proposal') await proposal(...args);
 else if (cmd === 'save-grill') saveGrill(...args);
 else if (cmd === 'save-synthesis') saveSynthesis(...args);
 else if (cmd === 'settled') settled(...args);
-else if (cmd === 'save-json') saveJson(...args);
 else die(`unknown command ${cmd}`);

@@ -70,6 +70,10 @@ export function doctor(project) {
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project) };
   report.warnings.push(...skillWarnings(project, ledger));
   if (!active.release) return report;
+  if (!exists(path.join(releasePath(project, active.release), 'release.json'))) {
+    report.warnings.push(`active release ${active.release} is missing; rebuild required`);
+    return report;
+  }
   const release = readJson(path.join(releasePath(project, active.release), 'release.json'));
   const local = readLocal(project);
   const auth = agentAuth();

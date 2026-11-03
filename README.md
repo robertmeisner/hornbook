@@ -126,6 +126,8 @@ Agents follow the `hb-delivery` skill, which ships to Claude Code and Codex. Wit
 hb run harness-groom --task APP-1 --as claude:me
 hb run --check <run-id> --as claude:me
 hb run harness-task --task APP-1 --as codex:worker-1
+hb run harness-adjudicate --task APP-1 [--subject task|code] --as claude:me
+hb run --check <run-id> --as claude:me --digest <sha256>
 hb run harness-selftest "check the gates"
 hb ui
 ```
@@ -136,6 +138,8 @@ Both backlog workflows loop with limits:
 
 - **`harness-groom`:** repeats draft, two parallel fresh-context Grill reviewers and a synthesis until nothing material remains, three rounds at most. `hb run --check` (or the end of `hb run --task`) records every round: the drafts, the round-1 Grill and the later rechecks. A settled run also replaces the task with its final proposal. The coordinator then adjudicates the findings, and the PO approves with `hb task ready`. There is no approval button in Archon, because Archon cannot record who clicked it.
 - **`harness-task`:** plans, has the design reviewed, and implements until the checks pass. It then repeats review, fix and fresh re-review until a reviewer approves the current head, three rounds at most. A final gate follows.
+
+**`harness-adjudicate`** prepares the coordinator's decision on one task's open blocker and should findings. A fresh-context node proposes `accepted`, `rejected` or `deferred` for each, with a reason and evidence references that must resolve. `--subject task` weighs the Grill and task rechecks, and `--subject code` weighs the batch reviews, branch rechecks and integrated-head rechecks. Without `--subject`, it picks `task` before IMPLEMENTING and `code` from then on. A paused task is refused, and a task with nothing open starts no run. The proposal is not a decision, and a run never records one. `hb run --check <run-id> --as <coordinator>`, like the end of `hb run --task`, prints the exact proposal bytes on stdout and their sha256 on stderr. The coordinator confirms with a separate `hb run --check <run-id> --as <coordinator> --digest <sha256>`. The host hashes the proposal on disk again and refuses a missing, malformed or different digest. On every write attempt, the task script then checks that the task is not paused, that the actor is the coordinator or a delegate named by a human coordinator, and that the version, the open findings and their receipt hashes are unchanged. An identical retry returns the existing receipt, and a retry with a different actor or digest is refused. A deferred finding keeps READY, VERIFY or the integration recheck blocked until a later adjudication accepts or rejects it, and deferring never counts as a repair or a recheck. See [Weighing findings](docs/guide.md#weighing-findings).
 
 The builder unrolls each loop into visible rounds, so Archon's graph shows every round as its own branch. Rounds after one that settles are skipped. Hitting a limit blocks the run. Workflow nodes may only read the backlog; `hb run` sets `HB_READONLY` for the whole run. Work lands on a branch in a worktree and is yours to merge.
 

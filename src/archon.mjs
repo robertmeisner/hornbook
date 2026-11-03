@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readActive, readLedger, releasePath, surfaceFiles, verifyReused } from './project.mjs';
@@ -103,16 +104,25 @@ function ledgerChanges(project, before) {
   return git(project, 'log', '--format=%h %(trailers:key=Hb-Actor,valueonly,separator=) %s', range).stdout.trim().split(/\r?\n/).filter(Boolean);
 }
 
-export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor } = {}) {
+export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject } = {}) {
+  if (subject !== undefined && workflow !== ADJUDICATE) throw new Error(`--subject is only for ${ADJUDICATE}`);
+  let base = git(project, 'branch', '--show-current').stdout.trim();
+  if (workflow === ADJUDICATE) {
+    if (!task) throw new Error(`${ADJUDICATE} needs --task`);
+    const sel = taskScript(project, ['findings', task, ...(subject !== undefined ? ['--subject', subject] : []), '--json']);
+    if (sel.condition === 'PAUSED') throw new Error(`${task} is paused; nothing to adjudicate`);
+    if (!sel.findings.length) return { status: 'no-work', verdict: 'no-work', problems: [], recorded: null, message: `${task} has no open material ${sel.subject} findings; nothing to adjudicate` };
+    message = `${task} ${sel.subject}`;
+    if (sel.subject === 'code') base = `hb/task/${task}`;
+  }
   const bin = archonBin(project);
   const before = new Set(archonJson(project, ['workflow', 'runs']).runs.map((r) => r.id));
-  let base = git(project, 'branch', '--show-current').stdout.trim();
   if (task && workflow === 'harness-task') {
     const status = taskScript(project, ['status', task, '--json']);
     if (!status.claim || status.claim.actor.id !== actor) throw new Error(`${task} must be claimed by ${actor} before a run (claim: ${status.claim?.actor.id ?? 'none'})`);
     message = taskMessage(taskScript(project, ['show', task, '--json']), status, message);
     base = `hb/task/${task}`;
-  } else if (task) message = `${task} ${message ?? ''}`.trim();
+  } else if (task && workflow !== ADJUDICATE) message = `${task} ${message ?? ''}`.trim();
   const where = noWorktree ? ['--no-worktree'] : ['--branch', branch ?? `hb/${workflow}-${Date.now()}`, '--base', base];
   // The message is one command-line argument; Windows caps a command line near 32K characters.
   if (message.length > 24000) throw new Error(`the run message is ${message.length} characters; shorten the task text`);
@@ -141,6 +151,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   await settle(project, id);
   const record = verifyRun(project, id, workflow);
   const ledgerWrites = ledgerChanges(project, ledgerBefore);
+  // An adjudication is only ever inspected here; the coordinator confirms it separately with its digest.
+  if (workflow === ADJUDICATE) return { ...record, exitCode: code, recorded: null, proposal: inspectProposal(record), ledgerWrites };
   const recorded = task ? recordRun(project, record, actor) : null;
   return { ...record, exitCode: code, recorded, ledgerWrites };
 }
@@ -156,11 +168,41 @@ async function settle(project, runId, ms = 60000) {
 }
 
 // Re-checks a run after a decision, then records its receipts on the ledger.
-export async function checkRun(project, runId, actor) {
+// An adjudication run is inspected without --digest and confirmed only with the digest read during inspection.
+export async function checkRun(project, runId, actor, { digest } = {}) {
   await settle(project, runId);
   const detail = archonJson(project, ['workflow', 'get', runId]);
+  if (digest !== undefined && detail.workflow_name !== ADJUDICATE) throw new Error(`--digest confirms only ${ADJUDICATE} runs; ${runId} is ${detail.workflow_name}`);
   const record = verifyRun(project, runId, detail.workflow_name);
-  return { ...record, recorded: record.status === 'paused' ? null : recordRun(project, record, actor) };
+  if (detail.workflow_name !== ADJUDICATE) return { ...record, recorded: record.status === 'paused' ? null : recordRun(project, record, actor) };
+  if (digest === undefined) return { ...record, recorded: null, proposal: inspectProposal(record) };
+  return { ...record, recorded: confirmAdjudication(project, record, detail, actor, digest) };
+}
+
+const ADJUDICATE = 'harness-adjudicate';
+const sha256 = (b) => createHash('sha256').update(b).digest('hex');
+
+// The exact bytes the coordinator reads; their digest is what a confirmation must name.
+function inspectProposal(record) {
+  if (record.verdict !== 'passed' || !record.artifacts) return null;
+  const file = path.join(record.artifacts, 'proposal.json');
+  if (!exists(file)) return null;
+  const bytes = fs.readFileSync(file);
+  return { file, bytes, digest: sha256(bytes) };
+}
+
+function confirmAdjudication(project, record, detail, actor, digest) {
+  if (!actor) throw new Error('name the coordinator with --as');
+  if (record.status !== 'completed' || record.verdict !== 'passed') throw new Error(`run ${record.run} is ${record.status}, verdict ${record.verdict}${record.problems.length ? ` (${record.problems.join('; ')})` : ''}; only a completed passing run can be confirmed; nothing recorded`);
+  if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('--digest must be the 64-character lowercase sha256 shown by inspection; nothing recorded');
+  // The task and subject come from Archon's record of the run, not from a file inside it.
+  const m = String(detail.user_message ?? '').trim().match(/^(\S+) (task|code)$/);
+  if (!m) throw new Error(`run ${record.run} has no "<task> <subject>" message; nothing recorded`);
+  const file = path.join(record.artifacts, 'proposal.json');
+  if (!exists(file) || sha256(fs.readFileSync(file)) !== digest) throw new Error(`the proposal of run ${record.run} no longer has sha256 ${digest}; inspect it again; nothing recorded`);
+  git(project, 'fetch', '-q', 'origin');
+  const out = taskScript(project, ['adjudicate', m[1], '--run', record.run, '--subject', m[2], '--proposal', file, '--digest', digest, '--artifacts', record.artifacts, '--as', actor, '--json']);
+  return { task: m[1], subject: m[2], receipt: out.receipt, unchanged: out.unchanged };
 }
 
 // Unrolled rounds name their nodes <node>-r<n>; each node instance is its own session.

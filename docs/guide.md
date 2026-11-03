@@ -134,7 +134,7 @@ Every command that changes the backlog names who is making the change, with `--a
    hb run harness-groom --task APP-1 --as claude:me
    ```
 
-   It fills in the rest of the task: scope, acceptance criteria, plan, paths and permissions. Two fresh reviewers challenge it in parallel, and it is repaired, for up to three rounds. The coordinator then records how each finding was handled. The `hb-delivery` skill tells agents which command does this.
+   It fills in the rest of the task: scope, acceptance criteria, plan, paths and permissions. Two fresh reviewers challenge it in parallel, and it is repaired, for up to three rounds. The coordinator then records how each finding was handled, as [Weighing findings](#weighing-findings) describes.
 
 4. **Ready.** The PO approves, either in chat to the coordinator, who records their words, or directly:
 
@@ -161,6 +161,32 @@ Every command that changes the backlog names who is making the change, with `--a
    Or the owner rejects with `hb task reject`, naming the stage to go back to.
 
 `hb task status APP-1` shows every stage and what it still needs. Read it whenever a task is not moving.
+
+### Weighing findings
+
+Every blocker and should finding from a Grill, a review or a recheck needs a decision from the coordinator before the task can move on. A workflow can prepare that decision, but only the coordinator makes it:
+
+```bash
+hb run harness-adjudicate --task APP-1 --as claude:me
+```
+
+Before IMPLEMENTING, the run picks the task's findings, and from then on its code findings. `--subject task` or `--subject code` chooses explicitly. The run copies the source receipts, checks their hashes, and asks a fresh-context node to propose `accepted`, `rejected` or `deferred` for every finding. Each proposal needs a reason and evidence that exists: a file under the run's `evidence/` folder, or `<commit>:<path>[:<line>]`. The run fails, leaving no proposal, if a finding is missing, duplicated or extra, a reason is empty, or evidence does not resolve. A paused task is refused, and a task with nothing open starts no run.
+
+At the end, the run only shows the proposal. To see it again:
+
+```bash
+hb run --check <run-id> --as claude:me
+```
+
+This prints the exact proposal on stdout and its sha256 on stderr, and records nothing. If you agree, confirm it with the digest you just read:
+
+```bash
+hb run --check <run-id> --as claude:me --digest <sha256>
+```
+
+Only a completed passing run can be confirmed, and only by the task's coordinator or a coordinator delegate named by a human coordinator. If the proposal changed after you read it, the digest no longer matches and nothing is recorded, even if a digest file stored beside it was changed too. On every write attempt, the task script checks again that the task is not paused, that you still hold the role, and that the version, the open findings and their receipts are unchanged. If another change landed first, the confirmation is refused as stale; run the workflow again. Repeating the same confirmation returns the receipt already recorded. The same run with another actor or digest is refused.
+
+The adjudication receipt records you, the run, the subject, the task version, the proposal digest, the source receipt hashes, and each finding with its disposition, reason and evidence. A deferred finding stays open. READY, VERIFY and the integration recheck stay blocked until a later adjudication accepts or rejects it, and deferring never counts as a repair or a recheck. Adjudications by anyone other than the coordinator or a delegate do not count, including ones written by hand with `hb task record`. They also stop counting if the coordinator changes.
 
 ### Seeing what is going on
 

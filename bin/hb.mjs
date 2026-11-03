@@ -34,6 +34,10 @@ const USAGE = `hb <command> [--project dir]
   component set <id> <key> <json>
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree]
   run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts
+  run harness-adjudicate --task ID [--subject task|code] --as host:name
+                                        propose dispositions for open findings; records nothing
+  run --check <run-id> --as host:name [--digest sha256]
+                                        adjudication: print the proposal; with --digest, confirm it
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
   version`;
@@ -66,7 +70,7 @@ const { values: opts, positionals } = parseArgs({
   options: {
     project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     'no-activate': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
-    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' },
+    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' },
   },
 });
 const [cmd, ...args] = positionals;
@@ -142,9 +146,19 @@ const commands = {
   async run() {
     await recoverRelease(project);
     const actor = opts.as ?? process.env.HB_ACTOR;
-    const r = opts.check ? await checkRun(project, opts.check, actor)
-      : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor });
-    show({ run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: r.tokens, recorded: r.recorded });
+    if (opts.digest !== undefined && !opts.check) throw new Error('--digest goes with --check <run-id>');
+    const r = opts.check ? await checkRun(project, opts.check, actor, { digest: opts.digest })
+      : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
+    if (r.status === 'no-work') return console.log(r.message);
+    const summary = { run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: r.tokens, recorded: r.recorded };
+    if (r.proposal) {
+      // stdout carries exactly the proposal bytes that were hashed; everything else goes to stderr.
+      console.error(JSON.stringify(summary, null, 2));
+      process.stdout.write(r.proposal.bytes);
+      console.error(`proposal ${r.proposal.file}\nsha256 ${r.proposal.digest}\nnothing recorded; to confirm: hb run --check ${r.run} --as <coordinator> --digest ${r.proposal.digest}`);
+      return;
+    }
+    show(summary);
     for (const w of r.ledgerWrites ?? []) console.log(`ledger written during the run: ${w}`);
     if (r.verdict === 'paused') console.log(`paused: open the run in hb ui, then run hb run --check ${r.run} --as <you>`);
     else if (r.verdict !== 'passed') process.exitCode = 1;

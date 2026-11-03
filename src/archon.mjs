@@ -120,8 +120,9 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   const log = path.join(project, '.harness', `last-run-${process.pid}.log`);
   let runId = null;
   const code = await new Promise((resolve, reject) => {
-    // Workflow nodes only read the backlog; the task script refuses writes under HB_READONLY.
-    const child = spawn(bin, ['workflow', 'run', workflow, ...where, message], { cwd: project, env: { ...archonEnv(), HB_READONLY: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    // Workflow nodes only read this project's backlog; the task script refuses writes to the ledger HB_READONLY names.
+    const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
+    const child = spawn(bin, ['workflow', 'run', workflow, ...where, message], { cwd: project, env: { ...archonEnv(), HB_READONLY: origin }, stdio: ['ignore', 'pipe', 'pipe'] });
     const out = fs.createWriteStream(log);
     const tail = (d) => {
       out.write(d);

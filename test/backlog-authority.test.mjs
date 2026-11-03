@@ -94,6 +94,9 @@ describe('backlog authority and pauses', () => {
   test('writes are refused under HB_READONLY and when the script differs from the active release', () => {
     const { project } = setup();
     assert.match(task(project, ['new', 'x'], { as: 'claude:coord', env: { HB_READONLY: '1' }, fail: true }), /only read/);
+    const origin = git(project, 'remote', 'get-url', 'origin');
+    assert.match(task(project, ['new', 'x'], { as: 'claude:coord', env: { HB_READONLY: origin }, fail: true }), /only read/, "the run's own ledger is read-only");
+    task(project, ['new', 'Other ledger'], { as: 'claude:coord', env: { HB_READONLY: 'C:/somewhere/else.git' } });
     assert.ok(task(project, ['list', '--json'], { env: { HB_READONLY: '1' } }).tasks.length);
     fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ files: { '.harness/bin/task.mjs': '0'.repeat(64) } }));
     assert.match(task(project, ['new', 'x'], { as: 'claude:coord', fail: true }), /differs from the active release/);

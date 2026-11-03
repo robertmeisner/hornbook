@@ -4,5 +4,10 @@
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
+  },
+  "archon": {
+    "provider": "claude",
+    "model": "opus",
+    "effort": "high"
   }
 }

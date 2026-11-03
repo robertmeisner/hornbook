@@ -49,6 +49,30 @@ The blocked `harness-task` runs are the harness doing its job on real defects. E
 
 The independent reviewer confirmed that pinned RTK preserves failing exit codes for failing `git`, `npm test`, `rtk test` and `rtk err` (128, 3, 4, 5). No automated test in this repository covers this.
 
+## DH-2: backlog management and grooming
+
+Work on branch `hb/task/DH-2`, starting from `4b19073`. Releases 0.11.0 to 0.11.2 were activated in this repository. The design and its reviews are in `docs/designs/DH-2-backlog.md`.
+
+| Criterion | Evidence |
+|---|---|
+| 1 Gates refuse and pass | Tests in `backlog-ready`, `backlog-claims` and `backlog-flow`. They cover the independent-grill rule, adjudication order, non-PO approval, scope change, reject to a named stage, release and takeover, pause and resume, self-review, an unrecorded head, an unrelated base change with matching patch-ids, and owner acceptance. |
+| 2 Versioning | The `task format` test and the normative-edit test. A CRLF-only or whitespace-only save keeps the version. |
+| 3 Ledger integrity | The `verify fails` test catches a hand-made commit, a duplicate id and a force-push. |
+| 4 Grooming | The determinism test also loads a project rule from `.harness/rules`. Builder tests refuse duplicate rule ids. |
+| 5 harness-groom | DH-3 run `c9859315` stopped at the three-round limit, blocked by design with material findings left. DH-6 run `3ade9888` with the first loop also reached the limit. That led to the converging loop: a full Grill, then targeted rechecks, with owner questions routed to the PO. DH-6 run `6df1fe33` settled in two rounds, paused, and was approved by the PO in the Web UI. `hb run --check` then recorded `draft`, two `grill` and a `po-decision` receipt. |
+| 6 harness-task | DH-6 run, see below. |
+| 7 Parity | Headless Claude Code and Codex sessions ran `list`, `groom`, `who`, `history` and `status` with `--json`. Claude's outputs were byte-identical to a direct run. Codex's were identical in content, but PowerShell 5.1 re-encoded the redirected files as UTF-16 with CRLF line endings. `--out` now writes the bytes from the script itself. Both sessions used Robert's normal configs, not isolated homes, because isolated homes would have meant copying login credentials. |
+| 8 Store safety | `backlog-builder` test: install, a new release, rollback and uninstall leave `backlog/` and the ledger tip unchanged. |
+| 9 Migration | `docs/backlog.md` was migrated to `hb/backlog`. DH-1 derives as legacy DONE. DH-2 derives as a legacy claim, now in REVIEW. DH-3 to DH-5 are IDEA. |
+| 11 Backlog.md 1.55.3 | `npx -p backlog.md@1.55.3 backlog task list` listed all tasks. `task edit DH-6` kept every harness field, and the task version stayed the same. The result was saved through `save` and kept as fixtures. |
+| 12 Multiple agents | Spike: four processes in four clones, three rounds, exactly one winner each time. Test: a four-clone race. `next` hands out different tasks, path overlap is refused, and `who` shows the actors. |
+
+Corrections and limits found during the work:
+
+- **Mis-attributed actor:** ledger commit `b1144b9` names `human:robert-via-backlogmd` as its actor. The coordinator ran that Backlog.md edit, not Robert. The ledger is append-only, so the correction is recorded in DH-6's notes.
+- **Concurrent runs:** two `harness-groom` runs at once were attributed to the wrong run. `hb run` now takes its run id from its own Archon output, waits for a final status, and writes its own log file.
+- **Cost:** each groom run used about 1.4 to 2.2 million Codex input tokens.
+
 ## RTK measurement
 
 `rtk gain` on this machine, global scope, RTK's own estimate: 233.6M of 2,329M tokens saved (10.0%). This measures command output compression. It is not a measurement of total model tokens or cost.

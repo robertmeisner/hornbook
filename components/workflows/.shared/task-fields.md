@@ -2,6 +2,8 @@
 
 Drafters and reviewers of a backlog task use these meanings.
 
+- **Description:** always starts with a short summary for a person who knows nothing about the work. It is two to four plain sentences: what the task achieves, for whom and why it matters. It has no jargon, file paths or code. The detailed outcome follows after a blank line.
+
 - **baseline:** the branch or commit the implementation starts from. A branch name is enough. The claim records the exact commit when work starts, so a branch that moves before the claim is not a finding.
 - **integration:** the branch the finished work lands in.
 - **environment:** where the acceptance checks run.

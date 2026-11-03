@@ -14,6 +14,16 @@ export const BUILTIN = [
     const empty = NORMATIVE_SECTIONS.filter((k) => (SECTIONS[k].list ? !t.sections[k].length : !t.sections[k])).map((k) => SECTIONS[k].title);
     return empty.length ? [`empty sections: ${empty.join(', ')}`] : [];
   } },
+  // The Description opens with a short plain paragraph a person without context can read.
+  { id: 'human-summary', check: (t) => {
+    const first = t.sections.description.split(/\n\s*\n/)[0]?.trim() ?? '';
+    if (!first) return ['Description has no opening summary for people'];
+    const sentences = first.split(/(?<=[.!?])\s+/).filter(Boolean).length;
+    const problems = [];
+    if (/^\s*([-*#]|\d+\.)/m.test(first) || first.includes('`')) problems.push('the opening summary should be plain prose, without lists, headings or code');
+    if (sentences > 5 || first.length > 700) problems.push(`the opening summary is long (${sentences} sentences); keep it to two to four`);
+    return problems;
+  } },
   { id: 'material-questions', check: (t) => {
     const n = openQuestions(t).filter((q) => q.material).length;
     return n ? [`${n} material question(s) open`] : [];

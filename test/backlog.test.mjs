@@ -6,6 +6,19 @@ import { parseTask, renderTask, taskVersion } from '../components/backlog/lib/fo
 
 const fixture = (f) => fs.readFileSync(path.join(import.meta.dirname, 'fixtures/backlogmd', f), 'utf8');
 
+describe('grooming rules', () => {
+  test('human-summary wants a short plain opening paragraph in the Description', async () => {
+    const { BUILTIN } = await import('../components/backlog/lib/groom.mjs');
+    const rule = BUILTIN.find((r) => r.id === 'human-summary');
+    const check = (description) => rule.check(parseTask(renderTask({ id: 'X-1', title: 'x', status: 'IDEA' }, { description, acceptance: [], dod: [] })));
+    assert.deepEqual(check('Agents can see who works on what. This saves duplicate work.\n\nDetails follow with `code`.'), []);
+    assert.match(check('').join(), /no opening summary/);
+    assert.match(check('- a list item\n- another').join(), /plain prose/);
+    assert.match(check('Run `hb doctor` to see it.').join(), /plain prose/);
+    assert.match(check('One. Two. Three. Four. Five. Six.').join(), /long/);
+  });
+});
+
 describe('Backlog.md compatibility', () => {
   test('a task edited by Backlog.md 1.55.3 parses, keeps harness fields and its version', () => {
     const ours = parseTask(fixture('hb-written.md'));

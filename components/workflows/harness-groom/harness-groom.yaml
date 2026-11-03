@@ -31,11 +31,11 @@ nodes:
 
             If $ARTIFACTS_DIR/synthesis.json exists, it holds the previous round's merged review findings on your last draft. Resolve every blocker and should finding in this draft. A finding that only the PO or owner can decide becomes an owner question in Open Questions, as task-fields.md describes; do not guess an answer to it.
 
-            Write the complete task file to $ARTIFACTS_DIR/proposal.md, in exactly the format of the "raw" field in task.json: the same front matter keys and id, and the same section markers. Fill Description, opening with the plain summary for a person that task-fields.md describes and followed by the outcome, Scope, Excluded, Acceptance Criteria (observable, one per line), Definition of Done, Implementation Plan, and the fields po, owner, coordinator, implementer, baseline, integration, environment, paths and permissions. Keep the po and owner the task already names. Prefix blocking questions with "material:". Do not edit the repository or the backlog/ folder.
+            Write the complete task file to $ARTIFACTS_DIR/proposal.md, in exactly the format of the "raw" field in task.json: the same front matter keys and id, and the same section markers. Fill Description, opening with the plain summary for a person that task-fields.md describes and followed by the outcome, Scope, Excluded, Acceptance Criteria (observable, one per line), Definition of Done, Implementation Plan, and the fields po, owner, coordinator, implementer, baseline, integration, environment, paths and permissions. Keep the po and owner the task already names. Prefix blocking questions with "material:". Do not edit the repository or the backlog/ folder. Do not run the scripts in .archon/workflows/harness/.shared/; the workflow's own steps check your draft.
 
         - id: check-proposal
           depends_on: [draft]
-          bash: node .archon/workflows/harness/.shared/gate.mjs proposal "$ARTIFACTS_DIR"
+          bash: node .archon/workflows/harness/.shared/gate.mjs proposal "$ARTIFACTS_DIR" {{round}}
 
         - id: grill-structure
           depends_on: [check-proposal]
@@ -97,8 +97,8 @@ nodes:
             set -euo pipefail
             a=$grill-structure.output
             b=$grill-risk.output
-            printf '%s' "$a" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-structure
-            printf '%s' "$b" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-risk
+            printf '%s' "$a" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-structure {{round}}
+            printf '%s' "$b" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-risk {{round}}
 
         - id: synthesize
           depends_on: [save-grills]
@@ -128,7 +128,7 @@ nodes:
           bash: |
             set -euo pipefail
             s=$synthesize.output
-            printf '%s' "$s" | node .archon/workflows/harness/.shared/gate.mjs save-synthesis "$ARTIFACTS_DIR"
+            printf '%s' "$s" | node .archon/workflows/harness/.shared/gate.mjs save-synthesis "$ARTIFACTS_DIR" {{round}}
 
   # No approval node: Archon cannot record who approved, and the coordinator adjudicates first.
   # hb run --check records every round; then the coordinator adjudicates and the PO decides with hb task ready.

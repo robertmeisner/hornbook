@@ -134,7 +134,7 @@ Every command that changes the backlog names who is making the change, with `--a
    hb run harness-groom --task APP-1 --as claude:me
    ```
 
-   It fills in the rest of the task: scope, acceptance criteria, plan, paths and permissions. Two fresh reviewers challenge it in parallel, and it is repaired, for up to three rounds. The coordinator then records how each finding was handled, as [Weighing findings](#weighing-findings) describes.
+   It fills in the rest of the task: scope, acceptance criteria, plan, paths and permissions. Two fresh reviewers challenge it in parallel, and it is repaired, for up to three rounds. Each round's draft and reviews are recorded on the task, but only for rounds whose files match what the workflow's own bash nodes printed, as Archon recorded it. If any round does not match, for example because a step saved a round out of turn, the run is reported as blocked with "round mismatch" and leaves the task text unchanged; run it again. The coordinator then records how each finding was handled, as [Weighing findings](#weighing-findings) describes.
 
 4. **Ready.** The PO approves, either in chat to the coordinator, who records their words, or directly:
 

@@ -118,7 +118,7 @@ nodes:
           bash: |
             set -euo pipefail
             out=$review.output
-            printf '%s' "$out" | node .archon/workflows/harness/.shared/gate.mjs save-review "$ARTIFACTS_DIR"
+            printf '%s' "$out" | node .archon/workflows/harness/.shared/gate.mjs save-review "$ARTIFACTS_DIR" {{round}}
 
         - id: fix
           depends_on: [save-review]

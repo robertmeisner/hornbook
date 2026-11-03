@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { buildRelease } from '../src/build.mjs';
+import { buildRelease, checkGateRules, expandRounds } from '../src/build.mjs';
 import { install, rollback, uninstall, verify } from '../src/project.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 import { task } from './backlog-helpers.mjs';
@@ -95,4 +95,41 @@ test('install, a new release, rollback and uninstall leave the backlog checkout 
   assert.deepEqual(snapshot(path.join(p, 'backlog')), before);
   assert.equal(git(p, 'ls-remote', 'origin', 'refs/heads/hb/backlog').split(/\s/)[0], tipBefore);
   assert.equal(fs.readFileSync(path.join(p, 'AGENTS.md'), 'utf8'), 'user agents\n');
+});
+
+test('hb_rounds unrolls into visible rounds with checks and a failing limit node', () => {
+  const src = `name: w
+nodes:
+  - id: start # hb:gate
+    bash: echo s
+  - id: cycle
+    depends_on: [start]
+    hb_rounds:
+      max: 2
+      until_bash: test -f "$ARTIFACTS_DIR/ok"
+      nodes:
+        - id: review
+          prompt: review it
+        - id: fix
+          depends_on: [review]
+          when: "$review.output.verdict == 'changes'"
+          prompt: "fix $review.output.findings"
+  - id: final # hb:gate
+    depends_on: [cycle]
+    trigger_rule: all_done
+    bash: echo done
+`;
+  const out = expandRounds(src, 'w.yaml');
+  const ids = [...out.matchAll(/^  - id: ([\w-]+)/gm)].map((m) => m[1]);
+  assert.deepEqual(ids, ['start', 'review-r1', 'fix-r1', 'cycle-check-r1', 'review-r2', 'fix-r2', 'cycle-check-r2', 'cycle', 'final']);
+  assert.match(out, /- id: review-r1\n    depends_on: \[start\]/);
+  assert.match(out, /- id: review-r2\n    depends_on: \[cycle-check-r1\]\n    when: "\$cycle-check-r1\.output == 'open'"/);
+  assert.match(out, /when: "\$review-r2\.output\.verdict == 'changes'"/);
+  assert.match(out, /prompt: "fix \$review-r2\.output\.findings"/);
+  assert.match(out, /- id: cycle\n    depends_on: \[cycle-check-r2\]\n    trigger_rule: all_done/);
+  assert.match(out, /reached its limit of 2 rounds without settling"; exit 1/);
+  assert.doesNotMatch(out, /hb_rounds/);
+  assert.deepEqual(checkGateRules('w.yaml', out), ['start', 'final']);
+  assert.throws(() => expandRounds(src.replace('max: 2', 'max: 0'), 'w.yaml'), /needs max, until_bash and nodes/);
+  assert.throws(() => expandRounds(src.replace('depends_on: [review]', 'depends_on:\n            - review'), 'w.yaml'), /inline/);
 });

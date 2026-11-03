@@ -74,11 +74,11 @@ nodes:
       node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
 
-  # Review, fix and re-review until a fresh reviewer approves; the limit fails the run.
+  # Review, fix and re-review until a fresh reviewer approves; hb build unrolls the rounds and the limit fails the run.
   - id: review-cycle
     depends_on: [verify]
-    loop_group:
-      max_iterations: 3
+    hb_rounds:
+      max: 3
       until_bash: node .archon/workflows/harness/.shared/gate.mjs approved "$ARTIFACTS_DIR"
       nodes:
         - id: review-head

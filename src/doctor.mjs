@@ -75,6 +75,8 @@ export function doctor(project) {
     return report;
   }
   const release = readJson(path.join(releasePath(project, active.release), 'release.json'));
+  const checks = readJson(path.join(releasePath(project, active.release), 'archon/harness/.shared/checks.json'), {});
+  if (!Object.keys(checks).length) report.warnings.push('set checks in harness.json');
   const local = readLocal(project);
   const auth = agentAuth();
   const plugins = claudePlugins(project);
@@ -86,7 +88,7 @@ export function doctor(project) {
   if (passed.some((r) => r.workflow === 'harness-task')) ['ds', 'ponytail', 'egm'].forEach((c) => exercised.add(c));
 
   for (const [id, c] of Object.entries(release.components)) {
-    const row = { id, kind: c.kind, version: c.version, enabled: c.enabled, installed: 'n/a', authenticated: 'n/a', active: 'n/a', exercised: exercised.has(id) };
+    const row = { id, kind: c.kind, version: c.version, enabled: c.enabled, installed: 'n/a', authenticated: 'n/a', active: 'n/a', exercised: exercised.has(id) && ['plugin', 'skills'].includes(c.kind) ? 'workflow (codex)' : exercised.has(id) };
     if (c.kind === 'tool') {
       row.installed = toolInstalled(id, release.tools[id]);
       if (id === 'rtk') {
@@ -96,6 +98,7 @@ export function doctor(project) {
       if (id === 'archon') row.authenticated = `codex ${auth.codex}, claude ${auth.claude}`;
     } else if (c.kind === 'plugin' && c.enabled) {
       const plugin = release.plugins.find((p) => p.id === id);
+      if (!plugin) { report.components.push(row); continue; }
       row.installed = Object.keys(ledger.files).some((f) => f.startsWith(`.claude/skills/${plugin.dir}/`));
       const seen = plugins?.find((p) => p.id === `${plugin.name}@skills-dir`);
       row.active = plugins === null ? 'unknown' : seen ? (seen.errors?.length ? `error: ${seen.errors[0]}` : `claude: ${seen.enabled ? 'loaded' : 'disabled'}`) : 'claude: not loaded';

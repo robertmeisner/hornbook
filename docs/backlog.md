@@ -4,7 +4,7 @@ This is the project's one authoritative task record.
 
 ## DH-1: Modular AI harness builder, self-hosted
 
-- **State:** IMPLEMENTING (READY recorded below)
+- **State:** ACCEPTANCE, PENDING. Next action: Robert accepts or rejects builder 0.7.1 with active harness 0.10.1.
 - **Outcome:** `hb` builds versioned harnesses from remote and local components, installs them additively into any project, and develops itself under an installed release.
 - **PO / acceptance owner:** Robert (requester; no other PO or delegation was appointed).
 - **Implementation / integration:** Claude Code coordinating session, this repository.
@@ -58,3 +58,9 @@ This is the project's one authoritative task record.
 Batch A's run `b730ddb3` was blocked: its final findings were all migrations from older formats, which do not apply because there are no external users. The coordinator kept the core commit, dropped the migration commit and regenerated this repository's lock. Batch B's run `d00361fb` passed.
 
 **R4. Targeted recheck, commit `1fad325`, same reviewer.** 8 of 12 resolved, no regressions. Open items go to harness batch C, except: rollback in a clone and sync after an uncommitted or later manifest are accepted limits and documented, because a clone can only rebuild the release that matches its own commit. Open nits accepted as residual: tracked Codex config block is not reported on uninstall; `release.json` gates sit outside `content`; `init --local-remote` needs a branch.
+
+Batch C's run `8b2d769c` was blocked on one narrow new issue, which the coordinator fixed with a test.
+
+**R5. Final rechecks, same reviewer.** At `c016c18`: stray files and reused skills resolved; two new issues, uninstall on a wrong-shape hooks file and a false tamper error on a path change. At `13d5c47`: both resolved, 48 of 48 tests passing. Accepted limit: a tampered cache at a newly selected path has no pinned hash to compare with.
+
+**Integration.** Commit `18ac42f` on `main`, pushed to the local bare remote only. Harness 0.10.1 active, built from builder 0.7.1 at `13d5c47`. Selftest under it: `4902382d` passed, `c0d3b914` and `29153ff8` blocked as intended. Owner acceptance has not been recorded; no acceptance delegation was given for this project.

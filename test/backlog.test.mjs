@@ -1,6 +1,23 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { parseTask, renderTask, taskVersion } from '../components/backlog/lib/format.mjs';
+
+const fixture = (f) => fs.readFileSync(path.join(import.meta.dirname, 'fixtures/backlogmd', f), 'utf8');
+
+describe('Backlog.md compatibility', () => {
+  test('a task edited by Backlog.md 1.55.3 parses, keeps harness fields and its version', () => {
+    const ours = parseTask(fixture('hb-written.md'));
+    const theirs = parseTask(fixture('backlogmd-edited.md'));
+    assert.equal(taskVersion(theirs), taskVersion(ours));
+    for (const k of ['po', 'owner', 'coordinator', 'implementer', 'integration', 'permissions']) assert.equal(theirs.meta[k], ours.meta[k]);
+    assert.deepEqual(theirs.meta.paths, ours.meta.paths);
+    assert.deepEqual(theirs.meta.labels, ['compat-check']);
+    assert.equal(theirs.meta.created_date, '2026-11-03 11:07');
+    assert.equal(theirs.sections.notes, 'Edited by Backlog.md 1.55.3.');
+  });
+});
 
 describe('task format', () => {
   test('version ignores CRLF, BOM and trailing whitespace but sees normative edits', () => {

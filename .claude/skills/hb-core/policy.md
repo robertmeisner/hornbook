@@ -11,4 +11,5 @@ This is the one policy for this harness. Project instruction files (AGENTS.md, C
 - Backlog: the project's backlog is the `hb/backlog` branch, managed only through `hb task` (or `node .harness/bin/task.mjs` where `hb` is not installed). Follow the hb-delivery skill to take, refine, implement, review and close tasks, and name yourself with `--as <host>:<name>` on every write. Workflow nodes only read the backlog. A refused command names the missing gate; supply it rather than working around it.
 - Task descriptions: every backlog task's Description opens with two to four plain sentences, for a person with no context, saying what the task achieves and why.
 - Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. Change the component source and build a new release instead.
+- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.
 - Secrets stay out of run records, logs and commits.

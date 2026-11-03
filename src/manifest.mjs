@@ -3,7 +3,7 @@ import { exists, readJson, writeJson } from './util.mjs';
 
 export const MANIFEST = 'harness.json';
 export const LOCK = 'harness.lock.json';
-const KINDS = new Set(['plugin', 'skills', 'workflows', 'policy', 'tool']);
+const KINDS = new Set(['plugin', 'skills', 'workflows', 'policy', 'tool', 'backlog', 'backlog-rules']);
 
 function absolutize(components, baseDir) {
   for (const c of Object.values(components)) {

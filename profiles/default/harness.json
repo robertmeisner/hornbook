@@ -65,6 +65,7 @@
     "core": { "kind": "plugin", "source": { "type": "local", "path": "../../components/core" } },
     "read-guard": { "kind": "plugin", "source": { "type": "local", "path": "../../components/read-guard" } },
     "policy": { "kind": "policy", "source": { "type": "local", "path": "../../components/policy" } },
+    "backlog": { "kind": "backlog", "source": { "type": "local", "path": "../../components/backlog" } },
     "workflows": {
       "kind": "workflows",
       "source": { "type": "local", "path": "../../components/workflows" },

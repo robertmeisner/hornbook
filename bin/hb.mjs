@@ -6,7 +6,8 @@ import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../s
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
-import { activate, install, readActive, rollback, syncLocal, uninstall } from '../src/project.mjs';
+import { spawnSync } from 'node:child_process';
+import { activate, install, readActive, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { exists } from '../src/util.mjs';
 import { validateRelease } from '../src/validate.mjs';
 
@@ -30,7 +31,26 @@ const USAGE = `hb <command> [--project dir]
   component set <id> <key> <json>
   run <workflow> <message> [--branch b] [--no-worktree]
   ui [--port n]                         open Archon's Web UI server
+  task <command> ...                    backlog commands; hb task help lists them
   version`;
+
+// hb task forwards to the project's pinned script, after checking it against the installed release.
+if (process.argv[2] === 'task') {
+  const projectDir = path.resolve(process.env.HB_PROJECT_DIR ?? '.');
+  const drift = verify(projectDir).filter((p) => /\.harness\/(bin|rules)\//.test(p));
+  const script = path.join(projectDir, '.harness/bin/task.mjs');
+  if (!exists(script)) { console.error('hb: this project has no backlog component; add it to harness.json and activate'); process.exit(1); }
+  if (drift.length) { console.error(`hb: the task script differs from the active release:\n  ${drift.join('\n  ')}`); process.exit(1); }
+  const res = spawnSync(process.execPath, [script, ...process.argv.slice(3)], { stdio: 'inherit', cwd: projectDir });
+  process.exit(res.status ?? 1);
+}
+
+function adoptBacklog(dir) {
+  const script = path.join(dir, '.harness/bin/task.mjs');
+  if (!exists(script)) return null;
+  const res = spawnSync(process.execPath, [script, 'init', '--adopt', '--json'], { cwd: dir, encoding: 'utf8' });
+  return res.status === 0 ? JSON.parse(res.stdout) : { warning: `backlog checkout not set up: ${res.stderr.trim()}` };
+}
 
 const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
@@ -49,7 +69,7 @@ const commands = {
   async apply() {
     if (!exists(path.join(project, 'harness.json'))) initProject(project, {});
     const built = await buildRelease(project);
-    show(install(project, built.dir, { force: opts.force }));
+    show({ ...install(project, built.dir, { force: opts.force }), backlog: adoptBacklog(project) });
   },
   async build() {
     const b = await buildRelease(project, { bump: opts.bump });
@@ -88,7 +108,7 @@ const commands = {
   async sync() {
     await recoverRelease(project);
     const tools = await installTools(project);
-    show({ tools, ...syncLocal(project) });
+    show({ tools, ...syncLocal(project), backlog: adoptBacklog(project) });
   },
   component() {
     const [sub, id, ...rest] = args;

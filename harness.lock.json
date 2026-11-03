@@ -1,13 +1,14 @@
 {
   "lockVersion": 1,
   "name": "dev-harness",
-  "fingerprint": "19326171c2d8cc4d806a160bfbe5ee63e012650242b23f0d2b3ac2f20802ab9f",
+  "fingerprint": "78ad1a4826e97063a9c750383ae2d51b23ee8f4023e197abf1c4a7cfad6665ff",
   "components": {
     "archon": {
       "kind": "tool",
       "source": {
         "type": "github-release",
-        "repo": "coleam00/Archon"
+        "repo": "coleam00/Archon",
+        "constraint": "0.13"
       },
       "version": "0.13.2",
       "tag": "v0.13.2",
@@ -32,7 +33,8 @@
       "kind": "tool",
       "source": {
         "type": "github-release",
-        "repo": "rtk-ai/rtk"
+        "repo": "rtk-ai/rtk",
+        "constraint": "1"
       },
       "version": "1.1.0",
       "tag": "v1.1.0",
@@ -57,8 +59,23 @@
       "kind": "plugin",
       "source": {
         "type": "git",
-        "repo": "DietrichGebert/ponytail"
+        "repo": "DietrichGebert/ponytail",
+        "constraint": "5"
       },
+      "include": [
+        ".claude-plugin/plugin.json",
+        "LICENSE",
+        "package.json",
+        "hooks/claude-codex-hooks.json",
+        "hooks/ponytail-activate.js",
+        "hooks/ponytail-config.js",
+        "hooks/ponytail-instructions.js",
+        "hooks/ponytail-mode-tracker.js",
+        "hooks/ponytail-runtime.js",
+        "hooks/ponytail-subagent.js",
+        "skills/ponytail",
+        "skills/ponytail-review"
+      ],
       "version": "5.3.3",
       "tag": "v5.3.3",
       "commit": "7801d061243d7b753bad0e0b3c057cd250b11755",
@@ -71,6 +88,16 @@
         "type": "git",
         "repo": "google/elephant-goldfish-model"
       },
+      "include": [
+        ".claude-plugin/plugin.json",
+        ".claude-plugin/agents",
+        "LICENSE",
+        "agents",
+        "docs/claude.md",
+        "docs/harnesses.md",
+        "resources",
+        "skills"
+      ],
       "version": "0.1.0",
       "tag": "v0.1.0",
       "commit": "b3a35956759bf7f024af2ff061b2e0b44b438e4c",
@@ -84,6 +111,20 @@
         "repo": "aicodeking/deepseek-stack",
         "path": "skills"
       },
+      "include": [
+        "ds-principles",
+        "ds-blueprint",
+        "ds-blast-radius",
+        "ds-explain",
+        "ds-plan-loop",
+        "ds-verify-loop",
+        "ds-tdd",
+        "ds-unstick",
+        "ds-sharpen",
+        "ds-ledger",
+        "ds-lessons",
+        "ds-unslop"
+      ],
       "version": "d4f1ebe72e83",
       "tag": null,
       "commit": "d4f1ebe72e8314c3a0c6135bb82f623c650f7218",
@@ -97,6 +138,7 @@
         "repo": "spotify/portal-ai-plugins",
         "path": "plugins/shunt"
       },
+      "include": null,
       "version": "aa252eb21df5",
       "tag": null,
       "commit": "aa252eb21df5bbf32b0beb45f84a2c03341ccad8",
@@ -110,8 +152,7 @@
         "path": "../../components/core"
       },
       "version": "local-6e55714aa67e",
-      "commit": "0e5b13b76d844935fb0fbabb193908b0d9e40750",
-      "snapshot": "git+content",
+      "snapshot": "content",
       "treeSha256": "6e55714aa67e956ef8623a8f1cf99cc2ce26e0db40893aee4fbf9ca809154d19",
       "license": "project"
     },
@@ -122,8 +163,7 @@
         "path": "../../components/read-guard"
       },
       "version": "local-2d83f7831a25",
-      "commit": "0e5b13b76d844935fb0fbabb193908b0d9e40750",
-      "snapshot": "git+content",
+      "snapshot": "content",
       "treeSha256": "2d83f7831a253080378573441d78bae8fc905c0b59cbfcf1db22dd1c33a5c1e3",
       "license": "project"
     },
@@ -134,8 +174,7 @@
         "path": "../../components/policy"
       },
       "version": "local-30ff8842897a",
-      "commit": "0e5b13b76d844935fb0fbabb193908b0d9e40750",
-      "snapshot": "git+content",
+      "snapshot": "content",
       "treeSha256": "30ff8842897a544b8c9802827054498d3cffe041c5dbbf48cc78aac84bfbef2d",
       "license": "project"
     },
@@ -145,10 +184,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-2233664ab21f",
-      "commit": "0e5b13b76d844935fb0fbabb193908b0d9e40750",
-      "snapshot": "git+content",
-      "treeSha256": "2233664ab21f2d7b12f2030f1242000c9eba33e5d721f8c4a3bf75324fe4ec86",
+      "version": "local-b5cac4ddfc41",
+      "snapshot": "content",
+      "treeSha256": "b5cac4ddfc41c296340027d50226b89eb58a57027eac2d334288244937e92e79",
       "license": "project"
     }
   }

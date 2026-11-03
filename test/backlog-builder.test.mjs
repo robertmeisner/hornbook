@@ -188,3 +188,25 @@ test('hb upgrade: up to date, a failed validation activates nothing, a passing o
   assert.equal(passed.previous, first.release);
   assert.equal(rollback(p).id, first.release);
 });
+
+test('hb upgrade sees harness.json edits and restores the files after a failed validation', async () => {
+  const { upgrade } = await import('../src/upgrade.mjs');
+  const { readActive } = await import('../src/project.mjs');
+  const p = gitProject();
+  fs.copyFileSync(path.join(builder(), 'harness.json'), path.join(p, 'harness.json'));
+  const first = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  assert.equal(first.activated, true);
+  const m = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+  m.policy = { append: ['Migrations need a rollback script.'] };
+  writeJson(path.join(p, 'harness.json'), m);
+  const manifestBefore = fs.readFileSync(path.join(p, 'harness.json'), 'utf8');
+  const lockBefore = fs.readFileSync(path.join(p, 'harness.lock.json'), 'utf8');
+  const failed = await upgrade(p, { validate: () => ({ ok: false, results: [{ name: 'x', ok: false, detail: 'y' }] }) });
+  assert.equal(failed.activated, false, 'a policy edit is a change, not "nothing newer"');
+  assert.equal(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'), manifestBefore, 'the version bump is undone');
+  assert.equal(fs.readFileSync(path.join(p, 'harness.lock.json'), 'utf8'), lockBefore, 'the lock is restored');
+  assert.equal(readActive(p).release, first.release);
+  const passed = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  assert.equal(passed.activated, true);
+  assert.equal((await upgrade(p, { validate: () => { throw new Error('must not validate'); } })).upToDate, true);
+});

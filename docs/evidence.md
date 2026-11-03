@@ -51,27 +51,45 @@ The independent reviewer confirmed that pinned RTK preserves failing exit codes 
 
 ## DH-2: backlog management and grooming
 
-Work on branch `hb/task/DH-2`, starting from `4b19073`. Releases 0.11.0 to 0.11.2 were activated in this repository. The design and its reviews are in `docs/designs/DH-2-backlog.md`.
+Work on branch `hb/task/DH-2`, starting from `4b19073`. Releases 0.11.0 to 0.11.4 were activated in this repository; the batch's last release is built from the final commit. The design and its Grill and recheck dispositions are in `docs/designs/DH-2-backlog.md`.
+
+### Acceptance criteria
+
+Criterion 5 was changed by the owner after the batch review (see `docs/backlog.md`).
 
 | Criterion | Evidence |
 |---|---|
-| 1 Gates refuse and pass | Tests in `backlog-ready`, `backlog-claims` and `backlog-flow`. They cover the independent-grill rule, adjudication order, non-PO approval, scope change, reject to a named stage, release and takeover, pause and resume, self-review, an unrecorded head, an unrelated base change with matching patch-ids, and owner acceptance. |
+| 1 Gates refuse and pass | Tests in `backlog-ready`, `backlog-claims`, `backlog-flow` and `backlog-authority`. They cover: <ul><li>the independent-grill rule, adjudication order and a non-PO approval;</li><li>scope change with and without `regrill`;</li><li>reject to a named stage, and rejects, scope changes and resumes from the wrong actor being ignored;</li><li>release and takeover on the same task branch;</li><li>pause, receipts written while paused being ignored, and resume only by a person in the PO or owner role;</li><li>delegation, including the ledger-wide `*` scope, and delegation by the wrong person being ignored;</li><li>self-review, an uncovered task-branch head, and an integration that differs from the review, needing an integration recheck with its findings adjudicated;</li><li>a superseded duplicate claim, and owner acceptance.</li></ul> |
 | 2 Versioning | The `task format` test and the normative-edit test. A CRLF-only or whitespace-only save keeps the version. |
-| 3 Ledger integrity | The `verify fails` test catches a hand-made commit, a duplicate id and a force-push. |
-| 4 Grooming | The determinism test also loads a project rule from `.harness/rules`. Builder tests refuse duplicate rule ids. |
-| 5 harness-groom | DH-3 run `c9859315` stopped at the three-round limit, blocked by design with material findings left. DH-6 run `3ade9888` with the first loop also reached the limit. That led to the converging loop: a full Grill, then targeted rechecks, with owner questions routed to the PO. DH-6 run `6df1fe33` settled in two rounds, paused, and was approved by the PO in the Web UI. `hb run --check` then recorded `draft`, two `grill` and a `po-decision` receipt. |
-| 6 harness-task | DH-6 run, see below. |
-| 7 Parity | Headless Claude Code and Codex sessions ran `list`, `groom`, `who`, `history` and `status` with `--json`. Claude's outputs were byte-identical to a direct run. Codex's were identical in content, but PowerShell 5.1 re-encoded the redirected files as UTF-16 with CRLF line endings. `--out` now writes the bytes from the script itself. Both sessions used Robert's normal configs, not isolated homes, because isolated homes would have meant copying login credentials. |
+| 3 Ledger integrity | Tests catch a hand-made commit, a duplicate id, a force-push, a modified receipt and clock skew. A push refused by the remote is reported as refused, not as contention. |
+| 4 Grooming | The determinism test loads a project rule from `.harness/rules`. The builder refuses duplicate rule ids. The `human-summary` rule is tested. |
+| 5 harness-groom (as changed) | <ul><li>Final shape, run `d4b489a7` on DH-7 with 0.11.4: rounds 1 and 2 ran, round 3 was skipped and the final gate passed. `hb run` recorded six receipts: two drafts, the round-1 Grill and the round-2 rechecks. It applied the settled proposal.</li><li>The coordinator then adjudicated the three round-1 findings, and Robert answered the owner question and approved in chat, so DH-7 reached READY.</li><li>Earlier shapes: run `c9859315` on DH-3 and run `3ade9888` on DH-6 stopped at the limit, which led to the converging loop. Run `6df1fe33` on DH-6 used the Web UI approval that the owner later replaced.</li></ul> |
+| 6 harness-task | <ul><li>Run `5cbf1762` on DH-6 with 0.11.2: round-1 review asked for changes, the fix ran, and the round-2 fresh review approved. Three receipts were recorded, then the coordinator adjudicated, fast-forwarded the task branch and integrated it into `hb/task/DH-2` (`1e78ee5`, 71 of 71 tests). DH-6 reached ACCEPTANCE: its patch-id matched, and its `hb/ledger-tip` stayed untouched.</li><li>Limit: that run used the loop shape before `hb_rounds` unrolling. The unrolled `harness-task` has passed Archon's validator, its expansion test and the bash probe runs, but no real AI run.</li></ul> |
+| 7 Parity | Headless Claude Code and Codex sessions ran `list`, `groom`, `who`, `history` and `status` with `--json`. Claude Code's output was byte-identical to a direct run. Codex's was identical in content, but PowerShell 5.1 re-encoded the redirect as UTF-16 with CRLF, so `--out` now writes the bytes. Both sessions used Robert's normal configs, not isolated homes, because isolated homes would have meant copying login credentials. |
 | 8 Store safety | `backlog-builder` test: install, a new release, rollback and uninstall leave `backlog/` and the ledger tip unchanged. |
-| 9 Migration | `docs/backlog.md` was migrated to `hb/backlog`. DH-1 derives as legacy DONE. DH-2 derives as a legacy claim, now in REVIEW. DH-3 to DH-5 are IDEA. |
-| 11 Backlog.md 1.55.3 | `npx -p backlog.md@1.55.3 backlog task list` listed all tasks. `task edit DH-6` kept every harness field, and the task version stayed the same. The result was saved through `save` and kept as fixtures. |
-| 12 Multiple agents | Spike: four processes in four clones, three rounds, exactly one winner each time. Test: a four-clone race. `next` hands out different tasks, path overlap is refused, and `who` shows the actors. |
+| 9 Migration | `docs/backlog.md` was migrated to `hb/backlog`. DH-1 derives as legacy DONE. DH-2 derives as a legacy claim, now in REVIEW. `hb task verify` passes on this repository's ledger. |
+| 10 Rules fidelity | The integration reviewer checked `hb-delivery` and the policy against managed-delivery. The contradictions found were fixed and rechecked: PO decisions from Archon, an agent lifting a pause, and the review base wording. |
+| 11 Backlog.md 1.55.3 | `npx -p backlog.md@1.55.3 backlog task list` listed every task. `task edit DH-6` kept every harness field and left the version unchanged. The result was saved through `save` and kept as test fixtures. |
+| 12 Multiple agents | Spike: four processes in four clones, three rounds, exactly one winner each time. Tests cover:<ul><li>a four-clone race and a two-worktree race, where the losers are told who holds the task;</li><li>`next` handing out different tasks and skipping held ones;</li><li>path overlap being refused;</li><li>a heartbeat visible from another clone;</li><li>an expired lease being reported but not freed;</li><li>`who` and `history`.</li></ul> |
 
-Corrections and limits found during the work:
+### Independent batch review
+
+Two actual subagents with fresh context reviewed `4b19073..81385dd`. The core reviewer found 3 blockers and 7 should-fix issues. The integration reviewer found 7 should-fix issues. All were fixed in `e4c35c9`, and both rechecked it. The rechecks raised three new should-fix issues: an integration recheck with open blockers counted, a forged review file was still recorded, and an agent could lift a pause. Those were fixed in `0735f21` and given a final recheck.
+
+### Added at Robert's request during the batch
+
+- **Visible loop rounds:** `hb_rounds`.
+- **Rules:** questions to people carry context; task descriptions open with a plain summary.
+- **`hb upgrade`** (DH-13).
+- **The user guide** (DH-12), reviewed by a separate fresh reader.
+- **New backlog tasks:** DH-7 to DH-13.
+
+### Corrections and limits found during the work
 
 - **Mis-attributed actor:** ledger commit `b1144b9` names `human:robert-via-backlogmd` as its actor. The coordinator ran that Backlog.md edit, not Robert. The ledger is append-only, so the correction is recorded in DH-6's notes.
 - **Concurrent runs:** two `harness-groom` runs at once were attributed to the wrong run. `hb run` now takes its run id from its own Archon output, waits for a final status, and writes its own log file.
-- **Cost:** each groom run used about 1.4 to 2.2 million Codex input tokens.
+- **Tamper-evident only:** identities are self-declared, as in DH-1. A forged receipt naming a fake Archon run is still accepted, but its ledger commit names the real writer.
+- **Cost:** the groom runs used about 1.2 to 2.2 million Codex input tokens each, and the `harness-task` run about 2.8 million.
 
 ## RTK measurement
 

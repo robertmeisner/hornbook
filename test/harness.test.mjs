@@ -10,7 +10,7 @@ import { initProject, setComponent } from '../src/edit.mjs';
 import { verifyRun } from '../src/archon.mjs';
 import { activate, install, readActive, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { latestStable, resolveComponent } from '../src/resolve.mjs';
-import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -461,7 +461,22 @@ test('pinned remote snapshot tampering is refused', async () => {
   try {
     fs.writeFileSync(file, 'tampered');
     await assert.rejects(lockProject(b), /treeSha256 mismatch/);
+    await assert.rejects(lockProject(b, { refresh: true }), /treeSha256 mismatch/);
     assert.deepEqual(readJson(path.join(b, 'harness.lock.json')), lock);
+  } finally { fs.writeFileSync(file, original); }
+});
+
+test('changed constraint cannot accept tampered snapshot at the same commit', async () => {
+  const b = builderProject(); await lockProject(b);
+  const lock = readJson(path.join(b, 'harness.lock.json'));
+  const file = path.join(process.env.HB_HOME, '.dev-harness/cache/git', lock.components.up.commit, 'skills/up-skill/SKILL.md');
+  const original = fs.readFileSync(file);
+  const manifest = readJson(path.join(b, 'harness.json'));
+  manifest.components.up.source.constraint = lock.components.up.version;
+  writeJson(path.join(b, 'harness.json'), manifest);
+  try {
+    fs.writeFileSync(file, 'tampered');
+    await assert.rejects(lockProject(b), /treeSha256 mismatch/);
   } finally { fs.writeFileSync(file, original); }
 });
 
@@ -524,6 +539,13 @@ test('host run verification blocks undeclared gates and nested stray files', () 
     const stray = verifyRun(p, 'two', 'gated');
     assert.equal(stray.verdict, 'blocked');
     assert.match(stray.problems.join('\n'), /node_modules\/stray/);
+    const ledgerPath = path.join(p, '.harness/ledger.json');
+    const ledger = readJson(ledgerPath);
+    ledger.reused['agents:missing-skill'] = 'expected';
+    writeJson(ledgerPath, ledger);
+    const reused = verifyRun(p, 'three', 'gated');
+    assert.equal(reused.verdict, 'blocked');
+    assert.match(reused.problems.join('\n'), /reused skill changed: agents:missing-skill/);
   } finally {
     if (previous === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = previous;
   }
@@ -536,6 +558,13 @@ test('workflow gate detects unledgered nested files and tolerates absent Claude 
   const emptyDigest = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
   const invoke = () => spawnSync(process.execPath, [gate, 'verify', 'test', emptyDigest], { cwd: p, encoding: 'utf8' });
   assert.equal(invoke().status, 0);
+  const skill = '.agents/skills/owned/SKILL.md';
+  writeFile(path.join(p, skill), 'owned');
+  writeJson(path.join(p, '.harness/ledger.json'), { release: 'test', files: { [skill]: hashFile(path.join(p, skill)) }, preexisting: {} });
+  writeFile(path.join(p, '.agents/skills/owned/nested/stray'), 'stray');
+  assert.match(invoke().stderr, /owned\/nested\/stray/);
+  fs.rmSync(path.join(p, '.agents/skills/owned'), { recursive: true });
+  writeJson(path.join(p, '.harness/ledger.json'), { release: 'test', files: {}, preexisting: {} });
   writeFile(path.join(p, '.archon/workflows/harness/node_modules/stray'), 'stray');
   const result = invoke();
   assert.notEqual(result.status, 0);
@@ -624,4 +653,75 @@ test('activation preserves malformed hooks and reports the skip', async () => {
   const result = install(p, rel);
   assert.match(result.skipped.join(), /hooks.json.*invalid JSON/);
   assert.equal(fs.readFileSync(file, 'utf8'), '{invalid');
+});
+
+test('owned skill directories report stray files', async () => {
+  const { dir } = await buildRelease(builderProject());
+  const p = userProject();
+  install(p, dir);
+  for (const base of ['.agents/skills/my-skill', '.claude/skills/my-skill']) {
+    writeFile(path.join(p, base, 'nested/stray'), 'stray');
+    assert.match(verify(p).join('\n'), new RegExp(`${base}/nested/stray`));
+  }
+});
+
+test('invalid hook shapes survive activation and local sync', async () => {
+  const { dir } = await buildRelease(builderProject());
+  for (const content of ['null', '{"hooks":null}', '{"hooks":{"PreToolUse":{}}}']) {
+    const p = userProject();
+    const file = path.join(p, '.codex/hooks.json');
+    writeFile(file, content);
+    assert.match(install(p, dir).skipped.join(), /invalid/);
+    assert.match(syncLocal(p).skipped.join(), /invalid/);
+    assert.equal(fs.readFileSync(file, 'utf8'), content);
+  }
+});
+
+test('malformed hook entries are skipped with an existing recorded hook', async () => {
+  const { dir } = await buildRelease(builderProject());
+  for (const content of ['{"hooks":{"PreToolUse":[null]}}', '{"hooks":{"PreToolUse":[{"hooks":[null]}]}}', '{"hooks":{"PreToolUse":[{"hooks":{}}]}}']) {
+    const p = userProject();
+    const { id } = install(p, dir);
+    const file = path.join(p, '.codex/hooks.json');
+    writeFile(file, content);
+    const local = path.join(p, '.harness/local.json');
+    const recorded = readJson(local);
+    recorded.entries.push({ file: '.codex/hooks.json', kind: 'codex-hook', command: 'old', created: false });
+    writeJson(local, recorded);
+    assert.match(activate(p, id).skipped.join(), /invalid/);
+    writeJson(local, recorded);
+    assert.match(syncLocal(p).skipped.join(), /invalid/);
+    assert.equal(fs.readFileSync(file, 'utf8'), content);
+  }
+});
+
+test('uninstall counts pending-only files', () => {
+  const p = userProject();
+  const file = '.agents/skills/a/SKILL.md';
+  writeFile(path.join(p, file), 'pending');
+  const hash = hashFile(path.join(p, file));
+  writeJson(path.join(p, '.harness/pending.json'), { files: { [file]: [hash] } });
+  assert.equal(uninstall(p).removed, 1);
+});
+
+test('switching targets retains pending hashes before copy', async () => {
+  const b = builderProject();
+  const a = await buildRelease(b);
+  writeFile(path.join(b, 'mine/my-skill/SKILL.md'), 'changed');
+  const manifest = readJson(path.join(b, 'harness.json'));
+  manifest.version = '1.0.1';
+  writeJson(path.join(b, 'harness.json'), manifest);
+  const next = await buildRelease(b);
+  const p = userProject();
+  install(p, a.dir, { activateNow: false });
+  install(p, next.dir, { activateNow: false });
+  const copy = fs.copyFileSync;
+  try {
+    let count = 0;
+    fs.copyFileSync = (...args) => { if (++count === 2) throw new Error('crash A'); return copy(...args); };
+    assert.throws(() => activate(p, a.id), /crash A/);
+    fs.copyFileSync = () => { throw new Error('crash B'); };
+    assert.throws(() => activate(p, next.id), /crash B/);
+  } finally { fs.copyFileSync = copy; }
+  assert.ok(uninstall(p).removed > 0);
 });

@@ -15,7 +15,7 @@ Run everything as `node .harness/bin/task.mjs <command>` from the project root, 
 
 ## The backlog
 
-- `list`, `show <id>`, `status <id>`, `who`, `history`, `groom` read it. Add `--json` for exact output.
+- `list`, `show <id>`, `status <id>`, `who`, `history`, `groom` read it. Add `--json` for exact output, and `--out <file>` to save it; do not use shell redirection, which some shells re-encode.
 - Tasks live in `backlog/tasks/*.md`, a checkout of `hb/backlog`. Edit a task file there, then `save <id>`. Never commit to that folder with git yourself, and never add it to a code branch.
 - State is derived from receipts, never from the file's `status` field. `status <id>` lists every gate and what it still needs.
 

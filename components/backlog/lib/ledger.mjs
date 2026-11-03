@@ -119,35 +119,50 @@ export function casWrite(repo, prepare, { attempts = 3, trailers = {} } = {}) {
 export function dirtyFiles(dir) {
   const res = spawnSync('git', ['status', '--porcelain', '-z', '-uall'], { cwd: dir, encoding: 'utf8' });
   if (res.status !== 0) throw new Error(`git status in ${dir}: ${res.stderr.trim()}`);
-  return res.stdout.split('\0').filter(Boolean).map((l) => l.slice(3));
+  const entries = res.stdout.split('\0').filter(Boolean);
+  const files = [];
+  // A rename or copy entry is followed by its source path, which has no status columns.
+  for (let i = 0; i < entries.length; i++) {
+    files.push(entries[i].slice(3));
+    if (/^[RC]/.test(entries[i])) files.push(entries[++i]);
+  }
+  return files;
 }
 
-// `saved` maps checkout paths to the content this write just committed; those edits may be replaced by the tip.
+export const RECOVERY = (file) => `copy your edit of backlog/${file} aside, run git -C backlog checkout -- ${file} and git -C backlog merge --ff-only ${REMOTE_REF}, then reapply the edit and save`;
+
+// Moves backlog/ to the ledger tip past this write's own changes and keeps every other unsaved edit.
+// `saved` maps checkout paths to the content this write committed (null for a deletion). Another unsaved file the
+// ledger also changed, or a saved file edited again since it was read, keeps the checkout where it is.
+// Returns { state: 'absent' | 'current' | 'behind', conflicts: [path] }.
 export function syncCheckout(repo, saved = new Map()) {
   const dir = path.join(repo, 'backlog');
-  if (!fs.existsSync(path.join(dir, '.git'))) return 'absent';
+  if (!fs.existsSync(path.join(dir, '.git'))) return { state: 'absent', conflicts: [] };
+  const read = (f) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n') : null);
   const dirty = dirtyFiles(dir);
-  if (dirty.length) {
-    // A saved file must match what was committed; a saved deletion (null) must be gone.
-    const committed = dirty.every((f) => saved.has(f) && (saved.get(f) === null
-      ? !fs.existsSync(path.join(dir, f))
-      : fs.existsSync(path.join(dir, f)) && fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n') === saved.get(f)));
-    if (!committed) return 'behind (unsaved edits)';
-    git(dir, ['reset', '-q', '--hard', REMOTE_REF]);
-    return 'current';
+  const ours = dirty.filter((f) => saved.has(f) && read(f) === saved.get(f));
+  const changed = new Set(git(dir, ['diff', '--name-only', '-z', 'HEAD', REMOTE_REF]).out.split('\0').filter(Boolean));
+  const conflicts = dirty.filter((f) => changed.has(f) && !ours.includes(f));
+  if (conflicts.length) return { state: 'behind', conflicts };
+  const put = (f, content) => (content === null ? fs.rmSync(path.join(dir, f), { force: true }) : fs.writeFileSync(path.join(dir, f), content));
+  for (const f of ours) {
+    if (git(dir, ['cat-file', '-e', `HEAD:${f}`], { allowFail: true }).ok) git(dir, ['checkout', '-q', 'HEAD', '--', f]);
+    else put(f, null);
   }
   const res = git(dir, ['merge', '--ff-only', '-q', REMOTE_REF], { allowFail: true });
-  return res.ok ? 'current' : 'behind';
+  if (res.ok) return { state: 'current', conflicts: [] };
+  for (const f of ours) put(f, saved.get(f));
+  return { state: 'behind', conflicts: dirty.filter((f) => res.err.includes(f)) };
 }
 
 export function ensureCheckout(repo) {
   const dir = path.join(repo, 'backlog');
   setExclude(repo, '/backlog/');
-  if (fs.existsSync(path.join(dir, '.git'))) return syncCheckout(repo);
+  if (fs.existsSync(path.join(dir, '.git'))) return syncCheckout(repo).state;
   if (fs.existsSync(dir) && fs.readdirSync(dir).length) throw new Error(`${dir} exists and is not the ledger checkout`);
   if (!git(repo, ['rev-parse', '-q', '--verify', `refs/heads/${BRANCH}`], { allowFail: true }).ok) git(repo, ['branch', '-q', BRANCH, REMOTE_REF]);
   git(repo, ['worktree', 'add', '-q', dir, BRANCH]);
-  return syncCheckout(repo);
+  return syncCheckout(repo).state;
 }
 
 export function setExclude(repo, line) {

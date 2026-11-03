@@ -134,6 +134,13 @@ describe('harness-adjudicate confirmation', () => {
     assert.match(confirm(p, a, 'claude:coord', { digest: sha('other'), fail: true }), /not the inspected/);
     assert.match(confirm(p, a, 'claude:coord', { subject: 'code', fail: true }), /subject task, expected code/);
     assert.match(confirm(p, a, 'codex:w1', { fail: true }), /codex:w1 is not the coordinator/);
+    // A dry run of a valid confirmation reports the adjudication and writes nothing.
+    const dryArgs = ['adjudicate', 'DH-1', '--run', a.run, '--subject', 'task', '--proposal', a.file, '--digest', a.digest, '--artifacts', a.art, '--dry-run'];
+    assert.match(task(p, dryArgs, { as: 'claude:coord' }), /^dry run: would write/);
+    const dry = task(p, [...dryArgs, '--json'], { as: 'claude:coord' });
+    assert.equal(dry.command, 'adjudicate');
+    assert.deepEqual(dry.receipts.map((r) => r.receipt.type), ['adjudication']);
+    assert.equal(tip(p), before);
     task(p, ['delegate', 'DH-1', '--role', 'coordinator', '--delegate', 'codex:d', '--channel', 'x'], { as: 'claude:coord' });
     assert.match(confirm(p, a, 'codex:d', { fail: true }), /not the coordinator/, 'only a human coordinator can delegate');
     task(p, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });

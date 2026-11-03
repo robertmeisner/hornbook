@@ -120,8 +120,9 @@ export const delegated = (delegations, role, actor, task) => delegations.some((r
   && (r.scope === '*' || r.scope === task.id) && r.actor.kind === 'human' && r.actor.id === task.meta[role]);
 
 // Receipts that count, in ledger order. Invalid, unauthorised and paused-period receipts are ignored and reported.
-// `globals` holds ledger-wide receipts such as delegations with scope "*".
-export function validReceipts(list, task, globals = []) {
+// `globals` holds ledger-wide receipts such as delegations with scope "*". `finished(release)` says whether a release
+// ended finished work; such a release only ends the claim and keeps everything recorded before it.
+export function validReceipts(list, task, globals = [], { finished = () => false } = {}) {
   let valid = [];
   let legacy = null;
   let paused = false;
@@ -150,12 +151,33 @@ export function validReceipts(list, task, globals = []) {
     } else if (r.type === 'release') {
       const holder = activeClaim(valid, legacy).claim?.actor.id;
       if (![holder, meta.coordinator, meta.po].includes(r.actor.id)) { skip(r, `${r.actor.id} may not release`); continue; }
+      if (finished(r)) { valid.push({ ...r, finished: true }); continue; }
       valid = invalidate(valid, 'IMPLEMENTING', { readyToo: true }); drop('READY');
     } else if (r.type === 'checkpoint' && r.condition === 'PAUSED') paused = true;
     if (r.type === 'migrated') legacy = r;
     valid.push(r);
   }
   return { valid, legacy, ignored, paused };
+}
+
+// A release is finished when the task, derived from the ledger facts recorded before it, is at VERIFY or later.
+// Refs and the repository are not read, so a later push, a deleted branch or a missing object cannot change it.
+// Each prefix is strictly shorter, so nested classification ends; prefixes share the parent's cache.
+function classifyRelease(model, id, release) {
+  const cache = (model.releaseClass ??= new Map());
+  if (cache.has(release.file)) return cache.get(release.file);
+  const before = (l) => (l ?? []).filter((r) => r.order < release.order);
+  const prefix = { ...model, refs: new Map(), releaseClass: cache, receipts: new Map([[id, before(model.receipts.get(id))], ['*', before(model.receipts.get('*'))]]) };
+  const { stage } = deriveTask(prefix, id, { repo: null, memo: new Map(), stack: new Set(), ledgerOnly: true });
+  const finished = STAGE[stage] >= STAGE.VERIFY;
+  cache.set(release.file, finished);
+  return finished;
+}
+
+// The receipts that count for one task, with each release classified. Needs no repository.
+export function countedReceipts(model, id) {
+  const res = validReceipts(model.receipts.get(id) ?? [], model.tasks.get(id), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r) });
+  return { ...res, finished: new Set(res.valid.filter((r) => r.finished).map((r) => r.file)) };
 }
 
 // Open material findings as selection entries. The last disposition of a finding wins; deferred never resolves it.
@@ -195,23 +217,30 @@ function patchId(repo, a, b) {
 }
 
 // The first claim since the last release wins; a later claim by another actor is superseded.
+// A finished release ends the claim but keeps it as `released`, which only the IMPLEMENTING gate reads.
 export function activeClaim(valid, legacy) {
   let claim = null;
   let superseded = [];
+  let released = null;
+  let lastRelease = null;
   for (const r of valid) {
-    if (r.type === 'release') { claim = null; superseded = []; }
+    if (r.type === 'release') { released = r.finished ? claim ?? released : null; claim = null; superseded = []; lastRelease = r; }
     if (r.type !== 'claim') continue;
-    if (!claim) claim = r;
+    if (!claim) { claim = r; released = null; }
     else if (r.actor.id !== claim.actor.id) superseded.push(r.file);
   }
   if (!claim && legacy?.claim && STAGE[legacy.legacyStage] >= STAGE.IMPLEMENTING) {
-    claim = { ...legacy.claim, type: 'claim', actor: { id: legacy.claim.implementer }, file: legacy.file, order: legacy.order, at: legacy.at, legacy: true };
+    const old = { ...legacy.claim, type: 'claim', actor: { id: legacy.claim.implementer }, file: legacy.file, order: legacy.order, at: legacy.at, legacy: true };
+    if (!lastRelease || lastRelease.order < legacy.order) claim = old;
+    else if (lastRelease.finished) released ??= old;
   }
-  return { claim, superseded };
+  return { claim, superseded, released };
 }
 
-// Returns { stage, condition, gates, claim, inputs } for one task.
-export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set() } = {}) {
+// Returns { stage, condition, gates, claim, released, inputs } for one task.
+// `ledgerOnly` derives from receipts alone (release classification): dependencies are not checked, the task head is the
+// last run's head (or the last reviewed head without runs), and VERIFY does not compare that head with the reviewed one.
+export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(), ledgerOnly = false } = {}) {
   if (memo.has(id)) return memo.get(id);
   const task = model.tasks.get(id);
   if (!task) throw new Error(`no task ${id}`);
@@ -219,7 +248,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   stack.add(id);
   const list = model.receipts.get(id) ?? [];
   const globals = model.receipts.get('*') ?? [];
-  const { valid, legacy, ignored, paused } = validReceipts(list, task, globals);
+  const { valid, legacy, ignored, paused } = countedReceipts(model, id);
   const delegations = [...globals, ...valid].filter((r) => r.type === 'delegation');
   const V = task.version;
   const legacyAt = (stage) => legacy && STAGE[legacy.legacyStage] >= STAGE[stage] && (!legacy.taskVersion || legacy.taskVersion === V);
@@ -278,24 +307,26 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   }
 
   // IMPLEMENTING
-  const { claim, superseded } = activeClaim(valid, legacy);
+  const { claim, superseded, released } = activeClaim(valid, legacy);
+  // The claim a finished release ended still shows the work was implemented.
+  const held = claim ?? released;
   const claims = of('claim');
   const batchBaseline = legacy?.claim?.baseline ?? claims[0]?.baseline ?? null;
   if (ok) {
-    if (legacyAt('IMPLEMENTING') && claim) ok = gate('IMPLEMENTING', [], { legacy: true });
+    if (legacyAt('IMPLEMENTING') && held) ok = gate('IMPLEMENTING', [], { legacy: true });
     else {
       const reasons = [];
-      for (const dep of task.meta.dependencies ?? []) {
+      for (const dep of ledgerOnly ? [] : task.meta.dependencies ?? []) {
         if (of('dependency-override', (r) => r.dependency === dep).length) continue;
         if (!model.tasks.has(dep)) { reasons.push(`dependency ${dep} does not exist`); continue; }
         const d = deriveTask(model, dep, { repo, memo, stack });
         if (d.stage !== 'DONE') reasons.push(`dependency ${dep} is ${d.cycle ? 'in a cycle' : d.stage}`);
       }
-      if (!claim) reasons.push('no active claim');
+      if (!held) reasons.push('no active claim');
       else {
-        if (!claim.legacy && claim.taskVersion !== V) reasons.push('the claim is for another version');
-        if (claim.branch !== `hb/task/${id}`) reasons.push(`the claim names branch ${claim.branch}, not hb/task/${id}`);
-        if (!claim.legacy && !matchesResponsibility(claim.actor, task.meta.implementer)) reasons.push(`${claim.actor.id} does not match implementer ${task.meta.implementer}`);
+        if (!held.legacy && held.taskVersion !== V) reasons.push('the claim is for another version');
+        if (held.branch !== `hb/task/${id}`) reasons.push(`the claim names branch ${held.branch}, not hb/task/${id}`);
+        if (!held.legacy && !matchesResponsibility(held.actor, task.meta.implementer)) reasons.push(`${held.actor.id} does not match implementer ${task.meta.implementer}`);
       }
       ok = gate('IMPLEMENTING', reasons);
     }
@@ -304,7 +335,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // REVIEW
   const branchRef = `refs/remotes/origin/hb/task/${id}`;
   const runHead = last(of('run'))?.head ?? null;
-  const taskHead = gitSha(model, branchRef) || runHead;
+  const reviewedHeads = () => [...of('review'), ...of('recheck', (r) => r.subject === 'code')].sort((a, b) => a.order - b.order);
+  const taskHead = ledgerOnly ? runHead ?? last(reviewedHeads())?.head ?? null : gitSha(model, branchRef) || runHead;
   inputs.taskBranch = taskHead;
   if (ok) {
     const reasons = [];
@@ -319,7 +351,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   }
 
   // VERIFY
-  const implementers = new Set([claim?.actor?.id, ...claims.map((c) => c.actor.id), ...of('run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
+  const implementers = new Set([held?.actor?.id, ...claims.map((c) => c.actor.id), ...of('run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
   // Every independent review of the whole batch counts, so a second reviewer's findings are adjudicated too.
   const batchReviews = of('review', (r) => r.base === batchBaseline);
   const reviews = batchReviews.filter((r) => !implementers.has(r.actor.id));
@@ -337,7 +369,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     else {
       for (const r of branchRechecks) if (implementers.has(r.actor.id)) reasons.push(`${r.file}: recheck by an implementer`);
       if (open.code.length) reasons.push(`unadjudicated material findings: ${openText(open.code)}`);
-      if (taskHead && reviewedHead !== taskHead) reasons.push(`task branch head ${taskHead.slice(0, 12)} is not covered by a review or recheck`);
+      if (!ledgerOnly && taskHead && reviewedHead !== taskHead) reasons.push(`task branch head ${taskHead.slice(0, 12)} is not covered by a review or recheck`);
     }
     ok = gate('VERIFY', reasons);
   }
@@ -395,7 +427,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
   const worked = list.some((r) => r.type !== 'migrated') || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
-  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, claim: claim && summarizeClaim(claim), superseded, ignored, batchBaseline, reviewedHead, inputs, open };
+  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, claim: claim && summarizeClaim(claim), released: released && summarizeClaim(released), superseded, ignored, batchBaseline, reviewedHead, inputs, open };
   stack.delete(id);
   memo.set(id, result);
   return result;
@@ -415,3 +447,60 @@ export function snapshotFile(task) {
   return [`versions/${task.version}.json`, `${JSON.stringify({ version: task.version, values: normativeValues(task) }, null, 2)}\n`];
 }
 
+// --- regression guard ---
+
+// The explicit reopens a write may make for one task, in order of precedence.
+const reopenReason = (id, own, versionChanged) => (own.some((a) => a.type === 'owner-decision' && a.outcome === 'reject' && a.counted) ? 'owner reject'
+  : own.some((a) => a.type === 'scope-change' && a.counted) ? 'scope-change'
+  : versionChanged.has(id) ? 'new task version'
+  : own.some((a) => a.type === 'release' && a.counted && !a.finished) ? 'unfinished release' : null);
+
+// Decides which stage changes a write may make. `before` and `after` map task ids to stages; tasks missing from
+// either side are new or gone and not compared. Returns every change with its reason (null when forward) and the refused ones.
+export function stageGuard({ before, after, ids, added, versionChanged = new Set(), dependencies = new Map() }) {
+  const changes = [];
+  for (const id of [...ids].sort()) {
+    const [from, to] = [before.get(id), after.get(id)];
+    if (!from || !to || from === to) continue;
+    const back = STAGE[to] < STAGE[from];
+    const reason = back ? reopenReason(id, added.filter((a) => a.task === id), versionChanged) : null;
+    changes.push({ task: id, from, to, reason, back });
+  }
+  // A dependent that moved back because a (transitive) dependency was explicitly reopened is allowed too.
+  const reopened = new Set(changes.filter((c) => c.back && c.reason).map((c) => c.task));
+  const dependsOnReopened = (id, seen = new Set()) => (dependencies.get(id) ?? []).some((d) => !seen.has(d) && (seen.add(d), reopened.has(d) || dependsOnReopened(d, seen)));
+  for (const c of changes) if (c.back && !c.reason && dependsOnReopened(c.task)) c.reason = 'dependency reopened';
+  const types = [...new Set(added.map((a) => a.type))].sort();
+  return {
+    changes: changes.map(({ back, ...c }) => c),
+    refused: changes.filter((c) => c.back && !c.reason).map(({ task, from, to }) => ({ task, from, to, types })),
+  };
+}
+
+// What stageGuard compares for one write: the tasks it touches and their dependents (every task for a "*" receipt),
+// the receipts it adds, as counted in the model after it, and the tasks whose version it changes.
+// `derive(model, id)` gives the derived task; write() passes the models' own derivation.
+export function guardInput(before, after, changes, derive = (m, id) => (m.derived ? m.derived(id) : deriveTask(m, id))) {
+  const added = [];
+  const touched = new Set();
+  let everyTask = false;
+  for (const [f, c] of changes) {
+    if (f.startsWith('receipts/') && c !== null) {
+      const r = JSON.parse(c);
+      if (r.task === '*') { everyTask = true; added.push({ task: '*', type: r.type, outcome: r.outcome ?? null, file: f, counted: false, finished: false }); continue; }
+      touched.add(r.task);
+      const counted = after.tasks.has(r.task) ? countedReceipts(after, r.task) : { valid: [], finished: new Set() };
+      added.push({ task: r.task, type: r.type, outcome: r.outcome ?? null, file: f, counted: counted.valid.some((v) => v.file === f), finished: counted.finished.has(f) });
+    }
+    for (const m of [before, after]) for (const t of m.tasks.values()) if (t.file === f) touched.add(t.id);
+  }
+  const dependencies = new Map([...after.tasks.values()].map((t) => [t.id, t.meta.dependencies ?? []]));
+  const ids = new Set(everyTask ? [...before.tasks.keys(), ...after.tasks.keys()] : touched);
+  for (let grew = !everyTask; grew;) {
+    grew = false;
+    for (const [id, deps] of dependencies) if (!ids.has(id) && deps.some((d) => ids.has(d))) { ids.add(id); grew = true; }
+  }
+  const stages = (m) => new Map([...ids].filter((id) => m.tasks.has(id)).map((id) => [id, derive(m, id).stage]));
+  const versionChanged = new Set([...ids].filter((id) => before.tasks.has(id) && after.tasks.has(id) && before.tasks.get(id).version !== after.tasks.get(id).version));
+  return { before: stages(before), after: stages(after), ids, added, versionChanged, dependencies };
+}

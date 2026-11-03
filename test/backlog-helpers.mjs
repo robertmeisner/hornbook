@@ -31,12 +31,18 @@ export function clone(root, remote, name) {
   return dir;
 }
 
+// Runs the task script and returns its exit status and both streams.
+export function run(project, args, { as, env = {} } = {}) {
+  const full = [...args, ...(as ? ['--as', as] : [])];
+  return spawnSync(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...full], {
+    cwd: project, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', ...env },
+  });
+}
+
 // Runs the task script; returns parsed JSON for --json calls.
 export function task(project, args, { as, env = {}, fail = false, anyExit = false } = {}) {
   const full = [...args, ...(as ? ['--as', as] : [])];
-  const res = spawnSync(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...full], {
-    cwd: project, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', ...env },
-  });
+  const res = run(project, args, { as, env });
   if (anyExit) return JSON.parse(res.stdout);
   if (fail) {
     if (res.status === 0) throw new Error(`expected failure: task ${full.join(' ')}\n${res.stdout}`);
@@ -108,4 +114,51 @@ export function makeReady(project, id) {
   const g = task(project, ['history', '--task', id, '--json']).history.find((r) => r.type === 'grill').receipt;
   task(project, ['record', id, 'adjudication', '--file', writeJsonFile(tmp, 'a.json', { subject: 'task', dispositions: [{ receipt: g, finding: 'F1', disposition: 'accepted', note: 'no change needed' }] })], { as: 'claude:coord' });
   task(project, ['ready', id, '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
+}
+
+export const stageOf = (project, id) => task(project, ['status', id, '--json']).stage;
+
+// Moves a claimed task forward one stage at a time until it reaches `to`, the way the flow test does.
+// Each commit gets a run receipt from the claimant, as hb run records it; `runs: false` follows the manual flow.
+export function advance(project, id, to, { runs = true } = {}) {
+  const t = tmp();
+  const file = `${task(project, ['show', id, '--json']).meta.paths[0]}/${id}.txt`;
+  const steps = {
+    IMPLEMENTING: () => {
+      const head = commitOnTaskBranch(project, id, file);
+      const s = task(project, ['status', id, '--json']);
+      const claimant = (s.claim ?? s.released).actor.id;
+      if (runs) task(project, ['record', id, 'run', '--file', writeJsonFile(t, 'run.json', { run: `run-${head.slice(0, 8)}`, head, verdict: 'pass', claimant, role: 'implementer' })], { as: claimant });
+    },
+    REVIEW: () => {
+      const base = task(project, ['status', id, '--json']).batchBaseline;
+      const head = git(project, 'rev-parse', `origin/hb/task/${id}`);
+      task(project, ['record', id, 'review', '--file', writeJsonFile(t, 'r.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
+    },
+    VERIFY: () => {
+      const reviewedHead = git(project, 'rev-parse', `origin/hb/task/${id}`);
+      git(project, 'checkout', '-q', 'main');
+      git(project, 'pull', '-q', 'origin', 'main');
+      const before = git(project, 'rev-parse', 'HEAD');
+      git(project, 'merge', '-q', '--squash', `origin/hb/task/${id}`);
+      git(project, 'commit', '-qm', `integrate ${id}`);
+      git(project, 'push', '-q', 'origin', 'main');
+      const integrated = git(project, 'rev-parse', 'HEAD');
+      task(project, ['record', id, 'verify', '--file', writeJsonFile(t, 'v.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead, checks: [{ name: 'test', exitCode: 0 }] })], { as: 'claude:coord' });
+    },
+    ACCEPTANCE: () => task(project, ['accept', id, '--channel', 'chat: accepted'], { as: 'human:robert' }),
+  };
+  for (let s = stageOf(project, id); s !== to; s = stageOf(project, id)) {
+    if (!steps[s]) throw new Error(`cannot advance ${id} from ${s} to ${to}`);
+    steps[s]();
+  }
+}
+
+export const ledgerTip = (remote) => git(remote, 'rev-parse', 'refs/heads/hb/backlog');
+
+// A second clone of the same remote derives the same tasks and stages.
+export function sameInClone(root, remote, project) {
+  const other = clone(root, remote, `c${Date.now()}`);
+  const rows = (p) => task(p, ['list', '--json']).tasks.map((r) => [r.id, r.stage]);
+  return [rows(project), rows(other)];
 }

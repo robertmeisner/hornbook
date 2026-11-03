@@ -52,6 +52,8 @@ function plan(project, desired, ledger, force, pending) {
   const conflicts = [];
   const adopt = new Set();
   const roots = new Set();
+  const owned = new Set([...Object.keys(ledger.files), ...Object.keys(pending?.files ?? {})]);
+  const matches = (rel, hash) => [ledger.files[rel], ...[pending?.files?.[rel] ?? []].flat()].includes(hash);
   for (const [rel, src] of desired) {
     const target = path.join(project, rel);
     const want = hashFile(src);
@@ -63,18 +65,18 @@ function plan(project, desired, ledger, force, pending) {
       if (ledger.preexisting?.[rel] || (!ledger.files[rel] && !pending?.files?.[rel])) preexisting[rel] = want;
       continue;
     }
-    if (!ledger.files[rel]) conflicts.push(`collision: ${rel} exists and is not owned by the harness`);
-    else if (ledger.files[rel] !== have && !force) conflicts.push(`modified: ${rel} was edited after activation`);
+    if (!owned.has(rel)) conflicts.push(`collision: ${rel} exists and is not owned by the harness`);
+    else if (!matches(rel, have) && !force) conflicts.push(`modified: ${rel} was edited after activation`);
   }
   for (const root of roots) {
     for (const f of walk(path.join(project, root))) {
       const rel = `${root}/${f}`;
-      if (!desired.has(rel) && !ledger.files[rel]) conflicts.push(`collision: ${rel} is not owned by the harness`);
+      if (!desired.has(rel) && !owned.has(rel)) conflicts.push(`collision: ${rel} is not owned by the harness`);
     }
   }
-  const stale = Object.keys(ledger.files).filter((rel) => !desired.has(rel) && exists(path.join(project, rel)));
+  const stale = [...owned].filter((rel) => !desired.has(rel) && exists(path.join(project, rel)));
   for (const rel of stale) {
-    if (hashFile(path.join(project, rel)) !== ledger.files[rel] && !force) conflicts.push(`modified: ${rel} was edited after activation`);
+    if (!matches(rel, hashFile(path.join(project, rel))) && !force) conflicts.push(`modified: ${rel} was edited after activation`);
   }
   return { conflicts, stale, adopt, preexisting };
 }
@@ -166,9 +168,23 @@ function revertEntries(project, entries, warnings, skipHook = false) {
   }
 }
 
-function applyLocal(project, release, dir, skipHook = false) {
+function hookInvalid(project) {
+  const file = path.join(project, '.codex/hooks.json');
+  if (!exists(file)) return false;
+  try {
+    const data = readJson(file);
+    const object = (value) => value && typeof value === 'object' && !Array.isArray(value);
+    const list = data?.hooks?.PreToolUse;
+    if (!object(data) || (data.hooks !== undefined && !object(data.hooks))) return true;
+    if (list === undefined) return false;
+    return !Array.isArray(list) || list.some((entry) => !object(entry) ||
+      (entry.hooks !== undefined && (!Array.isArray(entry.hooks) || entry.hooks.some((hook) => !object(hook)))));
+  } catch { return true; }
+}
+
+function applyLocal(project, release, dir, skipHook = hookInvalid(project)) {
   revertEntries(project, readLocal(project).entries, [], skipHook);
-  const skipped = skipHook ? ['.codex/hooks.json is invalid JSON; hook not added'] : [];
+  const skipped = skipHook ? ['.codex/hooks.json is invalid JSON or has invalid shape; hook not added'] : [];
   const entries = [];
   if (release.agents.includes('codex')) {
     const policy = fs.readFileSync(path.join(dir, 'policy.md'), 'utf8');
@@ -202,16 +218,14 @@ export function activate(project, id, { force = false, action = 'activate' } = {
   const ledger = readLedger(project);
   const { files: desired, reused } = desiredFiles(release, dir);
   const pending = readJson(pendingFile(project), null);
-  const prior = pending?.target === id ? pending : null;
+  const prior = pending;
   const { conflicts, stale, adopt, preexisting } = plan(project, desired, ledger, force, prior);
   if (conflicts.length) throw new Error(`activation refused, nothing written:\n  ${conflicts.join('\n  ')}`);
 
   const active = readActive(project);
-  const hookFile = path.join(project, '.codex/hooks.json');
-  let skipHook = false;
-  if (exists(hookFile)) { try { readJson(hookFile); } catch { skipHook = true; } }
+  const skipHook = hookInvalid(project);
   const writes = { ...(prior?.files ?? {}) };
-  for (const [rel, src] of desired) if (!preexisting[rel]) writes[rel] = hashFile(src);
+  for (const [rel, src] of desired) if (!preexisting[rel]) writes[rel] = [...new Set([...[writes[rel] ?? []].flat(), hashFile(src)])];
   writeJson(pendingFile(project), { target: id, from: active.release, action, files: writes });
   writeFile(path.join(stateDir(project), '.gitignore'), HARNESS_GITIGNORE);
   for (const rel of stale) {
@@ -273,13 +287,15 @@ export function rollback(project, { to, force = false } = {}) {
 export function uninstall(project) {
   const ledger = readLedger(project);
   const kept = [];
+  let removed = 0;
   const pending = readJson(pendingFile(project), null);
   const files = new Set([...Object.keys(ledger.files), ...Object.keys(pending?.files ?? {})]);
   for (const rel of files) {
     const file = path.join(project, rel);
     if (!exists(file)) continue;
-    if (![ledger.files[rel], pending?.files?.[rel]].includes(hashFile(file))) { kept.push(rel); continue; }
+    if (![ledger.files[rel], ...[pending?.files?.[rel] ?? []].flat()].includes(hashFile(file))) { kept.push(rel); continue; }
     fs.rmSync(file);
+    removed++;
     pruneEmptyDirs(project, rel);
   }
   revertEntries(project, readLocal(project).entries, kept);
@@ -287,14 +303,22 @@ export function uninstall(project) {
   setGitExclude(project, '.codex/config.toml', false);
   setGitExclude(project, '.codex/hooks.json', false);
   fs.rmSync(stateDir(project), { recursive: true, force: true });
-  return { removed: Object.keys(ledger.files).length - kept.length, kept };
+  return { removed, kept };
 }
 
 // Differences between the ledger and the project; empty means no drift.
-export function surfaceFiles(project) {
+export function surfaceFiles(project, ledger = readLedger(project)) {
   const root = path.join(project, '.claude/skills');
   const skills = exists(root) ? fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [];
-  return ['.archon/workflows/harness', ...skills].flatMap((r) => walk(path.join(project, r), new Set()).map((f) => `${r}/${f}`));
+  const owned = Object.keys({ ...ledger.files, ...ledger.preexisting }).map(OWN_ROOTS).filter(Boolean);
+  return [...new Set(['.archon/workflows/harness', ...skills, ...owned])].flatMap((r) => walk(path.join(project, r), new Set()).map((f) => `${r}/${f}`));
+}
+
+export function verifyReused(ledger) {
+  return Object.entries(ledger.reused).flatMap(([key, hash]) => {
+    const [surface, name] = key.split(':');
+    return userSkillHash(surface, name) !== hash ? [`reused skill changed: ${key}`] : [];
+  });
 }
 
 export function verify(project) {
@@ -306,10 +330,7 @@ export function verify(project) {
     else if (hashFile(file) !== hash) problems.push(`modified: ${rel}`);
   }
   for (const rel of surfaceFiles(project)) if (!ledger.files[rel] && !ledger.preexisting?.[rel]) problems.push(`unowned: ${rel}`);
-  for (const [key, hash] of Object.entries(ledger.reused)) {
-    const [surface, name] = key.split(':');
-    if (userSkillHash(surface, name) !== hash) problems.push(`reused skill changed: ${key}`);
-  }
+  problems.push(...verifyReused(ledger));
   if (exists(pendingFile(project))) problems.push(`interrupted activation: ${readJson(pendingFile(project)).target}`);
   return problems;
 }

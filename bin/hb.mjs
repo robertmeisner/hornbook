@@ -124,7 +124,7 @@ const commands = {
   async run() {
     await recoverRelease(project);
     const actor = opts.as ?? process.env.HB_ACTOR;
-    const r = opts.check ? checkRun(project, opts.check, actor)
+    const r = opts.check ? await checkRun(project, opts.check, actor)
       : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor });
     show({ run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: r.tokens, recorded: r.recorded });
     if (r.verdict === 'paused') console.log(`paused for a decision: open http://localhost:3090/console/r/${r.run}, then run hb run --check ${r.run} --as <you>`);

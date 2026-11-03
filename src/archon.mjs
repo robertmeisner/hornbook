@@ -97,12 +97,15 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     base = `hb/task/${task}`;
   } else if (task) message = `${task} ${message ?? ''}`.trim();
   const where = noWorktree ? ['--no-worktree'] : ['--branch', branch ?? `hb/${workflow}-${Date.now()}`, '--base', base];
-  const log = path.join(project, '.harness', `last-run.log`);
+  const log = path.join(project, '.harness', `last-run-${process.pid}.log`);
+  let runId = null;
   const code = await new Promise((resolve, reject) => {
     const child = spawn(bin, ['workflow', 'run', workflow, ...where, message], { cwd: project, env: archonEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
     const out = fs.createWriteStream(log);
     const tail = (d) => {
       out.write(d);
+      // This process's own run id, so concurrent runs of one workflow are never confused.
+      runId ??= d.toString().match(/logs[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl/)?.[1] ?? null;
       for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
     };
     child.stdout.on('data', tail);
@@ -110,15 +113,28 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     child.on('error', reject);
     child.on('close', resolve);
   });
-  const run_ = archonJson(project, ['workflow', 'runs']).runs.find((r) => !before.has(r.id) && r.workflow_name === workflow);
-  if (!run_) throw new Error(`no run recorded; see ${log}`);
-  const record = verifyRun(project, run_.id, workflow);
+  const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow);
+  const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
+  if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);
+  await settle(project, id);
+  const record = verifyRun(project, id, workflow);
   const recorded = task && record.status !== 'paused' ? recordRun(project, record, actor) : null;
   return { ...record, exitCode: code, recorded };
 }
 
+// The CLI can exit before the run's final status is written; wait briefly for a settled status.
+async function settle(project, runId, ms = 60000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const { status } = archonJson(project, ['workflow', 'get', runId]);
+    if (!['running', 'pending', 'queued'].includes(status) || Date.now() > end) return status;
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+}
+
 // Re-checks a run after a decision, then records its receipts on the ledger.
-export function checkRun(project, runId, actor) {
+export async function checkRun(project, runId, actor) {
+  await settle(project, runId);
   const detail = archonJson(project, ['workflow', 'get', runId]);
   const record = verifyRun(project, runId, detail.workflow_name);
   return { ...record, recorded: record.status === 'paused' ? null : recordRun(project, record, actor) };

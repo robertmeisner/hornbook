@@ -294,7 +294,7 @@ export function uninstall(project) {
 export function surfaceFiles(project) {
   const root = path.join(project, '.claude/skills');
   const skills = exists(root) ? fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [];
-  return ['.archon/workflows/harness', ...skills].flatMap((r) => walk(path.join(project, r)).map((f) => `${r}/${f}`));
+  return ['.archon/workflows/harness', ...skills].flatMap((r) => walk(path.join(project, r), new Set()).map((f) => `${r}/${f}`));
 }
 
 export function verify(project) {

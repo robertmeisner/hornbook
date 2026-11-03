@@ -129,9 +129,11 @@ function write(opts, actor, prepare, saved) {
 
 // --- output ---
 
+// --out writes the bytes itself, because shells re-encode redirects (PowerShell 5.1 writes UTF-16).
 function print(opts, data, text) {
-  if (opts.json) process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
-  else process.stdout.write(`${typeof text === 'function' ? text(data) : text ?? JSON.stringify(data, null, 2)}\n`);
+  const out = opts.json ? `${JSON.stringify(data, null, 2)}\n` : `${typeof text === 'function' ? text(data) : text ?? JSON.stringify(data, null, 2)}\n`;
+  if (opts.out) fs.writeFileSync(opts.out, out);
+  else process.stdout.write(out);
 }
 
 const gateText = (d) => d.gates.map((g) => `  ${g.ok ? 'ok  ' : 'todo'} ${g.into}${g.legacy ? ' (legacy, unverified)' : ''}${g.reasons.length ? `: ${g.reasons.join('; ')}` : ''}`).join('\n');

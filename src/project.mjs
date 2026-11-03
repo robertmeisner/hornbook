@@ -16,7 +16,7 @@ export const releasePath = (p, id) => path.join(releasesDir(p), id);
 
 const BLOCK_START = '# >>> dev-harness (managed, regenerated on activation)';
 const BLOCK_END = '# <<< dev-harness';
-const OWN_ROOTS = (rel) => rel.match(/^(\.claude\/skills\/[^/]+|\.agents\/skills\/[^/]+|\.archon\/workflows\/harness)\//)?.[1];
+const OWN_ROOTS = (rel) => rel.match(/^(\.claude\/skills\/[^/]+|\.agents\/skills\/[^/]+|\.archon\/workflows\/harness|\.harness\/bin|\.harness\/rules\/[^/]+)\//)?.[1];
 
 function userSkillHash(surface, name) {
   const dir = path.join(userHome(), surface === 'claude' ? '.claude/skills' : '.agents/skills', name);
@@ -32,6 +32,8 @@ function desiredFiles(release, dir) {
   };
   add('.claude/skills', 'claude');
   add('.archon/workflows/harness', 'archon/harness');
+  add('.harness/bin', 'bin');
+  add('.harness/rules', 'rules');
   for (const [name, s] of Object.entries(release.skills)) {
     const src = path.join(dir, 'skills', name);
     const hash = treeHash(src);
@@ -246,7 +248,7 @@ export function activate(project, id, { force = false, action = 'activate' } = {
   const { skipped } = applyLocal(project, release, dir, skipHook);
 
   writeJson(ledgerFile(project), { release: id, files: owned, preexisting, reused });
-  const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString() }];
+  const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}) }];
   writeJson(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, previous: active.release === id ? active.previous ?? null : active.release, history });
   fs.rmSync(pendingFile(project));
   return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)) };
@@ -304,7 +306,14 @@ export function uninstall(project) {
   setGitExclude(project, '**/.harness/local.json', false);
   setGitExclude(project, '.codex/config.toml', false);
   setGitExclude(project, '.codex/hooks.json', false);
-  fs.rmSync(stateDir(project), { recursive: true, force: true });
+  // Edited owned files under .harness/ are kept, so only the rest of the state goes.
+  const keep = new Set(kept.filter((rel) => rel.startsWith('.harness/')));
+  for (const rel of walk(stateDir(project), new Set()).map((f) => `.harness/${f}`)) {
+    if (keep.has(rel)) continue;
+    fs.rmSync(path.join(project, rel), { force: true });
+    pruneEmptyDirs(project, rel);
+  }
+  if (!keep.size) fs.rmSync(stateDir(project), { recursive: true, force: true });
   return { removed, kept };
 }
 
@@ -313,7 +322,9 @@ export function surfaceFiles(project, ledger = readLedger(project)) {
   const root = path.join(project, '.claude/skills');
   const skills = exists(root) ? fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('hb-')).map((e) => `.claude/skills/${e.name}`) : [];
   const owned = Object.keys({ ...ledger.files, ...ledger.preexisting }).map(OWN_ROOTS).filter(Boolean);
-  return [...new Set(['.archon/workflows/harness', ...skills, ...owned])].flatMap((r) => walk(path.join(project, r), new Set()).map((f) => `${r}/${f}`));
+  const rulesRoot = path.join(project, '.harness/rules');
+  const rules = exists(rulesRoot) ? fs.readdirSync(rulesRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => `.harness/rules/${e.name}`) : [];
+  return [...new Set(['.archon/workflows/harness', '.harness/bin', ...rules, ...skills, ...owned])].flatMap((r) => walk(path.join(project, r), new Set()).map((f) => `${r}/${f}`));
 }
 
 export function verifyReused(ledger) {

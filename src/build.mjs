@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LOCK, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
@@ -51,6 +51,7 @@ function copyComponent({ root, files }, dest, overlay = {}) {
 function coreDigest(releaseDir) {
   const entries = [];
   for (const f of walk(path.join(releaseDir, 'claude'))) entries.push([`.claude/skills/${f}`, path.join(releaseDir, 'claude', f)]);
+  for (const root of ['bin', 'rules']) for (const f of walk(path.join(releaseDir, root))) entries.push([`.harness/${root}/${f}`, path.join(releaseDir, root, f)]);
   const shared = path.join(releaseDir, 'archon/harness/.shared');
   for (const f of walk(shared)) entries.push([`.archon/workflows/harness/.shared/${f}`, path.join(shared, f)]);
   entries.sort((a, b) => (a[0] < b[0] ? -1 : 1));
@@ -125,6 +126,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
   const agents = manifest.agents ?? ['claude', 'codex'];
   let policy = '';
   let workflows;
+  const ruleSets = [];
 
   for (const [cid, c] of Object.entries(manifest.components)) {
     const entry = lock.components[cid];
@@ -152,8 +154,18 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
         skills[s] = { surfaces: agents, component: cid, reuse: c.reuse === 'user-if-identical' };
       }
     } else if (c.kind === 'workflows') {
+      // A second workflows component may add workflows but not silently replace one.
+      for (const f of content.files) {
+        if (exists(path.join(tmp, 'archon/harness', f))) throw new Error(`${cid}: ${f} is already provided by another workflows component; remove or override that component instead`);
+      }
       copyComponent(content, path.join(tmp, 'archon/harness'));
-      workflows = c;
+      workflows = { ...c, shared: { ...workflows?.shared, ...c.shared } };
+    } else if (c.kind === 'backlog') {
+      if (exists(path.join(tmp, 'bin'))) throw new Error(`${cid}: only one backlog component is allowed`);
+      copyComponent(content, path.join(tmp, 'bin'));
+    } else if (c.kind === 'backlog-rules') {
+      copyComponent(content, path.join(tmp, 'rules', cid));
+      ruleSets.push(cid);
     } else if (c.kind === 'policy') {
       policy = fs.readFileSync(path.join(content.root, 'policy.md'), 'utf8').replace(/\r\n/g, '\n');
     }
@@ -162,6 +174,9 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
   if (!policy) throw new Error('a policy component is required');
   writeFile(path.join(tmp, 'policy.md'), policy);
   if (agents.includes('claude') && exists(path.join(tmp, 'claude/hb-core'))) writeFile(path.join(tmp, 'claude/hb-core/policy.md'), policy);
+
+  const backlog = exists(path.join(tmp, 'bin')) ? { scriptHash: treeHash(path.join(tmp, 'bin')), rules: ruleSets } : null;
+  if (backlog) await checkRuleIds(tmp);
 
   const builder = builderIdentity();
   let gates = {};
@@ -190,7 +205,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
   writeJson(path.join(tmp, LOCK), lock);
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
-    components, plugins, skills, tools, gates, agents, archon: manifest.archon,
+    components, plugins, skills, tools, gates, agents, archon: manifest.archon, backlog,
   });
   if (exists(out)) {
     const existing = readJson(path.join(out, 'release.json'));
@@ -201,6 +216,21 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
   if (!recovery) writeFile(path.join(dir, '.harness/.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);
   return { id, dir: out, diff, unchanged: false };
+}
+
+// Built-in and component grooming rules share one id space.
+async function checkRuleIds(releaseDir) {
+  const { BUILTIN } = await import(`${pathToFileURL(path.join(releaseDir, 'bin/lib/groom.mjs')).href}?${Date.now()}`);
+  const seen = new Map(BUILTIN.map((r) => [r.id, 'backlog']));
+  for (const set of exists(path.join(releaseDir, 'rules')) ? fs.readdirSync(path.join(releaseDir, 'rules')).sort() : []) {
+    for (const f of walk(path.join(releaseDir, 'rules', set)).filter((x) => x.endsWith('.mjs'))) {
+      const mod = await import(`${pathToFileURL(path.join(releaseDir, 'rules', set, f)).href}?${Date.now()}`);
+      for (const rule of [mod.default, ...(mod.rules ?? [])].flat().filter(Boolean)) {
+        if (seen.has(rule.id)) throw new Error(`grooming rule ${rule.id} from ${set} duplicates one from ${seen.get(rule.id)}`);
+        seen.set(rule.id, set);
+      }
+    }
+  }
 }
 
 export async function recoverRelease(project) {

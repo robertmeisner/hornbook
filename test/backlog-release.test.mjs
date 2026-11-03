@@ -51,6 +51,38 @@ describe('finished releases', () => {
     assert.equal(stageOf(project, 'DH-1'), 'DONE');
   });
 
+  test('an integration recheck does not make a DONE release count as unfinished', () => {
+    // (a) a reviewer's recheck of the integrated head with an open finding; (b) the implementer's recheck of it.
+    for (const [actor, findings] of [['claude:reviewer', [{ id: 'I1', severity: 'should', text: 'tidy the merge' }]], ['codex:w1', []]]) {
+      const { project } = setup();
+      makeReady(project, 'DH-1');
+      task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+      advance(project, 'DH-1', 'VERIFY');
+      const t = tmp();
+      const reviewedHead = git(project, 'rev-parse', 'origin/hb/task/DH-1');
+      git(project, 'checkout', '-q', 'main');
+      git(project, 'pull', '-q', 'origin', 'main');
+      fs.mkdirSync(path.join(project, 'other'), { recursive: true });
+      fs.writeFileSync(path.join(project, 'other/main.txt'), 'main\n');
+      git(project, 'add', '.');
+      git(project, 'commit', '-qm', 'main moves on');
+      const base = git(project, 'rev-parse', 'HEAD');
+      git(project, 'merge', '-q', '--no-ff', '-m', 'integrate DH-1', 'origin/hb/task/DH-1');
+      git(project, 'push', '-q', 'origin', 'main');
+      const integrated = git(project, 'rev-parse', 'HEAD');
+      task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head: integrated, findings })], { as: actor });
+      task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'v.json', { integrated, integration: 'main', range: { base, head: integrated }, reviewedHead, checks: [] })], { as: 'claude:coord' });
+      task(project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'human:robert' });
+      assert.equal(stageOf(project, 'DH-1'), 'DONE', actor);
+      const res = run(project, ['release', 'DH-1', '--reason', 'x', '--json'], { as: 'claude:coord' });
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(JSON.parse(res.stdout).finished, true, actor);
+      const s = status(project);
+      assert.equal(s.stage, 'DONE', actor);
+      assert.ok(allOk(s), JSON.stringify(s.gates));
+    }
+  });
+
   test('a task released at VERIFY reaches DONE without a new claim or PO decision', () => {
     const { project } = setup();
     makeReady(project, 'DH-1');

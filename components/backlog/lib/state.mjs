@@ -358,7 +358,10 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const review = last(reviews);
   const codeRechecks = of('recheck', (r) => r.subject === 'code');
   // Only reviews of commits on the task branch cover it; a recheck of an integrated commit serves ACCEPTANCE.
-  const onBranch = (h) => !repo || !taskHead || h === taskHead || git(repo, ['merge-base', '--is-ancestor', h, taskHead], { allowFail: true }).ok;
+  // Ledger-only, a recheck is of an integrated commit when a verify names its head as integrated or as the range head.
+  const integratedHeads = new Set(of('verify').flatMap((v) => [v.integrated, v.range?.head]));
+  const onBranch = (h) => (ledgerOnly ? !integratedHeads.has(h)
+    : !repo || !taskHead || h === taskHead || git(repo, ['merge-base', '--is-ancestor', h, taskHead], { allowFail: true }).ok);
   const branchRechecks = codeRechecks.filter((r) => onBranch(r.head));
   const reviewedHead = last([...reviews, ...branchRechecks].sort((a, b) => a.order - b.order))?.head ?? null;
   const codeAdjudications = of('adjudication', (r) => r.subject === 'code');

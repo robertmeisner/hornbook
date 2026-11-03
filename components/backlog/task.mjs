@@ -118,7 +118,7 @@ function guardWrite() {
 // Every attempt compares the derived stages before and after the write and refuses one that moves a task back without
 // an explicit reopen. With --dry-run the attempt runs once, its report is printed and nothing is written.
 function write(opts, actor, prepare, saved) {
-  if (!opts.dryRun) guardWrite();
+  guardWrite();
   let last = null;
   const attempt = (base) => {
     last = null;
@@ -216,7 +216,7 @@ const commands = {
     const base = fetchLedger(PROJECT);
     // A dry run on an existing ledger goes through write(), which reports it unchanged and creates no checkout.
     if (!base || opts.dryRun) {
-      if (opts.adopt) return print(opts, { ledger: null }, 'no ledger on origin; nothing to adopt');
+      if (opts.adopt && !base) return print(opts, { ledger: null }, 'no ledger on origin; nothing to adopt');
       const actor = makeActor(opts);
       const prefix = opts.prefix ?? 'TASK';
       write(opts, actor, (model) => (model.commit ? null : {

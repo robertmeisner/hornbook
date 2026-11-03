@@ -60,7 +60,7 @@ export const BUILTIN = [
     });
   } },
   { id: 'ready-invalidated', check: (t, b) => {
-    const { valid } = validReceipts(b.receipts.get(t.id) ?? []);
+    const { valid } = validReceipts(b.receipts.get(t.id) ?? [], t, b.receipts.get('*') ?? []);
     const approved = valid.filter((r) => r.type === 'po-decision' && r.outcome === 'approve').at(-1);
     return approved && approved.taskVersion !== t.version ? ['changed since the PO approved it'] : [];
   } },
@@ -76,14 +76,17 @@ export const BUILTIN = [
     const lease = b.lease(t.id);
     return lease?.expired ? [`lease of ${lease.actor} expired at ${lease.expires}`] : [];
   } },
+  { id: 'superseded-claim', check: (t, b) => b.derived(t.id).superseded.map((f) => `${f} lost to the first claim`) },
+  { id: 'ignored-receipts', check: (t, b) => b.derived(t.id).ignored.map((x) => `${x.receipt} ignored: ${x.reason}`) },
   { id: 'claim-without-activity', check: (t, b, c) => {
     const lease = b.lease(t.id);
     if (!lease) return [];
-    const { valid } = validReceipts(b.receipts.get(t.id) ?? []);
+    const { valid } = validReceipts(b.receipts.get(t.id) ?? [], t, b.receipts.get('*') ?? []);
     const claimAt = valid.filter((r) => r.type === 'claim').at(-1)?.order ?? -1;
     return valid.some((r) => r.order > claimAt && (r.actor?.id === lease.actor || r.claimant === lease.actor)) ? [] : [`${lease.actor} claimed it and has recorded nothing since`];
   } },
 ];
+
 
 export function pathsOverlap(a = [], b = []) {
   const norm = (p) => p.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
@@ -94,7 +97,7 @@ export function pathsOverlap(a = [], b = []) {
 }
 
 export function leaseOf(list, valid, legacy, hb, now) {
-  const claim = activeClaim(valid, legacy);
+  const { claim } = activeClaim(valid, legacy);
   if (!claim) return null;
   const hours = hb.leaseHours ?? 24;
   const last = lastActivity(list.filter((r) => r.order >= claim.order), claim.actor.id) ?? claim.at;

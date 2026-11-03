@@ -55,6 +55,10 @@ export function verifyRun(project, runId, workflow) {
   problems.push(...verifyReused(ledger));
   const logs = path.dirname(detail.transcript_path ?? '');
   const artifacts = path.join(path.dirname(logs), 'artifacts', 'runs', runId);
+  if (workflow === 'harness-task' && detail.status !== 'paused') {
+    const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
+    problems.push(...reviewProblems(detail.nodes ?? [], reviews));
+  }
   const meta = detail.metadata ?? {};
   const record = {
     run: runId, workflow, status: detail.status, verdict: detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
@@ -86,6 +90,19 @@ function taskMessage(show, status, extra) {
     `Acceptance criteria:\n${list(s.acceptance)}`, `Definition of done:\n${list(s.dod)}`, `Plan:\n${s.plan}`, extra ? `Coordinator notes: ${extra}` : ''].filter(Boolean).join('\n\n');
 }
 
+// Ledger commits made while a run was going, with their recorded actors; other agents may write too.
+function ledgerTip(project) {
+  git(project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
+  return git(project, 'rev-parse', '-q', '--verify', 'refs/remotes/origin/hb/backlog').stdout.trim() || null;
+}
+
+function ledgerChanges(project, before) {
+  const after = ledgerTip(project);
+  if (!after || after === before) return [];
+  const range = before ? `${before}..${after}` : after;
+  return git(project, 'log', '--format=%h %(trailers:key=Hb-Actor,valueonly,separator=) %s', range).stdout.trim().split(/\r?\n/).filter(Boolean);
+}
+
 export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor } = {}) {
   const bin = archonBin(project);
   const before = new Set(archonJson(project, ['workflow', 'runs']).runs.map((r) => r.id));
@@ -97,10 +114,14 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     base = `hb/task/${task}`;
   } else if (task) message = `${task} ${message ?? ''}`.trim();
   const where = noWorktree ? ['--no-worktree'] : ['--branch', branch ?? `hb/${workflow}-${Date.now()}`, '--base', base];
+  // The message is one command-line argument; Windows caps a command line near 32K characters.
+  if (message.length > 24000) throw new Error(`the run message is ${message.length} characters; shorten the task text`);
+  const ledgerBefore = ledgerTip(project);
   const log = path.join(project, '.harness', `last-run-${process.pid}.log`);
   let runId = null;
   const code = await new Promise((resolve, reject) => {
-    const child = spawn(bin, ['workflow', 'run', workflow, ...where, message], { cwd: project, env: archonEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    // Workflow nodes only read the backlog; the task script refuses writes under HB_READONLY.
+    const child = spawn(bin, ['workflow', 'run', workflow, ...where, message], { cwd: project, env: { ...archonEnv(), HB_READONLY: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
     const out = fs.createWriteStream(log);
     const tail = (d) => {
       out.write(d);
@@ -118,8 +139,9 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);
   await settle(project, id);
   const record = verifyRun(project, id, workflow);
-  const recorded = task && record.status !== 'paused' ? recordRun(project, record, actor) : null;
-  return { ...record, exitCode: code, recorded };
+  const ledgerWrites = ledgerChanges(project, ledgerBefore);
+  const recorded = task ? recordRun(project, record, actor) : null;
+  return { ...record, exitCode: code, recorded, ledgerWrites };
 }
 
 // The CLI can exit before the run's final status is written; wait briefly for a settled status.
@@ -140,53 +162,91 @@ export async function checkRun(project, runId, actor) {
   return { ...record, recorded: record.status === 'paused' ? null : recordRun(project, record, actor) };
 }
 
-const nodeActor = (record, node, n) => ({
+// Unrolled rounds name their nodes <node>-r<n>; each node instance is its own session.
+const nodeActor = (record, node) => ({
   kind: 'workflow-node', id: `archon:${record.run}:${node}`, host: record.provenance?.provider ?? 'unknown',
-  model: record.provenance?.requestedModel ?? 'unknown', session: n ? `${record.run}:${node}:${n}` : `${record.run}:${node}`,
+  model: record.provenance?.requestedModel ?? 'unknown', session: `${record.run}:${node}`,
 });
 
-// Builds one batch of receipts from the run's artifacts; the task script writes it in one idempotent commit.
-function recordRun(project, record, actor) {
-  if (!actor) throw new Error('name the recording actor with --as');
-  const artifacts = record.artifacts;
+const actorOf = (id, session) => ({ kind: id.startsWith('human:') ? 'human' : 'agent', id, host: id.split(':')[0], model: 'unknown', session });
+
+const readDir = (dir) => (exists(dir) ? fs.readdirSync(dir).sort((a, b) => Number(a.replace(/\D/g, '')) - Number(b.replace(/\D/g, '')) || (a < b ? -1 : 1)) : []);
+
+// Review files are written inside the run, where an implementer node could forge one, so each must
+// match a completed review node and the verdict Archon recorded for it.
+export function reviewProblems(nodes, reviews) {
+  const done = nodes.filter((n) => /^review-r\d+$/.test(n.nodeId) && n.state === 'completed');
+  const problems = [];
+  if (done.length !== reviews.length) problems.push(`${reviews.length} review file(s) for ${done.length} completed review node(s)`);
+  for (const r of reviews) {
+    const node = done.find((n) => n.nodeId === `review-r${r.n}`);
+    if (!node) problems.push(`review ${r.n} has no completed review-r${r.n} node`);
+    else if (!String(node.outputPreview ?? '').includes(`"verdict":"${r.verdict}"`)) problems.push(`review ${r.n} says ${r.verdict}, which node review-r${r.n} did not output`);
+  }
+  return problems;
+}
+
+// One batch of receipts from a finished run's artifacts. Pure, so it can be tested without Archon.
+// PO decisions are never taken from a run: Archon cannot tell who approved, and adjudication comes first.
+export function buildBatch(record, { actor, artifacts, status, head, tree }) {
   const provenance = record.provenance;
-  if (!artifacts || !provenance) return { skipped: 'run has no artifacts' };
   const message = provenance.task ?? '';
   const id = message.match(/^Backlog task (\S+)/)?.[1] ?? message.trim().split(/\s+/)[0];
-  const batch = { message: `Record ${record.workflow} run ${record.run.slice(0, 8)} for ${id}`, receipts: [] };
+  const batch = { message: `Record ${record.workflow} run ${record.run.slice(0, 8)} for ${id}`, receipts: [], snapshots: [] };
   const base = { task: id, run: record.run };
   if (record.workflow === 'harness-task') {
-    const status = taskScript(project, ['status', id, '--json']);
-    const wt = record.workingPath;
-    const head = wt && exists(wt) ? git(wt, 'rev-parse', 'HEAD').stdout.trim() : null;
-    batch.receipts.push({ ...base, type: 'run', node: 'run', actor: { kind: 'agent', id: actor, host: 'hb', model: 'none', session: record.run }, role: 'coordinator',
-      release: provenance.release, checkout_baseline: provenance.baseline, head, tree: head ? git(wt, 'rev-parse', `${head}^{tree}`).stdout.trim() : null,
-      verdict: record.verdict, claimant: status.claim?.actor.id ?? null, implementers: [`archon:${record.run}:implement`, `archon:${record.run}:fix`] });
-    const dir = path.join(artifacts, 'reviews');
-    const reviews = exists(dir) ? fs.readdirSync(dir).sort().map((f) => readJson(path.join(dir, f))) : [];
+    batch.receipts.push({ ...base, type: 'run', node: 'run', actor: actorOf(actor, record.run), role: 'coordinator',
+      release: provenance.release, checkout_baseline: provenance.baseline, head, tree, verdict: record.verdict,
+      claimant: status.claim?.actor.id ?? null, implementers: ['implement', 'fix'].map((n) => `archon:${record.run}:${n}`).concat(Object.keys(record.nodes ?? {}).filter((n) => /^fix-r\d+$/.test(n)).map((n) => `archon:${record.run}:${n}`)) });
+    const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
     reviews.forEach((r, i) => {
-      const common = { ...base, node: `review-${r.n}`, actor: nodeActor(record, 'review', r.n), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings };
+      const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings };
       batch.receipts.push(i === 0 ? { ...common, type: 'review', base: status.batchBaseline } : { ...common, type: 'recheck', subject: 'code' });
     });
-  } else if (record.workflow === 'harness-groom') {
-    if (record.status !== 'completed') return { skipped: `run ${record.status}; nothing recorded` };
-    const task = readJson(path.join(artifacts, 'task.json'));
-    const round = readJson(path.join(artifacts, 'round/round.json'));
-    const decision = readJson(path.join(artifacts, 'decision.json'));
-    batch.proposal = { task: id, expectVersion: task.version, content: fs.readFileSync(path.join(artifacts, 'proposal.md'), 'utf8'), run: record.run, node: 'draft', actor: nodeActor(record, 'draft') };
-    for (const node of ['grill-structure', 'grill-risk']) {
-      const g = readJson(path.join(artifacts, 'round', `${node}.json`));
-      batch.receipts.push({ ...base, type: 'grill', node, actor: nodeActor(record, node), role: 'reviewer', taskVersion: g.version, findings: g.findings, round: g.round });
+    return { id, batch };
+  }
+  if (record.workflow !== 'harness-groom') return { id, batch: null };
+  // Every round is evidence: its draft, then a Grill in round 1 and rechecks after it.
+  const rounds = readDir(path.join(artifacts, 'rounds'));
+  for (const n of rounds) {
+    const dir = path.join(artifacts, 'rounds', n);
+    const round = readJson(path.join(dir, 'round.json'), null);
+    if (!round) continue;
+    batch.snapshots.push(fs.readFileSync(path.join(dir, 'proposal.md'), 'utf8'));
+    batch.receipts.push({ ...base, type: 'draft', node: `draft-r${n}`, actor: nodeActor(record, `draft-r${n}`), role: 'drafter', taskVersion: round.version });
+    for (const reviewer of ['grill-structure', 'grill-risk']) {
+      const g = readJson(path.join(dir, `${reviewer}.json`), null);
+      if (!g) continue;
+      const common = { ...base, node: `${reviewer}-r${n}`, actor: nodeActor(record, `${reviewer}-r${n}`), role: 'reviewer', taskVersion: g.version, findings: g.findings, round: Number(n) };
+      batch.receipts.push(Number(n) === 1 ? { ...common, type: 'grill' } : { ...common, type: 'recheck', subject: 'task' });
     }
-    const words = decision.text ?? decision.comment ?? '';
-    batch.receipts.push({ ...base, type: 'po-decision', node: 'po-decision', role: 'po', taskVersion: round.version,
-      actor: { kind: 'human', id: task.meta.po, host: 'human', model: 'none', session: `${record.run}:po-decision` },
-      outcome: decision.decision === 'approve' ? 'approve' : 'decline', channel: `Archon run ${record.run} approval node po-decision: "${words}"` });
-  } else return { skipped: `${record.workflow} records no backlog receipts` };
-  const file = path.join(artifacts, 'receipts-batch.json');
+  }
+  // Only a settled run's final proposal replaces the task; it must not have changed since the run loaded it.
+  if (record.status === 'completed' && rounds.length) {
+    const task = readJson(path.join(artifacts, 'task.json'));
+    batch.proposal = { task: id, expectVersion: task.version, content: fs.readFileSync(path.join(artifacts, 'proposal.md'), 'utf8'), run: record.run };
+  }
+  return { id, batch };
+}
+
+function recordRun(project, record, actor) {
+  if (!actor) throw new Error('name the recording actor with --as');
+  if (!['completed', 'failed', 'cancelled'].includes(record.status)) return { skipped: `run is ${record.status}; recorded nothing` };
+  if (!record.artifacts || !record.provenance) return { skipped: 'run has no artifacts' };
+  const message = record.provenance.task ?? '';
+  const id = message.match(/^Backlog task (\S+)/)?.[1] ?? message.trim().split(/\s+/)[0];
+  const status = taskScript(project, ['status', id, '--json']);
+  const wt = record.workingPath;
+  const reviews = readDir(path.join(record.artifacts, 'reviews'));
+  let head = wt && exists(wt) ? git(wt, 'rev-parse', 'HEAD').stdout.trim() : null;
+  let tree = head ? git(wt, 'rev-parse', `${head}^{tree}`).stdout.trim() : null;
+  if (!head && reviews.length) ({ head, tree } = readJson(path.join(record.artifacts, 'reviews', reviews.at(-1))));
+  const { batch } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree });
+  if (!batch) return { skipped: `${record.workflow} records no backlog receipts` };
+  const file = path.join(record.artifacts, 'receipts-batch.json');
   writeJson(file, batch);
   taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);
-  return { task: id, receipts: batch.receipts.length + (batch.proposal ? 1 : 0), status: taskScript(project, ['status', id, '--json']).stage };
+  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, status: taskScript(project, ['status', id, '--json']).stage };
 }
 
 export function serve(project, port) {

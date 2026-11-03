@@ -126,10 +126,10 @@ hb ui
 
 Both backlog workflows loop with limits:
 
-- **`harness-groom`:** repeats draft, two parallel fresh-context Grill reviewers and a synthesis until nothing material remains, three rounds at most. It then pauses for the PO's approval in the Web UI. `hb run --check` records the outcome.
+- **`harness-groom`:** repeats draft, two parallel fresh-context Grill reviewers and a synthesis until nothing material remains, three rounds at most. `hb run --check` (or the end of `hb run --task`) records every round: the drafts, the round-1 Grill and the later rechecks. A settled run also replaces the task with its final proposal. The coordinator then adjudicates the findings, and the PO approves with `hb task ready`. There is no approval button in Archon, because Archon cannot record who clicked it.
 - **`harness-task`:** plans, has the design reviewed, and implements until the checks pass. It then repeats review, fix and fresh re-review until a reviewer approves the current head, three rounds at most. A final gate follows.
 
-Hitting a limit blocks the run. Work lands on a branch in a worktree and is yours to merge.
+The builder unrolls each loop into visible rounds, so Archon's graph shows every round as its own branch. Rounds after one that settles are skipped. Hitting a limit blocks the run. Workflow nodes may only read the backlog; `hb run` sets `HB_READONLY` for the whole run. Work lands on a branch in a worktree and is yours to merge.
 
 ## Shared prerequisites
 

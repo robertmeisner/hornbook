@@ -1,5 +1,5 @@
 name: harness-groom
-description: Refine one backlog task to READY quality. A context-holding drafter writes the task, fresh-context reviewers grill it in parallel, a synthesizer merges the findings, and the cycle repeats until nothing material remains or the limit is hit. Then the PO decides. Message is the task id, for example "DH-3".
+description: Refine one backlog task. A context-holding drafter writes the task, fresh-context reviewers grill it in parallel, a synthesizer merges the findings, and the cycle repeats until nothing material remains or the limit is hit. Afterwards the coordinator adjudicates and the PO decides with hb task ready. Message is the task id, for example "DH-3".
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}
@@ -130,26 +130,14 @@ nodes:
             s=$synthesize.output
             printf '%s' "$s" | node .archon/workflows/harness/.shared/gate.mjs save-synthesis "$ARTIFACTS_DIR"
 
-  - id: po-decision
-    depends_on: [refine-cycle]
-    wait:
-      attention: "Review the refined task in this run's artifacts (proposal.md and synthesis.json). Answer any owner questions in your comment. Approve to accept the proposal, or reject with your reasons."
-      form: approval
-
-  - id: save-decision
-    depends_on: [po-decision]
-    bash: |
-      set -euo pipefail
-      d=$po-decision.output
-      printf '%s' "$d" | node .archon/workflows/harness/.shared/gate.mjs save-json "$ARTIFACTS_DIR" decision.json
-
+  # No approval node: Archon cannot record who approved, and the coordinator adjudicates first.
+  # hb run --check records every round; then the coordinator adjudicates and the PO decides with hb task ready.
   - id: final-gate # hb:gate
-    depends_on: [save-decision]
+    depends_on: [refine-cycle]
     trigger_rule: all_done
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
-      test -s "$ARTIFACTS_DIR/decision.json"
       test -z "$(git status --porcelain)"

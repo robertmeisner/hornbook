@@ -14,6 +14,7 @@ Confirmed by Robert on 2026-11-03. Backlog management comes first because the re
 ## DH-2: Backlog management and grooming in the harness
 
 - **State:** IMPLEMENTING on branch `hb/task/DH-2` from `main` at `6edf808`. Next action: coordinator implements batch 1.
+- **Owner decision after the batch review, 2026-11-03:** the PO approves groomed tasks outside Archon, with `hb task ready` or in chat with his words recorded. Archon cannot record who clicked an approval, and the coordinator's adjudication must come before the PO's decision. `harness-groom` therefore ends once the task is refined and reviewed, with no approval node. Criterion 5 changes accordingly: a real groom run records the drafts, the Grill of round 1 and the rechecks of later rounds. The coordinator then adjudicates, and the PO decides.
 - **Owner requirement during implementation, 2026-11-03:** workflows recur, as loops with limits. `harness-groom` repeats draft, Grill and synthesis until no material findings remain or the limit is hit. `harness-task` repeats review, fix and recheck until approval or the limit. Hitting a limit blocks the run. This changes the shape of the two workflows inside DH-2's existing scope; the batch review covers it.
 - **READY, 2026-11-03.** Robert, as PO, published READY for design v4 as recorded at `6edf808`. His words in the Claude Code chat: "Publish READY".
 - **Design:** `docs/designs/DH-2-backlog.md` v4, final at the commit that records this line. Its acceptance criteria 1 to 12 are this task's acceptance criteria.

@@ -30,8 +30,9 @@ function backlogReport(project) {
   }
   const [list, who, verifyResult] = results;
   if (results.some((r) => r.ledger !== list.ledger)) return { state: 'unavailable', reason: 'backlog ledger tips differ' };
-  const stages = {};
-  for (const task of list.tasks) Object.defineProperty(stages, task.stage, { value: (Object.hasOwn(stages, task.stage) ? stages[task.stage] : 0) + 1, writable: true, enumerable: true, configurable: true });
+  const counts = new Map();
+  for (const task of list.tasks) counts.set(task.stage, (counts.get(task.stage) ?? 0) + 1);
+  const stages = Object.fromEntries(counts);
   const claims = who.claims.map((c) => ({ task: c.task, actor: c.actor.id, expires: c.expires, expired: c.expired }));
   return { state: 'ok', ledger: list.ledger, stages, claims, verify: verifyResult };
 }
@@ -153,7 +154,7 @@ export function doctor(project) {
     } else if (c.kind === 'policy') {
       row.active = `claude: ${plugins?.some((p) => p.id === 'hb-core@skills-dir') ? 'session hook' : 'not loaded'}, codex: ${codexTrusted(project) ? 'config block' : 'project not trusted'}`;
     }
-    if (id === 'backlog' && report.backlog.state === 'ok') row.active = `ledger ${report.backlog.ledger.slice(0, 12)}`;
+    if (c.kind === 'backlog' && report.backlog.state === 'ok') row.active = `ledger ${report.backlog.ledger.slice(0, 12)}`;
     report.components.push(row);
   }
   if (plugins && !plugins.some((p) => p.id === 'hb-core@skills-dir')) {

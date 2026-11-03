@@ -177,11 +177,11 @@ const readDir = (dir) => (exists(dir) ? fs.readdirSync(dir).sort((a, b) => Numbe
 export function reviewProblems(nodes, reviews) {
   const done = nodes.filter((n) => /^review-r\d+$/.test(n.nodeId) && n.state === 'completed');
   const problems = [];
-  if (done.length !== reviews.length) problems.push(`${reviews.length} review file(s) for ${done.length} completed review node(s)`);
+  if (done.length !== reviews.length) problems.push(`review mismatch: ${reviews.length} review file(s) for ${done.length} completed review node(s)`);
   for (const r of reviews) {
     const node = done.find((n) => n.nodeId === `review-r${r.n}`);
-    if (!node) problems.push(`review ${r.n} has no completed review-r${r.n} node`);
-    else if (!String(node.outputPreview ?? '').includes(`"verdict":"${r.verdict}"`)) problems.push(`review ${r.n} says ${r.verdict}, which node review-r${r.n} did not output`);
+    if (!node) problems.push(`review mismatch: review ${r.n} has no completed review-r${r.n} node`);
+    else if (!String(node.outputPreview ?? '').includes(`"verdict":"${r.verdict}"`)) problems.push(`review mismatch: review ${r.n} says ${r.verdict}, which node review-r${r.n} did not output`);
   }
   return problems;
 }
@@ -243,6 +243,9 @@ function recordRun(project, record, actor) {
   if (!head && reviews.length) ({ head, tree } = readJson(path.join(record.artifacts, 'reviews', reviews.at(-1))));
   const { batch } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree });
   if (!batch) return { skipped: `${record.workflow} records no backlog receipts` };
+  // Review files that do not match Archon's review nodes are not evidence; only the run itself is recorded.
+  const mismatch = record.workflow === 'harness-task' && record.problems.some((p) => p.startsWith('review mismatch:'));
+  if (mismatch) batch.receipts = batch.receipts.filter((r) => r.type === 'run');
   const file = path.join(record.artifacts, 'receipts-batch.json');
   writeJson(file, batch);
   taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);

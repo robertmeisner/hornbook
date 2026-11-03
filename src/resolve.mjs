@@ -70,13 +70,10 @@ function resolveLocal(c) {
   const root = path.resolve(c.source.baseDir, c.source.path);
   if (!exists(root)) throw new Error(`local component not found: ${root}`);
   const files = selectFiles(root, c.include);
-  const inGit = git(root, 'rev-parse', 'HEAD');
-  const dirty = !inGit.ok || git(root, 'status', '--porcelain', '--', '.').stdout.trim() !== '';
   return {
     source: { type: 'local', path: c.source.path },
     version: `local-${treeHash(root, files).slice(0, 12)}`,
-    commit: dirty ? null : inGit.stdout.trim(),
-    snapshot: dirty ? 'content' : 'git+content',
+    snapshot: 'content',
     treeSha256: treeHash(root, files),
     license: c.license ?? 'project',
   };
@@ -101,7 +98,7 @@ async function resolveTool(c, pinned) {
     assets[platform] = { name, sha256: sum };
   }
   return {
-    source: { type: 'github-release', repo: c.source.repo },
+    source: sourceKey(c.source),
     version: stable.version,
     tag: stable.tag,
     commit: stable.commit,
@@ -111,8 +108,11 @@ async function resolveTool(c, pinned) {
 }
 
 // Returns the lock entry; a pinned remote entry is reused unless `refresh` is set.
+const sourceKey = (s) => Object.fromEntries(['type', 'repo', 'url', 'path', 'constraint'].filter((k) => s[k] !== undefined).map (k => [k, s[k]]));
+
 export async function resolveComponent(id, c, pinned, refresh = false) {
-  const keep = refresh ? undefined : pinned;
+  const source = sourceKey(c.source);
+  const keep = !refresh && pinned && JSON.stringify(pinned.source) === JSON.stringify(source) ? pinned : undefined;
   if (c.kind === 'tool') return { kind: c.kind, ...(await resolveTool(c, keep)) };
   if (c.source.type === 'local') return { kind: c.kind, ...resolveLocal(c) };
   const pin = keep ?? pinRemote(c.source);
@@ -120,13 +120,16 @@ export async function resolveComponent(id, c, pinned, refresh = false) {
   const root = c.source.path ? path.join(snapshot, c.source.path) : snapshot;
   const files = selectFiles(root, c.include);
   if (!files.length) throw new Error(`${id}: nothing selected from ${pin.commit}`);
+  const hash = treeHash(root, files);
+  if (keep && JSON.stringify(keep.include ?? null) === JSON.stringify(c.include ?? null) && keep.treeSha256 !== hash) throw new Error(`${id}: pinned treeSha256 mismatch`);
   return {
     kind: c.kind,
-    source: { type: 'git', repo: c.source.repo ?? c.source.url, path: c.source.path },
+    source,
+    include: c.include ?? null,
     version: pin.version,
     tag: pin.tag ?? null,
     commit: pin.commit,
-    treeSha256: treeHash(root, files),
+    treeSha256: hash,
     license: c.license ?? detectLicense(snapshot),
   };
 }

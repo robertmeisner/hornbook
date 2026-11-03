@@ -4,11 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
-import { buildRelease, checkGateRules, lockProject } from '../src/build.mjs';
+import { buildRelease, checkGateRules, lockProject, recoverRelease } from '../src/build.mjs';
 import { doctor, skillWarnings } from '../src/doctor.mjs';
 import { setComponent } from '../src/edit.mjs';
 import { activate, install, readActive, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
-import { latestStable } from '../src/resolve.mjs';
+import { latestStable, resolveComponent } from '../src/resolve.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -407,4 +407,82 @@ test('activation and uninstall tolerate missing local state', async () => {
   activate(p, id);
   fs.rmSync(path.join(p, '.harness/local.json'));
   assert.doesNotThrow(() => uninstall(p));
+});
+
+
+test('regression: active release records content for recovery', async () => {
+  const b = builderProject(); const rel = await buildRelease(b); install(b, rel.dir);
+  assert.equal(readActive(b).content, readJson(path.join(rel.dir, 'release.json')).content);
+});
+
+test('regression: local lock does not depend on git commit', async () => {
+  const b = builderProject(); sh(b, 'init', '-q'); sh(b, 'config', 'user.email', 't@t'); sh(b, 'config', 'user.name', 't');
+  await lockProject(b); sh(b, 'add', 'mine'); sh(b, 'commit', '-qm', 'inputs');
+  const before = fs.readFileSync(path.join(b, 'harness.lock.json'), 'utf8'); await lockProject(b);
+  assert.equal(fs.readFileSync(path.join(b, 'harness.lock.json'), 'utf8'), before);
+});
+
+test('regression: changed source constraint is resolved again', async () => {
+  const b = builderProject(); await lockProject(b); const m = readJson(path.join(b, 'harness.json'));
+  m.components.up.source.constraint = '9'; writeJson(path.join(b, 'harness.json'), m);
+  await assert.rejects(lockProject(b), /no stable release matches/);
+});
+
+test('regression: activation rejects modified release', async () => {
+  const b = builderProject(); const rel = await buildRelease(b); const p = userProject(); install(p, rel.dir, { activateNow: false });
+  writeFile(path.join(p, '.harness/releases', rel.id, 'policy.md'), 'tampered');
+  assert.throws(() => activate(p, rel.id), /content/);
+});
+
+test('missing release is rebuilt only when its content matches active state', async () => {
+  const b = builderProject(); const rel = await buildRelease(b); install(b, rel.dir);
+  const dest = path.join(b, '.harness/releases', rel.id);
+  fs.rmSync(dest, { recursive: true });
+  assert.equal(await recoverRelease(b), true);
+  assert.equal(readJson(path.join(dest, 'release.json')).content, readActive(b).content);
+  fs.rmSync(dest, { recursive: true });
+  writeFile(path.join(b, 'mine/my-skill/SKILL.md'), 'changed');
+  await assert.rejects(recoverRelease(b), /mismatch/);
+  assert.equal(fs.existsSync(dest), false);
+});
+
+test('pinned remote snapshot tampering is refused', async () => {
+  const b = builderProject(); await lockProject(b);
+  const lock = readJson(path.join(b, 'harness.lock.json'));
+  const file = path.join(process.env.HB_HOME, '.dev-harness/cache/git', lock.components.up.commit, 'skills/up-skill/SKILL.md');
+  const original = fs.readFileSync(file);
+  try {
+    fs.writeFileSync(file, 'tampered');
+    await assert.rejects(lockProject(b), /treeSha256 mismatch/);
+    assert.deepEqual(readJson(path.join(b, 'harness.lock.json')), lock);
+  } finally { fs.writeFileSync(file, original); }
+});
+
+test('tool source constraint changes resolve a new pin', async () => {
+  const fetchOriginal = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, text: async () => `${'a'.repeat(64)}  tool.zip` });
+  try {
+    const tool = { kind: 'tool', source: { type: 'github-release', url: path.join(tmp, 'up'), constraint: '1' }, assets: { win: 'tool.zip' } };
+    const first = await resolveComponent('tool', tool);
+    tool.source.constraint = '9';
+    await assert.rejects(resolveComponent('tool', tool, first), /no stable release/);
+  } finally { globalThis.fetch = fetchOriginal; }
+});
+
+test('each CLI entry recovers a missing release and doctor reports failure', async () => {
+  const b = builderProject(); const rel = await buildRelease(b); install(b, rel.dir);
+  const dest = path.join(b, '.harness/releases', rel.id);
+  const cli = path.join(repoRoot, 'bin/hb.mjs');
+  for (const cmd of ['sync', 'tools', 'doctor', 'run']) {
+    fs.rmSync(dest, { recursive: true, force: true });
+    const result = spawnSync(process.execPath, [cli, cmd, '--project', b], { encoding: 'utf8' });
+    assert.doesNotMatch(result.stdout + result.stderr, /ENOENT/);
+    assert.ok(fs.existsSync(dest), cmd);
+    if (cmd === 'doctor') assert.match(result.stdout, /rebuilt successfully/);
+  }
+  fs.rmSync(dest, { recursive: true });
+  writeFile(path.join(b, 'mine/my-skill/SKILL.md'), 'changed');
+  const failed = spawnSync(process.execPath, [cli, 'doctor', '--project', b], { encoding: 'utf8' });
+  assert.match(failed.stdout, /rebuild failed/);
+  assert.doesNotMatch(failed.stderr, /ENOENT/);
 });

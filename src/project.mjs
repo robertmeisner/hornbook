@@ -182,6 +182,7 @@ export function activate(project, id, { force = false, action = 'activate' } = {
   const dir = releasePath(project, id);
   if (!exists(path.join(dir, 'release.json'))) throw new Error(`release ${id} is not installed in ${project}`);
   const release = readJson(path.join(dir, 'release.json'));
+  if (treeHash(dir, walk(dir).filter((f) => f !== 'release.json' && f !== 'harness.lock.json')) !== release.content) throw new Error('release content hash mismatch');
   const ledger = readLedger(project);
   const { files: desired, reused } = desiredFiles(release, dir);
   const { conflicts, stale, adopt } = plan(project, desired, ledger, force);
@@ -207,7 +208,7 @@ export function activate(project, id, { force = false, action = 'activate' } = {
 
   writeJson(ledgerFile(project), { release: id, files: owned, reused });
   const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString() }];
-  writeJson(activeFile(project), { release: id, lockFingerprint: release.lockFingerprint, builder: release.builder, previous: active.release, history });
+  writeJson(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, previous: active.release, history });
   fs.rmSync(pendingFile(project));
   return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)) };
 }
@@ -231,7 +232,11 @@ export function install(project, releaseDir, { activateNow = true, force = false
   }
   if (!activateNow) return { id: release.id, activated: false };
   const current = readActive(project).release;
-  if (current === release.id && verify(project).length === 0) return { id: release.id, activated: true, noop: true };
+  if (current === release.id && verify(project).length === 0) {
+    const installed = readJson(path.join(dest, 'release.json'));
+    if (treeHash(dest, walk(dest).filter((f) => f !== 'release.json' && f !== 'harness.lock.json')) !== installed.content) throw new Error('release content hash mismatch');
+    return { id: release.id, activated: true, noop: true };
+  }
   return { ...activate(project, release.id, { force }), activated: true };
 }
 

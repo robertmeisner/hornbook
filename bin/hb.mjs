@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { runWorkflow, serve, installTools } from '../src/archon.mjs';
-import { buildRelease, builderIdentity, lockProject } from '../src/build.mjs';
+import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
@@ -74,14 +74,19 @@ const commands = {
   activate: () => show(activate(project, args[0], { force: opts.force })),
   rollback: () => show(rollback(project, { to: opts.to, force: opts.force })),
   uninstall: () => show(uninstall(project)),
-  doctor() {
+  async doctor() {
+    let recovery;
+    try { if (await recoverRelease(project)) recovery = 'active release rebuilt successfully'; }
+    catch (err) { recovery = `active release rebuild failed: ${err.message}`; }
     const r = doctor(project);
+    if (recovery) r.warnings.push(recovery);
     if (opts.json) show(r);
     else printDoctor(r);
     if (r.drift.length) process.exitCode = 1;
   },
-  async tools() { show(await installTools(project)); },
+  async tools() { await recoverRelease(project); show(await installTools(project)); },
   async sync() {
+    await recoverRelease(project);
     const tools = await installTools(project);
     show({ tools, ...syncLocal(project) });
   },
@@ -96,6 +101,7 @@ const commands = {
     console.log(`harness.json updated; run hb build to produce a candidate`);
   },
   async run() {
+    await recoverRelease(project);
     const r = await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'] });
     show({ run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: r.tokens });
     if (r.verdict !== 'passed') process.exitCode = 1;

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { LOCK, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
@@ -15,7 +16,7 @@ export function builderIdentity() {
   return { version: builderVersion(), fingerprint: treeHash(builderRoot, files), revision: clean ? head.stdout.trim() : null };
 }
 
-export async function lockProject(dir, { refresh = false, only } = {}) {
+export async function lockProject(dir, { refresh = false, only, write = true } = {}) {
   const manifest = loadManifest(dir);
   const file = path.join(dir, LOCK);
   const before = readJson(file, { components: {} }).components;
@@ -26,7 +27,7 @@ export async function lockProject(dir, { refresh = false, only } = {}) {
   }
   const diff = diffLocks(before, components);
   const lock = { lockVersion: 1, name: manifest.name, fingerprint: lockFingerprint(components), components };
-  writeJson(file, lock);
+  if (write) writeJson(file, lock);
   return { manifest, lock, diff };
 }
 
@@ -109,9 +110,9 @@ function renderWorkflows(manifest, releaseDir, tokens) {
   return gates;
 }
 
-export async function buildRelease(dir, { bump, outDir } = {}) {
+export async function buildRelease(dir, { bump, outDir, recovery = false } = {}) {
   if (bump) bumpVersion(dir, bump);
-  const { manifest, lock, diff } = await lockProject(dir);
+  const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
   const id = `${manifest.name}-${manifest.version}`;
   const out = path.resolve(outDir ?? path.join(dir, '.harness/build'), id);
   const tmp = `${out}.tmp`;
@@ -176,7 +177,7 @@ export async function buildRelease(dir, { bump, outDir } = {}) {
     writeFile(path.join(tmp, 'archon/harness/.shared/policy.md'), policy);
     writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), manifest.checks ?? {});
     writeJson(path.join(tmp, 'archon/harness/.shared/identity.json'), {
-      release: id, lockFingerprint: lock.fingerprint, builder, provider: manifest.archon.provider,
+      release: id, lockFingerprint: lock.fingerprint, provider: manifest.archon.provider,
       model: manifest.archon.model, effort: manifest.archon.effort,
     });
     gates = renderWorkflows(manifest, tmp, {
@@ -197,9 +198,31 @@ export async function buildRelease(dir, { bump, outDir } = {}) {
     if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
     return { id, dir: out, diff, unchanged: true };
   }
-  writeFile(path.join(dir, '.harness/.gitignore'), HARNESS_GITIGNORE);
+  if (!recovery) writeFile(path.join(dir, '.harness/.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);
   return { id, dir: out, diff, unchanged: false };
+}
+
+export async function recoverRelease(project) {
+  const active = readJson(path.join(project, '.harness/active.json'), {});
+  if (!active.release || exists(path.join(project, '.harness/releases', active.release))) return false;
+  if (!active.content) throw new Error('active release has no content hash; reinstall it');
+  const saved = readJson(path.join(project, LOCK));
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-recovery-'));
+  try {
+    const result = await buildRelease(project, { outDir: temp, recovery: true });
+    const release = readJson(path.join(result.dir, 'release.json'));
+    const rebuiltLock = readJson(path.join(result.dir, LOCK));
+    if (result.id !== active.release || release.content !== active.content || JSON.stringify(saved) !== JSON.stringify(rebuiltLock)) throw new Error('rebuilt release content or lock mismatch');
+    const dest = path.join(project, '.harness/releases', active.release);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    const staging = fs.mkdtempSync(path.join(path.dirname(dest), '.rebuild-'));
+    try {
+      fs.cpSync(result.dir, staging, { recursive: true });
+      fs.renameSync(staging, dest);
+    } finally { fs.rmSync(staging, { recursive: true, force: true }); }
+    return true;
+  } finally { fs.rmSync(temp, { recursive: true, force: true }); }
 }
 
 export function bumpVersion(dir, part) {

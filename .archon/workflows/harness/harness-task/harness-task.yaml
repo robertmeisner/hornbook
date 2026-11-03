@@ -1,13 +1,13 @@
 name: harness-task
 description: Plan, design review, implement until checks pass, then review, fix and re-review in a bounded loop, final gate. Use for substantive repository changes; not for questions.
-provider: codex
-model: gpt-6.1-terra
+provider: claude
+model: opus
 effort: high
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.11.6 45d30c3bcd7fe7e7b4b07aa44d664b327a868a6df68bf3bcb82f198f50a6356b
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.0 e08f53f8ac7670d7f5307e5d282e4d705ddb0419818b698537f3d4688fc41390
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
 
   - id: plan
@@ -15,10 +15,11 @@ nodes:
     context: fresh
     mutates_checkout: false
     systemPrompt: "# Effective harness policy\n\nThis is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.\n\n- Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.\n- Questions to people: assume the person has no context. Before the question, explain in about three plain sentences what is being done, why it needs their decision, and what each answer would change. Then ask one clear question, with a recommendation when you have one.\n- Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.\n- Quiet tools: use targeted searches and line ranges, avoid rereading unchanged content, and run the checks closest to the change first. Full logs stay in run artifacts.\n- RTK: where the host hook is active, commands are rewritten automatically. Use a plain command only when RTK rejects it before the command runs. Never repeat a command that may already have had side effects. `rtk proxy <cmd>` gives raw output.\n- Orchestration: Archon owns the outer workflow, run state and retry limits. A workflow node is a bounded assignment: it performs its stage directly, once. It does not start sessions, spawn orchestration skills or run its own review loop. Delivery workflows with readiness or acceptance gates apply to the coordinator of the work, not to a workflow node.\n- Backlog: the project's backlog is the `hb/backlog` branch, managed only through `hb task` (or `node .harness/bin/task.mjs` where `hb` is not installed). Follow the hb-delivery skill to take, refine, implement, review and close tasks, and name yourself with `--as <host>:<name>` on every write. Workflow nodes only read the backlog. A refused command names the missing gate; supply it rather than working around it.\n- Task descriptions: every backlog task's Description opens with two to four plain sentences, for a person with no context, saying what the task achieves and why.\n- Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. Change the component source and build a new release instead.\n- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.\n- Secrets stay out of run records, logs and commits.\n"
+    skills: [ds-blueprint, ds-principles]
     prompt: |
       Task: $ARGUMENTS
 
-      Use $ds-blueprint and $ds-principles. Read the code this task touches. Write a short plan to $ARTIFACTS_DIR/plan.md: the files to change, the shape of the change, and how each acceptance point will be checked. Do not edit the repository.
+      Use the ds-blueprint skill and the ds-principles skill. Read the code this task touches. Write a short plan to $ARTIFACTS_DIR/plan.md: the files to change, the shape of the change, and how each acceptance point will be checked. Do not edit the repository.
 
   - id: design-review
     depends_on: [plan]
@@ -62,7 +63,7 @@ nodes:
 
         You are the bounded implementer for this stage. Design review findings are inputs: resolve each one in your implementation with the simplest correct choice, and record any choice in the commit message. They are not a reason to stop.
 
-        Use $ponytail and $ds-principles. Implement the plan with tests. Run the checks closest to your change. Do not edit generated harness paths or the backlog/ folder.
+        Use the ponytail skill and the ds-principles skill. Implement the plan with tests. Run the checks closest to your change. Do not edit generated harness paths or the backlog/ folder.
 
         The deliverable of this stage is a commit on this branch. Edit the files now and commit before you end your turn. A reply without a commit fails this stage. If a command fails, fix the command and continue.
 
@@ -84,6 +85,7 @@ nodes:
     context: fresh
     mutates_checkout: false
     systemPrompt: "# Effective harness policy\n\nThis is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.\n\n- Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.\n- Questions to people: assume the person has no context. Before the question, explain in about three plain sentences what is being done, why it needs their decision, and what each answer would change. Then ask one clear question, with a recommendation when you have one.\n- Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.\n- Quiet tools: use targeted searches and line ranges, avoid rereading unchanged content, and run the checks closest to the change first. Full logs stay in run artifacts.\n- RTK: where the host hook is active, commands are rewritten automatically. Use a plain command only when RTK rejects it before the command runs. Never repeat a command that may already have had side effects. `rtk proxy <cmd>` gives raw output.\n- Orchestration: Archon owns the outer workflow, run state and retry limits. A workflow node is a bounded assignment: it performs its stage directly, once. It does not start sessions, spawn orchestration skills or run its own review loop. Delivery workflows with readiness or acceptance gates apply to the coordinator of the work, not to a workflow node.\n- Backlog: the project's backlog is the `hb/backlog` branch, managed only through `hb task` (or `node .harness/bin/task.mjs` where `hb` is not installed). Follow the hb-delivery skill to take, refine, implement, review and close tasks, and name yourself with `--as <host>:<name>` on every write. Workflow nodes only read the backlog. A refused command names the missing gate; supply it rather than working around it.\n- Task descriptions: every backlog task's Description opens with two to four plain sentences, for a person with no context, saying what the task achieves and why.\n- Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. Change the component source and build a new release instead.\n- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.\n- Secrets stay out of run records, logs and commits.\n"
+    skills: [ds-blast-radius]
     output_format:
       type: object
       properties:
@@ -105,7 +107,7 @@ nodes:
 
       Task: $ARGUMENTS
 
-      Review the whole change: if the task names a batch baseline, the diff from that commit to HEAD; otherwise the diff against the merge base with $BASE_BRANCH. Use $ds-blast-radius. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
+      Review the whole change: if the task names a batch baseline, the diff from that commit to HEAD; otherwise the diff against the merge base with $BASE_BRANCH. Use the ds-blast-radius skill. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
 
   - id: save-review-r1
     depends_on: [review-r1]
@@ -141,6 +143,7 @@ nodes:
     context: fresh
     mutates_checkout: false
     systemPrompt: "# Effective harness policy\n\nThis is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.\n\n- Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.\n- Questions to people: assume the person has no context. Before the question, explain in about three plain sentences what is being done, why it needs their decision, and what each answer would change. Then ask one clear question, with a recommendation when you have one.\n- Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.\n- Quiet tools: use targeted searches and line ranges, avoid rereading unchanged content, and run the checks closest to the change first. Full logs stay in run artifacts.\n- RTK: where the host hook is active, commands are rewritten automatically. Use a plain command only when RTK rejects it before the command runs. Never repeat a command that may already have had side effects. `rtk proxy <cmd>` gives raw output.\n- Orchestration: Archon owns the outer workflow, run state and retry limits. A workflow node is a bounded assignment: it performs its stage directly, once. It does not start sessions, spawn orchestration skills or run its own review loop. Delivery workflows with readiness or acceptance gates apply to the coordinator of the work, not to a workflow node.\n- Backlog: the project's backlog is the `hb/backlog` branch, managed only through `hb task` (or `node .harness/bin/task.mjs` where `hb` is not installed). Follow the hb-delivery skill to take, refine, implement, review and close tasks, and name yourself with `--as <host>:<name>` on every write. Workflow nodes only read the backlog. A refused command names the missing gate; supply it rather than working around it.\n- Task descriptions: every backlog task's Description opens with two to four plain sentences, for a person with no context, saying what the task achieves and why.\n- Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. Change the component source and build a new release instead.\n- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.\n- Secrets stay out of run records, logs and commits.\n"
+    skills: [ds-blast-radius]
     output_format:
       type: object
       properties:
@@ -162,7 +165,7 @@ nodes:
 
       Task: $ARGUMENTS
 
-      Review the whole change: if the task names a batch baseline, the diff from that commit to HEAD; otherwise the diff against the merge base with $BASE_BRANCH. Use $ds-blast-radius. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
+      Review the whole change: if the task names a batch baseline, the diff from that commit to HEAD; otherwise the diff against the merge base with $BASE_BRANCH. Use the ds-blast-radius skill. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
 
   - id: save-review-r2
     depends_on: [review-r2]
@@ -198,6 +201,7 @@ nodes:
     context: fresh
     mutates_checkout: false
     systemPrompt: "# Effective harness policy\n\nThis is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.\n\n- Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.\n- Questions to people: assume the person has no context. Before the question, explain in about three plain sentences what is being done, why it needs their decision, and what each answer would change. Then ask one clear question, with a recommendation when you have one.\n- Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.\n- Quiet tools: use targeted searches and line ranges, avoid rereading unchanged content, and run the checks closest to the change first. Full logs stay in run artifacts.\n- RTK: where the host hook is active, commands are rewritten automatically. Use a plain command only when RTK rejects it before the command runs. Never repeat a command that may already have had side effects. `rtk proxy <cmd>` gives raw output.\n- Orchestration: Archon owns the outer workflow, run state and retry limits. A workflow node is a bounded assignment: it performs its stage directly, once. It does not start sessions, spawn orchestration skills or run its own review loop. Delivery workflows with readiness or acceptance gates apply to the coordinator of the work, not to a workflow node.\n- Backlog: the project's backlog is the `hb/backlog` branch, managed only through `hb task` (or `node .harness/bin/task.mjs` where `hb` is not installed). Follow the hb-delivery skill to take, refine, implement, review and close tasks, and name yourself with `--as <host>:<name>` on every write. Workflow nodes only read the backlog. A refused command names the missing gate; supply it rather than working around it.\n- Task descriptions: every backlog task's Description opens with two to four plain sentences, for a person with no context, saying what the task achieves and why.\n- Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. Change the component source and build a new release instead.\n- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.\n- Secrets stay out of run records, logs and commits.\n"
+    skills: [ds-blast-radius]
     output_format:
       type: object
       properties:
@@ -219,7 +223,7 @@ nodes:
 
       Task: $ARGUMENTS
 
-      Review the whole change: if the task names a batch baseline, the diff from that commit to HEAD; otherwise the diff against the merge base with $BASE_BRANCH. Use $ds-blast-radius. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
+      Review the whole change: if the task names a batch baseline, the diff from that commit to HEAD; otherwise the diff against the merge base with $BASE_BRANCH. Use the ds-blast-radius skill. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
 
   - id: save-review-r3
     depends_on: [review-r3]
@@ -255,7 +259,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.11.6 45d30c3bcd7fe7e7b4b07aa44d664b327a868a6df68bf3bcb82f198f50a6356b
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.0 e08f53f8ac7670d7f5307e5d282e4d705ddb0419818b698537f3d4688fc41390
       node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"

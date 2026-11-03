@@ -1,6 +1,6 @@
 {
   "name": "dev-harness",
-  "version": "0.11.6",
+  "version": "0.12.0",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -9,5 +9,10 @@
     "provider": "claude",
     "model": "opus",
     "effort": "high"
+  },
+  "components": {
+    "ds": {
+      "reuse": "none"
+    }
   }
 }

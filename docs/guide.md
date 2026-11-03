@@ -176,7 +176,7 @@ hb version
 - `list` shows each task and its stage.
 - `who` shows who has which task, and when their claim expires.
 - `history` shows every step, by whom and when.
-- `groom` reports tasks that are incomplete, stale, blocked, too big or overlapping.
+- `groom` reports tasks that are incomplete, stale, blocked, too big or overlapping. Two claims count as overlapping only while neither task is in VERIFY, ACCEPTANCE or DONE.
 - `hb ui` opens the workflow runs. Each loop round shows as its own branch, and rounds that were not needed are marked skipped.
 - `hb version` shows the builder version and the project's active release.
 
@@ -185,6 +185,7 @@ hb version
 - **Taking work:** each agent names itself on every change. `hb task next` gives an agent the next task it may take.
 - **No double claims:** if two agents try to take the same task at the same moment, exactly one gets it, and the other is told who has it.
 - **Quiet agents:** a claim expires if its agent goes quiet. The expiry is reported, but nobody else can take the task until it is released. Only the agent holding it, the coordinator or the PO may release it.
+- **Shared files:** a task whose paths overlap another task's claim cannot be taken, and `next` skips it. A claim stops counting here once its task reaches VERIFY, ACCEPTANCE or DONE, because the work is implemented and reviewed. The claim itself stays: `who` and `history` still show it, and nobody else can take that task. If the task goes back to an earlier stage, for example after a new commit, its paths count again at once. Nothing is released automatically.
 
 ### Keeping the harness up to date
 

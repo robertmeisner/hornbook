@@ -28,14 +28,16 @@ Owner decisions:
 - **Push permission.** Pushing to `hb/backlog` is a project permission. It is separate from the base branch, so branch protection on the base branch and CI on it are unaffected. Without that permission, backlog writes are refused with that reason.
 - **Pinned gate code.** The gate logic ships inside the pinned release as `.harness/bin/task.mjs`.
 - **Format.** The task file format is compatible with Backlog.md (MIT). We do not adopt its tool, because its setup writes agent instruction files and user-scope MCP config, its releases have no checksum file, and it has no gates.
-- **State and gates.** Gates are pure functions of one ledger commit. State is derived. The checks are tamper-evident, not tamper-proof, as in DH-1.
+- **State and gates.** Gates are pure functions of one ledger commit plus the git objects whose shas the receipts record. The checks are on reachability and patch-ids between those shas. Fetched code refs are inputs, and the output names them next to the ledger commit. State is derived. The checks are tamper-evident, not tamper-proof, as in DH-1.
 
 ## Ledger
 
 **Branch and checkout.**
 
 - **Branch:** `hb/backlog`. Its tip on the remote is authoritative.
-- **Checkout:** `task.mjs init` creates the branch, or adopts an existing one. It also adds a git worktree of the branch at `<project>/backlog/` and excludes `backlog/` in `.git/info/exclude`. People and Backlog.md work in that folder like any other.
+- **Checkout:** `task.mjs init` creates the branch, or adopts an existing one. It also adds a git worktree of the branch at `<project>/backlog/` and excludes `backlog/` in the shared `info/exclude`. People and Backlog.md work in that folder like any other.
+- **Fresh clones:** `hb sync` and `hb apply` run `task.mjs init --adopt`, which is idempotent. A fresh clone therefore gets the checkout and the exclude line. Without the exclude line, the folder would be staged as an embedded repository.
+- **Saving:** `save` hashes the working file with `git hash-object -w --path=<rel>`, so `autocrlf` filters apply and Windows checkouts do not commit CRLF blobs.
 
 **Reads.**
 
@@ -51,11 +53,13 @@ Owner decisions:
 3. On rejection, fetch, re-evaluate the gate and retry, at most three times. After that, report "contention".
 4. After success, fast-forward the `backlog/` checkout if it is clean. Otherwise report that it is behind.
 
-The working tree is never touched by the commit itself. `save <id>` commits the task file the person edited in `backlog/`, using the same procedure.
+The working tree is never touched by the commit itself. `save <id> --as <actor>` commits the task file the person edited in `backlog/`, using the same procedure. If the edit changes the version, the same commit also records a `draft` receipt for the new version, with that actor.
+
+**Multi-receipt writes.** A command that writes several receipts writes them in one commit, so a run can never be left half-recorded. `hb run --check` is one example. Commands of this kind are idempotent per run and node: receipts that already exist for the same run and node are not written twice.
 
 **Layout.** The ledger branch's root is the store root. It holds `tasks/`, `receipts/`, `versions/`, `config.yml` and `hb.json` directly, so its checkout at `<project>/backlog/` is the `backlog/` folder Backlog.md expects.
 
-**Spike, 2026-11-03, Windows 11, git 2.5x.** Run from scratchpad scripts `ledger-spike.mjs` and `ledger-race.mjs`:
+**Spike, 2026-11-03, Windows 11, git 2.56.0.** Run from scratchpad scripts `ledger-spike.mjs` and `ledger-race.mjs`:
 
 - **Nested worktree:** a worktree of the ledger branch inside the project, excluded through `.git/info/exclude`, works and leaves the main checkout clean.
 - **Plumbing:** commits made with plumbing never touch the working tree.
@@ -66,12 +70,16 @@ The working tree is never touched by the commit itself. `save <id>` commits the 
 - every ledger commit is a fast-forward of the one before it;
 - no committed receipt is modified or deleted;
 - every commit was made by the script's procedure, including a trailer recording the script hash;
-- the script hash matches a release in the tracked `active.json` history.
+- the script hash matches a release in the tracked `active.json` history, read from `origin/<base>`. A hash from a newer release than the reader's own is reported as "newer release", not as a failure.
 
 **Archon runs.**
 
-- **Reads:** runs read the ledger from the fetched ref, with `task.mjs show --ref origin/hb/backlog`.
-- **Writes:** runs never write it. Their final gate checks `git diff --quiet $CHECKOUT_BASELINE HEAD -- backlog/`, so a run cannot even add the folder to a code branch.
+- **Reads:** runs fetch `hb/backlog` explicitly, then read it with `task.mjs show --ref origin/hb/backlog`.
+- **Writes:** runs never write it.
+- **Run baseline:** the first node of every harness workflow writes `git rev-parse HEAD` to `$ARTIFACTS_DIR/baseline`. Archon 0.13.2 has no checkout-baseline variable.
+- **Final gate:** checks `git diff --quiet "$(cat $ARTIFACTS_DIR/baseline)" HEAD -- backlog/`, so a run cannot even add the folder to a code branch.
+
+**Force-push detection.** `verify` can detect a force-push only against the last tip that clone saw. It stores that tip in `.git/hb/ledger-tip`.
 
 ## Task files
 
@@ -109,7 +117,12 @@ The harness adds three marked blocks:
 
 **Configuration.**
 
-- `backlog/config.yml` holds only `task_prefix`, `statuses: [IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE, DONE]` and `default_status: IDEA`.
+- `backlog/config.yml` holds only these keys, all of which Backlog.md knows:
+  - `task_prefix`
+  - `statuses: [IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE, DONE]`
+  - `default_status: IDEA`
+  - `remote_operations: false` and `check_active_branches: false`, so Backlog.md neither fetches nor scans other branches.
+- Backlog.md is run from the project root.
 - Harness settings go in `backlog/hb.json`: the stale threshold, the lease length, size limits and enabled rules.
 - `init` refuses a store whose statuses it cannot map.
 - The parser reads the YAML subset that Backlog.md writes. Its fixtures come from files Backlog.md saved.
@@ -138,7 +151,7 @@ No command writes normative fields as a side effect. Every version that gets a r
 
 ## Receipts
 
-**File:** each receipt is one file, `backlog/receipts/<id>/<at>-<type>-<sha8>.json`.
+**File:** each receipt is one file, `backlog/receipts/<id>/<stamp>-<type>-<sha8>.json`. `<stamp>` is compact UTC, for example `20261103T101500Z`, with no colons, so Windows can check it out.
 
 **Fields:**
 
@@ -220,7 +233,7 @@ Every writing command takes `--as <name>`, or reads `HB_ACTOR`. A write without 
 
 **Claiming.**
 
-- **`claim <id>`:** evaluates the gate on the fetched tip: READY or re-claimable, no other active claim, and no `paths` overlap with another active claim. It then commits the claim and the new task branch atomically.
+- **`claim <id>`:** evaluates the gate on the fetched tip: READY or re-claimable, no other active claim, and no `paths` overlap with another active claim. It then pushes the claim and the new task branch in one `git push --atomic`, with `--force-with-lease=refs/heads/hb/task/<id>:` so the push fails if that branch already exists. A re-claim or takeover pushes only the ledger. If `hb/task/<id>` exists while the task has no active claim, for example after a failed attempt, the claim is refused with that reason, and the coordinator resolves it.
 - **`next`:** picks the first eligible task by `ordinal`, then claims it. If its push is rejected, it chooses again on the new tip rather than retrying the same task.
 
 **Leases.**
@@ -286,9 +299,9 @@ Rules are modules exporting `{ id, check(task, backlog, config) }`.
    - the CLI exits 0 while paused;
    - `approve` and `reject` both continue the run;
    - the next node receives `{"decision","text"}`.
-6. **`final-gate`** (bash, `# hb:gate`): checks that `backlog/` is untouched since `$CHECKOUT_BASELINE`.
+6. **`final-gate`** (bash, `# hb:gate`): checks that `backlog/` is untouched since the run baseline in `$ARTIFACTS_DIR/baseline`.
 
-While the run is paused, `hb run` reports "paused" and no verdict. `hb run --check <run>` then records the outcome. Each step below is an atomic ledger write:
+While the run is paused, `hb run` reports "paused" and no verdict. `hb run --check <run>` then records the outcome in one atomic, idempotent ledger commit:
 
 1. **Proposal:** if the task's version on the tip still equals the version `load` saw, write the proposal and a `draft` receipt with the drafter node as actor. Otherwise refuse and report the conflict.
 2. **Grill:** write one `grill` per reviewer node.
@@ -305,6 +318,7 @@ The coordinator's `adjudication` and any repair then follow, then a recheck (a `
 - **Starting point:** it starts the run from the task branch with `--base hb/task/<id>`, so a re-run continues the earlier work.
 - **Input:** it passes the full normative task.
 - **Receipts:** it records `run` with `checkout_baseline`, and a `review` and code `recheck` bound to the heads those nodes saw. A bash node captures the head before `review`.
+- **Review range:** the review node receives the batch baseline and reviews batch baseline..head. A re-run's review therefore covers the whole batch, not only that run's commits.
 - **Final gate:** it includes the `backlog/` check.
 - **Afterwards:** the coordinator fast-forwards or merges the run branch into `hb/task/<id>`.
 
@@ -487,3 +501,22 @@ Multiple agents was added in version 3. All findings below are accepted.
 | A-N11 `next` retries the same task | nit | Re-chooses; reports "contention" |
 | A-N12 Inherited `HB_ACTOR` | nit | Documented; fails safe |
 | B N1 `npx` command | nit | Named |
+
+### Recheck of version 4
+
+Neither reviewer found a blocker, and all of their earlier items are resolved. All new findings below were accepted, and version 4 was amended in place.
+
+| Finding | Severity | Disposition |
+|---|---|---|
+| B-P1 Colons in receipt file names fail checkout on Windows | should | Compact UTC stamp |
+| B-P2 A fresh clone gets no checkout | should | `hb sync` and `hb apply` run `init --adopt` |
+| B-P3 Layout and Backlog.md branch scanning | should | Tree root is the store root; `remote_operations` and `check_active_branches` set to false |
+| B-P4 `verify` on an older checkout | nit | Reads `active.json` from `origin/<base>`; reports "newer release" |
+| B-P5, A-N18 Two-ref claim push | nit | `--atomic` with an expect-absent lease; an existing branch is refused |
+| B-P6 CRLF in saved files | nit | `hash-object --path` |
+| A-N13 `$CHECKOUT_BASELINE` does not exist in Archon | should | First node records the baseline in artifacts |
+| A-N14 Gates read code refs | should | Gates use the shas in receipts and reachability; inputs are named |
+| A-N15 Re-run review covers only its own increment | should | Review gets the batch baseline |
+| A-N16 `--check` half-recorded | should | One commit, idempotent per run and node |
+| A-N17 `save` without a `draft` wedges READY | should | `save` writes a `draft` |
+| A-N19 Fetch in runs; force-push detection | nit | Explicit fetch; last-seen tip stored |

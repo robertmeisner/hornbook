@@ -1,5 +1,5 @@
 // Backlog model, receipt validation and derived state. Gates read only the model and the git objects receipts name.
-import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, sha256, taskVersion } from './format.mjs';
+import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, normativeValues, openQuestions, parseTask, parseYaml, taskVersion } from './format.mjs';
 import { git } from './ledger.mjs';
 
 export const STAGE = Object.fromEntries(STATUSES.map((s, i) => [s, i]));
@@ -109,22 +109,44 @@ function invalidate(valid, from, { regrill = false, readyToo = false } = {}) {
   });
 }
 
-export function validReceipts(list) {
+// A delegation counts only when the role's current holder, a human, made it.
+export const delegated = (delegations, role, actor, task) => delegations.some((r) => r.type === 'delegation' && r.role === role && r.delegate === actor.id
+  && (r.scope === '*' || r.scope === task.id) && r.actor.kind === 'human' && r.actor.id === task.meta[role]);
+
+// Receipts that count, in ledger order. Invalid, unauthorised and paused-period receipts are ignored and reported.
+// `globals` holds ledger-wide receipts such as delegations with scope "*".
+export function validReceipts(list, task, globals = []) {
   let valid = [];
   let legacy = null;
+  let paused = false;
+  const ignored = [];
+  const meta = task?.meta ?? {};
+  const delegations = () => [...globals, ...valid].filter((r) => r.type === 'delegation');
+  const holds = (role, r) => r.actor.id === meta[role] || delegated(delegations(), role, r.actor, task ?? { id: null, meta });
   const drop = (stage) => { if (legacy && STAGE[legacy.legacyStage] >= STAGE[stage]) legacy = { ...legacy, legacyStage: STATUSES[STAGE[stage] - 1] }; };
+  const skip = (r, reason) => ignored.push({ receipt: r.file, reason });
   for (const r of list) {
-    if (r.type === 'owner-decision' && r.outcome === 'reject') { valid = invalidate(valid, r.returnTo); drop(r.returnTo); }
-    else if (r.type === 'scope-change') { valid = invalidate(valid, 'READY', { regrill: r.regrill }); drop('READY'); }
-    else if (r.type === 'release') { valid = invalidate(valid, 'IMPLEMENTING', { readyToo: true }); drop('READY'); }
+    if (validateReceipt(r).length) { skip(r, 'invalid receipt'); continue; }
+    if (r.type === 'resume') {
+      if (r.actor.kind !== 'human' && ![meta.po, meta.coordinator].includes(r.actor.id)) { skip(r, `${r.actor.id} may not resume`); continue; }
+      paused = false;
+    } else if (paused && !['checkpoint', 'delegation'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
+    if (r.type === 'owner-decision' && r.outcome === 'reject') {
+      if (!holds('owner', r)) { skip(r, `${r.actor.id} is not the owner or a delegate`); continue; }
+      valid = invalidate(valid, r.returnTo); drop(r.returnTo);
+    } else if (r.type === 'scope-change') {
+      if (!holds('po', r)) { skip(r, `${r.actor.id} is not the PO or a delegate`); continue; }
+      valid = invalidate(valid, 'READY', { regrill: r.regrill }); drop('READY');
+    } else if (r.type === 'release') {
+      const holder = activeClaim(valid, legacy).claim?.actor.id;
+      if (![holder, meta.coordinator, meta.po].includes(r.actor.id)) { skip(r, `${r.actor.id} may not release`); continue; }
+      valid = invalidate(valid, 'IMPLEMENTING', { readyToo: true }); drop('READY');
+    } else if (r.type === 'checkpoint' && r.condition === 'PAUSED') paused = true;
     if (r.type === 'migrated') legacy = r;
     valid.push(r);
   }
-  return { valid, legacy };
+  return { valid, legacy, ignored, paused };
 }
-
-const delegated = (valid, role, actor, task) => valid.some((r) => r.type === 'delegation' && r.role === role && r.delegate === actor.id
-  && (r.scope === '*' || r.scope === task) && r.actor.kind === 'human');
 
 function materialUnresolved(sources, adjudications) {
   const done = new Set(adjudications.flatMap((a) => a.dispositions.map((d) => `${d.receipt}#${d.finding}`)));
@@ -154,16 +176,20 @@ function patchId(repo, a, b) {
   return res.out.split(' ')[0] || 'empty';
 }
 
+// The first claim since the last release wins; a later claim by another actor is superseded.
 export function activeClaim(valid, legacy) {
   let claim = null;
+  let superseded = [];
   for (const r of valid) {
-    if (r.type === 'claim') claim = r;
-    if (r.type === 'release') claim = null;
+    if (r.type === 'release') { claim = null; superseded = []; }
+    if (r.type !== 'claim') continue;
+    if (!claim) claim = r;
+    else if (r.actor.id !== claim.actor.id) superseded.push(r.file);
   }
   if (!claim && legacy?.claim && STAGE[legacy.legacyStage] >= STAGE.IMPLEMENTING) {
     claim = { ...legacy.claim, type: 'claim', actor: { id: legacy.claim.implementer }, file: legacy.file, order: legacy.order, at: legacy.at, legacy: true };
   }
-  return claim;
+  return { claim, superseded };
 }
 
 // Returns { stage, condition, gates, claim, inputs } for one task.
@@ -174,7 +200,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   if (stack.has(id)) return { stage: 'REFINING', cycle: true, gates: [] };
   stack.add(id);
   const list = model.receipts.get(id) ?? [];
-  const { valid, legacy } = validReceipts(list);
+  const globals = model.receipts.get('*') ?? [];
+  const { valid, legacy, ignored, paused } = validReceipts(list, task, globals);
+  const delegations = [...globals, ...valid].filter((r) => r.type === 'delegation');
   const V = task.version;
   const legacyAt = (stage) => legacy && STAGE[legacy.legacyStage] >= STAGE[stage] && (!legacy.taskVersion || legacy.taskVersion === V);
   const gates = [];
@@ -224,14 +252,14 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (!decision || decision.outcome !== 'approve') reasons.push(decision ? 'the PO declined this version' : 'no PO approval for the current version');
       else {
         if (decision.order < lastAdj) reasons.push('the PO approval predates the last adjudication');
-        if (decision.actor.id !== task.meta.po && !delegated(valid, 'po', decision.actor, id)) reasons.push(`${decision.actor.id} is not the PO (${task.meta.po}) or a delegate`);
+        if (decision.actor.id !== task.meta.po && !delegated(delegations, 'po', decision.actor, task)) reasons.push(`${decision.actor.id} is not the PO (${task.meta.po}) or a delegate`);
       }
     }
     ok = gate('READY', reasons);
   }
 
   // IMPLEMENTING
-  const claim = activeClaim(valid, legacy);
+  const { claim, superseded } = activeClaim(valid, legacy);
   const claims = of('claim');
   const batchBaseline = legacy?.claim?.baseline ?? claims[0]?.baseline ?? null;
   if (ok) {
@@ -247,6 +275,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (!claim) reasons.push('no active claim');
       else {
         if (!claim.legacy && claim.taskVersion !== V) reasons.push('the claim is for another version');
+        if (claim.branch !== `hb/task/${id}`) reasons.push(`the claim names branch ${claim.branch}, not hb/task/${id}`);
         if (!claim.legacy && !matchesResponsibility(claim.actor, task.meta.implementer)) reasons.push(`${claim.actor.id} does not match implementer ${task.meta.implementer}`);
       }
       ok = gate('IMPLEMENTING', reasons);
@@ -274,14 +303,17 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const implementers = new Set([claim?.actor?.id, ...claims.map((c) => c.actor.id), ...of('run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
   const review = last(of('review', (r) => r.base === batchBaseline));
   const codeRechecks = of('recheck', (r) => r.subject === 'code');
-  const reviewedHead = last([review, ...codeRechecks].filter(Boolean).sort((a, b) => a.order - b.order))?.head ?? null;
+  // Only reviews of commits on the task branch cover it; a recheck of an integrated commit serves ACCEPTANCE.
+  const onBranch = (h) => !repo || !taskHead || h === taskHead || git(repo, ['merge-base', '--is-ancestor', h, taskHead], { allowFail: true }).ok;
+  const branchRechecks = codeRechecks.filter((r) => onBranch(r.head));
+  const reviewedHead = last([review, ...branchRechecks].filter(Boolean).sort((a, b) => a.order - b.order))?.head ?? null;
   if (ok) {
     const reasons = [];
     if (!review) reasons.push(`no review covering the batch from ${batchBaseline}`);
     else {
       if (implementers.has(review.actor.id)) reasons.push(`${review.file}: review by an implementer`);
-      for (const r of codeRechecks) if (implementers.has(r.actor.id)) reasons.push(`${r.file}: recheck by an implementer`);
-      const open = materialUnresolved([review, ...codeRechecks.filter((r) => r.order > review.order)], of('adjudication', (r) => r.subject === 'code'));
+      for (const r of branchRechecks) if (implementers.has(r.actor.id)) reasons.push(`${r.file}: recheck by an implementer`);
+      const open = materialUnresolved([review, ...branchRechecks.filter((r) => r.order > review.order)], of('adjudication', (r) => r.subject === 'code'));
       if (open.length) reasons.push(`unadjudicated material findings: ${open.join(', ')}`);
       if (taskHead && reviewedHead !== taskHead) reasons.push(`task branch head ${taskHead.slice(0, 12)} is not covered by a review or recheck`);
     }
@@ -297,10 +329,13 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       const target = gitSha(model, `refs/remotes/origin/${verify.integration}`) ?? gitSha(model, `refs/heads/${verify.integration}`);
       inputs.integration = target;
       if (!target || !git(repo, ['merge-base', '--is-ancestor', verify.integrated, target], { allowFail: true }).ok) reasons.push(`${verify.integrated} is not reachable from ${verify.integration}`);
+      const isAncestor = (a, b) => git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true }).ok;
+      if (!isAncestor(verify.range.head, verify.integrated)) reasons.push(`the compared range head ${verify.range.head} is not part of ${verify.integrated}`);
+      if (!isAncestor(verify.range.base, verify.range.head)) reasons.push('the compared range base is not an ancestor of its head');
       const reviewed = patchId(repo, batchBaseline, verify.reviewedHead);
       const integrated = patchId(repo, verify.range.base, verify.range.head);
       if (verify.reviewedHead !== reviewedHead) reasons.push('verify names a head that was not the last reviewed one');
-      if (reviewed !== integrated && !codeRechecks.some((r) => r.head === verify.range.head && r.order > verify.order - 1)) reasons.push('the integrated change differs from the reviewed one and has no recheck');
+      if (reviewed !== integrated && !codeRechecks.some((r) => r.head === verify.range.head && !implementers.has(r.actor.id))) reasons.push('the integrated change differs from the reviewed one and has no recheck');
     }
     ok = gate('ACCEPTANCE', reasons);
   }
@@ -314,7 +349,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (!decision) reasons.push('no owner acceptance');
       else {
         if (decision.verify !== verify?.file) reasons.push('the acceptance does not bind the current verify receipt');
-        if (decision.actor.id !== task.meta.owner && !delegated(valid, 'owner', decision.actor, id)) reasons.push(`${decision.actor.id} is not the owner (${task.meta.owner}) or a delegate`);
+        if (decision.actor.id !== task.meta.owner && !delegated(delegations, 'owner', decision.actor, task)) reasons.push(`${decision.actor.id} is not the owner (${task.meta.owner}) or a delegate`);
       }
       ok = gate('DONE', reasons);
     }
@@ -328,9 +363,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
   const worked = list.some((r) => r.type !== 'migrated') || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
-  let paused = false;
-  for (const r of valid) { if (r.type === 'checkpoint' && r.condition === 'PAUSED') paused = true; if (r.type === 'resume') paused = false; }
-  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, claim: claim && summarizeClaim(claim), batchBaseline, reviewedHead, inputs };
+  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, claim: claim && summarizeClaim(claim), superseded, ignored, batchBaseline, reviewedHead, inputs };
   stack.delete(id);
   memo.set(id, result);
   return result;
@@ -350,4 +383,3 @@ export function snapshotFile(task) {
   return [`versions/${task.version}.json`, `${JSON.stringify({ version: task.version, values: normativeValues(task) }, null, 2)}\n`];
 }
 
-export const versionOf = (task) => sha256(canonical(normativeValues(task)));

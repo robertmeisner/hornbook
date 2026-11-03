@@ -58,8 +58,11 @@ export function parseYaml(text) {
     if (value === '' || value === '>-' || value === '|-' || value === '>' || value === '|') {
       const items = [];
       const block = [];
-      while (i + 1 < lines.length && /^\s+/.test(lines[i + 1])) {
+      // Blank lines belong to the block while indented lines follow them.
+      const continues = (j) => j < lines.length && (/^\s+\S/.test(lines[j]) || (!lines[j].trim() && continues(j + 1)));
+      while (continues(i + 1)) {
         const next = lines[++i];
+        if (!next.trim()) { block.push(''); continue; }
         const item = next.match(/^\s+-\s+(.*)$/) ?? next.match(/^\s+-$/);
         if (item && !block.length) items.push(unquote((item[1] ?? '').trim()));
         else block.push(next.trim());

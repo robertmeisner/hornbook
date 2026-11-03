@@ -46,6 +46,7 @@ IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE, DONE. PENDING o
 - Bind evidence to exact commits. A check you did not run is not evidence; a failing check is reported with its output.
 - Workflow nodes are bounded assignments. A node does its stage once and never starts its own delivery process or review panel.
 - If a command refuses, the gate is telling you what is missing. Supply it; do not work around it.
+- When you need a person's decision, assume they have no context. In about three plain sentences, say what is being done, why it needs them and what each answer would change. Then ask one question, with your recommendation.
 
 ## Without the script
 

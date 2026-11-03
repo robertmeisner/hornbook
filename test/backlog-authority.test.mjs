@@ -180,3 +180,20 @@ describe('ledger integrity and multiple agents', () => {
     assert.match(task(other, ['claim', 'DH-1'], { as: 'codex:w2', fail: true }), /claimed by codex:w1/);
   });
 });
+
+describe('batch reviews', () => {
+  test('findings of every independent batch review must be adjudicated', () => {
+    const { project } = setup();
+    makeReady(project, 'DH-1');
+    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+    const t = tmp();
+    const base = status(project, 'DH-1').batchBaseline;
+    const head = commitOnTaskBranch(project, 'DH-1');
+    task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'a.json', { base, head, findings: [{ id: 'A1', severity: 'should', text: 'a' }] })], { as: 'claude:reviewer-a' });
+    task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'b.json', { base, head, findings: [] })], { as: 'claude:reviewer-b' });
+    assert.match(gate(project, 'DH-1', 'VERIFY').reasons.join(), /unadjudicated material findings: .*#A1/);
+    const a = task(project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'review').receipt;
+    task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'd.json', { subject: 'code', dispositions: [{ receipt: a, finding: 'A1', disposition: 'rejected', note: 'not a defect' }] })], { as: 'claude:coord' });
+    assert.equal(status(project, 'DH-1').stage, 'VERIFY');
+  });
+});

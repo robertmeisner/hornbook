@@ -302,19 +302,21 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
 
   // VERIFY
   const implementers = new Set([claim?.actor?.id, ...claims.map((c) => c.actor.id), ...of('run').flatMap((r) => [r.claimant, ...(r.implementers ?? [])])].filter(Boolean));
-  const review = last(of('review', (r) => r.base === batchBaseline));
+  // Every independent review of the whole batch counts, so a second reviewer's findings are adjudicated too.
+  const batchReviews = of('review', (r) => r.base === batchBaseline);
+  const reviews = batchReviews.filter((r) => !implementers.has(r.actor.id));
+  const review = last(reviews);
   const codeRechecks = of('recheck', (r) => r.subject === 'code');
   // Only reviews of commits on the task branch cover it; a recheck of an integrated commit serves ACCEPTANCE.
   const onBranch = (h) => !repo || !taskHead || h === taskHead || git(repo, ['merge-base', '--is-ancestor', h, taskHead], { allowFail: true }).ok;
   const branchRechecks = codeRechecks.filter((r) => onBranch(r.head));
-  const reviewedHead = last([review, ...branchRechecks].filter(Boolean).sort((a, b) => a.order - b.order))?.head ?? null;
+  const reviewedHead = last([...reviews, ...branchRechecks].sort((a, b) => a.order - b.order))?.head ?? null;
   if (ok) {
     const reasons = [];
-    if (!review) reasons.push(`no review covering the batch from ${batchBaseline}`);
+    if (!review) reasons.push(batchReviews.length ? `${batchReviews.map((r) => r.file).join(', ')}: review by an implementer` : `no review covering the batch from ${batchBaseline}`);
     else {
-      if (implementers.has(review.actor.id)) reasons.push(`${review.file}: review by an implementer`);
       for (const r of branchRechecks) if (implementers.has(r.actor.id)) reasons.push(`${r.file}: recheck by an implementer`);
-      const open = materialUnresolved([review, ...branchRechecks.filter((r) => r.order > review.order)], of('adjudication', (r) => r.subject === 'code'));
+      const open = materialUnresolved([...reviews, ...branchRechecks.filter((r) => !implementers.has(r.actor.id))], of('adjudication', (r) => r.subject === 'code'));
       if (open.length) reasons.push(`unadjudicated material findings: ${open.join(', ')}`);
       if (taskHead && reviewedHead !== taskHead) reasons.push(`task branch head ${taskHead.slice(0, 12)} is not covered by a review or recheck`);
     }

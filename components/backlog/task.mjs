@@ -5,9 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, taskVersion } from './lib/format.mjs';
-import { BRANCH, REMOTE_REF, addedOrder, casWrite, checkLastSeen, dirtyFiles, ensureCheckout, fetchLedger, git, readTree, syncCheckout, tip } from './lib/ledger.mjs';
+import { BRANCH, RECOVERY, addedOrder, casWrite, checkLastSeen, dirtyFiles, ensureCheckout, fetchLedger, git, readTree, syncCheckout, tip } from './lib/ledger.mjs';
 import { leaseOf, loadRules, pathClaim, pathsOverlap } from './lib/groom.mjs';
-import { STAGE, buildModel, delegated, deriveTask, makeActor, readRefs, snapshotFile, validReceipts, validateReceipt } from './lib/state.mjs';
+import { STAGE, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, readRefs, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
@@ -42,7 +42,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
     const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline'].includes(key)) { opts[key] = true; continue; }
+    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun'].includes(key)) { opts[key] = true; continue; }
     const value = argv[++i];
     if (value === undefined) throw new Error(`${a} needs a value`);
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
@@ -66,9 +66,8 @@ function wrap(model, commit, opts) {
   model.refs = readRefs(PROJECT);
   model.derived = (id) => deriveTask(model, id, { repo: PROJECT, memo });
   model.lease = (id) => {
-    const list = model.receipts.get(id) ?? [];
-    const { valid, legacy } = validReceipts(list, model.tasks.get(id), model.receipts.get('*') ?? []);
-    return leaseOf(list, valid, legacy, model.hb, now);
+    const { valid, legacy } = countedReceipts(model, id);
+    return leaseOf(model.receipts.get(id) ?? [], valid, legacy, model.hb, now);
   };
   return model;
 }
@@ -116,9 +115,13 @@ function guardWrite() {
 }
 
 // Runs prepare(model, tipFiles) on each attempt; it returns { changes: [[path, content]], result, extraRefs, leases, message }.
+// Every attempt compares the derived stages before and after the write and refuses one that moves a task back without
+// an explicit reopen. With --dry-run the attempt runs once, its report is printed and nothing is written.
 function write(opts, actor, prepare, saved) {
-  guardWrite();
-  const out = casWrite(PROJECT, (base) => {
+  if (!opts.dryRun) guardWrite();
+  let last = null;
+  const attempt = (base) => {
+    last = null;
     const files = readTree(PROJECT, base);
     const order = addedOrder(PROJECT, base);
     const model = wrap(buildModel(files, order), base, opts);
@@ -147,10 +150,52 @@ function write(opts, actor, prepare, saved) {
       const stage = after.derived(id).stage;
       if (t.meta.status !== stage) changes.set(t.file, setField(next.get(t.file), 'status', stage));
     }
+    const guard = stageGuard(guardInput(model, after, changes));
+    if (guard.refused.length) {
+      throw new Error(`refused: ${guard.refused.map((r) => `this write would move ${r.task} from ${r.from} to ${r.to} (${r.types.join(', ')})`).join('; ')}; reopen it with reject or scope-change, or change the task`);
+    }
+    last = { files, changes, after, plan, stages: guard.changes };
     return { ...plan, changes };
-  }, { trailers: { 'Hb-Actor': actor.id, 'Hb-Release': harness().release, 'Hb-Script': harness().scriptHash } });
-  out.checkout = syncCheckout(PROJECT, saved);
+  };
+  const notes = () => { for (const c of last?.stages ?? []) if (c.reason) console.error(`note: ${c.task} moved from ${c.from} to ${c.to} (${c.reason})`); };
+  if (opts.dryRun) {
+    const base = opts.noFetch ? tip(PROJECT) : fetchLedger(PROJECT);
+    attempt(base);
+    notes();
+    print(opts, ...dryRunReport(base, last));
+    throw Object.assign(new Error('dry run'), { dryRun: true });
+  }
+  const out = casWrite(PROJECT, attempt, { trailers: { 'Hb-Actor': actor.id, 'Hb-Release': harness().release, 'Hb-Script': harness().scriptHash } });
+  if (!out.unchanged) notes();
+  const sync = syncCheckout(PROJECT, saved);
+  if (sync.state === 'behind') {
+    const head = git(path.join(PROJECT, 'backlog'), ['rev-parse', 'HEAD']).out.slice(0, 12);
+    console.error(sync.conflicts.length
+      ? `note: backlog/ stays at ${head} because unsaved edits also changed on the ledger: ${sync.conflicts.join(', ')}. To update: ${sync.conflicts.map(RECOVERY).join('; ')}`
+      : `note: backlog/ stays at ${head} because it cannot fast-forward to the ledger tip`);
+  }
+  out.checkout = sync.state;
+  out.after = last?.after ?? null;
   return out;
+}
+
+// What a dry run prints: the files, receipts, refs and stage changes the write would make. `last` is null when unchanged.
+function dryRunReport(base, last) {
+  const byKey = (k) => (a, b) => (a[k] < b[k] ? -1 : a[k] > b[k] ? 1 : 0);
+  const changes = [...(last?.changes ?? [])];
+  const files = changes.map(([f, c]) => ({ path: f, action: c === null ? 'delete' : last.files.has(f) ? 'change' : 'add' })).sort(byKey('path'));
+  const receipts = changes.filter(([f, c]) => f.startsWith('receipts/') && c !== null).map(([f, c]) => ({ path: f, receipt: JSON.parse(c) })).sort(byKey('path'));
+  const refs = [...(last?.plan.extraRefs ?? [])].sort();
+  const stages = [...(last?.stages ?? [])].sort(byKey('task'));
+  const data = { dryRun: true, command: cmd, ledger: base ?? null, unchanged: !last, files, receipts, refs, stages };
+  const text = !last ? 'dry run: nothing to write (unchanged)' : [
+    `dry run: would write ${files.length} file(s) on ledger ${base ? base.slice(0, 12) : 'none'}; nothing was written`,
+    ...files.map((f) => `  ${f.action} ${f.path}`),
+    ...receipts.map((r) => `  receipt ${r.receipt.type} ${r.receipt.task} ${r.path}`),
+    ...refs.map((r) => `  ref ${r}`),
+    ...stages.map((c) => `  stage ${c.task} ${c.from} -> ${c.to}${c.reason ? ` (${c.reason})` : ''}`),
+  ].join('\n');
+  return [data, text];
 }
 
 // --- output ---
@@ -169,7 +214,8 @@ const gateText = (d) => d.gates.map((g) => `  ${g.ok ? 'ok  ' : 'todo'} ${g.into
 const commands = {
   init(opts) {
     const base = fetchLedger(PROJECT);
-    if (!base) {
+    // A dry run on an existing ledger goes through write(), which reports it unchanged and creates no checkout.
+    if (!base || opts.dryRun) {
       if (opts.adopt) return print(opts, { ledger: null }, 'no ledger on origin; nothing to adopt');
       const actor = makeActor(opts);
       const prefix = opts.prefix ?? 'TASK';
@@ -217,7 +263,7 @@ const commands = {
       const current = model.tasks.get(id);
       // Compare with the checkout's copy of the file as the ledger knows it, so a rename still works.
       const seen = current ? git(PROJECT, ['show', `${checkoutHead}:${current.file}`], { allowFail: true }).out.replace(/\r\n/g, '\n') : '';
-      if (current && current.raw.replace(/\r\n/g, '\n').trim() !== seen.trim()) throw new Error(`${id} changed on the ledger since your checkout; update backlog/ first (git -C backlog merge --ff-only ${REMOTE_REF})`);
+      if (current && current.raw.replace(/\r\n/g, '\n').trim() !== seen.trim()) throw new Error(`${id} changed on the ledger since your checkout; to update: ${RECOVERY(rel)}`);
       if (current && current.raw.replace(/\r\n/g, '\n') === content && current.file === rel) return null;
       const changes = [[rel, content]];
       if (current && current.file !== rel) { changes.push([current.file, null]); saved.set(current.file, null); }
@@ -310,7 +356,7 @@ const commands = {
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
       const globals = model.receipts.get('*') ?? [];
-      const { valid } = validReceipts(model.receipts.get(id) ?? [], t, globals);
+      const { valid } = countedReceipts(model, id);
       // An identical retry finds its own receipt before the (now consumed) selection is recomputed.
       const prior = valid.find((r) => r.type === 'adjudication' && r.run === run);
       if (prior) {
@@ -379,14 +425,18 @@ const commands = {
     const id = opts._[0];
     const actor = makeActor(opts);
     if (!opts.reason) throw new Error('release needs --reason');
-    write(opts, actor, (model) => {
+    const res = write(opts, actor, (model) => {
       const t = task(model, id);
       const c = model.derived(id).claim;
       if (!c) throw new Error(`${id} has no active claim`);
       if (![c.actor.id, t.meta.coordinator, t.meta.po].includes(actor.id)) throw new Error(`${actor.id} may not release ${id}`);
-      return { message: `Release ${id}`, changes: [newReceipt('release', id, { reason: opts.reason, released: c.actor.id }, actor, actor.id === c.actor.id ? 'implementer' : 'coordinator')] };
+      const receipt = newReceipt('release', id, { reason: opts.reason, released: c.actor.id }, actor, actor.id === c.actor.id ? 'implementer' : 'coordinator');
+      return { message: `Release ${id}`, changes: [receipt], result: receipt[0] };
     });
-    print(opts, { id }, `released ${id}`);
+    const finished = countedReceipts(res.after, id).finished.has(res.result);
+    const stage = res.after.derived(id).stage;
+    print(opts, { id, ledger: res.commit, finished, stage }, finished ? `released ${id}; it stays ${stage} and its finished work is kept`
+      : `released ${id}; it needs a new PO decision (ready) before it can be claimed again`);
   },
 
   pause(opts) { control(opts, 'checkpoint', { condition: 'PAUSED', reason: opts.reason }); },
@@ -396,7 +446,8 @@ const commands = {
     const id = opts._[0];
     const actor = makeActor(opts);
     write(opts, actor, (model) => {
-      const { valid } = validReceipts(model.receipts.get(id) ?? [], task(model, id), model.receipts.get('*') ?? []);
+      task(model, id);
+      const { valid } = countedReceipts(model, id);
       const verify = valid.filter((r) => r.type === 'verify').at(-1);
       if (!verify) throw new Error(`${id} has no verify receipt to accept`);
       return { message: `Owner accepts ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, channel: opts.channel, scope: opts.scope ?? 'as reviewed', residuals: opts.residuals ?? 'none' }, actor, 'owner')] };
@@ -554,6 +605,7 @@ const refuse = (message) => Object.assign(new Error(message), { refusal: true })
 function claimPlan(model, id, actor, opts) {
   const t = task(model, id);
   const d = model.derived(id);
+  if (!d.claim && STAGE[d.stage] >= STAGE.VERIFY) throw refuse(`${id} is ${d.stage}; finished work needs no claim`);
   const ready = d.gates.find((g) => g.into === 'READY');
   if (!ready?.ok) throw refuse(`${id} is not READY: ${ready?.reasons.join('; ')}`);
   if (d.condition === 'PAUSED') throw refuse(`${id} is paused`);
@@ -628,7 +680,8 @@ const HELP = `usage: task.mjs <command> [args]
   pause <id> --reason R | resume <id> --channel C | scope-change <id> --reason R [--regrill]
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R
   migrate <file.md> --stage ID=STATUS ... [--claim ID=actor,branch,baseline] --po A --coordinator A
-Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.`;
+Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.
+  --dry-run   on any write: print the files, receipts, refs and stage changes it would make; write nothing`;
 
 const opts = parseArgs(process.argv.slice(2));
 const cmd = opts._.shift();
@@ -636,6 +689,9 @@ try {
   if (!cmd || !commands[cmd]) { console.log(HELP); process.exitCode = cmd ? 1 : 0; }
   else await commands[cmd](opts);
 } catch (e) {
-  console.error(`task: ${e.message}`);
-  process.exitCode = e.contention ? 75 : 1;
+  // A dry run ends its command after printing the report; that is success.
+  if (!e.dryRun) {
+    console.error(`task: ${e.message}`);
+    process.exitCode = e.contention ? 75 : 1;
+  }
 }

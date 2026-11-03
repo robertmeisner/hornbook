@@ -1,9 +1,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { commitOnTaskBranch, git, makeReady, refine, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, commitOnTaskBranch, makeReady, refine, setup, stageOf as stage, task } from './backlog-helpers.mjs';
 
 const FUTURE = '2100-01-01T00:00:00.000Z';
-const stage = (project, id) => task(project, ['status', id, '--json']).stage;
 // One READY task per entry, created in order, so ordinals follow the entries.
 function readyTasks(paths) {
   const { project } = setup(0);
@@ -15,36 +14,6 @@ function readyTasks(paths) {
   return project;
 }
 const overlaps = (project) => task(project, ['groom', '--json', '--no-fetch']).findings.filter((f) => f.rule === 'overlap').map((f) => `${f.task}: ${f.message}`).sort();
-
-// Moves a claimed task forward one stage at a time until it reaches `to`, the way the flow test does.
-function advance(project, id, to) {
-  const t = tmp();
-  const file = `${task(project, ['show', id, '--json']).meta.paths[0]}/${id}.txt`;
-  const steps = {
-    IMPLEMENTING: () => commitOnTaskBranch(project, id, file),
-    REVIEW: () => {
-      const base = task(project, ['status', id, '--json']).batchBaseline;
-      const head = git(project, 'rev-parse', `origin/hb/task/${id}`);
-      task(project, ['record', id, 'review', '--file', writeJsonFile(t, 'r.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
-    },
-    VERIFY: () => {
-      const reviewedHead = git(project, 'rev-parse', `origin/hb/task/${id}`);
-      git(project, 'checkout', '-q', 'main');
-      git(project, 'pull', '-q', 'origin', 'main');
-      const before = git(project, 'rev-parse', 'HEAD');
-      git(project, 'merge', '-q', '--squash', `origin/hb/task/${id}`);
-      git(project, 'commit', '-qm', `integrate ${id}`);
-      git(project, 'push', '-q', 'origin', 'main');
-      const integrated = git(project, 'rev-parse', 'HEAD');
-      task(project, ['record', id, 'verify', '--file', writeJsonFile(t, 'v.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead, checks: [{ name: 'test', exitCode: 0 }] })], { as: 'claude:coord' });
-    },
-    ACCEPTANCE: () => task(project, ['accept', id, '--channel', 'chat: accepted'], { as: 'human:robert' }),
-  };
-  for (let s = stage(project, id); s !== to; s = stage(project, id)) {
-    assert.ok(steps[s], `cannot advance ${id} from ${s} to ${to}`);
-    steps[s]();
-  }
-}
 
 describe('backlog overlap by stage', () => {
   test('claims on tasks in VERIFY, ACCEPTANCE or DONE stop reserving paths but stay visible', () => {

@@ -1,6 +1,6 @@
 {
-  "release": "dev-harness-0.11.5",
-  "lockFingerprint": "58912d2cd83a56705947644d6929977cad95fd1b6a33e5280eb57ff077f6cb3a",
+  "release": "dev-harness-0.11.6",
+  "lockFingerprint": "8072926d7554cbfcac042d4bfe56e0c0f2e26014a47292d253094d99950c713e",
   "provider": "codex",
   "model": "gpt-6.1-terra",
   "effort": "high"

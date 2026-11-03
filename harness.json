@@ -1,6 +1,6 @@
 {
   "name": "dev-harness",
-  "version": "0.11.5",
+  "version": "0.11.6",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"

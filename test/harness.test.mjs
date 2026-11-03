@@ -677,6 +677,24 @@ test('invalid hook shapes survive activation and local sync', async () => {
   }
 });
 
+test('a recorded hook survives a malformed hooks file until it can be removed', async () => {
+  const { dir } = await buildRelease(builderProject());
+  const p = userProject();
+  install(p, dir);
+  const file = path.join(p, '.codex/hooks.json');
+  const local = path.join(p, '.harness/local.json');
+  const recorded = readJson(local);
+  recorded.entries.push({ file: '.codex/hooks.json', kind: 'codex-hook', command: 'old', created: false });
+  writeJson(local, recorded);
+  writeFile(file, '{invalid');
+  syncLocal(p);
+  assert.ok(readJson(local).entries.some((e) => e.command === 'old'));
+  writeJson(file, { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'old' }] }] } });
+  syncLocal(p);
+  assert.equal(readJson(local).entries.some((e) => e.command === 'old'), false);
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /"old"/);
+});
+
 test('malformed hook entries are skipped with an existing recorded hook', async () => {
   const { dir } = await buildRelease(builderProject());
   for (const content of ['{"hooks":{"PreToolUse":[null]}}', '{"hooks":{"PreToolUse":[{"hooks":[null]}]}}', '{"hooks":{"PreToolUse":[{"hooks":{}}]}}']) {

@@ -1,10 +1,40 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { readActive, readLedger, readLocal, releasePath, verify } from './project.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util.mjs';
 
 const onPath = (cmd) => run(process.platform === 'win32' ? 'where' : 'which', [cmd], { allowFail: true }).ok;
+
+function backlogReport(project) {
+  const script = path.resolve(project, '.harness/bin/task.mjs');
+  if (!exists(script)) return { state: 'not installed' };
+  const calls = [['list', '--json'], ['who', '--json', '--no-fetch'], ['verify', '--ref', 'origin/hb/backlog', '--json']];
+  const results = [];
+  for (const args of calls) {
+    const result = spawnSync(process.execPath, [script, ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: path.resolve(project) } });
+    const error = (result.stderr || result.error?.message || '').trim().split(/\r?\n/)[0];
+    if (args[0] === 'list' && result.status !== 0 && /no ledger:/i.test(error)) return { state: 'no ledger' };
+    if (result.error || (result.status !== 0 && args[0] !== 'verify')) return { state: 'unavailable', reason: error || `process failed: ${args[0]}` };
+    let data;
+    try { data = JSON.parse(result.stdout); } catch { return { state: 'unavailable', reason: error || `invalid JSON from ${args[0]}` }; }
+    const strings = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+    const valid = data && typeof data.ledger === 'string' && data.ledger.length > 0 && (args[0] === 'list'
+      ? Array.isArray(data.tasks) && data.tasks.every((t) => t && typeof t.stage === 'string')
+      : args[0] === 'who' ? Array.isArray(data.claims) && data.claims.every((c) => c && typeof c.task === 'string' && typeof c.actor?.id === 'string' && (c.expires === null || typeof c.expires === 'string') && typeof c.expired === 'boolean')
+        : typeof data.ok === 'boolean' && strings(data.problems) && strings(data.warnings));
+    if (!valid) return { state: 'unavailable', reason: `invalid output from ${args[0]}` };
+    if (result.status !== 0 && args[0] === 'verify' && !data.problems.length) return { state: 'unavailable', reason: error || 'process failed: verify' };
+    results.push(data);
+  }
+  const [list, who, verifyResult] = results;
+  if (results.some((r) => r.ledger !== list.ledger)) return { state: 'unavailable', reason: 'backlog ledger tips differ' };
+  const stages = {};
+  for (const task of list.tasks) Object.defineProperty(stages, task.stage, { value: (Object.hasOwn(stages, task.stage) ? stages[task.stage] : 0) + 1, writable: true, enumerable: true, configurable: true });
+  const claims = who.claims.map((c) => ({ task: c.task, actor: c.actor.id, expires: c.expires, expired: c.expired }));
+  return { state: 'ok', ledger: list.ledger, stages, claims, verify: verifyResult };
+}
 
 function agentAuth() {
   const claude = run('claude', ['auth', 'status'], { allowFail: true });
@@ -67,7 +97,8 @@ export function skillWarnings(project, ledger) {
 export function doctor(project) {
   const active = readActive(project);
   const ledger = readLedger(project);
-  const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project) };
+  const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project) };
+  if (report.backlog.state === 'ok') report.warnings.push(...report.backlog.verify.problems.map((p) => `backlog: ${p}`));
   report.warnings.push(...skillWarnings(project, ledger));
   if (!active.release) return report;
   if (!exists(path.join(releasePath(project, active.release), 'release.json'))) {
@@ -122,6 +153,7 @@ export function doctor(project) {
     } else if (c.kind === 'policy') {
       row.active = `claude: ${plugins?.some((p) => p.id === 'hb-core@skills-dir') ? 'session hook' : 'not loaded'}, codex: ${codexTrusted(project) ? 'config block' : 'project not trusted'}`;
     }
+    if (id === 'backlog' && report.backlog.state === 'ok') row.active = `ledger ${report.backlog.ledger.slice(0, 12)}`;
     report.components.push(row);
   }
   if (plugins && !plugins.some((p) => p.id === 'hb-core@skills-dir')) {
@@ -133,6 +165,8 @@ export function doctor(project) {
 
 export function printDoctor(r) {
   console.log(`project ${r.project}\nactive  ${r.active ?? 'none'}  previous ${r.previous ?? 'none'}`);
+  console.log(r.backlog.state === 'ok' ? `backlog ledger ${r.backlog.ledger} stages ${JSON.stringify(r.backlog.stages)} claims ${r.backlog.claims.length}` : `backlog ${r.backlog.state}${r.backlog.reason ? `: ${r.backlog.reason}` : ''}`);
+  if (r.backlog.state === 'ok') for (const c of r.backlog.claims) console.log(`claim ${c.task} ${c.actor} expires=${c.expires ?? 'none'} expired=${c.expired}`);
   for (const c of r.components) {
     console.log(`${c.id.padEnd(11)} ${String(c.version).padEnd(20)} enabled=${c.enabled} installed=${c.installed} auth=${c.authenticated} active=${c.active} exercised=${c.exercised}`);
   }

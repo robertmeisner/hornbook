@@ -160,6 +160,11 @@ const commands = {
       return;
     }
     show(summary);
+    const delivery = r.recorded?.delivery;
+    if (delivery?.outcome === 'refused') {
+      console.error(`task branch not delivered: ${delivery.reason}`);
+      process.exitCode = 1;
+    }
     for (const w of r.ledgerWrites ?? []) console.log(`ledger written during the run: ${w}`);
     if (r.verdict === 'paused') console.log(`paused: open the run in hb ui, then run hb run --check ${r.run} --as <you>`);
     else if (r.verdict !== 'passed') process.exitCode = 1;

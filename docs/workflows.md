@@ -1,0 +1,494 @@
+# Workflows explained
+
+The harness ships four workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
+
+Words used on this page:
+
+- **Archon**: the workflow engine that runs the steps. `hb` builds the workflows for it, starts runs, and reads Archon's own record of each run.
+- **Node**: one step of a workflow, such as `plan` or `review`. Archon shows each node with a state: completed, failed or skipped.
+- **Gate**: a node that runs a fixed check, with no model involved. If a gate is not completed, `hb run` reports the run as blocked.
+- **Round**: one pass through a group of nodes that repeats, such as draft, review and synthesis.
+- **Receipt**: a small record of one event, such as a draft, a review or a decision, saved with who made it.
+- **Ledger**: the `hb/backlog` branch, where `hb task` keeps the tasks and their receipts.
+- **Artifacts**: the files a run writes in its own folder, such as the plan or the reviews.
+- **Coordinator**: the person or agent who runs the process for a task. They start runs, confirm decisions on findings, merge the work and record checks.
+- **PO** (product owner): the person who approves a task as ready to build. The **owner** accepts the finished work, and the **implementer** builds it.
+
+## Overview: the path of a task
+
+A task passes through workflows and through steps that people or agents take between them. Each box below says who acts. The dashed lines are the ways back.
+
+```mermaid
+flowchart TD
+  write["1. Write the task<br/>hb task new, hb task save<br/>Who: coordinator"]
+  groom["2. harness-groom: refine the task<br/>Who: workflow, started by the coordinator"]
+  adjT["3. harness-adjudicate --subject task<br/>Who: workflow proposes, coordinator confirms"]
+  ready["4. PO approval: hb task ready<br/>Who: PO"]
+  claim["5. Claim: hb task claim or hb task next<br/>Who: implementer"]
+  task["6. harness-task: build and review<br/>Who: workflow, started by the implementer"]
+  adjC["7. harness-adjudicate --subject code<br/>Who: workflow proposes, coordinator confirms"]
+  verify["8. Integration and verify<br/>Who: coordinator"]
+  accept["9. Owner acceptance: hb task accept<br/>Who: owner"]
+  release1["10a. Claim release: hb task release<br/>Who: implementer or coordinator"]
+  release2["10b. Harness release: build and activate a release that contains the change<br/>Who: coordinator, only in a repository that uses the harness on itself"]
+  repairT["Repair the task<br/>Who: coordinator"]
+  repairC["Repair the code<br/>Who: implementer"]
+  rerun["Fix the cause and run again<br/>Who: whoever started the run"]
+  back["Back to the stage the owner names<br/>hb task reject"]
+
+  write --> groom --> adjT --> ready --> claim --> task --> adjC --> verify --> accept --> release1 --> release2
+  adjT -.->|"accepted findings"| repairT -.-> groom
+  adjC -.->|"accepted findings"| repairC -.-> task
+  groom -.->|"blocked"| rerun
+  task -.->|"blocked"| rerun
+  rerun -.-> groom
+  rerun -.-> task
+  accept -.->|"reject"| back
+  back -.-> groom
+  back -.-> task
+```
+
+`hb task status <id>` shows which stage a task is in and what it still needs. [The guide](guide.md#a-task-from-idea-to-done) walks through the same path with commands.
+
+## How to read a workflow section
+
+Each workflow below has a table of its nodes. The Kind column says what sort of step each node is:
+
+| Kind | Meaning |
+|---|---|
+| model | An AI model does this step from a written prompt. |
+| script | A fixed shell command, with no model. |
+| gate | A fixed check, marked `# hb:gate` in the workflow. `hb run` reports the run as blocked unless every gate completed. |
+| rounds | A group of nodes that repeats, up to a limit. The nodes listed after it run inside it. |
+
+### Two kinds of loop
+
+Workflows repeat work in two ways.
+
+**An Archon loop node.** `harness-task`'s `implement` node is one node that runs its prompt again and again, up to `max_iterations` (3). After each try, Archon runs a stop check. When the check passes, the node completes. When the node reaches its limit and the check has still not passed, the node fails with `Loop node 'implement' exceeded max iterations (3) …`. Every node that depends on it is then skipped.
+
+**Rounds that `hb build` unrolls.** A group written as `hb_rounds` in a workflow becomes separate, visible nodes, so you can watch each round in Archon and in `hb ui`:
+
+- an inner node such as `draft` appears once per round, as `draft-r1`, `draft-r2` and `draft-r3`;
+- each round ends with a check node, `<loop>-check-r<n>`, such as `refine-cycle-check-r1`, which prints `settled` or `open`;
+- a round starts only when the previous check printed `open`, so the rounds after a settled one show as skipped;
+- a final node named after the loop, such as `refine-cycle`, prints `refine-cycle settled`, or fails with `refine-cycle reached its limit of 3 rounds without settling` when no round settled.
+
+Each round's first node also waits on whatever the loop itself waits on. So when a node before the loop fails, every round is skipped. The check nodes still run and print `open`, and the final loop node then fails with the limit message. In that case the limit message is a result, not the cause: look for the first failed node.
+
+### What `hb run` reports
+
+When a run ends, `hb run` prints a summary with these fields:
+
+- `verdict`:
+  - `passed`: Archon's status is `completed`, every gate completed, and `problems` is empty.
+  - `blocked`: anything else. An Archon run whose status is `failed` is always reported as `blocked`.
+  - `paused`: Archon reports the run as paused. `hb run` prints `paused: open the run in hb ui, then run hb run --check <run> --as <you>` and records nothing.
+  - `no-work`: only `harness-adjudicate`, when the task has no open findings. No Archon run starts.
+- `problems`: one line per thing that blocks the run, for example:
+  - `gate verify is skipped` or `gate final-gate is failed`: a gate that did not complete, with its state;
+  - `surface changed in run: <file>`: a harness file in the run's worktree no longer matches the active release;
+  - `worktree <path> is gone; surfaces not verified`;
+  - `review mismatch: …` (`harness-task`) and `round mismatch: round <n>: …` (`harness-groom`), explained in those sections.
+- `gates`, `tokens`, and `recorded`, which says what was written to the ledger.
+
+`hb run` also writes `run-record.json` into the run's artifacts and appends one line to `.harness/runs.jsonl` in your checkout. If someone wrote to the ledger while the run was going, it prints `ledger written during the run: <commit>`. It exits with code 1 unless the verdict is `passed`, `paused` or `no-work`.
+
+### Checks before a run starts
+
+Before any Archon process starts, `hb run` refuses a run that would fail later, and names the fix:
+
+- **Actor.** A run with `--task`, except `harness-adjudicate`, needs an actor of the form `<host>:<name>`, from `--as` or `HB_ACTOR`. Otherwise it prints `name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor`.
+- **Claim.** `harness-task --task <ID>` needs the task to be claimed by the `--as` actor: `<ID> must be claimed by <actor> before a run (claim: <who or none>)`.
+- **Stale task branch.** `harness-task --task` in a worktree reads the harness release in origin's `hb/task/<ID>`. If it is not the project's active release, the run's provenance gate would fail, so `hb run` refuses and prints a fix:
+  - When origin's integration branch (the task's `integration`, `main` by default) holds the active release, it prints commands to run in your checkout. They merge that branch into the task branch in a temporary worktree (`hb-fix-<ID>` in your temp folder) and push it. Your checkout's branch, files and uncommitted changes stay as they are. If the merge stops on a conflict, resolve and commit it in the temporary worktree, then push.
+  - A task branch with no commits since its claim also gets a restart route: `hb task release`, delete origin's task branch, `hb task claim`. Releasing and claiming alone does not help, because a new claim reuses the branch still on origin.
+  - When the integration branch does not hold the active release either, merging would not help. The message names what it holds: commit and push the activation first, or bring your checkout to the release it holds.
+  - A missing active release, a task branch missing on origin, a branch without a readable `.harness/ledger.json`, or an origin that cannot be read is refused with that cause.
+  - `hb run` only prints these commands. It never merges, pushes or deletes a branch itself.
+- **Message length.** A run message over 24000 characters is refused with `the run message is <n> characters; shorten the task text`, because Windows limits the length of a command line.
+- **Options.** `--subject` is refused on any workflow but `harness-adjudicate`, and `--digest` is refused without `--check`. A missing Archon install prints `Archon is not installed; run: hb tools`.
+
+### Where runs are kept
+
+Each run has its own artifacts folder, `~/.archon/workspaces/<owner>/<repo>/artifacts/runs/<run-id>/`. A repository without a remote owner uses `_local` as the owner. The work happens on a new branch, `hb/<workflow>-<number>` unless you pass `--branch`, in a worktree under `~/.archon/workspaces/<owner>/<repo>/worktrees/`.
+
+To watch a run, start `hb ui` and open <http://localhost:3090>. Pick the run from the list of workflow runs; its id starts with the `run` value `hb run` printed. The run's graph shows every node, including each unrolled round, with its state, and each node's log and output.
+
+## `harness-groom`: Refine a task
+
+### What it is for
+
+It turns a rough task into one that is ready to build. A drafter fills in the task, two fresh reviewers challenge it in parallel, and a synthesizer merges their findings. This repeats until nothing material remains, three rounds at most. Run it after writing a task with `hb task new` and naming its people, and again after the task was repaired. Do not use it to change code: it never edits the repository.
+
+### Commands
+
+```bash
+hb run harness-groom --task APP-1 --as claude:me
+hb run --check <run-id> --as claude:me
+```
+
+- `--task <ID>` names the task and records the run at its end. Without `--task`, the message must start with the task id, and nothing is recorded until `hb run --check`.
+- `--as <host>:<name>` is who records the result.
+- `--branch <name>` names the run's branch, and `--no-worktree` runs in your checkout instead of a new worktree. Neither is usually needed.
+- Extra text after the workflow name is added to the message after the task id.
+
+### Checks before it starts
+
+The actor check from [Checks before a run starts](#checks-before-a-run-starts). The task itself is loaded inside the run, by the `load` node.
+
+### Diagram
+
+```mermaid
+flowchart TD
+  provenance["provenance<br/>gate"] --> load["load"]
+  load --> cycle
+  subgraph cycle ["refine-cycle: up to 3 rounds"]
+    draft["draft<br/>model"] --> checkp["check-proposal"]
+    checkp --> gs["grill-structure<br/>model"]
+    checkp --> gr["grill-risk<br/>model"]
+    gs --> sg["save-grills"]
+    gr --> sg
+    sg --> syn["synthesize<br/>model"]
+    syn --> ss["save-synthesis"]
+    ss -->|"material findings left: next round"| draft
+  end
+  cycle -->|"runs even after a failure"| final["final-gate<br/>gate"]
+```
+
+### Nodes
+
+| Node | Kind | What it does |
+|---|---|---|
+| `provenance` | gate | Checks that the harness files in the worktree match the release this workflow was built from. Writes `provenance.json` with the release, the starting commit and the model. |
+| `load` | script | Fetches the ledger and saves the task, as it is there, to `task.json`. Fails if the task cannot be loaded. |
+| `refine-cycle` | rounds | Repeats the nodes below up to 3 times, until a round leaves no blocker or should finding. Fails with the limit message if no round settles. |
+| `draft` | model | The drafter. It keeps its context between rounds, reads the task, the documents and the code, and writes the complete task to `proposal.md`. From round 2 it repairs the previous round's findings. |
+| `check-proposal` | script | Checks that `proposal.md` is a valid task file with the same id, PO and owner. Saves the round's copy to `rounds/<n>/` and prints the proposal's version and hash. |
+| `grill-structure` | model | A fresh reviewer that did not write the task. Round 1 looks for missing scope, criteria nobody can observe, and an unclear outcome. Later rounds recheck the earlier findings. |
+| `grill-risk` | model | A second fresh reviewer, in parallel. It looks for what an implementer would have to guess: owners, paths, permissions, risks and missing checks. |
+| `save-grills` | script | Saves both reviewers' findings for the round and prints their hashes. |
+| `synthesize` | model | A fresh node that merges and deduplicates the two reviewers' findings. It adds none of its own. |
+| `save-synthesis` | script | Saves the merged findings to `synthesis.json` and counts the material ones. |
+| `final-gate` | gate | Runs even when an earlier node failed. Checks the harness files again, that the run did not change `backlog/`, that the last round settled, and that the worktree has no uncommitted files. |
+
+A round settles when its synthesis and both reviewers report no blocker or should finding.
+
+### What it reads
+
+The task from the ledger, every file and document the task names, the code it touches, and the harness's task-field and review guides under `.archon/workflows/harness/.shared/`.
+
+### What it records, and when
+
+It records at the end of `hb run --task`. A run started without `--task`, or one that was paused, is recorded later with `hb run --check <run-id> --as <actor>`. A paused run records nothing.
+
+- Each round becomes receipts: its draft, then the two reviewers' findings, as a Grill in round 1 and as rechecks in later rounds.
+- Only rounds whose files match what the round's own bash nodes printed, as Archon recorded it, are recorded: the round number, the task version, the proposal copy and the reviewer files. The gate also refuses to save a round twice, out of order, or from any node other than that round's own bash node.
+- The task text is replaced by the final proposal only when the run completed, settled, and every round matched. A blocked or failed run can still record its matching rounds and their findings, but leaves the task text unchanged.
+- It never records an approval. Archon cannot tell who clicked a button, so the PO approves with `hb task ready` after the coordinator has weighed the findings.
+
+### How it can end
+
+| Outcome | What you see | Next action |
+|---|---|---|
+| Refused before start | No Archon run. `hb run` prints `name who runs this with --as <host>:<name> …`. | Add `--as <host>:<name>` and run again. |
+| Passed and settled | Each round up to the settled one completed. Later rounds are skipped, and their check nodes still run and print `settled`. `refine-cycle` completed with `refine-cycle settled`, and `final-gate` completed. Verdict `passed`, no `problems`. | The task now holds the final proposal. Run `harness-adjudicate --subject task` to weigh any open findings, then ask the PO to decide with `hb task ready`. |
+| Blocked: limit reached | Three rounds completed, and every check printed `open`. `refine-cycle` failed with `refine-cycle reached its limit of 3 rounds without settling`, and `final-gate` failed at its "settled" check. Status `failed`, problems `gate final-gate is failed`. | The matching rounds and their findings are recorded, and the task text stays unchanged. Weigh the findings with `harness-adjudicate --subject task`, repair the task or answer its owner questions with `hb task save`, then run it again. |
+| Blocked: round mismatch | Nodes may all be completed. Problems such as `round mismatch: round 1: check-proposal-r1 did not complete with a round 1 proposal line`. | The rounds that match are recorded, and the task text stays unchanged. Run it again. If it repeats, compare `rounds/<n>/` with the node logs to see which step wrote out of turn. |
+| Blocked: `final-gate` failed | `final-gate` failed. Its log says which check: `GATE FAILED: this run changed backlog/ since <commit>; …`, `GATE FAILED: harness surfaces drifted: <files>`, or the check for uncommitted files. Problems `gate final-gate is failed`, and `surface changed in run: <file>` when a harness file changed. | Workflow nodes must not write `backlog/` or the generated harness files. Find the node that did in hb ui, and run again. For drift, run `hb doctor`. |
+| Blocked: `provenance` failed | `provenance` failed with `GATE FAILED: worktree holds <release>, workflow expects <release>; activation not pushed` or a drift message. Every round is skipped, `refine-cycle` fails with the limit message, and `final-gate` fails. Problems `gate provenance is failed`, `gate final-gate is failed`. | The branch the run started from holds another harness release. Commit and push the activation of the active release, then run again. |
+| Failed Archon run | Status `failed` because a node failed for a reason outside the checks, such as a provider error, a timeout, or a missing Git Bash. Problems list the gates that did not complete. | Read the failed node's log in hb ui, fix the cause, and run again. |
+| Paused | Verdict `paused`, and `hb run` prints `paused: open the run in hb ui, then run hb run --check <run> --as <you>`. None of the shipped workflows asks for input, so this is rare. | Open the run in hb ui and resume or cancel it. Then run `hb run --check <run-id> --as <you>` to record it. |
+
+### Artifacts and hb ui
+
+In the run's artifacts folder:
+
+- `provenance.json`, `task.json` (the task as loaded);
+- `proposal.md` (the latest draft) and `synthesis.json` (the latest merged findings);
+- `round/` (the current round's `round.json`, `grill-structure.json` and `grill-risk.json`);
+- `rounds/<n>/` for each round: `proposal.md`, `round.json`, `grill-structure.json`, `grill-risk.json`, `synthesis.json`;
+- `receipts-batch.json` (what was recorded on the ledger) and `run-record.json` (written by `hb run`).
+
+In hb ui, the run is listed as `harness-groom`. Its graph shows `draft-r1` to `save-synthesis-r3` and the check nodes `refine-cycle-check-r1` to `refine-cycle-check-r3`.
+
+### Time and tokens
+
+Estimates from the 41 groom runs in [docs/costs.md](costs.md), collected on 2026-11-04: usually 5 to 25 minutes, and about 1M to 8M input tokens and 5k to 150k output tokens. Runs on the Claude provider cost about $3 to $8 each.
+
+## `harness-adjudicate`: Weigh open findings
+
+### What it is for
+
+Every blocker and should finding from a Grill, a review or a recheck needs a decision from the coordinator before the task moves on. This workflow prepares that decision. A fresh model proposes `accepted`, `rejected` or `deferred` for each open finding, with a reason and evidence. The proposal is not a decision: only the coordinator confirms it. Run it after `harness-groom` (for the task's findings) and after `harness-task` (for the code findings), whenever `hb task status` says findings are open. Do not use it to repair anything.
+
+### Commands
+
+```bash
+hb run harness-adjudicate --task APP-1 --as claude:me
+hb run harness-adjudicate --task APP-1 --subject code --as claude:me
+hb run --check <run-id> --as claude:me
+hb run --check <run-id> --as claude:me --digest <sha256>
+```
+
+- `--task <ID>` is required.
+- `--subject task` weighs the Grill and task rechecks. `--subject code` weighs the batch reviews, branch rechecks and integrated-head rechecks. Without `--subject`, it picks `task` before IMPLEMENTING and `code` from then on.
+- `--as` is not needed to start the run, because the run records nothing. It is needed to confirm.
+- `--digest <sha256>` goes only with `--check`, and confirms the proposal.
+- `--branch` and `--no-worktree` work as for the other workflows. The run starts from your current branch. A code finding is read at the commit it was found at.
+
+### Checks before it starts
+
+- `harness-adjudicate needs --task`.
+- A paused task is refused: `<ID> is paused; nothing to adjudicate`.
+- A task with nothing open starts no run. `hb run` prints `<ID> has no open material <subject> findings; nothing to adjudicate`, with the verdict `no-work`.
+
+### Diagram
+
+```mermaid
+flowchart TD
+  provenance["provenance<br/>gate"] --> load["load"]
+  load --> propose["propose<br/>model"]
+  propose --> save["save-proposal"]
+  save -->|"runs even after a failure"| final["final-gate<br/>gate"]
+```
+
+### Nodes
+
+| Node | Kind | What it does |
+|---|---|---|
+| `provenance` | gate | Checks the harness files and writes `provenance.json`, as in `harness-groom`. |
+| `load` | script | Fetches the ledger and saves every open blocker and should finding for the task and subject to `selection.json`. Copies each source receipt to `evidence/receipts/`, checking its hash, and the task to `evidence/task.json`. Checks that each code finding's commit is available. |
+| `propose` | model | A fresh model that decides nothing. It reads the evidence and the code at each finding's own commit, and proposes one disposition per finding, with a reason and evidence references. |
+| `save-proposal` | script | Turns the proposal into `proposal.json`, but only if every check passes: each finding exactly once, no extra finding, a reason for each, and evidence that resolves. Otherwise it fails with `proposal refused: …` and writes nothing. |
+| `final-gate` | gate | Runs even when an earlier node failed. Checks the harness files, that `backlog/` is unchanged, that `proposal.json` exists and still passes the same checks, and that the worktree is clean. |
+
+Evidence references are `evidence/<file>` for a file under the run's `evidence/` folder, or `<commit>:<path>` or `<commit>:<path>:<line>` for code.
+
+### What it reads
+
+The open findings on the ledger and their source receipts, the task, and the code at each finding's commit.
+
+### What it records, and when
+
+It never records anything by itself, not even at the end of `hb run --task`.
+
+- The end of the run, and `hb run --check <run-id> --as <coordinator>`, print the exact proposal bytes on stdout and their sha256 on stderr, followed by `nothing recorded; to confirm: hb run --check <run> --as <coordinator> --digest <sha256>`.
+- `hb run --check <run-id> --as <coordinator> --digest <sha256>` records the coordinator's adjudication. The host hashes `proposal.json` again and refuses a missing, malformed or different digest.
+- Only a completed passing run can be confirmed, and only by the task's coordinator or a coordinator delegate named by a human coordinator.
+- On every write attempt, the task script checks again that the task is not paused, that the actor holds the role, and that the task version, the open findings and their receipt hashes are unchanged.
+- Repeating the same confirmation returns the receipt already recorded. The same run with another actor or digest is refused.
+- The adjudication receipt holds the coordinator, the run, the subject, the task version, the proposal digest, the source receipt hashes, and each finding with its disposition, reason and evidence.
+- A deferred finding stays open. READY, VERIFY and the integration recheck stay blocked until a later adjudication accepts or rejects it, and deferring never counts as a repair or a recheck.
+
+### How it can end
+
+| Outcome | What you see | Next action |
+|---|---|---|
+| No work | No Archon run. `hb run` prints `<ID> has no open material <subject> findings; nothing to adjudicate`. | Nothing to decide. Go on to the next stage. |
+| Refused: task paused | No Archon run. `hb run` fails with `<ID> is paused; nothing to adjudicate`. | Resume the task with `hb task resume` if it should go on, then run again. |
+| Passed | All five nodes completed. Verdict `passed`. The proposal is printed with its sha256 and `nothing recorded; to confirm: …`. | Read the proposal. If you agree, confirm it with `hb run --check <run-id> --as <coordinator> --digest <sha256>`. Then repair the accepted findings, and have them rechecked. If you disagree, do not confirm; nothing is recorded. |
+| Blocked: proposal refused | `save-proposal` failed with `GATE FAILED: proposal refused: <problems>`, for a missing, duplicate or extra finding, an empty reason, or evidence that does not resolve. `final-gate` failed with `GATE FAILED: no proposal.json`. Status `failed`, problems `gate final-gate is failed`. | Nothing was recorded. Run it again. |
+| Blocked: `load` failed | `load` failed, for example with `GATE FAILED: source receipt <file> does not match its hash` or `GATE FAILED: reviewed head <commit> is not available`. `propose` and `save-proposal` are skipped, and `final-gate` fails. | Fetch the missing commit, or check the ledger with `hb doctor`, then run again. |
+| Confirmation refused | `hb run --check … --digest` fails and says `nothing recorded`. Causes: the digest is not the 64-character sha256 shown; `the proposal of run <run> no longer has sha256 <digest>; inspect it again`; the run did not complete and pass; the actor is not the coordinator or a delegate; or the confirmation is stale because the task or its findings changed after the run. | Inspect again with `hb run --check <run-id>` and confirm with the digest it shows. If the confirmation is stale, run the workflow again. |
+| Failed Archon run | Status `failed` for a reason outside the checks, such as a provider error. Problems list the gates that did not complete. | Read the failed node's log in hb ui, fix the cause, and run again. |
+| Paused | Verdict `paused`. | Resume or cancel it in hb ui, then inspect it with `hb run --check <run-id> --as <you>`. |
+
+### Artifacts and hb ui
+
+In the run's artifacts folder: `provenance.json`, `selection.json` (the findings weighed), `evidence/receipts/<ID>/…` and `evidence/task.json` (the copied evidence), `proposal.json` (the proposal whose sha256 is confirmed), and `run-record.json`. In hb ui, the run is listed as `harness-adjudicate`, with five nodes.
+
+### Time and tokens
+
+Estimates from the 6 adjudicate runs in [docs/costs.md](costs.md), collected on 2026-11-04: about 1 minute, 0.14M to 0.20M input tokens and 2k to 4k output tokens, and $0.17 to $0.37 each.
+
+## `harness-task`: Implement and review a task
+
+### What it is for
+
+It builds a READY task on the task's own branch and has the change reviewed. It plans, has the plan reviewed, implements until the project's checks pass, and then repeats review, fix and fresh re-review until a reviewer approves the current commit, three rounds at most. A final gate follows. Run it after claiming a READY task. Do not use it for questions or for a task that is not READY and claimed.
+
+### Commands
+
+```bash
+hb run harness-task --task APP-1 --as codex:worker-1
+hb run harness-task --task APP-1 --as codex:worker-1 "notes for the implementer"
+hb run --check <run-id> --as codex:worker-1
+```
+
+- `--task <ID>` builds the run's message from the task on the ledger: its outcome, scope, exclusions, acceptance criteria, definition of done, plan and batch baseline. Extra text is added as `Coordinator notes`. The run starts from origin's `hb/task/<ID>` and records at its end.
+- `--as <host>:<name>` must be the actor that holds the claim.
+- `--branch <name>` names the run's branch. `--no-worktree` runs in your current checkout and branch instead of a new worktree, and skips the stale-branch check.
+- Without `--task`, the free-text message is the whole instruction, the run starts from your current branch, and nothing is recorded until `hb run --check`.
+
+### Checks before it starts
+
+The actor, claim, stale task branch and message length checks from [Checks before a run starts](#checks-before-a-run-starts).
+
+### Diagram
+
+```mermaid
+flowchart TD
+  provenance["provenance<br/>gate"] --> plan["plan<br/>model"]
+  plan --> dr["design-review<br/>model"]
+  dr --> dg["design-gate<br/>gate"]
+  dg --> impl["implement<br/>model, Archon loop, up to 3 tries"]
+  impl -->|"stop check fails: try again"| impl
+  impl --> verify["verify<br/>gate"]
+  verify --> cycle
+  subgraph cycle ["review-cycle: up to 3 rounds"]
+    head["review-head"] --> review["review<br/>model"]
+    review --> save["save-review"]
+    save -->|"verdict changes"| fix["fix<br/>model"]
+    fix -->|"not approved: next round"| head
+  end
+  cycle -->|"runs even after a failure"| final["final-gate<br/>gate"]
+```
+
+### Nodes
+
+| Node | Kind | What it does |
+|---|---|---|
+| `provenance` | gate | Checks the harness files and writes `provenance.json`, as in `harness-groom`. |
+| `plan` | model | A fresh model reads the task and the code and writes `plan.md`: the files to change, the shape of the change, and how each acceptance point will be checked. It edits nothing. |
+| `design-review` | model | A fresh reviewer checks the plan against the task and returns `approve`, `changes` or `reject` with findings. |
+| `design-gate` | gate | Fails only when the design review's verdict is `reject` or empty. With `changes`, the run goes on, and the findings go to the implementer. |
+| `implement` | model | The implementer. An Archon loop of up to 3 tries in one session. After each try, it stops if the branch has at least one commit since origin's task branch and the project's checks pass. |
+| `verify` | gate | Runs the same two checks again on its own: commits exist, and the checks in `harness.json` pass. Writes `checks.json` and `check-<name>.log`. |
+| `review-cycle` | rounds | Repeats the nodes below up to 3 times, until the latest review approves the current commit. Fails with the limit message otherwise. |
+| `review-head` | script | Writes `review-head.json`: the commit and tree the review is about to see. |
+| `review` | model | A fresh reviewer that did not write the change. It reviews the whole diff since the batch baseline and returns `approve` or `changes` with findings. |
+| `save-review` | script | Saves the review to `reviews/<nn>.json`, with its commit, verdict and findings. |
+| `fix` | model | Runs only when the review said `changes`. Fixes those findings and nothing else, and commits. |
+| `final-gate` | gate | Runs even when an earlier node failed. Checks the harness files, that commits exist, that the checks pass, that `backlog/` is unchanged, that the latest review approved the current commit, and that the worktree is clean. |
+
+### What it reads
+
+The run message built from the task, the code on origin's `hb/task/<ID>`, the checks in `harness.json` (copied to the workflow as `checks.json`), the harness policy, and the review guides under `.archon/workflows/harness/.shared/`.
+
+### What it records, and when
+
+It records at the end of `hb run --task`. A run started without `--task`, or one that was paused, is recorded later with `hb run --check <run-id> --as <actor>`. A paused run records nothing. A blocked or failed run is still recorded, with the verdict `blocked`.
+
+- A `run` receipt: the actor, the verdict, the final commit and tree, the release, the starting commit, the claimant, and the implementer nodes.
+- One receipt per saved review: the first is a `review` against the batch baseline, and the later ones are code `recheck`s. Each holds its commit, verdict and findings.
+- After a `review mismatch`, only the `run` receipt is recorded, because the review files do not match Archon's record.
+
+### How it can end
+
+| Outcome | What you see | Next action |
+|---|---|---|
+| Refused before start | No Archon run. `hb run` prints the cause: the actor is missing (`name who runs this with --as <host>:<name> …`), the task is not claimed by `--as` (`<ID> must be claimed by <actor> before a run (claim: …)`), or origin's task branch holds an older harness release (`origin's hb/task/<ID> holds harness <old>, but this project's active harness is <new>; …`, followed by the fix commands). | Follow the printed fix, as [Checks before a run starts](#checks-before-a-run-starts) describes, and run again. |
+| Passed | Every node completed except the rounds after the approving one, and `fix-r<n>` in the approving round, which are skipped. `review-cycle` printed `review-cycle settled`. Verdict `passed`, no `problems`. | If `hb task status` shows open code findings from earlier rounds, run `harness-adjudicate --subject code`. Then the coordinator merges the work into the integration branch, runs the checks there, and records the verify. The owner then decides with `hb task accept` or `hb task reject`. |
+| Blocked: design rejected | `design-gate` failed. `implement`, `verify` and every review round are skipped, the check nodes print `open`, `review-cycle` fails with the limit message, and `final-gate` fails. Problems `gate design-gate is failed`, `gate verify is skipped`, `gate final-gate is failed`. | Read `plan.md` and the design review in hb ui. If the task cannot be built as written, the coordinator repairs the task and has it groomed again; otherwise run again. |
+| Blocked: `implement` limit | `implement` failed with `Loop node 'implement' exceeded max iterations (3) …`, because after 3 tries there was no commit or the checks did not pass. `verify` is skipped, every review round is skipped, the check nodes print `open`, `review-cycle` fails with `review-cycle reached its limit of 3 rounds without settling`, and `final-gate` fails. Problems `gate verify is skipped`, `gate final-gate is failed`. | Read the `implement` log and `check-<name>.log` in the artifacts. Fix the failing check or make the task smaller, then run again. |
+| Blocked at `verify` | `verify` failed with `GATE FAILED: no commits on this branch since …` or a `FAIL <name>` check line. The rounds are skipped as above, `review-cycle` fails with the limit message, and `final-gate` fails. Problems `gate verify is failed`, `gate final-gate is failed`. This is rare: `implement` completes only when the same checks passed, so `verify` fails only when a check gives a different result the second time, such as a flaky test. No past run shows it. | Read `check-<name>.log`, make the check reliable, and run again. |
+| Blocked: review limit | Three reviews were saved, and the latest did not approve the current commit. `review-cycle` failed with `review-cycle reached its limit of 3 rounds without settling`, and `final-gate` failed at its "approved" check. Problems `gate final-gate is failed`. | The reviews and their findings are recorded. Weigh them with `harness-adjudicate --subject code`, repair the accepted ones, and run again. |
+| Blocked: review mismatch | Problems such as `review mismatch: 2 review file(s) for 1 completed review node(s)`, `review mismatch: review <n> has no completed review-r<n> node`, or `review mismatch: review <n> says <verdict>, which node review-r<n> did not output`. | Only the `run` receipt is recorded. A node wrote review files out of turn; run again. |
+| Blocked: surface changed | Problems `surface changed in run: <file>`, usually with `final-gate` failed at `GATE FAILED: harness surfaces drifted: <file>`. A node changed a generated harness file. | Undo that change on the branch. Generated files are changed through their component source and a new release. Then run again. |
+| Failed Archon run | Status `failed` because a node failed for a reason outside the checks, such as a provider error or a timeout. Problems list the gates that did not complete. | Read the failed node's log in hb ui, fix the cause, and run again. |
+| Paused | Verdict `paused`. | Resume or cancel it in hb ui, then record it with `hb run --check <run-id> --as <you>`. |
+
+### Artifacts and hb ui
+
+In the run's artifacts folder: `provenance.json`, `plan.md`, `checks.json` and `check-<name>.log` (the latest check run), `review-head.json`, `reviews/01.json` to `reviews/03.json`, `receipts-batch.json` (what was recorded) and `run-record.json`. In hb ui, the run is listed as `harness-task`. Its graph shows `review-head-r1` to `fix-r3` and the check nodes `review-cycle-check-r1` to `review-cycle-check-r3`.
+
+### Time and tokens
+
+Estimates from the 16 task runs in [docs/costs.md](costs.md), collected on 2026-11-04: a run that finishes a real task usually takes 30 minutes to 3 hours, with about 3M to 25M input tokens and 15k to 270k output tokens, and $3 to $17 each on the Claude provider. Runs that stop early at `implement` took 2 to 15 minutes.
+
+## `harness-selftest`: Prove the gates block
+
+### What it is for
+
+It proves, without any model, that the harness's gates stop a run. A message containing `FAIL` must fail the required check, and one containing `REJECT` must fail the verdict gate. Either must block every later step. Run it after installing or activating a harness release, or when you doubt that blocking works. It costs no model tokens.
+
+### Commands
+
+```bash
+hb run harness-selftest "check the gates"
+hb run harness-selftest "FAIL on purpose"
+hb run harness-selftest "REJECT on purpose"
+```
+
+The free-text message is the only input. Do not pass `--task`; the workflow has nothing to record. `--branch` and `--no-worktree` work as for the other workflows.
+
+### Checks before it starts
+
+Only the general ones: an active release, Archon installed, and the message length.
+
+### Diagram
+
+```mermaid
+flowchart TD
+  provenance["provenance<br/>gate"] --> rc["required-check<br/>gate"]
+  rc --> structured["structured"]
+  structured --> vg["verdict-gate<br/>gate"]
+  vg --> final["final-gate<br/>gate"]
+```
+
+### Nodes
+
+| Node | Kind | What it does |
+|---|---|---|
+| `provenance` | gate | Checks the harness files and writes `provenance.json`. |
+| `required-check` | gate | Fails with `deliberate failure requested` when the message contains `FAIL`. Otherwise it runs the project's checks from `harness.json`. |
+| `structured` | script | Prints a verdict as structured output: `reject` when the message contains `REJECT`, `approve` otherwise. |
+| `verdict-gate` | gate | Passes only when the verdict is `approve`. |
+| `final-gate` | gate | Checks the harness files again. It runs only when everything before it completed. |
+
+### What it reads
+
+Only the message, and the project's checks.
+
+### What it records, and when
+
+Nothing on the backlog. Its result is only in `run-record.json` and in its line in `.harness/runs.jsonl`, which `hb run` writes for every run.
+
+### How it can end
+
+| Outcome | What you see | Next action |
+|---|---|---|
+| Passed | No `FAIL` or `REJECT` in the message, and the checks pass. All five nodes completed. Verdict `passed`. | The gates and the project's checks work. Nothing else to do. |
+| Blocked at `required-check` | The message contains `FAIL`. `required-check` failed, and `structured`, `verdict-gate` and `final-gate` are skipped. Problems `gate required-check is failed`, `gate verdict-gate is skipped`, `gate final-gate is skipped`. | This is the expected result: the gate blocks. If the verdict was `passed` instead, the gates are broken. Do not trust runs from this release; run `hb doctor` and report it. |
+| Blocked at `verdict-gate` | The message contains `REJECT`. `verdict-gate` failed, and `final-gate` is skipped. Problems `gate verdict-gate is failed`, `gate final-gate is skipped`. | Expected, as above. A `passed` verdict here means the gates are broken. |
+| Blocked: project checks fail | No `FAIL` in the message, but `required-check` failed with a `FAIL <name>` line. The same nodes are skipped as for `FAIL`. | Fix the project's checks, or the `checks` in `harness.json`, then run again. |
+| Blocked: `provenance` failed | `provenance` failed, and every later node is skipped. | The worktree holds another harness release, or its harness files drifted. Commit and push the activation, run `hb doctor`, then run again. |
+| Failed Archon run | Status `failed` for a reason outside the checks, such as a missing Git Bash. | Read the failed node's log in hb ui, fix the cause, and run again. |
+| Paused | Verdict `paused`. | Resume or cancel it in hb ui. |
+
+Real examples, from [docs/evidence.md](evidence.md): run `c0d3b914` (message with `FAIL`) was blocked at `required-check`, and run `29153ff8` (message with `REJECT`) was blocked at `verdict-gate`, both on release 0.10.1.
+
+### Artifacts and hb ui
+
+In the run's artifacts folder: `provenance.json`, `checks.json` and `check-<name>.log` when `required-check` ran the checks, and `run-record.json`. In hb ui, the run is listed as `harness-selftest`, with five nodes.
+
+### Time and tokens
+
+Estimates from the 12 self-test runs in [docs/costs.md](costs.md), collected on 2026-11-04: under 2 minutes, and no model tokens.
+
+## Worked example: DH-40
+
+DH-40 made sure ledger writes never silently undo a task's progress, so that releasing the claim on a finished task keeps it DONE. It went from draft to DONE in this repository on 2026-11-03 and 2026-11-04. The steps below are in the order they were recorded, with times in UTC. The ledger facts come from `hb task history --task DH-40` and the receipts under `receipts/DH-40/` on `hb/backlog`. The release activation comes from `git log hb/task/DH-2`.
+
+| When (UTC) | Who | What happened |
+|---|---|---|
+| 11-03 18:25, 18:26 | `claude:dh-coordinator` | Wrote the task and saved two drafts. |
+| 11-03 19:42 | `human:robert` | Delegated DH-40's owner decision to the coordinator. Robert is DH-40's PO and owner; the PO decision below cites a PO delegation he gave the same day. |
+| 11-03 19:44 | `claude:dh-coordinator` | Saved a third draft. |
+| 11-03 20:07 to 20:30 | `harness-groom` run `fbdb2618` | Round 1: a draft and two Grills (`grill-structure-r1`, `grill-risk-r1`). Round 2: a new draft and two rechecks, which settled the task. Round 3 was skipped. 23 minutes, 8.0M input tokens. |
+| 11-03 20:30 | end of `hb run --task` | Recorded the two drafts, the two Grills and the two rechecks as receipts from the run's nodes, and replaced the task text with the final proposal. |
+| 11-03 20:30 to 20:31 | `harness-adjudicate` run `6c39d1d1` | Proposed dispositions for the task's 7 open findings (`--subject task`). |
+| 11-03 20:32:02 | `claude:dh-coordinator` | Confirmed the proposal with `--digest`, recording the adjudication. |
+| 11-03 20:32:05 | `claude:dh-coordinator` | PO decision: approve, as Robert's delegate, after confirming run `6c39d1d1`. DH-40 became READY. |
+| 11-03 21:35 | `claude:dh-worker-2` | Claimed DH-40 from baseline `24ad84c`. |
+| 11-03 21:35 to 11-04 00:42 | `harness-task` run `b9676e43` | The design review said `changes`, which does not block, and `implement` committed `a63e471`. Review round 1: `changes` at `a63e471` (4 findings), and `fix-r1` committed `def577a`. Round 2: `changes` at `def577a` (6 findings), and `fix-r2` committed `59b6b9a`. Round 3: `approve` at `59b6b9a`, so `fix-r3` was skipped and `review-cycle` settled. 3 hours 7 minutes, 25.3M input tokens. |
+| 11-04 00:42 | `claude:dh-worker-2`, end of `hb run --task` | Recorded the `run` receipt (verdict `passed`), the review of round 1 and the rechecks of rounds 2 and 3. |
+| 11-04 00:44:03 | `claude:dh-coordinator` | Verify: `hb/task/DH-2` was fast-forwarded to the reviewed commit `59b6b9a`, so the integrated result equals the reviewed one. Recorded the checks of run `b9676e43` on that commit. |
+| 11-04 00:44:06 | `claude:dh-coordinator` | Owner decision: accept, as Robert's delegate. DH-40 became DONE. |
+| 11-04 00:44 to 00:45 | `harness-adjudicate` run `6b952a71` | Proposed dispositions for the 4 open code findings (`--subject code`). |
+| 11-04 00:45:57 | `claude:dh-coordinator` | Confirmed the proposal with `--digest`. |
+| — | — | Claim release: none was recorded. DH-40 has no `release` receipt, and `hb task status DH-40` still shows the claim by `claude:dh-worker-2` at DONE. |
+| 11-04 00:46 | coordinator | Activated harness release 0.12.2, which contains DH-40, in this repository: commit `38ff8d0` on `hb/task/DH-2`. |
+
+Two things differ from the ideal path in the overview. The owner accepted before the code findings were adjudicated, and the claim was never released.

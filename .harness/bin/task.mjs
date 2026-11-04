@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, taskVersion } from './lib/format.mjs';
-import { BRANCH, RECOVERY, addedOrder, casWrite, checkLastSeen, dirtyFiles, ensureCheckout, fetchLedger, git, readTree, syncCheckout, tip } from './lib/ledger.mjs';
+import { BRANCH, RECOVERY, casWrite, checkLastSeen, dirtyFiles, ensureCheckout, fetchLedger, git, readLedger, refs, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
+import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { leaseOf, loadRules, pathClaim, pathsOverlap } from './lib/groom.mjs';
-import { STAGE, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, readRefs, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
+import { STAGE, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
@@ -52,10 +53,25 @@ function parseArgs(argv) {
 
 // --- model access ---
 
+let store = null;
+const cache = () => (store ??= openCache(commonDir(PROJECT), scriptHash()));
+
+// Seconds a read reuses this repository's last ledger fetch; writes always fetch.
+function fetchWindow(env = process.env) {
+  const v = env.HB_FETCH_WINDOW;
+  if (v === undefined || v === '') return 30;
+  if (!/^\d+$/.test(v)) throw new Error(`HB_FETCH_WINDOW must be a whole number of seconds, not "${v}"`);
+  return Number(v);
+}
+
+const ledgerFiles = (snap) => [new Map(snap.files.map(([p, , c]) => [p, c])), new Map(snap.order.map(([p, index, commit]) => [p, { index, commit }]))];
+
 function load(opts) {
-  const commit = opts.ref ? git(PROJECT, ['rev-parse', `${opts.ref}^{commit}`]).out : opts.noFetch ? tip(PROJECT) : fetchLedger(PROJECT);
+  // The wall clock, not --now; a time in the future (the clock moved back) does not count as recent.
+  const recent = () => { const age = Date.now() - (lastFetch(commonDir(PROJECT)) ?? -Infinity); return age >= 0 && age < fetchWindow() * 1000 && !!tip(PROJECT); };
+  const commit = opts.ref ? git(PROJECT, ['rev-parse', `${opts.ref}^{commit}`]).out : opts.noFetch || recent() ? tip(PROJECT) : fetchLedger(PROJECT);
   if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on origin; run hb task init`);
-  return wrap(buildModel(readTree(PROJECT, commit), addedOrder(PROJECT, commit)), commit, opts);
+  return wrap(buildModel(...ledgerFiles(readLedger(PROJECT, commit, cache()))), commit, opts);
 }
 
 function wrap(model, commit, opts) {
@@ -63,7 +79,8 @@ function wrap(model, commit, opts) {
   const now = opts.now ?? new Date().toISOString();
   model.commit = commit;
   model.now = now;
-  model.refs = readRefs(PROJECT);
+  model.refs = refs(PROJECT);
+  model.ask = asker(PROJECT, cache());
   model.derived = (id) => deriveTask(model, id, { repo: PROJECT, memo });
   model.lease = (id) => {
     const { valid, legacy } = countedReceipts(model, id);
@@ -122,8 +139,7 @@ function write(opts, actor, prepare, saved) {
   let last = null;
   const attempt = (base) => {
     last = null;
-    const files = readTree(PROJECT, base);
-    const order = addedOrder(PROJECT, base);
+    const [files, order] = ledgerFiles(readLedger(PROJECT, base, cache()));
     const model = wrap(buildModel(files, order), base, opts);
     const plan = prepare(model, files);
     if (!plan) return null;
@@ -165,7 +181,7 @@ function write(opts, actor, prepare, saved) {
     print(opts, ...dryRunReport(base, last));
     throw Object.assign(new Error('dry run'), { dryRun: true });
   }
-  const out = casWrite(PROJECT, attempt, { trailers: { 'Hb-Actor': actor.id, 'Hb-Release': harness().release, 'Hb-Script': harness().scriptHash } });
+  const out = casWrite(PROJECT, attempt, { trailers: { 'Hb-Actor': actor.id, 'Hb-Release': harness().release, 'Hb-Script': harness().scriptHash }, cache: cache() });
   if (!out.unchanged) notes();
   const sync = syncCheckout(PROJECT, saved);
   if (sync.state === 'behind') {
@@ -635,6 +651,7 @@ function claimPlan(model, id, actor, opts) {
   } else {
     const base = t.meta.integration || 'main';
     git(PROJECT, ['fetch', '-q', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`]);
+    staleRefs(PROJECT);
     baseline = git(PROJECT, ['rev-parse', `refs/remotes/origin/${base}`]).out;
     extraRefs = [`${baseline}:refs/heads/${branch}`];
     leases = [`refs/heads/${branch}:`];
@@ -687,11 +704,16 @@ const opts = parseArgs(process.argv.slice(2));
 const cmd = opts._.shift();
 try {
   if (!cmd || !commands[cmd]) { console.log(HELP); process.exitCode = cmd ? 1 : 0; }
-  else await commands[cmd](opts);
+  else {
+    fetchWindow();
+    await commands[cmd](opts);
+  }
 } catch (e) {
   // A dry run ends its command after printing the report; that is success.
   if (!e.dryRun) {
     console.error(`task: ${e.message}`);
     process.exitCode = e.contention ? 75 : 1;
   }
+} finally {
+  store?.flush();
 }

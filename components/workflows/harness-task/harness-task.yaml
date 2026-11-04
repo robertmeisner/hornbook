@@ -51,7 +51,7 @@ nodes:
     loop:
       fresh_context: false
       max_iterations: 3
-      until_bash: node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
+      until_bash: node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" implement
       prompt: |
         Read and follow .archon/workflows/harness/.shared/policy.md first.
 
@@ -72,7 +72,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
-      node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
+      node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" verify --reuse
 
   # Review, fix and re-review until a fresh reviewer approves; hb build unrolls the rounds and the limit fails the run.
   - id: review-cycle
@@ -113,6 +113,8 @@ nodes:
 
             Review the whole change: if the task names a batch baseline, the diff from that commit to HEAD; otherwise the diff against the merge base with $BASE_BRANCH. Use {{skill:ds-blast-radius}}. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
 
+            `verify` ran or confirmed the full checks before this review, and they passed: $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. Do not run the full project checks, because the final gate covers the final commit. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
+
         - id: save-review
           depends_on: [review]
           bash: |
@@ -128,6 +130,8 @@ nodes:
           prompt: |
             Task: $ARGUMENTS
 
+            The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change, such as the test files that cover the files you changed. Do not run the full project checks, because the final gate covers the final commit.
+
             Fix these review findings and nothing else, run the checks closest to the change, then commit: $review.output.findings
 
   - id: final-gate # hb:gate
@@ -137,7 +141,7 @@ nodes:
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
       node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
-      node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
+      node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs approved "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

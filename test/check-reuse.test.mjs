@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { checksExpected, checksKey, checksProblems } from '../src/archon.mjs';
+import { expandRounds } from '../src/build.mjs';
+
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const GATE = path.join(root, 'components/workflows/.shared/gate.mjs');
+const SHARED = '.archon/workflows/harness/.shared';
+const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+
+// A temp git repo that is also its own host project, with the gate's shared files and the r1 release copy of checks.json.
+function mkRepo() {
+  const repo = tmp('hb-reuse-repo-');
+  const side = tmp('hb-reuse-out-');
+  const out = path.join(side, 'artifacts');
+  fs.mkdirSync(out);
+  // Forward slashes and plain quotes behave the same under cmd.exe and sh.
+  const marker = path.join(side, 'marker').replace(/\\/g, '/');
+  const git = (...a) => {
+    const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  git('init', '-q');
+  fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n.archon/\n.harness/\n');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
+  const config = { test: `node -e "require('fs').appendFileSync(process.argv[1],'x')" "${marker}"` };
+  const write = (rel, data) => { const f = path.join(repo, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(data)); };
+  const setConfig = (c) => write(`${SHARED}/checks.json`, c);
+  setConfig(config);
+  write(`${SHARED}/identity.json`, { release: 'r1' });
+  write(`.harness/releases/r1/${SHARED.replace('.archon/workflows/', 'archon/')}/checks.json`, config);
+  const gate = (...a) => spawnSync(process.execPath, [GATE, 'checks', out, ...a], { cwd: repo, encoding: 'utf8' });
+  const marks = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').length : 0);
+  const entries = () => JSON.parse(fs.readFileSync(path.join(out, 'checks.json'), 'utf8'));
+  return { repo, out, config, git, gate, marks, entries, setConfig, write };
+}
+
+test('checks: a passing result is reused only for the same tree, checks and release on a clean worktree', () => {
+  const r = mkRepo();
+  let res = r.gate('implement');
+  assert.equal(res.status, 0, res.stderr);
+  const tree = r.git('rev-parse', 'HEAD^{tree}');
+  const key = checksKey(tree, r.config, 'r1');
+  let [e] = r.entries();
+  assert.deepEqual({ ...e, log: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false });
+  assert.ok(fs.existsSync(e.log));
+  assert.ok(res.stdout.startsWith(`checks key ${key}\n`), res.stdout);
+  assert.equal(r.marks(), 1);
+
+  res = r.gate('verify', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.marks(), 1);
+  [e] = r.entries();
+  assert.equal(e.reused, true);
+  assert.equal(e.step, 'implement');
+  assert.ok(fs.existsSync(e.log));
+  assert.ok(res.stdout.startsWith(`checks key ${key} reused from implement\nreused test (${r.config.test})`), res.stdout);
+
+  let marks = r.marks();
+  const runsAgain = (label, ...a) => {
+    const got = r.gate(...a);
+    assert.equal(got.status, 0, `${label}: ${got.stderr}`);
+    assert.equal(r.marks(), ++marks, `${label}: the check did not run`);
+    assert.equal(r.entries()[0].reused, false, label);
+    assert.doesNotMatch(got.stdout, /reused from/, label);
+    return got;
+  };
+  runsAgain('no --reuse', 'verify');
+  // The key follows the tree, so the new commit changes a file.
+  fs.writeFileSync(path.join(r.repo, 'code.txt'), 'x');
+  r.git('add', 'code.txt');
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'next');
+  runsAgain('new commit', 'verify', '--reuse');
+  fs.writeFileSync(path.join(r.repo, 'scratch.txt'), 'x');
+  assert.match(runsAgain('untracked file', 'verify', '--reuse').stdout, /^checks key none\n/);
+  assert.equal(r.entries()[0].key, null);
+  runsAgain('untracked file again', 'verify', '--reuse');
+  fs.rmSync(path.join(r.repo, 'scratch.txt'));
+  runsAgain('clean again', 'implement');
+  r.setConfig({ test: `${r.config.test} && node -e ""` });
+  runsAgain('changed configuration', 'verify', '--reuse');
+  r.write(`${SHARED}/identity.json`, { release: 'r2' });
+  runsAgain('changed release', 'verify', '--reuse');
+
+  res = r.gate('--reuse');
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /GATE FAILED: usage: checks <outDir> \[<step>\] \[--reuse\]/);
+  assert.equal(r.marks(), marks);
+
+  r.setConfig({ test: 'node -e "process.exit(3)"' });
+  res = r.gate('implement');
+  assert.notEqual(res.status, 0);
+  assert.equal(r.entries()[0].exitCode, 3);
+  assert.match(res.stdout, /FAIL test/);
+  res = r.gate('verify', '--reuse');
+  assert.notEqual(res.status, 0);
+  assert.match(res.stdout, /FAIL test/);
+  assert.doesNotMatch(res.stdout, /reused from/);
+});
+
+test('checksExpected recomputes the key the gate wrote from the final worktree and the release copy', () => {
+  const r = mkRepo();
+  assert.equal(r.gate('implement').status, 0);
+  const { key } = r.entries()[0];
+  assert.equal(checksExpected(r.repo, 'r1', r.repo), key);
+  const res = r.gate('verify', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(checksExpected(r.repo, 'r1', r.repo), key);
+  const reused = r.entries();
+  const nodes = [{ nodeId: 'verify', state: 'completed', outputPreview: `1 commit(s) since origin/main\n${res.stdout}`.slice(0, 200) }];
+  assert.deepEqual(checksProblems(nodes, reused, checksExpected(r.repo, 'r1', r.repo)), []);
+
+  fs.writeFileSync(path.join(r.repo, 'scratch.txt'), 'x');
+  assert.equal(checksExpected(r.repo, 'r1', r.repo), null);
+  assert.match(checksProblems(nodes, reused, checksExpected(r.repo, 'r1', r.repo)).join('\n'), /^checks mismatch: the reused checks are for key \w+, but the final commit's key is none$/);
+  fs.rmSync(path.join(r.repo, 'scratch.txt'));
+  assert.equal(checksExpected(r.repo, 'r2', r.repo), null);
+  assert.equal(checksExpected(r.repo, 'r1', path.join(r.repo, 'gone')), null);
+  assert.equal(checksExpected(r.repo, 'r1', ''), null);
+});
+
+test('checksProblems: reused results count only for the final key printed by a completed verify', () => {
+  const entry = (o) => ({ name: 'test', command: 'c', exitCode: 0, log: 'l', head: 'h', tree: 't', key: 'K', step: 'implement', ...o });
+  const verify = (state, out) => [{ nodeId: 'verify', state, outputPreview: `1 commit(s) since origin/main\n${out}` }];
+  const ok = verify('completed', 'checks key K reused from implement\nreused test (c)');
+  assert.deepEqual(checksProblems(ok, [entry({ reused: false })], 'X'), []);
+  assert.deepEqual(checksProblems([], null, 'X'), []);
+  assert.deepEqual(checksProblems(ok, [entry({ reused: true })], 'K'), []);
+  assert.deepEqual(checksProblems(ok, [entry({ reused: true })], 'X'), ["checks mismatch: the reused checks are for key K, but the final commit's key is X"]);
+  assert.deepEqual(checksProblems(ok, [entry({ reused: true })], null), ["checks mismatch: the reused checks are for key K, but the final commit's key is none"]);
+  assert.deepEqual(checksProblems(verify('completed', 'checks key J reused from implement'), [entry({ reused: true })], 'K'), ['checks mismatch: node verify did not print checks key K']);
+  assert.deepEqual(checksProblems(verify('failed', 'checks key K reused from implement'), [entry({ reused: true })], 'K'), ['checks mismatch: node verify did not print checks key K']);
+});
+
+const REVIEW = ['$ARTIFACTS_DIR/checks.json', '$ARTIFACTS_DIR/check-<name>.log', 'Do not run the full project checks', 'closest'];
+const FIX_LAST = (ref) => `Fix these review findings and nothing else, run the checks closest to the change, then commit: ${ref}.output.findings`;
+const lastLine = (block) => block.split('\n').map((l) => l.trim()).filter(Boolean).at(-1);
+
+// The block of a node: from its id line to the next node or node-level comment.
+function block(text, id, indent = '  ') {
+  const lines = text.split('\n');
+  const start = lines.findIndex((l) => l === `${indent}- id: ${id}` || l.startsWith(`${indent}- id: ${id} `));
+  if (start < 0) return null;
+  let end = start + 1;
+  while (end < lines.length && !lines[end].startsWith('  - id: ') && !lines[end].startsWith('  # ') && !(indent !== '  ' && lines[end].startsWith(`${indent}- id: `))) end++;
+  return lines.slice(start, end).join('\n');
+}
+
+function workflowProblems(source) {
+  const src = source.replace(/\r\n/g, '\n');
+  const text = expandRounds(src, 'harness-task.yaml');
+  const problems = [];
+  const need = (id, b, s) => { if (!b?.includes(s)) problems.push(`${id}: missing ${s}`); };
+  for (const n of [1, 2, 3]) {
+    const review = block(text, `review-r${n}`);
+    for (const s of REVIEW) need(`review-r${n}`, review, s);
+    const fix = block(text, `fix-r${n}`);
+    for (const s of REVIEW) need(`fix-r${n}`, fix, s);
+    if (lastLine(fix ?? '') !== FIX_LAST(`$review-r${n}`)) problems.push(`fix-r${n}: does not end with the findings line`);
+  }
+  if (lastLine(block(src, 'fix', '        ') ?? '') !== FIX_LAST('$review')) problems.push('fix: the source block does not end with $review.output.findings');
+  const implement = block(text, 'implement');
+  need('implement', implement, 'gate.mjs checks "$ARTIFACTS_DIR" implement');
+  if (implement?.includes('--reuse')) problems.push('implement: the stop check must not reuse');
+  need('verify', block(text, 'verify'), 'gate.mjs checks "$ARTIFACTS_DIR" verify --reuse');
+  need('final-gate', block(text, 'final-gate'), 'gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse');
+  return problems;
+}
+
+test('harness-task: the stop check always runs, verify and final-gate reuse, review and fix rely on the recorded results', () => {
+  const src = fs.readFileSync(path.join(root, 'components/workflows/harness-task/harness-task.yaml'), 'utf8').replace(/\r\n/g, '\n');
+  assert.deepEqual(workflowProblems(src), []);
+  const editLine = (prefix, from, to) => src.split('\n').map((l) => (l.trimStart().startsWith(prefix) ? l.replace(from, to) : l)).join('\n');
+  const noReviewLiteral = editLine('`verify` ran or confirmed', '$ARTIFACTS_DIR/checks.json', 'the results');
+  assert.notEqual(noReviewLiteral, src);
+  assert.ok(workflowProblems(noReviewLiteral).length >= 3);
+  assert.ok(workflowProblems(noReviewLiteral).every((p) => /^review-r\d: /.test(p)));
+  const noFixLiteral = editLine("The verify step's full results", 'Do not run the full project checks', 'Avoid the suite');
+  assert.notEqual(noFixLiteral, src);
+  assert.ok(workflowProblems(noFixLiteral).length >= 3);
+  assert.ok(workflowProblems(noFixLiteral).every((p) => /^fix-r\d: /.test(p)));
+  const reusingStop = editLine('until_bash: node', 'checks "$ARTIFACTS_DIR" implement', 'checks "$ARTIFACTS_DIR" implement --reuse');
+  assert.notEqual(reusingStop, src);
+  assert.deepEqual(workflowProblems(reusingStop), ['implement: the stop check must not reuse']);
+});

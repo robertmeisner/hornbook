@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.3 b9928d5dbfbd83c8698149cc26f137782b4d5452cda00d01d52316bd7ae508a5
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.4 36e7fbcd8241ffda0e535c24432f9504a3728331c1bf47a7674bda174cbb7aae
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
 
   - id: plan
@@ -51,7 +51,7 @@ nodes:
     loop:
       fresh_context: false
       max_iterations: 3
-      until_bash: node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
+      until_bash: node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" implement
       prompt: |
         Read and follow .archon/workflows/harness/.shared/policy.md first.
 
@@ -72,7 +72,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
-      node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
+      node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" verify --reuse
 
   # Review, fix and re-review until a fresh reviewer approves; hb build unrolls the rounds and the limit fails the run.
   # review-cycle: round 1 of 3
@@ -109,6 +109,8 @@ nodes:
 
       Review the whole change: if the task names a batch baseline, the diff from that commit to HEAD; otherwise the diff against the merge base with $BASE_BRANCH. Use the ds-blast-radius skill. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
 
+      `verify` ran or confirmed the full checks before this review, and they passed: $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. Do not run the full project checks, because the final gate covers the final commit. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
+
   - id: save-review-r1
     depends_on: [review-r1]
     bash: |
@@ -123,6 +125,8 @@ nodes:
     systemPrompt: "# Effective harness policy\n\nThis is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.\n\n- Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.\n- Questions to people: assume the person has no context. Before the question, explain in about three plain sentences what is being done, why it needs their decision, and what each answer would change. Then ask one clear question, with a recommendation when you have one.\n- Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.\n- Quiet tools: use targeted searches and line ranges, avoid rereading unchanged content, and run the checks closest to the change first. Full logs stay in run artifacts.\n- RTK: where the host hook is active, commands are rewritten automatically. Use a plain command only when RTK rejects it before the command runs. Never repeat a command that may already have had side effects. `rtk proxy <cmd>` gives raw output.\n- Orchestration: Archon owns the outer workflow, run state and retry limits. A workflow node is a bounded assignment: it performs its stage directly, once. It does not start sessions, spawn orchestration skills or run its own review loop. Delivery workflows with readiness or acceptance gates apply to the coordinator of the work, not to a workflow node.\n- Backlog: the project's backlog is the `hb/backlog` branch, managed only through `hb task` (or `node .harness/bin/task.mjs` where `hb` is not installed). Follow the hb-delivery skill to take, refine, implement, review and close tasks, and name yourself with `--as <host>:<name>` on every write. Workflow nodes only read the backlog. A refused command names the missing gate; supply it rather than working around it.\n- Task descriptions: every backlog task's Description opens with two to four plain sentences, for a person with no context, saying what the task achieves and why.\n- Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. Change the component source and build a new release instead.\n- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.\n- Secrets stay out of run records, logs and commits.\n"
     prompt: |
       Task: $ARGUMENTS
+
+      The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change, such as the test files that cover the files you changed. Do not run the full project checks, because the final gate covers the final commit.
 
       Fix these review findings and nothing else, run the checks closest to the change, then commit: $review-r1.output.findings
 
@@ -167,6 +171,8 @@ nodes:
 
       Review the whole change: if the task names a batch baseline, the diff from that commit to HEAD; otherwise the diff against the merge base with $BASE_BRANCH. Use the ds-blast-radius skill. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
 
+      `verify` ran or confirmed the full checks before this review, and they passed: $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. Do not run the full project checks, because the final gate covers the final commit. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
+
   - id: save-review-r2
     depends_on: [review-r2]
     bash: |
@@ -181,6 +187,8 @@ nodes:
     systemPrompt: "# Effective harness policy\n\nThis is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.\n\n- Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.\n- Questions to people: assume the person has no context. Before the question, explain in about three plain sentences what is being done, why it needs their decision, and what each answer would change. Then ask one clear question, with a recommendation when you have one.\n- Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.\n- Quiet tools: use targeted searches and line ranges, avoid rereading unchanged content, and run the checks closest to the change first. Full logs stay in run artifacts.\n- RTK: where the host hook is active, commands are rewritten automatically. Use a plain command only when RTK rejects it before the command runs. Never repeat a command that may already have had side effects. `rtk proxy <cmd>` gives raw output.\n- Orchestration: Archon owns the outer workflow, run state and retry limits. A workflow node is a bounded assignment: it performs its stage directly, once. It does not start sessions, spawn orchestration skills or run its own review loop. Delivery workflows with readiness or acceptance gates apply to the coordinator of the work, not to a workflow node.\n- Backlog: the project's backlog is the `hb/backlog` branch, managed only through `hb task` (or `node .harness/bin/task.mjs` where `hb` is not installed). Follow the hb-delivery skill to take, refine, implement, review and close tasks, and name yourself with `--as <host>:<name>` on every write. Workflow nodes only read the backlog. A refused command names the missing gate; supply it rather than working around it.\n- Task descriptions: every backlog task's Description opens with two to four plain sentences, for a person with no context, saying what the task achieves and why.\n- Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. Change the component source and build a new release instead.\n- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.\n- Secrets stay out of run records, logs and commits.\n"
     prompt: |
       Task: $ARGUMENTS
+
+      The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change, such as the test files that cover the files you changed. Do not run the full project checks, because the final gate covers the final commit.
 
       Fix these review findings and nothing else, run the checks closest to the change, then commit: $review-r2.output.findings
 
@@ -225,6 +233,8 @@ nodes:
 
       Review the whole change: if the task names a batch baseline, the diff from that commit to HEAD; otherwise the diff against the merge base with $BASE_BRANCH. Use the ds-blast-radius skill. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
 
+      `verify` ran or confirmed the full checks before this review, and they passed: $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. Do not run the full project checks, because the final gate covers the final commit. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
+
   - id: save-review-r3
     depends_on: [review-r3]
     bash: |
@@ -239,6 +249,8 @@ nodes:
     systemPrompt: "# Effective harness policy\n\nThis is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.\n\n- Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.\n- Questions to people: assume the person has no context. Before the question, explain in about three plain sentences what is being done, why it needs their decision, and what each answer would change. Then ask one clear question, with a recommendation when you have one.\n- Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.\n- Quiet tools: use targeted searches and line ranges, avoid rereading unchanged content, and run the checks closest to the change first. Full logs stay in run artifacts.\n- RTK: where the host hook is active, commands are rewritten automatically. Use a plain command only when RTK rejects it before the command runs. Never repeat a command that may already have had side effects. `rtk proxy <cmd>` gives raw output.\n- Orchestration: Archon owns the outer workflow, run state and retry limits. A workflow node is a bounded assignment: it performs its stage directly, once. It does not start sessions, spawn orchestration skills or run its own review loop. Delivery workflows with readiness or acceptance gates apply to the coordinator of the work, not to a workflow node.\n- Backlog: the project's backlog is the `hb/backlog` branch, managed only through `hb task` (or `node .harness/bin/task.mjs` where `hb` is not installed). Follow the hb-delivery skill to take, refine, implement, review and close tasks, and name yourself with `--as <host>:<name>` on every write. Workflow nodes only read the backlog. A refused command names the missing gate; supply it rather than working around it.\n- Task descriptions: every backlog task's Description opens with two to four plain sentences, for a person with no context, saying what the task achieves and why.\n- Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. Change the component source and build a new release instead.\n- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.\n- Secrets stay out of run records, logs and commits.\n"
     prompt: |
       Task: $ARGUMENTS
+
+      The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change, such as the test files that cover the files you changed. Do not run the full project checks, because the final gate covers the final commit.
 
       Fix these review findings and nothing else, run the checks closest to the change, then commit: $review-r3.output.findings
 
@@ -259,9 +271,9 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.3 b9928d5dbfbd83c8698149cc26f137782b4d5452cda00d01d52316bd7ae508a5
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.4 36e7fbcd8241ffda0e535c24432f9504a3728331c1bf47a7674bda174cbb7aae
       node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
-      node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
+      node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs approved "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

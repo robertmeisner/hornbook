@@ -91,6 +91,8 @@ export function checkGateRules(name, yaml) {
 
 // Archon draws a loop_group as one node, so bounded loops written as hb_rounds are unrolled into
 // visible rounds: <id>-r1..rN, a <cycle>-check-rN after each round, and a final <cycle> node that fails at the limit.
+// The first nodes of round 1 take the loop's own depends_on; those of later rounds take the previous check and then the
+// loop's depends_on, so a failed or skipped dependency of the loop skips every round, not just round 1.
 // {{round}} in an inner node becomes its round number, so gate calls name their round instead of counting folders.
 export function expandRounds(text, name) {
   const lines = text.split('\n');
@@ -105,7 +107,7 @@ export function expandRounds(text, name) {
     const at = block.findIndex((l) => /^    hb_rounds:\s*$/.test(l));
     if (at < 0) { out.push(...block); i = end; continue; }
     const cycle = block[0].match(/^  - id: ([\w-]+)/)[1];
-    const outer = block.find((l) => /^    depends_on: \[/.test(l))?.match(/\[(.*)\]/)[1] ?? '';
+    const outer = block.find((l) => /^    depends_on: \[/.test(l))?.match(/\[(.*)\]/)[1].split(',').map((s) => s.trim()).filter(Boolean) ?? [];
     const body = block.slice(at + 1);
     const max = Number(body.find((l) => /^      max: /.test(l))?.split(':')[1]);
     const until = body.find((l) => /^      until_bash: /.test(l))?.replace(/^      until_bash: /, '');
@@ -137,7 +139,7 @@ export function expandRounds(text, name) {
       out.push(`  # ${cycle}: round ${r} of ${max}`);
       for (const n of inner) {
         if (n.root && r > 1 && n.lines.some((l) => /^    when:/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: the first node of a round cannot use when`);
-        const deps = n.root ? (r === 1 ? outer : `${cycle}-check-r${r - 1}`) : n.deps.map((d) => (ids.includes(d) ? `${d}-r${r}` : d)).join(', ');
+        const deps = (n.root ? (r === 1 ? outer : [`${cycle}-check-r${r - 1}`, ...outer]) : n.deps.map((d) => (ids.includes(d) ? `${d}-r${r}` : d))).join(', ');
         const body2 = n.lines.slice(1).filter((l) => !/^    depends_on: \[/.test(l)).map((l) => ref(l, r).replace(/\{\{round\}\}/g, String(r)));
         out.push(`  - id: ${n.id}-r${r}`);
         if (deps) out.push(`    depends_on: [${deps}]`);

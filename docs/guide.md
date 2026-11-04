@@ -148,7 +148,16 @@ Every command that changes the backlog names who is making the change, with `--a
    hb run harness-task --task APP-1 --as codex:worker-1
    ```
 
-   The workflow plans and implements until the checks pass. It then reviews, fixes and re-reviews with a fresh reviewer, for up to three rounds. The work lands on the task's own branch, `hb/task/APP-1`.
+   The workflow plans and implements until the checks pass. It then reviews, fixes and re-reviews with a fresh reviewer, for up to three rounds. The work lands on the task's own branch, `hb/task/APP-1`. If an earlier step fails, such as the provenance check, every review round is skipped.
+
+   Before Archon starts, `hb run` refuses a run that would fail late:
+
+   - Without an actor of the form `<host>:<name>` (from `--as` or `HB_ACTOR`), every `--task` run except `harness-adjudicate` is refused. Name it with `--as <host>:<name>`.
+   - If origin's `hb/task/APP-1` was made with another harness release than the active one, the run is refused with the branch and both release ids. When origin's integration branch (`main` unless the task names another) holds the active release, the message lists commands to run in your checkout. They merge that branch into the task branch in a temporary worktree (`hb-fix-APP-1` in your temp folder) and push it; your checkout's branch, files and uncommitted changes stay as they are, and it works even if the task branch is checked out elsewhere. If the merge stops on a conflict, resolve and commit it in the temporary worktree, then push. If the task branch has no commits since its claim, the message also offers a restart: `hb task release`, delete origin's task branch, `hb task claim`. Releasing and claiming alone does not help, because a new claim reuses the branch still on origin.
+   - If the integration branch does not hold the active release either, merging would not help. The message names what it holds: commit and push the activation of the active release to it first, or bring your checkout to the release it holds.
+   - A project with no active release, a task branch missing on origin, a branch without a readable ledger, or an origin that cannot be read is refused with that cause.
+
+   `hb run` only prints these commands; it never merges, pushes or deletes a branch itself.
 
 6. **Verify.** The coordinator merges the work into its target branch, runs the checks again on the merged result, and records them.
 

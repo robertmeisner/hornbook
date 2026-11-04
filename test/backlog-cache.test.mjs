@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commonDir, openCache } from '../components/backlog/lib/cache.mjs';
 import { addedOrder, casWrite, readTree } from '../components/backlog/lib/ledger.mjs';
-import { advance, clone, git, makeProject, makeReady, run, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, fixtures, git, makeProject, makeReady, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COUNTER = ['--import', pathToFileURL(path.join(HERE, 'count-git.mjs')).href];
@@ -33,7 +33,7 @@ const tipOf = (p) => git(p, 'rev-parse', 'origin/hb/backlog');
 
 describe('ledger cache', () => {
   test('a cold and a warm read print the same, and a warm read starts no ls-tree, cat-file or log', () => {
-    const { project } = setup(2);
+    const { project } = fixtures.tasks(2);
     makeReady(project, 'DH-1');
     task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
     fs.rmSync(cacheRoot(project), { recursive: true, force: true });
@@ -45,7 +45,7 @@ describe('ledger cache', () => {
   });
 
   test('a write stores the snapshot of the commit it pushed, equal to a git read of that commit', () => {
-    const { project } = setup(1);
+    const { project } = fixtures.tasks(1);
     const check = (files) => {
       const tip = tipOf(project);
       const changed = git(project, 'diff-tree', '--no-commit-id', '--name-only', '-r', tip).split('\n');
@@ -72,10 +72,7 @@ describe('ledger cache', () => {
   });
 
   test('a corrupt or wrongly shaped snapshot or answers file is ignored and replaced; a full answers file is emptied', () => {
-    const { project } = setup(1);
-    makeReady(project, 'DH-1');
-    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
-    advance(project, 'DH-1', 'REVIEW');
+    const { project } = fixtures.at('REVIEW');
     const args = ['status', 'DH-1', '--json', ...NOW];
     const tip = tipOf(project);
     const snapFile = path.join(cacheDir(project), `snapshot-${tip}.json`);
@@ -101,7 +98,7 @@ describe('ledger cache', () => {
   });
 
   test('after a force-push that rewrites the ledger, a read gives the rewritten commit', () => {
-    const { root, remote, project } = setup(2);
+    const { root, remote, project } = fixtures.tasks(2);
     const other = clone(root, remote, 'q');
     // The commit that created DH-1, rewritten with another message: DH-2 is gone.
     const old = git(other, 'log', '--format=%H', '--diff-filter=A', 'origin/hb/backlog', '--', 'receipts/DH-1').split('\n').pop();
@@ -116,7 +113,7 @@ describe('ledger cache', () => {
   });
 
   test('the ref listing read from loose and packed ref files, or from git for reftable, equals for-each-ref', () => {
-    const { root, remote, project } = setup(1);
+    const { root, remote, project } = fixtures.tasks(1);
     const listed = (p) => new Map(git(p, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/remotes/origin').split('\n').map((l) => l.split(' ')));
     git(project, 'pack-refs', '--all');
     git(project, 'commit', '-q', '--allow-empty', '-m', 'loose after packed');
@@ -133,10 +130,7 @@ describe('ledger cache', () => {
   });
 
   test('a second status of a task at DONE starts no merge-base, rev-list, diff or patch-id', () => {
-    const { project } = setup(1);
-    makeReady(project, 'DH-1');
-    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
-    advance(project, 'DH-1', 'DONE');
+    const { project } = fixtures.at('DONE');
     const first = counted(project, ['status', 'DH-1', '--json', ...NOW]);
     const second = counted(project, ['status', 'DH-1', '--json', ...NOW]);
     assert.equal(JSON.parse(second.out).stage, 'DONE');
@@ -145,10 +139,7 @@ describe('ledger cache', () => {
   });
 
   test('an ancestry question that failed on a missing object is asked again once the object is present', () => {
-    const { root, remote, project } = setup(1);
-    makeReady(project, 'DH-1');
-    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
-    advance(project, 'DH-1', 'VERIFY');
+    const { root, remote, project } = fixtures.at('VERIFY');
     // Another clone integrates and records verify; this clone has not fetched main, so it lacks the integrated commit.
     const other = clone(root, remote, 'q');
     const reviewedHead = git(other, 'rev-parse', 'origin/hb/task/DH-1');
@@ -167,7 +158,7 @@ describe('ledger cache', () => {
   });
 
   test('two script versions taking turns both stay warm; only the 4 most recently used folders remain', () => {
-    const { project } = setup(1);
+    const { project } = fixtures.tasks(1);
     const copy = (n) => {
       const dir = path.join(tmp(), 'backlog');
       fs.cpSync(path.join(HERE, '../components/backlog'), dir, { recursive: true });

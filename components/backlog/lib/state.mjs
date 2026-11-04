@@ -1,5 +1,6 @@
 // Backlog model, receipt validation and derived state. Gates read only the model and the git objects receipts name.
 import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, normativeValues, openQuestions, parseTask, parseYaml, sha256, taskVersion } from './format.mjs';
+import { isId } from './cache.mjs';
 import { git } from './ledger.mjs';
 
 export const STAGE = Object.fromEntries(STATUSES.map((s, i) => [s, i]));
@@ -193,27 +194,40 @@ function materialUnresolved(sources, adjudications) {
 
 const openText = (open) => open.map((e) => `${e.receipt}#${e.finding}${e.deferred ? ' (deferred)' : ''}`).join(', ');
 
-// One ref listing per model instead of one rev-parse per task.
-export function readRefs(repo) {
-  const refs = new Map();
-  if (!repo) return refs;
-  for (const line of git(repo, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/remotes/origin', 'refs/heads']).out.split('\n')) {
-    const [sha, ref] = line.split(' ');
-    if (ref) refs.set(ref, sha);
-  }
-  return refs;
-}
-
 function gitSha(model, ref) {
   return model.refs?.get(ref) ?? null;
 }
 
-function patchId(repo, a, b) {
-  const diff = git(repo, ['diff', '--no-color', '--binary', a, b, '--', '.', ':(exclude)backlog'], { allowFail: true });
-  if (!diff.ok) return null;
-  if (!diff.out) return 'empty';
-  const res = git(repo, ['patch-id', '--stable'], { input: `${diff.out}\n`, allowFail: true });
-  return res.out.split(' ')[0] || 'empty';
+// The gates' questions about commits. Answers about full object ids never change, so each is kept in `store` the first
+// time git gives it; a question with another argument, or one git could not answer (a missing object), is asked again.
+const memoryStore = () => { const m = new Map(); return { answer: (k) => m.get(k), remember: (k, v) => m.set(k, v) }; };
+export function asker(repo, store = memoryStore()) {
+  const ask = (kind, a, b, query) => {
+    const key = isId(a) && isId(b) ? `${kind}:${a}:${b}` : null;
+    const known = key ? store.answer(key) : undefined;
+    if (known !== undefined) return known;
+    const { value, keep } = query();
+    if (key && keep) store.remember(key, value);
+    return value;
+  };
+  return {
+    isAncestor: (a, b) => ask('a', a, b, () => {
+      const res = git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true });
+      return { value: res.ok, keep: res.status === 0 || res.status === 1 };
+    }),
+    // The number of commits in a..b, or null when git cannot count them.
+    revCount: (a, b) => ask('c', a, b, () => {
+      const res = git(repo, ['rev-list', '--count', `${a}..${b}`], { allowFail: true });
+      return { value: res.ok ? Number(res.out) : null, keep: res.ok };
+    }),
+    patchId: (a, b) => ask('p', a, b, () => {
+      const diff = git(repo, ['diff', '--no-color', '--binary', a, b, '--', '.', ':(exclude)backlog'], { allowFail: true });
+      if (!diff.ok) return { value: null, keep: false };
+      if (!diff.out) return { value: 'empty', keep: true };
+      const res = git(repo, ['patch-id', '--stable'], { input: `${diff.out}\n`, allowFail: true });
+      return { value: res.out.split(' ')[0] || 'empty', keep: res.ok };
+    }),
+  };
 }
 
 // The first claim since the last release wins; a later claim by another actor is superseded.
@@ -246,6 +260,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   if (!task) throw new Error(`no task ${id}`);
   if (stack.has(id)) return { stage: 'REFINING', cycle: true, gates: [] };
   stack.add(id);
+  const ask = () => (model.ask ??= asker(repo));
   const list = model.receipts.get(id) ?? [];
   const globals = model.receipts.get('*') ?? [];
   const { valid, legacy, ignored, paused } = countedReceipts(model, id);
@@ -343,9 +358,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     if (!batchBaseline) reasons.push('no batch baseline');
     else if (!taskHead) reasons.push('no task branch head');
     else if (repo) {
-      const count = git(repo, ['rev-list', '--count', `${batchBaseline}..${taskHead}`], { allowFail: true });
-      if (!count.ok) reasons.push(`cannot compare ${batchBaseline}..${taskHead}`);
-      else if (Number(count.out) === 0) reasons.push('no commits after the batch baseline');
+      const count = ask().revCount(batchBaseline, taskHead);
+      if (count === null) reasons.push(`cannot compare ${batchBaseline}..${taskHead}`);
+      else if (count === 0) reasons.push('no commits after the batch baseline');
     }
     ok = gate('REVIEW', reasons);
   }
@@ -362,7 +377,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // verify's reviewed head. A recheck of an integrated or abandoned integration commit is never tied.
   const branchHeads = new Set([...of('run'), ...of('review')].map((r) => r.head).concat(of('verify').map((v) => v.reviewedHead)));
   const onBranch = (h) => (ledgerOnly ? branchHeads.has(h)
-    : !repo || !taskHead || h === taskHead || git(repo, ['merge-base', '--is-ancestor', h, taskHead], { allowFail: true }).ok);
+    : !repo || !taskHead || h === taskHead || ask().isAncestor(h, taskHead));
   const branchRechecks = codeRechecks.filter((r) => onBranch(r.head));
   const reviewedHead = last([...reviews, ...branchRechecks].sort((a, b) => a.order - b.order))?.head ?? null;
   const codeAdjudications = of('adjudication', (r) => r.subject === 'code');
@@ -386,12 +401,12 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     else if (repo) {
       const target = gitSha(model, `refs/remotes/origin/${verify.integration}`) ?? gitSha(model, `refs/heads/${verify.integration}`);
       inputs.integration = target;
-      if (!target || !git(repo, ['merge-base', '--is-ancestor', verify.integrated, target], { allowFail: true }).ok) reasons.push(`${verify.integrated} is not reachable from ${verify.integration}`);
-      const isAncestor = (a, b) => git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true }).ok;
+      const { isAncestor, patchId } = ask();
+      if (!target || !isAncestor(verify.integrated, target)) reasons.push(`${verify.integrated} is not reachable from ${verify.integration}`);
       if (!isAncestor(verify.range.head, verify.integrated)) reasons.push(`the compared range head ${verify.range.head} is not part of ${verify.integrated}`);
       if (!isAncestor(verify.range.base, verify.range.head)) reasons.push('the compared range base is not an ancestor of its head');
-      const reviewed = patchId(repo, batchBaseline, verify.reviewedHead);
-      const integrated = patchId(repo, verify.range.base, verify.range.head);
+      const reviewed = patchId(batchBaseline, verify.reviewedHead);
+      const integrated = patchId(verify.range.base, verify.range.head);
       if (verify.reviewedHead !== reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${reviewedHead?.slice(0, 12)}, not ${verify.reviewedHead?.slice(0, 12)}; keep it even after an integration recheck`);
       if (reviewed !== integrated) {
         // A recheck of the integrated head counts only when its material findings are adjudicated.
@@ -481,7 +496,8 @@ export function stageGuard({ before, after, ids, added, versionChanged = new Set
   };
 }
 
-// What stageGuard compares for one write: the tasks it touches and their dependents (every task for a "*" receipt),
+// What stageGuard compares for one write: the tasks it touches and their dependents (every task for a "*" receipt other
+// than a delegation),
 // the receipts it adds, as counted in the model after it, and the tasks whose version it changes.
 // `derive(model, id)` gives the derived task; write() passes the models' own derivation.
 export function guardInput(before, after, changes, derive = (m, id) => (m.derived ? m.derived(id) : deriveTask(m, id))) {
@@ -491,7 +507,17 @@ export function guardInput(before, after, changes, derive = (m, id) => (m.derive
   for (const [f, c] of changes) {
     if (f.startsWith('receipts/') && c !== null) {
       const r = JSON.parse(c);
-      if (r.task === '*') { everyTask = true; added.push({ task: '*', type: r.type, outcome: r.outcome ?? null, file: f, counted: false, finished: false }); continue; }
+      if (r.task === '*') {
+        added.push({ task: '*', type: r.type, outcome: r.outcome ?? null, file: f, counted: false, finished: false });
+        // A delegation counts only for tasks whose role holder, a human, made it, and changes only those with receipts by the delegate.
+        if (r.type !== 'delegation') everyTask = true;
+        else if (r.actor?.kind === 'human') {
+          for (const m of [before, after]) for (const t of m.tasks.values()) {
+            if (t.meta[r.role] === r.actor.id && (m.receipts.get(t.id) ?? []).some((x) => x.actor?.id === r.delegate)) touched.add(t.id);
+          }
+        }
+        continue;
+      }
       touched.add(r.task);
       const counted = after.tasks.has(r.task) ? countedReceipts(after, r.task) : { valid: [], finished: new Set() };
       added.push({ task: r.task, type: r.type, outcome: r.outcome ?? null, file: f, counted: counted.valid.some((v) => v.file === f), finished: counted.finished.has(f) });

@@ -31,11 +31,12 @@ export function clone(root, remote, name) {
   return dir;
 }
 
-// Runs the task script and returns its exit status and both streams.
-export function run(project, args, { as, env = {} } = {}) {
+// Runs the task script and returns its exit status and both streams. Every read fetches unless the caller sets
+// HB_FETCH_WINDOW; `nodeArgs` go before the script path.
+export function run(project, args, { as, env = {}, nodeArgs = [] } = {}) {
   const full = [...args, ...(as ? ['--as', as] : [])];
-  return spawnSync(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...full], {
-    cwd: project, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', ...env },
+  return spawnSync(process.execPath, [...nodeArgs, path.join(project, '.harness/bin/task.mjs'), ...full], {
+    cwd: project, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', ...env },
   });
 }
 

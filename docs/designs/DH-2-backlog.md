@@ -41,9 +41,10 @@ Owner decisions:
 
 **Reads.**
 
-- Every read and gate first fetches `origin/hb/backlog`. It then evaluates that commit, never the working files.
+- A read first fetches `origin/hb/backlog`, unless this repository fetched it less than `HB_FETCH_WINDOW` seconds ago (30 when unset; `0` fetches every time). It then evaluates that commit, never the working files. Writes always fetch.
 - Output names the ledger commit.
 - `--no-fetch` uses the last fetched commit.
+- Two caches under `<git common dir>/hb/cache/<task script hash>/` save git processes: ledger snapshots (every file and the receipt order of one ledger commit) and answers about fixed commits (ancestry, commit counts and patch ids). Either may be deleted at any time.
 - Unsaved edits in the `backlog/` checkout are reported as "unsaved".
 
 **Writes.**

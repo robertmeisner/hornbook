@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { hashFile, walk } from '../src/util.mjs';
-import { makeProject, setup, task } from './backlog-helpers.mjs';
+import { makeProject, setup, snapshot, task } from './backlog-helpers.mjs';
 
 test('doctor reads a real ledger without changing the last-seen tip', () => {
   const { project } = setup(1);
@@ -30,7 +30,7 @@ test('doctor reads a real ledger without changing the last-seen tip', () => {
 });
 
 test('active backlog component and CLI exit decision survive backlog failures', () => {
-  const { project } = makeProject();
+  const { project } = snapshot('project', makeProject);
   const writeJson = (name, value) => {
     const file = path.join(project, name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -77,14 +77,14 @@ test('active backlog component and CLI exit decision survive backlog failures', 
 });
 
 test('doctor reports missing installation and missing ledger on early return', () => {
-  const { project } = makeProject();
+  const { project } = snapshot('project', makeProject);
   assert.deepEqual(doctor(project).backlog, { state: 'no ledger' });
   fs.rmSync(path.join(project, '.harness/bin/task.mjs'));
   assert.deepEqual(doctor(project).backlog, { state: 'not installed' });
 });
 
 test('doctor validates responses and preserves verification problems', () => {
-  const { project } = makeProject();
+  const { project } = snapshot('project', makeProject);
   const script = path.join(project, '.harness/bin/task.mjs');
   const list = { ledger: 'abcdef1234567890', tasks: [{ stage: 'ready' }, { stage: 'ready' }] };
   const who = { ledger: list.ledger, claims: [{ task: 'DH-1', actor: { id: 'agent:a' }, expires: null, expired: false }] };

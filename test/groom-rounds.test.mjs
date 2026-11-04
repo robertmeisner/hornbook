@@ -190,6 +190,14 @@ test('the renumbered run matches and records the round-1 Grill and the round-2 r
   assert.equal(batch.proposal.expectVersion, readJson(path.join(FIXTURE, 'task.json')).version);
 });
 
+test('groom receipts name the host and requested model of their own binding, falling back to provenance', () => {
+  const { art, nodes } = renumbered();
+  const bindings = { 'grill-risk-r1': { provider: 'codex', requestedModel: 'gpt-6.1-sol' }, 'draft-r1': { provider: 'claude', requestedModel: 'opus' } };
+  const { batch } = buildBatch({ ...record(nodes), bindings }, { actor: 'claude:coord', artifacts: art, status: {} });
+  const actor = (node) => { const a = batch.receipts.find((r) => r.node === node).actor; return `${a.host}/${a.model}`; };
+  assert.deepEqual(['grill-risk-r1', 'draft-r1', 'grill-structure-r1'].map(actor), ['codex/gpt-6.1-sol', 'claude/opus', 'codex/m']);
+});
+
 test('a changed round-1 file or an unfinished round-1 node blocks round 1 only', () => {
   const state = (id, s) => (nodes) => { nodes.find((n) => n.nodeId === id).state = s; };
   const mutations = {

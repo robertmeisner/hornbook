@@ -85,6 +85,30 @@ const git = (...a) => spawnSync('git', a, { encoding: 'utf8' });
 const stdin = () => fs.readFileSync(0, 'utf8');
 const writeJson = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`); };
 const MATERIAL = new Set(['blocker', 'should']);
+// Raw bytes, no line-ending conversion: the host compares this with the hash it computes from the same file.
+const hash32 = (f) => sha256(fs.readFileSync(f)).slice(0, 32);
+
+// A round save must come from the workflow's own bash node for that round; Archon sets both variables for every node.
+function roundCall(node, raw) {
+  const run = process.env.WORKFLOW_ID;
+  if (!run) die('caller: WORKFLOW_ID is not set');
+  if (!process.env.ARCHON_NODE_EXECUTION) die('caller: ARCHON_NODE_EXECUTION is not set');
+  let caller;
+  try { caller = JSON.parse(process.env.ARCHON_NODE_EXECUTION); } catch { die('caller: ARCHON_NODE_EXECUTION is not JSON'); }
+  if (caller?.runId !== run) die(`caller: run ${caller?.runId} is not ${run}`);
+  if (!/^[1-9]\d*$/.test(raw ?? '')) die(`round: ${raw ?? 'missing'} is not a positive integer`);
+  const n = Number(raw);
+  if (caller.path !== `${node}-r${n}`) die(`caller: node ${caller.path} is not ${node}-r${n}`);
+  return n;
+}
+
+function currentRound(outDir, n) {
+  const file = path.join(outDir, 'round/round.json');
+  if (!fs.existsSync(file)) die(`round: no round/round.json for round ${n}`);
+  const round = readJson(file);
+  if (round.n !== n) die(`round: round/round.json is round ${round.n}, not ${n}`);
+  return round;
+}
 
 // The run's own baseline, recorded by the provenance node; Archon has no variable for it.
 function untouched(outDir) {
@@ -98,11 +122,13 @@ function head(outDir) {
   writeJson(path.join(outDir, 'review-head.json'), { head: git('rev-parse', 'HEAD').stdout.trim(), tree: git('rev-parse', 'HEAD^{tree}').stdout.trim() });
 }
 
-function saveReview(outDir) {
+function saveReview(outDir, raw) {
+  const n = roundCall('save-review', raw);
+  const file = (k) => path.join(outDir, 'reviews', `${String(k).padStart(2, '0')}.json`);
+  if (fs.existsSync(file(n))) die(`round: review ${n} is already saved`);
+  if (n > 1 && !fs.existsSync(file(n - 1))) die(`round: review ${n - 1} is not saved`);
   const out = JSON.parse(stdin());
-  const dir = path.join(outDir, 'reviews');
-  const n = fs.existsSync(dir) ? fs.readdirSync(dir).length + 1 : 1;
-  writeJson(path.join(dir, `${String(n).padStart(2, '0')}.json`), { n, ...readJson(path.join(outDir, 'review-head.json')), verdict: out.verdict, findings: out.findings ?? [] });
+  writeJson(file(n), { n, ...readJson(path.join(outDir, 'review-head.json')), verdict: out.verdict, findings: out.findings ?? [] });
   console.log(`review ${n}: ${out.verdict}, ${(out.findings ?? []).length} finding(s)`);
 }
 
@@ -130,7 +156,8 @@ function loadTask(outDir, args) {
 }
 
 // Each round starts when a proposal passes the format check; reviews of that round attach to it.
-async function proposal(outDir) {
+async function proposal(outDir, raw) {
+  const n = roundCall('check-proposal', raw);
   const { parseTask, taskVersion } = await import(pathToFileURL(path.resolve('.harness/bin/lib/format.mjs')).href);
   const task = readJson(path.join(outDir, 'task.json'));
   const file = path.join(outDir, 'proposal.md');
@@ -141,26 +168,29 @@ async function proposal(outDir) {
   if (parsed.meta.id !== task.id) die(`proposal.md has id ${parsed.meta.id}, expected ${task.id}`);
   if (parsed.meta.po !== task.meta.po || parsed.meta.owner !== task.meta.owner) die('the proposal must keep the task\'s po and owner');
   const rounds = path.join(outDir, 'rounds');
-  const n = fs.existsSync(rounds) ? fs.readdirSync(rounds).length + 1 : 1;
+  if (fs.existsSync(path.join(rounds, String(n), 'round.json'))) die(`round: round ${n} is already saved`);
+  if (n > 1 && !fs.existsSync(path.join(rounds, String(n - 1), 'round.json'))) die(`round: round ${n - 1} is not saved`);
   fs.mkdirSync(path.join(rounds, String(n)), { recursive: true });
   fs.copyFileSync(file, path.join(rounds, String(n), 'proposal.md'));
   fs.rmSync(path.join(outDir, 'round'), { recursive: true, force: true });
   writeJson(path.join(outDir, 'round/round.json'), { n, version: taskVersion(parsed) });
   writeJson(path.join(rounds, String(n), 'round.json'), { n, version: taskVersion(parsed) });
-  console.log(`round ${n}: proposal version ${taskVersion(parsed).slice(0, 12)}`);
+  console.log(`round ${n}: proposal version ${taskVersion(parsed)} sha256 ${hash32(path.join(rounds, String(n), 'proposal.md'))}`);
 }
 
-function saveGrill(outDir, node) {
+function saveGrill(outDir, node, raw) {
+  const round = currentRound(outDir, roundCall('save-grills', raw));
   const out = JSON.parse(stdin());
-  const round = readJson(path.join(outDir, 'round/round.json'));
   const data = { node, round: round.n, version: round.version, findings: out.findings ?? [] };
+  const saved = path.join(outDir, 'rounds', String(round.n), `${node}.json`);
   writeJson(path.join(outDir, 'round', `${node}.json`), data);
-  writeJson(path.join(outDir, 'rounds', String(round.n), `${node}.json`), data);
+  writeJson(saved, data);
+  console.log(`${node} round ${round.n} sha256 ${hash32(saved)}`);
 }
 
-function saveSynthesis(outDir) {
+function saveSynthesis(outDir, raw) {
+  const round = currentRound(outDir, roundCall('save-synthesis', raw));
   const out = JSON.parse(stdin());
-  const round = readJson(path.join(outDir, 'round/round.json'));
   const data = { round: round.n, version: round.version, findings: out.findings ?? [] };
   writeJson(path.join(outDir, 'synthesis.json'), data);
   writeJson(path.join(outDir, 'rounds', String(round.n), 'synthesis.json'), data);

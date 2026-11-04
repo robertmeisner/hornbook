@@ -40,6 +40,11 @@ IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE, DONE. PENDING o
 
 `pause`, `resume --channel`, `release --reason`, `scope-change --reason [--regrill]`, `delegate` and `override` cover the rest. While a task is paused, anything recorded for it is ignored until a person resumes it: the PO, the owner, or a human the PO delegated. Only the owner may reject, only the PO may change scope, and only the claimant, coordinator or PO may release.
 
+- **Releasing.** A release of a task that was at VERIFY, ACCEPTANCE or DONE by the receipts before it is finished: the task keeps its stage and evidence, and only the claim ends. Nobody claims it again; `claim` refuses with "finished work needs no claim". A release before VERIFY is unfinished: the task needs a new PO decision (`ready`) before anyone claims it. The command says which one it recorded.
+- **No silent steps back.** A write that would move a task to an earlier stage is refused, naming the task and both stages. Only an owner `reject`, a PO `scope-change`, a new task version or an unfinished release reopens a task, and each prints a `note:` on stderr. If you need to redo work on a task past that stage (a late blocker review, a new verify), ask the owner to reject it to the needed stage first. Do not work around the refusal.
+- **Preview.** Add `--dry-run` to any write to see the files, receipts, refs and stage changes it would make; `--json` gives `{ dryRun, command, ledger, unchanged, files, receipts, refs, stages }`. Nothing is written. A write that would be refused is refused the same way in a dry run, with exit 1 and nothing on stdout, and dry runs are refused wherever writes are (for example under `HB_READONLY`).
+- **Checkout note.** If a write prints that `backlog/` stays behind because an unsaved file also changed on the ledger, copy your edit of that file aside, run `git -C backlog checkout -- <file>` and `git -C backlog merge --ff-only refs/remotes/origin/hb/backlog`, then reapply the edit and save.
+
 ## Rules that do not bend
 
 - One authoritative backlog: this one. Do not keep a second task list.

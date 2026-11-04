@@ -1,0 +1,61 @@
+name: fixture-flow
+description: Fixture for per-step models; one of each node kind the renderer touches.
+provider: {{provider}}
+model: {{model}}
+effort: {{effort}}
+nodes:
+  - id: start # hb:gate
+    bash: echo start
+
+  - id: plan
+    depends_on: [start]
+    context: fresh
+    mutates_checkout: false
+    systemPrompt: {{policy}}
+    #hb-claude skills: [x]
+    output_format:
+      type: object
+      properties:
+        model: { type: string }
+      required: [model]
+      additionalProperties: false
+    prompt: |
+      Use {{skill:x}}. Name the model you run on.
+
+  - id: build
+    depends_on: [plan]
+    loop:
+      fresh_context: false
+      max_iterations: 2
+      until_bash: test -f built
+      prompt: |
+        Build it with {{skill:x}}.
+
+  - id: review-cycle
+    depends_on: [build]
+    hb_rounds:
+      max: 2
+      until_bash: test -f approved
+      nodes:
+        - id: review
+          context: fresh
+          mutates_checkout: false
+          #hb-claude skills: [x]
+          prompt: |
+            Review the change with {{skill:x}}.
+
+        - id: review-security
+          depends_on: [review]
+          context: fresh
+          mutates_checkout: false
+          prompt: |
+            Review the change for security.
+
+        - id: save
+          depends_on: [review-security]
+          bash: echo saved
+
+  - id: final-gate # hb:gate
+    depends_on: [review-cycle]
+    trigger_rule: all_done
+    bash: echo done

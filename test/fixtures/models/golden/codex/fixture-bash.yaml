@@ -1,0 +1,6 @@
+name: fixture-bash
+description: Fixture with no AI node.
+provider: codex
+nodes:
+  - id: only # hb:gate
+    bash: echo only

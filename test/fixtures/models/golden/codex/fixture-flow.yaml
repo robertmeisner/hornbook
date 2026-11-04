@@ -1,0 +1,93 @@
+name: fixture-flow
+description: Fixture for per-step models; one of each node kind the renderer touches.
+provider: codex
+model: gpt-6.1-sol
+effort: high
+nodes:
+  - id: start # hb:gate
+    bash: echo start
+
+  - id: plan
+    depends_on: [start]
+    context: fresh
+    mutates_checkout: false
+    systemPrompt: "# Fixture policy\n\nDo the step you are given.\n"
+    output_format:
+      type: object
+      properties:
+        model: { type: string }
+      required: [model]
+      additionalProperties: false
+    prompt: |
+      Use $x. Name the model you run on.
+
+  - id: build
+    depends_on: [plan]
+    loop:
+      fresh_context: false
+      max_iterations: 2
+      until_bash: test -f built
+      prompt: |
+        Build it with $x.
+
+  # review-cycle: round 1 of 2
+  - id: review-r1
+    depends_on: [build]
+    context: fresh
+    mutates_checkout: false
+    prompt: |
+      Review the change with $x.
+
+  - id: review-security-r1
+    depends_on: [review-r1]
+    context: fresh
+    mutates_checkout: false
+    prompt: |
+      Review the change for security.
+
+  - id: save-r1
+    depends_on: [review-security-r1]
+    bash: echo saved
+
+  - id: review-cycle-check-r1
+    depends_on: [save-r1]
+    trigger_rule: all_done
+    bash: |
+      if test -f approved; then echo settled; else echo open; fi
+
+  # review-cycle: round 2 of 2
+  - id: review-r2
+    depends_on: [review-cycle-check-r1, build]
+    when: "$review-cycle-check-r1.output == 'open'"
+    context: fresh
+    mutates_checkout: false
+    prompt: |
+      Review the change with $x.
+
+  - id: review-security-r2
+    depends_on: [review-r2]
+    context: fresh
+    mutates_checkout: false
+    prompt: |
+      Review the change for security.
+
+  - id: save-r2
+    depends_on: [review-security-r2]
+    bash: echo saved
+
+  - id: review-cycle-check-r2
+    depends_on: [save-r2, review-cycle-check-r1]
+    trigger_rule: all_done
+    bash: |
+      if test -f approved; then echo settled; else echo open; fi
+
+  - id: review-cycle
+    depends_on: [review-cycle-check-r2]
+    trigger_rule: all_done
+    bash: |
+      if test -f approved; then echo "review-cycle settled"; else echo "review-cycle reached its limit of 2 rounds without settling"; exit 1; fi
+
+  - id: final-gate # hb:gate
+    depends_on: [review-cycle]
+    trigger_rule: all_done
+    bash: echo done

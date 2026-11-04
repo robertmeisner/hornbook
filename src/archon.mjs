@@ -25,12 +25,12 @@ export function archonBin(project) {
   return toolPath('archon', archon);
 }
 
-export async function installTools(project) {
+export async function installTools(project, { exec = run } = {}) {
   const release = activeRelease(project);
   const done = {};
   for (const [name, tool] of Object.entries(release.tools)) done[name] = await installTool(name, tool);
-  if (done.archon) {
-    run(done.archon, ['provider', 'add', release.archon.provider], { env: archonEnv(), cwd: project });
+  for (const provider of done.archon ? release.archon.providers ?? [release.archon.provider] : []) {
+    exec(done.archon, ['provider', 'add', provider], { env: archonEnv(), cwd: project });
   }
   return done;
 }
@@ -65,12 +65,32 @@ export function verifyRun(project, runId, workflow) {
   let checks = null;
   try { checks = JSON.parse(fs.readFileSync(path.join(artifacts, 'checks.json'), 'utf8')); } catch { /* no or unreadable checks.json */ }
   problems.push(...checksProblems(detail.nodes ?? [], checks, checksExpected(project, release.id, wt)));
+  // A release built with workflow-models.yaml records what Archon bound to each node and checks it against the mapping.
+  let bindings;
+  if (release.archon?.models) {
+    bindings = Object.fromEntries((detail.nodes ?? []).filter((n) => n.execution?.binding?.provider).map((n) => {
+      const b = n.execution.binding;
+      return [n.nodeId, {
+        provider: b.provider, requestedModel: b.model?.requested ?? null, resolvedModel: b.model?.resolved?.value ?? null,
+        effort: b.effort ?? null, tokens: n.execution.spend?.tokens?.value ?? null, sessions: n.sessionIds ?? [],
+      }];
+    }));
+    const mapped = release.archon.models[workflow] ?? {};
+    for (const n of (detail.nodes ?? []).filter((x) => x.state === 'completed')) {
+      const want = mapped[n.nodeId.replace(/-r\d+$/, '')];
+      if (!want) continue;
+      const got = bindings[n.nodeId];
+      if (!got) problems.push(`node ${n.nodeId} has no provider binding in Archon's record`);
+      else if (got.provider !== want.provider || got.requestedModel !== want.model) problems.push(`node ${n.nodeId} ran on ${got.provider}/${got.requestedModel}; the release maps it to ${want.provider}/${want.model}`);
+    }
+  }
   const meta = detail.metadata ?? {};
   const record = {
     run: runId, workflow, status: detail.status, verdict: detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
     artifacts: exists(artifacts) ? artifacts : null,
     problems, gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
     outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
+    ...(bindings && { bindings }),
     baseline: detail.checkout_baseline?.commit ?? null, workingPath: wt,
     provenance: readJson(path.join(artifacts, 'provenance.json'), null),
     checks: readJson(path.join(artifacts, 'checks.json'), null),
@@ -315,8 +335,9 @@ function confirmAdjudication(project, record, detail, actor, digest) {
 
 // Unrolled rounds name their nodes <node>-r<n>; each node instance is its own session.
 const nodeActor = (record, node) => ({
-  kind: 'workflow-node', id: `archon:${record.run}:${node}`, host: record.provenance?.provider ?? 'unknown',
-  model: record.provenance?.requestedModel ?? 'unknown', session: `${record.run}:${node}`,
+  kind: 'workflow-node', id: `archon:${record.run}:${node}`,
+  host: record.bindings?.[node]?.provider ?? record.provenance?.provider ?? 'unknown',
+  model: record.bindings?.[node]?.requestedModel ?? record.provenance?.requestedModel ?? 'unknown', session: `${record.run}:${node}`,
 });
 
 const actorOf = (id, session) => ({ kind: id.startsWith('human:') ? 'human' : 'agent', id, host: id.split(':')[0], model: 'unknown', session });

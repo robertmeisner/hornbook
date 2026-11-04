@@ -145,13 +145,15 @@ export function syncCheckout(repo, saved = new Map()) {
   const conflicts = dirty.filter((f) => changed.has(f) && !ours.includes(f));
   if (conflicts.length) return { state: 'behind', conflicts };
   const put = (f, content) => (content === null ? fs.rmSync(path.join(dir, f), { force: true }) : fs.writeFileSync(path.join(dir, f), content));
+  // The exact bytes, so a refused merge gives back the user's line endings too.
+  const raw = new Map(ours.map((f) => [f, fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f)) : null]));
   for (const f of ours) {
     if (git(dir, ['cat-file', '-e', `HEAD:${f}`], { allowFail: true }).ok) git(dir, ['checkout', '-q', 'HEAD', '--', f]);
     else put(f, null);
   }
   const res = git(dir, ['merge', '--ff-only', '-q', REMOTE_REF], { allowFail: true });
   if (res.ok) return { state: 'current', conflicts: [] };
-  for (const f of ours) put(f, saved.get(f));
+  for (const f of ours) put(f, raw.get(f));
   return { state: 'behind', conflicts: dirty.filter((f) => res.err.includes(f)) };
 }
 

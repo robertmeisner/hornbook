@@ -1,13 +1,13 @@
 {
-  "release": "dev-harness-0.12.2",
-  "content": "ed9ffe8256fbcec37f7e11a99947092f71b9156e3ef987d58927e60a3805066b",
+  "release": "dev-harness-0.12.3",
+  "content": "c6c1264fde0a1e45143f7a3e03e93c55585503dd42e4159043ba371b4ba64d32",
   "lockFingerprint": "e368bf1435d99b73f42f0718f590edcafd973c51ca8ef88c6395c0a357a65cb3",
   "builder": {
     "version": "0.8.0",
-    "fingerprint": "280d9a046b64c585ac39239ed0878cc134897b819fd9326dbe4872384192e4b4",
-    "revision": "59b6b9abd693b4abecd0b8c52403efb4f565efc6"
+    "fingerprint": "0f314492e016963b1929bd23c30b8785b2ed07e354da845352989c2308a2de68",
+    "revision": "f8853940b21fc1841fd794d382967a1bd91d7f65"
   },
-  "previous": "dev-harness-0.12.1",
+  "previous": "dev-harness-0.12.2",
   "history": [
     {
       "release": "dev-harness-0.1.0",
@@ -137,6 +137,13 @@
       "action": "activate",
       "from": "dev-harness-0.12.1",
       "at": "2026-11-04T00:46:38.980Z",
+      "scriptHash": "df1f37d4d171f90e54824f7508e115b1b724f9799cf06b859a537fbf9c608f8d"
+    },
+    {
+      "release": "dev-harness-0.12.3",
+      "action": "activate",
+      "from": "dev-harness-0.12.2",
+      "at": "2026-11-04T03:52:08.567Z",
       "scriptHash": "df1f37d4d171f90e54824f7508e115b1b724f9799cf06b859a537fbf9c608f8d"
     }
   ]

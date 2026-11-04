@@ -134,7 +134,7 @@ Every command that changes the backlog names who is making the change, with `--a
    hb run harness-groom --task APP-1 --as claude:me
    ```
 
-   It fills in the rest of the task: scope, acceptance criteria, plan, paths and permissions. Two fresh reviewers challenge it in parallel, and it is repaired, for up to three rounds. Each round's draft and reviews are recorded on the task, but only for rounds whose files match what the workflow's own bash nodes printed, as Archon recorded it. If any round does not match, for example because a step saved a round out of turn, the run is reported as blocked with "round mismatch" and leaves the task text unchanged; run it again. The coordinator then records how each finding was handled, as [Weighing findings](#weighing-findings) describes.
+   It fills in the rest of the task, and two fresh reviewers challenge it in parallel, for up to three rounds of repair. Each round is recorded on the task only if its files match what the workflow's own bash nodes printed; a round mismatch blocks the run and leaves the task text unchanged, so run it again. The coordinator then records how each finding was handled, as [Weighing findings](#weighing-findings) describes, and [docs/workflows.md](workflows.md#harness-groom-refine-a-task) explains every step and outcome.
 
 4. **Ready.** The PO approves, either in chat to the coordinator, who records their words, or directly:
 
@@ -148,16 +148,7 @@ Every command that changes the backlog names who is making the change, with `--a
    hb run harness-task --task APP-1 --as codex:worker-1
    ```
 
-   The workflow plans and implements until the checks pass. It then reviews, fixes and re-reviews with a fresh reviewer, for up to three rounds. The work lands on the task's own branch, `hb/task/APP-1`. If an earlier step fails, such as the provenance check, every review round is skipped.
-
-   Before Archon starts, `hb run` refuses a run that would fail late:
-
-   - Without an actor of the form `<host>:<name>` (from `--as` or `HB_ACTOR`), every `--task` run except `harness-adjudicate` is refused. Name it with `--as <host>:<name>`.
-   - If origin's `hb/task/APP-1` was made with another harness release than the active one, the run is refused with the branch and both release ids. When origin's integration branch (`main` unless the task names another) holds the active release, the message lists commands to run in your checkout. They merge that branch into the task branch in a temporary worktree (`hb-fix-APP-1` in your temp folder) and push it; your checkout's branch, files and uncommitted changes stay as they are, and it works even if the task branch is checked out elsewhere. If the merge stops on a conflict, resolve and commit it in the temporary worktree, then push. If the task branch has no commits since its claim, the message also offers a restart: `hb task release`, delete origin's task branch, `hb task claim`. Releasing and claiming alone does not help, because a new claim reuses the branch still on origin.
-   - If the integration branch does not hold the active release either, merging would not help. The message names what it holds: commit and push the activation of the active release to it first, or bring your checkout to the release it holds.
-   - A project with no active release, a task branch missing on origin, a branch without a readable ledger, or an origin that cannot be read is refused with that cause.
-
-   `hb run` only prints these commands; it never merges, pushes or deletes a branch itself.
+   The workflow plans and implements until the checks pass, then reviews, fixes and re-reviews with a fresh reviewer, for up to three rounds. Before Archon starts, `hb run` refuses a run without an actor, a task not claimed by you, or a task branch made with an older harness release, and prints the fix; [docs/workflows.md](workflows.md#harness-task-implement-and-review-a-task) explains each check, step and outcome.
 
 6. **Verify.** The coordinator merges the work into its target branch, runs the checks again on the merged result, and records them.
 
@@ -179,7 +170,7 @@ Every blocker and should finding from a Grill, a review or a recheck needs a dec
 hb run harness-adjudicate --task APP-1 --as claude:me
 ```
 
-Before IMPLEMENTING, the run picks the task's findings, and from then on its code findings. `--subject task` or `--subject code` chooses explicitly. The run copies the source receipts, checks their hashes, and asks a fresh-context node to propose `accepted`, `rejected` or `deferred` for every finding. Each proposal needs a reason and evidence that exists: a file under the run's `evidence/` folder, or `<commit>:<path>[:<line>]`. The run fails, leaving no proposal, if a finding is missing, duplicated or extra, a reason is empty, or evidence does not resolve. A paused task is refused, and a task with nothing open starts no run.
+Before IMPLEMENTING, the run picks the task's findings, and from then on its code findings; `--subject task` or `--subject code` chooses explicitly. [What the run does](workflows.md#harness-adjudicate-weigh-open-findings), and every way it can end, is on the workflows page.
 
 At the end, the run only shows the proposal. To see it again:
 
@@ -193,7 +184,7 @@ This prints the exact proposal on stdout and its sha256 on stderr, and records n
 hb run --check <run-id> --as claude:me --digest <sha256>
 ```
 
-Only a completed passing run can be confirmed, and only by the task's coordinator or a coordinator delegate named by a human coordinator. If the proposal changed after you read it, the digest no longer matches and nothing is recorded, even if a digest file stored beside it was changed too. On every write attempt, the task script checks again that the task is not paused, that you still hold the role, and that the version, the open findings and their receipts are unchanged. If another change landed first, the confirmation is refused as stale; run the workflow again. Repeating the same confirmation returns the receipt already recorded. The same run with another actor or digest is refused.
+Only a completed passing run can be confirmed, and only by the task's coordinator or a coordinator delegate named by a human coordinator. If the proposal changed after you read it, or another change landed first, nothing is recorded; inspect it again, or run the workflow again.
 
 The adjudication receipt records you, the run, the subject, the task version, the proposal digest, the source receipt hashes, and each finding with its disposition, reason and evidence. A deferred finding stays open. READY, VERIFY and the integration recheck stay blocked until a later adjudication accepts or rejects it, and deferring never counts as a repair or a recheck. Adjudications by anyone other than the coordinator or a delegate do not count, including ones written by hand with `hb task record`. They also stop counting if the coordinator changes.
 
@@ -272,6 +263,7 @@ A move to a new major or minor version of an outside tool, such as Archon 0.13 t
 ## Where to read more
 
 - [README.md](../README.md): every command and option.
+- [docs/workflows.md](workflows.md): each workflow step by step, every way it can end and what to do next.
 - [docs/capabilities.md](capabilities.md): what works where, and how it was checked.
 - [docs/decision-record.md](decision-record.md): why it is built this way.
 - [docs/designs/DH-2-backlog.md](designs/DH-2-backlog.md): how the backlog and its gates work in detail.
@@ -279,4 +271,4 @@ A move to a new major or minor version of an outside tool, such as Archon 0.13 t
 
 ## For maintainers of this guide
 
-Any change people can see, such as a command, a behaviour or a default, updates this guide and the README in the same change. A test fails when the builder version in `package.json` changes and the "Applies to builder" line above was not revisited, or when an `hb` command is described nowhere.
+Any change people can see, such as a command, a behaviour or a default, updates this guide and the README in the same change. A test fails when the builder version in `package.json` changes and the "Applies to builder" line above was not revisited, or when an `hb` command is described nowhere. `test/workflows-doc.test.mjs` fails when a workflow has no section in [docs/workflows.md](workflows.md), or when that page's node tables and the workflow's YAML disagree.

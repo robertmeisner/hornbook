@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
+import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test from 'node:test';
 import { buildRelease, checkGateRules, expandRounds } from '../src/build.mjs';
@@ -15,7 +15,7 @@ const components = (c) => path.join(repoRoot, 'components', c);
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
 
 function builder(extra = {}, version = '1.0.0') {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-bb-'));
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-bb-'));
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version, agents: ['claude', 'codex'],
     archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] },
@@ -31,7 +31,7 @@ function builder(extra = {}, version = '1.0.0') {
 }
 
 function gitProject() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-bp-'));
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-bp-'));
   git(root, 'init', '-q', '--bare', '-b', 'main', path.join(root, 'remote.git'));
   git(root, 'clone', '-q', path.join(root, 'remote.git'), 'p');
   const p = path.join(root, 'p');
@@ -47,7 +47,7 @@ function gitProject() {
 const snapshot = (dir) => Object.fromEntries(walk(dir, new Set(['.git'])).map((f) => [f, hashFile(path.join(dir, f))]));
 
 test('the backlog component installs as owned .harness/bin and rules, and records its script hash', async () => {
-  const rulesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-rules-'));
+  const rulesDir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-rules-'));
   writeFile(path.join(rulesDir, 'label.mjs'), "export default { id: 'needs-label', check: () => [] };\n");
   const b = builder({ 'my-rules': { kind: 'backlog-rules', source: { type: 'local', path: rulesDir } } });
   const built = await buildRelease(b, { outDir: path.join(b, 'out') });
@@ -69,16 +69,16 @@ test('the backlog component installs as owned .harness/bin and rules, and record
 });
 
 test('builds refuse duplicate grooming rule ids and a second component writing the same workflow', async () => {
-  const rulesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-rules-'));
+  const rulesDir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-rules-'));
   writeFile(path.join(rulesDir, 'stale.mjs'), "export default { id: 'stale', check: () => [] };\n");
-  await assert.rejects(buildRelease(builder({ r: { kind: 'backlog-rules', source: { type: 'local', path: rulesDir } } }), { outDir: fs.mkdtempSync(path.join(os.tmpdir(), 'o-')) }), /grooming rule stale/);
+  await assert.rejects(buildRelease(builder({ r: { kind: 'backlog-rules', source: { type: 'local', path: rulesDir } } }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /grooming rule stale/);
   const wf = { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-selftest'] };
-  await assert.rejects(buildRelease(builder({ workflows: wf, again: wf }), { outDir: fs.mkdtempSync(path.join(os.tmpdir(), 'o-')) }), /already provided by another workflows component/);
+  await assert.rejects(buildRelease(builder({ workflows: wf, again: wf }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /already provided by another workflows component/);
 });
 
 test('a built release ships harness-adjudicate with its gates', async () => {
   const wf = { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-adjudicate'] };
-  const built = await buildRelease(builder({ workflows: wf }), { outDir: fs.mkdtempSync(path.join(os.tmpdir(), 'o-')) });
+  const built = await buildRelease(builder({ workflows: wf }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });
   const release = JSON.parse(fs.readFileSync(path.join(built.dir, 'release.json'), 'utf8'));
   assert.deepEqual(release.gates['harness-adjudicate'], ['provenance', 'final-gate']);
   const yaml = fs.readFileSync(path.join(built.dir, 'archon/harness/harness-adjudicate/harness-adjudicate.yaml'), 'utf8');
@@ -92,7 +92,7 @@ test('built harness-groom and harness-task pass each gate call its round number,
   const m = JSON.parse(fs.readFileSync(path.join(b, 'harness.json'), 'utf8'));
   m.archon.workflowSkills = ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail'];
   writeJson(path.join(b, 'harness.json'), m);
-  const built = await buildRelease(b, { outDir: fs.mkdtempSync(path.join(os.tmpdir(), 'o-')) });
+  const built = await buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });
   const release = JSON.parse(fs.readFileSync(path.join(built.dir, 'release.json'), 'utf8'));
   assert.ok(release.gates['harness-groom'].length && release.gates['harness-task'].length, 'both pass the build\'s gate validation');
   const read = (w) => fs.readFileSync(path.join(built.dir, `archon/harness/${w}/${w}.yaml`), 'utf8');
@@ -110,10 +110,10 @@ test('built harness-groom and harness-task pass each gate call its round number,
 });
 
 test('a build fails on {{round}} outside an hb_rounds block', async () => {
-  const bad = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-bad-'));
+  const bad = fs.mkdtempSync(path.join(TEST_TMP, 'hb-bad-'));
   writeFile(path.join(bad, 'bad/bad.yaml'), 'name: bad\nnodes:\n  - id: only # hb:gate\n    bash: echo {{round}}\n');
   const b = builder({ workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-selftest'] }, bad: { kind: 'workflows', source: { type: 'local', path: bad } } });
-  await assert.rejects(buildRelease(b, { outDir: fs.mkdtempSync(path.join(os.tmpdir(), 'o-')) }), /unknown token \{\{round\}\}/);
+  await assert.rejects(buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /unknown token \{\{round\}\}/);
 });
 
 test('install, a new release, rollback and uninstall leave the backlog checkout and ledger untouched', async () => {
@@ -240,7 +240,7 @@ test('hb_rounds: the real task and groom workflows chain later rounds to the loo
 
 test('run recording: groom rounds become drafts, a Grill and rechecks; review files must match Archon nodes', async () => {
   const { buildBatch, reviewProblems } = await import('../src/archon.mjs');
-  const art = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-art-'));
+  const art = fs.mkdtempSync(path.join(TEST_TMP, 'hb-art-'));
   const task = '---\nid: DH-9\ntitle: x\nstatus: REFINING\npo: human:robert\nowner: human:robert\n---\n';
   writeJson(path.join(art, 'task.json'), { id: 'DH-9', version: 'v0', meta: { po: 'human:robert' } });
   const v = (n) => String(n).repeat(64);
@@ -285,7 +285,7 @@ test('hb upgrade: up to date, a failed validation activates nothing, a passing o
   assert.equal(readActive(p).release, first.release);
   assert.equal((await upgrade(p, { validate: () => { throw new Error('must not validate'); } })).upToDate, true);
   // A changed local component makes a candidate; failing validation leaves the active release alone.
-  const extra = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-up-'));
+  const extra = fs.mkdtempSync(path.join(TEST_TMP, 'hb-up-'));
   writeFile(path.join(extra, 'x/SKILL.md'), '---\nname: x\ndescription: x\n---\nx\n');
   const m = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
   m.components.extra = { kind: 'skills', source: { type: 'local', path: extra } };

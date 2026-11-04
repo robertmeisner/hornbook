@@ -1,7 +1,7 @@
 // Test helpers: a project with a bare remote and the backlog script installed at .harness/bin.
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
+import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,7 +10,7 @@ const COMPONENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 export const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 
 export function makeProject() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-backlog-'));
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-backlog-'));
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
   const project = clone(root, remote, 'p');
@@ -83,7 +83,7 @@ export function refine(project, id, as, fields = {}) {
   return task(project, ['save', id, '--json'], { as });
 }
 
-export const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'hb-f-'));
+export const tmp = () => fs.mkdtempSync(path.join(TEST_TMP, 'hb-f-'));
 export const gate = (project, id, into) => task(project, ['status', id, '--json']).gates.find((g) => g.into === into);
 
 export function setup(n = 1) {
@@ -110,7 +110,7 @@ export function commitOnTaskBranch(project, id, file = 'src/x.txt') {
 
 // Takes a refined task through Grill, adjudication and PO approval.
 export function makeReady(project, id) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-r-'));
+  const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-r-'));
   task(project, ['record', id, 'grill', '--file', writeJsonFile(tmp, 'g.json', { findings: [{ id: 'F1', severity: 'should', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
   const g = task(project, ['history', '--task', id, '--json']).history.find((r) => r.type === 'grill').receipt;
   task(project, ['record', id, 'adjudication', '--file', writeJsonFile(tmp, 'a.json', { subject: 'task', dispositions: [{ receipt: g, finding: 'F1', disposition: 'accepted', note: 'no change needed' }] })], { as: 'claude:coord' });
@@ -125,14 +125,13 @@ export function advance(project, id, to, { runs = true } = {}) {
   const t = tmp();
   const file = `${task(project, ['show', id, '--json']).meta.paths[0]}/${id}.txt`;
   const steps = {
-    IMPLEMENTING: () => {
+    IMPLEMENTING: (s) => {
       const head = commitOnTaskBranch(project, id, file);
-      const s = task(project, ['status', id, '--json']);
       const claimant = (s.claim ?? s.released).actor.id;
       if (runs) task(project, ['record', id, 'run', '--file', writeJsonFile(t, 'run.json', { run: `run-${head.slice(0, 8)}`, head, verdict: 'pass', claimant, role: 'implementer' })], { as: claimant });
     },
-    REVIEW: () => {
-      const base = task(project, ['status', id, '--json']).batchBaseline;
+    REVIEW: (s) => {
+      const base = s.batchBaseline;
       const head = git(project, 'rev-parse', `origin/hb/task/${id}`);
       task(project, ['record', id, 'review', '--file', writeJsonFile(t, 'r.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
     },
@@ -149,9 +148,10 @@ export function advance(project, id, to, { runs = true } = {}) {
     },
     ACCEPTANCE: () => task(project, ['accept', id, '--channel', 'chat: accepted'], { as: 'human:robert' }),
   };
-  for (let s = stageOf(project, id); s !== to; s = stageOf(project, id)) {
-    if (!steps[s]) throw new Error(`cannot advance ${id} from ${s} to ${to}`);
-    steps[s]();
+  // The first read fetches; later reads are made in the clone that just wrote, so they skip the fetch.
+  for (let s = task(project, ['status', id, '--json']); s.stage !== to; s = task(project, ['status', id, '--json', '--no-fetch'])) {
+    if (!steps[s.stage]) throw new Error(`cannot advance ${id} from ${s.stage} to ${to}`);
+    steps[s.stage](s);
   }
 }
 
@@ -163,3 +163,55 @@ export function sameInClone(root, remote, project) {
   const rows = (p) => task(p, ['list', '--json']).tasks.map((r) => [r.id, r.stage]);
   return [rows(project), rows(other)];
 }
+
+// Fixture snapshots: `build()` runs once per name in this test-file process and returns an object whose `root`
+// holds everything its other paths point to. Each call returns a fresh copy with its own bare remote, clones and
+// repaired backlog/ worktrees, and the same object shape with every path under the snapshot root moved to the copy.
+const snapshots = new Map();
+const norm = (p) => path.resolve(p).replaceAll('\\', '/').toLowerCase();
+const under = (p, root) => norm(p) === norm(root) || norm(p).startsWith(`${norm(root)}/`);
+const move = (p, from, to) => {
+  if (!under(p, from)) throw new Error(`${p} lies outside the snapshot root ${from}`);
+  return path.join(to, path.relative(from, path.resolve(p)));
+};
+const clones = (dir) => fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== '.git')
+  .flatMap((e) => clones(path.join(dir, e.name)))
+  .concat(fs.statSync(path.join(dir, '.git'), { throwIfNoEntry: false })?.isDirectory() ? [dir] : []);
+
+export function snapshot(name, build) {
+  if (!snapshots.has(name)) snapshots.set(name, build());
+  const from = snapshots.get(name);
+  const to = fs.mkdtempSync(path.join(TEST_TMP, 'copy-'));
+  fs.cpSync(from.root, to, { recursive: true });
+  for (const c of clones(to)) {
+    git(c, 'remote', 'set-url', 'origin', move(git(c, 'remote', 'get-url', 'origin'), from.root, to));
+    const admin = path.join(c, '.git/worktrees');
+    for (const w of fs.existsSync(admin) ? fs.readdirSync(admin) : []) {
+      const wt = move(path.dirname(fs.readFileSync(path.join(admin, w, 'gitdir'), 'utf8').trim()), from.root, to);
+      git(c, 'worktree', 'repair', wt);
+      const dir = git(wt, 'rev-parse', '--absolute-git-dir');
+      if (!under(dir, to)) throw new Error(`worktree ${wt} still uses ${dir}, outside the copy ${to}`);
+    }
+  }
+  return Object.fromEntries(Object.entries(from).map(([k, v]) => [k, typeof v === 'string' && path.isAbsolute(v) && under(v, from.root) ? move(v, from.root, to) : v]));
+}
+
+// Named states, each built by the same commands as the tests' own setup; each level starts from a copy of the one before.
+export const fixtures = {
+  tasks: (n) => snapshot(`tasks ${n}`, () => setup(n)),
+  ready: () => snapshot('ready', () => {
+    const p = fixtures.tasks(1);
+    makeReady(p.project, 'DH-1');
+    return p;
+  }),
+  claimed: () => snapshot('claimed', () => {
+    const p = fixtures.ready();
+    task(p.project, ['claim', 'DH-1'], { as: 'codex:w1' });
+    return p;
+  }),
+  at: (stage) => snapshot(`at ${stage}`, () => {
+    const p = fixtures.claimed();
+    advance(p.project, 'DH-1', stage);
+    return p;
+  }),
+};

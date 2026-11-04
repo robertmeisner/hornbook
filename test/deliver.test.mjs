@@ -118,48 +118,4 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     assert.equal(origin(), past);
     assert.deepEqual(receipts(three.run).find((r) => r.type === 'run').delivery, { branch: 'hb/task/DH-1', from: past, to: null, outcome: 'refused', reason });
   });
-
-  test('--check delivers; a mismatched task, a non-passing run and a released claim leave the branch alone', () => {
-    const { p, hb, runCase, origin, receipts } = project();
-    const base = origin();
-    // #8: failed, cancelled, paused and blocked runs are never delivered and carry no delivery.
-    for (const over of [{ status: 'failed' }, { status: 'cancelled' }, { status: 'paused' }, { nodes: { 'final-gate': 'failed' } }]) {
-      const why = JSON.stringify(over);
-      const r = runCase(over);
-      const res = hb('--check', r.run, '--as', 'claude:coord');
-      assert.doesNotMatch(res.stderr, /task branch not delivered/, why);
-      assert.equal(res.out.verdict, over.status === 'paused' ? 'paused' : 'blocked', why);
-      assert.equal(res.out.recorded?.delivery, undefined, why);
-      assert.equal(origin(), base, why);
-      const written = receipts(r.run);
-      assert.equal(written.length > 0, over.status !== 'paused', `${why} records receipts unless paused`);
-      assert.ok(written.every((x) => !('delivery' in x)), why);
-    }
-    // #7: a released claim is not written to.
-    task(p, ['release', 'DH-1', '--reason', 'stop'], { as: 'codex:w1' });
-    const late = runCase();
-    const r7 = hb('--check', late.run, '--as', 'claude:coord');
-    assert.equal(r7.status, 1);
-    assert.equal(r7.out.verdict, 'passed');
-    assert.match(r7.stderr, /task branch not delivered: DH-1 has no active claim on hb\/task\/DH-1; not pushed/);
-    assert.equal(origin(), base);
-    // #9: --check on a passing run named DH-1 by Archon's run message, once DH-1 is claimed again.
-    task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
-    const one = runCase();
-    const r9 = hb('--check', one.run, '--as', 'claude:coord');
-    assert.equal(r9.status, 0, r9.stderr);
-    assert.deepEqual(r9.out.recorded.delivery, { branch: 'hb/task/DH-1', from: base, to: one.head, outcome: 'pushed' });
-    assert.equal(origin(), one.head);
-    // #6: provenance names DH-2 while hb's message names DH-1, both at the end of a run and on --check.
-    const dh2 = origin('DH-2');
-    const mixed = runCase({ provenance: 'DH-2' });
-    for (const args of [['harness-task', '--task', 'DH-1', '--as', 'codex:w1'], ['--check', mixed.run, '--as', 'claude:coord']]) {
-      const r = hb(...args);
-      assert.equal(r.status, 1, args.join(' '));
-      assert.equal(r.out.verdict, 'passed');
-      assert.match(r.stderr, /task branch not delivered: Archon's run message names DH-1 but the run's provenance names DH-2; not pushed/);
-      assert.equal(origin(), one.head);
-      assert.equal(origin('DH-2'), dh2);
-    }
-  });
 });

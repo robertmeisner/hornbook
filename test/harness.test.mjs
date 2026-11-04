@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
+import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { buildRelease, checkGateRules, lockProject, recoverRelease } from '../src/build.mjs';
@@ -75,7 +75,7 @@ function snapshot(dir, paths) {
 const USER_FILES = ['AGENTS.md', 'CLAUDE.md', '.claude/settings.json', '.claude/skills/user-skill/SKILL.md'];
 
 before(() => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-test-'));
+  tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-test-'));
   process.env.HB_HOME = path.join(tmp, 'home');
   upstream(path.join(tmp, 'up'));
 });

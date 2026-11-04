@@ -3,13 +3,11 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { clone, commitOnTaskBranch, gate, git, makeProject, makeReady, refine, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, commitOnTaskBranch, fixtures, gate, git, makeProject, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 describe('backlog flow', () => {
   test('review, verify and owner acceptance take the task to DONE, and a reject returns to the named stage', () => {
-    const { project } = setup();
-    makeReady(project, 'DH-1');
-    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+    const { project } = fixtures.claimed();
     const t = tmp();
     const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
     let head = commitOnTaskBranch(project, 'DH-1');
@@ -46,7 +44,7 @@ describe('backlog flow', () => {
 
 
   test('verify fails on a rewritten ledger and on commits not made by the script', () => {
-    const { project } = setup();
+    const { project } = fixtures.tasks(1);
     assert.equal(task(project, ['verify', '--json']).ok, true);
     // Rewrite history: amend the tip with a hand-made commit and force-push.
     const wt = path.join(project, 'backlog');
@@ -65,7 +63,7 @@ describe('backlog flow', () => {
 
 
   test('grooming is deterministic for one ledger commit and --now, and loads project rules', () => {
-    const { project } = setup(2);
+    const { project } = fixtures.tasks(2);
     const ruleDir = path.join(project, '.harness/rules/my-rules');
     fs.mkdirSync(ruleDir, { recursive: true });
     fs.writeFileSync(path.join(ruleDir, 'labels.mjs'), "export default { id: 'needs-label', check: (t) => (t.meta.labels?.length ? [] : ['no labels']) };\n");

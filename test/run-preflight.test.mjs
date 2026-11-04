@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
+import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test from 'node:test';
 import { checkTaskBranch, preflightRun, runWorkflow } from '../src/archon.mjs';
@@ -31,7 +32,7 @@ function commit(dir, msg) {
 // Origin main names rel-A, the task branch is cut there, then main moves to rel-B, the project's active release.
 // A stub task script answers status and show from a fixture file.
 function setup({ ownCommit = false, baseline = true, claim = ACTOR, integration = '' } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-preflight-'));
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-preflight-'));
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
   const project = clone(root, remote, 'p');

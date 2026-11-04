@@ -162,7 +162,7 @@ flowchart TD
 | Node | Kind | What it does |
 |---|---|---|
 | `provenance` | gate | Checks that the harness files in the worktree match the release this workflow was built from. Writes `provenance.json` with the release, the starting commit and the model. |
-| `load` | script | Fetches the ledger and saves the task, as it is there, to `task.json`. Fails if the task cannot be loaded. |
+| `load` | script | Fetches the ledger, or reuses a fetch made in the last 30 seconds, and saves the task, as it is there, to `task.json`. Fails if the task cannot be loaded. |
 | `refine-cycle` | rounds | Repeats the nodes below up to 3 times, until a round leaves no blocker or should finding. Fails with the limit message if no round settles. |
 | `draft` | model | The drafter. It keeps its context between rounds, reads the task, the documents and the code, and writes the complete task to `proposal.md`. From round 2 it repairs the previous round's findings. |
 | `check-proposal` | script | Checks that `proposal.md` is a valid task file with the same id, PO and owner. Saves the round's copy to `rounds/<n>/` and prints the proposal's version and hash. |
@@ -259,7 +259,7 @@ flowchart TD
 | Node | Kind | What it does |
 |---|---|---|
 | `provenance` | gate | Checks the harness files and writes `provenance.json`, as in `harness-groom`. |
-| `load` | script | Fetches the ledger and saves every open blocker and should finding for the task and subject to `selection.json`. Copies each source receipt to `evidence/receipts/`, checking its hash, and the task to `evidence/task.json`. Checks that each code finding's commit is available. |
+| `load` | script | Fetches the ledger, or reuses a fetch made in the last 30 seconds, and saves every open blocker and should finding for the task and subject to `selection.json`. Copies each source receipt to `evidence/receipts/`, checking its hash, and the task to `evidence/task.json`. Checks that each code finding's commit is available. |
 | `propose` | model | A fresh model that decides nothing. It reads the evidence and the code at each finding's own commit, and proposes one disposition per finding, with a reason and evidence references. |
 | `save-proposal` | script | Turns the proposal into `proposal.json`, but only if every check passes: each finding exactly once, no extra finding, a reason for each, and evidence that resolves. Otherwise it fails with `proposal refused: …` and writes nothing. |
 | `final-gate` | gate | Runs even when an earlier node failed. Checks the harness files, that `backlog/` is unchanged, that `proposal.json` exists and still passes the same checks, and that the worktree is clean. |

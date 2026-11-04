@@ -1,0 +1,213 @@
+// DH-77: ledger snapshots and answers about fixed commits are cached on disk, and a read gives what a git read gives.
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { commonDir, openCache } from '../components/backlog/lib/cache.mjs';
+import { addedOrder, casWrite, readTree } from '../components/backlog/lib/ledger.mjs';
+import { advance, clone, git, makeProject, makeReady, run, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const COUNTER = ['--import', pathToFileURL(path.join(HERE, 'count-git.mjs')).href];
+const NOW = ['--now', '2026-11-04T12:00:00.000Z'];
+const READS = ['ls-tree', 'cat-file', 'log'];
+const GATES = ['merge-base', 'rev-list', 'diff', 'patch-id'];
+
+// Runs the task script with the git counter; `script` defaults to the clone's .harness/bin copy.
+function counted(project, args, { as, env = {}, script } = {}) {
+  const log = path.join(tmp(), 'git.log');
+  const res = script
+    ? spawnSync(process.execPath, [...COUNTER, path.join(script, 'task.mjs'), ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '', HB_FETCH_WINDOW: '0', HB_PROJECT: project, HB_TEST_GIT_LOG: log, ...env } })
+    : run(project, args, { as, nodeArgs: COUNTER, env: { HB_TEST_GIT_LOG: log, ...env } });
+  assert.equal(res.status, 0, res.stderr);
+  const gits = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  return { out: res.stdout, gits, cmds: gits.map((g) => g.args[0]) };
+}
+const none = (cmds, banned) => assert.deepEqual(cmds.filter((c) => banned.includes(c)), []);
+const cacheRoot = (p) => path.join(commonDir(p), 'hb/cache');
+const versionDirs = (p) => (fs.existsSync(cacheRoot(p)) ? fs.readdirSync(cacheRoot(p)).sort() : []);
+const cacheDir = (p) => path.join(cacheRoot(p), versionDirs(p)[0]);
+const tipOf = (p) => git(p, 'rev-parse', 'origin/hb/backlog');
+
+describe('ledger cache', () => {
+  test('a cold and a warm read print the same, and a warm read starts no ls-tree, cat-file or log', () => {
+    const { project } = setup(2);
+    makeReady(project, 'DH-1');
+    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+    fs.rmSync(cacheRoot(project), { recursive: true, force: true });
+    const cold = ['list', 'status DH-1'].map((c) => counted(project, [...c.split(' '), '--json', ...NOW]));
+    const warm = ['list', 'status DH-1'].map((c) => counted(project, [...c.split(' '), '--json', ...NOW]));
+    assert.deepEqual(warm.map((r) => r.out), cold.map((r) => r.out));
+    assert.ok(cold[0].cmds.includes('ls-tree'));
+    for (const r of warm) none(r.cmds, READS);
+  });
+
+  test('a write stores the snapshot of the commit it pushed, equal to a git read of that commit', () => {
+    const { project } = setup(1);
+    const check = (files) => {
+      const tip = tipOf(project);
+      const changed = git(project, 'diff-tree', '--no-commit-id', '--name-only', '-r', tip).split('\n');
+      for (const f of files) assert.ok(changed.some((c) => f.test(c)), changed.join('\n'));
+      none(counted(project, ['list', '--json']).cmds, READS);
+      const snap = JSON.parse(fs.readFileSync(path.join(cacheDir(project), `snapshot-${tip}.json`), 'utf8'));
+      assert.deepEqual(snap.files.map(([p, , c]) => [p, c]), [...readTree(project, tip)]);
+      assert.deepEqual(snap.files.map(([p, b]) => `${b}\t${p}`), git(project, 'ls-tree', '-r', '--format=%(objectname)%x09%(path)', tip).split('\n'));
+      assert.deepEqual(snap.order, [...addedOrder(project, tip)].map(([p, o]) => [p, o.index, o.commit]));
+      return tip;
+    };
+    // Several receipts in one commit.
+    const taskVersion = task(project, ['show', 'DH-1', '--json']).version;
+    const grill = (node) => ({ type: 'grill', task: 'DH-1', run: 'r1', node, actor: { kind: 'workflow-node', id: `archon:r1:${node}`, host: 'claude', session: 'r1', model: 'm' }, role: 'reviewer', taskVersion, findings: [] });
+    counted(project, ['record-batch', '--file', writeJsonFile(tmp(), 'b.json', { receipts: ['n1', 'n2', 'n3'].map(grill) })], { as: 'claude:coord' });
+    check([/^receipts\/DH-1\/.*-grill-/]);
+    assert.equal(git(project, 'diff-tree', '--no-commit-id', '--name-only', '-r', tipOf(project)).split('\n').length, 3);
+    // ready adds a decision and a status change; the status it prints is read from the stored snapshot.
+    task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+    const ready = JSON.parse(counted(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"', '--json'], { as: 'human:robert' }).out);
+    const tip = check([/^receipts\/DH-1\/.*-po-decision-/, /^tasks\//]);
+    assert.equal(ready.stage, 'READY');
+    assert.equal(ready.ledger, tip);
+  });
+
+  test('a corrupt or wrongly shaped snapshot or answers file is ignored and replaced; a full answers file is emptied', () => {
+    const { project } = setup(1);
+    makeReady(project, 'DH-1');
+    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+    advance(project, 'DH-1', 'REVIEW');
+    const args = ['status', 'DH-1', '--json', ...NOW];
+    const tip = tipOf(project);
+    const snapFile = path.join(cacheDir(project), `snapshot-${tip}.json`);
+    const answersFile = path.join(cacheDir(project), 'answers.json');
+    fs.rmSync(answersFile, { force: true });
+    const want = counted(project, args).out;
+    // Exactly the answers this status needs.
+    const answers = JSON.parse(fs.readFileSync(answersFile, 'utf8'));
+    const keys = Object.keys(answers);
+    assert.ok(keys.length > 0);
+    const wrong = Object.fromEntries(keys.map((k) => [k, 'false']));
+    for (const [snap, ans] of [['{', '{'], [JSON.stringify({ commit: tip, files: null, order: [] }), JSON.stringify(wrong)]]) {
+      fs.writeFileSync(snapFile, snap);
+      fs.writeFileSync(answersFile, ans);
+      assert.equal(counted(project, args).out, want);
+      assert.ok(Array.isArray(JSON.parse(fs.readFileSync(snapFile, 'utf8')).files));
+      assert.deepEqual(JSON.parse(fs.readFileSync(answersFile, 'utf8')), answers);
+    }
+    const full = Object.fromEntries(Array.from({ length: 50001 }, (_, i) => [`a:${i.toString(16).padStart(40, '0')}:${'f'.repeat(40)}`, true]));
+    fs.writeFileSync(answersFile, JSON.stringify(full));
+    assert.equal(counted(project, args).out, want);
+    assert.deepEqual(JSON.parse(fs.readFileSync(answersFile, 'utf8')), answers);
+  });
+
+  test('after a force-push that rewrites the ledger, a read gives the rewritten commit', () => {
+    const { root, remote, project } = setup(2);
+    const other = clone(root, remote, 'q');
+    // The commit that created DH-1, rewritten with another message: DH-2 is gone.
+    const old = git(other, 'log', '--format=%H', '--diff-filter=A', 'origin/hb/backlog', '--', 'receipts/DH-1').split('\n').pop();
+    const rewritten = git(other, 'commit-tree', `${old}^{tree}`, '-p', `${old}~1`, '-m', 'rewritten');
+    git(other, 'push', '-q', '-f', 'origin', `${rewritten}:refs/heads/hb/backlog`);
+    const list = JSON.parse(counted(project, ['list', '--json']).out);
+    assert.equal(list.ledger, rewritten);
+    assert.deepEqual(list.tasks.map((t) => t.id), ['DH-1']);
+    const history = JSON.parse(counted(project, ['history', '--json']).out).history;
+    fs.rmSync(cacheRoot(project), { recursive: true, force: true });
+    assert.deepEqual(JSON.parse(counted(project, ['history', '--json']).out).history, history);
+  });
+
+  test('the ref listing read from loose and packed ref files, or from git for reftable, equals for-each-ref', () => {
+    const { root, remote, project } = setup(1);
+    const listed = (p) => new Map(git(p, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/remotes/origin').split('\n').map((l) => l.split(' ')));
+    git(project, 'pack-refs', '--all');
+    git(project, 'commit', '-q', '--allow-empty', '-m', 'loose after packed');
+    const reftable = path.join(root, 'rt');
+    git(root, 'clone', '-q', '--ref-format=reftable', remote, reftable);
+    for (const p of [project, reftable]) {
+      const log = path.join(tmp(), 'refs.log');
+      const script = `import { refs } from ${JSON.stringify(pathToFileURL(path.join(HERE, '../components/backlog/lib/ledger.mjs')).href)}; console.log(JSON.stringify([...refs(process.argv[1])]));`;
+      const res = spawnSync(process.execPath, [...COUNTER, '--input-type=module', '-e', script, p], { encoding: 'utf8', env: { ...process.env, HB_TEST_GIT_LOG: log } });
+      assert.equal(res.status, 0, res.stderr);
+      assert.deepEqual(new Map(JSON.parse(res.stdout)), listed(p));
+      assert.equal(fs.existsSync(log), p === reftable);
+    }
+  });
+
+  test('a second status of a task at DONE starts no merge-base, rev-list, diff or patch-id', () => {
+    const { project } = setup(1);
+    makeReady(project, 'DH-1');
+    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+    advance(project, 'DH-1', 'DONE');
+    const first = counted(project, ['status', 'DH-1', '--json', ...NOW]);
+    const second = counted(project, ['status', 'DH-1', '--json', ...NOW]);
+    assert.equal(JSON.parse(second.out).stage, 'DONE');
+    assert.equal(second.out, first.out);
+    none(second.cmds, GATES);
+  });
+
+  test('an ancestry question that failed on a missing object is asked again once the object is present', () => {
+    const { root, remote, project } = setup(1);
+    makeReady(project, 'DH-1');
+    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+    advance(project, 'DH-1', 'VERIFY');
+    // Another clone integrates and records verify; this clone has not fetched main, so it lacks the integrated commit.
+    const other = clone(root, remote, 'q');
+    const reviewedHead = git(other, 'rev-parse', 'origin/hb/task/DH-1');
+    const before = git(other, 'rev-parse', 'origin/main');
+    git(other, 'checkout', '-q', 'main');
+    git(other, 'merge', '-q', '--squash', 'origin/hb/task/DH-1');
+    git(other, 'commit', '-qm', 'integrate DH-1');
+    git(other, 'push', '-q', 'origin', 'main');
+    const integrated = git(other, 'rev-parse', 'HEAD');
+    task(other, ['record', 'DH-1', 'verify', '--file', writeJsonFile(tmp(), 'v.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead, checks: [{ name: 'test', exitCode: 0 }] })], { as: 'claude:coord' });
+    const missing = counted(project, ['status', 'DH-1', '--json']);
+    assert.equal(JSON.parse(missing.out).stage, 'VERIFY');
+    assert.ok(missing.gits.some((g) => g.args[0] === 'merge-base' && g.status === 128));
+    git(project, 'fetch', '-q', 'origin', 'main');
+    assert.equal(JSON.parse(counted(project, ['status', 'DH-1', '--json']).out).stage, 'ACCEPTANCE');
+  });
+
+  test('two script versions taking turns both stay warm; only the 4 most recently used folders remain', () => {
+    const { project } = setup(1);
+    const copy = (n) => {
+      const dir = path.join(tmp(), 'backlog');
+      fs.cpSync(path.join(HERE, '../components/backlog'), dir, { recursive: true });
+      fs.appendFileSync(path.join(dir, 'task.mjs'), `// copy ${n}\n`);
+      return dir;
+    };
+    const bin = path.join(project, '.harness/bin');
+    const a = copy(1);
+    const read = (script) => counted(project, ['list', '--json', '--no-fetch'], { script });
+    read(bin);
+    read(a);
+    assert.equal(versionDirs(project).length, 2);
+    for (const script of [bin, a, bin, a]) none(read(script).cmds, READS);
+    assert.equal(versionDirs(project).length, 2);
+    const created = [];
+    for (let n = 2; n <= 4; n++) {
+      const seen = versionDirs(project);
+      read(copy(n));
+      created.push(...versionDirs(project).filter((d) => !seen.includes(d)));
+    }
+    // bin was used before a and the three new copies, so its folder is the one removed.
+    const left = versionDirs(project);
+    assert.equal(left.length, 4);
+    assert.equal(left.filter((d) => created.includes(d)).length, 3);
+    none(read(a).cmds, READS);
+  });
+
+  test('a write stores the given bytes whatever the line-end settings, and its snapshot names that blob', () => {
+    const { project } = makeProject();
+    fs.writeFileSync(path.join(project, '.gitattributes'), '* text=auto eol=crlf\n');
+    git(project, 'add', '.gitattributes');
+    git(project, 'commit', '-qm', 'attributes');
+    git(project, 'config', 'core.autocrlf', 'true');
+    const content = 'a\r\nb\nc\r\n';
+    const cache = openCache(commonDir(project), 'test');
+    const { commit } = casWrite(project, () => ({ message: 'mixed line ends', changes: new Map([['notes/x.txt', content]]) }), { cache });
+    const blob = git(project, 'rev-parse', `${commit}:notes/x.txt`);
+    const bytes = spawnSync('git', ['cat-file', 'blob', blob], { cwd: project }).stdout;
+    assert.deepEqual(bytes, Buffer.from(content));
+    const snap = openCache(commonDir(project), 'test').snapshot(commit);
+    assert.deepEqual(snap.files, [['notes/x.txt', blob, content]]);
+  });
+});

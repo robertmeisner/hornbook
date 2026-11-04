@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.1 b50e0e0a08b9f8e92f024dfd9eb05b3cd108a90b7ffdc52ba0d2b7850bf175fb
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.2 f2762ee4fee3cff229ae06776a20f6691aad86e7210873bbd1c9e88a62aff8a4
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
 
   - id: plan
@@ -114,7 +114,7 @@ nodes:
     bash: |
       set -euo pipefail
       out=$review-r1.output
-      printf '%s' "$out" | node .archon/workflows/harness/.shared/gate.mjs save-review "$ARTIFACTS_DIR"
+      printf '%s' "$out" | node .archon/workflows/harness/.shared/gate.mjs save-review "$ARTIFACTS_DIR" 1
 
   - id: fix-r1
     depends_on: [save-review-r1]
@@ -172,7 +172,7 @@ nodes:
     bash: |
       set -euo pipefail
       out=$review-r2.output
-      printf '%s' "$out" | node .archon/workflows/harness/.shared/gate.mjs save-review "$ARTIFACTS_DIR"
+      printf '%s' "$out" | node .archon/workflows/harness/.shared/gate.mjs save-review "$ARTIFACTS_DIR" 2
 
   - id: fix-r2
     depends_on: [save-review-r2]
@@ -230,7 +230,7 @@ nodes:
     bash: |
       set -euo pipefail
       out=$review-r3.output
-      printf '%s' "$out" | node .archon/workflows/harness/.shared/gate.mjs save-review "$ARTIFACTS_DIR"
+      printf '%s' "$out" | node .archon/workflows/harness/.shared/gate.mjs save-review "$ARTIFACTS_DIR" 3
 
   - id: fix-r3
     depends_on: [save-review-r3]
@@ -259,7 +259,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.1 b50e0e0a08b9f8e92f024dfd9eb05b3cd108a90b7ffdc52ba0d2b7850bf175fb
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.2 f2762ee4fee3cff229ae06776a20f6691aad86e7210873bbd1c9e88a62aff8a4
       node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"

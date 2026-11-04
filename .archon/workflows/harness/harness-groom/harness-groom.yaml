@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.1 b50e0e0a08b9f8e92f024dfd9eb05b3cd108a90b7ffdc52ba0d2b7850bf175fb
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.2 f2762ee4fee3cff229ae06776a20f6691aad86e7210873bbd1c9e88a62aff8a4
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-groom "$ARGUMENTS"
 
   - id: load
@@ -27,11 +27,11 @@ nodes:
 
       If $ARTIFACTS_DIR/synthesis.json exists, it holds the previous round's merged review findings on your last draft. Resolve every blocker and should finding in this draft. A finding that only the PO or owner can decide becomes an owner question in Open Questions, as task-fields.md describes; do not guess an answer to it.
 
-      Write the complete task file to $ARTIFACTS_DIR/proposal.md, in exactly the format of the "raw" field in task.json: the same front matter keys and id, and the same section markers. Fill Description, opening with the plain summary for a person that task-fields.md describes and followed by the outcome, Scope, Excluded, Acceptance Criteria (observable, one per line), Definition of Done, Implementation Plan, and the fields po, owner, coordinator, implementer, baseline, integration, environment, paths and permissions. Keep the po and owner the task already names. Prefix blocking questions with "material:". Do not edit the repository or the backlog/ folder.
+      Write the complete task file to $ARTIFACTS_DIR/proposal.md, in exactly the format of the "raw" field in task.json: the same front matter keys and id, and the same section markers. Fill Description, opening with the plain summary for a person that task-fields.md describes and followed by the outcome, Scope, Excluded, Acceptance Criteria (observable, one per line), Definition of Done, Implementation Plan, and the fields po, owner, coordinator, implementer, baseline, integration, environment, paths and permissions. Keep the po and owner the task already names. Prefix blocking questions with "material:". Do not edit the repository or the backlog/ folder. Do not run the scripts in .archon/workflows/harness/.shared/; the workflow's own steps check your draft.
 
   - id: check-proposal-r1
     depends_on: [draft-r1]
-    bash: node .archon/workflows/harness/.shared/gate.mjs proposal "$ARTIFACTS_DIR"
+    bash: node .archon/workflows/harness/.shared/gate.mjs proposal "$ARTIFACTS_DIR" 1
 
   - id: grill-structure-r1
     depends_on: [check-proposal-r1]
@@ -93,8 +93,8 @@ nodes:
       set -euo pipefail
       a=$grill-structure-r1.output
       b=$grill-risk-r1.output
-      printf '%s' "$a" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-structure
-      printf '%s' "$b" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-risk
+      printf '%s' "$a" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-structure 1
+      printf '%s' "$b" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-risk 1
 
   - id: synthesize-r1
     depends_on: [save-grills-r1]
@@ -124,7 +124,7 @@ nodes:
     bash: |
       set -euo pipefail
       s=$synthesize-r1.output
-      printf '%s' "$s" | node .archon/workflows/harness/.shared/gate.mjs save-synthesis "$ARTIFACTS_DIR"
+      printf '%s' "$s" | node .archon/workflows/harness/.shared/gate.mjs save-synthesis "$ARTIFACTS_DIR" 1
 
   - id: refine-cycle-check-r1
     depends_on: [save-synthesis-r1]
@@ -143,11 +143,11 @@ nodes:
 
       If $ARTIFACTS_DIR/synthesis.json exists, it holds the previous round's merged review findings on your last draft. Resolve every blocker and should finding in this draft. A finding that only the PO or owner can decide becomes an owner question in Open Questions, as task-fields.md describes; do not guess an answer to it.
 
-      Write the complete task file to $ARTIFACTS_DIR/proposal.md, in exactly the format of the "raw" field in task.json: the same front matter keys and id, and the same section markers. Fill Description, opening with the plain summary for a person that task-fields.md describes and followed by the outcome, Scope, Excluded, Acceptance Criteria (observable, one per line), Definition of Done, Implementation Plan, and the fields po, owner, coordinator, implementer, baseline, integration, environment, paths and permissions. Keep the po and owner the task already names. Prefix blocking questions with "material:". Do not edit the repository or the backlog/ folder.
+      Write the complete task file to $ARTIFACTS_DIR/proposal.md, in exactly the format of the "raw" field in task.json: the same front matter keys and id, and the same section markers. Fill Description, opening with the plain summary for a person that task-fields.md describes and followed by the outcome, Scope, Excluded, Acceptance Criteria (observable, one per line), Definition of Done, Implementation Plan, and the fields po, owner, coordinator, implementer, baseline, integration, environment, paths and permissions. Keep the po and owner the task already names. Prefix blocking questions with "material:". Do not edit the repository or the backlog/ folder. Do not run the scripts in .archon/workflows/harness/.shared/; the workflow's own steps check your draft.
 
   - id: check-proposal-r2
     depends_on: [draft-r2]
-    bash: node .archon/workflows/harness/.shared/gate.mjs proposal "$ARTIFACTS_DIR"
+    bash: node .archon/workflows/harness/.shared/gate.mjs proposal "$ARTIFACTS_DIR" 2
 
   - id: grill-structure-r2
     depends_on: [check-proposal-r2]
@@ -209,8 +209,8 @@ nodes:
       set -euo pipefail
       a=$grill-structure-r2.output
       b=$grill-risk-r2.output
-      printf '%s' "$a" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-structure
-      printf '%s' "$b" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-risk
+      printf '%s' "$a" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-structure 2
+      printf '%s' "$b" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-risk 2
 
   - id: synthesize-r2
     depends_on: [save-grills-r2]
@@ -240,7 +240,7 @@ nodes:
     bash: |
       set -euo pipefail
       s=$synthesize-r2.output
-      printf '%s' "$s" | node .archon/workflows/harness/.shared/gate.mjs save-synthesis "$ARTIFACTS_DIR"
+      printf '%s' "$s" | node .archon/workflows/harness/.shared/gate.mjs save-synthesis "$ARTIFACTS_DIR" 2
 
   - id: refine-cycle-check-r2
     depends_on: [save-synthesis-r2, refine-cycle-check-r1]
@@ -259,11 +259,11 @@ nodes:
 
       If $ARTIFACTS_DIR/synthesis.json exists, it holds the previous round's merged review findings on your last draft. Resolve every blocker and should finding in this draft. A finding that only the PO or owner can decide becomes an owner question in Open Questions, as task-fields.md describes; do not guess an answer to it.
 
-      Write the complete task file to $ARTIFACTS_DIR/proposal.md, in exactly the format of the "raw" field in task.json: the same front matter keys and id, and the same section markers. Fill Description, opening with the plain summary for a person that task-fields.md describes and followed by the outcome, Scope, Excluded, Acceptance Criteria (observable, one per line), Definition of Done, Implementation Plan, and the fields po, owner, coordinator, implementer, baseline, integration, environment, paths and permissions. Keep the po and owner the task already names. Prefix blocking questions with "material:". Do not edit the repository or the backlog/ folder.
+      Write the complete task file to $ARTIFACTS_DIR/proposal.md, in exactly the format of the "raw" field in task.json: the same front matter keys and id, and the same section markers. Fill Description, opening with the plain summary for a person that task-fields.md describes and followed by the outcome, Scope, Excluded, Acceptance Criteria (observable, one per line), Definition of Done, Implementation Plan, and the fields po, owner, coordinator, implementer, baseline, integration, environment, paths and permissions. Keep the po and owner the task already names. Prefix blocking questions with "material:". Do not edit the repository or the backlog/ folder. Do not run the scripts in .archon/workflows/harness/.shared/; the workflow's own steps check your draft.
 
   - id: check-proposal-r3
     depends_on: [draft-r3]
-    bash: node .archon/workflows/harness/.shared/gate.mjs proposal "$ARTIFACTS_DIR"
+    bash: node .archon/workflows/harness/.shared/gate.mjs proposal "$ARTIFACTS_DIR" 3
 
   - id: grill-structure-r3
     depends_on: [check-proposal-r3]
@@ -325,8 +325,8 @@ nodes:
       set -euo pipefail
       a=$grill-structure-r3.output
       b=$grill-risk-r3.output
-      printf '%s' "$a" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-structure
-      printf '%s' "$b" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-risk
+      printf '%s' "$a" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-structure 3
+      printf '%s' "$b" | node .archon/workflows/harness/.shared/gate.mjs save-grill "$ARTIFACTS_DIR" grill-risk 3
 
   - id: synthesize-r3
     depends_on: [save-grills-r3]
@@ -356,7 +356,7 @@ nodes:
     bash: |
       set -euo pipefail
       s=$synthesize-r3.output
-      printf '%s' "$s" | node .archon/workflows/harness/.shared/gate.mjs save-synthesis "$ARTIFACTS_DIR"
+      printf '%s' "$s" | node .archon/workflows/harness/.shared/gate.mjs save-synthesis "$ARTIFACTS_DIR" 3
 
   - id: refine-cycle-check-r3
     depends_on: [save-synthesis-r3, refine-cycle-check-r2]
@@ -377,7 +377,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.1 b50e0e0a08b9f8e92f024dfd9eb05b3cd108a90b7ffdc52ba0d2b7850bf175fb
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.2 f2762ee4fee3cff229ae06776a20f6691aad86e7210873bbd1c9e88a62aff8a4
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { NORMATIVE_SECTIONS, SECTIONS, openQuestions } from './format.mjs';
-import { STAGE, activeClaim, lastActivity, validReceipts } from './state.mjs';
+import { STAGE, activeClaim, countedReceipts, lastActivity } from './state.mjs';
 
 const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']);
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
@@ -60,7 +60,7 @@ export const BUILTIN = [
     });
   } },
   { id: 'ready-invalidated', check: (t, b) => {
-    const { valid } = validReceipts(b.receipts.get(t.id) ?? [], t, b.receipts.get('*') ?? []);
+    const { valid } = countedReceipts(b, t.id);
     const approved = valid.filter((r) => r.type === 'po-decision' && r.outcome === 'approve').at(-1);
     return approved && approved.taskVersion !== t.version ? ['changed since the PO approved it'] : [];
   } },
@@ -81,7 +81,7 @@ export const BUILTIN = [
   { id: 'claim-without-activity', check: (t, b, c) => {
     const lease = b.lease(t.id);
     if (!lease) return [];
-    const { valid } = validReceipts(b.receipts.get(t.id) ?? [], t, b.receipts.get('*') ?? []);
+    const { valid } = countedReceipts(b, t.id);
     const claimAt = valid.filter((r) => r.type === 'claim').at(-1)?.order ?? -1;
     return valid.some((r) => r.order > claimAt && (r.actor?.id === lease.actor || r.claimant === lease.actor)) ? [] : [`${lease.actor} claimed it and has recorded nothing since`];
   } },

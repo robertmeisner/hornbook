@@ -152,3 +152,26 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | 4aecfea7 | 2026-11-04 02:02 | harness-adjudicate | DH-59 | completed | 1m | 0.15M | 0.14M | 0.02M | 2k | $0.19 |
 | bc9c4319 | 2026-11-04 02:11 | harness-task | DH-58 | completed | 1h 39m | 11.23M | 10.81M | 0.42M | 102k | $7.28 |
 | c7928f44 | 2026-11-04 03:45 | harness-adjudicate | DH-9 | completed | 1m | 0.10M | 0.07M | 0.03M | 1k | $0.26 |
+
+## Backlog command times
+
+Measured by hand for DH-77 on 2026-11-04, on this Windows machine, with release 0.12.4 before and the DH-77 branch (commit 278daa3) after. This section is kept by hand: keep it when the run-cost tables above are regenerated.
+
+Reads ran on a clone of a mirror of this project's remote, at ledger tip 2e90bf259be0 (77 tasks). Git processes were counted with `test/count-git.mjs`. Times are medians of three runs (five for the warm reads within the fetch window).
+
+| Command | Before: git processes | Before: time | After, cold cache | After, warm cache |
+| --- | --- | --- | --- | --- |
+| `status DH-2 --json` | 17 | 2,801 ms | 9 processes, 1,171 ms (`--no-fetch`) | 0 processes, 122 ms (within the fetch window) |
+| `status DH-2 --json --no-fetch` | 15 | 1,957 ms | – | 0 processes, 121 ms |
+| `list --json` | 99 | 9,611 ms | 70 processes, 4,073 ms (`--no-fetch`) | 0 processes, 132 ms (within the fetch window) |
+| `list --json --no-fetch` | 97 | 12,166 ms | – | 0 processes, 134 ms |
+| `save DH-19` (one-line notes edit, fresh mirror copy each) | 22 | 2,443 ms | 18 processes, 2,296 ms | 15 processes, 2,549 ms |
+
+A read outside the fetch window adds one `fetch` (for example 295 ms for `status DH-2 --json` with `HB_FETCH_WINDOW=0`).
+
+`npm test` (`duration_ms`):
+
+| | Run 1 | Run 2 |
+| --- | --- | --- |
+| Before (8bf32e2, 149 tests) | 843,886 | 967,913 |
+| After (278daa3, 162 tests) | 534,863 | 545,787 |

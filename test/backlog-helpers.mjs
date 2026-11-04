@@ -123,9 +123,10 @@ export const stageOf = (project, id) => task(project, ['status', id, '--json']).
 // Each commit gets a run receipt from the claimant, as hb run records it; `runs: false` follows the manual flow.
 export function advance(project, id, to, { runs = true } = {}) {
   const t = tmp();
-  const file = `${task(project, ['show', id, '--json']).meta.paths[0]}/${id}.txt`;
   const steps = {
     IMPLEMENTING: (s) => {
+      // Read only when this step runs: an advance that starts past IMPLEMENTING has no use for the paths.
+      const file = `${task(project, ['show', id, '--json']).meta.paths[0]}/${id}.txt`;
       const head = commitOnTaskBranch(project, id, file);
       const claimant = (s.claim ?? s.released).actor.id;
       if (runs) task(project, ['record', id, 'run', '--file', writeJsonFile(t, 'run.json', { run: `run-${head.slice(0, 8)}`, head, verdict: 'pass', claimant, role: 'implementer' })], { as: claimant });

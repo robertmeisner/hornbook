@@ -7,6 +7,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test from 'node:test';
 import { checkTaskBranch, preflightRun, runWorkflow } from '../src/archon.mjs';
+import { snapshot } from './backlog-helpers.mjs';
 
 // An id no real task uses, because the merge route's temporary folder is named after it.
 const ID = 'T-90417';
@@ -31,7 +32,9 @@ function commit(dir, msg) {
 
 // Origin main names rel-A, the task branch is cut there, then main moves to rel-B, the project's active release.
 // A stub task script answers status and show from a fixture file.
-function setup({ ownCommit = false, baseline = true, claim = ACTOR, integration = '' } = {}) {
+// Each set of options is built once per file; every test gets its own copy.
+const setup = (opts = {}) => snapshot(`preflight ${JSON.stringify(opts)}`, () => build(opts));
+function build({ ownCommit = false, baseline = true, claim = ACTOR, integration = '' } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-preflight-'));
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);

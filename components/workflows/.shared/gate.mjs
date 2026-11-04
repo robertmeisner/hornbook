@@ -42,18 +42,37 @@ function verify(release, digest) {
   console.log(`harness ${release} verified`);
 }
 
-function checks(outDir) {
-  const list = Object.entries(readJson(`${SHARED}/checks.json`));
+// A result is reusable only for the same committed tree, checks and release, on a clean worktree, after a pass.
+function checks(outDir, step = null, flag) {
+  if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
+  const out = (...a) => { const r = git(...a); return r.status === 0 ? r.stdout.trim() || null : null; };
+  const head = out('rev-parse', 'HEAD'), tree = out('rev-parse', 'HEAD^{tree}');
+  const st = git('status', '--porcelain');
+  const clean = st.status === 0 && !st.stdout.trim();
+  const release = fs.existsSync(`${SHARED}/identity.json`) ? readJson(`${SHARED}/identity.json`).release ?? null : null;
+  const config = readJson(`${SHARED}/checks.json`);
+  const list = Object.entries(config);
+  const key = tree && clean && release ? sha256(JSON.stringify([tree, config, release])).slice(0, 32) : null;
+  const file = path.join(outDir, 'checks.json');
+  let prev = null;
+  try { prev = readJson(file); } catch {}
+  if (flag === '--reuse' && key && list.length && Array.isArray(prev) && prev.length === list.length && prev.every((r) => r?.exitCode === 0 && r.key === key)) {
+    fs.writeFileSync(file, JSON.stringify(prev.map((r) => ({ ...r, reused: true })), null, 2));
+    console.log(`checks key ${key} reused from ${prev[0].step}`);
+    for (const r of prev) console.log(`reused ${r.name} (${r.command})`);
+    return;
+  }
+  console.log(`checks key ${key ?? 'none'}`);
   const results = [];
   for (const [name, command] of list) {
     const res = spawnSync(command, { shell: true, encoding: 'utf8', maxBuffer: 1 << 28 });
     const log = path.join(outDir, `check-${name}.log`);
     fs.writeFileSync(log, `${res.stdout ?? ''}${res.stderr ?? ''}`);
-    results.push({ name, command, exitCode: res.status, log });
+    results.push({ name, command, exitCode: res.status, log, head, tree, key, step, reused: false });
     console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${command})`);
     if (res.status !== 0) console.log(fs.readFileSync(log, 'utf8').slice(-2000));
   }
-  fs.writeFileSync(path.join(outDir, 'checks.json'), JSON.stringify(results, null, 2));
+  fs.writeFileSync(file, JSON.stringify(results, null, 2));
   if (!list.length) die('set checks in harness.json');
   if (results.some((r) => r.exitCode !== 0)) process.exit(1);
 }

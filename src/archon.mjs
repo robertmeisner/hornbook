@@ -62,6 +62,9 @@ export function verifyRun(project, runId, workflow) {
     problems.push(...reviewProblems(detail.nodes ?? [], reviews));
   }
   if (workflow === 'harness-groom') problems.push(...roundProblems(detail.nodes ?? [], artifacts, detail.status).map((p) => `round mismatch: round ${p.round}: ${p.problem}`));
+  let checks = null;
+  try { checks = JSON.parse(fs.readFileSync(path.join(artifacts, 'checks.json'), 'utf8')); } catch { /* no or unreadable checks.json */ }
+  problems.push(...checksProblems(detail.nodes ?? [], checks, checksExpected(project, release.id, wt)));
   const meta = detail.metadata ?? {};
   const record = {
     run: runId, workflow, status: detail.status, verdict: detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
@@ -319,6 +322,32 @@ const nodeActor = (record, node) => ({
 const actorOf = (id, session) => ({ kind: id.startsWith('human:') ? 'human' : 'agent', id, host: id.split(':')[0], model: 'unknown', session });
 
 const readDir = (dir) => (exists(dir) ? fs.readdirSync(dir).sort((a, b) => Number(a.replace(/\D/g, '')) - Number(b.replace(/\D/g, '')) || (a < b ? -1 : 1)) : []);
+
+// The gate's key for reusable checks: the committed tree, the checks configuration and the release.
+export const checksKey = (tree, config, release) => sha256(JSON.stringify([tree, config, release])).slice(0, 32);
+
+// The final commit's key, from the release copy of checks.json (a run step can edit the worktree copy); null when not keyable.
+export function checksExpected(project, releaseId, wt) {
+  if (!wt || !exists(wt)) return null;
+  const t = git(wt, 'rev-parse', 'HEAD^{tree}');
+  const tree = t.ok ? t.stdout.trim() : '';
+  const st = git(wt, 'status', '--porcelain');
+  const config = path.join(releasePath(project, releaseId), 'archon/harness/.shared/checks.json');
+  if (!tree || !st.ok || st.stdout.trim() || !exists(config)) return null;
+  return checksKey(tree, readJson(config), releaseId);
+}
+
+// Any step can write checks.json, so a reused result counts only for the final commit's key, printed by a completed verify.
+export function checksProblems(nodes, checks, expected) {
+  if (!Array.isArray(checks)) return [];
+  const keys = [...new Set(checks.filter((c) => c?.reused === true).map((c) => c.key))];
+  const verify = nodes.find((n) => n.nodeId === 'verify' && n.state === 'completed');
+  const lines = String(verify?.outputPreview ?? '').split(/\r?\n/);
+  return keys.flatMap((k) => [
+    ...(k === expected ? [] : [`checks mismatch: the reused checks are for key ${k}, but the final commit's key is ${expected ?? 'none'}`]),
+    ...(lines.some((l) => l.startsWith(`checks key ${k}`)) ? [] : [`checks mismatch: node verify did not print checks key ${k}`]),
+  ]);
+}
 
 // Review files are written inside the run, where an implementer node could forge one, so each must
 // match a completed review node and the verdict Archon recorded for it.

@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { clone, commitOnTaskBranch, gate, git, makeProject, makeReady, refine, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, commitOnTaskBranch, fixtures, gate, git, makeProject, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 describe('backlog ready', () => {
   test('READY needs an independent grill, adjudication and the PO, in that order', () => {
-    const { project } = setup();
+    const { project } = fixtures.tasks(1);
     const t = tmp();
     assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /no grill/);
     task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(t, 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'x' }] })], { as: 'claude:coord' });
@@ -29,8 +29,7 @@ describe('backlog ready', () => {
 
 
   test('a normative edit after READY needs a recheck and a new PO decision; whitespace does not', () => {
-    const { project } = setup();
-    makeReady(project, 'DH-1');
+    const { project } = fixtures.ready();
     const file = path.join(project, 'backlog/tasks', fs.readdirSync(path.join(project, 'backlog/tasks')).find((f) => f.startsWith('dh-1')));
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/\n/g, '\r\n').replace('Do DH-1.', 'Do DH-1.  '));
     assert.equal(task(project, ['save', 'DH-1', '--json'], { as: 'claude:coord' }).version, null);
@@ -47,8 +46,7 @@ describe('backlog ready', () => {
 
 
   test('a scope change drops READY but keeps the Grill', () => {
-    const { project } = setup();
-    makeReady(project, 'DH-1');
+    const { project } = fixtures.ready();
     task(project, ['scope-change', 'DH-1', '--reason', 'wider', '--channel', 'chat'], { as: 'human:robert' });
     const reasons = gate(project, 'DH-1', 'READY').reasons.join();
     assert.doesNotMatch(reasons, /no grill/);

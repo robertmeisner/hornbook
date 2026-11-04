@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
+import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test from 'node:test';
 import { buildBatch, roundProblems, verifyRun } from '../src/archon.mjs';
@@ -13,7 +13,7 @@ const FIXTURE = path.join(import.meta.dirname, 'fixtures/groom-6ae7aef1');
 const GATE = path.join(repoRoot, 'components/workflows/.shared/gate.mjs');
 const RUN = '6ae7aef1-2edb-4701-ad7c-b5ffec841b72';
 const hash32 = (f) => createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 32);
-const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+const tmp = (p) => fs.mkdtempSync(path.join(TEST_TMP, p));
 const snapshot = (dir) => Object.fromEntries(walk(dir).map((f) => [f, fs.readFileSync(path.join(dir, f)).toString('base64')]));
 const fixtureNodes = () => readJson(path.join(FIXTURE, 'nodes.json'));
 

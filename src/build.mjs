@@ -4,6 +4,7 @@ import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LOCK, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
+import { applyModels, readModels, resolveModels } from './models.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
 export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -156,15 +157,21 @@ export function expandRounds(text, name) {
   return out.join('\n');
 }
 
-function renderWorkflows(manifest, releaseDir, tokens) {
+// With a workflow-models.yaml, node lines and per-node skill syntax go into the source before hb_rounds expansion,
+// so every round instance inherits its logical node's provider.
+function renderWorkflows(manifest, releaseDir, tokens, mapping, agents) {
   const { provider, workflowSkills = [] } = manifest.archon;
   const gates = {};
   const dir = path.join(releaseDir, 'archon/harness');
-  for (const f of walk(dir).filter((x) => x.endsWith('.yaml'))) {
-    let text = expandRounds(fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n'), f);
-    for (const m of text.matchAll(/\{\{skill:([\w-]+)\}\}/g)) {
+  const files = walk(dir).filter((x) => x.endsWith('.yaml'));
+  const name = (f) => path.basename(f, '.yaml');
+  const sources = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n')]));
+  const models = mapping && resolveModels(mapping, Object.fromEntries(files.map((f) => [name(f), sources[f]])), manifest.archon, agents);
+  for (const f of files) {
+    for (const m of sources[f].matchAll(/\{\{skill:([\w-]+)\}\}/g)) {
       if (!workflowSkills.includes(m[1])) throw new Error(`${f}: skill ${m[1]} is not in archon.workflowSkills`);
     }
+    let text = expandRounds(models ? applyModels(sources[f], models[name(f)], provider) : sources[f], f);
     text = text
       .replace(/\{\{skill:([\w-]+)\}\}/g, (_, s) => (provider === 'codex' ? `$${s}` : `the ${s} skill`))
       .replace(/^(\s*)#hb-claude (.*)\n/gm, (_, indent, rest) => (provider === 'claude' ? `${indent}${rest}\n` : ''))
@@ -172,10 +179,10 @@ function renderWorkflows(manifest, releaseDir, tokens) {
         if (!(k in tokens)) throw new Error(`${f}: unknown token ${all}`);
         return tokens[k];
       });
-    gates[path.basename(f, '.yaml')] = checkGateRules(f, text);
+    gates[name(f)] = checkGateRules(f, text);
     writeFile(path.join(dir, f), text);
   }
-  return gates;
+  return { gates, models };
 }
 
 export async function buildRelease(dir, { bump, outDir, recovery = false } = {}) {
@@ -247,6 +254,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
 
   const builder = builderIdentity();
   let gates = {};
+  let models;
   if (workflows) {
     for (const [sub, from] of Object.entries(workflows.shared ?? {})) {
       const [cid, rel] = from.split(':');
@@ -262,17 +270,18 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
       release: id, lockFingerprint: lock.fingerprint, provider: manifest.archon.provider,
       model: manifest.archon.model, effort: manifest.archon.effort,
     });
-    gates = renderWorkflows(manifest, tmp, {
+    ({ gates, models } = renderWorkflows(manifest, tmp, {
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
       releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
-    });
+    }, readModels(dir), agents));
   }
 
   const content = treeHash(tmp);
   writeJson(path.join(tmp, LOCK), lock);
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
-    components, plugins, skills, tools, gates, agents, archon: manifest.archon, backlog,
+    components, plugins, skills, tools, gates, agents, backlog,
+    archon: models ? { ...manifest.archon, models, providers: [...new Set([manifest.archon.provider, ...Object.values(models).flatMap((w) => Object.values(w).map((m) => m.provider))])] } : manifest.archon,
   });
   if (exists(out)) {
     const existing = readJson(path.join(out, 'release.json'));

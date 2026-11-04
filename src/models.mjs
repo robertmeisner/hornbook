@@ -1,0 +1,143 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { exists } from './util.mjs';
+
+export const MODELS_FILE = 'workflow-models.yaml';
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const PROVIDERS = ['claude', 'codex'];
+// Node keys Archon's Codex provider cannot load; `skills` fails at launch.
+const CLAUDE_ONLY_KEYS = ['skills', 'hooks', 'agents', 'allowed_tools', 'denied_tools', 'sandbox', 'settingSources'];
+const KEY = /^(?:([A-Za-z0-9_-]+)\.)?([A-Za-z0-9_*-]+)$/;
+
+// A strict one-key-per-line subset of YAML; anything else is malformed rather than guessed at.
+export function readModels(dir) {
+  const file = path.join(dir, MODELS_FILE);
+  if (!exists(file)) return null;
+  const entries = [];
+  fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').split('\n').forEach((raw, i) => {
+    const line = i + 1;
+    const text = raw.trimEnd();
+    const fail = (msg) => { throw new Error(`${MODELS_FILE}:${line}: ${msg}`); };
+    if (!text || text.startsWith('#')) return;
+    const m = text.match(/^([^\s:]+): +(\S.*)$/);
+    if (!m) fail(`expected one unindented "key: value" line, got: ${text.trim()}`);
+    const [, key, quoted] = m;
+    const k = key.match(KEY);
+    if (!k) fail(`invalid key ${key}; use default, <step> or <workflow>.<step> with letters, digits, _, - and * in the step`);
+    const prev = entries.find((e) => e.key === key);
+    if (prev) fail(`duplicate key ${key} (first on line ${prev.line})`);
+    const value = quoted.match(/^(['"])(.*)\1$/)?.[2] ?? quoted;
+    const parts = value.split('/');
+    if (parts.length !== 2) fail(`${key}: value must be <provider>/<model> [effort], got: ${value}`);
+    const [provider, rest] = parts;
+    if (!PROVIDERS.includes(provider)) fail(`${key}: unknown provider ${provider}; use ${PROVIDERS.join(' or ')}`);
+    const v = rest.match(/^([A-Za-z0-9._-]+)(?: (\S+))?$/);
+    if (!v) fail(`${key}: invalid model or trailing content: ${rest}`);
+    if (v[2] && !EFFORTS.includes(v[2])) fail(`${key}: unknown effort ${v[2]}; use one of ${EFFORTS.join(', ')}`);
+    const step = k[2];
+    const wildcard = step.includes('*');
+    entries.push({
+      key, line, workflow: k[1] ?? null, wildcard, provider, model: v[1], effort: v[2] ?? null,
+      matches: wildcard ? ((id) => new RegExp(`^${step.replaceAll('*', '[A-Za-z0-9_-]*')}$`).test(id)) : (id) => id === step,
+    });
+  });
+  if (!entries.some((e) => e.key === 'default')) throw new Error(`${MODELS_FILE}: default is required`);
+  return { entries };
+}
+
+// Logical nodes at the fixed indentation expandRounds reads: top nodes at 2 spaces, hb_rounds inner nodes at 8.
+// A node's keys sit two spaces deeper than its dash, so output_format properties and block text never count.
+// owner[i] is the innermost node line i belongs to.
+function parseNodes(text) {
+  const lines = text.split('\n');
+  const nodes = [];
+  const owner = [];
+  let open = [];
+  lines.forEach((l, i) => {
+    if (l.trim()) {
+      const indent = l.match(/^ */)[0].length;
+      open = open.filter((n) => indent > n.indent);
+      const id = l.match(/^( {2}| {8})- id: ([\w-]+)/);
+      if (id && (id[1].length === 2 || open[0]?.keys.some((k) => k.name === 'hb_rounds'))) {
+        const node = { id: id[2], line: i, indent: id[1].length, keyIndent: id[1].length + 2, keys: [] };
+        nodes.push(node);
+        open.push(node);
+      } else {
+        const node = open.at(-1);
+        const key = node && l.match(new RegExp(`^ {${node.keyIndent}}(#hb-claude )?([A-Za-z_][\\w-]*):`));
+        if (key) node.keys.push({ name: key[2], line: i, claudeOnly: Boolean(key[1]) });
+      }
+    }
+    owner[i] = open.at(-1) ?? null;
+  });
+  for (const n of nodes) {
+    const plain = n.keys.filter((k) => !k.claudeOnly).map((k) => k.name);
+    n.loop = plain.includes('loop');
+    n.ai = n.loop || plain.includes('prompt');
+  }
+  return { lines, nodes, owner };
+}
+
+// Workflow-qualified keys outrank unqualified ones, which outrank default; within a level an exact key outranks wildcards.
+function select(entries, workflow, step, used) {
+  const levels = [entries.filter((e) => e.workflow === workflow), entries.filter((e) => !e.workflow && e.key !== 'default')]
+    .map((level) => level.filter((e) => e.matches(step)));
+  for (const e of levels.flat()) used.add(e);
+  for (const hits of levels) {
+    if (!hits.length) continue;
+    const exact = hits.find((e) => !e.wildcard);
+    if (exact) return exact;
+    if (hits.length > 1) throw new Error(`${MODELS_FILE}: ${workflow}.${step} matches more than one wildcard: ${hits.map((e) => `${e.key} (line ${e.line})`).join(', ')}; add an exact key`);
+    return hits[0];
+  }
+  return entries.find((e) => e.key === 'default');
+}
+
+// workflows: { name: source text }. Returns { workflow: { logical node id: { provider, model, effort } } }.
+export function resolveModels(mapping, workflows, archon, agents) {
+  const { entries } = mapping;
+  const at = (e) => `${MODELS_FILE}:${e.line}: ${e.key}`;
+  for (const e of entries) {
+    if (!agents.includes(e.provider)) throw new Error(`${at(e)}: provider ${e.provider} is not in harness.json agents`);
+    if (e.workflow && !(e.workflow in workflows)) throw new Error(`${at(e)}: no workflow ${e.workflow} in this release`);
+  }
+  const used = new Set();
+  const models = {};
+  for (const [workflow, text] of Object.entries(workflows)) {
+    models[workflow] = {};
+    for (const node of parseNodes(text).nodes.filter((n) => n.ai)) {
+      const name = `${workflow}: node ${node.id}`;
+      const own = node.keys.find((k) => ['provider', 'model', 'effort'].includes(k.name));
+      if (own) throw new Error(`${name} declares ${own.name}: on line ${own.line + 1}; set it in ${MODELS_FILE} instead`);
+      const e = select(entries, workflow, node.id, used);
+      const pick = { provider: e.provider, model: e.model, effort: e.effort ?? archon.effort };
+      const kept = node.keys.find((k) => !k.claudeOnly && CLAUDE_ONLY_KEYS.includes(k.name));
+      if (pick.provider === 'codex' && kept) throw new Error(`${name} keeps ${kept.name}: on line ${kept.line + 1}, which Codex cannot load; ${at(e)} maps it to codex. Mark the line #hb-claude or map the node to claude`);
+      if (node.loop && pick.effort !== archon.effort) throw new Error(`${name} is a loop node and Archon ignores node effort there; ${at(e)} asks for effort ${pick.effort} but harness.json archon.effort is ${archon.effort}`);
+      models[workflow][node.id] = pick;
+    }
+  }
+  const unused = entries.find((e) => e.key !== 'default' && !used.has(e));
+  if (unused) throw new Error(`${at(unused)}: matches no AI node`);
+  return models;
+}
+
+// Adds node-level provider, model and (except on loop nodes) effort after each AI node's id line, and renders
+// {{skill:x}} and #hb-claude lines for the provider of the node they sit in; lines outside AI nodes use the workflow provider.
+export function applyModels(text, models, provider) {
+  const { lines, owner } = parseNodes(text);
+  const out = [];
+  lines.forEach((l, i) => {
+    const node = owner[i];
+    const pick = node?.ai ? models[node.id] : null;
+    const p = pick?.provider ?? provider;
+    const claude = l.match(/^(\s*)#hb-claude (.*)$/);
+    if (!claude) out.push(l.replace(/\{\{skill:([\w-]+)\}\}/g, (_, s) => (p === 'codex' ? `$${s}` : `the ${s} skill`)));
+    else if (p === 'claude') out.push(claude[1] + claude[2]);
+    if (pick && node.line === i) {
+      const add = [`provider: ${pick.provider}`, `model: ${JSON.stringify(pick.model)}`, ...(node.loop ? [] : [`effort: ${pick.effort}`])];
+      out.push(...add.map((a) => `${' '.repeat(node.keyIndent)}${a}`));
+    }
+  });
+  return out.join('\n');
+}

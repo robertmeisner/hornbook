@@ -54,6 +54,6 @@ describe('test temporary root', () => {
   });
 
   test("each test file's folder lies directly under the root", () => {
-    assert.equal(path.dirname(TEST_TMP), testRoot(process.env, os.homedir()));
+    assert.equal(path.resolve(path.dirname(TEST_TMP)), path.resolve(testRoot(process.env, os.homedir())));
   });
 });

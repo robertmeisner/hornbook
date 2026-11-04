@@ -1,9 +1,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import fs from 'node:fs';
 import path from 'node:path';
-import { clone, commitOnTaskBranch, fixtures, gate, git, makeProject, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, commitOnTaskBranch, fixtures, makeReady, refine, task } from './backlog-helpers.mjs';
 
 describe('backlog claims', () => {
   test('overlapping paths refuse the second claim', () => {

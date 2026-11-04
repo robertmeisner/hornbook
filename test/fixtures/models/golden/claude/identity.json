@@ -1,0 +1,7 @@
+{
+  "release": "models-fixture-1.0.0",
+  "lockFingerprint": "<masked>",
+  "provider": "claude",
+  "model": "opus",
+  "effort": "high"
+}

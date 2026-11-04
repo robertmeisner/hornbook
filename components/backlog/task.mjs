@@ -152,7 +152,7 @@ function write(opts, actor, prepare, saved) {
     }
     const guard = stageGuard(guardInput(model, after, changes));
     if (guard.refused.length) {
-      throw new Error(`refused: ${guard.refused.map((r) => `this write would move ${r.task} from ${r.from} to ${r.to} (${r.types.join(', ')})`).join('; ')}; reopen it with reject or scope-change, or change the task`);
+      throw new Error(`refused: ${guard.refused.map((r) => `this write would move ${r.task} from ${r.from} to ${r.to}${r.types.length ? ` (${r.types.join(', ')})` : ''}`).join('; ')}; reopen it with reject or scope-change, or change the task`);
     }
     last = { files, changes, after, plan, stages: guard.changes };
     return { ...plan, changes };

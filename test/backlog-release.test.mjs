@@ -83,6 +83,25 @@ describe('finished releases', () => {
     }
   });
 
+  test('a blocker on an abandoned integration attempt does not make a DONE release count as unfinished', () => {
+    const { project } = setup();
+    makeReady(project, 'DH-1');
+    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+    advance(project, 'DH-1', 'VERIFY');
+    git(project, 'checkout', '-q', 'main');
+    git(project, 'pull', '-q', 'origin', 'main');
+    git(project, 'merge', '-q', '--no-ff', '-m', 'abandoned attempt', 'origin/hb/task/DH-1');
+    const abandoned = git(project, 'rev-parse', 'HEAD');
+    git(project, 'reset', '-q', '--hard', 'origin/main');
+    const t = tmp();
+    task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head: abandoned, findings: [{ id: 'B1', severity: 'blocker', text: 'bad merge' }] })], { as: 'claude:reviewer' });
+    advance(project, 'DH-1', 'DONE');
+    const res = run(project, ['release', 'DH-1', '--reason', 'x', '--json'], { as: 'claude:coord' });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(JSON.parse(res.stdout).finished, true);
+    assert.equal(stageOf(project, 'DH-1'), 'DONE');
+  });
+
   test('a task released at VERIFY reaches DONE without a new claim or PO decision', () => {
     const { project } = setup();
     makeReady(project, 'DH-1');

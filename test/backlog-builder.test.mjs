@@ -166,7 +166,9 @@ nodes:
   assert.match(out, /- id: review-r1\n    depends_on: \[start\]\n    prompt: review round 1\n/);
   assert.match(out, /- id: review-r2\n[^]*?prompt: review round 2\n/);
   assert.doesNotMatch(out, /\{\{round\}\}/, 'every {{round}} inside the loop is its round number');
-  assert.match(out, /- id: review-r2\n    depends_on: \[cycle-check-r1\]\n    when: "\$cycle-check-r1\.output == 'open'"/);
+  assert.match(out, /- id: review-r2\n    depends_on: \[cycle-check-r1, start\]\n    when: "\$cycle-check-r1\.output == 'open'"/);
+  assert.match(out, /- id: fix-r2\n    depends_on: \[review-r2\]\n/);
+  assert.match(out, /- id: cycle-check-r2\n    depends_on: \[fix-r2, cycle-check-r1\]\n/);
   assert.match(out, /when: "\$review-r2\.output\.verdict == 'changes'"/);
   assert.match(out, /prompt: "fix \$review-r2\.output\.findings"/);
   assert.match(out, /- id: cycle\n    depends_on: \[cycle-check-r2\]\n    trigger_rule: all_done/);
@@ -175,6 +177,65 @@ nodes:
   assert.deepEqual(checkGateRules('w.yaml', out), ['start', 'final']);
   assert.throws(() => expandRounds(src.replace('max: 2', 'max: 0'), 'w.yaml'), /needs max, until_bash and nodes/);
   assert.throws(() => expandRounds(src.replace('depends_on: [review]', 'depends_on:\n            - review'), 'w.yaml'), /inline/);
+});
+
+test('hb_rounds: later rounds also wait on the loop dependencies, so a failure before the loop skips every round', () => {
+  const loop = (deps) => `name: w
+nodes:
+  - id: a # hb:gate
+    bash: echo a
+  - id: b
+    bash: echo b
+  - id: cycle
+${deps}    hb_rounds:
+      max: 3
+      until_bash: test -f ok
+      nodes:
+        - id: left
+          prompt: l
+        - id: right
+          prompt: r
+        - id: join
+          depends_on: [left, right]
+          prompt: j
+  - id: final # hb:gate
+    depends_on: [cycle]
+    trigger_rule: all_done
+    bash: echo done
+`;
+  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
+  const several = expandRounds(loop('    depends_on: [a, b]\n'), 'w.yaml');
+  for (const root of ['left', 'right']) {
+    assert.equal(deps(several, `${root}-r1`), 'a, b');
+    assert.doesNotMatch(several, new RegExp(`- id: ${root}-r1\\n.*\\n    when:`));
+    for (const r of [2, 3]) {
+      assert.equal(deps(several, `${root}-r${r}`), `cycle-check-r${r - 1}, a, b`);
+      assert.match(several, new RegExp(`- id: ${root}-r${r}\\n.*\\n    when: "\\$cycle-check-r${r - 1}\\.output == 'open'"\\n    prompt`));
+    }
+  }
+  for (const r of [1, 2, 3]) assert.equal(deps(several, `join-r${r}`), `left-r${r}, right-r${r}`);
+  assert.equal(deps(several, 'cycle-check-r1'), 'join-r1');
+  assert.equal(deps(several, 'cycle-check-r3'), 'join-r3, cycle-check-r2');
+  assert.deepEqual(checkGateRules('w.yaml', several), ['a', 'final']);
+  const none = expandRounds(loop(''), 'w.yaml');
+  assert.match(none, /- id: left-r1\n    prompt: l\n/);
+  assert.equal(deps(none, 'left-r2'), 'cycle-check-r1');
+  assert.equal(deps(none, 'right-r3'), 'cycle-check-r2');
+});
+
+test('hb_rounds: the real task and groom workflows chain later rounds to the loop dependency', () => {
+  const expand = (w) => expandRounds(fs.readFileSync(path.join(components('workflows'), w, `${w}.yaml`), 'utf8').replace(/\r\n/g, '\n'), `${w}.yaml`);
+  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
+  const task = expand('harness-task');
+  assert.equal(deps(task, 'review-head-r1'), 'verify');
+  assert.equal(deps(task, 'review-head-r2'), 'review-cycle-check-r1, verify');
+  assert.equal(deps(task, 'review-head-r3'), 'review-cycle-check-r2, verify');
+  assert.deepEqual(checkGateRules('harness-task.yaml', task), ['provenance', 'design-gate', 'verify', 'final-gate']);
+  const groom = expand('harness-groom');
+  assert.equal(deps(groom, 'draft-r1'), 'load');
+  assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, load');
+  assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, load');
+  assert.deepEqual(checkGateRules('harness-groom.yaml', groom), ['provenance', 'final-gate']);
 });
 
 test('run recording: groom rounds become drafts, a Grill and rechecks; review files must match Archon nodes', async () => {

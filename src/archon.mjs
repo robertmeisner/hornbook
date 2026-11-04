@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { readActive, readLedger, releasePath, surfaceFiles, verifyReused } from './project.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
@@ -106,9 +107,71 @@ function ledgerChanges(project, before) {
   return git(project, 'log', '--format=%h %(trailers:key=Hb-Actor,valueonly,separator=) %s', range).stdout.trim().split(/\r?\n/).filter(Boolean);
 }
 
+// Fetches origin's <branch> into its remote-tracking ref, the ref Archon cuts a run from, and reads the release its ledger names.
+function originRelease(project, branch) {
+  const listed = git(project, 'ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`);
+  if (listed.status === 2) return { missing: true };
+  const ref = `refs/remotes/origin/${branch}`;
+  const fetched = listed.ok ? git(project, 'fetch', '-q', 'origin', `+refs/heads/${branch}:${ref}`) : listed;
+  if (!fetched.ok) return { error: fetched.stderr.trim() || `git exited ${fetched.status}` };
+  const shown = git(project, 'show', `${ref}:.harness/ledger.json`);
+  let release = null;
+  try { release = shown.ok ? JSON.parse(shown.stdout).release : null; } catch { /* unreadable ledger */ }
+  return { ref, release: typeof release === 'string' && release ? release : null };
+}
+
+// A task branch made with another harness release fails the run's provenance check; refuse before any paid work.
+// Throws the user-facing message with a fix route, or returns when the task branch holds the active release.
+export function checkTaskBranch(project, id, { integration = 'main', claimBaseline, actor } = {}) {
+  const active = readActive(project).release;
+  if (!active) throw new Error('no active harness in this project');
+  const branch = `hb/task/${id}`;
+  const task = originRelease(project, branch);
+  if (task.missing) throw new Error(`origin has no ${branch}; the run is cut from it, so push it or claim ${id} again`);
+  if (task.error) throw new Error(`cannot read ${branch} from origin: ${task.error}`);
+  if (!task.release) throw new Error(`${branch} has no readable .harness/ledger.json with a release`);
+  if (task.release === active) return;
+  const head = `origin's ${branch} holds harness ${task.release}, but this project's active harness is ${active}; the run's provenance check would fail.`;
+  const main = originRelease(project, integration);
+  if (main.release !== active) {
+    const holds = main.missing ? 'does not exist' : main.error ? `cannot be read (${main.error})` : main.release ? `holds ${main.release}` : 'holds no readable ledger';
+    throw new Error([head, `origin/${integration} ${holds}, so merging it would not help.`,
+      `Commit and push the activation of ${active} to ${integration}, or bring this checkout to the release origin/${integration} holds, then run again.`].join('\n'));
+  }
+  const tmp = `"${path.join(os.tmpdir(), `hb-fix-${id}`).replace(/\\/g, '/')}"`;
+  const lines = [head, `origin/${integration} holds ${active}. Merge it into the task branch and push.`,
+    'Run these in this checkout; they merge in a temporary worktree and leave this checkout\'s branch and files unchanged:',
+    'git fetch origin', `git worktree add --detach ${tmp} origin/${branch}`, `git -C ${tmp} merge --no-edit origin/${integration}`,
+    `git -C ${tmp} push origin HEAD:${branch}`, `git worktree remove ${tmp}`,
+    `If the merge stops on a conflict, resolve and commit it in ${tmp}, then continue with the push.`];
+  const own = claimBaseline ? git(project, 'rev-list', '--count', `${claimBaseline}..${task.ref}`) : null;
+  if (own?.ok && own.stdout.trim() === '0') {
+    lines.push(`${branch} has no commits beyond its claim baseline, so you can instead restart it (a new claim reuses a branch that is still on origin):`,
+      `hb task release ${id} --reason "stale harness branch" --as ${actor}`, `git push origin --delete ${branch}`, `hb task claim ${id} --as ${actor}`);
+  }
+  throw new Error(lines.join('\n'));
+}
+
+// Every check a new run needs before any Archon process starts. Returns the run message and the base branch.
+// A harness-task worktree run fetches its task branch and integration branch into their remote-tracking refs.
+export function preflightRun(project, workflow, message, { noWorktree, task, actor } = {}) {
+  if (task && workflow !== ADJUDICATE && !/^[a-z]+:\S+$/.test(actor ?? '')) {
+    throw new Error('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor');
+  }
+  let base = git(project, 'branch', '--show-current').stdout.trim();
+  if (task && workflow === 'harness-task') {
+    const status = taskScript(project, ['status', task, '--json']);
+    if (!status.claim || status.claim.actor.id !== actor) throw new Error(`${task} must be claimed by ${actor} before a run (claim: ${status.claim?.actor.id ?? 'none'})`);
+    const show = taskScript(project, ['show', task, '--json']);
+    if (!noWorktree) checkTaskBranch(project, task, { integration: show.meta.integration || 'main', claimBaseline: status.claim.baseline, actor });
+    message = taskMessage(show, status, message);
+    base = `hb/task/${task}`;
+  } else if (task && workflow !== ADJUDICATE) message = `${task} ${message ?? ''}`.trim();
+  return { message, base };
+}
+
 export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject } = {}) {
   if (subject !== undefined && workflow !== ADJUDICATE) throw new Error(`--subject is only for ${ADJUDICATE}`);
-  let base = git(project, 'branch', '--show-current').stdout.trim();
   if (workflow === ADJUDICATE) {
     if (!task) throw new Error(`${ADJUDICATE} needs --task`);
     const sel = taskScript(project, ['findings', task, ...(subject !== undefined ? ['--subject', subject] : []), '--json']);
@@ -117,14 +180,10 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     // Both subjects run on the current branch: a code finding is read at its own head from the shared object store.
     message = `${task} ${sel.subject}`;
   }
+  let base;
+  ({ message, base } = preflightRun(project, workflow, message, { noWorktree, task, actor }));
   const bin = archonBin(project);
   const before = new Set(archonJson(project, ['workflow', 'runs']).runs.map((r) => r.id));
-  if (task && workflow === 'harness-task') {
-    const status = taskScript(project, ['status', task, '--json']);
-    if (!status.claim || status.claim.actor.id !== actor) throw new Error(`${task} must be claimed by ${actor} before a run (claim: ${status.claim?.actor.id ?? 'none'})`);
-    message = taskMessage(taskScript(project, ['show', task, '--json']), status, message);
-    base = `hb/task/${task}`;
-  } else if (task && workflow !== ADJUDICATE) message = `${task} ${message ?? ''}`.trim();
   const where = noWorktree ? ['--no-worktree'] : ['--branch', branch ?? `hb/${workflow}-${Date.now()}`, '--base', base];
   // The message is one command-line argument; Windows caps a command line near 32K characters.
   if (message.length > 24000) throw new Error(`the run message is ${message.length} characters; shorten the task text`);

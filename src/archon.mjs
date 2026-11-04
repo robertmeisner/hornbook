@@ -107,17 +107,59 @@ function ledgerChanges(project, before) {
   return git(project, 'log', '--format=%h %(trailers:key=Hb-Actor,valueonly,separator=) %s', range).stdout.trim().split(/\r?\n/).filter(Boolean);
 }
 
-// Fetches origin's <branch> into its remote-tracking ref, the ref Archon cuts a run from, and reads the release its ledger names.
-function originRelease(project, branch) {
+// Fetches origin's <branch> into its remote-tracking ref, the ref Archon cuts a run from. { missing } | { error } | { ref }.
+function fetchBranch(project, branch) {
   const listed = git(project, 'ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`);
   if (listed.status === 2) return { missing: true };
   const ref = `refs/remotes/origin/${branch}`;
   const fetched = listed.ok ? git(project, 'fetch', '-q', 'origin', `+refs/heads/${branch}:${ref}`) : listed;
   if (!fetched.ok) return { error: fetched.stderr.trim() || `git exited ${fetched.status}` };
+  return { ref };
+}
+
+// Fetches origin's <branch> and reads the release its ledger names.
+function originRelease(project, branch) {
+  const fetched = fetchBranch(project, branch);
+  if (!fetched.ref) return fetched;
+  const { ref } = fetched;
   const shown = git(project, 'show', `${ref}:.harness/ledger.json`);
   let release = null;
   try { release = shown.ok ? JSON.parse(shown.stdout).release : null; } catch { /* unreadable ledger */ }
   return { ref, release: typeof release === 'string' && release ? release : null };
+}
+
+// Hands a passing run's head to its task branch on origin: fast-forward only, never forced, never created.
+// All git runs in the project, which shares its object store with Archon's worktree. Refusals are returned, not thrown.
+function deliver(project, trustedId, provenanceId, status, head) {
+  const id = trustedId ?? provenanceId;
+  const branch = `hb/task/${id}`;
+  const refuse = (reason, from = null) => ({ branch, from, to: null, outcome: 'refused', reason });
+  if (!trustedId) return refuse("Archon's run message names no backlog task; not pushed");
+  if (trustedId !== provenanceId) return refuse(`Archon's run message names ${trustedId} but the run's provenance names ${provenanceId}; not pushed`);
+  // The id goes into a refspec; only a plain task id may reach git.
+  if (!/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(id)) return refuse(`${id} is not a task id; not pushed`);
+  if (!head) return refuse('the run has no head; not pushed');
+  const fetched = fetchBranch(project, branch);
+  if (fetched.missing) return refuse(`origin has no ${branch}; not pushed`);
+  if (fetched.error) return refuse(`cannot fetch ${branch} from origin: ${fetched.error}; not pushed`);
+  const sha = git(project, 'rev-parse', fetched.ref).stdout.trim();
+  // 0: ancestor, 1: not; anything else (an unreachable head) is a refusal with git's own text.
+  const ancestor = (a, b) => {
+    const r = git(project, 'merge-base', '--is-ancestor', a, b);
+    return r.status <= 1 ? r.status === 0 : { error: r.stderr.trim() || `git exited ${r.status}` };
+  };
+  const contained = head === sha || ancestor(head, sha);
+  if (contained.error) return refuse(`cannot compare run head ${head.slice(0, 12)} with ${branch}: ${contained.error}; not pushed`, sha);
+  if (contained) return { branch, from: sha, to: sha, outcome: 'unchanged' };
+  if (status.claim?.branch !== branch) return refuse(`${id} has no active claim on ${branch}; not pushed`, sha);
+  const forward = ancestor(sha, head);
+  if (forward.error) return refuse(`cannot compare ${branch} with run head ${head.slice(0, 12)}: ${forward.error}; not pushed`, sha);
+  if (!forward) return refuse(`origin ${branch} is at ${sha.slice(0, 12)}, which is not an ancestor of run head ${head.slice(0, 12)}; not pushed`, sha);
+  const pushed = git(project, 'push', '-q', 'origin', `${head}:refs/heads/${branch}`);
+  if (!pushed.ok) return refuse(`git push of ${head.slice(0, 12)} to ${branch} failed: ${pushed.stderr.trim() || `git exited ${pushed.status}`}; not pushed`, sha);
+  // The branch has moved; a failed refresh of the local tracking ref does not undo that.
+  fetchBranch(project, branch);
+  return { branch, from: sha, to: head, outcome: 'pushed' };
 }
 
 // A task branch made with another harness release fails the run's provenance check; refuse before any paid work.
@@ -214,7 +256,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   const ledgerWrites = ledgerChanges(project, ledgerBefore);
   // An adjudication is only ever inspected here; the coordinator confirms it separately with its digest.
   if (workflow === ADJUDICATE) return { ...record, exitCode: code, recorded: null, proposal: inspectProposal(record), ledgerWrites };
-  const recorded = task ? recordRun(project, record, actor) : null;
+  const recorded = task ? recordRun(project, record, actor, task) : null;
   return { ...record, exitCode: code, recorded, ledgerWrites };
 }
 
@@ -235,7 +277,9 @@ export async function checkRun(project, runId, actor, { digest } = {}) {
   const detail = archonJson(project, ['workflow', 'get', runId]);
   if (digest !== undefined && detail.workflow_name !== ADJUDICATE) throw new Error(`--digest confirms only ${ADJUDICATE} runs; ${runId} is ${detail.workflow_name}`);
   const record = verifyRun(project, runId, detail.workflow_name);
-  if (detail.workflow_name !== ADJUDICATE) return { ...record, recorded: record.status === 'paused' ? null : recordRun(project, record, actor) };
+  // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
+  const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
+  if (detail.workflow_name !== ADJUDICATE) return { ...record, recorded: record.status === 'paused' ? null : recordRun(project, record, actor, trustedId) };
   if (digest === undefined) return { ...record, recorded: null, proposal: inspectProposal(record) };
   return { ...record, recorded: confirmAdjudication(project, record, detail, actor, digest) };
 }
@@ -348,7 +392,7 @@ export function roundProblems(nodes, artifacts, status) {
 
 // One batch of receipts from a finished run's artifacts. Pure, so it can be tested without Archon.
 // PO decisions are never taken from a run: Archon cannot tell who approved, and adjudication comes first.
-export function buildBatch(record, { actor, artifacts, status, head, tree }) {
+export function buildBatch(record, { actor, artifacts, status, head, tree, delivery }) {
   const provenance = record.provenance;
   const message = provenance.task ?? '';
   const id = message.match(/^Backlog task (\S+)/)?.[1] ?? message.trim().split(/\s+/)[0];
@@ -357,7 +401,8 @@ export function buildBatch(record, { actor, artifacts, status, head, tree }) {
   if (record.workflow === 'harness-task') {
     batch.receipts.push({ ...base, type: 'run', node: 'run', actor: actorOf(actor, record.run), role: 'coordinator',
       release: provenance.release, checkout_baseline: provenance.baseline, head, tree, verdict: record.verdict,
-      claimant: status.claim?.actor.id ?? null, implementers: ['implement', 'fix'].map((n) => `archon:${record.run}:${n}`).concat(Object.keys(record.nodes ?? {}).filter((n) => /^fix-r\d+$/.test(n)).map((n) => `archon:${record.run}:${n}`)) });
+      claimant: status.claim?.actor.id ?? null, implementers: ['implement', 'fix'].map((n) => `archon:${record.run}:${n}`).concat(Object.keys(record.nodes ?? {}).filter((n) => /^fix-r\d+$/.test(n)).map((n) => `archon:${record.run}:${n}`)),
+      ...(delivery ? { delivery } : {}) });
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
     reviews.forEach((r, i) => {
       const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings };
@@ -391,7 +436,8 @@ export function buildBatch(record, { actor, artifacts, status, head, tree }) {
   return { id, batch };
 }
 
-function recordRun(project, record, actor) {
+// trustedId is the task named by hb's own run message; only delivery depends on it.
+function recordRun(project, record, actor, trustedId) {
   if (!actor) throw new Error('name the recording actor with --as');
   if (!['completed', 'failed', 'cancelled'].includes(record.status)) return { skipped: `run is ${record.status}; recorded nothing` };
   if (!record.artifacts || !record.provenance) return { skipped: 'run has no artifacts' };
@@ -403,7 +449,9 @@ function recordRun(project, record, actor) {
   let head = wt && exists(wt) ? git(wt, 'rev-parse', 'HEAD').stdout.trim() : null;
   let tree = head ? git(wt, 'rev-parse', `${head}^{tree}`).stdout.trim() : null;
   if (!head && reviews.length) ({ head, tree } = readJson(path.join(record.artifacts, 'reviews', reviews.at(-1))));
-  const { batch } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree });
+  const delivery = record.workflow === 'harness-task' && record.status === 'completed' && record.verdict === 'passed'
+    ? deliver(project, trustedId, id, status, head) : undefined;
+  const { batch } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree, delivery });
   if (!batch) return { skipped: `${record.workflow} records no backlog receipts` };
   // Review files that do not match Archon's review nodes are not evidence; only the run itself is recorded.
   const mismatch = record.workflow === 'harness-task' && record.problems.some((p) => p.startsWith('review mismatch:'));
@@ -411,7 +459,7 @@ function recordRun(project, record, actor) {
   const file = path.join(record.artifacts, 'receipts-batch.json');
   writeJson(file, batch);
   taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);
-  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, status: taskScript(project, ['status', id, '--json']).stage };
+  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, status: taskScript(project, ['status', id, '--json']).stage, delivery };
 }
 
 export function serve(project, port) {

@@ -150,6 +150,8 @@ Every command that changes the backlog names who is making the change, with `--a
 
    The workflow plans and implements until the checks pass, then reviews, fixes and re-reviews with a fresh reviewer, for up to three rounds. Before Archon starts, `hb run` refuses a run without an actor, a task not claimed by you, or a task branch made with an older harness release, and prints the fix; [docs/workflows.md](workflows.md#harness-task-implement-and-review-a-task) explains each check, step and outcome.
 
+   When the run completes and passes, `hb run` fast-forwards `hb/task/APP-1` on origin to the run's head, so the work goes straight to review. If the branch already contains the run's head, it is left alone and the exit code stays 0. `hb run` refuses, with `task branch not delivered: <reason>` and exit code 1, when Archon's run message and the run's provenance name different tasks, when the task has no active claim on `hb/task/APP-1`, or when the branch has commits the run does not contain; it never force-pushes, so a diverged branch is yours to sort out. The run's receipts are still recorded. A failed, cancelled, paused or blocked run leaves the branch alone. `hb run --check <run-id>` delivers a passing `harness-task` run the same way.
+
 6. **Verify.** The coordinator merges the work into its target branch, runs the checks again on the merged result, and records them.
 
 7. **Done.** The owner accepts:

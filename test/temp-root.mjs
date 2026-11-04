@@ -12,6 +12,8 @@ export const testRoot = (env, home) => env.HB_TEST_TMP || path.join(home, '.dev-
 
 const root = testRoot(process.env, os.homedir());
 fs.mkdirSync(root, { recursive: true });
-export const TEST_TMP = fs.mkdtempSync(path.join(root, `${path.basename(process.argv[1], path.extname(process.argv[1]))}-`));
+// process.argv[1] is the test file under node --test; it is undefined under node -e, where 'eval' names the folder.
+const entry = process.argv[1] ?? 'eval';
+export const TEST_TMP = fs.mkdtempSync(path.join(root, `${path.basename(entry, path.extname(entry))}-`));
 
 after(() => fs.rmSync(TEST_TMP, { recursive: true, force: true, maxRetries: 10 }));

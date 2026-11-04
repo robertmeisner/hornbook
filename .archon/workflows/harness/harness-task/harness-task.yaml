@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.2 f2762ee4fee3cff229ae06776a20f6691aad86e7210873bbd1c9e88a62aff8a4
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.3 b9928d5dbfbd83c8698149cc26f137782b4d5452cda00d01d52316bd7ae508a5
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
 
   - id: plan
@@ -134,7 +134,7 @@ nodes:
 
   # review-cycle: round 2 of 3
   - id: review-head-r2
-    depends_on: [review-cycle-check-r1]
+    depends_on: [review-cycle-check-r1, verify]
     when: "$review-cycle-check-r1.output == 'open'"
     bash: node .archon/workflows/harness/.shared/gate.mjs head "$ARTIFACTS_DIR"
 
@@ -192,7 +192,7 @@ nodes:
 
   # review-cycle: round 3 of 3
   - id: review-head-r3
-    depends_on: [review-cycle-check-r2]
+    depends_on: [review-cycle-check-r2, verify]
     when: "$review-cycle-check-r2.output == 'open'"
     bash: node .archon/workflows/harness/.shared/gate.mjs head "$ARTIFACTS_DIR"
 
@@ -259,7 +259,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.2 f2762ee4fee3cff229ae06776a20f6691aad86e7210873bbd1c9e88a62aff8a4
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.3 b9928d5dbfbd83c8698149cc26f137782b4d5452cda00d01d52316bd7ae508a5
       node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"

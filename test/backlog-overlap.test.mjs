@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { advance, commitOnTaskBranch, makeReady, refine, setup, stageOf as stage, task } from './backlog-helpers.mjs';
+import { advance, makeReady, refine, setup, stageOf as stage, task } from './backlog-helpers.mjs';
 
 const FUTURE = '2100-01-01T00:00:00.000Z';
 // One READY task per entry, created in order, so ordinals follow the entries.

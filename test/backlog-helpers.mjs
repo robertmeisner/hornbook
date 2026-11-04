@@ -182,7 +182,8 @@ export function snapshot(name, build) {
   if (!snapshots.has(name)) snapshots.set(name, build());
   const from = snapshots.get(name);
   const to = fs.mkdtempSync(path.join(TEST_TMP, 'copy-'));
-  fs.cpSync(from.root, to, { recursive: true });
+  // Timestamps are kept because the backlog cache picks its newest snapshot and prunes by mtime.
+  fs.cpSync(from.root, to, { recursive: true, preserveTimestamps: true });
   for (const c of clones(to)) {
     git(c, 'remote', 'set-url', 'origin', move(git(c, 'remote', 'get-url', 'origin'), from.root, to));
     const admin = path.join(c, '.git/worktrees');

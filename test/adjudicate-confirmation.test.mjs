@@ -6,7 +6,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
-import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { clone, commitOnTaskBranch, fixtures, gate, git, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');

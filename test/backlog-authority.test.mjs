@@ -1,9 +1,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { commitOnTaskBranch, fixtures, gate, git, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { fixtures, gate, git, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const status = (p, id) => task(p, ['status', id, '--json']);
 

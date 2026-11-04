@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { syncCheckout } from '../components/backlog/lib/ledger.mjs';
-import { advance, clone, fixtures, git, ledgerTip, makeProject, makeReady, run, sameInClone, setup, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, fixtures, git, ledgerTip, run, sameInClone, task } from './backlog-helpers.mjs';
 
 const status = (p, id = 'DH-1') => task(p, ['status', id, '--json']);
 const taskFile = (p, id) => path.join(p, 'backlog/tasks', fs.readdirSync(path.join(p, 'backlog/tasks')).find((f) => f.startsWith(`${id.toLowerCase()} - `)));

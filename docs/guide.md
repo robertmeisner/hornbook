@@ -56,7 +56,7 @@ Every task names who does what. These are fields in the task file, filled in wit
 
 ### Where things run
 
-- **Claude Code and Codex:** the harness installs the same skills and policy into both. You use them as usual. Agents follow the hb-delivery skill for backlog work and the hb-testing skill when they write or review tests.
+- **Claude Code and Codex:** the harness installs the same skills and policy into both. You use them as usual. Agents follow the hb-delivery skill for backlog work, the hb-archon skill when they create, change or validate harness workflows, and the hb-testing skill when they write or review tests.
 - **Archon:** runs each workflow in its own git worktree, a separate checkout on its own branch, so a run never disturbs your working copy. Its web page shows every run: run `hb ui`, then open <http://localhost:3090>.
 - **Your git remote:** shares the backlog and the task branches between people, machines and agents.
 
@@ -283,7 +283,7 @@ A move to a new major or minor version of an outside tool, such as Archon 0.13 t
 
 ## Making it yours
 
-- **Your own skills, plugins or workflows:** add them as components, for example `hb component add my-skills skills --local ./harness/my-skills`, then run `hb upgrade`.
+- **Your own skills, plugins or workflows:** add them as components, for example `hb component add my-skills skills --local ./harness/my-skills`, then run `hb upgrade`. To build or change a workflow, follow the hb-archon skill.
 - **Project rules:** short rules every agent and workflow step must receive go in the policy in `harness.json`, for example `"policy": { "append": ["Database migrations need a rollback script."] }`. The project's own working instructions go in a committed `AGENTS.md`, with a `CLAUDE.md` that imports it (`@AGENTS.md`), which hb never writes.
 - **Grooming rules:** add your own as a `backlog-rules` component.
 - **Your checks:** set them in `harness.json` under `checks`.

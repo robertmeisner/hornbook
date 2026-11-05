@@ -67,7 +67,7 @@
     "read-guard": { "kind": "plugin", "source": { "type": "local", "path": "../../components/read-guard" } },
     "policy": { "kind": "policy", "source": { "type": "local", "path": "../../components/policy" } },
     "backlog": { "kind": "backlog", "source": { "type": "local", "path": "../../components/backlog" } },
-    "delivery": { "kind": "plugin", "source": { "type": "local", "path": "../../components/delivery" }, "codexSkills": ["hb-delivery", "hb-testing"] },
+    "delivery": { "kind": "plugin", "source": { "type": "local", "path": "../../components/delivery" }, "codexSkills": ["hb-delivery", "hb-testing", "hb-archon"] },
     "workflows": {
       "kind": "workflows",
       "source": { "type": "local", "path": "../../components/workflows" },

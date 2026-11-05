@@ -35,6 +35,7 @@ const touch = (file) => attempt(() => { const now = new Date(); fs.utimesSync(fi
 // Time of this repository's last successful ledger fetch, in epoch milliseconds, or null.
 export const lastFetch = (common) => attempt(() => { const n = Number(fs.readFileSync(path.join(common, 'hb/last-fetch'), 'utf8')); return Number.isFinite(n) ? n : null; });
 export const recordFetch = (common) => { if (common) writeFile(path.join(common, 'hb/last-fetch'), `${Date.now()}\n`); };
+export const forgetFetch = (common) => { if (common) attempt(() => fs.rmSync(path.join(common, 'hb/last-fetch'), { force: true })); };
 
 // Snapshot: { commit, files: [[path, blob, content]], order: [[path, index, commit]] }, in readTree/addedOrder order.
 const validSnapshot = (s, commit) => !!s && s.commit === commit && Array.isArray(s.files) && Array.isArray(s.order)

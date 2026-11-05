@@ -33,7 +33,7 @@ function commit(dir, msg) {
 // Origin main names rel-A, the task branch is cut there, then main moves to rel-B, the project's active release.
 // Each set of options is built once per file; every test gets its own copy.
 const setup = (opts = {}) => snapshot(`preflight ${JSON.stringify(opts)}`, () => build(opts));
-function build({ ownCommit = false, baseline = true, claim = ACTOR, integration = '' } = {}) {
+function build({ ownCommit = false, claim = ACTOR, integration = '' } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-preflight-'));
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
@@ -61,7 +61,7 @@ const stub = JSON.parse(fs.readFileSync(new URL('../stub.json', import.meta.url)
 process.stdout.write(JSON.stringify(stub[process.argv[2]]));
 `);
   fs.writeFileSync(path.join(project, '.harness/stub.json'), JSON.stringify({
-    status: { id: ID, claim: claim ? { actor: { id: claim }, baseline: baseline ? a : '' } : null, batchBaseline: a },
+    status: { id: ID, claim: claim ? { actor: { id: claim }, baseline: a } : null, batchBaseline: a },
     show: { id: ID, version: 'f'.repeat(64), meta: { title: 'Stub task', integration }, sections: { description: 'd', scope: 's', excluded: 'e', acceptance: [{ text: 'a' }], dod: [{ text: 'd' }], plan: 'p' } },
   }));
   return { root, remote, project, other, a, b };
@@ -73,20 +73,27 @@ const commands = (msg) => msg.split('\n').filter((l) => /^(git|hb) /.test(l));
 const tmp = `"${TMP.replace(/\\/g, '/')}"`;
 const MERGE = ['git fetch origin', `git worktree add --detach ${tmp} origin/${BRANCH}`, `git -C ${tmp} merge --no-edit origin/main`,
   `git -C ${tmp} push origin HEAD:${BRANCH}`, `git worktree remove ${tmp}`];
-const RESTART = [`hb task release ${ID} --reason "stale harness branch" --as ${ACTOR}`, `git push origin --delete ${BRANCH}`, `hb task claim ${ID} --as ${ACTOR}`];
+const RESTART = [`hb task release ${ID} --reason "stale harness branch" --as ${ACTOR}`, `hb task claim ${ID} --as ${ACTOR}`];
 
-test('a stale task branch with no own commits gets the merge and the restart route', () => {
+test('a stale task branch with no own commits offers release-and-claim-again before the merge route', () => {
   const { project } = setup();
   const msg = refusal(() => stale(project));
   assert.match(msg, new RegExp(`origin's ${BRANCH} holds harness rel-A, but this project's active harness is rel-B`));
+  assert.match(msg, /has no commits of its own, so release it and claim again/);
+  assert.match(msg, /A released task needs the PO's approval again/);
+  assert.match(msg, /A merge keeps the old claim baseline, so the review would also cover commits from before this batch/);
+  assert.ok(msg.indexOf(`hb task ready ${ID}`) < msg.indexOf(`hb task release ${ID}`));
+  assert.ok(msg.indexOf(`hb task release ${ID}`) < msg.indexOf(`hb task claim ${ID}`));
+  assert.ok(msg.indexOf(`hb task claim ${ID}`) < msg.indexOf(`Or merge origin/main`));
   assert.match(msg, /leave this checkout's branch and files unchanged/);
   assert.match(msg, new RegExp(`resolve and commit it in ${tmp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, then continue with the push`));
-  assert.deepEqual(commands(msg), [...MERGE, ...RESTART]);
+  assert.deepEqual(commands(msg), [...RESTART, ...MERGE]);
 });
 
-test('a stale task branch with its own commits, or a claim without a baseline, gets only the merge route', () => {
-  assert.deepEqual(commands(refusal(() => stale(setup({ ownCommit: true }).project))), MERGE);
-  assert.deepEqual(commands(refusal(() => stale(setup({ baseline: false }).project))), MERGE);
+test('a stale task branch with its own commits gets only the merge route', () => {
+  const msg = refusal(() => stale(setup({ ownCommit: true }).project));
+  assert.doesNotMatch(msg, /has no commits of its own|PO's approval again|old claim baseline/);
+  assert.deepEqual(commands(msg), MERGE);
 });
 
 test('the printed merge route, run as printed, fixes origin and leaves this checkout alone', () => {

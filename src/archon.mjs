@@ -224,6 +224,12 @@ function originRelease(project, branch) {
   return { ref, release: typeof release === 'string' && release ? release : null };
 }
 
+// True: ancestor, false: not; anything else (an unreachable head) is a refusal with git's own text.
+function ancestor(project, a, b) {
+  const r = git(project, 'merge-base', '--is-ancestor', a, b);
+  return r.status <= 1 ? r.status === 0 : { error: r.stderr.trim() || `git exited ${r.status}` };
+}
+
 // Hands a passing run's head to its task branch on origin: fast-forward only, never forced, never created.
 // All git runs in the project, which shares its object store with Archon's worktree. Refusals are returned, not thrown.
 function deliver(project, trustedId, provenanceId, status, head) {
@@ -239,16 +245,11 @@ function deliver(project, trustedId, provenanceId, status, head) {
   if (fetched.missing) return refuse(`origin has no ${branch}; not pushed`);
   if (fetched.error) return refuse(`cannot fetch ${branch} from origin: ${fetched.error}; not pushed`);
   const sha = git(project, 'rev-parse', fetched.ref).stdout.trim();
-  // 0: ancestor, 1: not; anything else (an unreachable head) is a refusal with git's own text.
-  const ancestor = (a, b) => {
-    const r = git(project, 'merge-base', '--is-ancestor', a, b);
-    return r.status <= 1 ? r.status === 0 : { error: r.stderr.trim() || `git exited ${r.status}` };
-  };
-  const contained = head === sha || ancestor(head, sha);
+  const contained = head === sha || ancestor(project, head, sha);
   if (contained.error) return refuse(`cannot compare run head ${head.slice(0, 12)} with ${branch}: ${contained.error}; not pushed`, sha);
   if (contained) return { branch, from: sha, to: sha, outcome: 'unchanged' };
   if (status.claim?.branch !== branch) return refuse(`${id} has no active claim on ${branch}; not pushed`, sha);
-  const forward = ancestor(sha, head);
+  const forward = ancestor(project, sha, head);
   if (forward.error) return refuse(`cannot compare ${branch} with run head ${head.slice(0, 12)}: ${forward.error}; not pushed`, sha);
   if (!forward) return refuse(`origin ${branch} is at ${sha.slice(0, 12)}, which is not an ancestor of run head ${head.slice(0, 12)}; not pushed`, sha);
   const pushed = git(project, 'push', '-q', 'origin', `${head}:refs/heads/${branch}`);
@@ -260,7 +261,7 @@ function deliver(project, trustedId, provenanceId, status, head) {
 
 // A task branch made with another harness release fails the run's provenance check; refuse before any paid work.
 // Throws the user-facing message with a fix route, or returns when the task branch holds the active release.
-export function checkTaskBranch(project, id, { integration = 'main', claimBaseline, actor } = {}) {
+export function checkTaskBranch(project, id, { integration = 'main', actor } = {}) {
   const active = readActive(project).release;
   if (!active) throw new Error('no active harness in this project');
   const branch = `hb/task/${id}`;
@@ -277,17 +278,20 @@ export function checkTaskBranch(project, id, { integration = 'main', claimBaseli
       `Commit and push the activation of ${active} to ${integration}, or bring this checkout to the release origin/${integration} holds, then run again.`].join('\n'));
   }
   const tmp = `"${path.join(os.tmpdir(), `hb-fix-${id}`).replace(/\\/g, '/')}"`;
-  const lines = [head, `origin/${integration} holds ${active}. Merge it into the task branch and push.`,
-    'Run these in this checkout; they merge in a temporary worktree and leave this checkout\'s branch and files unchanged:',
+  const merge = ['Run these in this checkout; they merge in a temporary worktree and leave this checkout\'s branch and files unchanged:',
     'git fetch origin', `git worktree add --detach ${tmp} origin/${branch}`, `git -C ${tmp} merge --no-edit origin/${integration}`,
     `git -C ${tmp} push origin HEAD:${branch}`, `git worktree remove ${tmp}`,
     `If the merge stops on a conflict, resolve and commit it in ${tmp}, then continue with the push.`];
-  const own = claimBaseline ? git(project, 'rev-list', '--count', `${claimBaseline}..${task.ref}`) : null;
-  if (own?.ok && own.stdout.trim() === '0') {
-    lines.push(`${branch} has no commits beyond its claim baseline, so you can instead restart it (a new claim reuses a branch that is still on origin):`,
-      `hb task release ${id} --reason "stale harness branch" --as ${actor}`, `git push origin --delete ${branch}`, `hb task claim ${id} --as ${actor}`);
+  // true: the branch has no commit that origin/<integration> lacks; false or an error keeps the merge-only route.
+  if (ancestor(project, task.ref, main.ref) !== true) {
+    throw new Error([head, `origin/${integration} holds ${active}. Merge it into the task branch and push.`, ...merge].join('\n'));
   }
-  throw new Error(lines.join('\n'));
+  throw new Error([head,
+    `${branch} has no commits of its own, so release it and claim again: the new claim moves it to origin/${integration} and starts its baseline there. A released task needs the PO's approval again, with hb task ready ${id} --channel "<the PO's words>", before the claim.`,
+    `hb task release ${id} --reason "stale harness branch" --as ${actor}`,
+    `hb task claim ${id} --as ${actor}`,
+    `Or merge origin/${integration} into the task branch and push it. A merge keeps the old claim baseline, so the review would also cover commits from before this batch:`,
+    ...merge].join('\n'));
 }
 
 // Every check a new run needs before any Archon process starts. Returns the run message and the base branch.
@@ -301,7 +305,7 @@ export function preflightRun(project, workflow, message, { noWorktree, task, act
     const status = taskScript(project, ['status', task, '--json']);
     if (!status.claim || status.claim.actor.id !== actor) throw new Error(`${task} must be claimed by ${actor} before a run (claim: ${status.claim?.actor.id ?? 'none'})`);
     const show = taskScript(project, ['show', task, '--json']);
-    if (!noWorktree) checkTaskBranch(project, task, { integration: show.meta.integration || 'main', claimBaseline: status.claim.baseline, actor });
+    if (!noWorktree) checkTaskBranch(project, task, { integration: show.meta.integration || 'main', actor });
     message = runMessage({ id: show.id, version: show.version, title: show.meta.title, sections: show.sections }, { batchBaseline: status.batchBaseline, notes: message });
     base = `hb/task/${task}`;
   } else if (task && workflow !== ADJUDICATE) message = `${task} ${message ?? ''}`.trim();

@@ -1,0 +1,601 @@
+// DH-41: spend limits. The limits and their release copy, Claude step caps, and hb run's daily refusal, spend watch
+// and stop reasons. A copied node binary under tools/archon/ is the stand-in Archon; a --require shim answers from STATE.
+import { after, beforeEach, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { TEST_TMP } from './temp-root.mjs';
+import { buildBatch, checkRun, runWorkflow, todaySpend, verifyRun } from '../src/archon.mjs';
+import { buildRelease, capSteps } from '../src/build.mjs';
+import { printDoctor } from '../src/doctor.mjs';
+import { DEFAULT_LIMITS, LIMITS_FILE, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendLine } from '../src/limits.mjs';
+import { parseNodes } from '../src/models.mjs';
+import { install } from '../src/project.mjs';
+import { readJson, writeFile, writeJson } from '../src/util.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const HB = path.join(ROOT, 'bin/hb.mjs');
+const RUN = 'abcdef01-2345-4789-abcd-ef0123456789';
+const plat = `${process.platform}-${process.arch}`;
+const NODE = path.basename(process.execPath);
+const root = fs.mkdtempSync(path.join(TEST_TMP, 'spend-'));
+const home = path.join(root, 'home');
+const STATE = path.join(root, 'state');
+const local = (c) => path.join(ROOT, 'components', c);
+const repoArchon = readJson(path.join(ROOT, 'harness.lock.json')).components.archon;
+
+// The stand-in under both tool versions the tests use: a hand-made release ('test') and a built one (the pinned version).
+for (const v of ['test', repoArchon.version]) {
+  const bin = path.join(home, '.dev-harness/tools/archon', v, NODE);
+  fs.mkdirSync(path.dirname(bin), { recursive: true });
+  try { fs.linkSync(process.execPath, bin); } catch { fs.copyFileSync(process.execPath, bin); }
+}
+
+// runs: listing.json. get <other>: details.json. get --verbose <run> while its process lives: polls.json, one per call.
+// Any other get <run>: the next of statuses.json as { status }, then final.json. cancel and abandon fail on their .fail flag.
+// run: prints its log path and waits run.ms, or until hb ends it. argv.jsonl logs every call.
+const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
+  const fs = require('fs'), path = require('path');
+  const f = (n) => path.join(${JSON.stringify(STATE)}, n), has = (n) => fs.existsSync(f(n));
+  const json = (n, d) => (has(n) ? JSON.parse(fs.readFileSync(f(n), 'utf8')) : d);
+  const out = (o) => { fs.writeSync(1, JSON.stringify(o)); process.exit(0); };
+  const alive = () => { try { process.kill(json('run.pid'), 0); return true; } catch { return false; } };
+  const args = process.argv.slice(2);
+  const [sub, id] = args;
+  fs.appendFileSync(f('argv.jsonl'), JSON.stringify(args) + '\\n');
+  if (sub === 'status') out({ runs: [] });
+  if (sub === 'runs') out(json('listing.json', { runs: [] }));
+  if (sub === 'get' && id !== ${JSON.stringify(RUN)}) out(json('details.json', {})[id] ?? {});
+  if (sub === 'get' && args.includes('--verbose') && has('run.pid') && alive()) {
+    const polls = json('polls.json', [{ nodes: [] }]);
+    const n = json('poll.n', 0);
+    fs.writeFileSync(f('poll.n'), String(n + 1));
+    out(polls[Math.min(n, polls.length - 1)]);
+  }
+  const statuses = json('statuses.json', []);
+  if (sub === 'get' && !args.includes('--verbose') && statuses.length) {
+    fs.writeFileSync(f('statuses.json'), JSON.stringify(statuses.slice(1)));
+    out({ status: statuses[0] });
+  }
+  if (sub === 'get') out(json('final.json', {}));
+  if (['cancel', 'abandon'].includes(sub) && has(sub + '.fail')) { fs.writeSync(2, sub + ' refused'); process.exit(1); }
+  if (sub === 'run') {
+    fs.writeFileSync(f('run.pid'), String(process.pid));
+    fs.writeSync(1, 'run log logs/' + ${JSON.stringify(RUN)} + '.jsonl\\n');
+    const end = Date.now() + json('run.ms', 0);
+    while (Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+  process.exit(0);
+}
+`;
+const shim = path.join(root, 'shim.cjs');
+fs.writeFileSync(shim, SHIM);
+const env = { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
+const previous = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+Object.assign(process.env, env);
+after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+
+const put = (name, value) => writeJson(path.join(STATE, name), value);
+const calls = (sub) => {
+  const f = path.join(STATE, 'argv.jsonl');
+  const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  return sub ? all.filter((a) => a[0] === sub) : all;
+};
+const hb = (args, cwd) => spawnSync(process.execPath, [HB, ...args], { cwd, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '' } });
+
+// Archon 0.13.2's verbose node shape: execution.node.kind and execution.spend with a source per figure.
+const NA = { source: 'unavailable', reason: 'not_applicable' };
+const spendOf = (usd, tokens) => ({
+  tokens: tokens == null ? { source: 'unavailable', reason: 'unsupported' } : { source: 'provider', value: { input: tokens - 10, output: 10, cacheRead: Math.floor(tokens / 2), cacheWrite: 1 } },
+  costUsd: usd == null ? { source: 'unavailable', reason: 'unsupported' } : { source: 'provider', value: usd },
+});
+const node = (nodeId, kind, { usd, tokens, state = 'completed', start = 0, error } = {}) => ({
+  nodeId, state, startedAt: new Date(Date.UTC(2026, 10, 5, 12, 0, start)).toISOString(), durationMs: 1000, ...(error && { error }),
+  execution: { node: { id: nodeId, kind }, spend: kind === 'exec' ? { tokens: NA, costUsd: NA } : spendOf(usd, tokens) },
+});
+const agent = (id, usd, tokens, o = {}) => node(id, 'agent', { usd, tokens, ...o });
+const gate = { nodeId: 'gate', state: 'completed' };
+
+// --- limits.mjs, pure ---
+
+describe('limits', () => {
+  test('defaults, merge over them and validation that names the key', () => {
+    assert.deepEqual(DEFAULT_LIMITS, { runUsd: 30, runTokens: 60000000, stepUsd: 10, dayUsd: 1000, dayTokens: 1500000000 });
+    assert.deepEqual(resolveLimits(), DEFAULT_LIMITS);
+    assert.deepEqual(resolveLimits({ runUsd: 12.5 }), { ...DEFAULT_LIMITS, runUsd: 12.5 });
+    for (const v of [0, -1, '10', null, Infinity, NaN, true]) {
+      assert.throws(() => resolveLimits({ dayUsd: v }), /^Error: harness\.json: limits\.dayUsd must be a positive finite number/);
+    }
+    assert.throws(() => resolveLimits({ foo: 1 }), /harness\.json: limits\.foo is not a limit/);
+    assert.throws(() => resolveLimits({ stepUsd: 31 }), /harness\.json: limits\.stepUsd \(31\) must not exceed limits\.runUsd \(30\)/);
+    for (const v of [null, [], 'x']) assert.throws(() => resolveLimits(v), /harness\.json: limits must be an object/);
+  });
+
+  test('runSpend counts provider-reported AI nodes only and lists finished unmetered ones', () => {
+    const s = runSpend({ nodes: [
+      node('provenance', 'exec'),
+      agent('plan', 2.25, 1000),
+      agent('quiet', null, null, { start: 5 }),
+      agent('review', null, 500, { start: 10 }),
+      node('implement', 'loop', { usd: 1, tokens: 300, start: 20 }),
+      agent('busy', null, null, { state: 'running', start: 30 }),
+      { nodeId: 'old', state: 'completed' },
+    ] });
+    assert.deepEqual(s, {
+      usd: 3.25, tokens: 1800, last: 'implement', unmetered: ['quiet'],
+      nodes: { plan: { usd: 2.25, tokens: 1000 }, review: { usd: 0, tokens: 500 }, implement: { usd: 1, tokens: 300 } },
+    });
+    assert.deepEqual(runSpend({ nodes: [node('a', 'exec'), { nodeId: 'b', state: 'failed' }] }), { usd: 0, tokens: 0, nodes: {}, unmetered: [], last: null });
+  });
+
+  test('daySpend counts this local day only, sums runs without totals from their nodes, and none on a scope fallback', () => {
+    const now = new Date(2026, 10, 5, 15, 0);
+    const day = (h, m = 0, s = 0, d = 5) => new Date(2026, 10, d, h, m, s).toISOString();
+    const listing = { scopeFallback: false, runs: [
+      { id: 'a', started_at: day(9), metadata: { total_tokens_in: 1000, total_tokens_out: 200, total_cost_usd: 1.5 } },
+      { id: 'b', started_at: day(0), metadata: {} },
+      { id: 'c', started_at: day(23, 59, 59, 4), metadata: { total_tokens_in: 9e9, total_tokens_out: 0, total_cost_usd: 9e9 } },
+      { id: 'd', started_at: day(14), metadata: { total_tokens_in: 50, total_tokens_out: 5 } },
+    ] };
+    const asked = [];
+    const get = (id) => { asked.push(id); return { nodes: [agent('x', 2, 300)] }; };
+    assert.deepEqual(daySpend(listing, get, now), { usd: 3.5, tokens: 1555, runs: 3 });
+    assert.deepEqual(asked, ['b']);
+    assert.deepEqual(daySpend({ ...listing, scopeFallback: true }, () => assert.fail('no detail'), now), { usd: 0, tokens: 0, runs: 0 });
+  });
+
+  test('overLimit, capStop, dayRefusal and the doctor line', () => {
+    const L = DEFAULT_LIMITS;
+    const run = (usd, tokens, last = 'x') => ({ usd, tokens, last });
+    assert.equal(overLimit({ run: run(29.99, 0) }, L), null);
+    assert.equal(overLimit({ run: run(30, 0) }, L), 'run limit $30.00 of $30.00 reached after step x');
+    assert.equal(overLimit({ run: run(1, 60000000) }, L), 'run limit 60000000 of 60000000 tokens reached after step x');
+    const dayBefore = { usd: 990, tokens: 0 };
+    assert.equal(overLimit({ run: run(10, 0), dayBefore }, L), 'daily limit $1000.00 of $1000.00 reached after step x');
+    assert.equal(overLimit({ run: run(10, 0), dayBefore }, L, { day: false }), null);
+    assert.equal(overLimit({ run: run(0, 1), dayBefore: { usd: 0, tokens: 1499999999 } }, L), 'daily limit 1500000000 of 1500000000 tokens reached after step x');
+    assert.equal(capStop([agent('a', 1, 1, { state: 'failed', error: 'Claude stopped: exceeded cost cap of $0.02.' })]), 'step a reached its $0.02 cap');
+    assert.equal(capStop([agent('a', 1, 1, { state: 'failed', error: 'other' })]), null);
+    assert.equal(dayRefusal({ usd: 999.99, tokens: 0, runs: 2 }, L), null);
+    assert.match(dayRefusal({ usd: 0, tokens: 1500000000, runs: 2 }, L), /1500000000 of 1500000000 tokens, across 2 runs/);
+    assert.equal(spendLine({ usd: 0, tokens: 0, runs: 0 }, L), 'spend today $0.00 of $1000.00, 0 of 1500000000 tokens, 0 runs');
+  });
+});
+
+// --- build ---
+
+const FLOW = 'name: w\ndescription: spend fixture\nprovider: {{provider}}\nmodel: {{model}}\nnodes:\n  - id: gate # hb:gate\n    bash: echo ok\n';
+
+// A small project: the repo's policy, one bash-only workflow and, with tool, the pinned Archon pointing at the stand-in.
+function tiny({ limits, extend, workflows = true, tool = false } = {}) {
+  const dir = fs.mkdtempSync(path.join(root, 'tiny-'));
+  writeFile(path.join(dir, 'flows/w/w.yaml'), FLOW);
+  const m = {
+    ...(extend ? { extends: extend } : {}), name: 'spend', version: '1.0.0', agents: ['claude'],
+    archon: { provider: 'claude', model: 'm', effort: 'low' },
+    components: {
+      policy: { kind: 'policy', source: { type: 'local', path: local('policy') } },
+      ...(workflows && { workflows: { kind: 'workflows', source: { type: 'local', path: 'flows' } } }),
+      ...(tool && { archon: { kind: 'tool', source: repoArchon.source, assets: { [plat]: NODE }, bin: { [plat]: NODE } } }),
+    },
+    ...(limits && { limits }),
+  };
+  writeJson(path.join(dir, 'harness.json'), m);
+  if (tool) writeJson(path.join(dir, 'harness.lock.json'), { lockVersion: 1, components: { archon: repoArchon } });
+  return dir;
+}
+const setLimits = (dir, limits) => {
+  const m = readJson(path.join(dir, 'harness.json'));
+  writeJson(path.join(dir, 'harness.json'), { ...m, limits });
+};
+
+// The builds do not touch the stand-in's state, so they run beside the runs, which run one at a time.
+describe('builds beside runs', { concurrency: true }, () => {
+  describe('the release copy of the limits', { concurrency: false }, () => {
+    test('a release has the defaults, or the base profile and the project merged key by key', async () => {
+      const plain = await buildRelease(tiny());
+      assert.deepEqual(readJson(path.join(plain.dir, LIMITS_FILE)), { runUsd: 30, runTokens: 60000000, stepUsd: 10, dayUsd: 1000, dayTokens: 1500000000 });
+      const profile = fs.mkdtempSync(path.join(root, 'profile-'));
+      writeJson(path.join(profile, 'harness.json'), { name: 'base', version: '0.1.0', limits: { dayUsd: 100 }, components: {} });
+      const merged = await buildRelease(tiny({ extend: profile, limits: { runUsd: 10 } }));
+      assert.deepEqual(readJson(path.join(merged.dir, LIMITS_FILE)), { ...DEFAULT_LIMITS, dayUsd: 100, runUsd: 10 });
+    });
+
+    test('a bad limit fails the build, names the key and writes no release', async () => {
+      const bad = [['runUsd', '0'], ['runUsd', '-1'], ['dayUsd', '"10"'], ['dayTokens', 'null'], ['runTokens', '1e999'], ['foo', '1'], ['stepUsd', '31']];
+      for (const [key, raw] of bad) {
+        const dir = tiny();
+        const text = fs.readFileSync(path.join(dir, 'harness.json'), 'utf8').replace(/\n}\n?$/, `,\n  "limits": { "${key}": ${raw} }\n}\n`);
+        fs.writeFileSync(path.join(dir, 'harness.json'), text);
+        await assert.rejects(buildRelease(dir), new RegExp(`limits\\.${key}`), `${key}: ${raw}`);
+        assert.ok(!fs.existsSync(path.join(dir, '.harness/build')), `${key}: ${raw} wrote a release`);
+        assert.ok(!fs.existsSync(path.join(dir, 'harness.lock.json')), `${key}: ${raw} wrote a lock`);
+      }
+    });
+
+    test('every limit is in the content hash, with or without a workflows component', async () => {
+      for (const workflows of [true, false]) {
+        const dir = tiny({ workflows });
+        const out = path.join(dir, 'out');
+        const content = async () => readJson(path.join((await buildRelease(dir, { outDir: fs.mkdtempSync(path.join(out, '-')) })).dir, 'release.json')).content;
+        fs.mkdirSync(out);
+        const base = await content();
+        assert.ok(fs.existsSync(path.join(out, fs.readdirSync(out)[0], `spend-1.0.0/${LIMITS_FILE}`)), `workflows ${workflows}: no limits file`);
+        for (const limits of workflows ? [{ dayTokens: 2e9 }, { stepUsd: 5 }] : [{ dayUsd: 5 }]) {
+          setLimits(dir, limits);
+          assert.notEqual(await content(), base, `workflows ${workflows}: ${JSON.stringify(limits)}`);
+        }
+      }
+    });
+  });
+
+  describe('the step cap', { concurrency: false }, () => {
+    const yaml = (provider, nodes) => `name: x\nprovider: ${provider}\nnodes:\n${nodes}`;
+    const caps = (text) => Object.fromEntries(parseNodes(text).nodes.map((n) => [n.id, text.split('\n')[n.keys.find((k) => k.name === 'maxBudgetUsd')?.line]?.trim() ?? null]));
+    const NODES = [
+      '  - id: p\n    prompt: hi',
+      '  - id: c\n    command: do-it',
+      '  - id: b\n    bash: echo',
+      '  - id: l\n    loop:\n      prompt: again\n      until_bash: "true"',
+      '  - id: own-codex\n    provider: codex\n    prompt: hi',
+      '  - id: own-claude\n    provider: "claude"\n    prompt: hi',
+      '  - id: lower\n    maxBudgetUsd: 2\n    prompt: hi',
+      '  - id: higher\n    maxBudgetUsd: 50\n    prompt: hi',
+    ].join('\n');
+
+    test('Claude prompt and command nodes get it; bash, loop and Codex nodes do not; a lower cap stays', () => {
+      assert.deepEqual(caps(capSteps(yaml('claude', NODES), 'claude', 10)), {
+        p: 'maxBudgetUsd: 10', c: 'maxBudgetUsd: 10', b: null, l: null, 'own-codex': null, 'own-claude': 'maxBudgetUsd: 10', lower: 'maxBudgetUsd: 2', higher: 'maxBudgetUsd: 10',
+      });
+      assert.deepEqual(caps(capSteps(yaml('codex', NODES), 'codex', 10)), {
+        p: null, c: null, b: null, l: null, 'own-codex': null, 'own-claude': 'maxBudgetUsd: 10', lower: 'maxBudgetUsd: 2', higher: 'maxBudgetUsd: 50',
+      });
+    });
+
+    test('inline comments do not hide a provider or raise a lower cap', () => {
+      const commented = [
+        '  - id: own-claude\n    provider: claude # the reviewer\n    prompt: hi',
+        '  - id: own-codex\n    provider: "codex" # the builder\n    prompt: hi',
+        '  - id: lower\n    maxBudgetUsd: 0.02 # probe\n    prompt: hi',
+        "  - id: quoted\n    maxBudgetUsd: '3' # quoted\n    prompt: hi",
+        '  - id: higher\n    maxBudgetUsd: 50 # too much\n    prompt: hi',
+      ].join('\n');
+      assert.deepEqual(caps(capSteps(yaml('codex', commented), 'codex', 10)), {
+        'own-claude': 'maxBudgetUsd: 10', 'own-codex': null, lower: 'maxBudgetUsd: 0.02 # probe', quoted: "maxBudgetUsd: '3' # quoted", higher: 'maxBudgetUsd: 50 # too much',
+      });
+      assert.deepEqual(caps(capSteps(yaml('claude', commented), 'claude', 10)), {
+        'own-claude': 'maxBudgetUsd: 10', 'own-codex': null, lower: 'maxBudgetUsd: 0.02 # probe', quoted: "maxBudgetUsd: '3' # quoted", higher: 'maxBudgetUsd: 10',
+      });
+    });
+
+    test('the shipped workflows: every Claude prompt node in every round, no loop or bash node, and Archon validates them', async (t) => {
+      const WORKFLOWS = ['harness-task', 'harness-groom', 'harness-adjudicate'];
+      const build = async (provider) => {
+        const dir = fs.mkdtempSync(path.join(root, `shipped-${provider}-`));
+        writeJson(path.join(dir, 'harness.json'), {
+          name: 'shipped', version: '1.0.0', agents: ['claude', 'codex'],
+          archon: { provider, model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing', 'ds-ship', 'ds-before-ship'] },
+          components: {
+            policy: { kind: 'policy', source: { type: 'local', path: local('policy') } },
+            workflows: { kind: 'workflows', source: { type: 'local', path: local('workflows') }, include: ['.shared', ...WORKFLOWS] },
+          },
+        });
+        return (await buildRelease(dir, { outDir: path.join(dir, 'out') })).dir;
+      };
+      const text = (rel, w) => fs.readFileSync(path.join(rel, 'archon/harness', w, `${w}.yaml`), 'utf8');
+      const [claude, codex] = await Promise.all([build('claude'), build('codex')]);
+      for (const w of WORKFLOWS) {
+        const { lines, nodes } = parseNodes(text(claude, w));
+        const has = (n, k) => n.keys.some((x) => x.name === k);
+        for (const n of nodes) {
+          const cap = n.keys.find((k) => k.name === 'maxBudgetUsd');
+          const ai = (has(n, 'prompt') || has(n, 'command')) && !n.loop;
+          assert.equal(cap ? lines[cap.line].trim() : null, ai ? 'maxBudgetUsd: 10' : null, `${w}: ${n.id}`);
+        }
+        assert.ok(nodes.some((n) => /-r2$/.test(n.id) && has(n, 'maxBudgetUsd')) || w === 'harness-adjudicate', `${w}: a later round has the cap`);
+        assert.ok(!text(codex, w).includes('maxBudgetUsd'), `${w} on codex`);
+      }
+      assert.ok(parseNodes(text(claude, 'harness-task')).nodes.find((n) => n.id === 'implement').loop);
+
+      const archon = path.join(os.homedir(), '.dev-harness/tools/archon', repoArchon.version, repoArchon.assets[plat]?.name ?? '');
+      if (!fs.existsSync(archon)) { t.skip(`the pinned Archon is not installed at ${archon}`); return; }
+      const project = fs.mkdtempSync(path.join(root, 'validate-'));
+      spawnSync('git', ['init', '-q', project]);
+      fs.cpSync(path.join(claude, 'archon/harness'), path.join(project, '.archon/workflows/harness'), { recursive: true });
+      // The skills the nodes name, as project skills, so Archon has no host-directory warning to give.
+      const named = new Set(WORKFLOWS.flatMap((w) => [...text(claude, w).matchAll(/^ +skills: \[(.*)\]$/gm)].flatMap((m) => m[1].split(',').map((x) => x.trim()))));
+      for (const s of named) writeFile(path.join(project, '.claude/skills', s, 'SKILL.md'), `---\nname: ${s}\ndescription: stub\n---\nstub\n`);
+      const validate = (w) => new Promise((resolve) => {
+        const child = spawn(archon, ['validate', 'workflows', w, '--cwd', project], { env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' } });
+        let output = '';
+        child.stdout.on('data', (d) => { output += d; });
+        child.stderr.on('data', (d) => { output += d; });
+        child.on('close', (status) => resolve({ w, status, output }));
+      });
+      // One at a time: three Archon processes at once add load the other test files' timeouts feel.
+      for (const w of WORKFLOWS) {
+        const { status, output } = await validate(w);
+        assert.equal(status, 0, `${w}: ${output}`);
+        assert.ok(!/WARN|maxBudgetUsd/.test(output), `${w}: ${output}`);
+      }
+    });
+  });
+
+  // --- hb run with the stand-in ---
+  describe('with the stand-in', { concurrency: false }, () => {
+
+    // A hand-made project on release 'test', whose single gate is node `gate` of workflow w.
+    const p = path.join(root, 'project');
+    const wt = path.join(root, 'wt');
+    const ARTIFACTS = path.join(root, 'artifacts/runs', RUN);
+    const REL = path.join(p, '.harness/releases/test');
+    fs.mkdirSync(wt, { recursive: true });
+    fs.mkdirSync(REL, { recursive: true });
+    spawnSync('git', ['init', '-q', '-b', 'main', p]);
+    writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
+    writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
+    writeJson(path.join(REL, 'release.json'), { id: 'test', gates: { w: ['gate'] }, tools: { archon: { version: 'test', bin: { [plat]: NODE } } } });
+
+    const limitsFile = path.join(REL, LIMITS_FILE);
+    const useLimits = (own) => (own ? writeJson(limitsFile, { ...DEFAULT_LIMITS, ...own }) : fs.rmSync(limitsFile, { force: true }));
+    const detail = (status, nodes) => ({ id: RUN, workflow_name: 'w', status, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), working_path: wt, nodes, metadata: {}, started_at: '2026-11-05T12:00:00.000Z', completed_at: '2026-11-05T12:05:00.000Z' });
+    const today = (id, usd, tokens = 0) => ({ id, workflow_name: 'w', status: 'completed', started_at: new Date().toISOString(), metadata: { total_tokens_in: tokens, total_tokens_out: 0, total_cost_usd: usd } });
+    const runsLog = () => fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+
+    // Runs w in this process with a fast poll; stderr lines are kept.
+    async function go(t, { polls = [{ nodes: [] }], final, ms = 0 } = {}) {
+      put('polls.json', polls.map((d) => ({ status: 'running', ...d })));
+      put('final.json', final);
+      put('run.ms', ms);
+      const errors = [];
+      t.mock.method(console, 'error', (m) => errors.push(String(m)));
+      t.mock.method(console, 'log', () => {});
+      const r = await runWorkflow(p, 'w', 'x', { noWorktree: true, signals: new EventEmitter(), queryTimeout: 5000, pollMs: 50 });
+      t.mock.restoreAll();
+      return { r, errors, stopped: errors.filter((e) => /stopped:/.test(e)) };
+    }
+
+    // Each run below reuses one run id, so its stand-in state and runs.jsonl start empty.
+    const fresh = () => {
+      fs.rmSync(STATE, { recursive: true, force: true });
+      fs.mkdirSync(STATE);
+      fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
+    };
+    beforeEach(() => {
+      fresh();
+      fs.rmSync(ARTIFACTS, { recursive: true, force: true });
+      fs.mkdirSync(ARTIFACTS, { recursive: true });
+      useLimits(null);
+    });
+
+    describe('the spend watch', () => {
+      test('a run reaching runUsd while it goes is cancelled once, blocked, and runs.jsonl holds the reason', async (t) => {
+        useLimits({ runUsd: 1, stepUsd: 1 });
+        const nodes = [agent('first', 0.4, 100), agent('second', 0.7, 200, { start: 5 })];
+        const { r, stopped } = await go(t, { polls: [{ nodes: nodes.slice(0, 1) }, { nodes }], final: detail('cancelled', nodes), ms: 20000 });
+        const reason = 'run limit $1.10 of $1.00 reached after step second';
+        // hb ends its Archon process, then cancels the run; Archon reports it cancelled, so nothing is abandoned.
+        assert.deepEqual(calls('cancel'), [['cancel', RUN]]);
+        assert.equal(calls('abandon').length, 0);
+        assert.deepEqual(stopped, [`hb: stopped: ${reason}`]);
+        assert.equal(r.verdict, 'blocked');
+        assert.ok(r.problems.includes(`spend limit: ${reason}`), r.problems.join('; '));
+        assert.equal(r.stopped, reason);
+        assert.equal(runsLog().filter((l) => l.run === RUN).at(-1).stopped, reason);
+        const record = readJson(path.join(ARTIFACTS, 'run-record.json'));
+        assert.deepEqual(record.spend, { usd: 1.1, tokens: 300, nodes: { first: { usd: 0.4, tokens: 100 }, second: { usd: 0.7, tokens: 200 } }, unmetered: [] });
+        assert.deepEqual(record.limits, { ...DEFAULT_LIMITS, runUsd: 1, stepUsd: 1 });
+        assert.equal(record.stopped, reason);
+        const verdictLine = runsLog().at(-1);
+        assert.deepEqual([verdictLine.verdict, verdictLine.usd, verdictLine.tokens, verdictLine.stopped], ['blocked', 1.1, 300, reason]);
+
+        // hb run --check reads the same reason from runs.jsonl and exits 1.
+        const check = hb(['run', '--check', RUN, '--as', 'test:me', '--project', p], p);
+        assert.equal(check.status, 1, check.stderr);
+        const summary = JSON.parse(check.stdout);
+        assert.equal(summary.verdict, 'blocked');
+        assert.equal(summary.stopped, reason);
+        assert.ok(summary.problems.includes(`spend limit: ${reason}`));
+      });
+
+      test('a Codex-shaped run reaching runTokens is stopped with the reason in tokens; a run Archon keeps running is reported', async (t) => {
+        useLimits({ runTokens: 1000 });
+        put('cancel.fail', true);
+        put('abandon.fail', true);
+        put('statuses.json', ['running', 'running']);
+        const nodes = [agent('review', null, 1200)];
+        const { r, stopped, errors } = await go(t, { polls: [{ nodes }], final: detail('completed', [...nodes, gate]), ms: 20000 });
+        const reason = 'run limit 1200 of 1000 tokens reached after step review';
+        assert.deepEqual(stopped, [`hb: stopped: ${reason}`]);
+        assert.deepEqual(errors.filter((e) => /could not stop/.test(e)).map((e) => e.split(';')[0]), [`hb: could not stop run ${RUN}: Archon reports it running`]);
+        assert.deepEqual(calls().filter((c) => ['cancel', 'abandon'].includes(c[0])), [['cancel', RUN], ['abandon', RUN]]);
+        assert.equal(r.verdict, 'blocked');
+        assert.ok(r.problems.includes(`spend limit: ${reason}`));
+      });
+
+      test('a run that crosses the limit in its last step is blocked from the final detail without a cancel; just under passes', async (t) => {
+        useLimits({ runUsd: 1, stepUsd: 1 });
+        const first = agent('first', 0.5, 10);
+        let { r } = await go(t, { polls: [{ nodes: [first] }], final: detail('completed', [first, agent('second', 0.6, 10, { start: 5 }), gate]), ms: 200 });
+        const reason = 'run limit $1.10 of $1.00 reached after step second';
+        assert.equal(calls('cancel').length, 0);
+        assert.equal(r.verdict, 'blocked');
+        assert.ok(r.problems.includes(`spend limit: ${reason}`));
+        assert.equal(r.stopped, reason);
+        // With runs.jsonl gone, --check finds the same reason in the final detail alone.
+        fs.rmSync(path.join(p, '.harness/runs.jsonl'));
+        t.mock.method(console, 'error', () => {});
+        assert.equal((await checkRun(p, RUN, 'test:me')).stopped, reason);
+
+        // Just under the limit passes; a paused run at its limit is blocked, not paused.
+        fresh();
+        put('final.json', detail('completed', [first, agent('second', 0.49, 10, { start: 5 }), gate]));
+        r = await checkRun(p, RUN, 'test:me');
+        assert.equal(r.verdict, 'passed', r.problems.join('; '));
+        assert.equal(r.stopped, null);
+        fresh();
+        put('final.json', detail('paused', [first, agent('second', 0.6, 10, { start: 5 })]));
+        r = await checkRun(p, RUN, 'test:me');
+        assert.equal(r.verdict, 'blocked');
+        t.mock.restoreAll();
+      });
+
+      test('today\'s earlier spend plus the run reaching dayUsd cancels it; a run under every limit is untouched', async (t) => {
+        put('listing.json', { runs: [today('earlier', 990)] });
+        // As Archon 0.13.2 does with a foreground run: the cancel is refused, the abandon cancels it.
+        put('cancel.fail', true);
+        put('statuses.json', ['running']);
+        const nodes = [agent('first', 15, 10)];
+        const { r, stopped, errors } = await go(t, { polls: [{ nodes }], final: detail('cancelled', nodes), ms: 20000 });
+        assert.deepEqual(stopped, ['hb: stopped: daily limit $1005.00 of $1000.00 reached after step first']);
+        assert.deepEqual(calls().filter((c) => ['cancel', 'abandon'].includes(c[0])), [['cancel', RUN], ['abandon', RUN]]);
+        assert.equal(errors.filter((e) => /could not stop/.test(e)).length, 0);
+        assert.equal(r.status, 'cancelled');
+        assert.equal(r.verdict, 'blocked');
+
+        fresh();
+        const under = [agent('first', 5, 10)];
+        const a = await go(t, { polls: [{ nodes: under }], final: detail('completed', [...under, gate]), ms: 300 });
+        assert.equal(calls('cancel').length, 0);
+        assert.ok(calls('get').filter((c) => c.includes('--verbose')).length > 1, 'the run was polled');
+        // The same run without any spend in Archon's record: the verdict and problems do not change.
+        fresh();
+        put('final.json', detail('completed', [{ nodeId: 'first', state: 'completed' }, gate]));
+        t.mock.method(console, 'error', () => {});
+        const b = await checkRun(p, RUN, 'test:me');
+        t.mock.restoreAll();
+        assert.deepEqual([a.r.verdict, a.r.problems], [b.verdict, b.problems]);
+        assert.deepEqual([a.r.verdict, a.r.problems, a.r.exitCode], ['passed', [], 0]);
+      });
+
+      test('a step stopped at its cap is reported from Archon\'s node error alone', async (t) => {
+        const capped = agent('first', 0.03, 10, { state: 'failed', error: 'Claude Code stopped: exceeded cost cap of $0.02.' });
+        put('final.json', detail('failed', [capped, { nodeId: 'gate', state: 'skipped' }]));
+        t.mock.method(console, 'error', () => {});
+        const r = await checkRun(p, RUN, 'test:me');
+        assert.equal(r.verdict, 'blocked');
+        assert.ok(r.problems.includes('spend limit: step first reached its $0.02 cap'), r.problems.join('; '));
+      });
+
+      test('a run on a missing or tampered release keeps its provenance problems and reads no limits from it', () => {
+        const over = agent('first', 31, 10);
+        const verify = (release, nodes) => {
+          fresh();
+          writeJson(path.join(ARTIFACTS, 'provenance.json'), { release });
+          put('final.json', detail('completed', [...nodes, gate]));
+          return verifyRun(p, RUN, 'w');
+        };
+        // Missing: the defaults would stop $31, but no limits are assumed for a release that is not there.
+        let r = verify('gone-1.0.0', [over]);
+        assert.ok(r.problems.some((x) => x.startsWith('release gone-1.0.0 named in provenance.json is not installed')), r.problems.join('; '));
+        assert.deepEqual([r.verdict, r.stopped, r.limits, r.spend.usd], ['blocked', null, null, 31]);
+        // Archon's own cap error still counts, because it does not depend on the release.
+        r = verify('gone-1.0.0', [agent('first', 0.03, 10, { state: 'failed', error: 'exceeded cost cap of $0.02.' })]);
+        assert.equal(r.stopped, 'step first reached its $0.02 cap');
+
+        // Tampered: its limits file is unreadable and would stop anything; it is never read.
+        const dir = path.join(p, '.harness/releases/tampered-1.0.0');
+        writeJson(path.join(dir, 'release.json'), { id: 'tampered-1.0.0', content: 'not the hash', gates: { w: ['gate'] }, tools: {} });
+        writeFile(path.join(dir, LIMITS_FILE), '{ "runUsd": 0.01, oops');
+        r = verify('tampered-1.0.0', [agent('first', 1, 10)]);
+        assert.ok(r.problems.some((x) => x.startsWith('release tampered-1.0.0 named in provenance.json does not match its content hash')), r.problems.join('; '));
+        assert.deepEqual([r.verdict, r.stopped, r.limits], ['blocked', null, null]);
+        fs.rmSync(dir, { recursive: true });
+      });
+    });
+
+    describe('the daily limit at start', () => {
+      for (const [what, run] of [['dayUsd', today('a', 1000)], ['dayTokens', today('a', 0, 1500000000)]]) {
+        test(`hb run refuses before any workflow run once today reaches ${what}`, () => {
+          put('listing.json', { runs: [run, { ...today('old', 5000), started_at: new Date(Date.now() - 86400000 * 2).toISOString() }] });
+          const r = hb(['run', 'w', 'x', '--no-worktree', '--project', p], p);
+          assert.equal(r.status, 1, r.stderr);
+          assert.equal(calls('run').length, 0);
+          for (const s of [what === 'dayUsd' ? '$1000.00 of $1000.00' : '1500000000 of 1500000000 tokens', 'across 1 runs', 'after local midnight', 'limits.dayUsd or limits.dayTokens', 'hb build --bump patch and hb apply']) {
+            assert.ok(r.stderr.includes(s), `${s}: ${r.stderr}`);
+          }
+        });
+      }
+
+      test('a scope-fallback listing counts nothing; the summary shows spend and unmetered steps; defaults without a limits file', () => {
+        put('listing.json', { scopeFallback: true, runs: [today('other', 5000)] });
+        put('final.json', detail('completed', [agent('plan', 0.5, 100), agent('quiet', null, null, { start: 5 }), gate]));
+        const r = hb(['run', 'w', 'x', '--no-worktree', '--project', p], p);
+        assert.equal(calls('run').length, 1);
+        assert.equal(r.status, 0, r.stderr);
+        const summary = JSON.parse(r.stdout);
+        assert.deepEqual(summary.spend, { usd: 0.5, tokens: 100 });
+        assert.equal(summary.stopped, null);
+        assert.match(r.stderr, /^unmetered steps: quiet$/m);
+        assert.deepEqual(readJson(path.join(ARTIFACTS, 'run-record.json')).limits, DEFAULT_LIMITS);
+      });
+    });
+
+    describe('doctor and receipts', () => {
+      test('todaySpend matches the listing; the doctor prints it, or why it is unavailable', (t) => {
+        put('listing.json', { runs: [today('a', 1.25, 300), { id: 'b', started_at: new Date().toISOString(), metadata: {} }] });
+        put('details.json', { b: { nodes: [agent('x', 0.75, 200)] } });
+        useLimits({ dayUsd: 50 });
+        const spend = todaySpend(p);
+        assert.deepEqual(spend, { usd: 2, tokens: 500, runs: 2, dayUsd: 50, dayTokens: 1500000000 });
+        const out = [];
+        t.mock.method(console, 'log', (m) => out.push(String(m)));
+        const report = { project: p, active: 'test', previous: null, backlog: { state: 'not installed' }, components: [], warnings: [], drift: [] };
+        printDoctor({ ...report, spend });
+        printDoctor({ ...report, spend: { unavailable: 'Archon is not installed; run: hb tools' } });
+        t.mock.restoreAll();
+        assert.ok(out.includes('spend today $2.00 of $50.00, 500 of 1500000000 tokens, 2 runs'), out.join('\n'));
+        assert.ok(out.includes('spend unavailable: Archon is not installed; run: hb tools'));
+      });
+
+      test('a harness-task run receipt carries spend and stopped', () => {
+        const record = { workflow: 'harness-task', run: RUN, verdict: 'blocked', nodes: {}, provenance: { task: 'Backlog task DH-1 x', release: 'r', baseline: 'b' }, spend: { usd: 1.5, tokens: 20, nodes: {}, unmetered: [] }, stopped: 'run limit $1.50 of $1.00 reached after step plan' };
+        const { batch } = buildBatch(record, { actor: 'claude:x', artifacts: ARTIFACTS, status: { claim: null, batchBaseline: 'b' }, head: 'h', tree: 't' });
+        const run = batch.receipts.find((r) => r.type === 'run');
+        assert.deepEqual([run.spend, run.stopped], [{ usd: 1.5, tokens: 20 }, record.stopped]);
+      });
+    });
+
+    // --- a limit change through build and apply ---
+
+    // hb apply is buildRelease then install; both run in this process.
+    test('a changed limit needs a new release; the daily refusal follows the active release', async (t) => {
+      const dir = tiny({ tool: true });
+      spawnSync('git', ['init', '-q', '-b', 'main', dir]);
+      const apply = async () => install(dir, (await buildRelease(dir)).dir);
+      await apply();
+      assert.deepEqual(readJson(path.join(dir, '.archon/workflows/harness/.shared/limits.json')), DEFAULT_LIMITS);
+      const active = fs.readFileSync(path.join(dir, '.harness/active.json'), 'utf8');
+
+      put('listing.json', { runs: [today('a', 1500)] });
+      put('final.json', detail('completed', [gate]));
+      t.mock.method(console, 'error', () => {});
+      t.mock.method(console, 'log', () => {});
+      const run = () => runWorkflow(dir, 'w', 'x', { noWorktree: true, signals: new EventEmitter(), queryTimeout: 5000 });
+      await assert.rejects(run(), /daily limit reached: today's spend for this project is \$1500\.00 of \$1000\.00/);
+      assert.equal(calls('run').length, 0);
+
+      setLimits(dir, { dayUsd: 2000 });
+      await assert.rejects(apply(), /already exists with different content; bump the version/);
+      assert.equal(fs.readFileSync(path.join(dir, '.harness/active.json'), 'utf8'), active);
+      await buildRelease(dir, { bump: 'patch' });
+      await apply();
+      assert.equal(readJson(path.join(dir, '.harness/active.json')).release, 'spend-1.0.1');
+      assert.equal(readJson(path.join(dir, '.harness/releases/spend-1.0.1', LIMITS_FILE)).dayUsd, 2000);
+      await run();
+      assert.equal(calls('run').length, 1);
+    });
+
+    test('the doctor reports spend as unavailable when Archon is not installed, and its exit code is unchanged', () => {
+      const missing = path.join(root, 'no-archon');
+      fs.cpSync(p, missing, { recursive: true });
+      writeJson(path.join(missing, '.harness/releases/test/release.json'), { id: 'test', gates: {}, components: {}, tools: { archon: { version: 'gone', bin: { [plat]: NODE } } } });
+      const cli = hb(['doctor', '--project', missing], missing);
+      assert.match(cli.stdout, /^spend unavailable: Archon is not installed; run: hb tools$/m);
+      assert.equal(cli.status, 0, cli.stderr);
+    });
+  });
+});

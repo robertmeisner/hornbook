@@ -44,6 +44,7 @@ Environment tested: Windows 11, Node 24, Claude Code 2.1.312, Codex CLI 0.165.0,
 | RTK command rewriting, Codex through Archon | Unavailable | Hooks need per-hash trust that Archon cannot grant | Decision record |
 | Design review, fresh context | Enforced | `context: fresh`, `mutates_checkout: false` | Run transcripts |
 | Independent review before merge | Enforced in `harness-task` | Review node plus final gate on verdict | Run nodes |
+| Spend limits per step, run and day | Enforced, with documented gaps | `limits` in `harness.json`, copied into the release as `.shared/limits.json`. `hb build` gives Claude prompt steps `maxBudgetUsd`; `hb run` refuses a start at the daily limit, cancels a run at its run or daily limit, and blocks a run whose final spend reaches its run limit. Codex and loop steps are not capped inside the step, and runs started outside `hb run` are counted but not stopped | `test/spend-limits.test.mjs`; live probes in the DH-41 run evidence |
 | Token and cost visibility | Partly available | Archon token totals; Codex reports no cost or resolved model | `run-record.json`, labelled unknown |
 | Shunt I/O delegation | Unavailable | Blocked prerequisites; `read-guard` is a separate substitute | `hb doctor` shows blocked |
 | One authoritative backlog, written by many agents | Enforced | Ledger branch `hb/backlog`; every write is a compare-and-swap push from the pinned task script | `backlog-claims` race test; spike with 4 processes |

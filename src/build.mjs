@@ -4,6 +4,7 @@ import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LOCK, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
+import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels } from './models.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
@@ -210,9 +211,32 @@ function sessionFallback(text, picks) {
   return { text: lines.join('\n'), fallbacks };
 }
 
+// A plain or quoted YAML scalar without its inline comment: `claude # x` is claude, `"0.02" # x` is 0.02.
+const scalar = (v) => {
+  const m = v?.match(/^(?:"([^"]*)"|'([^']*)'|(.*?))(?:\s+#.*)?$/);
+  return m ? (m[1] ?? m[2] ?? m[3]) : v;
+};
+
+// Claude stops a step at its maxBudgetUsd; Archon 0.13.2 ignores the key on loop nodes, so they do not get it.
+// A node's own provider: line wins over the workflow's. A lower cap a node already sets is kept.
+export function capSteps(text, provider, stepUsd) {
+  const { lines, nodes } = parseNodes(text);
+  for (const n of [...nodes].reverse()) {
+    const body = n.keys.find((k) => !k.claudeOnly && ['prompt', 'command'].includes(k.name));
+    if (n.loop || !body) continue;
+    if ((scalar(keyValue(lines, n, 'provider')) || provider) !== 'claude') continue;
+    const line = `${' '.repeat(n.keyIndent)}maxBudgetUsd: ${stepUsd}`;
+    const own = n.keys.find((k) => k.name === 'maxBudgetUsd' && !k.claudeOnly);
+    // Next to the prompt, so the lines after the id (depends_on, when) keep their order.
+    if (!own) lines.splice(body.line, 0, line);
+    else if (!(Number(scalar(keyValue(lines, n, 'maxBudgetUsd'))) <= stepUsd)) lines[own.line] = line;
+  }
+  return lines.join('\n');
+}
+
 // With a workflow-models.yaml, node lines and per-node skill syntax go into the source before hb_rounds expansion,
 // so every round instance inherits its logical node's provider.
-function renderWorkflows(manifest, releaseDir, tokens, mapping, agents) {
+function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd) {
   const { provider, workflowSkills = [] } = manifest.archon;
   const gates = {};
   const sessions = {};
@@ -246,6 +270,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents) {
         if (!(k in tokens)) throw new Error(`${f}: unknown token ${all}`);
         return tokens[k];
       });
+    text = capSteps(text, provider, stepUsd);
     gates[name(f)] = checkGateRules(f, text);
     sessions[name(f)] = checkSessionRules(f, text);
     writeFile(path.join(dir, f), text);
@@ -256,6 +281,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents) {
 export async function buildRelease(dir, { bump, outDir, recovery = false } = {}) {
   if (bump) bumpVersion(dir, bump);
   const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
+  const limits = resolveLimits(manifest.limits);
   const id = `${manifest.name}-${manifest.version}`;
   const out = path.resolve(outDir ?? path.join(dir, '.harness/build'), id);
   const tmp = `${out}.tmp`;
@@ -320,6 +346,8 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
   const backlog = exists(path.join(tmp, 'bin')) ? { scriptHash: treeHash(path.join(tmp, 'bin')), rules: ruleSets } : null;
   if (backlog) await checkRuleIds(tmp);
 
+  // In every release, before the hashes, so changing any limit changes the release.
+  writeJson(path.join(tmp, LIMITS_FILE), limits);
   const builder = builderIdentity();
   let gates = {};
   let sessions = {};
@@ -354,7 +382,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
     ({ gates, models, sessions, sessionFallbacks } = renderWorkflows(manifest, tmp, {
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
       releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
-    }, mapping, agents));
+    }, mapping, agents, limits.stepUsd));
   }
 
   const content = treeHash(tmp);

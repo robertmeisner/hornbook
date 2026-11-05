@@ -19,6 +19,7 @@ nodes:
         model: { type: string }
       required: [model]
       additionalProperties: false
+    maxBudgetUsd: 10
     prompt: |
       Use the x skill. Name the model you run on.
 
@@ -37,6 +38,7 @@ nodes:
     context: fresh
     mutates_checkout: false
     skills: [x]
+    maxBudgetUsd: 10
     prompt: |
       Review the change with the x skill.
 
@@ -44,6 +46,7 @@ nodes:
     depends_on: [review-r1]
     context: fresh
     mutates_checkout: false
+    maxBudgetUsd: 10
     prompt: |
       Review the change for security.
 
@@ -64,6 +67,7 @@ nodes:
     context: fresh
     mutates_checkout: false
     skills: [x]
+    maxBudgetUsd: 10
     prompt: |
       Review the change with the x skill.
 
@@ -71,6 +75,7 @@ nodes:
     depends_on: [review-r2]
     context: fresh
     mutates_checkout: false
+    maxBudgetUsd: 10
     prompt: |
       Review the change for security.
 

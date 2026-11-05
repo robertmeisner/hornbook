@@ -1,0 +1,7 @@
+{
+  "runUsd": 30,
+  "runTokens": 60000000,
+  "stepUsd": 10,
+  "dayUsd": 1000,
+  "dayTokens": 1500000000
+}

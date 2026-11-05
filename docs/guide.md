@@ -226,7 +226,9 @@ hb version
 - `hb ui` opens the workflow runs. Each loop round shows as its own branch, and rounds that were not needed are marked skipped.
 - `hb version` shows the builder version and the project's active release.
 
-Reads such as `list`, `status` and `who` reuse a fetch of the backlog made in the last 30 seconds. Set `HB_FETCH_WINDOW` to another number of seconds to change that (`0` fetches every time), or add `--no-fetch` to skip the fetch. Writes always fetch. A backlog fetch or ref update that collides with another git process in the same repository is tried again, up to five times within about two seconds. The backlog keeps a cache under `.git/hb/cache`; you may delete it at any time, for example after a git upgrade or a change to your diff settings.
+After every `hb run` and `hb run --check` that prints a summary, a table on stderr shows what each workflow step used: input (all), which already includes the cached input, cached, non-cached, output and USD. A value Archon did not report shows as `unknown`, never 0, and makes the total row partial. USD appears only where the provider reports it; token counts are not a price. `run-record.json` keeps the same numbers in `tokens`, and a `harness-task` run receipt keeps them as they were when it was first recorded, while a later `hb run --check` shows the current ones. If your `docs/costs.md` has the `<!-- hb:costs:begin -->` and `<!-- hb:costs:end -->` lines, hb then regenerates the per-task and per-run tables between them and leaves the file for you to commit. [What each step used](workflows.md#what-each-step-used) has the details.
+
+Reads such as `list`, `status` and `who` reuse a fetch of the backlog made in the last 30 seconds. Set `HB_FETCH_WINDOW` to another number of seconds to change that (`0` fetches every time), or add `--no-fetch` to skip the fetch. Writes always fetch. A backlog fetch or ref update that collides with another git process in the same repository is tried again, up to five times within about two seconds; a workflow gate's fetch of the backlog or of origin's branches is retried the same way. The backlog keeps a cache under `.git/hb/cache`; you may delete it at any time, for example after a git upgrade or a change to your diff settings.
 
 A malformed argument, for example `--as` with no value, prints `task: <message>` on stderr (here `task: --as needs a value`) and exits 1.
 
@@ -298,9 +300,42 @@ A move to a new major or minor version of an outside tool, such as Archon 0.13 t
 - **Grooming rules:** add your own as a `backlog-rules` component.
 - **Your checks:** set them in `harness.json` under `checks`.
 - **Time budgets for checks and test files:** set `testBudget: { "suiteSeconds": <n>, "fileSeconds": <n> }` in `harness.json`. The default profile sets 240 s for each check and leaves the per-file report off (`null`); this repository sets `"fileSeconds": 60`. `null` switches a report off. The verify output then prints `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s`, and `checks.json` records `durationMs`, `fileMs`, `slowCheck` and `slowFiles`. The report never fails a check. The per-file report works for Node's built-in test runner only, and adds its own `--test-reporter` options: a project whose check sets its own `--test-reporter`, or uses another runner, keeps `fileSeconds` at `null`.
-- **The model for each step:** see the next section.
+- **Spend limits:** see [Spend limits](#spend-limits).
+- **The model for each step:** see [Choosing the model for each step](#choosing-the-model-for-each-step).
 - **Jev for the two reading checks:** see [Jev mode](#jev-mode).
 - **Planned in dev-harness itself:** adding other coding tools, such as Gemini CLI, through one adapter per tool.
+
+### Spend limits
+
+A workflow run can use millions of tokens, and a broken loop keeps spending until it ends. So every run stops at a spending limit, and a project stops starting new runs once a day's spending reaches its daily limit. A mistake then costs a known amount.
+
+Set the limits under `limits` in `harness.json`, for example `"limits": { "runUsd": 10 }`. Each key is optional; a key you leave out keeps its default. Limits merge key by key, the base profile first and then the project. Each value must be a positive number, and `stepUsd` must not exceed `runUsd`; anything else fails the build with a message that names the key.
+
+| Key | Default | What it limits |
+|---|---|---|
+| `runUsd` | 30 | USD one run may use |
+| `runTokens` | 60000000 | tokens one run may use |
+| `stepUsd` | 10 | USD one Claude prompt step may use |
+| `dayUsd` | 1000 | USD this project's runs may use in one local day |
+| `dayTokens` | 1500000000 | tokens this project's runs may use in one local day |
+
+The defaults come from Archon's own record of the dev-harness runs, read on 2026-11-04. The largest run cost $16.59 (b9676e43), and the most tokens in one run were 29.3M (14842127). The largest capped step, a non-loop AI step, cost $3.17 (18c1d83c, draft-r1). The heaviest day, 2026-11-04, used at least $272.68 and 348.6M tokens across 84 runs. The run limits sit about twice above the largest run, `stepUsd` about three times above the largest capped step, and the day limits three to four times above the heaviest day.
+
+**What counts.** Tokens are input, including prompt-cache reads and writes, plus output, as Archon reports them for each step. USD is the cost the provider reports. On a subscription that figure is the API-equivalent price, not a charge. Codex reports tokens only, so on Codex steps only the token limits apply. Only AI steps count, the ones Archon records as kind `agent` or `loop`. When a finished AI step reported no usage, `hb run` prints `unmetered steps: <steps>` after its summary.
+
+**How they stop work.**
+- `hb build` gives every prompt step that runs on Claude `maxBudgetUsd: <stepUsd>`, in every round, so Claude stops a step that goes over its cap. Archon then fails the step with "exceeded cost cap", and `hb run` reports `spend limit: step <step> reached its $<cap> cap`. Loop steps do not get the cap, because Archon ignores it there.
+- While a run goes, `hb run` reads the spend of its finished steps from Archon every 15 seconds. When the run reaches `runUsd` or `runTokens`, or today's earlier spend plus the run's reaches `dayUsd` or `dayTokens`, it prints `stopped: <reason>`, ends the run's Archon process and then cancels the run in Archon, which reports it `cancelled`. Archon 0.13.2 cannot stop a foreground run from another process, hence that order; the step that was going stays `running` in Archon's record. When the run ends, it checks the final spend against the run limits once more, so a run that crosses its limit in its last step is blocked too. Either way the verdict is `blocked`, with `spend limit: <reason>` in its problems, and the summary, `run-record.json`, `.harness/runs.jsonl` and the run's backlog receipt carry the spend and the reason.
+- Before a run starts, `hb run` refuses any workflow once today's spend for this project reaches `dayUsd` or `dayTokens`. Today is the local calendar day on this machine. The count is per machine: it covers every Archon run of this project that started today on this machine, including runs still going and runs started from `hb ui` or the Archon command line, but not runs on other machines. New runs start again after local midnight.
+- `hb doctor` prints `spend today $<usd> of $<dayUsd>, <tokens> of <dayTokens> tokens, <n> runs`, or `spend unavailable: <reason>` when Archon or the active release cannot be read.
+
+**Raising a limit.** No flag or environment variable raises or skips a limit. Change it in `harness.json`, then run `hb build --bump patch` and `hb apply` (or `hb upgrade`). The limits are part of the release, so `hb apply` alone refuses the change with `already exists with different content; bump the version`. A release built before spend limits existed runs on the defaults.
+
+**Known limits.**
+- A step that does not enforce its own cap finishes before hb can stop the run, so one such step can go past the run limit. These are every Codex step and every loop step. The one loop step today is harness-task's `implement`, which is bounded by its 3 iterations; the largest recorded used $9.33 and 25.7M tokens (962bc708).
+- Runs that start together each check the daily limit at their own start and watch only their own spend, so together they can pass it by up to one run limit each.
+- A run whose last step crosses the daily limit is not blocked for it; the daily limit stops the next start.
+- Runs started from `hb ui` or the Archon command line are counted, but only `hb run` stops them.
 
 ### Choosing the model for each step
 

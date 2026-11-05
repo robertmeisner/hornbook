@@ -24,7 +24,8 @@ function userSkillHash(surface, name) {
 }
 
 // Maps every project path the release owns to its source file in the release.
-function desiredFiles(release, dir) {
+// With reuse off, every skill is mapped on every surface, as if no user copy matched.
+function desiredFiles(release, dir, { reuse = true } = {}) {
   const files = new Map();
   const reused = {};
   const add = (prefix, root) => {
@@ -39,7 +40,7 @@ function desiredFiles(release, dir) {
     const hash = treeHash(src);
     for (const surface of s.surfaces) {
       const base = surface === 'claude' ? '.claude/skills' : '.agents/skills';
-      if (s.reuse && userSkillHash(surface, name) === hash) {
+      if (reuse && s.reuse && userSkillHash(surface, name) === hash) {
         reused[`${surface}:${name}`] = hash;
         continue;
       }
@@ -214,11 +215,42 @@ export function syncLocal(project) {
   return { id, ...applyLocal(project, readJson(path.join(dir, 'release.json')), dir) };
 }
 
-export function activate(project, id, { force = false, action = 'activate' } = {}) {
+// An installed release whose folder passes the content hash: { release, dir }, or { missing } / { mismatch }.
+export function readRelease(project, id) {
   const dir = releasePath(project, id);
-  if (!exists(path.join(dir, 'release.json'))) throw new Error(`release ${id} is not installed in ${project}`);
+  // The id can come from a run's own files, so it must name a folder directly under releases.
+  if (!/^[\w+-][\w.+-]*$/.test(id) || !exists(path.join(dir, 'release.json'))) return { missing: true };
   const release = readJson(path.join(dir, 'release.json'));
-  if (treeHash(dir, walk(dir).filter((f) => f !== 'release.json' && f !== 'harness.lock.json')) !== release.content) throw new Error('release content hash mismatch');
+  if (treeHash(dir, walk(dir).filter((f) => f !== 'release.json' && f !== 'harness.lock.json')) !== release.content) return { mismatch: true };
+  return { release, dir };
+}
+
+// Paths and reused keys where a ledger does not match what activating the release would record.
+export function ledgerProblems(release, dir, ledger) {
+  const want = desiredFiles(release, dir, { reuse: false }).files;
+  const out = new Set();
+  for (const map of [ledger.files ?? {}, ledger.preexisting ?? {}]) {
+    for (const [rel, h] of Object.entries(map)) if (!want.has(rel) || hashFile(want.get(rel)) !== h) out.add(rel);
+  }
+  const reused = ledger.reused ?? {};
+  for (const [key, h] of Object.entries(reused)) {
+    const [surface, name] = key.split(':');
+    const s = Object.hasOwn(release.skills ?? {}, name) ? release.skills[name] : null;
+    if (!s?.reuse || !s.surfaces.includes(surface) || treeHash(path.join(dir, 'skills', name)) !== h) out.add(key);
+  }
+  for (const rel of want.keys()) {
+    if (Object.hasOwn(ledger.files ?? {}, rel) || Object.hasOwn(ledger.preexisting ?? {}, rel)) continue;
+    const m = rel.match(/^\.(claude|agents)\/skills\/([^/]+)\//);
+    if (!m || !Object.hasOwn(reused, `${m[1]}:${m[2]}`)) out.add(rel);
+  }
+  return [...out];
+}
+
+export function activate(project, id, { force = false, action = 'activate' } = {}) {
+  const found = readRelease(project, id);
+  if (found.missing) throw new Error(`release ${id} is not installed in ${project}`);
+  if (found.mismatch) throw new Error('release content hash mismatch');
+  const { release, dir } = found;
   const ledger = readLedger(project);
   const { files: desired, reused } = desiredFiles(release, dir);
   const pending = readJson(pendingFile(project), null);
@@ -274,8 +306,7 @@ export function install(project, releaseDir, { activateNow = true, force = false
   if (!activateNow) return { id: release.id, activated: false };
   const current = readActive(project).release;
   if (current === release.id && verify(project).length === 0) {
-    const installed = readJson(path.join(dest, 'release.json'));
-    if (treeHash(dest, walk(dest).filter((f) => f !== 'release.json' && f !== 'harness.lock.json')) !== installed.content) throw new Error('release content hash mismatch');
+    if (!readRelease(project, release.id).release) throw new Error('release content hash mismatch');
     return { id: release.id, activated: true, noop: true };
   }
   return { ...activate(project, release.id, { force }), activated: true };

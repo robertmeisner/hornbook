@@ -1,0 +1,112 @@
+// Spend limits: what a run and a day may cost, and the spend Archon reports. Pure functions of Archon's JSON,
+// except releaseLimits, which reads one file.
+import path from 'node:path';
+import { readJson } from './util.mjs';
+
+// From Archon's record for dev-harness on 2026-11-04: the largest run $16.59 and 29.3M tokens, the largest capped step
+// $3.17, the heaviest day at least $272.68 and 348.6M tokens. Run limits about 2x, stepUsd about 3x, day limits 3-4x.
+export const DEFAULT_LIMITS = { runUsd: 30, runTokens: 60000000, stepUsd: 10, dayUsd: 1000, dayTokens: 1500000000 };
+export const LIMITS_FILE = 'archon/harness/.shared/limits.json';
+
+// The defaults with a project's own limits on top; every message names the key.
+export function resolveLimits(own = {}) {
+  const fail = (msg) => { throw new Error(`harness.json: ${msg}`); };
+  if (own === null || typeof own !== 'object' || Array.isArray(own)) fail('limits must be an object');
+  for (const [k, v] of Object.entries(own)) {
+    if (!(k in DEFAULT_LIMITS)) fail(`limits.${k} is not a limit; use ${Object.keys(DEFAULT_LIMITS).join(', ')}`);
+    if (!(typeof v === 'number' && Number.isFinite(v) && v > 0)) fail(`limits.${k} must be a positive finite number, got ${typeof v === 'string' ? JSON.stringify(v) : String(v)}`);
+  }
+  const limits = { ...DEFAULT_LIMITS, ...own };
+  if (limits.stepUsd > limits.runUsd) fail(`limits.stepUsd (${limits.stepUsd}) must not exceed limits.runUsd (${limits.runUsd})`);
+  return limits;
+}
+
+// A release built before spend limits has no limits file and runs on the defaults.
+export const releaseLimits = (releaseDir) => readJson(path.join(releaseDir, LIMITS_FILE), DEFAULT_LIMITS);
+
+const AI = new Set(['agent', 'loop']);
+const FINISHED = new Set(['completed', 'failed']);
+
+// The provider-reported spend of one run's AI nodes, from `workflow get --verbose --json`. Tokens are input (which
+// already holds the cache reads and writes) plus output. last is the AI node that finished last.
+export function runSpend(detail) {
+  const spend = { usd: 0, tokens: 0, nodes: {}, unmetered: [], last: null };
+  let lastEnd = -Infinity;
+  for (const n of detail?.nodes ?? []) {
+    if (!AI.has(n.execution?.node?.kind)) continue;
+    const { costUsd, tokens } = n.execution.spend ?? {};
+    const usd = costUsd?.source === 'provider' ? Number(costUsd.value) || 0 : null;
+    const tok = tokens?.source === 'provider' ? (Number(tokens.value?.input) || 0) + (Number(tokens.value?.output) || 0) : null;
+    const finished = FINISHED.has(n.state);
+    if (finished) {
+      const end = (Date.parse(n.startedAt) || 0) + (Number(n.durationMs) || 0);
+      if (end >= lastEnd) { lastEnd = end; spend.last = n.nodeId; }
+    }
+    if (usd === null && tok === null) {
+      if (finished) spend.unmetered.push(n.nodeId);
+      continue;
+    }
+    spend.nodes[n.nodeId] = { usd: usd ?? 0, tokens: tok ?? 0 };
+    spend.usd += usd ?? 0;
+    spend.tokens += tok ?? 0;
+  }
+  return spend;
+}
+
+// This project's runs that started on the local calendar day of now. A run with recorded totals uses them; any other
+// run (running, cancelled, failed early) is summed from its nodes. A scope fallback lists other projects' runs: none count.
+export function daySpend(listing, getDetail, now = new Date()) {
+  const day = { usd: 0, tokens: 0, runs: 0 };
+  if (listing?.scopeFallback) return day;
+  const today = new Date(now).toDateString();
+  for (const r of listing?.runs ?? []) {
+    if (!r?.started_at || new Date(r.started_at).toDateString() !== today) continue;
+    day.runs += 1;
+    const m = r.metadata ?? {};
+    if (typeof m.total_tokens_in === 'number') {
+      day.usd += Number(m.total_cost_usd) || 0;
+      day.tokens += m.total_tokens_in + (Number(m.total_tokens_out) || 0);
+    } else {
+      const s = runSpend(getDetail(r.id));
+      day.usd += s.usd;
+      day.tokens += s.tokens;
+    }
+  }
+  return day;
+}
+
+const usd = (x) => `$${x.toFixed(2)}`;
+const tokens = (x) => String(Math.round(x));
+
+// The reason a run must stop, or null. A limit is reached at >=; the day limits count today's earlier runs too.
+export function overLimit({ run, dayBefore = { usd: 0, tokens: 0 } }, limits, { day = true } = {}) {
+  const after = run.last ? ` after step ${run.last}` : '';
+  if (run.usd >= limits.runUsd) return `run limit ${usd(run.usd)} of ${usd(limits.runUsd)} reached${after}`;
+  if (run.tokens >= limits.runTokens) return `run limit ${tokens(run.tokens)} of ${tokens(limits.runTokens)} tokens reached${after}`;
+  if (!day) return null;
+  const u = dayBefore.usd + run.usd;
+  const t = dayBefore.tokens + run.tokens;
+  if (u >= limits.dayUsd) return `daily limit ${usd(u)} of ${usd(limits.dayUsd)} reached${after}`;
+  if (t >= limits.dayTokens) return `daily limit ${tokens(t)} of ${tokens(limits.dayTokens)} tokens reached${after}`;
+  return null;
+}
+
+// Why no new run may start today, or null.
+export function dayRefusal(day, limits) {
+  if (day.usd < limits.dayUsd && day.tokens < limits.dayTokens) return null;
+  return `daily limit reached: today's spend for this project is ${usd(day.usd)} of ${usd(limits.dayUsd)} and ${tokens(day.tokens)} of ${tokens(limits.dayTokens)} tokens, across ${day.runs} runs. `
+    + 'New runs start again after local midnight. To allow more today, raise limits.dayUsd or limits.dayTokens in harness.json, then run hb build --bump patch and hb apply';
+}
+
+const CAP = /exceeded cost cap of \$(\d+(?:\.\d+)?)/;
+
+// Archon's own record of a step that Claude stopped at its maxBudgetUsd cap.
+export function capStop(nodes) {
+  for (const n of nodes ?? []) {
+    const m = n.state === 'failed' && String(n.error ?? '').match(CAP);
+    if (m) return `step ${n.nodeId} reached its $${m[1]} cap`;
+  }
+  return null;
+}
+
+export const spendLine = (day, limits) => `spend today ${usd(day.usd)} of ${usd(limits.dayUsd)}, ${tokens(day.tokens)} of ${tokens(limits.dayTokens)} tokens, ${day.runs} runs`;

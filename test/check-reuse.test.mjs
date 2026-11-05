@@ -158,6 +158,8 @@ test('checksProblems: reused results count only for the final key printed by a c
 });
 
 const REVIEW = ['$ARTIFACTS_DIR/checks.json', '$ARTIFACTS_DIR/check-<name>.log', 'Do not run the full project checks', 'closest'];
+const NO_MERGE = 'do not merge, rebase, pull or cherry-pick another branch';
+const COMMITS = 'gate.mjs commits "origin/$BASE_BRANCH"';
 const FIX_LAST = (ref) => `Fix these review findings and nothing else, run the checks closest to the change, then commit: ${ref}.output.findings`;
 const lastLine = (block) => block.split('\n').map((l) => l.trim()).filter(Boolean).at(-1);
 
@@ -181,13 +183,24 @@ function workflowProblems(source) {
     for (const s of REVIEW) need(`review-r${n}`, review, s);
     const fix = block(text, `fix-r${n}`);
     for (const s of REVIEW) need(`fix-r${n}`, fix, s);
+    need(`fix-r${n}`, fix, NO_MERGE);
     if (lastLine(fix ?? '') !== FIX_LAST(`$review-r${n}`)) problems.push(`fix-r${n}: does not end with the findings line`);
+    // The commit checks run before HEAD is recorded, so a merge, rebase or cherry-pick fails this round first.
+    const head = block(text, `review-head-r${n}`);
+    const at = head?.indexOf('gate.mjs commits') ?? -1;
+    if (at < 0) problems.push(`review-head-r${n}: missing gate.mjs commits`);
+    else if (!(head.indexOf('gate.mjs head') > at)) problems.push(`review-head-r${n}: does not run the commits check before gate.mjs head`);
   }
-  if (lastLine(block(src, 'fix', '        ') ?? '') !== FIX_LAST('$review')) problems.push('fix: the source block does not end with $review.output.findings');
+  const sourceFix = block(src, 'fix', '        ');
+  need('fix', sourceFix, NO_MERGE);
+  if (lastLine(sourceFix ?? '') !== FIX_LAST('$review')) problems.push('fix: the source block does not end with $review.output.findings');
   const implement = block(text, 'implement');
   need('implement', implement, 'gate.mjs checks "$ARTIFACTS_DIR" implement');
+  need('implement', implement, NO_MERGE);
   if (implement?.includes('--reuse')) problems.push('implement: the stop check must not reuse');
+  need('verify', block(text, 'verify'), COMMITS);
   need('verify', block(text, 'verify'), 'gate.mjs checks "$ARTIFACTS_DIR" verify --reuse');
+  need('final-gate', block(text, 'final-gate'), COMMITS);
   need('final-gate', block(text, 'final-gate'), 'gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse');
   return problems;
 }
@@ -207,4 +220,12 @@ test('harness-task: the stop check always runs, verify and final-gate reuse, rev
   const reusingStop = editLine('until_bash: node', 'checks "$ARTIFACTS_DIR" implement', 'checks "$ARTIFACTS_DIR" implement --reuse');
   assert.notEqual(reusingStop, src);
   assert.deepEqual(workflowProblems(reusingStop), ['implement: the stop check must not reuse']);
+});
+
+test('hb-delivery step 7 carries the rule for the coordinator and its builds', () => {
+  // The component source, not a generated copy under .claude/skills or .agents/skills.
+  const skill = fs.readFileSync(path.join(root, 'components/delivery/skills/hb-delivery/SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+  const line = skill.split('\n').find((l) => l.startsWith('7. **Implement**'));
+  assert.ok(line, 'hb-delivery has no step 7');
+  assert.ok(line.includes(NO_MERGE), line);
 });

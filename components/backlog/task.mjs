@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // hb task: backlog management on the hb/backlog ledger branch. Zero dependencies; shipped inside the pinned release.
+// Run it as a program, or call runSync() or run() to run one command in the calling process.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, taskVersion } from './lib/format.mjs';
-import { BRANCH, RECOVERY, casWrite, checkLastSeen, dirtyFiles, ensureCheckout, fetchLedger, git, readLedger, refs, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
+import { BRANCH, RECOVERY, casWrite, checkLastSeen, clearRefs, dirtyFiles, ensureCheckout, fetchLedger, git, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { leaseOf, loadRules, pathClaim, pathsOverlap } from './lib/groom.mjs';
 import { STAGE, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
@@ -14,7 +15,12 @@ import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/ad
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run']);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const PROJECT = process.env.HB_PROJECT ?? path.resolve(HERE, '../..');
+
+// The state of the call in progress, set by runSync() or run() and null between calls:
+// { project, env, cwd, stdout: [text], stderr: [text], writers: { stdout, stderr }, status, store, cmd }.
+let call = null;
+// All output goes through here, so the joined result and the writers see it in the order it was produced.
+const out = (stream, text) => { call[stream].push(text); call.writers[stream]?.(text); };
 
 function scriptHash() {
   const files = [];
@@ -31,7 +37,7 @@ function scriptHash() {
 
 function harness() {
   let release = 'unknown';
-  try { release = JSON.parse(fs.readFileSync(path.join(PROJECT, '.harness/active.json'), 'utf8')).release ?? 'unknown'; } catch {}
+  try { release = JSON.parse(fs.readFileSync(path.join(call.project, '.harness/active.json'), 'utf8')).release ?? 'unknown'; } catch {}
   return { release, scriptHash: scriptHash() };
 }
 
@@ -53,11 +59,10 @@ function parseArgs(argv) {
 
 // --- model access ---
 
-let store = null;
-const cache = () => (store ??= openCache(commonDir(PROJECT), scriptHash()));
+const cache = () => (call.store ??= openCache(commonDir(call.project), scriptHash()));
 
 // Seconds a read reuses this repository's last ledger fetch; writes always fetch.
-function fetchWindow(env = process.env) {
+function fetchWindow(env) {
   const v = env.HB_FETCH_WINDOW;
   if (v === undefined || v === '') return 30;
   if (!/^\d+$/.test(v)) throw new Error(`HB_FETCH_WINDOW must be a whole number of seconds, not "${v}"`);
@@ -68,10 +73,10 @@ const ledgerFiles = (snap) => [new Map(snap.files.map(([p, , c]) => [p, c])), ne
 
 function load(opts) {
   // The wall clock, not --now; a time in the future (the clock moved back) does not count as recent.
-  const recent = () => { const age = Date.now() - (lastFetch(commonDir(PROJECT)) ?? -Infinity); return age >= 0 && age < fetchWindow() * 1000 && !!tip(PROJECT); };
-  const commit = opts.ref ? git(PROJECT, ['rev-parse', `${opts.ref}^{commit}`]).out : opts.noFetch || recent() ? tip(PROJECT) : fetchLedger(PROJECT);
+  const recent = () => { const age = Date.now() - (lastFetch(commonDir(call.project)) ?? -Infinity); return age >= 0 && age < fetchWindow(call.env) * 1000 && !!tip(call.project); };
+  const commit = opts.ref ? git(call.project, ['rev-parse', `${opts.ref}^{commit}`]).out : opts.noFetch || recent() ? tip(call.project) : fetchLedger(call.project);
   if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on origin; run hb task init`);
-  return wrap(buildModel(...ledgerFiles(readLedger(PROJECT, commit, cache()))), commit, opts);
+  return wrap(buildModel(...ledgerFiles(readLedger(call.project, commit, cache()))), commit, opts);
 }
 
 function wrap(model, commit, opts) {
@@ -79,9 +84,9 @@ function wrap(model, commit, opts) {
   const now = opts.now ?? new Date().toISOString();
   model.commit = commit;
   model.now = now;
-  model.refs = refs(PROJECT);
-  model.ask = asker(PROJECT, cache());
-  model.derived = (id) => deriveTask(model, id, { repo: PROJECT, memo });
+  model.refs = refs(call.project);
+  model.ask = asker(call.project, cache());
+  model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
   model.lease = (id) => {
     const { valid, legacy } = countedReceipts(model, id);
     return leaseOf(model.receipts.get(id) ?? [], valid, legacy, model.hb, now);
@@ -113,20 +118,20 @@ function newReceipt(type, taskId, fields, actor, role, at = new Date().toISOStri
 function guardWrite() {
   // HB_READONLY names the ledger a workflow run must not write: its project's remote. Tests inside the run
   // use their own throwaway remotes, so they still work; "1" makes every ledger read-only.
-  const readonly = process.env.HB_READONLY;
+  const readonly = call.env.HB_READONLY;
   if (readonly) {
-    const origin = git(PROJECT, ['remote', 'get-url', 'origin'], { allowFail: true }).out;
-    const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+    const origin = git(call.project, ['remote', 'get-url', 'origin'], { allowFail: true }).out;
+    const same = (a, b) => path.resolve(call.project, a).toLowerCase() === path.resolve(call.project, b).toLowerCase();
     if (readonly === '1' || (origin && (origin === readonly || (!/^[a-z+]+:\/\//i.test(origin) && same(origin, readonly))))) {
       throw new Error('this process may only read the backlog (HB_READONLY is set, as in workflow runs)');
     }
   }
-  const file = path.join(PROJECT, '.harness/ledger.json');
+  const file = path.join(call.project, '.harness/ledger.json');
   if (!fs.existsSync(file)) return;
   const hash = (f) => createHash('sha256').update(fs.readFileSync(f).toString('latin1').replace(/\r\n/g, '\n')).digest('hex');
   for (const [rel, want] of Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')).files ?? {})) {
     if (!rel.startsWith('.harness/bin/')) continue;
-    const f = path.join(PROJECT, rel);
+    const f = path.join(call.project, rel);
     if (!fs.existsSync(f) || hash(f) !== want) throw new Error(`the task script differs from the active release (${rel}); restore it with hb activate before writing`);
   }
 }
@@ -139,7 +144,7 @@ function write(opts, actor, prepare, saved) {
   let last = null;
   const attempt = (base) => {
     last = null;
-    const [files, order] = ledgerFiles(readLedger(PROJECT, base, cache()));
+    const [files, order] = ledgerFiles(readLedger(call.project, base, cache()));
     const model = wrap(buildModel(files, order), base, opts);
     const plan = prepare(model, files);
     if (!plan) return null;
@@ -173,26 +178,26 @@ function write(opts, actor, prepare, saved) {
     last = { files, changes, after, plan, stages: guard.changes };
     return { ...plan, changes };
   };
-  const notes = () => { for (const c of last?.stages ?? []) if (c.reason) console.error(`note: ${c.task} moved from ${c.from} to ${c.to} (${c.reason})`); };
+  const notes = () => { for (const c of last?.stages ?? []) if (c.reason) out('stderr', `note: ${c.task} moved from ${c.from} to ${c.to} (${c.reason})\n`); };
   if (opts.dryRun) {
-    const base = opts.noFetch ? tip(PROJECT) : fetchLedger(PROJECT);
+    const base = opts.noFetch ? tip(call.project) : fetchLedger(call.project);
     attempt(base);
     notes();
     print(opts, ...dryRunReport(base, last));
     throw Object.assign(new Error('dry run'), { dryRun: true });
   }
-  const out = casWrite(PROJECT, attempt, { trailers: { 'Hb-Actor': actor.id, 'Hb-Release': harness().release, 'Hb-Script': harness().scriptHash }, cache: cache() });
-  if (!out.unchanged) notes();
-  const sync = syncCheckout(PROJECT, saved);
+  const res = casWrite(call.project, attempt, { trailers: { 'Hb-Actor': actor.id, 'Hb-Release': harness().release, 'Hb-Script': harness().scriptHash }, cache: cache() });
+  if (!res.unchanged) notes();
+  const sync = syncCheckout(call.project, saved);
   if (sync.state === 'behind') {
-    const head = git(path.join(PROJECT, 'backlog'), ['rev-parse', 'HEAD']).out.slice(0, 12);
-    console.error(sync.conflicts.length
+    const head = git(path.join(call.project, 'backlog'), ['rev-parse', 'HEAD']).out.slice(0, 12);
+    out('stderr', `${sync.conflicts.length
       ? `note: backlog/ stays at ${head} because unsaved edits also changed on the ledger: ${sync.conflicts.join(', ')}. To update: ${sync.conflicts.map(RECOVERY).join('; ')}`
-      : `note: backlog/ stays at ${head} because it cannot fast-forward to the ledger tip`);
+      : `note: backlog/ stays at ${head} because it cannot fast-forward to the ledger tip`}\n`);
   }
-  out.checkout = sync.state;
-  out.after = last?.after ?? null;
-  return out;
+  res.checkout = sync.state;
+  res.after = last?.after ?? null;
+  return res;
 }
 
 // What a dry run prints: the files, receipts, refs and stage changes the write would make. `last` is null when unchanged.
@@ -203,7 +208,7 @@ function dryRunReport(base, last) {
   const receipts = changes.filter(([f, c]) => f.startsWith('receipts/') && c !== null).map(([f, c]) => ({ path: f, receipt: JSON.parse(c) })).sort(byKey('path'));
   const refs = [...(last?.plan.extraRefs ?? [])].sort();
   const stages = [...(last?.stages ?? [])].sort(byKey('task'));
-  const data = { dryRun: true, command: cmd, ledger: base ?? null, unchanged: !last, files, receipts, refs, stages };
+  const data = { dryRun: true, command: call.cmd, ledger: base ?? null, unchanged: !last, files, receipts, refs, stages };
   const text = !last ? 'dry run: nothing to write (unchanged)' : [
     `dry run: would write ${files.length} file(s) on ledger ${base ? base.slice(0, 12) : 'none'}; nothing was written`,
     ...files.map((f) => `  ${f.action} ${f.path}`),
@@ -218,9 +223,9 @@ function dryRunReport(base, last) {
 
 // --out writes the bytes itself, because shells re-encode redirects (PowerShell 5.1 writes UTF-16).
 function print(opts, data, text) {
-  const out = opts.json ? `${JSON.stringify(data, null, 2)}\n` : `${typeof text === 'function' ? text(data) : text ?? JSON.stringify(data, null, 2)}\n`;
-  if (opts.out) fs.writeFileSync(opts.out, out);
-  else process.stdout.write(out);
+  const bytes = opts.json ? `${JSON.stringify(data, null, 2)}\n` : `${typeof text === 'function' ? text(data) : text ?? JSON.stringify(data, null, 2)}\n`;
+  if (opts.out) fs.writeFileSync(opts.out, bytes);
+  else out('stdout', bytes);
 }
 
 const gateText = (d) => d.gates.map((g) => `  ${g.ok ? 'ok  ' : 'todo'} ${g.into}${g.legacy ? ' (legacy, unverified)' : ''}${g.reasons.length ? `: ${g.reasons.join('; ')}` : ''}`).join('\n');
@@ -229,11 +234,11 @@ const gateText = (d) => d.gates.map((g) => `  ${g.ok ? 'ok  ' : 'todo'} ${g.into
 
 const commands = {
   init(opts) {
-    const base = fetchLedger(PROJECT);
+    const base = fetchLedger(call.project);
     // A dry run on an existing ledger goes through write(), which reports it unchanged and creates no checkout.
     if (!base || opts.dryRun) {
       if (opts.adopt && !base) return print(opts, { ledger: null }, 'no ledger on origin; nothing to adopt');
-      const actor = makeActor(opts);
+      const actor = makeActor(opts, call.env);
       const prefix = opts.prefix ?? 'TASK';
       write(opts, actor, (model) => (model.commit ? null : {
         message: 'Create the backlog',
@@ -244,14 +249,14 @@ const commands = {
         ],
       }));
     }
-    const checkout = ensureCheckout(PROJECT);
-    print(opts, { ledger: tip(PROJECT), checkout }, `ledger ${tip(PROJECT)?.slice(0, 12)}; checkout ${checkout}`);
+    const checkout = ensureCheckout(call.project);
+    print(opts, { ledger: tip(call.project), checkout }, `ledger ${tip(call.project)?.slice(0, 12)}; checkout ${checkout}`);
   },
 
   new(opts) {
     const title = opts._.join(' ');
     if (!title) throw new Error('usage: new <title> --as <actor>');
-    const actor = makeActor(opts);
+    const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
       const prefix = model.config.task_prefix ?? 'TASK';
       const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
@@ -267,8 +272,8 @@ const commands = {
 
   save(opts) {
     const id = opts._[0];
-    const actor = makeActor(opts);
-    const dir = path.join(PROJECT, 'backlog');
+    const actor = makeActor(opts, call.env);
+    const dir = path.join(call.project, 'backlog');
     if (!fs.existsSync(path.join(dir, '.git'))) throw new Error('no backlog/ checkout; run hb task init');
     const rel = fs.readdirSync(path.join(dir, 'tasks')).map((f) => `tasks/${f}`).find((f) => f.endsWith('.md') && parseTask(fs.readFileSync(path.join(dir, f), 'utf8')).meta.id === id);
     if (!rel) throw new Error(`no task ${id} in backlog/`);
@@ -278,7 +283,7 @@ const commands = {
     const res = write(opts, actor, (model) => {
       const current = model.tasks.get(id);
       // Compare with the checkout's copy of the file as the ledger knows it, so a rename still works.
-      const seen = current ? git(PROJECT, ['show', `${checkoutHead}:${current.file}`], { allowFail: true }).out.replace(/\r\n/g, '\n') : '';
+      const seen = current ? git(call.project, ['show', `${checkoutHead}:${current.file}`], { allowFail: true }).out.replace(/\r\n/g, '\n') : '';
       if (current && current.raw.replace(/\r\n/g, '\n').trim() !== seen.trim()) throw new Error(`${id} changed on the ledger since your checkout; to update: ${RECOVERY(rel)}`);
       if (current && current.raw.replace(/\r\n/g, '\n') === content && current.file === rel) return null;
       const changes = [[rel, content]];
@@ -295,7 +300,7 @@ const commands = {
   record(opts) {
     const [id, type] = opts._;
     if (['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated'].includes(type)) throw new Error(`${type} has its own command`);
-    const actor = makeActor(opts);
+    const actor = makeActor(opts, call.env);
     const fields = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
@@ -308,7 +313,7 @@ const commands = {
   // Writes several receipts in one commit, skipping receipts that already exist for the same run and node.
   'record-batch'(opts) {
     const batch = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
-    const actor = makeActor(opts);
+    const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
       const changes = [];
       const exists = (r) => (model.receipts.get(r.task) ?? []).some((x) => x.type === r.type && x.run && x.run === r.run && x.node === r.node);
@@ -355,7 +360,7 @@ const commands = {
   // Records the coordinator's confirmation of an adjudication proposal. Every check runs again on each write attempt.
   adjudicate(opts) {
     const id = opts._[0];
-    const actor = makeActor(opts);
+    const actor = makeActor(opts, call.env);
     const { run, subject, digest } = opts;
     if (!run || !opts.proposal || !opts.artifacts) throw new Error('usage: adjudicate <id> --run R --subject task|code --proposal FILE --digest SHA256 --artifacts DIR --as A');
     selectSubject('IDEA', subject ?? '');
@@ -364,7 +369,7 @@ const commands = {
     const first = checkProposal(bytes, { run, task: id, subject, taskVersion: null, selection: [] });
     if (first.digest !== digest) throw new Error(`the proposal's sha256 is ${first.digest}, not the inspected ${digest}; inspect it again`);
     if (!first.proposal) throw new Error(first.problems.join('; '));
-    const evidence = evidenceProblems(first.proposal, { artifacts: opts.artifacts, repo: PROJECT });
+    const evidence = evidenceProblems(first.proposal, { artifacts: opts.artifacts, repo: call.project });
     if (evidence.length) throw new Error(`unavailable evidence: ${evidence.join('; ')}`);
     const sources = (findings) => [...new Map(findings.map((f) => [f.receipt, { receipt: f.receipt, hash: f.hash }])).values()].sort((a, b) => (a.receipt < b.receipt ? -1 : 1));
     const bound = { subject, taskVersion: first.proposal.taskVersion, proposalDigest: digest, sources: sources(first.proposal.findings) };
@@ -396,7 +401,7 @@ const commands = {
 
   ready(opts) {
     const id = opts._[0];
-    const actor = makeActor(opts);
+    const actor = makeActor(opts, call.env);
     if (!opts.channel) throw new Error('ready needs --channel with the PO\'s words and where they were said');
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
@@ -407,13 +412,13 @@ const commands = {
 
   claim(opts) {
     const id = opts._[0];
-    const actor = makeActor(opts);
+    const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => claimPlan(model, id, actor, opts));
     print(opts, { id, ledger: res.commit, branch: `hb/task/${id}` }, `${actor.id} claimed ${id} on hb/task/${id}`);
   },
 
   next(opts) {
-    const actor = makeActor(opts);
+    const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
       const order = [...model.tasks.values()].sort((a, b) => (a.meta.ordinal ?? 1e9) - (b.meta.ordinal ?? 1e9) || (a.id < b.id ? -1 : 1));
       for (const t of order) {
@@ -428,7 +433,7 @@ const commands = {
 
   heartbeat(opts) {
     const id = opts._[0];
-    const actor = makeActor(opts);
+    const actor = makeActor(opts, call.env);
     write(opts, actor, (model) => {
       const c = model.derived(id).claim;
       if (!c || c.actor.id !== actor.id) throw new Error(`${actor.id} does not hold ${id}`);
@@ -439,7 +444,7 @@ const commands = {
 
   release(opts) {
     const id = opts._[0];
-    const actor = makeActor(opts);
+    const actor = makeActor(opts, call.env);
     if (!opts.reason) throw new Error('release needs --reason');
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
@@ -460,7 +465,7 @@ const commands = {
 
   accept(opts) {
     const id = opts._[0];
-    const actor = makeActor(opts);
+    const actor = makeActor(opts, call.env);
     write(opts, actor, (model) => {
       task(model, id);
       const { valid } = countedReceipts(model, id);
@@ -473,7 +478,7 @@ const commands = {
 
   reject(opts) {
     const id = opts._[0];
-    const actor = makeActor(opts);
+    const actor = makeActor(opts, call.env);
     if (!STAGE[opts.to]) throw new Error(`--to must be one of ${STATUSES.slice(1).join(', ')}`);
     write(opts, actor, () => ({ message: `Owner rejects ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'reject', returnTo: opts.to, reason: opts.reason, channel: opts.channel }, actor, 'owner')] }));
     commands.status({ ...opts, _: [id], noFetch: true });
@@ -523,7 +528,7 @@ const commands = {
 
   async groom(opts) {
     const model = load(opts);
-    const rules = await loadRules(PROJECT);
+    const rules = await loadRules(call.project);
     const hb = model.hb;
     const ids = opts._.length ? opts._ : [...model.tasks.keys()].sort();
     const findings = [];
@@ -532,7 +537,7 @@ const commands = {
       for (const rule of rules) for (const message of rule.check(t, model, hb) ?? []) findings.push({ task: id, rule: rule.id, message });
     }
     for (const e of model.errors) findings.push({ task: null, rule: e.startsWith('duplicate id') ? 'duplicate-id' : 'unreadable', message: e });
-    const dir = path.join(PROJECT, 'backlog');
+    const dir = path.join(call.project, 'backlog');
     if (fs.existsSync(path.join(dir, '.git'))) {
       const dirty = dirtyFiles(dir);
       if (dirty.length) findings.push({ task: null, rule: 'unsaved-edits', message: `unsaved edits in backlog/: ${dirty.join(', ')}` });
@@ -545,13 +550,13 @@ const commands = {
     const commit = model.commit;
     const problems = [...model.errors];
     const warnings = [];
-    if (git(PROJECT, ['rev-list', '--merges', '--count', commit]).out !== '0') problems.push('ledger has merge commits');
-    const changed = git(PROJECT, ['log', '--format=', '--name-status', '--diff-filter=MDR', commit, '--', 'receipts', 'versions']).out;
+    if (git(call.project, ['rev-list', '--merges', '--count', commit]).out !== '0') problems.push('ledger has merge commits');
+    const changed = git(call.project, ['log', '--format=', '--name-status', '--diff-filter=MDR', commit, '--', 'receipts', 'versions']).out;
     if (changed) problems.push(`receipts or versions were modified or deleted:\n${changed}`);
     const known = knownScripts();
     if (!known.scripts.size) warnings.push('no release history with script hashes is available; script hashes were not checked');
     const dates = new Map();
-    for (const block of git(PROJECT, ['log', '--format=%H%x01%cI%x01%B%x02', commit]).out.split('\x02').filter((b) => b.trim())) {
+    for (const block of git(call.project, ['log', '--format=%H%x01%cI%x01%B%x02', commit]).out.split('\x02').filter((b) => b.trim())) {
       const [sha, date, body] = block.trim().split('\x01');
       dates.set(sha, date);
       const script = body.match(/^Hb-Script: (\S+)/m)?.[1];
@@ -569,7 +574,7 @@ const commands = {
     }
     for (const line of rewrites()) problems.push(`ledger history was rewritten: ${line}`);
     if (!opts.ref) {
-      const seen = checkLastSeen(PROJECT, commit);
+      const seen = checkLastSeen(call.project, commit);
       if (!seen.ok) problems.push(`ledger was force-pushed: last seen ${seen.seen.slice(0, 12)} is not an ancestor of ${commit.slice(0, 12)}`);
     }
     for (const id of [...model.tasks.keys()].sort()) {
@@ -577,14 +582,14 @@ const commands = {
       if (t.meta.status !== d.stage) warnings.push(`${id}: status says ${t.meta.status}, receipts derive ${d.stage}`);
     }
     print(opts, { ledger: commit, ok: problems.length === 0, problems, warnings }, (x) => [x.ok ? `ledger ${commit.slice(0, 12)} verified` : 'ledger problems:', ...x.problems.map((p) => `  ${p}`), ...x.warnings.map((w) => `  warn ${w}`)].join('\n'));
-    if (problems.length) process.exitCode = 1;
+    if (problems.length) call.status = 1;
   },
 
   // One-time import of a Markdown backlog with "## <ID>: <Title>" headings. History is kept verbatim.
   migrate(opts) {
     const file = opts._[0];
-    const actor = makeActor(opts);
-    const text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+    const actor = makeActor(opts, call.env);
+    const text = fs.readFileSync(path.resolve(call.cwd, file), 'utf8').replace(/\r\n/g, '\n');
     const parts = [...text.matchAll(/^## ([A-Z]+-\d+): (.+)\n([\s\S]*?)(?=^## [A-Z]+-\d+: |(?![\s\S]))/gm)];
     const stages = Object.fromEntries(opts.stage.map((s) => s.split('=')));
     const claims = Object.fromEntries(opts.claim.map((s) => { const [id, rest] = s.split('='); const [implementer, branch, baseline] = rest.split(','); return [id, { implementer, branch, baseline }]; }));
@@ -610,7 +615,7 @@ const commands = {
 
 function control(opts, type, fields, receiptTask) {
   const id = receiptTask ?? opts._[0];
-  const actor = makeActor(opts);
+  const actor = makeActor(opts, call.env);
   write(opts, actor, (model) => { if (id !== '*') task(model, id); return { message: `${type} ${id}`, changes: [newReceipt(type, id, fields, actor, opts.role ?? 'coordinator')] }; });
   print(opts, { id, type }, `recorded ${type} for ${id}`);
 }
@@ -650,9 +655,9 @@ function claimPlan(model, id, actor, opts) {
     baseline = priorClaims[0].baseline;
   } else {
     const base = t.meta.integration || 'main';
-    git(PROJECT, ['fetch', '-q', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`]);
-    staleRefs(PROJECT);
-    baseline = git(PROJECT, ['rev-parse', `refs/remotes/origin/${base}`]).out;
+    git(call.project, ['fetch', '-q', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`]);
+    staleRefs(call.project);
+    baseline = git(call.project, ['rev-parse', `refs/remotes/origin/${base}`]).out;
     extraRefs = [`${baseline}:refs/heads/${branch}`];
     leases = [`refs/heads/${branch}:`];
   }
@@ -661,11 +666,11 @@ function claimPlan(model, id, actor, opts) {
 
 // Script hashes from the activation histories on origin/<base> and in this checkout.
 function knownScripts() {
-  const base = git(PROJECT, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { allowFail: true }).out || 'origin/main';
+  const base = git(call.project, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], { allowFail: true }).out || 'origin/main';
   const histories = [];
-  const remote = git(PROJECT, ['show', `${base}:.harness/active.json`], { allowFail: true });
+  const remote = git(call.project, ['show', `${base}:.harness/active.json`], { allowFail: true });
   if (remote.ok) histories.push(JSON.parse(remote.out).history ?? []);
-  try { histories.push(JSON.parse(fs.readFileSync(path.join(PROJECT, '.harness/active.json'), 'utf8')).history ?? []); } catch {}
+  try { histories.push(JSON.parse(fs.readFileSync(path.join(call.project, '.harness/active.json'), 'utf8')).history ?? []); } catch {}
   const entries = histories.flat();
   const scripts = new Set(entries.map((h) => h.scriptHash).filter(Boolean));
   const newest = entries.map((h) => h.release).filter(Boolean).sort(compareReleases).pop() ?? null;
@@ -677,7 +682,7 @@ const compareReleases = (a, b) => { const [x, y] = [releaseVersion(a), releaseVe
 const newerRelease = (release, newest) => !!release && !!newest && releaseVersion(release).length === 3 && compareReleases(release, newest) > 0;
 
 function rewrites() {
-  const file = path.resolve(PROJECT, git(PROJECT, ['rev-parse', '--git-path', 'hb/ledger-rewrites']).out);
+  const file = path.resolve(call.project, git(call.project, ['rev-parse', '--git-path', 'hb/ledger-rewrites']).out);
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
 }
 
@@ -700,20 +705,66 @@ const HELP = `usage: task.mjs <command> [args]
 Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.
   --dry-run   on any write: print the files, receipts, refs and stage changes it would make; write nothing`;
 
-const opts = parseArgs(process.argv.slice(2));
-const cmd = opts._.shift();
-try {
-  if (!cmd || !commands[cmd]) { console.log(HELP); process.exitCode = cmd ? 1 : 0; }
-  else {
-    fetchWindow();
-    await commands[cmd](opts);
-  }
-} catch (e) {
+// --- calls ---
+
+// Starts a call: options give the project, the environment, the working directory and optional writers.
+function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr } = {}) {
+  call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr }, status: 0, store: null, cmd: null };
+  setGitEnv(env);
+  clearRefs();
+}
+
+// Parses the arguments and returns the command to run, or null when the help already answered the call.
+function prepare(args, sync) {
+  if (!call.project) throw new Error('the project is missing: pass options.project');
+  const opts = parseArgs(args);
+  for (const k of ['file', 'out', 'proposal', 'artifacts']) if (typeof opts[k] === 'string') opts[k] = path.resolve(call.cwd, opts[k]);
+  const cmd = call.cmd = opts._.shift();
+  if (!cmd || !commands[cmd]) { out('stdout', `${HELP}\n`); call.status = cmd ? 1 : 0; return null; }
+  if (sync && cmd === 'groom') throw new Error('groom loads project rule modules, so it runs only through run(), not runSync()');
+  fetchWindow(call.env);
+  return () => commands[cmd](opts);
+}
+
+function fail(e) {
   // A dry run ends its command after printing the report; that is success.
-  if (!e.dryRun) {
-    console.error(`task: ${e.message}`);
-    process.exitCode = e.contention ? 75 : 1;
-  }
-} finally {
+  if (e.dryRun) return;
+  out('stderr', `task: ${e.message}\n`);
+  call.status = e.contention ? 75 : 1;
+}
+
+function end() {
+  const { stdout, stderr, status, store } = call;
+  call = null;
+  setGitEnv();
+  clearRefs();
   store?.flush();
+  return { stdout: stdout.join(''), stderr: stderr.join(''), status };
+}
+
+const BUSY = { stdout: '', stderr: 'task: another call is in progress\n', status: 1 };
+
+// Runs one command in this process and returns { stdout, stderr, status }; every command except groom.
+export function runSync(args, options) {
+  if (call) return { ...BUSY };
+  begin(options);
+  try { prepare(args, true)?.(); } catch (e) { fail(e); }
+  return end();
+}
+
+// The same for every command, groom included. Calls do not overlap: one made while another runs is refused.
+export async function run(args, options) {
+  if (call) return { ...BUSY };
+  begin(options);
+  try { await prepare(args, false)?.(); } catch (e) { fail(e); }
+  return end();
+}
+
+const main = () => { try { return pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url; } catch { return false; } };
+if (main()) {
+  const res = await run(process.argv.slice(2), {
+    project: process.env.HB_PROJECT ?? path.resolve(HERE, '../..'), env: process.env, cwd: process.cwd(),
+    stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s),
+  });
+  process.exitCode = res.status;
 }

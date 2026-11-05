@@ -38,6 +38,7 @@ describe('ledger integrity and multiple agents', () => {
     const second = path.join(p.root, 'wt2');
     git(p.project, 'worktree', 'add', '-q', '--detach', second, 'origin/main');
     fs.cpSync(path.join(p.project, '.harness/bin'), path.join(second, '.harness/bin'), { recursive: true });
+    // Processes: a claim race needs separate programs pushing at the same time.
     const run = (dir, as) => new Promise((resolve) => {
       const child = spawn(process.execPath, [path.join(dir, '.harness/bin/task.mjs'), 'claim', 'DH-1', '--as', as], { cwd: dir, env: { ...process.env, HB_ACTOR: '' } });
       let err = '';

@@ -31,6 +31,7 @@ describe('backlog claims', () => {
   test('two clones racing for one task: exactly one wins', async () => {
     const p = fixtures.ready();
     const others = ['b', 'c', 'd'].map((n) => clone(p.root, p.remote, n));
+    // Processes: a claim race needs separate programs pushing at the same time.
     const run = (dir, as) => new Promise((resolve) => {
       const child = spawn(process.execPath, [path.join(dir, '.harness/bin/task.mjs'), 'claim', 'DH-1', '--as', as], { cwd: dir });
       let err = '';

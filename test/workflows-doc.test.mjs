@@ -7,11 +7,15 @@ import { test } from 'node:test';
 const root = path.join(import.meta.dirname, '..');
 const indent = (l) => l.match(/^ */)[0].length;
 const NODE = /^(\s*)- id:\s*([\w-]+)/;
+// A build-time marker sits where its line's own indentation belongs: `  #hb-jev - id: x` is the node at
+// two spaces, `    #hb-nojev depends_on: [load]` the key at four. Strip it before reading the YAML.
+const MARKER = /^([ \t]*)#hb-(?:jev|nojev)\b[ \t]+/;
+const stripMarker = (l) => l.replace(MARKER, '$1');
 
 // Node id -> kind, read line by line without a YAML library. Nodes inside hb_rounds count too;
 // schema properties such as `id: { type: string }` have no dash and do not.
 function yamlNodes(yaml) {
-  const lines = yaml.split(/\r?\n/);
+  const lines = yaml.split(/\r?\n/).map(stripMarker);
   const nodes = new Map();
   lines.forEach((line, i) => {
     const m = line.match(NODE);
@@ -80,6 +84,40 @@ export function workflowDocProblems(pageText, yamlByName, readmeText, guideText)
 }
 
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
+
+// The "## Jev mode" inventory: one row per model node of the shipped workflows and per coordinator check,
+// with what it outputs, whether Jev or an agent answers, and why.
+const TABLE = (l) => l.trim().startsWith('|') && l.trim().replace(/^\||\|$/g, '').split('|')[0].trim() === 'Model step or check';
+const JEV_STEPS = new Set(['harness-adjudicate.propose', 'coordinator.adjudication', 'coordinator.acceptance']);
+export function jevInventoryProblems(pageText, yamlByName) {
+  const problems = [];
+  const lines = pageText.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.trim() === '## Jev mode');
+  if (start < 0) return ['docs/workflows.md has no "## Jev mode" section'];
+  const end = lines.findIndex((l, i) => i > start && l.startsWith('## '));
+  const section = lines.slice(start, end < 0 ? undefined : end);
+  const head = section.findIndex(TABLE);
+  if (head < 0) return ['the Jev mode section has no inventory table'];
+  const cells = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim().replace(/`/g, ''));
+  const rows = new Map();
+  for (const l of section.slice(head + 2)) {
+    if (!l.trim().startsWith('|')) break;
+    const [name, output, who, reason] = cells(l);
+    rows.set(name, { output, who, reason });
+  }
+  for (const [name, row] of rows) {
+    if (!['Jev', 'agent'].includes(row.who)) problems.push(`${name}: expected Jev or agent in the Jev or agent column, got ${row.who || 'nothing'}`);
+    else if (JEV_STEPS.has(name) !== (row.who === 'Jev')) problems.push(`${name} says ${row.who}, but only harness-adjudicate.propose, coordinator.adjudication and coordinator.acceptance run on Jev`);
+  }
+  for (const [workflow, yaml] of Object.entries(yamlByName)) {
+    for (const [id, kind] of yamlNodes(yaml)) {
+      if (kind === 'model' && !rows.has(`${workflow}.${id}`)) problems.push(`${workflow}.${id} is a model node with no Jev mode row`);
+    }
+  }
+  for (const name of ['coordinator.adjudication', 'coordinator.acceptance']) if (!rows.has(name)) problems.push(`${name} has no Jev mode row`);
+  return problems;
+}
+
 const real = () => {
   const dir = path.join(root, 'components/workflows');
   const yamls = Object.fromEntries(fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.'))
@@ -91,6 +129,17 @@ test('docs/workflows.md has a section, a diagram and a matching node table for e
   const { page, yamls, readme, guide } = real();
   assert.ok(Object.keys(yamls).length >= 4, 'found the shipped workflows');
   assert.deepEqual(workflowDocProblems(page, yamls, readme, guide), []);
+});
+
+test('the Jev mode inventory covers every model node and names only the Jev steps', () => {
+  const { page, yamls } = real();
+  assert.deepEqual(jevInventoryProblems(page, yamls), []);
+  const removed = page.replace(/^\| `harness-task\.plan` \|.*$/m, '');
+  assert.notEqual(removed, page);
+  assert.ok(jevInventoryProblems(removed, yamls).includes('harness-task.plan is a model node with no Jev mode row'));
+  const wrong = page.replace(/^(\| `harness-groom\.draft` \|[^|]*\|) agent \|/m, '$1 Jev |');
+  assert.notEqual(wrong, page);
+  assert.ok(jevInventoryProblems(wrong, yamls).some((p) => p.startsWith('harness-groom.draft says Jev')));
 });
 
 test('the node kinds come from the YAML', () => {

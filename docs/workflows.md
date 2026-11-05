@@ -145,6 +145,27 @@ Each run has its own artifacts folder, `~/.archon/workspaces/<owner>/<repo>/arti
 
 To watch a run, start `hb ui` and open <http://localhost:3090>. Pick the run from the list of workflow runs; its id starts with the `run` value `hb run` printed. The run's graph shows every node, including each unrolled round, with its state, and each node's log and output.
 
+## Jev mode
+
+Some steps use a full AI agent only to pick one answer from a few, such as whether a finding should be accepted, rejected or deferred. Those steps can ask Jev instead, a typed decision service that reads only the text the harness hands it and answers each question with a choice, a probability and a margin. Jev mode is off by default. A project turns it on with `"jev": true` in `harness.json`; the guide's [Jev mode](guide.md#jev-mode) section says what is sent and how to ask for a second opinion. A step is replaced only when its output is choices, yes/no answers or scores over evidence it is handed, plus references to that evidence, and no later step needs prose it writes. Everything that writes text another step reads stays an agent. Gates never read a Jev answer or probability, and the coordinator still confirms every adjudication proposal by its digest.
+
+| Model step or check | Output | Jev or agent | Reason |
+|---|---|---|---|
+| `harness-groom.draft` | the task text, which later rounds, reviewers and the ledger read | agent | prose |
+| `harness-groom.grill-structure` | prose findings that the synthesizer merges | agent | prose |
+| `harness-groom.grill-risk` | prose findings that the synthesizer merges | agent | prose |
+| `harness-groom.synthesize` | merged prose findings that the drafter repairs from | agent | prose |
+| `harness-task.plan` | the implementation plan that later nodes read | agent | prose |
+| `harness-task.design-review` | prose findings that the implementer repairs from | agent | prose |
+| `harness-task.implement` | code and commits | agent | prose and code |
+| `harness-task.review` | prose findings that the fixer repairs from | agent | prose |
+| `harness-task.fix` | code and commits | agent | prose and code |
+| `harness-adjudicate.propose` | one disposition and one evidence reference per finding | Jev | choices over handed evidence |
+| `coordinator.adjudication` | a disposition per open finding | Jev | choices over handed evidence |
+| `coordinator.acceptance` | met or not met per acceptance criterion | Jev | yes or no over the receipts |
+
+Only `harness-adjudicate.propose` and the coordinator's two reading checks run on Jev. When Jev is off or cannot answer cleanly, every one of those steps falls back to the agent it used before, and nothing else changes.
+
 ## `harness-groom`: Refine a task
 
 ### What it is for

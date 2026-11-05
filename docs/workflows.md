@@ -1,6 +1,6 @@
 # Workflows explained
 
-The harness ships four workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
+The harness ships five workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
 
 Words used on this page:
 
@@ -27,7 +27,7 @@ flowchart TD
   claim["5. Claim: hb task claim or hb task next<br/>Who: implementer"]
   task["6. harness-task: build and review<br/>Who: workflow, started by the implementer"]
   adjC["7. harness-adjudicate --subject code<br/>Who: workflow proposes, coordinator confirms"]
-  verify["8. Integration and verify<br/>Who: coordinator"]
+  verify["8. harness-integrate: merge, check, update and verify<br/>Who: workflow prepares, hb run on the host updates; started by the coordinator or PO"]
   accept["9. Owner acceptance: hb task accept<br/>Who: owner"]
   release1["10a. Claim release: hb task release<br/>Who: implementer or coordinator"]
   release2["10b. Harness release: build and activate a release that contains the change<br/>Who: coordinator, only in a repository that uses the harness on itself"]
@@ -498,6 +498,97 @@ In the run's artifacts folder: `provenance.json`, `plan.md`, `checks.json` and `
 ### Time and tokens
 
 Estimates from the 16 task runs in [docs/costs.md](costs.md), collected on 2026-11-04: a run that finishes a real task usually takes 30 minutes to 3 hours, with about 3M to 25M input tokens and 15k to 270k output tokens, and $3 to $17 each on the Claude provider. Runs that stop early at `implement` took 2 to 15 minutes.
+
+## `harness-integrate`: Merge and verify finished work
+
+### What it is for
+
+It brings a reviewed task into its integration branch in a way that can be checked afterwards. The workflow only prepares a merge candidate and gates it, with no model. `hb run`, on the host, decides everything that carries authority. It accepts the candidate, runs the checks, reads the permission, updates the branch and records the verify receipt. It replaces the manual merge of the verify step.
+
+### Commands
+
+```bash
+hb run harness-integrate --task APP-1 --as claude:me
+hb run --check <run-id> --as claude:me
+hb run --check <run-id> --as claude:me --reconcile
+```
+
+`--as` must name the task's coordinator or PO exactly, the same actor on every command for one run. `--no-worktree` is refused. `--branch` names the run's worktree branch as for the other workflows.
+
+### Checks before it starts
+
+Each refusal exits 1 with `hb: integrate refused [<code>]: <reason>` and starts no run: `not-authorized` (not the coordinator or PO from `hb task show --json`, `pool:agents`, or an empty role), `wrong-stage` (not at VERIFY), `no-claim-baseline`, `reviewed-head-mismatch` (the last reviewed head is not the task branch head), `no-integration`, `no-origin-target` (origin has no such branch), `no-worktree`, `run-unfinished` (another integration of the task is still running or has an intent to update, in the journal or in Archon), and `lock-held` (another launch of the task is being reserved). A launch whose run was refused before its update intent does not block a new launch.
+
+Then `hb run` writes the journal `.harness/integration/<launch>.json` (git-ignored) before Archon starts. It holds the run message, the actor, the task version, batch baseline, claim baseline and reviewed head, the ledger commit it read, the integration branch, the target commit, the release, the release's check commands, and the permission at the target. It creates the local branch `hb/integrate-base/<launch>` at the target commit. Archon 0.13.2 fetches `--base` from origin, so the run passes this branch as `--from`, its cut point, and passes the integration branch as `--base`. Nothing is pushed for it. When Archon names the run, from its output or as the single new run with this exact message, the journal becomes `<run>.json` and the base branch is deleted. A launch that started no run removes the journal (`no-run`). One that cannot tell its run keeps it (`ambiguous-launch`): abandon the extra runs in Archon, then remove the journal by hand.
+
+### Diagram
+
+```mermaid
+flowchart TD
+  provenance["provenance<br/>gate"] --> merge["merge"]
+  merge --> candidate["candidate<br/>gate"]
+  candidate --> final["final-gate<br/>gate"]
+  final --> host["hb run on the host: accept the candidate, run the checks,<br/>re-read the pins and the permission, lock, intent, compare-and-swap push, verify receipt"]
+```
+
+### Nodes
+
+| Node | Kind | What it does |
+|---|---|---|
+| `provenance` | gate | Checks the harness files and writes `provenance.json`; its baseline is the pinned target. |
+| `merge` | script | Reads `<task> target=<sha> reviewed=<sha> launch=<id>` from the message. Refuses when HEAD is not the target, the tree is dirty, or the target already contains the reviewed head. Otherwise it runs `git merge --no-ff` of the reviewed head as `hb-integrate <hb-integrate@localhost>` with the message `Integrate <task> (<reviewed>)`. A conflict is aborted and fails the node. It never writes the backlog, pushes or judges authority. |
+| `candidate` | gate | Passes only when HEAD has exactly the target and the reviewed head as parents, its tree equals `git merge-tree --write-tree` of the two, and the worktree is clean. |
+| `final-gate` | gate | Checks the harness files again, that `backlog/` is untouched, and that the worktree is clean. |
+
+### What the host does, and when
+
+After the run settles, on a plain `hb run` as on `hb run --check`, and also for a failed or cancelled run, `hb run` takes the lock `.harness/integration/locks/<digest>.lock` for this origin and integration branch, then does this in order. A step that fails stops with its code, writes no receipt, and leaves the journal at phase `refused` with the code, its kind and the phase it stopped at.
+
+1. The actor must be the launch actor (`wrong-actor`), Archon's message must be the pinned one (`run-mismatch`), the active release must be the pinned one (`release-changed`), and the run must have passed with its gates completed (`run-failed`).
+2. The candidate is HEAD of the run's worktree. It must be the exact merge the candidate gate describes, which the host checks itself: `fast-forward`, `already-integrated`, `candidate-parents` (an extra or missing commit), `candidate-tree` or `candidate-dirty`. It is kept as `refs/hb/integrate/<run>` in this repository, never pushed or pruned.
+3. The release's checks run on the host in a fresh detached worktree at the candidate on every finish. The command, exit status, duration and output digest of each are recorded. Changed check commands refuse with `checks-altered`, and a failing check with `check-failed`. The run's own `checks.json` or printed results are never evidence.
+4. With the lock held, immediately before the update: the task facts (version, batch baseline, claim baseline, reviewed head) must be unchanged (`task-changed`); a ledger advance that does not change them does not matter. Origin's integration branch must still be at the pin (`target-moved`). `hb task integration-check` must report ok (`range-differs`). And `integration.allow` must permit the actor (`permission`).
+5. An `intent` record is written, then `git push --force-with-lease=refs/heads/<integration>:<pinned target>` of the candidate. Only git's own report of the pin-to-candidate update is proof that this run pushed. An "up to date" report is `ambiguous-update`, and a rejected push is `push-failed` or `target-moved`.
+6. After a fetch, `refs/remotes/origin/<integration>`, the ref the acceptance gate reads, must contain the candidate (`not-contained`). Then one verify receipt is recorded through `record-batch` under node `host`, at most once per run. It names the integration branch, the candidate, the reviewed head, the range from the pinned target to the candidate, and the host's checks. The task's stage is read back, ACCEPTANCE when the gates agree.
+
+**Permission.** `harness.json` at the target commit holds `"integration": {"allow": [{"branch": "main", "actors": ["claude:me"]}]}`. Exactly one entry must name the branch, and it must list the actor. A missing, malformed, unmatched or duplicate entry, or any `*`, `?` or `[` pattern, refuses the update with `permission`; the preparation and the checks still run.
+
+**Differing patches.** When pinned-target..candidate differs from batch-baseline..reviewed-head by the backlog's patch comparison, the update waits. It needs a code recheck of the candidate by a non-implementer (`hb task record <id> recheck` with `head` set to `refs/hb/integrate/<run>`) and an adjudication of its material findings. `hb task integration-check <id> --base <target> --head <candidate>` reports ok only then.
+
+### Recovery
+
+`hb run --check <run-id> --as <launch actor>` repeats every step above, so it re-runs the checks and re-reads every pin. It retries `check-failed`, `permission`, `range-differs`, `lock-held`, and an interruption before the push. It refuses for good a moved target, changed task facts or release, and a wrong candidate. A process killed while holding the lock leaves the lock file; the next finish on this machine takes it over once that process has gone.
+
+If the target already equals the candidate after an `intent` but without push proof, the push may have happened before an interruption, or someone else published the same commit. Then `hb run --check` refuses with `ambiguous-update` and records nothing; equality alone is never proof. Check what happened, then run `hb run --check <run-id> --as <launch actor> --reconcile`. It re-reads every pin, re-runs the checks at `refs/hb/integrate/<run>`, and finishes that one window once, recording `reconciled: true` on the receipt. A second `--reconcile` is refused with `reconciled-already`.
+
+### What it reads
+
+The task from the ledger through `hb task show` and `hb task integration-check`, origin's integration branch, `harness.json` at the target commit, the release's `checks.json`, and Archon's record of the run.
+
+### What it records, and when
+
+One verify receipt, by the launch actor, after the integration branch on origin holds the candidate. A receipt already recorded for the run is not written again. The journal and `refs/hb/integrate/<run>` stay on this machine.
+
+### How it can end
+
+| Outcome | What you see | Next action |
+|---|---|---|
+| Passed | Verdict `passed`, `recorded.status` `ACCEPTANCE`, the integration branch at the candidate. | The owner reviews and accepts with `hb task accept`. |
+| Refused, retryable | `integrate refused [check-failed]`, `[permission]`, `[range-differs]`, `[lock-held]` or `[push-failed]`. | Fix the cause (the code, the allow entry, a recheck and its adjudication, or wait), then `hb run --check <run-id> --as <you>`. |
+| Refused for good | `[target-moved]`, `[task-changed]`, `[release-changed]`, `[run-failed]`, `[fast-forward]`, `[already-integrated]`, `[candidate-…]` or `[checks-altered]`. | Launch again once the task is at VERIFY with the current facts. |
+| Ambiguous | `[ambiguous-update]` or `[not-contained]`. | Find out what moved the branch, then use `--reconcile` for `ambiguous-update` only when the candidate is right. |
+
+### Evidence limits
+
+The tests run this flow against a stand-in Archon, real git worktrees and a local bare origin, including a DH-2-like batch whose merged patch differs. They do not prove a real Archon run, a real provider, or authority to update a real target. The project's own `integration.allow` entry is the owner's decision and is not part of the harness.
+
+### Artifacts and hb ui
+
+In the run's artifacts folder: `provenance.json` and `run-record.json`. On the host: the journal `.harness/integration/<run>.json`, the receipt batch `<run>.batch.json` beside it, and `refs/hb/integrate/<run>`. In hb ui, the run is listed as `harness-integrate`, with four nodes.
+
+### Time and tokens
+
+No model tokens. The workflow runs no checks; the host runs them once for each finish. Estimate: one run of the project's checks plus about a minute per finish.
 
 ## `harness-selftest`: Prove the gates block
 

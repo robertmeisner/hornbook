@@ -1,0 +1,50 @@
+// How a harness-integrate run is bound and judged: failed gates, a message Archon did not record as pinned, a run
+// found only in Archon's listing, and a launch that started no run (fixture evidence only).
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { git } from './backlog-helpers.mjs';
+import { check, fixture, hb, integrate, journal, journalFiles, originMain, refusal, runs, useArchon, verifies } from './integrate-helpers.mjs';
+
+test('a run whose candidate gate failed is refused as run-failed and never re-judged', async () => {
+  const p = fixture();
+  useArchon(p, 'gate-fail');
+  const before = originMain(p);
+  assert.equal(await refusal(integrate(p)), 'run-failed');
+  const run = journalFiles(p)[0].replace('.json', '');
+  assert.equal(journal(p, run).refusal.kind, 'final');
+  assert.equal(await refusal(check(p, run)), 'run-failed');
+  assert.equal(originMain(p), before);
+  assert.equal(verifies(p).length, 0);
+});
+
+test('a run whose recorded message differs from the pinned one is refused as run-mismatch', async () => {
+  const p = fixture();
+  useArchon(p, 'message');
+  assert.equal(await refusal(integrate(p)), 'run-mismatch');
+  assert.equal(verifies(p).length, 0);
+});
+
+test('a run Archon names only in its listing is bound by its exact message; a launch with no run leaves nothing', async () => {
+  const p = fixture();
+  const st = useArchon(p, 'quiet');
+  const r = await integrate(p);
+  assert.equal(r.recorded.status, 'ACCEPTANCE');
+  assert.deepEqual(journalFiles(p), [`${runs(st)[0].id}.json`]);
+  const q = fixture();
+  useArchon(q, 'none');
+  assert.equal(await refusal(integrate(q)), 'no-run');
+  assert.deepEqual(journalFiles(q), []);
+  assert.equal(git(q.project, 'branch', '--list', 'hb/integrate-base/*'), '');
+});
+
+test('hb exits non-zero with the refusal code and the journal path', () => {
+  const p = fixture();
+  useArchon(p, 'noop');
+  const r = hb(p, ['run', 'harness-integrate', '--task', 'DH-1', '--as', 'claude:coord']);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /hb: integrate refused \[already-integrated\]: .*; journal .*\.harness[\\/]integration[\\/].*\.json/);
+  const other = hb(p, ['run', 'harness-integrate', '--task', 'DH-1', '--as', 'codex:w1']);
+  assert.equal(other.status, 1);
+  assert.match(other.stderr, /integrate refused \[not-authorized\]: codex:w1 is not the coordinator/);
+  assert.match(hb(p, ['run', 'harness-selftest', '--reconcile', '--as', 'claude:coord']).stderr, /--reconcile goes with --check/);
+});

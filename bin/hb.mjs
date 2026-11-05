@@ -40,6 +40,12 @@ const USAGE = `hb <command> [--project dir]
                                         propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
                                         adjudication: print the proposal; with --digest, confirm it
+  run harness-integrate --task ID --as host:name
+                                        merge a VERIFY task in a worktree; the host checks it, updates
+                                        the integration branch and records the verify receipt
+  run --check <run-id> --as host:name [--reconcile]
+                                        integration: finish or retry; --reconcile settles an update
+                                        this run cannot prove it pushed, once
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
   version`;
@@ -72,7 +78,7 @@ const { values: opts, positionals } = parseArgs({
   options: {
     project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     'no-activate': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
-    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' },
+    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' },
   },
 });
 const [cmd, ...args] = positionals;
@@ -150,8 +156,9 @@ const commands = {
     await recoverRelease(project);
     const actor = opts.as ?? process.env.HB_ACTOR;
     if (opts.digest !== undefined && !opts.check) throw new Error('--digest goes with --check <run-id>');
+    if (opts.reconcile && !opts.check) throw new Error('--reconcile goes with --check <run-id>');
     if (opts.subject !== undefined && opts.check) throw new Error('--subject goes with a new run; --check takes the subject from the run');
-    const r = opts.check ? await checkRun(project, opts.check, actor, { digest: opts.digest })
+    const r = opts.check ? await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile })
       : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
     if (r.status === 'no-work') return console.log(r.message);
     // A run stopped by a signal was cancelled in Archon; its receipts are not recorded.

@@ -1,0 +1,141 @@
+// harness-integrate's model-free workflow, its merge and candidate gates in a fixture repository, the integration.allow
+// rules and the host's lock. No Archon and no backlog are involved.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { checkGateRules } from '../src/build.mjs';
+import { permission, withLock } from '../src/integrate.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const YAML = fs.readFileSync(path.join(ROOT, 'components/workflows/harness-integrate/harness-integrate.yaml'), 'utf8');
+const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
+const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8' }).stdout.trim();
+const gate = (cwd, ...a) => spawnSync(process.execPath, [GATE, ...a], { cwd, encoding: 'utf8' });
+
+test('the workflow has gate and script nodes only, no model, and only the provider token at the top', () => {
+  assert.doesNotMatch(YAML, /^\s+(prompt|model|command|loop|output_format):/m);
+  assert.deepEqual(YAML.match(/^[a-z_]+:.*$/gm), ['name: harness-integrate', YAML.match(/^description: .*$/m)[0], 'provider: {{provider}}', 'nodes:']);
+  assert.deepEqual([...YAML.matchAll(/- id: ([\w-]+)( # hb:gate)?/g)].map((m) => [m[1], !!m[2]]), [['provenance', true], ['merge', false], ['candidate', true], ['final-gate', true]]);
+  assert.doesNotThrow(() => checkGateRules('harness-integrate.yaml', YAML));
+  assert.match(YAML, /gate\.mjs integrate-merge "\$ARGUMENTS"/);
+  assert.match(YAML, /gate\.mjs integrate-candidate "\$ARGUMENTS"/);
+  assert.match(YAML, /gate\.mjs untouched "\$ARTIFACTS_DIR"/);
+  assert.doesNotMatch(YAML.slice(YAML.indexOf('nodes:')), /git push|task\.mjs|record/);
+});
+
+// target: main with a.txt; reviewed: a task branch that adds b.txt; other: a branch that conflicts on a.txt.
+function repo() {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-merge-'));
+  git(dir, 'init', '-q', '-b', 'main');
+  for (const [k, v] of [['user.name', 'tester'], ['user.email', 't@example.com'], ['commit.gpgsign', 'false'], ['core.autocrlf', 'false']]) git(dir, 'config', k, v);
+  const commit = (file, text, msg) => { fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), text); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', msg); return git(dir, 'rev-parse', 'HEAD'); };
+  commit('a.txt', 'a\n', 'base');
+  commit('backlog/tasks/t.md', 't\n', 'backlog');
+  const base = git(dir, 'rev-parse', 'HEAD');
+  git(dir, 'checkout', '-q', '-b', 'task');
+  const reviewed = commit('b.txt', 'b\n', 'task');
+  git(dir, 'checkout', '-q', '-b', 'other', base);
+  const other = commit('a.txt', 'other\n', 'other');
+  git(dir, 'checkout', '-q', 'main');
+  const target = commit('a.txt', 'main\n', 'main moves');
+  return { dir, base, target, reviewed, other, commit };
+}
+
+const msg = (target, reviewed) => `DH-9 target=${target} reviewed=${reviewed} launch=abc-1`;
+
+test('the merge node makes a two-parent merge with a fixed identity and message; the candidate gate accepts it', () => {
+  const { dir, target, reviewed } = repo();
+  const r = gate(dir, 'integrate-merge', msg(target, reviewed));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(git(dir, 'rev-list', '--parents', '-n', '1', 'HEAD'), `${git(dir, 'rev-parse', 'HEAD')} ${target} ${reviewed}`);
+  assert.equal(git(dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>|%s'), `hb-integrate <hb-integrate@localhost>|hb-integrate <hb-integrate@localhost>|Integrate DH-9 (${reviewed.slice(0, 12)})`);
+  assert.equal(git(dir, 'status', '--porcelain'), '');
+  assert.equal(git(dir, 'diff', '--name-only', target, 'HEAD', '--', 'backlog'), '');
+  const c = gate(dir, 'integrate-candidate', msg(target, reviewed));
+  assert.equal(c.status, 0, c.stderr);
+  assert.match(c.stdout, new RegExp(`^candidate ${git(dir, 'rev-parse', 'HEAD')} tree `));
+});
+
+test('the merge node refuses an integrated head, a conflict, a dirty tree, a moved HEAD and a bad message', () => {
+  let fx = repo();
+  // The reviewed head is already part of the target.
+  assert.match(gate(fx.dir, 'integrate-merge', msg(fx.target, fx.base)).stderr, /the target already contains/);
+  // A conflict is aborted and leaves the worktree clean at the target.
+  const conflict = gate(fx.dir, 'integrate-merge', msg(fx.target, fx.other));
+  assert.equal(conflict.status, 1);
+  assert.match(conflict.stderr, /GATE FAILED: merging .* failed/);
+  assert.equal(git(fx.dir, 'rev-parse', 'HEAD'), fx.target);
+  assert.equal(git(fx.dir, 'status', '--porcelain'), '');
+  fs.writeFileSync(path.join(fx.dir, 'loose.txt'), 'x\n');
+  assert.match(gate(fx.dir, 'integrate-merge', msg(fx.target, fx.reviewed)).stderr, /not clean/);
+  fx = repo();
+  assert.match(gate(fx.dir, 'integrate-merge', msg(fx.base, fx.reviewed)).stderr, /HEAD is not the pinned target/);
+  assert.match(gate(fx.dir, 'integrate-merge', 'DH-9 merge please').stderr, /the run message is not/);
+  assert.equal(git(fx.dir, 'rev-parse', 'HEAD'), fx.target);
+});
+
+test('the candidate gate refuses a fast-forward, an extra commit and an altered tree', () => {
+  let fx = repo();
+  git(fx.dir, 'merge', '-q', '--ff-only', fx.reviewed);
+  assert.match(gate(fx.dir, 'integrate-candidate', msg(fx.target, fx.reviewed)).stderr, /has parents/);
+  fx = repo();
+  assert.equal(gate(fx.dir, 'integrate-merge', msg(fx.target, fx.reviewed)).status, 0);
+  fx.commit('c.txt', 'c\n', 'extra');
+  assert.match(gate(fx.dir, 'integrate-candidate', msg(fx.target, fx.reviewed)).stderr, /has parents/);
+  fx = repo();
+  assert.equal(gate(fx.dir, 'integrate-merge', msg(fx.target, fx.reviewed)).status, 0);
+  fs.writeFileSync(path.join(fx.dir, 'c.txt'), 'c\n');
+  git(fx.dir, 'add', 'c.txt');
+  git(fx.dir, 'commit', '-q', '--amend', '--no-edit');
+  assert.match(gate(fx.dir, 'integrate-candidate', msg(fx.target, fx.reviewed)).stderr, /is not the merge tree/);
+});
+
+test('integration.allow needs one exact entry for the branch that names the actor', () => {
+  const { dir, commit } = repo();
+  const at = (manifest) => commit('harness.json', typeof manifest === 'string' ? manifest : JSON.stringify(manifest), 'manifest');
+  const allow = (list) => at({ name: 'x', integration: { allow: list } });
+  const ok = (sha, actor = 'claude:coord') => permission(dir, sha, 'main', actor);
+  assert.deepEqual(ok(allow([{ branch: 'main', actors: ['claude:coord'] }])), { ok: true, reason: 'integration.allow names claude:coord for main' });
+  const cases = [
+    [git(dir, 'rev-parse', 'HEAD~1'), /harness\.json is missing|has no integration\.allow/],
+    [at({ name: 'x' }), /has no integration\.allow/],
+    [at('{ not json'), /is not valid JSON/],
+    [allow({ branch: 'main' }), /malformed/],
+    [allow([{ branch: 'main', actors: 'claude:coord' }]), /malformed/],
+    [allow([{ branch: 'main', actors: [''] }]), /malformed/],
+    [allow([{ branch: 'release', actors: ['claude:coord'] }]), /no entry for main/],
+    [allow([{ branch: 'main', actors: ['claude:other'] }]), /does not name claude:coord/],
+    [allow([{ branch: 'main', actors: ['claude:coord'] }, { branch: 'main', actors: ['claude:coord'] }]), /2 entries for main/],
+    [allow([{ branch: 'ma*', actors: ['claude:coord'] }]), /pattern/],
+    [allow([{ branch: 'main', actors: ['claude:*'] }]), /pattern/],
+  ];
+  for (const [sha, why] of cases) {
+    const r = ok(sha);
+    assert.equal(r.ok, false, String(why));
+    assert.match(r.reason, why);
+  }
+});
+
+test('the lock is exclusive, released on a throw, and taken over only from a process that has gone', async () => {
+  const file = path.join(fs.mkdtempSync(path.join(TEST_TMP, 'hb-lock-')), 'locks/x.lock');
+  assert.throws(() => withLock(file, () => { throw new Error('boom'); }), /boom/);
+  assert.equal(fs.existsSync(file), false);
+  // A live holder (this process) keeps the lock.
+  assert.equal(withLock(file, () => { assert.throws(() => withLock(file, () => 1), (e) => e.code === 'lock-held'); return 2; }), 2);
+  // A holder on another machine is never taken over.
+  fs.writeFileSync(file, JSON.stringify({ pid: 1, host: 'elsewhere', at: 'x' }));
+  assert.throws(() => withLock(file, () => 1), (e) => e.code === 'lock-held' && /elsewhere/.test(e.message));
+  // A holder process that was killed is taken over.
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
+  await new Promise((r) => child.on('spawn', r));
+  fs.writeFileSync(file, JSON.stringify({ pid: child.pid, host: os.hostname(), at: 'x' }));
+  assert.throws(() => withLock(file, () => 1), (e) => e.code === 'lock-held');
+  child.kill('SIGKILL');
+  await new Promise((r) => child.on('exit', r));
+  assert.equal(withLock(file, () => 3), 3);
+  assert.equal(fs.existsSync(file), false);
+});

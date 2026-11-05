@@ -471,12 +471,52 @@ async function jevAdjudicate(outDir) {
   }
 }
 
+// harness-integrate: the run message hb builds, "<task> target=<sha> reviewed=<sha> launch=<id>".
+function integrateArgs(message) {
+  const m = String(message ?? '').trim().match(/^(\S+) target=([0-9a-f]{40}) reviewed=([0-9a-f]{40}) launch=([\w-]+)$/);
+  if (!m) die('the run message is not "<task> target=<sha> reviewed=<sha> launch=<id>"');
+  return { task: m[1], target: m[2], reviewed: m[3] };
+}
+const gitOut = (...a) => { const r = git(...a); return r.status === 0 ? r.stdout.trim() : null; };
+const IDENTITY = { GIT_AUTHOR_NAME: 'hb-integrate', GIT_AUTHOR_EMAIL: 'hb-integrate@localhost', GIT_COMMITTER_NAME: 'hb-integrate', GIT_COMMITTER_EMAIL: 'hb-integrate@localhost' };
+
+// A real two-parent merge of the reviewed head into the pinned target, in this worktree only. It never writes the
+// backlog, pushes or judges authority; a conflict is aborted so the worktree stays clean.
+function integrateMerge(message) {
+  const { task, target, reviewed } = integrateArgs(message);
+  if (gitOut('rev-parse', 'HEAD') !== target) die(`HEAD is not the pinned target ${target}`);
+  if (git('status', '--porcelain').stdout.trim()) die('the worktree is not clean');
+  if (git('merge-base', '--is-ancestor', reviewed, target).status === 0) die(`the target already contains ${reviewed}`);
+  const res = spawnSync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-edit', '--no-verify', '-m', `Integrate ${task} (${reviewed.slice(0, 12)})`, reviewed],
+    { encoding: 'utf8', env: { ...process.env, ...IDENTITY } });
+  if (res.status !== 0) {
+    git('merge', '--abort');
+    die(`merging ${reviewed} into ${target} failed: ${(res.stdout + res.stderr).trim().split('\n').slice(-3).join(' ')}`);
+  }
+  console.log(`merged ${reviewed} into ${target}: ${gitOut('rev-parse', 'HEAD')}`);
+}
+
+// The candidate is exactly that merge: parents [target, reviewed], git's own merge tree, and a clean worktree.
+function integrateCandidate(message) {
+  const { target, reviewed } = integrateArgs(message);
+  const head = gitOut('rev-parse', 'HEAD');
+  const parents = (gitOut('rev-list', '--parents', '-n', '1', 'HEAD') ?? '').split(' ').slice(1);
+  if (parents.join(' ') !== `${target} ${reviewed}`) die(`HEAD ${head} has parents ${parents.join(' ') || 'none'}, not ${target} ${reviewed}`);
+  const merged = gitOut('merge-tree', '--write-tree', target, reviewed)?.split('\n')[0];
+  const tree = gitOut('rev-parse', 'HEAD^{tree}');
+  if (!merged || merged !== tree) die(`HEAD tree ${tree} is not the merge tree ${merged ?? '(conflict)'} of ${target} and ${reviewed}`);
+  if (git('status', '--porcelain').stdout.trim()) die('the worktree is not clean');
+  console.log(`candidate ${head} tree ${tree}`);
+}
+
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === 'verify') verify(...args);
 else if (cmd === 'checks') checks(...args);
 else if (cmd === 'commits') commits(...args);
 else if (cmd === 'provenance') provenance(...args);
 else if (cmd === 'untouched') untouched(...args);
+else if (cmd === 'integrate-merge') integrateMerge(args.join(' '));
+else if (cmd === 'integrate-candidate') integrateCandidate(args.join(' '));
 else if (cmd === 'head') head(...args);
 else if (cmd === 'save-review') saveReview(...args);
 else if (cmd === 'approved') approved(...args);

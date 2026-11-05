@@ -1,0 +1,83 @@
+// The backlog side of harness-integrate: the read-only integration-check, and verify receipts through record-batch.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fixtures, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+
+const ID = 'DH-1';
+const check = (p, base, head) => task(p.project, ['integration-check', ID, '--base', base, '--head', head, '--json']);
+
+// A no-fast-forward merge of the reviewed head into origin/main, made in a detached worktree and not pushed.
+function merge(p, { extra = false } = {}) {
+  const wt = path.join(tmp(), 'wt');
+  git(p.project, 'fetch', '-q', 'origin');
+  const base = git(p.project, 'rev-parse', 'origin/main');
+  git(p.project, 'worktree', 'add', '-q', '--detach', wt, base);
+  git(wt, 'merge', '-q', '--no-ff', '--no-edit', 'origin/hb/task/DH-1');
+  if (extra) {
+    fs.writeFileSync(path.join(wt, 'extra.txt'), 'not reviewed\n');
+    git(wt, 'add', 'extra.txt');
+    git(wt, 'commit', '-qm', 'extra');
+  }
+  return { wt, base, head: git(wt, 'rev-parse', 'HEAD') };
+}
+
+test('integration-check passes an unchanged patch and names what a differing one lacks until it is covered', () => {
+  const p = fixtures.at('VERIFY');
+  const reviewedHead = git(p.project, 'rev-parse', 'origin/hb/task/DH-1');
+  const same = merge(p);
+  const ok = check(p, same.base, same.head);
+  assert.deepEqual([ok.ok, ok.problems, ok.samePatch, ok.reviewedHead, ok.stage], [true, [], true, reviewedHead, 'VERIFY']);
+  assert.equal(ok.batchBaseline, task(p.project, ['status', ID, '--json']).batchBaseline);
+
+  const diff = merge(p, { extra: true });
+  const missing = check(p, diff.base, diff.head);
+  assert.deepEqual([missing.ok, missing.samePatch, missing.problems], [false, false, ['the integrated change differs from the reviewed one and has no recheck']]);
+  const t = tmp();
+  // A recheck by an implementer does not cover it.
+  task(p.project, ['record', ID, 'recheck', '--file', writeJsonFile(t, 'i.json', { subject: 'code', head: diff.head, findings: [] })], { as: 'codex:w1' });
+  assert.deepEqual(check(p, diff.base, diff.head).problems, ['the integrated change differs from the reviewed one and has no recheck']);
+  // A non-implementer's recheck covers it once its material findings are adjudicated.
+  task(p.project, ['record', ID, 'recheck', '--file', writeJsonFile(t, 'r.json', { subject: 'code', head: diff.head, findings: [{ id: 'F1', severity: 'should', text: 'extra file' }] })], { as: 'claude:reviewer' });
+  const open = check(p, diff.base, diff.head);
+  assert.equal(open.ok, false);
+  assert.match(open.problems.join(), /unadjudicated material findings in the integration recheck: .*#F1/);
+  const recheck = task(p.project, ['history', '--task', ID, '--json']).history.filter((h) => h.type === 'recheck').at(-1).receipt;
+  task(p.project, ['record', ID, 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions: [{ receipt: recheck, finding: 'F1', disposition: 'accepted', note: 'intended' }] })], { as: 'claude:coord' });
+  assert.deepEqual(check(p, diff.base, diff.head), { ...check(p, diff.base, diff.head), ok: true, problems: [] });
+  // The range must start at an ancestor of its head; the check stays read only and the task stays at VERIFY.
+  assert.deepEqual(check(p, diff.head, same.head).problems.slice(0, 1), ['the compared range base is not an ancestor of its head']);
+  assert.equal(task(p.project, ['status', ID, '--json']).stage, 'VERIFY');
+  assert.match(task(p.project, ['integration-check', ID, '--base', 'main', '--head', diff.head], { fail: true }), /--base must be a full commit id/);
+});
+
+test('integration-check refuses a task that has not passed VERIFY', () => {
+  const p = fixtures.at('REVIEW');
+  const head = git(p.project, 'rev-parse', 'origin/hb/task/DH-1');
+  const r = check(p, git(p.project, 'rev-parse', 'origin/main'), head);
+  assert.deepEqual([r.ok, r.problems], [false, ['DH-1 has not passed VERIFY']]);
+});
+
+test('record-batch writes a verify receipt once per run and node, named by the recording actor, and the gate then reads it', () => {
+  const p = fixtures.at('VERIFY');
+  const { base, head, wt } = merge(p);
+  const reviewedHead = git(p.project, 'rev-parse', 'origin/hb/task/DH-1');
+  const receipt = (actor) => ({
+    task: ID, type: 'verify', node: 'host', run: 'run-1', role: 'coordinator', actor: { kind: 'agent', id: actor, host: actor.split(':')[0], model: 'unknown', session: 'run-1' },
+    integration: 'main', integrated: head, reviewedHead, range: { base, head }, checks: [{ name: 'test', command: 'x', exitCode: 0, durationMs: 1, outputSha256: 'a'.repeat(64) }],
+  });
+  const t = tmp();
+  const file = (actor) => writeJsonFile(t, `${actor.replace(':', '-')}.json`, { message: 'Record integrate', receipts: [receipt(actor)] });
+  assert.match(task(p.project, ['record-batch', '--file', file('claude:other')], { as: 'claude:coord', fail: true }), /verify receipt for host must name actor claude:coord/);
+  // Before the update the candidate is not reachable from main, so the gate holds the task at VERIFY.
+  task(p.project, ['record-batch', '--file', file('claude:coord'), '--json'], { as: 'claude:coord' });
+  const status = task(p.project, ['status', ID, '--json']);
+  assert.equal(status.stage, 'VERIFY');
+  assert.match(status.gates.find((g) => g.into === 'ACCEPTANCE').reasons.join(), new RegExp(`${head} is not reachable from main`));
+  git(wt, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  git(p.project, 'fetch', '-q', 'origin');
+  assert.equal(task(p.project, ['status', ID, '--json']).stage, 'ACCEPTANCE');
+  assert.equal(task(p.project, ['record-batch', '--file', file('claude:coord'), '--json'], { as: 'claude:coord' }).unchanged, true);
+  assert.equal(task(p.project, ['history', '--task', ID, '--json']).history.filter((h) => h.type === 'verify').length, 1);
+});

@@ -251,10 +251,43 @@ export function activeClaim(valid, legacy) {
   return { claim, superseded, released };
 }
 
+// The ACCEPTANCE conditions that do not depend on the verify receipt being recorded, shared with integration-check.
+// Reachability: the integrated commit is on the target and contains the compared range head.
+function reachReasons(ctx, target, { integration, integrated, range }) {
+  const { isAncestor } = ctx.ask();
+  const reasons = [];
+  if (!target || !isAncestor(integrated, target)) reasons.push(`${integrated} is not reachable from ${integration}`);
+  if (!isAncestor(range.head, integrated)) reasons.push(`the compared range head ${range.head} is not part of ${integrated}`);
+  return reasons;
+}
+
+// The range: it names the last reviewed head, its base is an ancestor of its head, and its patch is the reviewed one,
+// or a non-implementer rechecked its head and every material finding of that recheck is adjudicated.
+function rangeReasons(ctx, { reviewedHead: named, range }) {
+  const { isAncestor, patchId } = ctx.ask();
+  const reasons = [];
+  let open = [];
+  if (!isAncestor(range.base, range.head)) reasons.push('the compared range base is not an ancestor of its head');
+  const reviewed = patchId(ctx.batchBaseline, named);
+  const integrated = patchId(range.base, range.head);
+  if (named !== ctx.reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${ctx.reviewedHead?.slice(0, 12)}, not ${named?.slice(0, 12)}; keep it even after an integration recheck`);
+  const samePatch = reviewed !== null && reviewed === integrated;
+  if (reviewed !== integrated) {
+    // A recheck of the integrated head counts only when its material findings are adjudicated.
+    const covering = ctx.codeRechecks.filter((r) => r.head === range.head && !ctx.implementers.has(r.actor.id));
+    if (!covering.length) reasons.push('the integrated change differs from the reviewed one and has no recheck');
+    else {
+      open = materialUnresolved(covering, ctx.codeAdjudications);
+      if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(open)}`);
+    }
+  }
+  return { reasons, open, samePatch };
+}
+
 // Returns { stage, condition, gates, claim, released, inputs } for one task.
 // `ledgerOnly` derives from receipts alone (release classification): dependencies are not checked, the task head is the
 // last run's head (or the last reviewed head without runs), and VERIFY does not compare that head with the reviewed one.
-export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(), ledgerOnly = false } = {}) {
+export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(), ledgerOnly = false, probe = null } = {}) {
   if (memo.has(id)) return memo.get(id);
   const task = model.tasks.get(id);
   if (!task) throw new Error(`no task ${id}`);
@@ -395,32 +428,30 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
 
   // ACCEPTANCE
   const verify = last(of('verify'));
+  const ctx = { ask, batchBaseline, reviewedHead, codeRechecks, implementers, codeAdjudications };
   if (ok) {
     const reasons = [];
     if (!verify) reasons.push('no verify receipt');
     else if (repo) {
       const target = gitSha(model, `refs/remotes/origin/${verify.integration}`) ?? gitSha(model, `refs/heads/${verify.integration}`);
       inputs.integration = target;
-      const { isAncestor, patchId } = ask();
-      if (!target || !isAncestor(verify.integrated, target)) reasons.push(`${verify.integrated} is not reachable from ${verify.integration}`);
-      if (!isAncestor(verify.range.head, verify.integrated)) reasons.push(`the compared range head ${verify.range.head} is not part of ${verify.integrated}`);
-      if (!isAncestor(verify.range.base, verify.range.head)) reasons.push('the compared range base is not an ancestor of its head');
-      const reviewed = patchId(batchBaseline, verify.reviewedHead);
-      const integrated = patchId(verify.range.base, verify.range.head);
-      if (verify.reviewedHead !== reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${reviewedHead?.slice(0, 12)}, not ${verify.reviewedHead?.slice(0, 12)}; keep it even after an integration recheck`);
-      if (reviewed !== integrated) {
-        // A recheck of the integrated head counts only when its material findings are adjudicated.
-        const covering = codeRechecks.filter((r) => r.head === verify.range.head && !implementers.has(r.actor.id));
-        if (!covering.length) reasons.push('the integrated change differs from the reviewed one and has no recheck');
-        else {
-          const integrated = materialUnresolved(covering, codeAdjudications);
-          if (integrated.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(integrated)}`);
-          const known = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
-          open.code.push(...integrated.filter((e) => !known.has(`${e.receipt}#${e.finding}`)));
-        }
-      }
+      reasons.push(...reachReasons(ctx, target, verify));
+      const range = rangeReasons(ctx, verify);
+      reasons.push(...range.reasons);
+      const known = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
+      open.code.push(...range.open.filter((e) => !known.has(`${e.receipt}#${e.finding}`)));
     }
     ok = gate('ACCEPTANCE', reasons);
+  }
+  // A read-only question for an integration that has not happened yet: would a verify receipt for this range pass?
+  let probeResult;
+  if (probe) {
+    // A gate is evaluated only after every earlier gate passed, so an ok VERIFY gate means the task passed VERIFY.
+    if (!gates.find((g) => g.into === 'VERIFY')?.ok || !repo) probeResult = { ok: false, problems: [`${id} has not passed VERIFY`], samePatch: null };
+    else {
+      const range = rangeReasons(ctx, { reviewedHead, range: probe });
+      probeResult = { ok: !range.reasons.length, problems: range.reasons, samePatch: range.samePatch };
+    }
   }
 
   // DONE
@@ -446,7 +477,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
   const worked = list.some((r) => r.type !== 'migrated') || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
-  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, claim: claim && summarizeClaim(claim), released: released && summarizeClaim(released), superseded, ignored, batchBaseline, reviewedHead, inputs, open };
+  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, claim: claim && summarizeClaim(claim), released: released && summarizeClaim(released), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(probe && { probe: probeResult }) };
   stack.delete(id);
   memo.set(id, result);
   return result;

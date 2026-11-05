@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, taskVersion } from './lib/format.mjs';
-import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchLedger, git, gitPath, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
+import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { leaseOf, loadRules, pathClaim, pathsOverlap } from './lib/groom.mjs';
 import { STAGE, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
@@ -188,7 +188,8 @@ function write(opts, actor, prepare, saved) {
   }
   const res = casWrite(call.project, attempt, { trailers: { 'Hb-Actor': actor.id, 'Hb-Release': harness().release, 'Hb-Script': harness().scriptHash }, cache: cache() });
   if (!res.unchanged) notes();
-  const sync = syncCheckout(call.project, saved, { cache: cache() });
+  if (res.trackingError) out('stderr', `note: wrote ${res.commit.slice(0, 12)} to ${BRANCH}, but could not update refs/remotes/origin/${BRANCH}: ${res.trackingError}; backlog/ moves to that commit and the next read fetches the ledger\n`);
+  const sync = syncCheckout(call.project, saved, { cache: cache(), ...(res.trackingError ? { target: res.commit } : {}) });
   if (sync.state === 'behind') {
     const head = git(path.join(call.project, 'backlog'), ['rev-parse', 'HEAD']).out.slice(0, 12);
     out('stderr', `${sync.conflicts.length
@@ -659,7 +660,9 @@ function claimPlan(model, id, actor, opts) {
     baseline = priorClaims[0].baseline;
   } else {
     const base = t.meta.integration || 'main';
-    git(call.project, ['fetch', '-q', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`]);
+    const args = ['fetch', '-q', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`];
+    const fetched = lockRetry(() => git(call.project, args, { allowFail: true }));
+    if (!fetched.ok) throw new Error(isLockRace(fetched.err) ? fetchFailure(base, fetched.err) : `git ${args.join(' ')}: ${fetched.err}`);
     staleRefs(call.project);
     baseline = git(call.project, ['rev-parse', `refs/remotes/origin/${base}`]).out;
     extraRefs = [`${baseline}:refs/heads/${branch}`];

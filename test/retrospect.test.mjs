@@ -298,26 +298,36 @@ test('both drafts and files; project writes no draft', () => {
   assert.ok(!fs.existsSync(path.join(only, '.harness/upstream')));
 });
 
-test('two processes reaching the threshold together ask the task runner once', async () => {
+test('a process waiting for a cause reads the record again once it holds the lock, and files nothing already filed', async () => {
   const p = project();
   appendFriction(p, [{ kind: 'run', cause: 'final-gate-failed', evidence: 'a', at: 'x', detail: 'd' }, { kind: 'run', cause: 'final-gate-failed', evidence: 'b', at: 'y', detail: 'd' }]);
+  // This test holds the cause's lock, as another hb process filing it would.
+  const lock = path.join(p, '.harness/retrospective/final-gate-failed.lock');
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.writeFileSync(lock, 'other');
   const calls = path.join(p, 'calls.txt');
   const mod = pathToFileURL(path.join(repoRoot, 'src/retrospect.mjs')).href;
   const script = `import fs from 'node:fs';
 const { fileImprovements } = await import(${JSON.stringify(mod)});
-const runTask = () => { fs.appendFileSync(${JSON.stringify(calls)}, 'x'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500); return { filed: true, task: 'DH-5' }; };
+const runTask = () => { fs.appendFileSync(${JSON.stringify(calls)}, 'x'); return { filed: true, task: 'DH-6' }; };
 const f = { cause: 'final-gate-failed', title: 't', summary: 's.', repro: 'r' };
-process.stdout.write(JSON.stringify(fileImprovements(${JSON.stringify(p)}, { findings: [f], config: { retrospective: 'always', file_to: 'project' }, runTask })));`;
-  const one = () => new Promise((resolve) => {
+fs.writeSync(1, 'ready\\n');
+fs.writeSync(1, JSON.stringify(fileImprovements(${JSON.stringify(p)}, { findings: [f], config: { retrospective: 'always', file_to: 'project' }, runTask })));`;
+  const result = await new Promise((resolve) => {
     const c = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
     let out = '';
-    c.stdout.on('data', (d) => { out += d; });
-    c.on('close', () => resolve(JSON.parse(out)));
+    c.stdout.on('data', (d) => {
+      out += d;
+      // The other process finishes: it records the filed idea, then lets the lock go.
+      if (out.startsWith('ready\n') && fs.existsSync(lock)) {
+        appendFriction(p, [{ kind: 'filed', cause: 'final-gate-failed', evidence: 'DH-5', at: 'z', detail: 'filed' }]);
+        fs.rmSync(lock);
+      }
+    });
+    c.on('close', () => resolve(JSON.parse(out.slice('ready\n'.length))));
   });
-  const results = await Promise.all([one(), one()]);
-  assert.equal(fs.readFileSync(calls, 'utf8'), 'x');
-  assert.deepEqual(results.map((r) => r.filed.length + r.alreadyOpen.length), [1, 1]);
-  assert.equal(fileImprovements(p, { findings: [], config: DEFAULT_IMPROVEMENT, runTask: runner() }).errors.length, 0);
+  assert.ok(!fs.existsSync(calls), 'the waiting process called the task runner');
+  assert.deepEqual(result, { filed: [], alreadyOpen: [{ cause: 'final-gate-failed', task: 'DH-5' }], upstream: [], errors: [] });
 });
 
 // An installed release whose content hash matches its folder, as readRelease trusts it.
@@ -329,17 +339,17 @@ function withRelease(p, improvement, extra = {}) {
   writeJson(path.join(p, '.harness/active.json'), { release: 'rel-1', history: [] });
 }
 const refusal = (code, message = `refused for ${code}\nsecond line`) => Object.assign(new Error(message), { refusal: code });
+const at = (iso) => () => new Date(iso);
 
 test('a refusal is recorded under its code, and a second one files through the task runner', () => {
   const p = project();
   withRelease(p, { retrospective: 'blocked-only', file_to: 'project' }, { jev: true });
   const task = runner();
-  assert.deepEqual(recordRefusal(p, refusal('stale-task-branch'), { workflow: 'harness-task', task: 'DH-1', runTask: task }).filed, []);
+  assert.deepEqual(recordRefusal(p, refusal('stale-task-branch'), { workflow: 'harness-task', task: 'DH-1', runTask: task, now: at('2026-11-05T10:00:00.000Z') }).filed, []);
   const events = lines(p, 'friction.jsonl');
   assert.deepEqual(events.map((e) => [e.kind, e.cause, e.detail]), [['refusal', 'refusal:stale-task-branch', 'refused for stale-task-branch']]);
-  assert.match(events[0].evidence, /^DH-1@\d{4}-/);
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
-  const second = recordRefusal(p, refusal('stale-task-branch'), { workflow: 'harness-task', task: 'DH-1', runTask: task });
+  assert.equal(events[0].evidence, 'DH-1@2026-11-05T10:00:00.000Z');
+  const second = recordRefusal(p, refusal('stale-task-branch'), { workflow: 'harness-task', task: 'DH-1', runTask: task, now: at('2026-11-05T10:05:00.000Z') });
   assert.equal(task.calls.length, 1);
   assert.ok(task.calls[0].includes('--judge'));
   assert.deepEqual(second.filed, [{ cause: 'refusal:stale-task-branch', task: 'DH-101' }]);

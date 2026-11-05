@@ -332,9 +332,11 @@ const commands = {
     let jevFallback;
     if (opts.judge) {
       const open = openTasks(model).slice(0, 40).map((t) => ({ id: t.id, title: t.meta.title }));
-      const res = askJev(improvementRequest({ idea: { title, cause, text: description }, open }).request);
-      const ans = res.ok ? improvementAnswers(res.decisions) : null;
-      if (!ans || Object.values(res.decisions).some((d) => d?.status !== 'selected')) jevFallback = 'jev-fallback';
+      const { request } = improvementRequest({ idea: { title, cause, text: description }, open });
+      const res = askJev(request);
+      // A failed call or an incomplete or invalid answer files the idea unclassified.
+      const ans = res.ok ? improvementAnswers(res.decisions, request.questions) : null;
+      if (!ans) jevFallback = 'jev-fallback';
       else if (ans.verdict !== 'harness' || ans.task) return reply({ filed: false, reason: 'judged-task', task: ans.task });
     }
     let raced = null;

@@ -253,9 +253,49 @@ A move to a new major or minor version of an outside tool, such as Archon 0.13 t
 - **Project rules:** add them to the policy in `harness.json`, for example `"policy": { "append": ["Database migrations need a rollback script."] }`.
 - **Grooming rules:** add your own as a `backlog-rules` component.
 - **Your checks:** set them in `harness.json` under `checks`.
-- **Planned in dev-harness itself:**
-  - choosing the model for each workflow step in one small file;
-  - adding other coding tools, such as Gemini CLI, through one adapter per tool.
+- **The model for each step:** see the next section.
+- **Planned in dev-harness itself:** adding other coding tools, such as Gemini CLI, through one adapter per tool.
+
+### Choosing the model for each step
+
+By default, every AI step of every workflow runs on the provider, model and effort set under `archon` in `harness.json`. An optional `workflow-models.yaml` in the project root, next to `harness.json`, picks them per step instead. You can then, for example, have a model from another vendor review the work, or give an easy step a cheaper model. Without the file, nothing changes. The file is not merged from `extends` profiles, and the builder ships no mapping.
+
+This project's file:
+
+```yaml
+default: claude/opus high
+harness-task.design-review: codex/gpt-6.1-sol high
+harness-task.review: codex/gpt-6.1-sol high
+harness-groom.grill-risk: codex/gpt-6.1-sol high
+harness-groom.grill-structure: codex/gpt-6.1-sol medium
+harness-adjudicate.propose: codex/gpt-6.1-sol high
+```
+
+**Format.** Each line is one `key: value` pair, with no indentation. Blank lines and comment lines that start with `#` are allowed. A value may be wrapped in single or double quotes. Nothing else is accepted: no nesting, lists, anchors, multi-line values or trailing comments. `hb build` fails on such a line and names the file and line number.
+
+**Keys.**
+- `default` is required. It applies to every AI step that no other key selects.
+- `<step>` selects that step in every workflow. `<workflow>.<step>` selects it in one workflow, which must exist in the release.
+- A step is the node id in the workflow source. For a step inside a review loop, that is the id inside the loop, for example `review`, not `review-r2`. Every round gets the value of its step.
+- Names use letters, digits, `_` and `-`. In the step part, `*` matches any run of those characters, for example `review-*`.
+
+**Values.** A value is `<provider>/<model>`, optionally followed by a space and an effort, for example `codex/gpt-6.1-sol medium`. The provider is `claude` or `codex` and must be listed in `harness.json` `agents`. The effort is `low`, `medium`, `high`, `xhigh` or `max`. Without an effort, the step uses `harness.json` `archon.effort`. The effort is a request: Archon moves an effort a provider does not offer to the nearest one it does. Models are not checked against the provider, so a mistyped model fails when the step runs.
+
+**Which key wins.** Workflow-qualified keys win over plain keys, and plain keys win over `default`. Within the winning level, an exact key wins over a wildcard. If two or more wildcards match a step at that level and there is no exact key there, the build fails and names each of them. Add an exact key to settle it.
+
+**The build also fails** when:
+- a key other than `default` matches no AI step;
+- a workflow source names its own `provider:`, `model:` or `effort:` on an AI step;
+- a step mapped to Codex keeps a `skills`, `hooks`, `agents`, `allowed_tools`, `denied_tools`, `sandbox` or `settingSources` key that is not marked `#hb-claude`, because Archon's Codex provider cannot load these;
+- a loop step, such as `harness-task`'s `implement`, is given an effort other than `archon.effort`, because Archon ignores effort on loop steps.
+
+**What the build writes.** Each AI step in the generated workflow files gets its own `provider:`, `model:` and `effort:` lines. Loop steps get only `provider:` and `model:`. `bash:` steps are never changed. A skill reference is written for the step's own provider, as `$x` for Codex and as "the x skill" for Claude. Lines marked `#hb-claude` are kept only on Claude steps. `release.json` lists the mapping under `archon.models` and the providers used under `archon.providers`. Because the generated files change, a changed mapping gives the release a new content hash, so rebuilding the same version fails with `already exists with different content; bump the version`.
+
+**Tools.** `hb tools` registers each provider in `archon.providers` with Archon.
+
+**What `hb run` checks.** For a release with a mapping, the run record gets `bindings`: for each AI step, the provider and model Archon actually used, the effort, the token counts and the session ids. Codex reports no resolved model and no cost, so those steps record only the requested model. A completed step that ran on another provider or model than the release maps it to blocks the run with `node <id> ran on <provider>/<model>; the release maps it to <provider>/<model>`. A step with no binding in Archon's record blocks it with `node <id> has no provider binding in Archon's record`. Receipts name each review or Grill step's own provider and requested model.
+
+**What guards a Codex step.** Archon starts Codex with full file access, no approval prompts and no hooks. The Claude plugins, such as the policy at session start and the read guard, load only on Claude steps. Archon passes `systemPrompt` to every provider, but this harness has not confirmed that its Codex provider applies it. The Codex steps in this project's workflows declare `mutates_checkout: false`. Archon then snapshots the worktree's git status and file contents before and after the step, and fails the step if anything changed. The read-only Claude steps have the same guard. It does not see git-ignored files or files outside the worktree, such as `$ARTIFACTS_DIR`, and a step on either provider can write there. The `untouched` gate and the `hb run` surface check cover only `backlog/` and the harness files.
 
 ## What it does not promise
 

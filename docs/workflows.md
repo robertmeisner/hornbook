@@ -90,8 +90,10 @@ When a run ends, `hb run` prints a summary with these fields:
   - `surface changed in run: <file>`: a harness file in the run's worktree no longer matches the active release;
   - `worktree <path> is gone; surfaces not verified`;
   - `review mismatch: …` (`harness-task`) and `round mismatch: round <n>: …` (`harness-groom`), explained in those sections;
-  - `checks mismatch: …` (`harness-task`): a reused check result that does not belong to the run's final commit, explained in that section.
+  - `checks mismatch: …` (`harness-task`): a reused check result that does not belong to the run's final commit, explained in that section;
+  - `node <id> ran on <provider>/<model>; the release maps it to <provider>/<model>` and `node <id> has no provider binding in Archon's record`: a completed AI node that did not run on the provider and model `workflow-models.yaml` gave it. See "Choosing the model for each step" in the guide.
 - `gates`, `tokens`, and `recorded`, which says what was written to the ledger.
+- `bindings`, only for a release built with `workflow-models.yaml`: for each node Archon bound to a provider, `{ provider, requestedModel, resolvedModel, effort, tokens, sessions }`, as Archon recorded them. Codex reports no resolved model, so `resolvedModel` is `null` there. Without the file, the run record has no `bindings`.
 
 `hb run` also writes `run-record.json` into the run's artifacts and appends one line to `.harness/runs.jsonl` in your checkout. If someone wrote to the ledger while the run was going, it prints `ledger written during the run: <commit>`. It exits with code 1 unless the verdict is `passed`, `paused` or `no-work`.
 

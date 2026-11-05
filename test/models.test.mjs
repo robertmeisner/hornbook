@@ -187,3 +187,15 @@ test("this repository's workflow-models.yaml maps half of the AI nodes to Codex"
     'harness-task': { plan: opus, 'design-review': sol('high'), implement: opus, review: sol('high'), fix: opus },
   });
 });
+
+test('the README, the guide and docs/workflows.md describe the mapping file, bindings and the new problems', () => {
+  const repo = path.resolve(import.meta.dirname, '..');
+  const text = (f) => read(path.join(repo, f)).replace(/\s+/g, ' ');
+  for (const f of ['README.md', 'docs/guide.md']) {
+    for (const phrase of [/workflow-models\.yaml/, /`default` is required/, /exact key wins over a wildcard/, /nearest/, /`hb tools` registers/, /bindings/, /the release maps it to/, /new (release )?content hash/, /full file access/]) assert.match(text(f), phrase, `${f}: ${phrase}`);
+  }
+  const guide = text('docs/guide.md');
+  for (const phrase of [/mutates_checkout: false/, /\$ARTIFACTS_DIR/, /loop steps/, /has no provider binding/]) assert.match(guide, phrase);
+  assert.doesNotMatch(guide, /choosing the model for each workflow step/i);
+  for (const phrase of [/has no provider binding in Archon's record/, /the release maps it to/, /`bindings`/]) assert.match(text('docs/workflows.md'), phrase);
+});

@@ -266,6 +266,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
     // Loop nodes ignore systemPrompt, so they read the policy from this file.
     writeFile(path.join(tmp, 'archon/harness/.shared/policy.md'), policy);
     writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), manifest.checks ?? {});
+    writeJson(path.join(tmp, 'archon/harness/.shared/test-budget.json'), manifest.testBudget ?? {});
     writeJson(path.join(tmp, 'archon/harness/.shared/identity.json'), {
       release: id, lockFingerprint: lock.fingerprint, provider: manifest.archon.provider,
       model: manifest.archon.model, effort: manifest.archon.effort,

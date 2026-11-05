@@ -5,6 +5,7 @@
   "checks": {
     "test": "npm test"
   },
+  "testBudget": { "fileSeconds": 60 },
   "archon": {
     "provider": "claude",
     "model": "opus",

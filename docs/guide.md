@@ -253,6 +253,7 @@ A move to a new major or minor version of an outside tool, such as Archon 0.13 t
 - **Project rules:** add them to the policy in `harness.json`, for example `"policy": { "append": ["Database migrations need a rollback script."] }`.
 - **Grooming rules:** add your own as a `backlog-rules` component.
 - **Your checks:** set them in `harness.json` under `checks`.
+- **Time budgets for checks and test files:** set `testBudget: { "suiteSeconds": <n>, "fileSeconds": <n> }` in `harness.json`. The default profile sets 240 s for each check and leaves the per-file report off (`null`); this repository sets `"fileSeconds": 60`. `null` switches a report off. The verify output then prints `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s`, and `checks.json` records `durationMs`, `fileMs`, `slowCheck` and `slowFiles`. The report never fails a check. The per-file report works for Node's built-in test runner only, and adds its own `--test-reporter` options: a project whose check sets its own `--test-reporter`, or uses another runner, keeps `fileSeconds` at `null`.
 - **The model for each step:** see the next section.
 - **Planned in dev-harness itself:** adding other coding tools, such as Gemini CLI, through one adapter per tool.
 

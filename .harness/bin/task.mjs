@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, taskVersion } from './lib/format.mjs';
+import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { leaseOf, loadRules, pathClaim, pathsOverlap } from './lib/groom.mjs';
@@ -97,6 +97,9 @@ function wrap(model, commit, opts) {
 function modelAt(files, order, opts) {
   return wrap(buildModel(files, order), null, opts);
 }
+
+// The size of a ledger task's run message against the ledger's budget.
+const sizeOf = (t, hb) => taskSize({ ...t, title: t.meta.title }, hb);
 
 const task = (model, id) => {
   const t = model.tasks.get(id);
@@ -245,7 +248,7 @@ const commands = {
         message: 'Create the backlog',
         changes: [
           ['config.yml', `${stringifyYaml({ task_prefix: prefix })}\nstatuses: [${STATUSES.join(', ')}]\ndefault_status: IDEA\nremote_operations: false\ncheck_active_branches: false\n`],
-          ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxCriteria: 15, maxPlanSteps: 20 }, null, 2)}\n`],
+          ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxCriteria: 15, maxPlanSteps: 20, maxRunChars: 20000 }, null, 2)}\n`],
           ['tasks/.keep', ''],
         ],
       }));
@@ -410,6 +413,8 @@ const commands = {
     if (!opts.channel) throw new Error('ready needs --channel with the PO\'s words and where they were said');
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
+      const { chars, budget, over, largest } = sizeOf(t, model.hb);
+      if (over && !opts.decline) throw refuse(`${id} run text is ${chars} characters, over the budget of ${budget}; largest sections: ${largest.map((s) => `${s.section} ${s.chars}`).join(', ')}; tighten it or split it`);
       return { message: `PO decision on ${id}`, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel: opts.channel }, actor, 'po')] };
     });
     commands.status({ ...opts, _: [id], noFetch: true, ledgerCommit: res.commit });
@@ -506,7 +511,8 @@ const commands = {
     const model = load(opts);
     const t = task(model, opts._[0]);
     const d = model.derived(t.id);
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, sections: t.sections, derived: d, raw: t.raw }, () => `${t.raw}\n${t.id} ${d.stage}\n${gateText(d)}`);
+    const size = sizeOf(t, model.hb);
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, sections: t.sections, derived: d, size, raw: t.raw }, () => `${t.raw}\n${t.id} ${d.stage}\n${gateText(d)}`);
   },
 
   status(opts) {
@@ -535,6 +541,8 @@ const commands = {
     const model = load(opts);
     const rules = await loadRules(call.project);
     const hb = model.hb;
+    // Checked once, so an invalid budget fails even a ledger with no tasks.
+    runBudget(hb);
     const ids = opts._.length ? opts._ : [...model.tasks.keys()].sort();
     const findings = [];
     for (const id of ids) {

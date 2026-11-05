@@ -1,6 +1,6 @@
 {
-  "release": "dev-harness-0.12.8",
-  "lockFingerprint": "af51a9327366f615ffa4a1f97e54ec78993415479bb01d4913324008886c165e",
+  "release": "dev-harness-0.12.9",
+  "lockFingerprint": "786c6e1f14584d8c89cd5a52ffe811bc6d86347fba00a285db070c037881fe72",
   "provider": "claude",
   "model": "opus",
   "effort": "high"

@@ -23,6 +23,7 @@ const sol = (effort) => ({ ...SOL, effort });
 const MIX = {
   'harness-adjudicate': { propose: sol('high') },
   'harness-groom': { draft: OPUS, 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: OPUS },
+  'harness-integrate': {},
   'harness-selftest': {},
   'harness-task': { plan: OPUS, 'design-review': sol('high'), implement: OPUS, review: sol('high'), fix: OPUS },
 };

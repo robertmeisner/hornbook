@@ -154,7 +154,13 @@ Every command that changes the backlog names who is making the change, with `--a
 
    When the run completes and passes, `hb run` fast-forwards `hb/task/APP-1` on origin to the run's head, so the work goes straight to review. If the branch already contains the run's head, it is left alone and the exit code stays 0. `hb run` refuses, with `task branch not delivered: <reason>` and exit code 1, when Archon's run message and the run's provenance name different tasks, when the task has no active claim on `hb/task/APP-1`, or when the branch has commits the run does not contain; it never force-pushes, so a diverged branch is yours to sort out. The run's receipts are still recorded. A failed, cancelled, paused or blocked run leaves the branch alone. `hb run --check <run-id>` delivers a passing `harness-task` run the same way.
 
-6. **Verify.** The coordinator merges the work into its target branch, runs the checks again on the merged result, and records them.
+6. **Verify.** The coordinator or the PO integrates the reviewed work with harness-integrate:
+
+   ```bash
+   hb run harness-integrate --task APP-1 --as claude:me
+   ```
+
+   It starts only at VERIFY, for the exact coordinator or PO named in the task (never `pool:agents`), when the reviewed head is the task branch head and origin has the integration branch. Before Archon starts, `hb run` pins the task facts, the target commit, the release and its checks in a git-ignored journal under `.harness/integration/`. The workflow runs no model: it makes a real two-parent `git merge --no-ff` in an isolated worktree and gates it. `hb run` then accepts only that exact merge, runs the release's checks itself in a clean worktree at it, and re-reads the task facts, the target and the permission. It updates the branch by compare-and-swap and records one verify receipt, which moves the task to ACCEPTANCE. Permission comes from `harness.json` at the target commit: `"integration": {"allow": [{"branch": "main", "actors": ["claude:me"]}]}`, exact names only. When the merged patch differs from the reviewed one, the update waits for an independent code recheck of the merge and the adjudication of its findings, which `hb task integration-check` reports. A refusal names its code; `hb run --check <run-id> --as <you>` retries it, and `--reconcile` settles, once, an update the run cannot prove it pushed. [docs/workflows.md](workflows.md#harness-integrate-merge-and-verify-finished-work) has every check, ref and outcome. Where harness-integrate is not installed, the coordinator merges, re-runs the checks on the merged result and records them by hand.
 
 7. **Done.** The owner accepts:
 

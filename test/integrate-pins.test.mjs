@@ -1,0 +1,104 @@
+// Before it updates the target the host re-reads every pin: permission, task facts, target, release and the patch rules.
+// Each case stops a run at a retryable refusal, changes one fact, then finishes with hb run --check (fixture evidence only).
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { commitOnTaskBranch, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { check, fixture, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
+
+// Runs until the host check fails on demand, so the run waits at a retryable refusal before any intent.
+async function stopped(p, opts) {
+  useArchon(p);
+  process.env.FAKE_CHECK_FAIL = '1';
+  assert.equal(await refusal(integrate(p, undefined, opts)), 'check-failed');
+  delete process.env.FAKE_CHECK_FAIL;
+  return journalFiles(p)[0].replace('.json', '');
+}
+
+function moveMain(p, file, edit) {
+  git(p.project, 'checkout', '-q', 'main');
+  git(p.project, 'pull', '-q', 'origin', 'main');
+  const f = path.join(p.project, file);
+  fs.writeFileSync(f, edit(fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : ''));
+  git(p.project, 'add', file);
+  git(p.project, 'commit', '-qm', `main changes ${file}`);
+  git(p.project, 'push', '-q', 'origin', 'main');
+}
+
+test('without an integration.allow entry the checks run but the update is refused as permission', async () => {
+  const p = fixture({ allow: null });
+  const st = useArchon(p);
+  const before = originMain(p);
+  assert.equal(await refusal(integrate(p)), 'permission');
+  const j = journal(p, journalFiles(p)[0].replace('.json', ''));
+  assert.deepEqual([j.refusal.code, j.refusal.kind, j.refusal.from, j.permissionAtLaunch.ok], ['permission', 'retry', 'checked', false]);
+  assert.match(j.refusal.message, /has no integration\.allow/);
+  assert.equal(st.checksRun(), 1);
+  assert.equal(j.intent, null);
+  assert.equal(originMain(p), before);
+  assert.equal(verifies(p).length, 0);
+});
+
+test('an unrelated ledger advance does not block; a changed reviewed head refuses with task-changed', async () => {
+  const p = fixture();
+  const run = await stopped(p);
+  task(p.project, ['new', 'Unrelated'], { as: 'claude:coord' });
+  const r = await check(p, run);
+  assert.equal(r.recorded.status, 'ACCEPTANCE');
+  const q = fixture();
+  const run2 = await stopped(q);
+  // A new commit on the task branch, rechecked by a reviewer: the task stays at VERIFY with another reviewed head.
+  const head = commitOnTaskBranch(q.project, 'DH-1', 'src/dh-1/DH-1.txt');
+  task(q.project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'r.json', { subject: 'code', head, findings: [] })], { as: 'claude:reviewer' });
+  assert.equal(task(q.project, ['status', 'DH-1', '--json']).stage, 'VERIFY');
+  const before = originMain(q);
+  assert.equal(await refusal(check(q, run2)), 'task-changed');
+  assert.match(journal(q, run2).refusal.message, /reviewedHead/);
+  assert.equal(originMain(q), before);
+  assert.equal(verifies(q).length, 0);
+});
+
+test('a moved target and a changed release each refuse for good', async () => {
+  const p = fixture();
+  const run = await stopped(p);
+  moveMain(p, 'other.txt', () => 'other\n');
+  const moved = originMain(p);
+  assert.equal(await refusal(check(p, run)), 'target-moved');
+  assert.equal(journal(p, run).refusal.kind, 'final');
+  assert.equal(originMain(p), moved);
+  const q = fixture();
+  const run2 = await stopped(q);
+  // Another installed release becomes active; the run stays pinned to the first one.
+  const releases = path.join(q.project, '.harness/releases');
+  fs.cpSync(path.join(releases, 'test'), path.join(releases, 'test-2'), { recursive: true });
+  const rel = JSON.parse(fs.readFileSync(path.join(releases, 'test-2/release.json'), 'utf8'));
+  fs.writeFileSync(path.join(releases, 'test-2/release.json'), JSON.stringify({ ...rel, id: 'test-2' }));
+  fs.writeFileSync(path.join(q.project, '.harness/active.json'), JSON.stringify({ release: 'test-2' }));
+  assert.equal(await refusal(check(q, run2)), 'release-changed');
+  assert.equal(verifies(p).length + verifies(q).length, 0);
+});
+
+test('a DH-2-like batch whose merged patch differs needs a covering recheck and its adjudication before the update', async () => {
+  const p = fixture({ lines: true });
+  // main changes a line next to the task's own change after the claim, so the merge is clean but its patch differs.
+  moveMain(p, 'lines.txt', (text) => text.replace('line 9\n', 'line nine\n'));
+  const st = useArchon(p);
+  assert.equal(await refusal(integrate(p)), 'range-differs');
+  const run = journalFiles(p)[0].replace('.json', '');
+  const j = journal(p, run);
+  assert.match(j.refusal.message, /differs from the reviewed one and has no recheck/);
+  const candidate = git(p.project, 'rev-parse', `refs/hb/integrate/${run}`);
+  assert.equal(candidate, j.candidate);
+  const t = tmp();
+  task(p.project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'r.json', { subject: 'code', head: candidate, findings: [{ id: 'F1', severity: 'should', text: 'check the merged context' }] })], { as: 'claude:reviewer' });
+  assert.equal(await refusal(check(p, run)), 'range-differs');
+  assert.match(journal(p, run).refusal.message, /unadjudicated material findings in the integration recheck/);
+  const recheck = task(p.project, ['history', '--task', 'DH-1', '--json']).history.filter((h) => h.type === 'recheck').at(-1).receipt;
+  task(p.project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions: [{ receipt: recheck, finding: 'F1', disposition: 'accepted', note: 'context only' }] })], { as: 'claude:coord' });
+  const r = await check(p, run);
+  assert.equal(r.recorded.status, 'ACCEPTANCE');
+  assert.equal(originMain(p), candidate);
+  assert.equal(st.checksRun(), 3);
+  assert.equal(verifies(p).length, 1);
+});

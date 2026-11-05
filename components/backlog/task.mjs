@@ -15,7 +15,7 @@ import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/ad
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, adjudicationRequest, callJev, codeFilesAt, requestSize } from './lib/jev.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
-const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run']);
+const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 // The state of the call in progress, set by runSync() or run() and null between calls:
@@ -344,8 +344,8 @@ const commands = {
       }
       for (const r of batch.receipts ?? []) {
         if (!BATCH_TYPES.has(r.type)) throw new Error(`record-batch does not write ${r.type} receipts`);
-        // A run's receipts are bound to the node that produced them; the run receipt to the recorder.
-        const expected = r.type === 'run' ? actor.id : `archon:${r.run}:${r.node}`;
+        // A run's receipts are bound to the node that produced them; the run and verify receipts to the recorder.
+        const expected = r.type === 'run' || r.type === 'verify' ? actor.id : `archon:${r.run}:${r.node}`;
         if (!r.run || !r.node || r.actor?.id !== expected) throw new Error(`${r.type} receipt for ${r.node ?? '?'} must name actor ${expected}`);
         if (exists(r)) continue;
         const { type, task: id, actor: a, role, ...fields } = r;
@@ -619,6 +619,17 @@ const commands = {
     print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, sections: t.sections, derived: d, size, raw: t.raw }, () => `${t.raw}\n${t.id} ${d.stage}\n${gateText(d)}`);
   },
 
+  // Read only: would a verify receipt for base..head pass the ACCEPTANCE range conditions? Exit 0 either way.
+  'integration-check'(opts) {
+    const [id] = opts._;
+    for (const k of ['base', 'head']) if (!/^[0-9a-f]{40}$/.test(opts[k] ?? '')) throw new Error(`--${k} must be a full commit id`);
+    const model = load(opts);
+    task(model, id);
+    const d = deriveTask(model, id, { repo: call.project, probe: { base: opts.base, head: opts.head } });
+    const data = { ledger: model.commit, id, stage: d.stage, ...d.probe, reviewedHead: d.reviewedHead, batchBaseline: d.batchBaseline };
+    print(opts, data, (x) => (x.ok ? `${id}: ${opts.base.slice(0, 12)}..${opts.head.slice(0, 12)} may be integrated` : [`${id}: not ready to integrate:`, ...x.problems.map((p) => `  ${p}`)].join('\n')));
+  },
+
   status(opts) {
     const model = load(opts);
     const d = model.derived(opts._[0]);
@@ -850,6 +861,8 @@ const HELP = `usage: task.mjs <command> [args]
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
   record-batch --file batch.json       several receipts in one commit, idempotent per run and node
   findings <id> [--subject task|code]  open material findings an adjudication weighs (read only)
+  integration-check <id> --base SHA --head SHA [--json]
+                                       would a verify of base..head pass the ACCEPTANCE range rules (read only)
   jev-check <id> --for adjudication|acceptance [--image FILE ...] [--json]
                                        ask Jev for a second opinion; writes nothing (read only)
   adjudicate <id> --run R --subject S --proposal F --digest D --artifacts DIR

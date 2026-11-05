@@ -211,6 +211,12 @@ function sessionFallback(text, picks) {
   return { text: lines.join('\n'), fallbacks };
 }
 
+// A plain or quoted YAML scalar without its inline comment: `claude # x` is claude, `"0.02" # x` is 0.02.
+const scalar = (v) => {
+  const m = v?.match(/^(?:"([^"]*)"|'([^']*)'|(.*?))(?:\s+#.*)?$/);
+  return m ? (m[1] ?? m[2] ?? m[3]) : v;
+};
+
 // Claude stops a step at its maxBudgetUsd; Archon 0.13.2 ignores the key on loop nodes, so they do not get it.
 // A node's own provider: line wins over the workflow's. A lower cap a node already sets is kept.
 export function capSteps(text, provider, stepUsd) {
@@ -218,12 +224,12 @@ export function capSteps(text, provider, stepUsd) {
   for (const n of [...nodes].reverse()) {
     const body = n.keys.find((k) => !k.claudeOnly && ['prompt', 'command'].includes(k.name));
     if (n.loop || !body) continue;
-    if ((keyValue(lines, n, 'provider')?.replace(/^(['"])(.*)\1$/, '$2') || provider) !== 'claude') continue;
+    if ((scalar(keyValue(lines, n, 'provider')) || provider) !== 'claude') continue;
     const line = `${' '.repeat(n.keyIndent)}maxBudgetUsd: ${stepUsd}`;
     const own = n.keys.find((k) => k.name === 'maxBudgetUsd' && !k.claudeOnly);
     // Next to the prompt, so the lines after the id (depends_on, when) keep their order.
     if (!own) lines.splice(body.line, 0, line);
-    else if (!(Number(keyValue(lines, n, 'maxBudgetUsd')) <= stepUsd)) lines[own.line] = line;
+    else if (!(Number(scalar(keyValue(lines, n, 'maxBudgetUsd'))) <= stepUsd)) lines[own.line] = line;
   }
   return lines.join('\n');
 }

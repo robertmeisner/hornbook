@@ -255,6 +255,22 @@ describe('builds beside runs', { concurrency: true }, () => {
       });
     });
 
+    test('inline comments do not hide a provider or raise a lower cap', () => {
+      const commented = [
+        '  - id: own-claude\n    provider: claude # the reviewer\n    prompt: hi',
+        '  - id: own-codex\n    provider: "codex" # the builder\n    prompt: hi',
+        '  - id: lower\n    maxBudgetUsd: 0.02 # probe\n    prompt: hi',
+        "  - id: quoted\n    maxBudgetUsd: '3' # quoted\n    prompt: hi",
+        '  - id: higher\n    maxBudgetUsd: 50 # too much\n    prompt: hi',
+      ].join('\n');
+      assert.deepEqual(caps(capSteps(yaml('codex', commented), 'codex', 10)), {
+        'own-claude': 'maxBudgetUsd: 10', 'own-codex': null, lower: 'maxBudgetUsd: 0.02 # probe', quoted: "maxBudgetUsd: '3' # quoted", higher: 'maxBudgetUsd: 50 # too much',
+      });
+      assert.deepEqual(caps(capSteps(yaml('claude', commented), 'claude', 10)), {
+        'own-claude': 'maxBudgetUsd: 10', 'own-codex': null, lower: 'maxBudgetUsd: 0.02 # probe', quoted: "maxBudgetUsd: '3' # quoted", higher: 'maxBudgetUsd: 10',
+      });
+    });
+
     test('the shipped workflows: every Claude prompt node in every round, no loop or bash node, and Archon validates them', async (t) => {
       const WORKFLOWS = ['harness-task', 'harness-groom', 'harness-adjudicate'];
       const build = async (provider) => {

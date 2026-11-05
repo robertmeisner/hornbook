@@ -107,6 +107,8 @@ git push
 
 `hb validate` fails a release that pins no Archon tool and names the missing tool: "the release pins no Archon tool".
 
+A release can be activated while runs are in flight: each run is checked against the release it started on, so the switch does not fail it.
+
 ```bash
 hb update
 hb diff .harness/build/my-project-0.1.0 .harness/build/my-project-0.2.0

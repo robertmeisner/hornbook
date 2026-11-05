@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runMessage } from '../components/backlog/lib/format.mjs';
-import { readActive, readLedger, releasePath, surfaceFiles, verifyReused } from './project.mjs';
+import { ledgerProblems, readActive, readLedger, readRelease, releasePath, surfaceFiles, verifyReused } from './project.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, writeJson } from './util.mjs';
 
@@ -38,26 +38,55 @@ export async function installTools(project, { exec = run } = {}) {
 
 const archonJson = (project, args) => JSON.parse(run(archonBin(project), [...args, '--json'], { env: archonEnv(), cwd: project }).stdout);
 
+// The release a run started on, from its provenance.json, and the ledger it started with.
+// release is null when that release cannot be trusted; problems then say why.
+function runRelease(project, provenance, baseline) {
+  const active = activeRelease(project);
+  if (typeof provenance?.release !== 'string') return { id: active.id, release: active, ledger: readLedger(project), problems: [] };
+  const id = provenance.release;
+  let base = null;
+  if (typeof baseline === 'string' && /^[0-9a-f]{7,64}$/.test(baseline)) {
+    const res = git(project, 'show', `${baseline}:.harness/ledger.json`);
+    try { base = res.ok ? JSON.parse(res.stdout) : null; } catch { /* unreadable ledger */ }
+    if (typeof base?.release !== 'string') base = null;
+  }
+  const holds = base && base.release !== id ? [`provenance.json names release ${id} but the run's baseline ${baseline.slice(0, 12)} holds ${base.release}`] : [];
+  if (id === active.id) return { id, release: active, ledger: readLedger(project), problems: holds };
+  const blocked = (problems) => ({ id, release: null, ledger: null, problems });
+  const found = readRelease(project, id);
+  if (found.missing) return blocked([`release ${id} named in provenance.json is not installed in .harness/releases; not verified against another release`]);
+  if (found.mismatch) return blocked([`release ${id} named in provenance.json does not match its content hash; not verified against another release`]);
+  if (!base) return blocked([`release ${id} named in provenance.json has no readable ledger at the run's baseline; not verified against another release`]);
+  if (holds.length) return blocked(holds);
+  const wrong = ledgerProblems(found.release, found.dir, base);
+  if (wrong.length) return blocked(wrong.map((x) => `the run's baseline ledger does not match release ${id}: ${x}`));
+  return { id, release: found.release, ledger: { files: {}, preexisting: {}, reused: {}, ...base }, problems: [] };
+}
+
 // The event log and a host-side hash check decide the verdict, not the agent-writable worktree.
 export function verifyRun(project, runId, workflow) {
-  const release = activeRelease(project);
-  const required = release.gates[workflow] ?? [];
   const detail = archonJson(project, ['workflow', 'get', runId, '--verbose']);
-  const states = Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.state]));
-  const problems = required.filter((g) => states[g] !== 'completed').map((g) => `gate ${g} is ${states[g] ?? 'absent'}`);
-  if (!required.length) problems.push('workflow has no declared gates');
-  const ledger = readLedger(project);
-  const wt = detail.working_path;
-  if (wt && exists(wt)) {
-    for (const [f, h] of Object.entries({ ...ledger.files, ...ledger.preexisting })) {
-      const file = path.join(wt, f);
-      if (!exists(file) || hashFile(file) !== h) problems.push(`surface changed in run: ${f}`);
-    }
-    for (const f of surfaceFiles(wt, ledger)) if (!ledger.files[f] && !ledger.preexisting?.[f]) problems.push(`surface changed in run: ${f}`);
-  } else problems.push(`worktree ${wt} is gone; surfaces not verified`);
-  problems.push(...verifyReused(ledger));
   const logs = path.dirname(detail.transcript_path ?? '');
   const artifacts = path.join(path.dirname(logs), 'artifacts', 'runs', runId);
+  const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
+  const started = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null);
+  const { release, ledger } = started;
+  const required = release?.gates[workflow] ?? [];
+  const states = Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.state]));
+  const problems = [...started.problems, ...required.filter((g) => states[g] !== 'completed').map((g) => `gate ${g} is ${states[g] ?? 'absent'}`)];
+  const wt = detail.working_path;
+  // An untrusted release skips every check that depends on it; started.problems already block the run.
+  if (release) {
+    if (!required.length) problems.push('workflow has no declared gates');
+    if (wt && exists(wt)) {
+      for (const [f, h] of Object.entries({ ...ledger.files, ...ledger.preexisting })) {
+        const file = path.join(wt, f);
+        if (!exists(file) || hashFile(file) !== h) problems.push(`surface changed in run: ${f}`);
+      }
+      for (const f of surfaceFiles(wt, ledger)) if (!ledger.files[f] && !ledger.preexisting?.[f]) problems.push(`surface changed in run: ${f}`);
+    } else problems.push(`worktree ${wt} is gone; surfaces not verified`);
+    problems.push(...verifyReused(ledger));
+  }
   if (workflow === 'harness-task' && detail.status !== 'paused') {
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
     problems.push(...reviewProblems(detail.nodes ?? [], reviews));
@@ -65,10 +94,10 @@ export function verifyRun(project, runId, workflow) {
   if (workflow === 'harness-groom') problems.push(...roundProblems(detail.nodes ?? [], artifacts, detail.status).map((p) => `round mismatch: round ${p.round}: ${p.problem}`));
   let checks = null;
   try { checks = JSON.parse(fs.readFileSync(path.join(artifacts, 'checks.json'), 'utf8')); } catch { /* no or unreadable checks.json */ }
-  problems.push(...checksProblems(detail.nodes ?? [], checks, checksExpected(project, release.id, wt)));
+  problems.push(...checksProblems(detail.nodes ?? [], checks, release ? checksExpected(project, started.id, wt) : null));
   // A release built with workflow-models.yaml records what Archon bound to each node and checks it against the mapping.
   let bindings;
-  if (release.archon?.models) {
+  if (release?.archon?.models) {
     bindings = Object.fromEntries((detail.nodes ?? []).filter((n) => n.execution?.binding?.provider).map((n) => {
       const b = n.execution.binding;
       return [n.nodeId, {
@@ -86,7 +115,7 @@ export function verifyRun(project, runId, workflow) {
     }
   }
   const meta = detail.metadata ?? {};
-  const modelSource = release.archon?.modelSource;
+  const modelSource = release?.archon?.modelSource;
   const record = {
     run: runId, workflow, status: detail.status, verdict: detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
     artifacts: exists(artifacts) ? artifacts : null,
@@ -95,13 +124,13 @@ export function verifyRun(project, runId, workflow) {
     ...(bindings && { bindings }),
     ...(modelSource && { modelSource }),
     baseline: detail.checkout_baseline?.commit ?? null, workingPath: wt,
-    provenance: readJson(path.join(artifacts, 'provenance.json'), null),
+    provenance,
     checks: readJson(path.join(artifacts, 'checks.json'), null),
     tokens: { input: meta.total_tokens_in ?? null, output: meta.total_tokens_out ?? null, source: 'archon recorded totals; completeness unknown' },
     costUsd: null, startedAt: detail.started_at, completedAt: detail.completed_at,
   };
   if (exists(artifacts)) writeJson(path.join(artifacts, 'run-record.json'), record);
-  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: runId, workflow, verdict: record.verdict, release: release.id, ...(modelSource && { modelSource }), at: detail.completed_at })}\n`);
+  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: runId, workflow, verdict: record.verdict, release: started.id, ...(modelSource && { modelSource }), at: detail.completed_at })}\n`);
   return record;
 }
 

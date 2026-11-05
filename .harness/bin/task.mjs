@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
-import { leaseOf, loadRules, pathClaim, pathsOverlap } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, pathHolders, proposeSet, refuse } from './lib/groom.mjs';
 import { STAGE, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 
@@ -423,22 +423,56 @@ const commands = {
   claim(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
-    const res = write(opts, actor, (model) => claimPlan(model, id, actor, opts));
+    let shared = [];
+    const res = write(opts, actor, (model) => {
+      // Read first, so an invalid setting fails on any ledger.
+      const plan = claimPlan(model, id, actor, parallelSettings(model.hb));
+      shared = plan.shared;
+      return plan;
+    });
+    sharedNotes(id, shared);
     print(opts, { id, ledger: res.commit, branch: `hb/task/${id}` }, `${actor.id} claimed ${id} on hb/task/${id}`);
   },
 
   next(opts) {
+    if (opts.parallel !== undefined) return proposeParallel(opts);
     const actor = makeActor(opts, call.env);
+    let shared = [];
     const res = write(opts, actor, (model) => {
-      const order = [...model.tasks.values()].sort((a, b) => (a.meta.ordinal ?? 1e9) - (b.meta.ordinal ?? 1e9) || (a.id < b.id ? -1 : 1));
-      for (const t of order) {
+      const settings = parallelSettings(model.hb);
+      for (const t of byOrdinal(model)) {
         const d = model.derived(t.id);
         if (d.claim || STAGE[d.stage] > STAGE.READY) continue;
-        try { return { ...claimPlan(model, t.id, actor, opts), result: t.id }; } catch (e) { if (!e.refusal) throw e; }
+        try {
+          const plan = claimPlan(model, t.id, actor, settings);
+          shared = plan.shared;
+          return { ...plan, result: t.id };
+        } catch (e) { if (!e.refusal) throw e; }
       }
       throw new Error('no task is available for this actor');
     });
+    sharedNotes(res.result, shared);
     print(opts, { id: res.result, ledger: res.commit }, `${actor.id} claimed ${res.result}`);
+  },
+
+  // Backlog-wide settings in the ledger's hb.json. Only a person may change them: parallel.max governs spend.
+  set(opts) {
+    const [key, raw] = opts._;
+    if (!SETTINGS.includes(key)) throw new Error(`set changes ${SETTINGS.join(' or ')}, not ${key ?? 'nothing'}`);
+    if (raw === undefined) throw new Error('usage: set <key> <json> --as human:<name>');
+    const actor = makeActor(opts, call.env);
+    if (actor.kind !== 'human' || !actor.id.startsWith('human:')) throw new Error('only a person may change backlog settings');
+    let value;
+    try { value = JSON.parse(raw); } catch { throw new Error(`${key} needs a JSON value, not ${raw}`); }
+    const sub = key.split('.')[1];
+    const res = write(opts, actor, (model) => {
+      const current = model.hb.parallel && typeof model.hb.parallel === 'object' && !Array.isArray(model.hb.parallel) ? model.hb.parallel : {};
+      const next = { ...model.hb, parallel: { ...current, [sub]: value } };
+      parallelSettings(next);
+      if (JSON.stringify(current[sub]) === JSON.stringify(value)) return null;
+      return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify(next, null, 2)}\n`]] };
+    });
+    print(opts, { key, value, ledger: res.commit ?? null, unchanged: !!res.unchanged }, res.unchanged ? `${key} unchanged` : `set ${key} to ${JSON.stringify(value)}`);
   },
 
   heartbeat(opts) {
@@ -500,7 +534,7 @@ const commands = {
 
   list(opts) {
     const model = load(opts);
-    const rows = [...model.tasks.values()].sort((a, b) => (a.meta.ordinal ?? 1e9) - (b.meta.ordinal ?? 1e9) || (a.id < b.id ? -1 : 1)).map((t) => {
+    const rows = byOrdinal(model).map((t) => {
       const d = model.derived(t.id);
       return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null };
     }).filter((r) => !opts.status || r.stage === opts.status);
@@ -541,8 +575,9 @@ const commands = {
     const model = load(opts);
     const rules = await loadRules(call.project);
     const hb = model.hb;
-    // Checked once, so an invalid budget fails even a ledger with no tasks.
+    // Checked once, so an invalid budget or parallel setting fails even a ledger with no tasks.
     runBudget(hb);
+    parallelSettings(hb);
     const ids = opts._.length ? opts._ : [...model.tasks.keys()].sort();
     const findings = [];
     for (const id of ids) {
@@ -633,30 +668,35 @@ function control(opts, type, fields, receiptTask) {
   print(opts, { id, type }, `recorded ${type} for ${id}`);
 }
 
-// Refusals are gate answers; next() moves on to another task only for these.
-const refuse = (message) => Object.assign(new Error(message), { refusal: true });
+const SETTINGS = ['parallel.max', 'parallel.exclusive'];
 
-function claimPlan(model, id, actor, opts) {
+// One stderr note per other task a successful claim shares exact files with.
+function sharedNotes(id, shared) {
+  const by = new Map();
+  for (const s of shared) by.set(s.with, [...(by.get(s.with) ?? []), s.path]);
+  for (const [other, files] of by) out('stderr', `note: ${id} shares ${files.join(', ')} with ${other}; integration lands them one at a time and merges the files\n`);
+}
+
+// next --parallel <n>: a read that proposes up to n tasks that can run at once. It writes nothing and needs no actor.
+function proposeParallel(opts) {
+  if (!/^[1-9]\d*$/.test(opts.parallel)) throw new Error(`--parallel needs a positive whole number, not "${opts.parallel}"`);
+  const n = Number(opts.parallel);
+  const model = load(opts);
+  const settings = parallelSettings(model.hb);
+  const actor = opts.as || call.env.HB_ACTOR ? makeActor(opts, call.env) : null;
+  const { max, inFlight, free, reason, tasks, skipped } = proposeSet(model, actor, n, settings);
+  if (n > free) out('stderr', `note: --parallel ${n} exceeds the ${free} free slots (parallel.max ${max}; in flight: ${inFlight.join(', ') || 'none'})\n`);
+  const lines = tasks.map((p) => `${p.id} ${p.title}${p.shared.length ? ` (shares ${p.shared.map((s) => `${s.path} with ${s.with}`).join(', ')})` : ''}`);
+  print(opts, { ledger: model.commit, max, inFlight, free, reason, tasks, skipped },
+    [...(lines.length ? lines : [reason]), 'claim each task under its own --as name: hb task claim <id> --as <host>:<name>'].join('\n'));
+}
+
+function claimPlan(model, id, actor, settings) {
   const t = task(model, id);
   const d = model.derived(id);
-  if (!d.claim && STAGE[d.stage] >= STAGE.VERIFY) throw refuse(`${id} is ${d.stage}; finished work needs no claim`);
-  const ready = d.gates.find((g) => g.into === 'READY');
-  if (!ready?.ok) throw refuse(`${id} is not READY: ${ready?.reasons.join('; ')}`);
-  if (d.condition === 'PAUSED') throw refuse(`${id} is paused`);
-  const implementing = d.gates.find((g) => g.into === 'IMPLEMENTING');
-  const depProblems = (implementing?.reasons ?? []).filter((r) => r.startsWith('dependency'));
-  if (depProblems.length) throw refuse(`${id}: ${depProblems.join('; ')}`);
+  const shared = claimChecks(model, t, actor, pathHolders(model), settings.exclusive);
   const current = d.claim;
-  if (current && current.actor.id !== actor.id) throw refuse(`${id} is claimed by ${current.actor.id} since ${current.at}`);
-  if (current && current.actor.session && current.actor.session !== actor.session && actor.session !== 'unknown') throw refuse(`${actor.id} already holds ${id} from session ${current.actor.session}`);
   const paths = t.meta.paths ?? [];
-  for (const other of model.tasks.keys()) {
-    if (other === id) continue;
-    const c = pathClaim(model, other);
-    if (c && pathsOverlap(paths, c.paths)) throw refuse(`${id} paths overlap ${other}, claimed by ${c.actor.id}`);
-  }
-  if (!current && !['pool:any', 'pool:agents'].includes(t.meta.implementer) && !t.meta.implementer.split(',').map((s) => s.trim()).includes(actor.id)) throw refuse(`${actor.id} does not match implementer ${t.meta.implementer}`);
-  if (!current && t.meta.implementer === 'pool:agents' && actor.kind === 'human') throw refuse('this task is for agents');
   const branch = `hb/task/${id}`;
   const remoteBranch = model.refs.get(`refs/remotes/origin/${branch}`) ?? null;
   const list = model.receipts.get(id) ?? [];
@@ -676,7 +716,7 @@ function claimPlan(model, id, actor, opts) {
     extraRefs = [`${baseline}:refs/heads/${branch}`];
     leases = [`refs/heads/${branch}:`];
   }
-  return { message: `${actor.id} claims ${id}`, changes: [newReceipt('claim', id, { taskVersion: t.version, branch, baseline, paths }, actor, 'implementer')], extraRefs, leases };
+  return { message: `${actor.id} claims ${id}`, changes: [newReceipt('claim', id, { taskVersion: t.version, branch, baseline, paths }, actor, 'implementer')], extraRefs, leases, shared };
 }
 
 // Script hashes from the activation histories on origin/<base> and in this checkout.
@@ -713,6 +753,9 @@ const HELP = `usage: task.mjs <command> [args]
                                        record a confirmed harness-adjudicate proposal (coordinator)
   ready <id> --channel "<PO words>" [--decline]
   claim <id> | next | heartbeat <id> | release <id> --reason R
+  next --parallel <n>                  propose up to n tasks to run at once (read only, needs no actor)
+  set parallel.max|parallel.exclusive <json>
+                                       backlog-wide settings in the ledger's hb.json (a person only)
   accept <id> --channel C | reject <id> --to STAGE --reason R --channel C
   pause <id> --reason R | resume <id> --channel C | scope-change <id> --reason R [--regrill]
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R

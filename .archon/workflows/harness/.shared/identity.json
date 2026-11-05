@@ -1,7 +1,8 @@
 {
-  "release": "dev-harness-0.12.13",
-  "lockFingerprint": "973b1ab38a89f6fbb710c3d3c5d0d4b96b10d57b9572bb53bd61f6904ffcbe81",
+  "release": "dev-harness-0.12.14",
+  "lockFingerprint": "9c3eee89c9be8fbe082201a1dc33d005f9efa582084b199f6561d4e044b3fc2b",
   "provider": "claude",
   "model": "opus",
-  "effort": "high"
+  "effort": "high",
+  "modelSource": "workflow-models.yaml"
 }

@@ -9,8 +9,13 @@ export const BRANCH = 'hb/backlog';
 export const REMOTE_REF = `refs/remotes/origin/${BRANCH}`;
 const HB_ENV = { GIT_AUTHOR_NAME: 'hb task', GIT_AUTHOR_EMAIL: 'hb@localhost', GIT_COMMITTER_NAME: 'hb task', GIT_COMMITTER_EMAIL: 'hb@localhost' };
 
+// The environment every git process of the current call gets; task.mjs sets it per call and resets it after.
+let callEnv = process.env;
+export const setGitEnv = (env = process.env) => { callEnv = env; };
+export const gitEnv = () => callEnv;
+
 export function git(cwd, args, { input, env, allowFail = false } = {}) {
-  const res = spawnSync('git', args, { cwd, input, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...process.env, ...env } });
+  const res = spawnSync('git', args, { cwd, input, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...callEnv, ...env } });
   if (res.status !== 0 && !allowFail) throw new Error(`git ${args.join(' ')}: ${(res.stderr || res.stdout).trim()}`);
   return { ok: res.status === 0, status: res.status, out: (res.stdout ?? '').trim(), err: (res.stderr ?? '').trim() };
 }
@@ -43,12 +48,6 @@ function refFiles(common) {
   try {
     const map = new Map();
     const links = new Map();
-    let packed = '';
-    try { packed = fs.readFileSync(path.join(common, 'packed-refs'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-    for (const line of packed.split('\n')) {
-      const m = line.match(/^([0-9a-f]{40}|[0-9a-f]{64}) (refs\/\S+)\r?$/);
-      if (m && LISTED.some((p) => m[2].startsWith(`${p}/`))) map.set(m[2], m[1]);
-    }
     const walk = (ref) => {
       for (const e of fs.readdirSync(path.join(common, ref), { withFileTypes: true })) {
         const child = `${ref}/${e.name}`;
@@ -60,7 +59,15 @@ function refFiles(common) {
         else throw new Error(`unknown ref file ${child}`);
       }
     };
+    // Loose refs first, then packed-refs only for refs not seen, as git reads them: a pack-refs between the two reads
+    // moves a ref from its loose file into packed-refs, so this order still sees it.
     for (const p of LISTED) if (fs.existsSync(path.join(common, p))) walk(p);
+    let packed = '';
+    try { packed = fs.readFileSync(path.join(common, 'packed-refs'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    for (const line of packed.split('\n')) {
+      const m = line.match(/^([0-9a-f]{40}|[0-9a-f]{64}) (refs\/\S+)\r?$/);
+      if (m && LISTED.some((p) => m[2].startsWith(`${p}/`)) && !map.has(m[2]) && !links.has(m[2])) map.set(m[2], m[1]);
+    }
     for (const [ref, target] of links) { if (!map.has(target)) return null; map.set(ref, map.get(target)); }
     return map;
   } catch { return null; }
@@ -83,6 +90,7 @@ export function refs(repo) {
   return listings.get(repo);
 }
 export const staleRefs = (repo) => listings.delete(repo);
+export const clearRefs = () => listings.clear();
 export const tip = (repo) => refs(repo).get(REMOTE_REF) ?? null;
 
 // Every file of the ledger at one commit as [path, blob, content] in ls-tree order, and the receipt order as
@@ -91,14 +99,15 @@ export function readLedger(repo, commit, cache) {
   if (!commit) return { commit, files: [], order: [] };
   const hit = cache?.snapshot(commit);
   if (hit) return hit;
-  const entries = git(repo, ['ls-tree', '-r', commit]).out.split('\n').filter(Boolean).map((line) => {
+  // -z keeps non-ASCII names unquoted, as pushedSnapshot() keys them.
+  const entries = git(repo, ['ls-tree', '-r', '-z', commit]).out.split('\0').filter(Boolean).map((line) => {
     const tab = line.indexOf('\t');
     return [line.slice(tab + 1), line.slice(0, tab).split(' ')[2]];
   });
   const known = cache?.blobs(commit) ?? new Map();
   const wanted = [...new Set(entries.map(([, blob]) => blob).filter((b) => !known.has(b)))];
   if (wanted.length) {
-    const buf = spawnSync('git', ['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1 << 28 }).stdout;
+    const buf = spawnSync('git', ['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1 << 28, env: callEnv }).stdout;
     let pos = 0;
     for (const blob of wanted) {
       const nl = buf.indexOf(10, pos);
@@ -199,7 +208,7 @@ function pushedSnapshot(base, changes, blobs, commit) {
 // Keeps <project>/backlog/ checked out on the ledger branch, fast-forwarded when clean.
 // -z keeps non-ASCII names unquoted; the output is read untrimmed because each entry starts with its status columns.
 export function dirtyFiles(dir) {
-  const res = spawnSync('git', ['status', '--porcelain', '-z', '-uall'], { cwd: dir, encoding: 'utf8' });
+  const res = spawnSync('git', ['status', '--porcelain', '-z', '-uall'], { cwd: dir, encoding: 'utf8', env: callEnv });
   if (res.status !== 0) throw new Error(`git status in ${dir}: ${res.stderr.trim()}`);
   const entries = res.stdout.split('\0').filter(Boolean);
   const files = [];

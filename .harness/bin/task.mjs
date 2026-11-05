@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, taskVersion } from './lib/format.mjs';
-import { BRANCH, RECOVERY, casWrite, checkLastSeen, clearRefs, dirtyFiles, ensureCheckout, fetchLedger, git, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
+import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchLedger, git, gitPath, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { leaseOf, loadRules, pathClaim, pathsOverlap } from './lib/groom.mjs';
 import { STAGE, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
@@ -188,7 +188,7 @@ function write(opts, actor, prepare, saved) {
   }
   const res = casWrite(call.project, attempt, { trailers: { 'Hb-Actor': actor.id, 'Hb-Release': harness().release, 'Hb-Script': harness().scriptHash }, cache: cache() });
   if (!res.unchanged) notes();
-  const sync = syncCheckout(call.project, saved);
+  const sync = syncCheckout(call.project, saved, { cache: cache() });
   if (sync.state === 'behind') {
     const head = git(path.join(call.project, 'backlog'), ['rev-parse', 'HEAD']).out.slice(0, 12);
     out('stderr', `${sync.conflicts.length
@@ -278,12 +278,16 @@ const commands = {
     const rel = fs.readdirSync(path.join(dir, 'tasks')).map((f) => `tasks/${f}`).find((f) => f.endsWith('.md') && parseTask(fs.readFileSync(path.join(dir, f), 'utf8')).meta.id === id);
     if (!rel) throw new Error(`no task ${id} in backlog/`);
     const content = fs.readFileSync(path.join(dir, rel), 'utf8').replace(/\r\n/g, '\n');
-    const checkoutHead = git(dir, ['rev-parse', 'HEAD']).out;
+    const head = checkoutHead(call.project, dir);
+    const snap = cache().snapshot(head);
     const saved = new Map([[rel, content]]);
     const res = write(opts, actor, (model) => {
       const current = model.tasks.get(id);
-      // Compare with the checkout's copy of the file as the ledger knows it, so a rename still works.
-      const seen = current ? git(call.project, ['show', `${checkoutHead}:${current.file}`], { allowFail: true }).out.replace(/\r\n/g, '\n') : '';
+      // Compare with the checkout's copy of the file as the ledger knows it, so a rename still works. The cache gives
+      // that copy when it holds the checkout's commit; a file missing there reads as empty.
+      const copy = !current ? '' : snap ? snap.files.find(([p]) => p === current.file)?.[2] ?? ''
+        : git(call.project, ['show', `${head}:${current.file}`], { allowFail: true }).out;
+      const seen = copy.replace(/\r\n/g, '\n');
       if (current && current.raw.replace(/\r\n/g, '\n').trim() !== seen.trim()) throw new Error(`${id} changed on the ledger since your checkout; to update: ${RECOVERY(rel)}`);
       if (current && current.raw.replace(/\r\n/g, '\n') === content && current.file === rel) return null;
       const changes = [[rel, content]];
@@ -682,7 +686,7 @@ const compareReleases = (a, b) => { const [x, y] = [releaseVersion(a), releaseVe
 const newerRelease = (release, newest) => !!release && !!newest && releaseVersion(release).length === 3 && compareReleases(release, newest) > 0;
 
 function rewrites() {
-  const file = path.resolve(call.project, git(call.project, ['rev-parse', '--git-path', 'hb/ledger-rewrites']).out);
+  const file = gitPath(call.project, 'hb/ledger-rewrites');
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
 }
 

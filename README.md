@@ -151,7 +151,7 @@ A task's run text, the message `hb run` hands a workflow, has a size budget of 2
 
 Reads reuse a fetch of the backlog made in the last 30 seconds: set `HB_FETCH_WINDOW` to change that (`0` fetches every time), or add `--no-fetch` to skip the fetch. Writes always fetch. A backlog fetch or ref update that collides with another git process in the same repository is tried again, up to five times within about two seconds; a workflow gate's fetch of the backlog or of origin's branches is retried the same way. The cache under `.git/hb/cache` may be deleted at any time, for example after a git upgrade.
 
-Agents follow the `hb-delivery` skill, which ships to Claude Code and Codex, and the `hb-testing` skill when they write or review tests. Without `hb` installed, run `node .harness/bin/task.mjs <command>`.
+Agents follow the `hb-delivery` skill, which ships to Claude Code and Codex, the `hb-archon` skill, which ships the same way, when they create, change or validate the project's Archon workflows, and the `hb-testing` skill when they write or review tests. Without `hb` installed, run `node .harness/bin/task.mjs <command>`.
 
 ## Run workflows
 

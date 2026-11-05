@@ -71,6 +71,8 @@ Then build, validate and activate. In `harness.json` you can also set `checks`, 
 
 By default the policy tells every agent to write task text, reviews, records, commit messages and documents in the language of the task and repository, not one it remembers from other projects. To use another language, say so in the project's `AGENTS.md` or `CLAUDE.md`, which take precedence over the policy.
 
+Short rules that every agent and workflow step must receive go in `policy.append` in `harness.json`. The project's own working instructions go in a committed `AGENTS.md`, with a `CLAUDE.md` that imports it (`@AGENTS.md`); `hb doctor` warns when no `AGENTS.md` or `CLAUDE.md` is committed, because workflow worktrees and other machines only see committed files. `hb` never writes either file.
+
 `testBudget` sets time budgets that are only reported, never enforced: `suiteSeconds` for each check (240 by default) and `fileSeconds` for each Node test file (off by default, `null`; for Node's built-in test runner without its own `--test-reporter`). The verify step prints `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s` for each one over its budget.
 
 To run some workflow steps on another provider, model or effort, add an optional `workflow-models.yaml` next to `harness.json`, with one `key: value` per line:

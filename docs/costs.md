@@ -350,6 +350,74 @@ After the change, a save starts `fetch`, `fast-import`, `push` and `merge`. A cl
 | Before (9af7685, 205 tests) | 350,384 | 364,470 |
 | After (b38a240, 212 tests) | 280,593 | 294,128 |
 
+### DH-88: full test suite
+
+Measured by hand for DH-88 on 2026-11-05, on this Windows machine, at commit 67a4808 (219 tests), with Node v24.19.0 and Git 2.56.0.windows.1. This subsection is kept by hand: keep it when the run-cost tables above are regenerated.
+
+Each run was one full `npm test` from the repository root, with `NODE_OPTIONS` and `NODE_TEST_CONTEXT` unset, the spec reporter on stdout and `components/workflows/.shared/file-times.mjs` writing the per-file times. The first pair ran with `HB_TEST_TMP` unset, so the test root was `C:\Users\rober\.dev-harness\test-tmp`, inside the Defender exclusion of `C:\Users\rober\.dev-harness`. The second pair ran with `HB_TEST_TMP` set to `C:\Users\rober\hb-test-noexcl`. Before and after every run, the command lines of all node.exe processes were saved; none of them contained `--test` or ran npm with a `test` argument, so all four runs were quiet, and the four runs were made one after the other. Before the second pair, the Defender Operational log showed no event 5007 that changed `\Exclusions\` after the last recorded change (2026-11-04 16:08:29), so the path exclusions recorded for DH-68 still held, and `C:\Users\rober\hb-test-noexcl` lies inside none of them.
+
+| Run | Test root | `duration_ms` |
+| --- | --- | --- |
+| ac1-1 | `C:\Users\rober\.dev-harness\test-tmp` (excluded) | 312,610 |
+| ac1-2 | `C:\Users\rober\.dev-harness\test-tmp` (excluded) | 318,491 |
+| ac4-1 | `C:\Users\rober\hb-test-noexcl` (not excluded) | 312,935 |
+| ac4-2 | `C:\Users\rober\hb-test-noexcl` (not excluded) | 324,406 |
+
+Time per test file in ms, as the per-file reporter gives it: the sum of the file's top-level test durations. Files run in parallel, so the column sums are larger than `duration_ms`.
+
+| Test file | ac1-1 | ac1-2 | ac4-1 | ac4-2 |
+| --- | --- | --- | --- | --- |
+| `test/backlog-cache.test.mjs` | 264,140 | 268,051 | 261,624 | 266,126 |
+| `test/backlog-overlap.test.mjs` | 236,282 | 245,921 | 234,698 | 248,783 |
+| `test/backlog-guard-dry-run.test.mjs` | 218,623 | 222,246 | 216,242 | 222,249 |
+| `test/backlog-guard-reopen.test.mjs` | 215,184 | 221,121 | 214,875 | 218,711 |
+| `test/backlog-fetch-race.test.mjs` | 209,410 | 219,402 | 214,086 | 215,197 |
+| `test/backlog-overlap-active.test.mjs` | 196,403 | 209,372 | 196,580 | 206,432 |
+| `test/adjudicate-confirmation.test.mjs` | 184,609 | 179,607 | 183,387 | 181,206 |
+| `test/backlog-flow.test.mjs` | 178,198 | 184,291 | 182,730 | 182,018 |
+| `test/backlog-write.test.mjs` | 174,016 | 175,153 | 172,259 | 190,315 |
+| `test/backlog-release.test.mjs` | 165,679 | 168,253 | 166,613 | 177,700 |
+| `test/backlog-claims-takeover.test.mjs` | 156,988 | 156,140 | 157,091 | 149,476 |
+| `test/backlog-release-restart.test.mjs` | 153,990 | 160,010 | 154,885 | 168,402 |
+| `test/backlog-guard-checkout.test.mjs` | 153,459 | 158,668 | 157,475 | 150,951 |
+| `test/adjudicate.test.mjs` | 151,315 | 156,532 | 155,469 | 153,535 |
+| `test/backlog-release-verify.test.mjs` | 149,484 | 154,377 | 150,098 | 159,835 |
+| `test/backlog-authority.test.mjs` | 141,590 | 143,006 | 135,464 | 135,373 |
+| `test/backlog-run.test.mjs` | 141,493 | 146,617 | 142,364 | 156,895 |
+| `test/deliver-check.test.mjs` | 140,902 | 138,824 | 134,241 | 151,952 |
+| `test/backlog-release-reopen.test.mjs` | 140,835 | 145,309 | 140,214 | 154,475 |
+| `test/backlog-authority-claimed.test.mjs` | 134,625 | 137,728 | 133,899 | 127,671 |
+| `test/adjudicate-deferred.test.mjs` | 131,868 | 131,758 | 128,559 | 125,738 |
+| `test/harness.test.mjs` | 129,178 | 125,770 | 125,028 | 135,538 |
+| `test/deliver.test.mjs` | 126,708 | 125,682 | 122,684 | 136,425 |
+| `test/backlog-authority-agents.test.mjs` | 124,163 | 121,794 | 119,511 | 116,829 |
+| `test/backlog-guard.test.mjs` | 116,338 | 114,253 | 111,834 | 103,411 |
+| `test/backlog-claims.test.mjs` | 114,322 | 113,272 | 111,120 | 109,868 |
+| `test/run-preflight.test.mjs` | 107,765 | 103,379 | 104,073 | 111,423 |
+| `test/backlog-delegation-guard.test.mjs` | 106,132 | 105,020 | 102,181 | 98,243 |
+| `test/backlog-ready.test.mjs` | 95,027 | 105,115 | 97,673 | 104,581 |
+| `test/backlog-builder.test.mjs` | 80,085 | 82,226 | 84,168 | 79,043 |
+| `test/doctor-backlog.test.mjs` | 48,242 | 51,679 | 49,209 | 57,609 |
+| `test/snapshot.test.mjs` | 47,568 | 44,955 | 42,732 | 48,341 |
+| `test/backlog-fetch-window.test.mjs` | 34,391 | 29,806 | 33,637 | 30,404 |
+| `test/check-reuse.test.mjs` | 33,861 | 34,794 | 32,257 | 38,189 |
+| `test/models.test.mjs` | 24,213 | 24,897 | 26,242 | 29,766 |
+| `test/backlog-invariants.test.mjs` | 17,151 | 16,850 | 15,915 | 17,069 |
+| `test/check-times.test.mjs` | 7,475 | 6,597 | 7,338 | 6,960 |
+| `test/groom-rounds.test.mjs` | 7,415 | 9,536 | 8,457 | 9,194 |
+| `test/validate.test.mjs` | 6,811 | 6,702 | 5,983 | 5,883 |
+| `test/models-run.test.mjs` | 5,111 | 5,193 | 6,386 | 6,557 |
+| `test/backlog-helpers.mjs` | 379 | 174 | 162 | 193 |
+| `test/count-git.mjs` | 215 | 121 | 132 | 139 |
+| `test/count-node.mjs` | 144 | 111 | 130 | 135 |
+| `test/temp-root.mjs` | 136 | 137 | 135 | 226 |
+| `test/backlog.test.mjs` | 73 | 25 | 28 | 47 |
+| `test/workflows-doc.test.mjs` | 63 | 61 | 54 | 60 |
+
+The first pair, 312,610 and 318,491 ms, is 32,017 and 24,363 ms slower than the DH-79 after runs (280,593 and 294,128 ms on b38a240, 212 tests), with 7 more tests, and both runs are below the 7-minute limit of 420,000 ms.
+
+The 4-minute goal (240,000 ms) is not met: ac1-1 (312,610 ms) is not below 240,000, and ac1-2 (318,491 ms) is not below 240,000. No work toward the 4-minute goal was done here.
+
 ## Test suite processes
 
 Measured by hand for DH-78 on 2026-11-05, on this Windows machine. The before runs were on the baseline commit feb5626 (191 tests); the after runs were on the DH-78 commit 8c605d6 (204 tests: the same 191 plus 13 new ones). This section is kept by hand: keep it when the run-cost tables above are regenerated.

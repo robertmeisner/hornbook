@@ -118,7 +118,7 @@ When a run ends, `hb run` prints a summary with these fields:
   - `session mismatch: <node> was <origin>, expected fresh`, `session mismatch: <node> was <origin>, expected resumed from <source>` and `session mismatch: <node> reused the session of <source>`: a completed node did not start its session as its release declared. See [Shared sessions](#shared-sessions);
   - `node <id> ran on <provider>/<model>; the release maps it to <provider>/<model>` and `node <id> has no provider binding in Archon's record`: a completed AI node that did not run on the provider and model `workflow-models.yaml` gave it. See "Choosing the model for each step" in the guide.
   - `spend limit: <reason>`: the run reached a spend limit, and the verdict is `blocked` even when Archon paused the run. See [Stopped at a spend limit](#stopped-at-a-spend-limit).
-- `gates`, `tokens`, and `recorded`, which says what was written to the ledger.
+- `gates`, `tokens` (`{ total, run }`, described in [What each step used](#what-each-step-used)), and `recorded`, which says what was written to the ledger.
 - `spend`: `{ usd, tokens }` the run's AI nodes reported, and `stopped`: the spend-limit reason that decided the verdict, or `null`. `run-record.json` also holds the spend of each node, the `unmetered` nodes and the `limits` the run was checked against; each `.harness/runs.jsonl` verdict line has `usd`, `tokens` and `stopped`, and a `harness-task` run receipt carries `spend` and `stopped`. When a finished AI node reported no usage, `hb run` prints `unmetered steps: <nodes>`.
 - `bindings`, only for a release built with `workflow-models.yaml`: for each node Archon bound to a provider, `{ provider, requestedModel, resolvedModel, effort, tokens, sessions }`, as Archon recorded them. Codex reports no resolved model, so `resolvedModel` is `null` there. Without the file, the run record has no `bindings`.
 - `modelSource`, only for a release built with a mapping: `set:<name>` for a `harness.json` `modelSet` or `workflow-models.yaml` for the project file. The `.harness/runs.jsonl` line carries it too.
@@ -138,6 +138,20 @@ Every run has spend limits, set under `limits` in `harness.json` and described i
 | `could not stop run <id>: Archon reports it <status>; check it with: "<archon>" workflow get <id>` after `stopped:` | `hb run` ended the run's Archon process, but Archon still reports the run active after a cancel and an abandon. The verdict is still `blocked`. | Check the run with the printed command and abandon it in hb ui. |
 
 `hb run --check <run-id>` reports the same reason: it reads the `stopped` line `hb run` wrote to `.harness/runs.jsonl`, or, without that file, Archon's node error and the run's final spend.
+
+### What each step used
+
+After its summary, `hb run` and `hb run --check` print a step table on stderr, never on stdout. It has one row for each node that used a model or whose use is unknown, with its state, input (all), cached, non-cached, output and USD, then a total row and an `Archon run total` row. **Input (all)** already includes the cached input, which is the part read from the provider's prompt cache; **non-cached** is input (all) minus cached. A value Archon did not report, or reported in a form that cannot be a token count, shows as `unknown`, never as 0. The total row then reads `partial: <n> steps with unknown use`, or `no reported use` when no counted step reported anything, instead of `total`. A step inside a loop that Archon counts as one aggregate, such as `refine-cycle.draft` inside `refine-cycle`, shows as `<node> (in <aggregate>)` and is not added to the total again. USD appears only where the provider reports it; token counts are not a price, and hb never estimates one.
+
+`run-record.json` keeps the same snapshot in `tokens`:
+
+- `nodes`: one entry per node, in Archon's order, `{ node, state, use, input, cacheRead, nonCached, output, costUsd, includedIn }`. `use` is `reported`, `none` (a script or skipped node, which uses no model) or `unknown`; the counts are `null` unless `use` is `reported`. `includedIn` names the aggregate that already counts the node, or is `null`.
+- `total`: `{ input, cacheRead, nonCached, output, costUsd, steps: { reported, unknown } }`, summed over the nodes whose `includedIn` is `null`. A count is `null` when no such node reported, and `costUsd` is `null` unless every counted reported node has one.
+- `run`: Archon's own run totals, `{ input, cacheRead, output, costUsd }`, each `null` when Archon did not record it. They never fill in an unknown node or total. The record's top-level `costUsd` is `run.costUsd`.
+
+A `harness-task` run receipt keeps `tokens` as it was when the receipt was first recorded. `hb run --check` of a run already recorded writes no new receipt and leaves the stored one as it is, while its run record and table show the current snapshot.
+
+When the project's `docs/costs.md` has the lines `<!-- hb:costs:begin -->` and `<!-- hb:costs:end -->`, each `hb run` or `hb run --check` that prints a summary then regenerates the text between them, a per-task and a per-run table, from one `archon workflow runs` call, and prints `cost record updated: <n> runs` on stderr. Everything outside the markers stays as it is, and hb only writes the file; the coordinator commits it. When Archon's run list fails, is incomplete or falls back to another scope, or the file cannot be replaced, the file is left unchanged and hb prints `cost record not updated: <reason>`. A project without the file or the markers gets no cost record. None of this changes the verdict, the receipts or the exit code, and a run that stops with `hb: <message>` before its summary prints no table and leaves the cost record for the next run.
 
 ### Checks before a run starts
 

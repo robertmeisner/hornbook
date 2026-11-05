@@ -6,16 +6,42 @@ import os from 'node:os';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test from 'node:test';
-import { checkTaskBranch, preflightRun, runWorkflow } from '../src/archon.mjs';
+import { checkTaskBranch, preflightRun, runChildEnv, runWorkflow } from '../src/archon.mjs';
 import { snapshot } from './backlog-helpers.mjs';
 
 // An id no real task uses, because the merge route's temporary folder is named after it.
 const ID = 'T-90417';
 const BRANCH = `hb/task/${ID}`;
 const ACTOR = 'claude:tester';
+// Two suites on one machine would otherwise share os.tmpdir()/hb-fix-<ID>, and one run's cleanup can delete
+// the other's worktree between the printed commands. Point os.tmpdir() at a folder of this test process.
+const OS_TMP = fs.mkdtempSync(path.join(TEST_TMP, 'os-tmp-'));
+for (const v of ['TMPDIR', 'TMP', 'TEMP']) process.env[v] = OS_TMP;
 const TMP = path.join(os.tmpdir(), `hb-fix-${ID}`);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const ledger = (dir, release) => fs.writeFileSync(path.join(dir, '.harness/ledger.json'), `${JSON.stringify({ release, files: {} })}\n`);
+
+// A copied node binary under tools/archon/ is the stand-in Archon; a --require shim records the child environment.
+const platform = `${process.platform}-${process.arch}`;
+const archonRoot = fs.mkdtempSync(path.join(TEST_TMP, 'hb-preflight-archon-'));
+const home = path.join(archonRoot, 'home');
+const STATE = path.join(archonRoot, 'state');
+const bin = path.join(home, `.dev-harness/tools/archon/test/${path.basename(process.execPath)}`);
+fs.mkdirSync(path.dirname(bin), { recursive: true });
+fs.mkdirSync(STATE);
+fs.copyFileSync(process.execPath, bin);
+// runWorkflow's own queries answer {runs: []}; `workflow run` records HB_INTEGRATION_BRANCH and ends.
+const shim = path.join(archonRoot, 'shim.cjs');
+fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
+  const fs = require('fs'), path = require('path');
+  const f = (n) => path.join(${JSON.stringify(STATE)}, n);
+  const out = (o) => fs.writeSync(1, JSON.stringify(o));
+  const [sub] = process.argv.slice(2);
+  fs.appendFileSync(f('argv.jsonl'), JSON.stringify(process.argv.slice(2)) + '\\n');
+  if (sub === 'runs' || sub === 'status') out({ runs: [] });
+  else if (sub === 'run') fs.appendFileSync(f('env.jsonl'), JSON.stringify({ HB_INTEGRATION_BRANCH: process.env.HB_INTEGRATION_BRANCH ?? null }) + '\\n');
+  process.exit(0);
+}`);
 
 function clone(root, remote, name) {
   const dir = path.join(root, name);
@@ -48,6 +74,11 @@ function build({ ownCommit = false, baseline = true, claim = ACTOR, integration 
   const b = commit(project, 'release B');
   git(project, 'push', '-q', 'origin', 'main');
   fs.writeFileSync(path.join(project, '.harness/active.json'), `${JSON.stringify({ release: 'rel-B', history: [] })}\n`);
+  // The active release names the stand-in Archon, so runWorkflow can spawn: its shim records the child environment.
+  fs.mkdirSync(path.join(project, '.harness/releases/rel-B'), { recursive: true });
+  fs.writeFileSync(path.join(project, '.harness/releases/rel-B/release.json'), JSON.stringify({
+    id: 'rel-B', tools: { archon: { version: 'test', bin: { [platform]: path.basename(process.execPath) } } },
+  }));
   const other = clone(root, remote, 'other');
   git(other, 'checkout', '-q', BRANCH);
   if (ownCommit) {
@@ -123,17 +154,65 @@ test('when origin/<integration> does not hold the active release, neither route 
     assert.match(msg, /commit and push the activation of rel-B to main, or bring this checkout to the release origin\/main holds/i);
     assert.deepEqual(commands(msg), []);
   }
-  const msg = refusal(() => stale(setup({ integration: 'release' }).project));
-  assert.match(msg, /origin\/release does not exist/);
-  assert.deepEqual(commands(msg), []);
 });
 
-test('matching releases pass with the task message and the task branch as base', () => {
-  const { project } = setup();
-  git(project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
-  const { message, base } = stale(project);
+test('a task whose integration branch origin lacks is refused before start, in both run modes', () => {
+  const fix = "origin has no release; push that branch or correct the task's integration field, then run again";
+  for (const noWorktree of [false, true]) {
+    const { project } = setup({ integration: 'release' });
+    const opts = { task: ID, actor: ACTOR, ...(noWorktree && { noWorktree: true }) };
+    assert.equal(refusal(() => preflightRun(project, 'harness-task', '', opts)), fix, String(noWorktree));
+  }
+});
+
+test('matching releases pass with the task message, the task branch as base and the integration branch', () => {
+  let fx = setup();
+  git(fx.project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
+  const { message, base, integration } = stale(fx.project);
   assert.equal(base, BRANCH);
+  assert.equal(integration, 'main');
   assert.match(message, new RegExp(`^Backlog task ${ID} \\(version f{12}\\): Stub task`));
+  // A named integration branch is returned as it is, and an absent one is refused.
+  fx = setup({ integration: 'release' });
+  git(fx.project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`, 'main:refs/heads/release');
+  assert.equal(stale(fx.project).integration, 'release');
+});
+
+test('a --no-worktree run refreshes origin/<integration> before Archon starts', () => {
+  const fx = setup();
+  const before = git(fx.project, 'rev-parse', 'refs/remotes/origin/main');
+  git(fx.other, 'fetch', '-q', 'origin');
+  git(fx.other, 'checkout', '-q', '-b', 'advance', 'origin/main');
+  fs.writeFileSync(path.join(fx.other, 'ahead.txt'), 'ahead\n');
+  const ahead = commit(fx.other, 'advance main');
+  git(fx.other, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  const { integration } = preflightRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true });
+  assert.equal(integration, 'main');
+  assert.notEqual(before, ahead);
+  assert.equal(git(fx.project, 'rev-parse', 'refs/remotes/origin/main'), ahead);
+});
+
+test('runChildEnv adds the integration branch only when one is known, and keeps an inherited one', () => {
+  assert.deepEqual(runChildEnv({ A: '1' }, 'url', 'main'), { A: '1', HB_READONLY: 'url', HB_INTEGRATION_BRANCH: 'main' });
+  assert.deepEqual(runChildEnv({ A: '1' }, 'url'), { A: '1', HB_READONLY: 'url' });
+  assert.deepEqual(runChildEnv({ HB_INTEGRATION_BRANCH: 'kept' }, 'url'), { HB_INTEGRATION_BRANCH: 'kept', HB_READONLY: 'url' });
+});
+
+test('runWorkflow gives the task integration branch to the Archon child', async () => {
+  const { project } = setup();
+  fs.rmSync(STATE, { recursive: true, force: true });
+  fs.mkdirSync(STATE);
+  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  process.env.HB_HOME = home;
+  process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  try {
+    // No run is listed, so runWorkflow ends by refusing to name it; the child has already recorded its environment.
+    await assert.rejects(runWorkflow(project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true }), /cannot tell which run this was/);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+  const recorded = fs.readFileSync(path.join(STATE, 'env.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(recorded, [{ HB_INTEGRATION_BRANCH: 'main' }]);
 });
 
 test('no active release, a missing branch, an unreadable origin or a missing ledger each refuse with their cause', () => {

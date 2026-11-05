@@ -219,11 +219,18 @@ function approved(outDir) {
   console.log(`review ${r.n} approved ${now}`);
 }
 
-function loadTask(outDir, args) {
+const refLock = () => import(pathToFileURL(path.resolve('.harness/bin/lib/ref-lock.mjs')).href);
+// A fetch that loses a ref-lock race with another git process in this repository is tried again, as hb task does.
+async function fetchRefs(fail, refspec) {
+  const { isLockRace, lockRetry, LOCK_ATTEMPTS } = await refLock();
+  const res = lockRetry(() => { const r = git('fetch', '-q', 'origin', refspec); return { ok: r.status === 0, err: (r.stderr ?? '').trim() }; });
+  if (!res.ok) die(isLockRace(res.err) ? `${fail} after ${LOCK_ATTEMPTS} attempts: ${res.err}` : `${fail}: ${res.err}`);
+}
+
+async function loadTask(outDir, args) {
   const id = String(args).trim().split(/\s+/)[0];
   if (!id) die('message must start with the task id');
-  const fetched = git('fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
-  if (fetched.status !== 0) die(`cannot fetch the ledger: ${fetched.stderr.trim()}`);
+  await fetchRefs('cannot fetch the ledger', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
   const res = spawnSync(process.execPath, ['.harness/bin/task.mjs', 'show', id, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
   if (res.status !== 0) die(`cannot load ${id}: ${res.stderr.trim()}`);
   fs.writeFileSync(path.join(outDir, 'task.json'), res.stdout);
@@ -346,8 +353,7 @@ const adjudicate = () => import(pathToFileURL(path.resolve('.harness/bin/lib/adj
 async function loadFindings(outDir, args) {
   const [id, subject] = String(args).trim().split(/\s+/);
   if (!id || !subject) die('message must be "<task id> <task|code>"');
-  const fetched = git('fetch', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*');
-  if (fetched.status !== 0) die(`cannot fetch: ${fetched.stderr.trim()}`);
+  await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*');
   const res = spawnSync(process.execPath, ['.harness/bin/task.mjs', 'findings', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
   if (res.status !== 0) die(`cannot load findings for ${id}: ${res.stderr.trim()}`);
   const selection = JSON.parse(res.stdout);
@@ -474,7 +480,7 @@ else if (cmd === 'untouched') untouched(...args);
 else if (cmd === 'head') head(...args);
 else if (cmd === 'save-review') saveReview(...args);
 else if (cmd === 'approved') approved(...args);
-else if (cmd === 'load-task') loadTask(args[0], args.slice(1).join(' '));
+else if (cmd === 'load-task') await loadTask(args[0], args.slice(1).join(' '));
 else if (cmd === 'proposal') await proposal(...args);
 else if (cmd === 'save-grill') saveGrill(...args);
 else if (cmd === 'save-synthesis') await saveSynthesis(...args);

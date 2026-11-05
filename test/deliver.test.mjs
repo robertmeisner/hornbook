@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commitOnTaskBranch, git, makeReady, setup, task } from './backlog-helpers.mjs';
+import { buildBatch } from '../src/archon.mjs';
 import { hashFile } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -43,7 +44,7 @@ function project() {
   };
   let n = 0;
   // A run whose worktree is a real git worktree of the project, cut from `from`, with one commit unless `commit` is false.
-  const runCase = ({ from = 'origin/hb/task/DH-1', commit = true, provenance = 'DH-1', message = 'DH-1', status = 'completed', nodes = {} } = {}) => {
+  const runCase = ({ from = 'origin/hb/task/DH-1', commit = true, provenance = 'DH-1', message = 'DH-1', status = 'completed', nodes = {}, execution = {}, metadata } = {}) => {
     n += 1;
     const run = `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     const wt = path.join(root, `wt-${n}`);
@@ -63,9 +64,9 @@ function project() {
     fs.writeFileSync(path.join(art, 'reviews/1.json'), JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
     const states = { ...Object.fromEntries(GATES.map((g) => [g, 'completed'])), 'review-r1': 'completed', ...nodes };
     fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt,
-      transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, runs: [],
-      nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}' } : {}) })) }));
-    return { run, head };
+      transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, runs: [], total: 0, ...(metadata && { metadata }),
+      nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}' } : {}), ...(execution[nodeId] && { execution: execution[nodeId] }) })) }));
+    return { run, head, tree, art };
   };
   const origin = (id = 'DH-1') => git(p, 'ls-remote', 'origin', `refs/heads/hb/task/${id}`).split(/\s/)[0];
   // Every receipt this run wrote on the ledger, read raw.
@@ -73,7 +74,12 @@ function project() {
     const { ledger, history } = task(p, ['history', '--json']);
     return history.map((h) => JSON.parse(git(p, 'show', `${ledger}:${h.receipt}`))).filter((r) => r.run === run);
   };
-  return { p, hb, runCase, origin, receipts };
+  // Every run receipt this run wrote, as the bytes stored on the ledger.
+  const runReceipts = (run) => {
+    const { ledger, history } = task(p, ['history', '--json']);
+    return history.map((h) => git(p, 'show', `${ledger}:${h.receipt}`)).filter((t) => { const r = JSON.parse(t); return r.run === run && r.type === 'run'; });
+  };
+  return { p, hb, runCase, origin, receipts, runReceipts, fixture };
 }
 
 const short = (s) => s.slice(0, 12);
@@ -117,5 +123,77 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     assert.match(r3.stderr, new RegExp(`task branch not delivered: ${reason}`));
     assert.equal(origin(), past);
     assert.deepEqual(receipts(three.run).find((r) => r.type === 'run').delivery, { branch: 'hb/task/DH-1', from: past, to: null, outcome: 'refused', reason });
+  });
+});
+
+describe('hb run keeps per-step token accounting (DH-23)', () => {
+  const spend = (input, cacheRead, output, cost) => ({ spend: { tokens: { source: 'provider', value: { input, output, cacheRead, cacheWrite: 0 } }, costUsd: cost === undefined ? { source: 'unavailable', reason: 'not_reported' } : { source: 'provider', value: cost } } });
+  const script = { spend: { tokens: { source: 'unavailable', reason: 'not_applicable' } } };
+  const MARKED = '# Costs\n\n<!-- hb:costs:begin -->\nold\n<!-- hb:costs:end -->\n\nhand-kept\n';
+
+  test('the run receipt keeps the first snapshot; a recheck shows the current one and rewrites no receipt; an error prints only hb: <message>', () => {
+    const { p, hb, runCase, runReceipts, fixture } = project();
+    const one = runCase({
+      execution: { provenance: script, verify: spend(1000, 400, 50, 0.25), 'review-r1': spend(2000, 1500, 80, 0.5), 'final-gate': script },
+      metadata: { total_tokens_in: 3000, total_cache_read_tokens: 1900, total_tokens_out: 130, total_cost_usd: 0.75 },
+    });
+    const r1 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    assert.equal(r1.status, 0, r1.stderr);
+    const record = () => JSON.parse(fs.readFileSync(path.join(one.art, 'run-record.json'), 'utf8'));
+    const first = record();
+    assert.deepEqual(first.tokens.total, { input: 3000, cacheRead: 1900, nonCached: 1100, output: 130, costUsd: 0.75, steps: { reported: 2, unknown: 0 } });
+    assert.deepEqual(first.tokens.run, { input: 3000, cacheRead: 1900, output: 130, costUsd: 0.75 });
+    assert.equal(first.costUsd, 0.75);
+    // The summary on stdout carries only the totals; the table goes to stderr alone.
+    assert.deepEqual(r1.out.tokens, { total: first.tokens.total, run: first.tokens.run });
+    assert.match(r1.stderr, /^review-r1 +completed +2000 +1500 +500 +80 +\$0\.50$/m);
+    assert.match(r1.stderr, /^total +3000 +1900 +1100 +130 +\$0\.75$/m);
+    assert.ok(!/Archon run total|cost record/.test(r1.stdout), r1.stdout);
+    const stored = runReceipts(one.run);
+    assert.equal(stored.length, 1);
+    assert.deepEqual(JSON.parse(stored[0]).tokens, first.tokens);
+
+    // A recheck with changed spend: same receipt bytes, the current snapshot in the record and table, the cost record regenerated.
+    fs.mkdirSync(path.join(p, 'docs'));
+    fs.writeFileSync(path.join(p, 'docs/costs.md'), MARKED);
+    const detail = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+    detail.nodes.find((n) => n.nodeId === 'review-r1').execution = spend(2500, 1500, 80);
+    fs.writeFileSync(fixture, JSON.stringify(detail));
+    const r2 = hb('--check', one.run, '--as', 'claude:coord');
+    assert.equal(r2.status, 0, r2.stderr);
+    assert.deepEqual(runReceipts(one.run), stored);
+    assert.equal(record().tokens.total.input, 3500);
+    assert.equal(record().tokens.total.costUsd, null);
+    assert.match(r2.stderr, /^review-r1 +completed +2500 +1500 +1000 +80 +unknown$/m);
+    assert.match(r2.stderr, /^cost record updated: 0 runs$/m);
+    const regenerated = fs.readFileSync(path.join(p, 'docs/costs.md'), 'utf8');
+    assert.ok(regenerated.startsWith('# Costs\n\n<!-- hb:costs:begin -->\n\n## Per task\n') && regenerated.endsWith('\n<!-- hb:costs:end -->\n\nhand-kept\n'), regenerated);
+
+    // A receipt recorded before DH-23, without tokens, is left exactly as it is. The run is at the reviewed head, so DH-1 stays in VERIFY.
+    const two = runCase({ commit: false });
+    const provenance = JSON.parse(fs.readFileSync(path.join(two.art, 'provenance.json'), 'utf8'));
+    const { batch } = buildBatch({ run: two.run, workflow: 'harness-task', verdict: 'passed', provenance, nodes: {} },
+      { actor: 'claude:coord', artifacts: two.art, status: task(p, ['status', 'DH-1', '--json']), head: two.head, tree: two.tree });
+    delete batch.receipts[0].tokens;
+    fs.writeFileSync(path.join(two.art, 'old-batch.json'), JSON.stringify(batch));
+    task(p, ['record-batch', '--file', path.join(two.art, 'old-batch.json')], { as: 'claude:coord' });
+    const old = runReceipts(two.run);
+    assert.equal(old.length, 1);
+    assert.ok(!('tokens' in JSON.parse(old[0])));
+    const r3 = hb('--check', two.run, '--as', 'claude:coord');
+    assert.equal(r3.status, 0, r3.stderr);
+    assert.deepEqual(runReceipts(two.run), old);
+    assert.ok(Array.isArray(JSON.parse(fs.readFileSync(path.join(two.art, 'run-record.json'), 'utf8')).tokens.nodes));
+
+    // Recording throws after the detail was read: only hb: <message>, no table, no cost-record update.
+    const before = fs.readFileSync(path.join(p, 'docs/costs.md'));
+    const bad = runCase({ provenance: 'DH-99', execution: { verify: spend(10, 0, 1) } });
+    const r4 = hb('--check', bad.run, '--as', 'claude:coord');
+    assert.equal(r4.status, 1);
+    assert.equal(r4.stdout, '');
+    assert.match(r4.stderr, /^hb: task status: /);
+    assert.ok(!/Archon run total|cost record/.test(r4.stderr), r4.stderr);
+    assert.deepEqual(fs.readFileSync(path.join(p, 'docs/costs.md')), before);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(bad.art, 'run-record.json'), 'utf8')).tokens.nodes.find((n) => n.node === 'verify').input, 10);
   });
 });

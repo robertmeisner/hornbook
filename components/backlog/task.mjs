@@ -467,9 +467,9 @@ const commands = {
     const sub = key.split('.')[1];
     const res = write(opts, actor, (model) => {
       const current = model.hb.parallel && typeof model.hb.parallel === 'object' && !Array.isArray(model.hb.parallel) ? model.hb.parallel : {};
-      if (JSON.stringify(current[sub]) === JSON.stringify(value)) return null;
       const next = { ...model.hb, parallel: { ...current, [sub]: value } };
       parallelSettings(next);
+      if (JSON.stringify(current[sub]) === JSON.stringify(value)) return null;
       return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify(next, null, 2)}\n`]] };
     });
     print(opts, { key, value, ledger: res.commit ?? null, unchanged: !!res.unchanged }, res.unchanged ? `${key} unchanged` : `set ${key} to ${JSON.stringify(value)}`);

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runMessage } from '../components/backlog/lib/format.mjs';
+import { capStop, dayRefusal, daySpend, overLimit, releaseLimits, runSpend } from './limits.mjs';
 import { DEEPSEEK, deepseekRelease } from './models.mjs';
 import { ledgerProblems, readActive, readLedger, readRelease, releasePath, surfaceFiles, verifyReused } from './project.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
@@ -15,10 +16,15 @@ function activeRelease(project) {
   return readJson(path.join(releasePath(project, release), 'release.json'));
 }
 
+// The codex lookup takes over a second on Windows, and the daily spend check makes one Archon call per run of the day,
+// so it is done once per process.
+let codexBin;
 export function archonEnv() {
-  const found = run(process.platform === 'win32' ? 'where' : 'which', ['codex'], { allowFail: true }).stdout.split(/\r?\n/);
-  const codex = found.find((l) => l.endsWith('.exe')) ?? found[0];
-  return { ...process.env, DO_NOT_TRACK: '1', ...(codex ? { CODEX_BIN_PATH: codex.trim() } : {}) };
+  if (codexBin === undefined) {
+    const found = run(process.platform === 'win32' ? 'where' : 'which', ['codex'], { allowFail: true }).stdout.split(/\r?\n/);
+    codexBin = (found.find((l) => l.endsWith('.exe')) ?? found[0]).trim();
+  }
+  return { ...process.env, DO_NOT_TRACK: '1', ...(codexBin ? { CODEX_BIN_PATH: codexBin } : {}) };
 }
 
 // Archon 0.13.2 has no per-step base URL or key, so a DeepSeek release points the whole Archon process at DeepSeek.
@@ -164,10 +170,17 @@ export function verifyRun(project, runId, workflow) {
       else if (got.provider !== want.provider || got.requestedModel !== want.model) problems.push(`node ${n.nodeId} ran on ${got.provider}/${got.requestedModel}; the release maps it to ${want.provider}/${want.model}`);
     }
   }
+  // A spend stop is what hb run recorded while the run went, what Archon recorded for a capped step, or the final spend
+  // against the run's own release limits; an untrusted release is already blocked, so its limits are not read.
+  const spend = runSpend(detail);
+  const limits = release ? releaseLimits(releasePath(project, started.id)) : null;
+  const stopped = recordedStop(project, runId) ?? capStop(detail.nodes) ?? (limits && overLimit({ run: spend }, limits, { day: false }));
+  if (stopped) problems.push(`spend limit: ${stopped}`);
   const meta = detail.metadata ?? {};
   const modelSource = release?.archon?.modelSource;
   const record = {
-    run: runId, workflow, status: detail.status, verdict: detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
+    run: runId, workflow, status: detail.status,
+    verdict: stopped ? 'blocked' : detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
     artifacts: exists(artifacts) ? artifacts : null,
     problems, gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
     outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
@@ -178,10 +191,26 @@ export function verifyRun(project, runId, workflow) {
     checks: readJson(path.join(artifacts, 'checks.json'), null),
     tokens: { input: meta.total_tokens_in ?? null, output: meta.total_tokens_out ?? null, source: 'archon recorded totals; completeness unknown' },
     costUsd: null, startedAt: detail.started_at, completedAt: detail.completed_at,
+    spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered }, limits, stopped: stopped || null,
   };
   if (exists(artifacts)) writeJson(path.join(artifacts, 'run-record.json'), record);
-  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: runId, workflow, verdict: record.verdict, release: started.id, ...(modelSource && { modelSource }), at: detail.completed_at })}\n`);
+  fs.appendFileSync(RUNS(project), `${JSON.stringify({ run: runId, workflow, verdict: record.verdict, release: started.id, ...(modelSource && { modelSource }), at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped })}\n`);
   return record;
+}
+
+const RUNS = (project) => path.join(project, '.harness/runs.jsonl');
+
+// The last stop reason .harness/runs.jsonl holds for a run, so hb run --check decides as hb run did.
+function recordedStop(project, runId) {
+  let found = null;
+  const text = exists(RUNS(project)) ? fs.readFileSync(RUNS(project), 'utf8') : '';
+  for (const line of text.split('\n')) {
+    try {
+      const r = JSON.parse(line);
+      if (r?.run === runId && typeof r.stopped === 'string') found = r.stopped;
+    } catch { /* a blank or partial line */ }
+  }
+  return found;
 }
 
 const taskScript = (project, args, opts = {}) => {
@@ -326,7 +355,7 @@ export function runChildEnv(env, origin, integration) {
   return { ...env, HB_READONLY: origin, ...(integration && { HB_INTEGRATION_BRANCH: integration }) };
 }
 
-export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, signals = process, queryTimeout = 60000 } = {}) {
+export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, signals = process, queryTimeout = 60000, pollMs = 15000 } = {}) {
   if (subject !== undefined && workflow !== ADJUDICATE) throw new Error(`--subject is only for ${ADJUDICATE}`);
   if (workflow === ADJUDICATE) {
     if (!task) throw new Error(`${ADJUDICATE} needs --task`);
@@ -345,12 +374,20 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   for (const s of staleRuns(project, { timeout: queryTimeout, env: plain })) {
     console.error(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${s.id}`);
   }
-  const before = new Set(archonJson(project, ['workflow', 'runs']).runs.map((r) => r.id));
+  const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000']);
+  const before = new Set(listing.runs.map((r) => r.id));
+  // The limits of the active release, the one this run starts on; today's spend is read once, before the run.
+  const limits = releaseLimits(releasePath(project, activeRelease(project).id));
+  const dayBefore = daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
+  const refusal = dayRefusal(dayBefore, limits);
+  if (refusal) throw new Error(refusal);
   const where = noWorktree ? ['--no-worktree'] : ['--branch', branch ?? `hb/${workflow}-${Date.now()}`, '--base', base];
   const ledgerBefore = ledgerTip(project);
   const log = path.join(project, '.harness', `last-run-${process.pid}.log`);
   let runId = null;
   let stop = null;
+  let limited = null;
+  let poller;
   const handlers = {};
   let code;
   try {
@@ -379,36 +416,69 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         return mine.length === 1 ? mine[0].id : null;
       };
       const get = (id) => archonTry(bin, project, ['workflow', 'get', id, '--json'], queryTimeout, plain)?.status ?? null;
+      // Cancel, then abandon a run still active. Archon 0.13.2 refuses both for a foreground run whose own process still
+      // lives (a console Ctrl+C reaches that process directly). Returns the status Archon then reports, or null.
+      const cancel = (id) => {
+        archonTry(bin, project, ['workflow', 'cancel', id], queryTimeout, plain);
+        let status = get(id);
+        if (ACTIVE.includes(status)) {
+          archonTry(bin, project, ['workflow', 'abandon', id], queryTimeout, plain);
+          status = get(id);
+        }
+        return status;
+      };
+      // Ends this Archon process after a stop; one that ignores SIGTERM is killed after KILL_GRACE.
+      const end = () => {
+        if (exited()) finish();
+        else {
+          child.kill();
+          timer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE);
+        }
+      };
       const onSignal = (signal) => {
         if (stop) return;
         stop = { signal, id: null, status: null };
         console.error(`hb: ${signal} received; cancelling run ${runId ?? 'not yet named'}`);
         try {
           stop.id = runId ?? own();
-          if (stop.id) {
-            archonTry(bin, project, ['workflow', 'cancel', stop.id], queryTimeout, plain);
-            stop.status = get(stop.id);
-            if (ACTIVE.includes(stop.status)) {
-              archonTry(bin, project, ['workflow', 'abandon', stop.id], queryTimeout, plain);
-              stop.status = get(stop.id);
-            }
-          }
-        } finally {
-          if (exited()) finish();
-          else {
-            child.kill();
-            timer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE);
-          }
-        }
+          if (stop.id) stop.status = cancel(stop.id);
+        } finally { end(); }
       };
+      // The spend of the run's finished steps, read while it goes; the first limit reached cancels it in Archon.
+      // The reason goes to runs.jsonl first, so the verdict (and hb run --check) reads it from there.
+      const poll = () => {
+        if (stop || limited || exited() || !runId) return;
+        const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], queryTimeout, plain);
+        // A run that has just ended is left to the final check, so a finished run is never cancelled.
+        if (!ACTIVE.includes(detail?.status) || stop || exited()) return;
+        const reason = overLimit({ run: runSpend(detail), dayBefore }, limits);
+        if (!reason) return;
+        limited = reason;
+        fs.appendFileSync(RUNS(project), `${JSON.stringify({ run: runId, workflow, stopped: reason, at: new Date().toISOString() })}\n`);
+        console.error(`hb: stopped: ${reason}`);
+        // Archon stops a foreground run only from its own process, which cannot be interrupted from here on Windows,
+        // so that process ends first and the run is cancelled in Archon when it has exited.
+        end();
+      };
+      const cancelStopped = () => {
+        const status = cancel(runId);
+        if (status === null || ACTIVE.includes(status)) console.error(`hb: could not stop run ${runId}: Archon reports it ${status ?? 'without a status'}; check it with: "${bin}" workflow get ${runId}`);
+      };
+      poller = setInterval(poll, pollMs);
       for (const s of STOP_SIGNALS) signals.on(s, (handlers[s] = () => onSignal(s)));
       child.stdout.on('data', tail('stdout'));
       child.stderr.on('data', tail('stderr'));
       child.on('error', reject);
-      child.on('exit', () => { clearTimeout(timer); if (stop) finish(); });
+      child.on('exit', () => {
+        clearTimeout(timer);
+        clearInterval(poller);
+        if (limited && !stop) cancelStopped();
+        if (stop || limited) finish();
+      });
       child.on('close', resolve);
     });
   } finally {
+    clearInterval(poller);
     for (const s of STOP_SIGNALS) if (handlers[s]) signals.off(s, handlers[s]);
   }
   if (stop) {
@@ -425,6 +495,13 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   if (workflow === ADJUDICATE) return { ...record, exitCode: code, recorded: null, proposal: inspectProposal(record), ledgerWrites };
   const recorded = task ? recordRun(project, record, actor, task) : null;
   return { ...record, exitCode: code, recorded, ledgerWrites };
+}
+
+// Today's spend of this project against the active release's daily limits, for hb doctor.
+export function todaySpend(project) {
+  const limits = releaseLimits(releasePath(project, activeRelease(project).id));
+  const day = daySpend(archonJson(project, ['workflow', 'runs', '--limit', '1000']), (id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
+  return { ...day, dayUsd: limits.dayUsd, dayTokens: limits.dayTokens };
 }
 
 // The CLI can exit before the run's final status is written; wait briefly for a settled status.
@@ -636,7 +713,8 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
     batch.receipts.push({ ...base, type: 'run', node: 'run', actor: actorOf(actor, record.run), role: 'coordinator',
       release: provenance.release, checkout_baseline: provenance.baseline, head, tree, verdict: record.verdict,
       claimant: status.claim?.actor.id ?? null, implementers: ['implement', 'fix'].map((n) => `archon:${record.run}:${n}`).concat(Object.keys(record.nodes ?? {}).filter((n) => /^fix-r\d+$/.test(n)).map((n) => `archon:${record.run}:${n}`)),
-      ...(delivery ? { delivery } : {}) });
+      ...(delivery ? { delivery } : {}),
+      ...(record.spend && { spend: { usd: record.spend.usd, tokens: record.spend.tokens } }), stopped: record.stopped ?? null });
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
     reviews.forEach((r, i) => {
       const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings };

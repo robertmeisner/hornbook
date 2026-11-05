@@ -24,7 +24,8 @@ function model(specs) {
       gates: [{ into: 'READY', ok: true, reasons: [] }, { into: 'IMPLEMENTING', ok: !s.dep, reasons: s.dep ? [`dependency ${s.dep} is IMPLEMENTING`] : [] }],
     };
   };
-  return { tasks, derived };
+  // No task here has children (DH-44): claimChecks reads the parent links first.
+  return { tasks, derived, children: new Map() };
 }
 
 // The AC 8 fixture.

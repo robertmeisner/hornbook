@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { modelSets } from './models.mjs';
 import { exists, readJson, writeJson } from './util.mjs';
 
 export const MANIFEST = 'harness.json';
@@ -63,6 +64,10 @@ export function validate(m) {
     if (!['git', 'local', 'github-release'].includes(c.source?.type)) fail(`${id}: unknown source type`);
     if (c.kind === 'tool' && c.source.type !== 'github-release') fail(`${id}: tools need a github-release source`);
     if (c.source.type === 'github-release' && !c.assets) fail(`${id}: assets required`);
+  }
+  if (m.modelSet != null) {
+    if (typeof m.modelSet !== 'string') fail('modelSet must be a set name or null');
+    if (!modelSets().includes(m.modelSet)) fail(`modelSet ${m.modelSet} is not a model set; use one of ${modelSets().join(', ')}`);
   }
   for (const [k, v] of Object.entries(m.testBudget ?? {})) {
     if (!['suiteSeconds', 'fileSeconds'].includes(k)) fail(`testBudget.${k} is not a setting`);

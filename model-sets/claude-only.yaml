@@ -1,0 +1,2 @@
+# claude-only: every AI step on Claude opus; effort from harness.json archon.effort.
+default: claude/opus

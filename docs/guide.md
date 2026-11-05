@@ -273,7 +273,14 @@ A move to a new major or minor version of an outside tool, such as Archon 0.13 t
 
 ### Choosing the model for each step
 
-By default, every AI step of every workflow runs on the provider, model and effort set under `archon` in `harness.json`. An optional `workflow-models.yaml` in the project root, next to `harness.json`, picks them per step instead. You can then, for example, have a model from another vendor review the work, or give an easy step a cheaper model. Without the file, nothing changes. The file is not merged from `extends` profiles, and the builder ships no mapping.
+By default, every AI step of every workflow runs on the provider, model and effort set under `archon` in `harness.json`. An optional `workflow-models.yaml` in the project root, next to `harness.json`, picks them per step instead. You can then, for example, have a model from another vendor review the work, or give an easy step a cheaper model. Without the file, nothing changes. The file is not merged from `extends` profiles.
+
+**Model sets.** Instead of writing the file, a project can pick one of the builder's ready-made sets with `"modelSet": "<name>"` in `harness.json`. This makes it easy to switch a whole project between providers and to compare their cost and quality on the same work:
+- `claude-only` runs every AI step on `claude/opus`.
+- `openai-only` runs every AI step on `codex/gpt-6.1-sol`. It runs no step with the Claude plugins, so no step gets the policy at session start or the read guard; see [What guards a Codex step](#what-guards-a-codex-step) below.
+- `mix` is this project's split: Codex `gpt-6.1-sol` for `harness-task` design-review and review, `harness-groom` grill-risk and grill-structure and `harness-adjudicate` propose, Claude `opus` for every other AI step.
+
+The sets live in the builder's `model-sets/` folder, use the same syntax and get the same checks as the file. An error names the set instead of the file, for example `model set openai-only:2: default maps it to codex`. A set without an effort uses `archon.effort`, so loop steps keep their effort in any project. `mix` names the default workflows, so a project with other workflows gets a `no workflow` or `matches no AI node` error and writes its own file. A project's workflow-models.yaml wins over `modelSet`; `hb build` then prints `modelSet <name> ignored: workflow-models.yaml takes precedence` to stderr. `hb build` reports where the mapping came from as `modelSource`, `set:<name>` or `workflow-models.yaml`, and `release.json` (`archon.modelSource`) and the run record keep it, so runs can be compared per set. Changing the source gives the release a new content hash. `modelSet` is inherited from an `extends` profile, and `null` clears it.
 
 This project's file:
 

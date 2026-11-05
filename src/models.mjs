@@ -9,15 +9,24 @@ const PROVIDERS = ['claude', 'codex'];
 const CLAUDE_ONLY_KEYS = ['skills', 'hooks', 'agents', 'allowed_tools', 'denied_tools', 'sandbox', 'settingSources'];
 const KEY = /^(?:([A-Za-z0-9_-]+)\.)?([A-Za-z0-9_*-]+)$/;
 
-// A strict one-key-per-line subset of YAML; anything else is malformed rather than guessed at.
+export const SETS_DIR = path.resolve(import.meta.dirname, '../model-sets');
+export const modelSets = () => fs.readdirSync(SETS_DIR).filter((f) => f.endsWith('.yaml')).map((f) => f.slice(0, -5)).sort();
+
 export function readModels(dir) {
   const file = path.join(dir, MODELS_FILE);
-  if (!exists(file)) return null;
+  return exists(file) ? parseModels(fs.readFileSync(file, 'utf8'), MODELS_FILE) : null;
+}
+
+export const readModelSet = (name) => parseModels(fs.readFileSync(path.join(SETS_DIR, `${name}.yaml`), 'utf8'), `model set ${name}`);
+
+// A strict one-key-per-line subset of YAML; anything else is malformed rather than guessed at.
+// label names the source in every message: workflow-models.yaml or model set <name>.
+export function parseModels(text, label) {
   const entries = [];
-  fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n').forEach((raw, i) => {
+  text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n').forEach((raw, i) => {
     const line = i + 1;
     const text = raw.trimEnd();
-    const fail = (msg) => { throw new Error(`${MODELS_FILE}:${line}: ${msg}`); };
+    const fail = (msg) => { throw new Error(`${label}:${line}: ${msg}`); };
     if (!text || text.startsWith('#')) return;
     const m = text.match(/^([^\s:]+): +(\S.*)$/);
     if (!m) fail(`expected one unindented "key: value" line, got: ${text.trim()}`);
@@ -41,8 +50,8 @@ export function readModels(dir) {
       matches: wildcard ? ((id) => new RegExp(`^${step.replaceAll('*', '[A-Za-z0-9_-]*')}$`).test(id)) : (id) => id === step,
     });
   });
-  if (!entries.some((e) => e.key === 'default')) throw new Error(`${MODELS_FILE}: default is required`);
-  return { entries };
+  if (!entries.some((e) => e.key === 'default')) throw new Error(`${label}: default is required`);
+  return { entries, label };
 }
 
 // Logical nodes at the fixed indentation expandRounds reads: top nodes at 2 spaces, hb_rounds inner nodes at 8.
@@ -79,7 +88,7 @@ function parseNodes(text) {
 }
 
 // Workflow-qualified keys outrank unqualified ones, which outrank default; within a level an exact key outranks wildcards.
-function select(entries, workflow, step, used) {
+function select({ entries, label }, workflow, step, used) {
   const levels = [entries.filter((e) => e.workflow === workflow), entries.filter((e) => !e.workflow && e.key !== 'default')]
     .map((level) => level.filter((e) => e.matches(step)));
   for (const e of levels.flat()) used.add(e);
@@ -87,7 +96,7 @@ function select(entries, workflow, step, used) {
     if (!hits.length) continue;
     const exact = hits.find((e) => !e.wildcard);
     if (exact) return exact;
-    if (hits.length > 1) throw new Error(`${MODELS_FILE}: ${workflow}.${step} matches more than one wildcard: ${hits.map((e) => `${e.key} (line ${e.line})`).join(', ')}; add an exact key`);
+    if (hits.length > 1) throw new Error(`${label}: ${workflow}.${step} matches more than one wildcard: ${hits.map((e) => `${e.key} (line ${e.line})`).join(', ')}; add an exact key`);
     return hits[0];
   }
   return entries.find((e) => e.key === 'default');
@@ -95,8 +104,8 @@ function select(entries, workflow, step, used) {
 
 // workflows: { name: source text }. Returns { workflow: { logical node id: { provider, model, effort } } }.
 export function resolveModels(mapping, workflows, archon, agents) {
-  const { entries } = mapping;
-  const at = (e) => `${MODELS_FILE}:${e.line}: ${e.key}`;
+  const { entries, label } = mapping;
+  const at = (e) => `${label}:${e.line}: ${e.key}`;
   for (const e of entries) {
     if (!agents.includes(e.provider)) throw new Error(`${at(e)}: provider ${e.provider} is not in harness.json agents`);
     if (e.workflow && !(e.workflow in workflows)) throw new Error(`${at(e)}: no workflow ${e.workflow} in this release`);
@@ -109,7 +118,7 @@ export function resolveModels(mapping, workflows, archon, agents) {
       const name = `${workflow}: node ${node.id}`;
       const own = node.keys.find((k) => ['provider', 'model', 'effort'].includes(k.name));
       if (own) throw new Error(`${name} declares ${own.name}: on line ${own.line + 1}; set it in ${MODELS_FILE} instead`);
-      const e = select(entries, workflow, node.id, used);
+      const e = select(mapping, workflow, node.id, used);
       const pick = { provider: e.provider, model: e.model, effort: e.effort ?? archon.effort };
       const kept = node.keys.find((k) => !k.claudeOnly && CLAUDE_ONLY_KEYS.includes(k.name));
       if (pick.provider === 'codex' && kept) throw new Error(`${name} keeps ${kept.name}: on line ${kept.line + 1}, which Codex cannot load; ${at(e)} maps it to codex. Mark the line #hb-claude or map the node to claude`);

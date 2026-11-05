@@ -9,6 +9,7 @@ import { ledgerTip, run, setup, tmp } from './backlog-helpers.mjs';
 
 const COUNTER = ['--import', pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'count-git.mjs')).href];
 
+// A process: the counter counts the fetches of one program run.
 function fetches(project, args, window, as) {
   const log = path.join(tmp(), 'git.log');
   const res = run(project, args, { as, nodeArgs: COUNTER, env: { HB_FETCH_WINDOW: window, HB_TEST_GIT_LOG: log } });

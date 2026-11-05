@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runSync } from '../components/backlog/task.mjs';
 
 const COMPONENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../components/backlog');
 
@@ -31,19 +32,28 @@ export function clone(root, remote, name) {
   return dir;
 }
 
-// Runs the task script and returns its exit status and both streams. Every read fetches unless the caller sets
-// HB_FETCH_WINDOW; `nodeArgs` go before the script path.
-export function run(project, args, { as, env = {}, nodeArgs = [] } = {}) {
+// Set while viaProgram() runs: every helper call starts the program.
+let program = false;
+// Runs fn with every run() and task() call starting the program (.harness/bin/task.mjs) as a process.
+export function viaProgram(fn) {
+  program = true;
+  try { return fn(); } finally { program = false; }
+}
+
+// Runs the task script in this process (runSync) and returns its exit status and both streams. It starts the program
+// instead for `nodeArgs` (which go before the script path), groom, `cli: true` and inside viaProgram().
+// Every read fetches unless the caller sets HB_FETCH_WINDOW.
+export function run(project, args, { as, env = {}, nodeArgs = [], cli = false } = {}) {
   const full = [...args, ...(as ? ['--as', as] : [])];
-  return spawnSync(process.execPath, [...nodeArgs, path.join(project, '.harness/bin/task.mjs'), ...full], {
-    cwd: project, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', ...env },
-  });
+  const e = { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', ...env };
+  if (!nodeArgs.length && args[0] !== 'groom' && !cli && !program) return runSync(full, { project, cwd: project, env: e });
+  return spawnSync(process.execPath, [...nodeArgs, path.join(project, '.harness/bin/task.mjs'), ...full], { cwd: project, encoding: 'utf8', env: e });
 }
 
 // Runs the task script; returns parsed JSON for --json calls.
-export function task(project, args, { as, env = {}, fail = false, anyExit = false } = {}) {
+export function task(project, args, { as, env = {}, fail = false, anyExit = false, cli = false } = {}) {
   const full = [...args, ...(as ? ['--as', as] : [])];
-  const res = run(project, args, { as, env });
+  const res = run(project, args, { as, env, cli });
   if (anyExit) return JSON.parse(res.stdout);
   if (fail) {
     if (res.status === 0) throw new Error(`expected failure: task ${full.join(' ')}\n${res.stdout}`);

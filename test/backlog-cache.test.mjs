@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commonDir, openCache } from '../components/backlog/lib/cache.mjs';
-import { addedOrder, casWrite, readTree } from '../components/backlog/lib/ledger.mjs';
+import { addedOrder, casWrite, readLedger, readTree, refs, staleRefs } from '../components/backlog/lib/ledger.mjs';
 import { clone, fixtures, git, makeProject, makeReady, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -16,6 +16,7 @@ const READS = ['ls-tree', 'cat-file', 'log'];
 const GATES = ['merge-base', 'rev-list', 'diff', 'patch-id'];
 
 // Runs the task script with the git counter; `script` defaults to the clone's .harness/bin copy.
+// A process: the counter counts the git processes of one program run, and `script` runs another script version.
 function counted(project, args, { as, env = {}, script } = {}) {
   const log = path.join(tmp(), 'git.log');
   const res = script
@@ -127,6 +128,43 @@ describe('ledger cache', () => {
       assert.deepEqual(new Map(JSON.parse(res.stdout)), listed(p));
       assert.equal(fs.existsSync(log), p === reftable);
     }
+  });
+
+  test('a pack-refs between the loose and the packed ref reads still lists the ledger ref (N1)', () => {
+    const { project } = fixtures.tasks(1);
+    const ref = 'refs/remotes/origin/hb/backlog';
+    git(project, 'update-ref', ref, git(project, 'rev-parse', ref)); // a loose ref file
+    const refsDir = path.join(commonDir(project), 'refs');
+    const readdir = fs.readdirSync;
+    let packed = false;
+    // The first read of a ref folder first packs every ref, as a concurrent gc --auto may.
+    fs.readdirSync = function (dir, ...rest) {
+      if (!packed && path.resolve(String(dir)).startsWith(refsDir)) { packed = true; git(project, 'pack-refs', '--all'); }
+      return readdir.call(this, dir, ...rest);
+    };
+    let listed;
+    try { staleRefs(project); listed = refs(project); } finally { fs.readdirSync = readdir; staleRefs(project); }
+    assert.ok(packed);
+    assert.equal(listed.get(ref), git(project, 'for-each-ref', '--format=%(objectname)', ref));
+  });
+
+  test('a task file with non-ASCII title letters is read and cached under its raw path (N2)', () => {
+    const { project } = fixtures.tasks(1);
+    git(project, 'config', 'core.quotepath', 'true'); // git's default, whatever the user's global config says
+    const title = 'Zażółć gęślą jaźń';
+    task(project, ['new', title], { as: 'claude:coord' });
+    task(project, ['record', 'DH-2', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'claude:reviewer' });
+    const tip = tipOf(project);
+    const raw = 'tasks/dh-2 - Zażółć-gęślą-jaźń.md';
+    const stored = JSON.parse(fs.readFileSync(path.join(cacheDir(project), `snapshot-${tip}.json`), 'utf8'));
+    fs.rmSync(cacheRoot(project), { recursive: true, force: true });
+    const fresh = readLedger(project, tip);
+    assert.ok(fresh.files.some(([p]) => p === raw), fresh.files.map(([p]) => p).join(', '));
+    assert.deepEqual(stored, JSON.parse(JSON.stringify(fresh)));
+    assert.ok(task(project, ['list', '--json', '--no-fetch']).tasks.some((t) => t.id === 'DH-2' && t.title === title));
+    const shown = task(project, ['show', 'DH-2', '--json', '--no-fetch']);
+    assert.equal(shown.file, raw);
+    assert.equal(shown.meta.title, title);
   });
 
   test('a second status of a task at DONE starts no merge-base, rev-list, diff or patch-id', () => {

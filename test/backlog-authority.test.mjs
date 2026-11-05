@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fixtures, gate, git, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { fixtures, gate, git, makeReady, refine, task, tmp, viaProgram, writeJsonFile } from './backlog-helpers.mjs';
 
 const status = (p, id) => task(p, ['status', id, '--json']);
 
@@ -49,7 +49,8 @@ describe('backlog authority and pauses', () => {
     assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /no grill receipt/);
   });
 
-  test('writes are refused under HB_READONLY and when the script differs from the active release', () => {
+  // A process: the read-only guard and the script-differs check are the program's own, on its .harness/bin copy.
+  test('writes are refused under HB_READONLY and when the script differs from the active release', () => viaProgram(() => {
     const { project } = fixtures.tasks(1);
     assert.match(task(project, ['new', 'x'], { as: 'claude:coord', env: { HB_READONLY: '1' }, fail: true }), /only read/);
     const origin = git(project, 'remote', 'get-url', 'origin');
@@ -58,7 +59,7 @@ describe('backlog authority and pauses', () => {
     assert.ok(task(project, ['list', '--json'], { env: { HB_READONLY: '1' } }).tasks.length);
     fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ files: { '.harness/bin/task.mjs': '0'.repeat(64) } }));
     assert.match(task(project, ['new', 'x'], { as: 'claude:coord', fail: true }), /differs from the active release/);
-  });
+  }));
 
   test('save follows a renamed task file', () => {
     const { project } = fixtures.tasks(1);

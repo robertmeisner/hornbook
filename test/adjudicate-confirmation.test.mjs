@@ -125,6 +125,7 @@ describe('harness-adjudicate confirmation', () => {
     const a = propose(p.project, 'task', 'race-a', accept);
     const b = propose(p.project, 'task', 'race-b', reject);
     const second = clone(p.root, p.remote, 'second');
+    // Processes: a confirmation race needs separate programs pushing at the same time.
     const run = (cwd, prop) => new Promise((resolve) => {
       const child = spawn(process.execPath, [path.join(cwd, '.harness/bin/task.mjs'), 'adjudicate', 'DH-1', '--run', prop.run, '--subject', 'task', '--proposal', prop.file, '--digest', prop.digest, '--artifacts', prop.art, '--as', 'claude:coord'], { cwd, env: { ...process.env, HB_ACTOR: '' } });
       let err = '';

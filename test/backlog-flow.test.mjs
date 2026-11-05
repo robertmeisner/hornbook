@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { clone, commitOnTaskBranch, fixtures, gate, git, makeProject, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, commitOnTaskBranch, fixtures, gate, git, makeProject, refine, task, tmp, viaProgram, writeJsonFile } from './backlog-helpers.mjs';
 
 describe('backlog flow', () => {
-  test('review, verify and owner acceptance take the task to DONE, and a reject returns to the named stage', () => {
+  // A process: one full flow of real pushes goes through the program end to end.
+  test('review, verify and owner acceptance take the task to DONE, and a reject returns to the named stage', () => viaProgram(() => {
     const { project } = fixtures.claimed();
     const t = tmp();
     const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
@@ -40,7 +41,7 @@ describe('backlog flow', () => {
     const after = task(project, ['status', 'DH-1', '--json']);
     assert.equal(after.gates.find((g) => g.into === 'READY').ok, true, 'reject to IMPLEMENTING keeps READY');
     assert.equal(after.stage, 'READY', 'the claim is invalidated');
-  });
+  }));
 
 
   test('verify fails on a rewritten ledger and on commits not made by the script', () => {

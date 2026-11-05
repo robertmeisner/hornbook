@@ -249,7 +249,7 @@ export function afterRun(project, { record, runTask }) {
 }
 
 // Records a refused run start under the active release's setting. Never throws, so the caller rethrows the original error.
-export function recordRefusal(project, err, { workflow, task, runTask } = {}) {
+export function recordRefusal(project, err, { workflow, task, runTask, now = () => new Date() } = {}) {
   try {
     const code = err?.refusal;
     if (!code) return { skipped: 'no-cause' };
@@ -258,7 +258,7 @@ export function recordRefusal(project, err, { workflow, task, runTask } = {}) {
     if (!found.release) return { skipped: 'no-release' };
     const config = improvementConfig(found.release);
     if (config.retrospective === 'off') return { skipped: 'off' };
-    const at = new Date().toISOString();
+    const at = now().toISOString();
     const cause = `refusal:${code}`;
     const detail = firstLine(err.message);
     appendFriction(project, [{ kind: 'refusal', cause, evidence: `${task ?? workflow}@${at}`, at, detail }]);

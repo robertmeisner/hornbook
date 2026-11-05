@@ -205,7 +205,10 @@ export function improvementRequest({ idea, open }) {
 }
 
 // { verdict: harness|task, task: <id>|null, status, probability }; task is null when the question was not asked or none won.
-export function improvementAnswers(decisions) {
+// With the request's questions, null unless every asked question has a selected answer among its own choices,
+// so a missing, unsettled or unknown answer never counts as a judgement.
+export function improvementAnswers(decisions, questions) {
+  if (questions && !Object.entries(questions).every(([q, spec]) => decisions?.[q]?.status === 'selected' && Object.hasOwn(spec.criteria, String(decisions[q].value)))) return null;
   const kind = decisions.kind ?? {};
   const t = decisions.task;
   return { verdict: kind.value, task: t && t.value !== 'none' ? t.value : null, status: kind.status, probability: kind.probability };

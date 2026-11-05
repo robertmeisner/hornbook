@@ -153,6 +153,8 @@ const commands = {
     const r = opts.check ? await checkRun(project, opts.check, actor, { digest: opts.digest })
       : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
     if (r.status === 'no-work') return console.log(r.message);
+    // A run stopped by a signal was cancelled in Archon; its receipts are not recorded.
+    if (r.verdict === 'cancelled') { console.error(r.message); process.exitCode = r.exitCode; return; }
     const summary = { run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: r.tokens, recorded: r.recorded };
     if (r.proposal) {
       // stdout carries exactly the proposal bytes that were hashed; everything else goes to stderr.

@@ -12,7 +12,7 @@ import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, pathHolders, proposeSet, refuse } from './lib/groom.mjs';
 import { STAGE, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
-import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, adjudicationRequest, callJev, codeFilesAt, requestSize } from './lib/jev.mjs';
+import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, adjudicationRequest, callJev, codeFilesAt, improvementAnswers, improvementRequest, requestSize } from './lib/jev.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run']);
@@ -51,7 +51,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
     const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun'].includes(key)) { opts[key] = true; continue; }
+    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge'].includes(key)) { opts[key] = true; continue; }
     const value = argv[++i];
     if (value === undefined) throw new Error(`${a} needs a value`);
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
@@ -236,6 +236,49 @@ function print(opts, data, text) {
 
 const gateText = (d) => d.gates.map((g) => `  ${g.ok ? 'ok  ' : 'todo'} ${g.into}${g.legacy ? ' (legacy, unverified)' : ''}${g.reasons.length ? `: ${g.reasons.join('; ')}` : ''}`).join('\n');
 
+// A new IDEA task with the next id and ordinal: { id, change: [file, content] }.
+function newIdea(model, { title, description = '', labels = [], ordinal }) {
+  const prefix = model.config.task_prefix ?? 'TASK';
+  const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
+  const id = `${prefix}-${Math.max(0, ...ids) + 1}`;
+  const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
+  const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels, dependencies: [],
+    ordinal: ordinal ? Number(ordinal) : Math.max(0, ...ordinals) + 1, po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
+  return { id, change: [`tasks/${taskFileName(id, title)}`, renderTask(meta, { description, acceptance: [], dod: [] })] };
+}
+
+// One line added to a task's Implementation Notes; the notes are not normative, so the version stays.
+function appendNote(raw, line) {
+  const text = raw.replace(/\r\n?/g, '\n');
+  const begin = '<!-- SECTION:NOTES:BEGIN -->';
+  const end = '<!-- SECTION:NOTES:END -->';
+  const a = text.indexOf(begin);
+  const b = a < 0 ? -1 : text.indexOf(end, a);
+  if (b < 0) return `${text.replace(/\n*$/, '\n')}\n## Implementation Notes\n\n${begin}\n${line}\n${end}\n`;
+  const before = text.slice(0, b);
+  return `${before}${before.endsWith('\n') ? '' : '\n'}${line}\n${text.slice(b)}`;
+}
+
+// Calls Jev with one request; { ok, cause } or Jev's answer. Nothing is written but a temporary request file.
+function askJev(request, route = 'decide') {
+  const size = requestSize(request);
+  if (size > MAX_REQUEST_CHARS) return { ok: false, cause: `the request is ${size} characters, over the limit of ${MAX_REQUEST_CHARS}` };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-jev-'));
+  try {
+    const file = path.join(dir, 'request.json');
+    fs.writeFileSync(file, `${JSON.stringify(request, null, 2)}\n`);
+    return callJev(route, file, call.env);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Open tasks in ordinal order: not done, not paused and not superseded.
+const openTasks = (model) => byOrdinal(model).filter((t) => {
+  const d = model.derived(t.id);
+  return d.stage !== 'DONE' && !['PAUSED', 'SUPERSEDED'].includes(d.condition);
+});
+
 // --- commands ---
 
 const commands = {
@@ -264,16 +307,66 @@ const commands = {
     if (!title) throw new Error('usage: new <title> --as <actor>');
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
-      const prefix = model.config.task_prefix ?? 'TASK';
-      const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
-      const n = Math.max(0, ...ids) + 1;
-      const id = `${prefix}-${n}`;
-      const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
-      const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [],
-        ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
-      return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderTask(meta, { description: opts.description ?? '', acceptance: [], dod: [] })]] };
+      const { id, change } = newIdea(model, { title, description: opts.description ?? '', ordinal: opts.ordinal });
+      return { message: `New ${id}`, result: id, changes: [change] };
     });
     print(opts, { id: res.result, ledger: res.commit }, `created ${res.result}`);
+  },
+
+  // An improvement idea filed by the retrospective, at most one open per cause or title.
+  improvement(opts) {
+    const { title, cause } = opts;
+    if (!title || !opts.body || !cause) throw new Error('usage: improvement --title T --body FILE --cause C [--run IDS] [--judge] --as A [--json]');
+    const actor = makeActor(opts, call.env);
+    const text = fs.readFileSync(path.resolve(call.cwd, opts.body), 'utf8').replace(/\r\n?/g, '\n').trim();
+    const line = `Cause: ${cause}`;
+    const description = text.split('\n').includes(line) ? text : `${text}\n\n${line}`;
+    const runs = String(opts.run ?? '').split(',').filter(Boolean);
+    const reply = (data) => print(opts, data, data.filed ? `filed ${data.task}` : `not filed (${data.reason}${data.task ? ` ${data.task}` : ''})`);
+    // The check is exact and covers every open task; only Jev's choice is limited to the first 40.
+    const duplicate = (model) => openTasks(model).find((t) => [].concat(t.meta.labels ?? []).includes('improvement')
+      && (t.sections.description.split('\n').includes(line) || t.meta.title === title));
+    const model = load(opts);
+    const dup = duplicate(model);
+    if (dup) return reply({ filed: false, reason: 'duplicate', task: dup.id });
+    let jevFallback;
+    if (opts.judge) {
+      const open = openTasks(model).slice(0, 40).map((t) => ({ id: t.id, title: t.meta.title }));
+      const res = askJev(improvementRequest({ idea: { title, cause, text: description }, open }).request);
+      const ans = res.ok ? improvementAnswers(res.decisions) : null;
+      if (!ans || Object.values(res.decisions).some((d) => d?.status !== 'selected')) jevFallback = 'jev-fallback';
+      else if (ans.verdict !== 'harness' || ans.task) return reply({ filed: false, reason: 'judged-task', task: ans.task });
+    }
+    let raced = null;
+    const res = write(opts, actor, (m) => {
+      raced = duplicate(m)?.id ?? null;
+      if (raced) return null;
+      const { id, change } = newIdea(m, { title, description, labels: ['improvement'] });
+      return { message: `Improvement ${id}: ${cause}`, result: id, changes: [change] };
+    });
+    if (raced) return reply({ filed: false, reason: 'duplicate', task: raced });
+    reply({ filed: true, task: res.result, ledger: res.commit, runs, ...(jevFallback && { jevFallback }) });
+  },
+
+  // A lesson: one dated line in a task's Implementation Notes, or a new improvement idea without --task.
+  lesson(opts) {
+    const text = opts._.join(' ').replace(/\s+/g, ' ').trim();
+    if (!text) throw new Error('usage: lesson <text> [--task ID] --as A');
+    const actor = makeActor(opts, call.env);
+    if (!opts.task) {
+      const res = write(opts, actor, (model) => {
+        const { id, change } = newIdea(model, { title: text.length > 80 ? `${text.slice(0, 77)}...` : text, description: text, labels: ['improvement'] });
+        return { message: `Lesson ${id}`, result: id, changes: [change] };
+      });
+      return print(opts, { id: res.result, created: true, ledger: res.commit }, `created ${res.result}`);
+    }
+    const id = opts.task;
+    const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      return { message: `Lesson for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: ${text}`)]] };
+    });
+    print(opts, { id, version: res.result, ledger: res.commit }, `noted on ${id}`);
   },
 
   save(opts) {
@@ -413,17 +506,7 @@ const commands = {
         images: pictures,
       }));
     }
-    const size = requestSize(request);
-    if (size > MAX_REQUEST_CHARS) throw new Error(`Jev call failed: the request is ${size} characters, over the limit of ${MAX_REQUEST_CHARS}`);
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-jev-'));
-    let res;
-    try {
-      const file = path.join(dir, 'request.json');
-      fs.writeFileSync(file, `${JSON.stringify(request, null, 2)}\n`);
-      res = callJev(route, file, call.env);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    const res = askJev(request, route);
     if (!res.ok) throw new Error(`Jev call failed: ${res.cause}`);
     if (typeof res.model !== 'string' || !res.model.trim()) throw new Error('Jev call failed: Jev answered without naming its model');
     const decisions = mode === 'adjudication' ? adjudicationAnswers(findings, res.decisions) : acceptanceAnswers(criteria, res.decisions);
@@ -845,6 +928,10 @@ function rewrites() {
 const HELP = `usage: task.mjs <command> [args]
   init [--prefix DH] [--adopt]         create or adopt the ledger and the backlog/ checkout
   new <title> | save <id>              add a task; commit your edit of backlog/tasks/<file>
+  lesson <text> [--task ID]            add a dated line to a task's Implementation Notes (version and stage stay),
+                                       or, without --task, create an IDEA labelled improvement
+  improvement --title T --body FILE --cause C [--run IDS] [--judge]
+                                       file an improvement IDEA unless one with that cause or title is open
   list | show <id> | status <id>       read; add --json for deterministic output, --now <iso>, --ref <ref>
   groom [<id>] | who | history [--actor A] [--task T] | verify
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...

@@ -390,6 +390,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
     components, plugins, skills, tools, gates, sessions, sessionFallbacks, agents, backlog,
+    improvement: manifest.improvement ?? null, jev: manifest.jev === true,
     archon: models ? { ...manifest.archon, models, modelSource, providers: [...new Set([manifest.archon.provider, ...Object.values(models).flatMap((w) => Object.values(w).map((m) => m.provider))])] } : manifest.archon,
   });
   const source = { ...(modelSource && { modelSource }), ...(modelSetIgnored && { modelSetIgnored }) };

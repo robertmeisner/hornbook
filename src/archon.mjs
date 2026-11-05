@@ -8,6 +8,7 @@ import { capStop, dayRefusal, daySpend, overLimit, releaseLimits, runSpend } fro
 import { accounting, renderCosts } from './costs.mjs';
 import { DEEPSEEK, deepseekRelease } from './models.mjs';
 import { ledgerProblems, readActive, readLedger, readRelease, releasePath, surfaceFiles, verifyReused } from './project.mjs';
+import { afterRun, improvementConfig, recordRefusal } from './retrospect.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, writeJson } from './util.mjs';
 
@@ -192,6 +193,12 @@ export function verifyRun(project, runId, workflow) {
     checks: readJson(path.join(artifacts, 'checks.json'), null),
     tokens, costUsd: tokens.run.costUsd, startedAt: detail.started_at, completedAt: detail.completed_at,
     spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered }, limits, stopped: stopped || null,
+    // The retrospective follows the setting of the release the run started on; an untrusted release gets the defaults.
+    settings: { improvement: improvementConfig(release), jev: release?.jev === true },
+    steps: Object.fromEntries((detail.nodes ?? []).filter((n) => n.state === 'completed').map((n) => {
+      const input = n.execution?.spend?.tokens?.value?.input;
+      return [n.nodeId, { durationMs: Number.isFinite(n.durationMs) ? n.durationMs : null, inputTokens: Number.isFinite(input) ? input : null, at: n.startedAt ?? detail.started_at ?? null }];
+    })),
   };
   if (exists(artifacts)) writeJson(path.join(artifacts, 'run-record.json'), record);
   fs.appendFileSync(RUNS(project), `${JSON.stringify({ run: runId, workflow, verdict: record.verdict, release: started.id, ...(modelSource && { modelSource }), at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped })}\n`);
@@ -288,6 +295,9 @@ function deliver(project, trustedId, provenanceId, status, head) {
   return { branch, from: sha, to: head, outcome: 'pushed' };
 }
 
+// A refusal the retrospective records under refusal:<code>; the message is unchanged.
+const refused = (msg, refusal) => Object.assign(new Error(msg), { refusal });
+
 // A task branch made with another harness release fails the run's provenance check; refuse before any paid work.
 // Throws the user-facing message with a fix route, or returns when the task branch holds the active release.
 export function checkTaskBranch(project, id, { integration = 'main', actor } = {}) {
@@ -299,11 +309,13 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
   if (task.error) throw new Error(`cannot read ${branch} from origin: ${task.error}`);
   if (!task.release) throw new Error(`${branch} has no readable .harness/ledger.json with a release`);
   if (task.release === active) return;
+  // Only this refusal is tagged for the retrospective; the four above are not a stale branch.
+  const stale = (msg) => refused(msg, 'stale-task-branch');
   const head = `origin's ${branch} holds harness ${task.release}, but this project's active harness is ${active}; the run's provenance check would fail.`;
   const main = originRelease(project, integration);
   if (main.release !== active) {
     const holds = main.missing ? 'does not exist' : main.error ? `cannot be read (${main.error})` : main.release ? `holds ${main.release}` : 'holds no readable ledger';
-    throw new Error([head, `origin/${integration} ${holds}, so merging it would not help.`,
+    throw stale([head, `origin/${integration} ${holds}, so merging it would not help.`,
       `Commit and push the activation of ${active} to ${integration}, or bring this checkout to the release origin/${integration} holds, then run again.`].join('\n'));
   }
   const tmp = `"${path.join(os.tmpdir(), `hb-fix-${id}`).replace(/\\/g, '/')}"`;
@@ -313,9 +325,9 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
     `If the merge stops on a conflict, resolve and commit it in ${tmp}, then continue with the push.`];
   // true: the branch has no commit that origin/<integration> lacks; false or an error keeps the merge-only route.
   if (ancestor(project, task.ref, main.ref) !== true) {
-    throw new Error([head, `origin/${integration} holds ${active}. Merge it into the task branch and push.`, ...merge].join('\n'));
+    throw stale([head, `origin/${integration} holds ${active}. Merge it into the task branch and push.`, ...merge].join('\n'));
   }
-  throw new Error([head,
+  throw stale([head,
     `${branch} has no commits of its own, so release it and claim again: the new claim moves it to origin/${integration} and starts its baseline there. A released task needs the PO's approval again, with hb task ready ${id} --channel "<the PO's words>", before the claim.`,
     `hb task release ${id} --reason "stale harness branch" --as ${actor}`,
     `hb task claim ${id} --as ${actor}`,
@@ -328,13 +340,13 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
 // Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
 export function preflightRun(project, workflow, message, { noWorktree, task, actor } = {}) {
   if (task && workflow !== ADJUDICATE && !/^[a-z]+:\S+$/.test(actor ?? '')) {
-    throw new Error('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor');
+    throw refused('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor', 'actor-missing');
   }
   let base = git(project, 'branch', '--show-current').stdout.trim();
   let integration;
   if (task && workflow === 'harness-task') {
     const status = taskScript(project, ['status', task, '--json']);
-    if (!status.claim || status.claim.actor.id !== actor) throw new Error(`${task} must be claimed by ${actor} before a run (claim: ${status.claim?.actor.id ?? 'none'})`);
+    if (!status.claim || status.claim.actor.id !== actor) throw refused(`${task} must be claimed by ${actor} before a run (claim: ${status.claim?.actor.id ?? 'none'})`, 'claim-missing');
     const show = taskScript(project, ['show', task, '--json']);
     integration = show.meta.integration || 'main';
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
@@ -345,7 +357,7 @@ export function preflightRun(project, workflow, message, { noWorktree, task, act
   } else if (task && workflow !== ADJUDICATE) message = `${task} ${message ?? ''}`.trim();
   // The message is one command-line argument; Windows caps a command line near 32K characters.
   const length = (message ?? '').length;
-  if (length > 24000) throw new Error(`the run message is ${length} characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it`);
+  if (length > 24000) throw refused(`the run message is ${length} characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it`, 'message-too-long');
   return { message, base, integration };
 }
 
@@ -367,7 +379,13 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   }
   let base;
   let integration;
-  ({ message, base, integration } = preflightRun(project, workflow, message, { noWorktree, task, actor }));
+  try {
+    ({ message, base, integration } = preflightRun(project, workflow, message, { noWorktree, task, actor }));
+  } catch (err) {
+    const r = recordRefusal(project, err, { workflow, task, runTask: (a) => taskScript(project, a) });
+    if (r.line) console.error(r.line);
+    throw err;
+  }
   const plain = archonEnv();
   const env = runEnv(activeRelease(project), plain);
   const bin = archonBin(project);
@@ -493,8 +511,9 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   const ledgerWrites = ledgerChanges(project, ledgerBefore);
   // An adjudication is only ever inspected here; the coordinator confirms it separately with its digest.
   if (workflow === ADJUDICATE) return { ...record, exitCode: code, recorded: null, proposal: inspectProposal(record), ledgerWrites };
+  const retrospective = afterRun(project, { record, runTask: (a) => taskScript(project, a) });
   const recorded = task ? recordRun(project, record, actor, task) : null;
-  return { ...record, exitCode: code, recorded, ledgerWrites };
+  return { ...record, exitCode: code, recorded, ledgerWrites, retrospective };
 }
 
 // Today's spend of this project against the active release's daily limits, for hb doctor.
@@ -523,9 +542,15 @@ export async function checkRun(project, runId, actor, { digest } = {}) {
   const record = verifyRun(project, runId, detail.workflow_name);
   // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
   const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
-  if (detail.workflow_name !== ADJUDICATE) return { ...record, recorded: record.status === 'paused' ? null : recordRun(project, record, actor, trustedId) };
+  // The retrospective never runs on an inspection; it skips a run that has not finished.
+  const retro = () => afterRun(project, { record, runTask: (a) => taskScript(project, a) });
+  if (detail.workflow_name !== ADJUDICATE) {
+    const retrospective = retro();
+    return { ...record, recorded: record.status === 'paused' ? null : recordRun(project, record, actor, trustedId), retrospective };
+  }
   if (digest === undefined) return { ...record, recorded: null, proposal: inspectProposal(record) };
-  return { ...record, recorded: confirmAdjudication(project, record, detail, actor, digest) };
+  const recorded = confirmAdjudication(project, record, detail, actor, digest);
+  return { ...record, recorded, retrospective: retro() };
 }
 
 const ADJUDICATE = 'harness-adjudicate';

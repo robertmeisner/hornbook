@@ -327,6 +327,29 @@ A read outside the fetch window adds one `fetch` (for example 295 ms for `status
 | Before (8bf32e2, 149 tests) | 843,886 | 967,913 |
 | After (278daa3, 162 tests) | 534,863 | 545,787 |
 
+### DH-79: writes
+
+Measured by hand for DH-79 on 2026-11-05, on this Windows machine. The before script was `components/backlog` of the claimed commit 9af7685; the after script was that folder at the DH-79 commit b38a240. Both were copied out of the repository with `git archive`.
+
+A mirror of this project's remote was made once, at ledger tip 13b063a4488a. Each measured command ran on its own fresh `git clone --mirror` copy of that mirror and a clone of the copy. Every command on a copy, setup and measured alike, ran as `node --import <file URL of test/count-git.mjs> <script>/task.mjs …`, using the same script throughout, with `HB_FETCH_WINDOW=0` and `HB_READONLY` unset. The setup ran `init` and then `list --json` (which warms the cache). Before a save it also made a one-line edit of DH-19's Implementation Notes. Each measured write pushed one commit onto its copy's hb/backlog and left `backlog/` clean. Times are medians of five runs.
+
+The git process counts do not include the `git unpack-objects` that `git fast-import` starts itself to store a small write's objects loose. The wall times do include it.
+
+| Command | Before: git processes | Before: median | After: git processes | After: median |
+| --- | --- | --- | --- | --- |
+| `save DH-19` (one-line notes edit) | 15 | 1,987 ms | 4 | 993 ms |
+| `claim DH-22` | 13 | 2,129 ms | 6 | 1,244 ms |
+| `record DH-22 run --file <run receipt>` | 11 | 2,075 ms | 4 | 1,127 ms |
+
+After the change, a save starts `fetch`, `fast-import`, `push` and `merge`. A claim also runs its fetch of the integration branch and one `rev-parse`. The save median is 50.0% of the before median, which is right at the target of at most half.
+
+`npm test` (`duration_ms`):
+
+| | Run 1 | Run 2 |
+| --- | --- | --- |
+| Before (9af7685, 205 tests) | 350,384 | 364,470 |
+| After (b38a240, 212 tests) | 280,593 | 294,128 |
+
 ## Test suite processes
 
 Measured by hand for DH-78 on 2026-11-05, on this Windows machine. The before runs were on the baseline commit feb5626 (191 tests); the after runs were on the DH-78 commit 8c605d6 (204 tests: the same 191 plus 13 new ones). This section is kept by hand: keep it when the run-cost tables above are regenerated.

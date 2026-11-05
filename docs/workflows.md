@@ -109,7 +109,7 @@ Before any Archon process starts, `hb run` refuses a run that would fail later, 
   - When the integration branch does not hold the active release either, merging would not help. The message names what it holds: commit and push the activation first, or bring your checkout to the release it holds.
   - A missing active release, a task branch missing on origin, a branch without a readable `.harness/ledger.json`, or an origin that cannot be read is refused with that cause.
   - `hb run` only prints these commands. It never merges, pushes or deletes a branch itself.
-- **Message length.** A run message over 24000 characters is refused with `the run message is <n> characters; shorten the task text`, because Windows limits the length of a command line.
+- **Message length.** A run message over 24000 characters is refused for every workflow, before any Archon process starts, with `the run message is <n> characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it`, because Windows limits the length of a command line. The task size budget, 20000 characters by default, keeps tasks well under this limit.
 - **Options.** `--subject` is refused on any workflow but `harness-adjudicate`, and `--digest` is refused without `--check`. A missing Archon install prints `Archon is not installed; run: hb tools`.
 
 ### Where runs are kept
@@ -166,16 +166,16 @@ flowchart TD
 | `provenance` | gate | Checks that the harness files in the worktree match the release this workflow was built from. Writes `provenance.json` with the release, the starting commit and the model. |
 | `load` | script | Fetches the ledger, or reuses a fetch made in the last 30 seconds, and saves the task, as it is there, to `task.json`. Fails if the task cannot be loaded. |
 | `refine-cycle` | rounds | Repeats the nodes below up to 3 times, until a round leaves no blocker or should finding. Fails with the limit message if no round settles. |
-| `draft` | model | The drafter. It keeps its context between rounds, reads the task, the documents and the code, and writes the complete task to `proposal.md`. From round 2 it repairs the previous round's findings. |
-| `check-proposal` | script | Checks that `proposal.md` is a valid task file with the same id, PO and owner. Saves the round's copy to `rounds/<n>/` and prints the proposal's version and hash. |
+| `draft` | model | The drafter. It keeps its context between rounds, reads the task, the documents and the code, and writes the complete task to `proposal.md`. From round 2 it repairs the previous round's findings. It is told the size budget (`size.budget` in `task.json`). A task that cannot fit becomes a short parent in `proposal.md` and complete children in `split/<k>.md`, written again in every round that still splits. |
+| `check-proposal` | script | Checks that `proposal.md` is a valid task file with the same id, PO and owner, and that each split draft is named `1.md`, `2.md`, ... without gaps and is a task file with id `<task id>.<k>` and the same PO and owner. Saves the round's copy to `rounds/<n>/` and moves the drafts to `rounds/<n>/split/`. Prints the proposal's version and hash, then `round <n>: split <m> sha256 <h>` when there are drafts, then the size of the proposal and of each draft as `round <n>: proposal size <chars> of <budget> characters` and `round <n>: split <k> size <chars> of <budget> characters`. |
 | `grill-structure` | model | A fresh reviewer that did not write the task. Round 1 looks for missing scope, criteria nobody can observe, and an unclear outcome. Later rounds recheck the earlier findings. |
 | `grill-risk` | model | A second fresh reviewer, in parallel. It looks for what an implementer would have to guess: owners, paths, permissions, risks and missing checks. |
-| `save-grills` | script | Saves both reviewers' findings for the round and prints their hashes. |
+| `save-grills` | script | Saves both reviewers' findings for the round, without any finding with id `SIZE`, and prints their hashes. |
 | `synthesize` | model | A fresh node that merges and deduplicates the two reviewers' findings. It adds none of its own. |
-| `save-synthesis` | script | Saves the merged findings to `synthesis.json` and counts the material ones. |
+| `save-synthesis` | script | Saves the merged findings to `synthesis.json` and counts the material ones. It drops any incoming `SIZE` finding and adds its own `SIZE` blocker when the round's proposal or a split draft is over the size budget, naming each such file, its size, the budget and its three largest sections. |
 | `final-gate` | gate | Runs even when an earlier node failed. Checks the harness files again, that the run did not change `backlog/`, that the last round settled, and that the worktree has no uncommitted files. |
 
-A round settles when its synthesis and both reviewers report no blocker or should finding.
+A round settles when its synthesis and both reviewers report no blocker or should finding, and the round's proposal and split drafts are within the size budget. The size is measured from the files in `rounds/<n>/`, so a `SIZE` finding itself never decides it.
 
 ### What it reads
 
@@ -186,7 +186,7 @@ The task from the ledger, every file and document the task names, the code it to
 It records at the end of `hb run --task`. A run started without `--task`, or one that was paused, is recorded later with `hb run --check <run-id> --as <actor>`. A paused run records nothing.
 
 - Each round becomes receipts: its draft, then the two reviewers' findings, as a Grill in round 1 and as rechecks in later rounds.
-- Only rounds whose files match what the round's own bash nodes printed, as Archon recorded it, are recorded: the round number, the task version, the proposal copy and the reviewer files. The gate also refuses to save a round twice, out of order, or from any node other than that round's own bash node.
+- Only rounds whose files match what the round's own bash nodes printed, as Archon recorded it, are recorded: the round number, the task version, the proposal copy, the split drafts (by their count and combined hash) and the reviewer files. The gate also refuses to save a round twice, out of order, or from any node other than that round's own bash node.
 - The task text is replaced by the final proposal only when the run completed, settled, and every round matched. A blocked or failed run can still record its matching rounds and their findings, but leaves the task text unchanged.
 - It never records an approval. Archon cannot tell who clicked a button, so the PO approves with `hb task ready` after the coordinator has weighed the findings.
 
@@ -210,7 +210,8 @@ In the run's artifacts folder:
 - `provenance.json`, `task.json` (the task as loaded);
 - `proposal.md` (the latest draft) and `synthesis.json` (the latest merged findings);
 - `round/` (the current round's `round.json`, `grill-structure.json` and `grill-risk.json`);
-- `rounds/<n>/` for each round: `proposal.md`, `round.json`, `grill-structure.json`, `grill-risk.json`, `synthesis.json`;
+- `split/<k>.md` while the drafter writes split drafts; `check-proposal` moves them into the round;
+- `rounds/<n>/` for each round: `proposal.md`, `round.json`, `grill-structure.json`, `grill-risk.json`, `synthesis.json`, and `split/` with the round's split drafts;
 - `receipts-batch.json` (what was recorded on the ledger) and `run-record.json` (written by `hb run`).
 
 In hb ui, the run is listed as `harness-groom`. Its graph shows `draft-r1` to `save-synthesis-r3` and the check nodes `refine-cycle-check-r1` to `refine-cycle-check-r3`.

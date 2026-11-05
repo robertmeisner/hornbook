@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { git, ledgerTip, setup, snapshot, task } from './backlog-helpers.mjs';
 import { TEST_TMP, testRoot } from './temp-root.mjs';
 
@@ -48,9 +49,25 @@ describe('fixture snapshots', () => {
 describe('test temporary root', () => {
   test('HB_TEST_TMP sets the root; unset or empty, it is ~/.dev-harness/test-tmp', () => {
     const home = path.join('h', 'home');
-    assert.equal(testRoot({ HB_TEST_TMP: 'x' }, home), 'x');
+    assert.equal(testRoot({ HB_TEST_TMP: 'x' }, home), path.resolve('x'));
+    assert.equal(testRoot({ HB_TEST_TMP: 'rel' }, home), path.resolve('rel'));
+    const abs = path.resolve('abs');
+    assert.equal(testRoot({ HB_TEST_TMP: abs }, home), abs);
     assert.equal(testRoot({}, home), path.join(home, '.dev-harness', 'test-tmp'));
     assert.equal(testRoot({ HB_TEST_TMP: '' }, home), path.join(home, '.dev-harness', 'test-tmp'));
+  });
+
+  test('a relative HB_TEST_TMP is resolved and written back, so a later working folder sees the same root', () => {
+    const cwd = fs.mkdtempSync(path.join(TEST_TMP, 'rel-'));
+    const env = { ...process.env, HB_TEST_TMP: 'rel' };
+    delete env.NODE_TEST_CONTEXT;
+    const script = `const m = await import(${JSON.stringify(new URL('./temp-root.mjs', import.meta.url).href)});
+process.chdir(${JSON.stringify(os.tmpdir())});
+console.log('ROOT ' + JSON.stringify({ env: process.env.HB_TEST_TMP, tmp: m.TEST_TMP }));`;
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd, env, encoding: 'utf8' });
+    const got = JSON.parse(out.match(/^ROOT (.*)$/m)[1]);
+    assert.equal(got.env, path.join(cwd, 'rel'));
+    assert.equal(path.dirname(got.tmp), got.env);
   });
 
   test("each test file's folder lies directly under the root", () => {

@@ -90,7 +90,7 @@ test('a built release ships harness-adjudicate with its gates', async () => {
 test('built harness-groom and harness-task pass each gate call its round number, and the drafter is told not to run the scripts', async () => {
   const b = builder({ workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-groom', 'harness-task'] } });
   const m = JSON.parse(fs.readFileSync(path.join(b, 'harness.json'), 'utf8'));
-  m.archon.workflowSkills = ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail'];
+  m.archon.workflowSkills = ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'];
   writeJson(path.join(b, 'harness.json'), m);
   const built = await buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });
   const release = JSON.parse(fs.readFileSync(path.join(built.dir, 'release.json'), 'utf8'));
@@ -107,6 +107,18 @@ test('built harness-groom and harness-task pass each gate call its round number,
   }
   assert.match(node(groom, 'draft-r1'), /Do not run the scripts in \.archon\/workflows\/harness\/\.shared\//);
   for (const yaml of [groom, task]) assert.doesNotMatch(yaml, /\{\{\w+\}\}/, 'every token is rendered');
+  // The nodes that write or check tests name the hb-testing skill, rendered for each provider.
+  m.archon.provider = 'claude';
+  writeJson(path.join(b, 'harness.json'), m);
+  const claude = await buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });
+  const claudeTask = fs.readFileSync(path.join(claude.dir, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
+  const block = (yaml, id) => yaml.slice(yaml.indexOf(`- id: ${id}\n`)).split(/\n *- id: /)[0];
+  for (const [yaml, skill] of [[task, '$hb-testing'], [claudeTask, 'the hb-testing skill']]) {
+    for (const id of ['implement', 'fix-r1', 'review-r1']) {
+      assert.ok(block(yaml, id).includes(skill), `${id} names ${skill}`);
+      assert.ok(!block(yaml, id).includes('{{skill:'), `${id} renders every skill token`);
+    }
+  }
 });
 
 test('a build fails on {{round}} outside an hb_rounds block', async () => {

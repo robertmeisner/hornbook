@@ -6,7 +6,7 @@
     "provider": "codex",
     "model": "gpt-6.1-terra",
     "effort": "high",
-    "workflowSkills": ["ds-blueprint", "ds-principles", "ds-blast-radius", "ds-explain", "ponytail"]
+    "workflowSkills": ["ds-blueprint", "ds-principles", "ds-blast-radius", "ds-explain", "ponytail", "hb-testing"]
   },
   "checks": {},
   "components": {
@@ -66,7 +66,7 @@
     "read-guard": { "kind": "plugin", "source": { "type": "local", "path": "../../components/read-guard" } },
     "policy": { "kind": "policy", "source": { "type": "local", "path": "../../components/policy" } },
     "backlog": { "kind": "backlog", "source": { "type": "local", "path": "../../components/backlog" } },
-    "delivery": { "kind": "plugin", "source": { "type": "local", "path": "../../components/delivery" }, "codexSkills": ["hb-delivery"] },
+    "delivery": { "kind": "plugin", "source": { "type": "local", "path": "../../components/delivery" }, "codexSkills": ["hb-delivery", "hb-testing"] },
     "workflows": {
       "kind": "workflows",
       "source": { "type": "local", "path": "../../components/workflows" },

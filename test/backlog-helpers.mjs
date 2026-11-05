@@ -190,7 +190,8 @@ export function snapshot(name, build) {
     const admin = path.join(c, '.git/worktrees');
     for (const w of fs.existsSync(admin) ? fs.readdirSync(admin) : []) {
       const wt = move(path.dirname(fs.readFileSync(path.join(admin, w, 'gitdir'), 'utf8').trim()), from.root, to);
-      git(c, 'worktree', 'repair', wt);
+      // Piped: git prints "repair: gitdir incorrect" on stderr for every moved worktree.
+      execFileSync('git', ['worktree', 'repair', wt], { cwd: c, stdio: 'pipe' });
       const dir = git(wt, 'rev-parse', '--absolute-git-dir');
       if (!under(dir, to)) throw new Error(`worktree ${wt} still uses ${dir}, outside the copy ${to}`);
     }

@@ -10,7 +10,7 @@ Three things are versioned separately:
 
 Building a candidate or editing a component never changes the active harness. Only `hb activate` and `hb rollback` do.
 
-New here? Start with the [guide](docs/guide.md). Design: [docs/decision-record.md](docs/decision-record.md). What works and what is blocked: [docs/capabilities.md](docs/capabilities.md).
+New here? Start with the [guide](docs/guide.md). Design: [docs/decision-record.md](docs/decision-record.md). What works and what is blocked: [docs/capabilities.md](docs/capabilities.md). Working on this repository's tests: [docs/testing.md](docs/testing.md).
 
 ## Requirements
 
@@ -132,7 +132,7 @@ Releasing a claim on finished work keeps the work. If the task was at VERIFY, AC
 
 Reads reuse a fetch of the backlog made in the last 30 seconds: set `HB_FETCH_WINDOW` to change that (`0` fetches every time), or add `--no-fetch` to skip the fetch. Writes always fetch. The cache under `.git/hb/cache` may be deleted at any time, for example after a git upgrade.
 
-Agents follow the `hb-delivery` skill, which ships to Claude Code and Codex. Without `hb` installed, run `node .harness/bin/task.mjs <command>`.
+Agents follow the `hb-delivery` skill, which ships to Claude Code and Codex, and the `hb-testing` skill when they write or review tests. Without `hb` installed, run `node .harness/bin/task.mjs <command>`.
 
 ## Run workflows
 

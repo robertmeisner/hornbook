@@ -31,7 +31,6 @@ function commit(dir, msg) {
 }
 
 // Origin main names rel-A, the task branch is cut there, then main moves to rel-B, the project's active release.
-// A stub task script answers status and show from a fixture file.
 // Each set of options is built once per file; every test gets its own copy.
 const setup = (opts = {}) => snapshot(`preflight ${JSON.stringify(opts)}`, () => build(opts));
 function build({ ownCommit = false, baseline = true, claim = ACTOR, integration = '' } = {}) {
@@ -56,6 +55,7 @@ function build({ ownCommit = false, baseline = true, claim = ACTOR, integration 
     commit(other, 'own work');
     git(other, 'push', '-q', 'origin', BRANCH);
   }
+  // A stub task script answers status and show from .harness/stub.json.
   fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `import fs from 'node:fs';
 const stub = JSON.parse(fs.readFileSync(new URL('../stub.json', import.meta.url), 'utf8'));
 process.stdout.write(JSON.stringify(stub[process.argv[2]]));

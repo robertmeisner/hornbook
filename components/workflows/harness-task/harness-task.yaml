@@ -63,7 +63,7 @@ nodes:
 
         You are the bounded implementer for this stage. Design review findings are inputs: resolve each one in your implementation with the simplest correct choice, and record any choice in the commit message. They are not a reason to stop.
 
-        Use {{skill:ponytail}} and {{skill:ds-principles}}. Implement the plan with tests. Run the checks closest to your change. Do not edit generated harness paths or the backlog/ folder.
+        Use {{skill:ponytail}} and {{skill:ds-principles}}. When you write or change tests, follow {{skill:hb-testing}}, but run only the checks this step names. Implement the plan with tests. Run the checks closest to your change. Do not edit generated harness paths or the backlog/ folder.
 
         The deliverable of this stage is a commit on this branch. Edit the files now and commit before you end your turn. A reply without a commit fails this stage. If a command fails, fix the command and continue.
 
@@ -113,6 +113,8 @@ nodes:
 
             Review the whole change: if the task names a batch baseline, the diff from that commit to HEAD; otherwise the diff against the merge base with $BASE_BRANCH. Use {{skill:ds-blast-radius}}. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
 
+            When the change adds or changes tests, check them against {{skill:hb-testing}} by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows is a finding: should, or blocker when a test cannot fail or was weakened. Running time is at most a nit, and a check or test file that was already slow at the baseline is not a finding.
+
             `verify` ran or confirmed the full checks before this review, and they passed: $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. Do not run the full project checks, because the final gate covers the final commit. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
 
         - id: save-review
@@ -130,7 +132,7 @@ nodes:
           prompt: |
             Task: $ARGUMENTS
 
-            The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change, such as the test files that cover the files you changed. Do not run the full project checks, because the final gate covers the final commit.
+            The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change, such as the test files that cover the files you changed. Do not run the full project checks, because the final gate covers the final commit. When you write or change tests, follow {{skill:hb-testing}}, but run only the checks this step names.
 
             Fix these review findings and nothing else, run the checks closest to the change, then commit: $review.output.findings
 

@@ -107,7 +107,12 @@ When a run ends, `hb run` prints a summary with these fields:
   - `no-work`: only `harness-adjudicate`, when the task has no open findings. No Archon run starts.
 - `problems`: one line per thing that blocks the run, for example:
   - `gate verify is skipped` or `gate final-gate is failed`: a gate that did not complete, with its state;
-  - `surface changed in run: <file>`: a harness file in the run's worktree no longer matches the active release;
+  - `surface changed in run: <file>`: a harness file in the run's worktree no longer matches the release the run started on;
+  - `release <id> named in provenance.json is not installed in .harness/releases; not verified against another release`: the run started on a release this checkout no longer has, so its gates, surfaces and model bindings are not checked;
+  - `release <id> named in provenance.json does not match its content hash; not verified against another release`: that release's folder in `.harness/releases` was changed;
+  - `provenance.json names release <id> but the run's baseline <base> holds <other>`: the commit the run started from (first 12 characters) holds another release than its provenance says;
+  - `release <id> named in provenance.json has no readable ledger at the run's baseline; not verified against another release`: the run's start commit is unknown or has no `.harness/ledger.json`;
+  - `the run's baseline ledger does not match release <id>: <path or reused key>`: the ledger at the run's start commit records a file or reused skill that release would not;
   - `worktree <path> is gone; surfaces not verified`;
   - `review mismatch: …` (`harness-task`) and `round mismatch: round <n>: …` (`harness-groom`), explained in those sections;
   - `checks mismatch: …` (`harness-task`): a reused check result that does not belong to the run's final commit, explained in that section;

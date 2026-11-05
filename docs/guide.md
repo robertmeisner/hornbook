@@ -251,6 +251,8 @@ hb upgrade
 
 Review the changes, then commit and push.
 
+You can activate a release while runs are in flight. Each run is checked against the release it started on, named in its `provenance.json`, with the ledger committed at its start commit, so it is not failed by the switch. A run that changed harness files is still caught.
+
 - **Undo:** if something is wrong, `hb rollback` returns to the previous release, as long as that release is still installed in `.harness/releases`. In a fresh clone, go back through git history instead.
 - **One component:** `hb upgrade archon` updates only that component.
 - **Build without switching:** `hb upgrade --no-activate` builds and checks the new release, but leaves the current one active.

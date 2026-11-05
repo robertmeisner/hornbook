@@ -107,8 +107,8 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-112 | 5 | groom, adjudicate, task | 2h 32m | 7.68M | 7.17M | 0.52M | 69k | $18.59 |
 | DH-113 | 2 | groom | 31m | – | – | – | – | $11.72 |
 | DH-115 | 2 | groom, adjudicate | 20m | 2.84M | 2.47M | 0.38M | 31k | $1.90 |
-| (no task) | 22 | selftest, task | 1h 34m | 16.10M | 14.92M | 1.18M | 98k | – |
-| **Total** | 324 | selftest, task, groom, adjudicate | 104h 50m | 1070.17M | 1015.05M | 55.12M | 12503k | $1146.32 |
+| (no task) | 23 | selftest, task | 1h 48m | 16.10M | 14.92M | 1.18M | 98k | – |
+| **Total** | 325 | selftest, task, groom, adjudicate | 105h 03m | 1070.17M | 1015.05M | 55.12M | 12503k | $1146.32 |
 
 ## Per run
 
@@ -438,6 +438,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | 3883aa67 | 2026-11-05 21:30 | harness-adjudicate | DH-115 | completed | 2m | 0.18M | 0.14M | 0.04M | 1k | – |
 | 674a8454 | 2026-11-05 21:40 | harness-adjudicate | DH-44 | completed | 2m | 0.21M | 0.15M | 0.05M | 3k | – |
 | deed2f76 | 2026-11-05 21:43 | harness-adjudicate | DH-44 | completed | 1m | 0.16M | 0.11M | 0.05M | 1k | – |
+| 9c3497d8 | 2026-11-05 21:48 | harness-selftest | (no task) | completed | 14m | – | – | – | – | – |
 
 <!-- hb:costs:end -->
 

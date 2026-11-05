@@ -748,16 +748,19 @@ const BUSY = { stdout: '', stderr: 'task: another call is in progress\n', status
 export function runSync(args, options) {
   if (call) return { ...BUSY };
   begin(options);
-  try { prepare(args, true)?.(); } catch (e) { fail(e); }
-  return end();
+  let res;
+  // end() runs even when a writer throws, so the call's state never outlives it.
+  try { try { prepare(args, true)?.(); } catch (e) { fail(e); } } finally { res = end(); }
+  return res;
 }
 
 // The same for every command, groom included. Calls do not overlap: one made while another runs is refused.
 export async function run(args, options) {
   if (call) return { ...BUSY };
   begin(options);
-  try { await prepare(args, false)?.(); } catch (e) { fail(e); }
-  return end();
+  let res;
+  try { try { await prepare(args, false)?.(); } catch (e) { fail(e); } } finally { res = end(); }
+  return res;
 }
 
 const main = () => { try { return pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url; } catch { return false; } };

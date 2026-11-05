@@ -23,6 +23,8 @@ function resolveExtends(ref, baseDir) {
 export function loadManifest(projectDir) {
   const load = (file) => {
     const raw = readJson(file);
+    const tb = raw.testBudget;
+    if ('testBudget' in raw && (tb === null || typeof tb !== 'object' || Array.isArray(tb))) throw new Error(`${MANIFEST}: testBudget must be an object`);
     const dir = path.dirname(file);
     const own = { ...raw, components: absolutize(structuredClone(raw.components ?? {}), dir) };
     if (!raw.extends) {
@@ -41,6 +43,7 @@ export function loadManifest(projectDir) {
       components,
       archon: { ...base.archon, ...own.archon },
       checks: { ...base.checks, ...own.checks },
+      testBudget: { ...base.testBudget, ...own.testBudget },
       policy: { append: [...(base.policy?.append ?? []), ...(own.policy?.append ?? [])] },
     };
   };
@@ -60,6 +63,10 @@ export function validate(m) {
     if (!['git', 'local', 'github-release'].includes(c.source?.type)) fail(`${id}: unknown source type`);
     if (c.kind === 'tool' && c.source.type !== 'github-release') fail(`${id}: tools need a github-release source`);
     if (c.source.type === 'github-release' && !c.assets) fail(`${id}: assets required`);
+  }
+  for (const [k, v] of Object.entries(m.testBudget ?? {})) {
+    if (!['suiteSeconds', 'fileSeconds'].includes(k)) fail(`testBudget.${k} is not a setting`);
+    if (v !== null && !(typeof v === 'number' && v > 0)) fail(`testBudget.${k} must be a positive number or null`);
   }
 }
 

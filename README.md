@@ -64,9 +64,12 @@ Then build, validate and activate. In `harness.json` you can also set `checks`, 
   "version": "0.1.0",
   "extends": "hb:default",
   "checks": { "test": "npm test", "lint": "npm run lint" },
+  "testBudget": { "fileSeconds": 60 },
   "policy": { "append": ["Database migrations need a rollback script."] }
 }
 ```
+
+`testBudget` sets time budgets that are only reported, never enforced: `suiteSeconds` for each check (240 by default) and `fileSeconds` for each Node test file (off by default, `null`; for Node's built-in test runner without its own `--test-reporter`). The verify step prints `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s` for each one over its budget.
 
 To run some workflow steps on another provider, model or effort, add an optional `workflow-models.yaml` next to `harness.json`, with one `key: value` per line:
 

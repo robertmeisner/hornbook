@@ -1,6 +1,6 @@
 # Testing this repository
 
-The rules for writing tests are in the [hb-testing skill](../components/delivery/skills/hb-testing/SKILL.md), which ships to every project. This page covers what is specific to this repository: its test helpers, its time goals, how to measure a file, and how to test logic without starting processes.
+The rules for writing tests are in the [hb-testing skill](../components/delivery/skills/hb-testing/SKILL.md), which ships to every project. This page covers what is specific to this repository: its test helpers, its time budgets, how to measure a file, and how to test logic without starting processes.
 
 ## Which files run
 
@@ -22,9 +22,17 @@ The rules for writing tests are in the [hb-testing skill](../components/delivery
 
 The helpers assume the `node --test` runner. `process.argv[1]` names the test file, and its name prefixes the `TEST_TMP` folder; without it, for example under `node -e`, the folder is named `eval`.
 
-## Time goals
+## Budgets and measuring
 
-Each check should finish in under 240 s, and each test file in under 60 s. These are goals for now; DH-91 makes them a setting and reports the files that miss them.
+Each check should finish in under 240 s, and each test file in under 60 s. These goals are the `testBudget` setting in harness.json: `suiteSeconds` (240, from the default profile) and `fileSeconds` (60, set in this repository's harness.json). The gate's `checks` command reports them in the verify output, as `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s`, and in checks.json, as `durationMs`, `fileMs`, `slowCheck` and `slowFiles`. The report never fails a check.
+
+A file's time in `fileMs` comes from the gate's Node test reporter, `components/workflows/.shared/file-times.mjs`. It adds up the durations of the file's top-level tests, so:
+
+- code that runs at module top level, outside any test or suite, is not counted;
+- top-level tests that run at the same time in one file are added up, so the file's time is over-counted;
+- `node --test` runs several files at once by default, so a file's time under the full suite can be well above its time when run alone. The 60 s goal is therefore checked on the file run alone, as the harness-task review does for a test file a change adds.
+
+A reused result keeps the slow flags, and the budget, it was recorded under. test-budget.json is not in the checks key, so a changed budget does not make the checks run again.
 
 To measure one file, run it alone and read the `ℹ duration_ms` line at the end:
 
@@ -37,6 +45,8 @@ Measured with DH-68, the full suite at ad91471 (167 tests) took 325290 and 41406
 ## Nested test runs
 
 A test that starts `node --test` in a child process builds the child's environment itself and removes `NODE_TEST_CONTEXT` from it. Otherwise the child believes it reports to a parent runner and prints no reporter output (checked on Node 24.19.0).
+
+A test that starts `node --test`, or the gate, in a child process also sets `NODE_OPTIONS` to the value the test needs, or removes it, instead of passing on its own. Under the gate with `fileSeconds` set, the inherited `NODE_OPTIONS` carries the gate's reporters, so the child would print `# hb-test-file` lines and every reporter twice (checked on Node 24.19.0).
 
 ## Test logic in the test process
 

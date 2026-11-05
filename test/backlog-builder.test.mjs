@@ -91,10 +91,15 @@ test('built harness-groom and harness-task pass each gate call its round number,
   const b = builder({ workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-groom', 'harness-task'] } });
   const m = JSON.parse(fs.readFileSync(path.join(b, 'harness.json'), 'utf8'));
   m.archon.workflowSkills = ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'];
+  m.testBudget = { fileSeconds: 60 };
   writeJson(path.join(b, 'harness.json'), m);
   const built = await buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });
   const release = JSON.parse(fs.readFileSync(path.join(built.dir, 'release.json'), 'utf8'));
   assert.ok(release.gates['harness-groom'].length && release.gates['harness-task'].length, 'both pass the build\'s gate validation');
+  const shared = (f) => path.join(built.dir, 'archon/harness/.shared', f);
+  assert.deepEqual(JSON.parse(fs.readFileSync(shared('test-budget.json'), 'utf8')), { fileSeconds: 60 });
+  assert.deepEqual(JSON.parse(fs.readFileSync(shared('checks.json'), 'utf8')), m.checks);
+  assert.ok(fs.existsSync(shared('file-times.mjs')), 'the verify step ships its per-file reporter');
   const read = (w) => fs.readFileSync(path.join(built.dir, `archon/harness/${w}/${w}.yaml`), 'utf8');
   const groom = read('harness-groom');
   const task = read('harness-task');

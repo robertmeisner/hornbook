@@ -9,6 +9,7 @@
     "workflowSkills": ["ds-blueprint", "ds-principles", "ds-blast-radius", "ds-explain", "ponytail", "hb-testing"]
   },
   "checks": {},
+  "testBudget": { "suiteSeconds": 240, "fileSeconds": null },
   "components": {
     "archon": {
       "kind": "tool",

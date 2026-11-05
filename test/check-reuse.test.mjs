@@ -48,15 +48,18 @@ test('checks: a passing result is reused only for the same tree, checks and rele
   const tree = r.git('rev-parse', 'HEAD^{tree}');
   const key = checksKey(tree, r.config, 'r1');
   let [e] = r.entries();
-  assert.deepEqual({ ...e, log: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false });
+  assert.deepEqual({ ...e, log: undefined, durationMs: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false, durationMs: undefined, slowCheck: false, slowFiles: [] });
+  assert.ok(Number.isInteger(e.durationMs));
   assert.ok(fs.existsSync(e.log));
   assert.ok(res.stdout.startsWith(`checks key ${key}\n`), res.stdout);
   assert.equal(r.marks(), 1);
+  const recorded = e;
 
   res = r.gate('verify', '--reuse');
   assert.equal(res.status, 0, res.stderr);
   assert.equal(r.marks(), 1);
   [e] = r.entries();
+  assert.deepEqual([e.durationMs, e.slowCheck, e.slowFiles], [recorded.durationMs, recorded.slowCheck, recorded.slowFiles]);
   assert.equal(e.reused, true);
   assert.equal(e.step, 'implement');
   assert.ok(fs.existsSync(e.log));
@@ -102,6 +105,22 @@ test('checks: a passing result is reused only for the same tree, checks and rele
   assert.notEqual(res.status, 0);
   assert.match(res.stdout, /FAIL test/);
   assert.doesNotMatch(res.stdout, /reused from/);
+});
+
+// test-budget.json is not in the key, so a reused result prints the budget it was judged against.
+test('checks: a reused slow result prints the budget it was recorded under', () => {
+  const r = mkRepo();
+  r.write(`${SHARED}/test-budget.json`, { suiteSeconds: 0.001 });
+  let res = r.gate('implement');
+  assert.equal(res.status, 0, res.stderr);
+  const line = /^slow check test: \d+\.\d s, budget 0\.001 s$/m;
+  assert.match(res.stdout, line);
+  fs.rmSync(path.join(r.repo, SHARED, 'test-budget.json'));
+  res = r.gate('verify', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /reused from implement/);
+  assert.match(res.stdout, line);
+  assert.deepEqual(r.entries()[0].testBudget, { suiteSeconds: 0.001, fileSeconds: null });
 });
 
 test('checksExpected recomputes the key the gate wrote from the final worktree and the release copy', () => {

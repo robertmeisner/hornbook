@@ -24,7 +24,7 @@ function coreDigest() {
   const paths = [
     ...plugins.flatMap((e) => walk(`.claude/skills/${e.name}`).map((f) => `.claude/skills/${e.name}/${f}`)),
     ...['.harness/bin', '.harness/rules'].flatMap((r) => walk(r).map((f) => `${r}/${f}`)),
-    ...walk(SHARED).map((f) => `${SHARED}/${f}`),
+    ...walk(SHARED).filter((f) => f !== 'jev.json').map((f) => `${SHARED}/${f}`),
   ].sort();
   return sha256(paths.map((p) => `${p}\0${hashFile(p)}\n`).join(''));
 }
@@ -375,6 +375,67 @@ async function finalAdjudication(outDir) {
   console.log(`proposal sha256 ${await checkAdjudication(outDir, fs.readFileSync(file))}`);
 }
 
+const jev = () => import(pathToFileURL(path.resolve('.harness/bin/lib/jev.mjs')).href);
+
+// The optional Jev path of harness-adjudicate. It answers `jev` only with a converted proposal that the
+// same save-adjudication checks accept; every other outcome answers `agent`, records its cause and never
+// fails the run. Gates and receipts never read jev/; only this node and the run's route line do.
+async function jevAdjudicate(outDir) {
+  const dir = path.join(outDir, 'jev');
+  fs.rmSync(dir, { recursive: true, force: true });
+  const route = (data) => writeJson(path.join(dir, 'route.json'), data);
+  const fallback = (cause) => {
+    console.error(`jev: ${cause}`);
+    route({ route: 'agent', cause });
+    console.log('agent');
+  };
+  try {
+    const J = await jev();
+    const selection = readJson(path.join(outDir, 'selection.json'));
+    const taskFile = readJson(path.join(outDir, 'evidence/task.json')).file;
+    const taskText = fs.readFileSync(path.join(outDir, 'evidence', taskFile), 'utf8');
+    const receipts = new Map();
+    for (const f of selection.findings) if (!receipts.has(f.receipt)) receipts.set(f.receipt, fs.readFileSync(path.join(outDir, 'evidence', f.receipt), 'utf8'));
+    const input = selection.findings.map((f) => {
+      const candidates = [
+        { ref: `evidence/${taskFile}`, text: taskText },
+        { ref: `evidence/${f.receipt}`, text: receipts.get(f.receipt) },
+      ];
+      if (selection.subject === 'code') {
+        const files = J.codeFilesAt('.', f.head, f.text);
+        if (!files.length) throw Object.assign(new Error(`code finding ${f.finding} names no file at its head`), { fallback: true });
+        for (const x of files) candidates.push({ ref: `${f.head}:${x.path}`, text: x.text });
+      }
+      return { receipt: f.receipt, finding: f.finding, severity: f.severity, text: f.text, source: { ref: `evidence/${f.receipt}`, text: receipts.get(f.receipt) }, candidates };
+    });
+    const { request } = J.adjudicationRequest({
+      goal: 'Propose one disposition (accepted, rejected or deferred) for every open finding, citing the evidence that settles it.',
+      task: { ref: `evidence/${taskFile}`, text: taskText },
+      findings: input,
+    });
+    const requestFile = path.join(dir, 'request.json');
+    writeJson(requestFile, request);
+    const size = J.requestSize(request);
+    if (size > J.MAX_REQUEST_CHARS) return fallback(`the request is ${size} characters, over the limit of ${J.MAX_REQUEST_CHARS}`);
+    const res = J.callJev('decide', requestFile, process.env);
+    if (!res.ok) return fallback(res.cause);
+    if (typeof res.model !== 'string' || !res.model.trim()) return fallback('Jev answered without naming its model');
+    writeJson(path.join(dir, 'response.json'), res.response);
+    if (!J.allSelected(res.decisions, input.length)) return fallback(`Jev needs review on ${J.needsReview(res.decisions, input.length).join(', ')}`);
+    const run = readJson(path.join(outDir, 'provenance.json')).run;
+    const { buildProposal, checkProposal, evidenceProblems } = await adjudicate();
+    const bytes = buildProposal(selection, J.toProposalOutput(input, res.decisions, { model: res.model }), run);
+    const { proposal, problems } = checkProposal(bytes, { run, task: selection.id, subject: selection.subject, taskVersion: selection.taskVersion, selection: selection.findings });
+    if (proposal && !problems.length) problems.push(...evidenceProblems(proposal, { artifacts: outDir, repo: '.' }));
+    if (problems.length) return fallback(`the Jev proposal failed the proposal checks: ${problems.join('; ')}`);
+    fs.writeFileSync(path.join(dir, 'output.json'), bytes);
+    route({ route: 'jev', model: res.model });
+    console.log('jev');
+  } catch (e) {
+    fallback(e.fallback ? e.message : `Jev step failed: ${e.message}`);
+  }
+}
+
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === 'verify') verify(...args);
 else if (cmd === 'checks') checks(...args);
@@ -392,4 +453,5 @@ else if (cmd === 'settled') await settled(...args);
 else if (cmd === 'load-findings') await loadFindings(args[0], args.slice(1).join(' '));
 else if (cmd === 'save-adjudication') await saveAdjudication(...args);
 else if (cmd === 'check-adjudication') await finalAdjudication(...args);
+else if (cmd === 'jev-adjudicate') await jevAdjudicate(...args);
 else die(`unknown command ${cmd}`);

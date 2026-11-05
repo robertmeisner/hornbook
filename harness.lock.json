@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "dev-harness",
-  "fingerprint": "a9af498eda0f4361f9e9983bb34262b5caaf53b99ffd3490bc543e9022615fea",
+  "fingerprint": "973a48ed66b94f1decb0638457ce3b2ad6648822b09d31e92bc0a7e29b333f0d",
   "components": {
     "archon": {
       "kind": "tool",
@@ -184,9 +184,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-aa43bd6ba0be",
+      "version": "local-03f60b7456f6",
       "snapshot": "content",
-      "treeSha256": "aa43bd6ba0be5adf509b7720fd84f9974127497b1e05d39e4dd0f2ac82d87900",
+      "treeSha256": "03f60b7456f614a529c1e596eb70b7932885807a658b2b56e1c631d20bf93b9f",
       "license": "project"
     },
     "delivery": {

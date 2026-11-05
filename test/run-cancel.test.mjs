@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
@@ -19,6 +20,9 @@ const p = path.join(root, 'project');
 const STATE = path.join(root, 'state');
 const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
 const plat = `${process.platform}-${process.arch}`;
+// The stand-in run and its descendant connect here and say who they are; their connection closes when they end.
+const PIPE = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(root)}-${process.pid}` : path.join(root, 'ipc');
+const HELLO_GRANDCHILD = `require('net').connect(${JSON.stringify(PIPE)}).write(JSON.stringify({ role: 'grandchild', pid: process.pid }) + '\\n'); setTimeout(() => process.exit(), 30000);`;
 
 fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.copyFileSync(process.execPath, bin);
@@ -29,6 +33,7 @@ fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {
 fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-selftest': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
 
 // Flag files in STATE choose the stand-in's behaviour; argv.jsonl logs every call. Hangs ignore SIGTERM on purpose.
+// The run says hello on PIPE once it is ready; with print.split it writes the rest of its log path when the test says so.
 const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const fs = require('fs'), path = require('path'), os = require('os');
   const f = (n) => path.join(${JSON.stringify(STATE)}, n), has = (n) => fs.existsSync(f(n));
@@ -55,18 +60,22 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     // detached: on Windows libuv's job object would otherwise end the descendant with this process. It runs the real node
     // outside the temporary folder, so it locks nothing there.
     if (has('grandchild')) {
-      const g = require('child_process').spawn(${JSON.stringify(process.execPath)}, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'inherit', detached: true, cwd: os.tmpdir(), windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
-      fs.writeFileSync(f('grandchild.pid'), String(g.pid));
+      require('child_process').spawn(${JSON.stringify(process.execPath)}, ['-e', ${JSON.stringify(HELLO_GRANDCHILD)}], { stdio: 'inherit', detached: true, cwd: os.tmpdir(), windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
     }
     const owner = has('owner.pid') ? Number(fs.readFileSync(f('owner.pid'), 'utf8')) : process.pid;
     if (!has('run.unlisted')) { const s = state(); s.runs.push({ id: ${JSON.stringify(UUID)}, workflow_name: process.argv[3], status: 'running', metadata: { execution_owner: { host: os.hostname(), pid: owner } } }); save(s); }
     const line = 'logs/' + ${JSON.stringify(UUID)} + '.jsonl\\n';
-    if (has('print.split')) { fs.writeSync(1, 'run log ' + line.slice(0, 20)); sleep(300); fs.writeSync(1, line.slice(20)); }
+    if (has('print.split')) fs.writeSync(1, '[stand-in] Started\\nrun log ' + line.slice(0, 20));
     else if (!has('print.none')) fs.writeSync(1, 'run log ' + line);
     fs.writeFileSync(f('run.pid'), String(process.pid));
     if (has('run.completes')) { set(${JSON.stringify(UUID)}, 'completed'); process.exit(0); }
-    if (has('run.exits')) process.exit(0);
-    for (;;) sleep(60000);
+    const sock = require('net').connect(${JSON.stringify(PIPE)});
+    sock.write(JSON.stringify({ role: 'run', pid: process.pid }) + '\\n');
+    if (has('run.exits')) sock.end(() => process.exit(0));
+    else sock.on('data', () => fs.writeSync(1, line.slice(20)));
+    // The arguments name no script: Node is kept from loading one, and the open connection keeps the run alive.
+    require('module').runMain = () => {};
+    return;
   }
   process.exit(0);
 }
@@ -86,14 +95,42 @@ const calls = (sub) => {
   return sub ? all.filter((a) => a[0] === sub) : all;
 };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-const until = async (ok, what) => {
-  for (let i = 0; i < 400; i++) { if (ok()) return; await new Promise((r) => setTimeout(r, 25)); }
-  throw new Error(`timed out waiting for ${what}`);
+// Waits for an event; the time limit only turns a missing event into a failure.
+const within = (promise, what, ms = 10000) => {
+  let timer;
+  const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out waiting for ${what}`)), ms); });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
 };
-// Ends a leftover descendant and waits for it: Windows cannot remove the temporary folder while its binary runs.
-const end = async (pid) => { try { process.kill(pid); } catch {} await until(() => !alive(pid), `process ${pid} to end`); };
-const pidOf = (name) => Number(fs.readFileSync(path.join(STATE, name), 'utf8'));
-const runPid = async () => { await until(() => fs.existsSync(path.join(STATE, 'run.pid')), 'the stand-in run'); return pidOf('run.pid'); };
+// The first entry of list that matches, now or when the emitter announces a new one.
+const first = (list, emitter, ok, what) => within(new Promise((resolve) => {
+  const check = () => { const x = list.find(ok); if (x) { emitter.off('new', check); resolve(x); } };
+  emitter.on('new', check);
+  check();
+}), what);
+
+const peers = [];
+const arrived = new EventEmitter();
+const server = net.createServer((sock) => {
+  let buf = '';
+  const closed = new Promise((r) => sock.on('close', r));
+  sock.on('error', () => {});
+  sock.on('data', (d) => {
+    if (buf === null || !(buf += d).includes('\n')) return;
+    peers.push({ ...JSON.parse(buf), sock, closed });
+    buf = null;
+    arrived.emit('new');
+  });
+});
+await new Promise((r) => server.listen(PIPE, r));
+after(() => { for (const x of peers) x.sock.destroy(); server.close(); });
+// The next stand-in process of a role that has said hello; each is handed out once.
+const peer = async (role) => {
+  const x = await first(peers, arrived, (y) => y.role === role && !y.taken, `the stand-in ${role}`);
+  x.taken = true;
+  return x;
+};
+// Ends a leftover descendant and waits for its connection to close: Windows cannot remove the temporary folder while it runs.
+const end = async (x) => { try { process.kill(x.pid); } catch {} await within(x.closed, `process ${x.pid} to end`); };
 const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid;
 const owner = (pid, host = os.hostname()) => ({ execution_owner: { host, pid } });
 const message = (status) => `hb: run ${UUID} cancelled after SIGINT; Archon reports it ${status}; nothing recorded`;
@@ -102,14 +139,22 @@ const message = (status) => `hb: run ${UUID} cancelled after SIGINT; Archon repo
 function start(t) {
   const signals = new EventEmitter();
   const errors = [];
-  t.mock.method(console, 'error', (m) => errors.push({ m: String(m), afterRun: calls('run').length > 0 }));
+  const logs = [];
+  const said = new EventEmitter();
+  t.mock.method(console, 'error', (m) => { errors.push({ m: String(m), afterRun: calls('run').length > 0 }); said.emit('new'); });
+  t.mock.method(console, 'log', (m) => { logs.push(String(m)); said.emit('new'); });
   const run = runWorkflow(p, 'harness-selftest', 'x', { noWorktree: true, signals, queryTimeout: 2000 });
   const done = async () => {
     const r = await run;
     for (const s of SIGNALS) assert.equal(signals.listenerCount(s), 0, `${s} listener left`);
     return r;
   };
-  return { signals, errors, done, lines: (re) => errors.filter((e) => re.test(e.m)) };
+  return {
+    signals, done,
+    lines: (re) => errors.filter((e) => re.test(e.m)),
+    line: (re) => first(errors, said, (e) => re.test(e.m), String(re)),
+    logged: (re) => first(logs, said, (m) => re.test(m), String(re)),
+  };
 }
 
 beforeEach(() => {
@@ -124,8 +169,14 @@ describe('a signal while the Archon run is alive', () => {
     test(`names the run as soon as Archon prints its log path (${mode}), then SIGINT cancels it and records nothing`, async (t) => {
       if (mode === 'split') flag('print.split');
       const s = start(t);
-      const pid = await runPid();
-      await until(() => s.lines(/started/).length, 'the started line');
+      const { pid, sock } = await peer('run');
+      if (mode === 'split') {
+        // hb has handled the first part of the log path before the stand-in writes the rest.
+        await s.logged(/\[stand-in\] Started/);
+        assert.equal(s.lines(/started/).length, 0, 'the first part does not name the run');
+        sock.write('rest\n');
+      }
+      await s.line(/started/);
       assert.ok(alive(pid), 'the run is still going when its id is shown');
       s.signals.emit('SIGINT');
       const r = await s.done();
@@ -141,7 +192,7 @@ describe('a signal while the Archon run is alive', () => {
 
   test('SIGTERM exits 143 and a second signal cancels nothing more', async (t) => {
     const s = start(t);
-    await runPid();
+    await peer('run');
     s.signals.emit('SIGTERM');
     s.signals.emit('SIGINT');
     const r = await s.done();
@@ -153,7 +204,7 @@ describe('a signal while the Archon run is alive', () => {
   test('a run still running after cancel is abandoned; still running after both, the abandon command is printed', async (t) => {
     flag('cancel.keep');
     let s = start(t);
-    await runPid();
+    await peer('run');
     s.signals.emit('SIGINT');
     let r = await s.done();
     assert.deepEqual(calls().filter((a) => ['cancel', 'abandon'].includes(a[0])), [['cancel', UUID], ['abandon', UUID]]);
@@ -163,7 +214,7 @@ describe('a signal while the Archon run is alive', () => {
     state([]);
     flag('abandon.keep');
     s = start(t);
-    const pid = await runPid();
+    const { pid } = await peer('run');
     s.signals.emit('SIGINT');
     r = await s.done();
     assert.equal(r.message, `hb: run ${UUID} is still running after SIGINT; release it with: "${bin}" workflow abandon ${UUID}`);
@@ -174,7 +225,7 @@ describe('a signal while the Archon run is alive', () => {
   test('a hanging status read leads to no abandon and a check command', async (t) => {
     flag('get.hang');
     const s = start(t);
-    const pid = await runPid();
+    const { pid } = await peer('run');
     s.signals.emit('SIGINT');
     const r = await s.done();
     assert.equal(calls('abandon').length, 0);
@@ -187,7 +238,7 @@ describe('a signal while the Archon run is alive', () => {
   test('an Archon process that ignores SIGTERM is still stopped', async (t) => {
     flag('ignore-term', 'cancel.keep', 'abandon.keep');
     const s = start(t);
-    const pid = await runPid();
+    const { pid } = await peer('run');
     s.signals.emit('SIGINT');
     await s.done();
     assert.ok(!alive(pid));
@@ -196,14 +247,14 @@ describe('a signal while the Archon run is alive', () => {
   test('a signal after Archon exits but while a descendant holds its output still cancels and returns', async (t) => {
     flag('grandchild', 'run.exits');
     const s = start(t);
-    const pid = await runPid();
-    const grandchild = pidOf('grandchild.pid');
+    const run = await peer('run');
+    const grandchild = await peer('grandchild');
     t.after(() => end(grandchild));
-    await until(() => !alive(pid), 'the stand-in to exit');
+    await within(run.closed, 'the stand-in to exit');
     s.signals.emit('SIGINT');
     const r = await s.done();
     assert.equal(r.message, message('cancelled'));
-    assert.ok(alive(grandchild), 'the descendant still holds the pipe');
+    assert.ok(alive(grandchild.pid), 'the descendant still holds the pipe');
   });
 });
 
@@ -211,7 +262,7 @@ describe('a signal before Archon names the run', () => {
   test('cancels the one new run this Archon process owns', async (t) => {
     flag('print.none');
     const s = start(t);
-    await runPid();
+    await peer('run');
     s.signals.emit('SIGINT');
     const r = await s.done();
     assert.deepEqual(calls('cancel'), [['cancel', UUID]]);
@@ -224,7 +275,7 @@ describe('a signal before Archon names the run', () => {
       flag('print.none', ...flags);
       fs.writeFileSync(path.join(STATE, 'owner.pid'), String(process.pid));
       const s = start(t);
-      const pid = await runPid();
+      const { pid } = await peer('run');
       s.signals.emit('SIGINT');
       const r = await s.done();
       assert.equal(calls('cancel').length + calls('abandon').length, 0);
@@ -259,7 +310,7 @@ describe('stale runs', () => {
     ]);
     assert.deepEqual(staleRuns(p, { timeout: 2000 }), [{ id: 'run-a', workflow: 'harness-groom', pid: dead }]);
     const s = start(t);
-    await runPid();
+    await peer('run');
     const stale = s.lines(/marked running/);
     assert.deepEqual(stale, [{ m: `hb: run run-a (harness-groom) is marked running but its owner, process ${dead} on this machine, has gone; release it with: "${bin}" workflow abandon run-a`, afterRun: false }]);
     s.signals.emit('SIGINT');
@@ -274,7 +325,7 @@ describe('stale runs', () => {
       flag(`status.${mode}`);
       assert.deepEqual(staleRuns(p, { timeout: 1000 }), []);
       const s = start(t);
-      await runPid();
+      await peer('run');
       assert.equal(s.lines(/marked running/).length, 0);
       s.signals.emit('SIGINT');
       await s.done();
@@ -284,19 +335,22 @@ describe('stale runs', () => {
 
 test('hb run prints the cancel message, no summary, and exits 128 plus the signal number, even when a descendant keeps a pipe', async (t) => {
   flag('grandchild');
-  // The wrapper delivers SIGTERM through process.emit: Windows cannot send a child a catchable SIGTERM.
+  // The wrapper delivers SIGTERM through process.emit when the test writes to its stdin: Windows cannot send a child a
+  // catchable SIGTERM.
   const wrapper = path.join(root, 'wrapper.mjs');
-  fs.writeFileSync(wrapper, `import fs from 'node:fs'; import { pathToFileURL } from 'node:url';
-const [hb, pid, ...rest] = process.argv.slice(2);
+  fs.writeFileSync(wrapper, `import { pathToFileURL } from 'node:url';
+const [hb, ...rest] = process.argv.slice(2);
 process.argv = [process.argv[0], hb, ...rest];
-const t = setInterval(() => { if (fs.existsSync(pid)) { clearInterval(t); process.emit('SIGTERM'); } }, 20);
+process.stdin.once('data', () => process.emit('SIGTERM'));
 await import(pathToFileURL(hb));
 `);
-  const child = spawn(process.execPath, [wrapper, path.join(ROOT, 'bin/hb.mjs'), path.join(STATE, 'run.pid'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' } });
-  t.after(() => end(pidOf('grandchild.pid')));
+  const child = spawn(process.execPath, [wrapper, path.join(ROOT, 'bin/hb.mjs'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' } });
+  t.after(async () => end(await peer('grandchild')));
   let stdout = '', stderr = '';
+  const named = new Promise((resolve) => child.stderr.on('data', (d) => { stderr += d; if (stderr.includes(`hb: run ${UUID} started`)) resolve(); }));
   child.stdout.on('data', (d) => { stdout += d; });
-  child.stderr.on('data', (d) => { stderr += d; });
+  await within(named, 'the started line', 20000);
+  child.stdin.end('stop\n');
   const code = await new Promise((resolve) => {
     const limit = setTimeout(() => { child.kill(); resolve('hung'); }, 20000);
     child.on('close', (c) => { clearTimeout(limit); resolve(c); });

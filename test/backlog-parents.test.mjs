@@ -262,6 +262,21 @@ describe('parent commands', () => {
     assert.ok(!groom().some((f) => f.rule === 'parent-link' && f.task === 'DH-3'));
   });
 
+  test('a parent\'s status copy follows a child moved back by its dependency (AC 2, 4)', () => {
+    // DH-5, a claimed child of DH-2, depends on DH-4 (DONE); rejecting DH-4 moves DH-5, DH-2 and DH-1 back to READY.
+    const p = family();
+    task(p.project, ['new', 'Dependent child'], { as: COORD });
+    refine(p.project, 'DH-5', COORD, { dependencies: '[DH-4]' });
+    makeReady(p.project, 'DH-5');
+    task(p.project, ['claim', 'DH-5'], { as: 'codex:w1' });
+    ok(link(p.project, 'DH-5', 'DH-2'));
+    assert.deepEqual(['DH-5', 'DH-2', 'DH-1'].map((id) => ledgerStatus(p, id)), ['IMPLEMENTING', 'IMPLEMENTING', 'READY']);
+    const res = ok(run(p.project, ['reject', 'DH-4', '--to', 'IMPLEMENTING', '--reason', 'no', '--channel', 'c'], { as: 'human:robert' }));
+    assert.match(res.stderr, /note: DH-2 moved from IMPLEMENTING to READY \(child reopened\)/);
+    for (const id of ['DH-5', 'DH-2', 'DH-1']) assert.deepEqual([id, ledgerStatus(p, id)], [id, status(p.project, id).stage]);
+    assert.equal(ledgerStatus(p, 'DH-2'), 'READY');
+  });
+
   test('a parent is DONE once every child is, and its status copy follows (AC 2)', () => {
     const p = done();
     assert.equal(status(p.project, 'DH-1').stage, 'DONE');

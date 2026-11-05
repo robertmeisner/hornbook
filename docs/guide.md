@@ -99,7 +99,7 @@ You need:
    hb doctor
    ```
 
-   Doctor lists each component, the backlog and anything that has drifted from the release.
+   Doctor lists each component, the backlog and anything that has drifted from the release. It also warns when the project has no committed `AGENTS.md` or `CLAUDE.md`, because workflow worktrees and other machines only see committed files.
 
 Two one-time steps happen in the tools themselves:
 
@@ -282,7 +282,7 @@ A move to a new major or minor version of an outside tool, such as Archon 0.13 t
 ## Making it yours
 
 - **Your own skills, plugins or workflows:** add them as components, for example `hb component add my-skills skills --local ./harness/my-skills`, then run `hb upgrade`.
-- **Project rules:** add them to the policy in `harness.json`, for example `"policy": { "append": ["Database migrations need a rollback script."] }`.
+- **Project rules:** short rules every agent and workflow step must receive go in the policy in `harness.json`, for example `"policy": { "append": ["Database migrations need a rollback script."] }`. The project's own working instructions go in a committed `AGENTS.md`, with a `CLAUDE.md` that imports it (`@AGENTS.md`), which hb never writes.
 - **Grooming rules:** add your own as a `backlog-rules` component.
 - **Your checks:** set them in `harness.json` under `checks`.
 - **Time budgets for checks and test files:** set `testBudget: { "suiteSeconds": <n>, "fileSeconds": <n> }` in `harness.json`. The default profile sets 240 s for each check and leaves the per-file report off (`null`); this repository sets `"fileSeconds": 60`. `null` switches a report off. The verify output then prints `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s`, and `checks.json` records `durationMs`, `fileMs`, `slowCheck` and `slowFiles`. The report never fails a check. The per-file report works for Node's built-in test runner only, and adds its own `--test-reporter` options: a project whose check sets its own `--test-reporter`, or uses another runner, keeps `fileSeconds` at `null`.

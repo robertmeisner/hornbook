@@ -3,6 +3,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
+import { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
+
+export { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
 
 export const BRANCH = 'hb/backlog';
 export const REMOTE_REF = `refs/remotes/origin/${BRANCH}`;
@@ -19,25 +22,6 @@ export function git(cwd, args, { input, env, allowFail = false } = {}) {
 }
 
 export const repoRoot = (cwd) => git(cwd, ['rev-parse', '--show-toplevel']).out;
-
-// git's English text when another git process in this repository held or moved a ref this one wanted to change.
-// A name conflict or a missing ref also says "cannot lock ref" but is no race.
-export const isLockRace = (text) => /\.lock': File exists/.test(text)
-  || /cannot lock ref '[^']+': (?:is at [0-9a-f]+ but expected [0-9a-f]+|reference already exists)/.test(text);
-
-const LOCK_ATTEMPTS = 5;
-const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-// Runs attempt() (which returns git()'s { ok, err }) until it succeeds, fails another way, or has lost five lock races.
-export function lockRetry(attempt) {
-  let res;
-  for (let i = 0; i < LOCK_ATTEMPTS; i++) {
-    if (i) pause(100 + Math.random() * 400);
-    res = attempt();
-    if (res.ok || !isLockRace(res.err)) return res;
-  }
-  return res;
-}
-export const fetchFailure = (what, err) => `cannot fetch ${what} from origin${isLockRace(err) ? ` after ${LOCK_ATTEMPTS} attempts` : ''}: ${err}`;
 
 export function fetchLedger(repo) {
   // Task branches come along, so gates and claims see them without another round trip.

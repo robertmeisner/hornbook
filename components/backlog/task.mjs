@@ -172,13 +172,17 @@ function write(opts, actor, prepare, saved) {
     for (const [f, c] of changes) if (f.startsWith('tasks/') && c) touched.add(parseTask(c).meta.id);
     // A parent's stage follows its children, so the ancestors' copies, before and after the write, are kept current too.
     for (const id of [...touched]) for (const m of [model, after]) for (let p = m.parents.get(id); p; p = m.parents.get(p)) touched.add(p);
+    // The guard compares dependents and their ancestors too; each of those whose stage moves gets its copy as well.
+    // The status field is not part of a task's version, so the copies written below do not change what it compares.
+    const input = guardInput(model, after, changes);
+    for (const id of input.ids) if (input.before.get(id) !== input.after.get(id)) touched.add(id);
     for (const id of touched) {
       const t = after.tasks.get(id);
       if (!t) continue;
       const stage = after.derived(id).stage;
       if (t.meta.status !== stage) changes.set(t.file, setField(next.get(t.file), 'status', stage));
     }
-    const guard = stageGuard(guardInput(model, after, changes));
+    const guard = stageGuard(input);
     if (guard.refused.length) {
       throw new Error(`refused: ${guard.refused.map((r) => `this write would move ${r.task} from ${r.from} to ${r.to}${r.types.length ? ` (${r.types.join(', ')})` : ''}`).join('; ')}; reopen it with reject or scope-change, or change the task`);
     }

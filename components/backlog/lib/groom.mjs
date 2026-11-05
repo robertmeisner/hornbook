@@ -114,8 +114,8 @@ export const PARALLEL_DEFAULTS = { max: 3, exclusive: ['package.json', 'package-
 
 // The backlog-wide parallel settings in the ledger's hb.json, with defaults; an invalid value names its key.
 export function parallelSettings(hb = {}) {
-  const p = hb.parallel ?? {};
-  if (typeof p !== 'object' || Array.isArray(p)) throw new Error('hb.json parallel must be an object with max and exclusive');
+  const p = hb.parallel === undefined ? {} : hb.parallel;
+  if (p === null || typeof p !== 'object' || Array.isArray(p)) throw new Error('hb.json parallel must be an object with max and exclusive');
   const { max = PARALLEL_DEFAULTS.max, exclusive = PARALLEL_DEFAULTS.exclusive } = p;
   if (!Number.isInteger(max) || max < 1) throw new Error(`hb.json parallel.max must be a positive integer, not ${JSON.stringify(max)}`);
   if (!Array.isArray(exclusive) || exclusive.some((x) => typeof x !== 'string')) throw new Error(`hb.json parallel.exclusive must be an array of strings, not ${JSON.stringify(exclusive)}`);

@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.15 2990e154d713fe488a41176bd0954b124d8300afd268e69a71a21622cf647e78
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.16 e75824cb6a3c17d41e615f9899f8491ef24b6be25aa3f51e3f96b3d5564e51e9
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-groom "$ARGUMENTS"
 
   - id: load
@@ -21,7 +21,7 @@ nodes:
   - id: draft-r1
     depends_on: [load]
     provider: claude
-    model: "opus"
+    model: "deepseek-flash"
     effort: high
     context: fresh
     systemPrompt: "# Effective harness policy\n\nThis is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.\n\n- Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.\n- Questions to people: assume the person has no context. Before the question, explain in about three plain sentences what is being done, why it needs their decision, and what each answer would change. Then ask one clear question, with a recommendation when you have one.\n- Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.\n- Quiet tools: use targeted searches and line ranges, avoid rereading unchanged content, and run the checks closest to the change first. Full logs stay in run artifacts.\n- RTK: where the host hook is active, commands are rewritten automatically. Use a plain command only when RTK rejects it before the command runs. Never repeat a command that may already have had side effects. `rtk proxy <cmd>` gives raw output.\n- Orchestration: Archon owns the outer workflow, run state and retry limits. A workflow node is a bounded assignment: it performs its stage directly, once. It does not start sessions, spawn orchestration skills or run its own review loop. Delivery workflows with readiness or acceptance gates apply to the coordinator of the work, not to a workflow node.\n- Backlog: the project's backlog is the `hb/backlog` branch, managed only through `hb task` (or `node .harness/bin/task.mjs` where `hb` is not installed). Follow the hb-delivery skill to take, refine, implement, review and close tasks, and name yourself with `--as <host>:<name>` on every write. Workflow nodes only read the backlog. A refused command names the missing gate; supply it rather than working around it.\n- Parallel work: coordinators work in parallel wherever possible. Before each claim run `hb task next --parallel <n>`, claim the whole proposed set at once under separate `--as` names, one worktree each, keep at most `parallel.max` tasks in flight, groom tasks that are not yet READY beside the builds, integrate one task at a time, and resolve an integration conflict as the hb-delivery skill's \"Work in parallel\" step says.\n- Task descriptions: every backlog task's Description opens with two to four plain sentences, for a person with no context, saying what the task achieves and why.\n- Language: write task text, findings, receipts, commit messages, code comments and documents in the language of the task and repository you work in, even when your memories or instructions from other work name another language. In a conversation, answer a person in the language they write in.\n- Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. Change the component source and build a new release instead.\n- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.\n- Secrets stay out of run records, logs and commits.\n"
@@ -43,9 +43,9 @@ nodes:
 
   - id: grill-structure-r1
     depends_on: [check-proposal-r1]
-    provider: codex
-    model: "gpt-6.1-sol"
-    effort: medium
+    provider: claude
+    model: "deepseek-flash"
+    effort: high
     context: fresh
     mutates_checkout: false
     systemPrompt: "# Effective harness policy\n\nThis is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.\n\n- Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.\n- Questions to people: assume the person has no context. Before the question, explain in about three plain sentences what is being done, why it needs their decision, and what each answer would change. Then ask one clear question, with a recommendation when you have one.\n- Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.\n- Quiet tools: use targeted searches and line ranges, avoid rereading unchanged content, and run the checks closest to the change first. Full logs stay in run artifacts.\n- RTK: where the host hook is active, commands are rewritten automatically. Use a plain command only when RTK rejects it before the command runs. Never repeat a command that may already have had side effects. `rtk proxy <cmd>` gives raw output.\n- Orchestration: Archon owns the outer workflow, run state and retry limits. A workflow node is a bounded assignment: it performs its stage directly, once. It does not start sessions, spawn orchestration skills or run its own review loop. Delivery workflows with readiness or acceptance gates apply to the coordinator of the work, not to a workflow node.\n- Backlog: the project's backlog is the `hb/backlog` branch, managed only through `hb task` (or `node .harness/bin/task.mjs` where `hb` is not installed). Follow the hb-delivery skill to take, refine, implement, review and close tasks, and name yourself with `--as <host>:<name>` on every write. Workflow nodes only read the backlog. A refused command names the missing gate; supply it rather than working around it.\n- Parallel work: coordinators work in parallel wherever possible. Before each claim run `hb task next --parallel <n>`, claim the whole proposed set at once under separate `--as` names, one worktree each, keep at most `parallel.max` tasks in flight, groom tasks that are not yet READY beside the builds, integrate one task at a time, and resolve an integration conflict as the hb-delivery skill's \"Work in parallel\" step says.\n- Task descriptions: every backlog task's Description opens with two to four plain sentences, for a person with no context, saying what the task achieves and why.\n- Language: write task text, findings, receipts, commit messages, code comments and documents in the language of the task and repository you work in, even when your memories or instructions from other work name another language. In a conversation, answer a person in the language they write in.\n- Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. Change the component source and build a new release instead.\n- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.\n- Secrets stay out of run records, logs and commits.\n"
@@ -73,8 +73,8 @@ nodes:
 
   - id: grill-risk-r1
     depends_on: [check-proposal-r1]
-    provider: codex
-    model: "gpt-6.1-sol"
+    provider: claude
+    model: "deepseek-flash"
     effort: high
     context: fresh
     mutates_checkout: false
@@ -113,7 +113,7 @@ nodes:
   - id: synthesize-r1
     depends_on: [save-grills-r1]
     provider: claude
-    model: "opus"
+    model: "deepseek-flash"
     effort: high
     context: fresh
     mutates_checkout: false
@@ -154,7 +154,7 @@ nodes:
     depends_on: [refine-cycle-check-r1, load]
     when: "$refine-cycle-check-r1.output == 'open'"
     provider: claude
-    model: "opus"
+    model: "deepseek-flash"
     effort: high
     context: { resume: draft-r1 }
     systemPrompt: "# Effective harness policy\n\nThis is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.\n\n- Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.\n- Questions to people: assume the person has no context. Before the question, explain in about three plain sentences what is being done, why it needs their decision, and what each answer would change. Then ask one clear question, with a recommendation when you have one.\n- Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.\n- Quiet tools: use targeted searches and line ranges, avoid rereading unchanged content, and run the checks closest to the change first. Full logs stay in run artifacts.\n- RTK: where the host hook is active, commands are rewritten automatically. Use a plain command only when RTK rejects it before the command runs. Never repeat a command that may already have had side effects. `rtk proxy <cmd>` gives raw output.\n- Orchestration: Archon owns the outer workflow, run state and retry limits. A workflow node is a bounded assignment: it performs its stage directly, once. It does not start sessions, spawn orchestration skills or run its own review loop. Delivery workflows with readiness or acceptance gates apply to the coordinator of the work, not to a workflow node.\n- Backlog: the project's backlog is the `hb/backlog` branch, managed only through `hb task` (or `node .harness/bin/task.mjs` where `hb` is not installed). Follow the hb-delivery skill to take, refine, implement, review and close tasks, and name yourself with `--as <host>:<name>` on every write. Workflow nodes only read the backlog. A refused command names the missing gate; supply it rather than working around it.\n- Parallel work: coordinators work in parallel wherever possible. Before each claim run `hb task next --parallel <n>`, claim the whole proposed set at once under separate `--as` names, one worktree each, keep at most `parallel.max` tasks in flight, groom tasks that are not yet READY beside the builds, integrate one task at a time, and resolve an integration conflict as the hb-delivery skill's \"Work in parallel\" step says.\n- Task descriptions: every backlog task's Description opens with two to four plain sentences, for a person with no context, saying what the task achieves and why.\n- Language: write task text, findings, receipts, commit messages, code comments and documents in the language of the task and repository you work in, even when your memories or instructions from other work name another language. In a conversation, answer a person in the language they write in.\n- Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. Change the component source and build a new release instead.\n- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.\n- Secrets stay out of run records, logs and commits.\n"
@@ -176,9 +176,9 @@ nodes:
 
   - id: grill-structure-r2
     depends_on: [check-proposal-r2]
-    provider: codex
-    model: "gpt-6.1-sol"
-    effort: medium
+    provider: claude
+    model: "deepseek-flash"
+    effort: high
     context: fresh
     mutates_checkout: false
     systemPrompt: "# Effective harness policy\n\nThis is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.\n\n- Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.\n- Questions to people: assume the person has no context. Before the question, explain in about three plain sentences what is being done, why it needs their decision, and what each answer would change. Then ask one clear question, with a recommendation when you have one.\n- Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.\n- Quiet tools: use targeted searches and line ranges, avoid rereading unchanged content, and run the checks closest to the change first. Full logs stay in run artifacts.\n- RTK: where the host hook is active, commands are rewritten automatically. Use a plain command only when RTK rejects it before the command runs. Never repeat a command that may already have had side effects. `rtk proxy <cmd>` gives raw output.\n- Orchestration: Archon owns the outer workflow, run state and retry limits. A workflow node is a bounded assignment: it performs its stage directly, once. It does not start sessions, spawn orchestration skills or run its own review loop. Delivery workflows with readiness or acceptance gates apply to the coordinator of the work, not to a workflow node.\n- Backlog: the project's backlog is the `hb/backlog` branch, managed only through `hb task` (or `node .harness/bin/task.mjs` where `hb` is not installed). Follow the hb-delivery skill to take, refine, implement, review and close tasks, and name yourself with `--as <host>:<name>` on every write. Workflow nodes only read the backlog. A refused command names the missing gate; supply it rather than working around it.\n- Parallel work: coordinators work in parallel wherever possible. Before each claim run `hb task next --parallel <n>`, claim the whole proposed set at once under separate `--as` names, one worktree each, keep at most `parallel.max` tasks in flight, groom tasks that are not yet READY beside the builds, integrate one task at a time, and resolve an integration conflict as the hb-delivery skill's \"Work in parallel\" step says.\n- Task descriptions: every backlog task's Description opens with two to four plain sentences, for a person with no context, saying what the task achieves and why.\n- Language: write task text, findings, receipts, commit messages, code comments and documents in the language of the task and repository you work in, even when your memories or instructions from other work name another language. In a conversation, answer a person in the language they write in.\n- Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. Change the component source and build a new release instead.\n- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.\n- Secrets stay out of run records, logs and commits.\n"
@@ -206,8 +206,8 @@ nodes:
 
   - id: grill-risk-r2
     depends_on: [check-proposal-r2]
-    provider: codex
-    model: "gpt-6.1-sol"
+    provider: claude
+    model: "deepseek-flash"
     effort: high
     context: fresh
     mutates_checkout: false
@@ -246,7 +246,7 @@ nodes:
   - id: synthesize-r2
     depends_on: [save-grills-r2]
     provider: claude
-    model: "opus"
+    model: "deepseek-flash"
     effort: high
     context: fresh
     mutates_checkout: false
@@ -287,7 +287,7 @@ nodes:
     depends_on: [refine-cycle-check-r2, load]
     when: "$refine-cycle-check-r2.output == 'open'"
     provider: claude
-    model: "opus"
+    model: "deepseek-flash"
     effort: high
     context: { resume: draft-r2 }
     systemPrompt: "# Effective harness policy\n\nThis is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.\n\n- Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.\n- Questions to people: assume the person has no context. Before the question, explain in about three plain sentences what is being done, why it needs their decision, and what each answer would change. Then ask one clear question, with a recommendation when you have one.\n- Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.\n- Quiet tools: use targeted searches and line ranges, avoid rereading unchanged content, and run the checks closest to the change first. Full logs stay in run artifacts.\n- RTK: where the host hook is active, commands are rewritten automatically. Use a plain command only when RTK rejects it before the command runs. Never repeat a command that may already have had side effects. `rtk proxy <cmd>` gives raw output.\n- Orchestration: Archon owns the outer workflow, run state and retry limits. A workflow node is a bounded assignment: it performs its stage directly, once. It does not start sessions, spawn orchestration skills or run its own review loop. Delivery workflows with readiness or acceptance gates apply to the coordinator of the work, not to a workflow node.\n- Backlog: the project's backlog is the `hb/backlog` branch, managed only through `hb task` (or `node .harness/bin/task.mjs` where `hb` is not installed). Follow the hb-delivery skill to take, refine, implement, review and close tasks, and name yourself with `--as <host>:<name>` on every write. Workflow nodes only read the backlog. A refused command names the missing gate; supply it rather than working around it.\n- Parallel work: coordinators work in parallel wherever possible. Before each claim run `hb task next --parallel <n>`, claim the whole proposed set at once under separate `--as` names, one worktree each, keep at most `parallel.max` tasks in flight, groom tasks that are not yet READY beside the builds, integrate one task at a time, and resolve an integration conflict as the hb-delivery skill's \"Work in parallel\" step says.\n- Task descriptions: every backlog task's Description opens with two to four plain sentences, for a person with no context, saying what the task achieves and why.\n- Language: write task text, findings, receipts, commit messages, code comments and documents in the language of the task and repository you work in, even when your memories or instructions from other work name another language. In a conversation, answer a person in the language they write in.\n- Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. Change the component source and build a new release instead.\n- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.\n- Secrets stay out of run records, logs and commits.\n"
@@ -309,9 +309,9 @@ nodes:
 
   - id: grill-structure-r3
     depends_on: [check-proposal-r3]
-    provider: codex
-    model: "gpt-6.1-sol"
-    effort: medium
+    provider: claude
+    model: "deepseek-flash"
+    effort: high
     context: fresh
     mutates_checkout: false
     systemPrompt: "# Effective harness policy\n\nThis is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.\n\n- Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.\n- Questions to people: assume the person has no context. Before the question, explain in about three plain sentences what is being done, why it needs their decision, and what each answer would change. Then ask one clear question, with a recommendation when you have one.\n- Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.\n- Quiet tools: use targeted searches and line ranges, avoid rereading unchanged content, and run the checks closest to the change first. Full logs stay in run artifacts.\n- RTK: where the host hook is active, commands are rewritten automatically. Use a plain command only when RTK rejects it before the command runs. Never repeat a command that may already have had side effects. `rtk proxy <cmd>` gives raw output.\n- Orchestration: Archon owns the outer workflow, run state and retry limits. A workflow node is a bounded assignment: it performs its stage directly, once. It does not start sessions, spawn orchestration skills or run its own review loop. Delivery workflows with readiness or acceptance gates apply to the coordinator of the work, not to a workflow node.\n- Backlog: the project's backlog is the `hb/backlog` branch, managed only through `hb task` (or `node .harness/bin/task.mjs` where `hb` is not installed). Follow the hb-delivery skill to take, refine, implement, review and close tasks, and name yourself with `--as <host>:<name>` on every write. Workflow nodes only read the backlog. A refused command names the missing gate; supply it rather than working around it.\n- Parallel work: coordinators work in parallel wherever possible. Before each claim run `hb task next --parallel <n>`, claim the whole proposed set at once under separate `--as` names, one worktree each, keep at most `parallel.max` tasks in flight, groom tasks that are not yet READY beside the builds, integrate one task at a time, and resolve an integration conflict as the hb-delivery skill's \"Work in parallel\" step says.\n- Task descriptions: every backlog task's Description opens with two to four plain sentences, for a person with no context, saying what the task achieves and why.\n- Language: write task text, findings, receipts, commit messages, code comments and documents in the language of the task and repository you work in, even when your memories or instructions from other work name another language. In a conversation, answer a person in the language they write in.\n- Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. Change the component source and build a new release instead.\n- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.\n- Secrets stay out of run records, logs and commits.\n"
@@ -339,8 +339,8 @@ nodes:
 
   - id: grill-risk-r3
     depends_on: [check-proposal-r3]
-    provider: codex
-    model: "gpt-6.1-sol"
+    provider: claude
+    model: "deepseek-flash"
     effort: high
     context: fresh
     mutates_checkout: false
@@ -379,7 +379,7 @@ nodes:
   - id: synthesize-r3
     depends_on: [save-grills-r3]
     provider: claude
-    model: "opus"
+    model: "deepseek-flash"
     effort: high
     context: fresh
     mutates_checkout: false
@@ -428,7 +428,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.15 2990e154d713fe488a41176bd0954b124d8300afd268e69a71a21622cf647e78
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.16 e75824cb6a3c17d41e615f9899f8491ef24b6be25aa3f51e3f96b3d5564e51e9
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

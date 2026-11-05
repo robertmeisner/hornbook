@@ -1,0 +1,43 @@
+# Testing this repository
+
+The rules for writing tests are in the [hb-testing skill](../components/delivery/skills/hb-testing/SKILL.md), which ships to every project. This page covers what is specific to this repository: its test helpers, its time goals, how to measure a file, and how to test logic without starting processes.
+
+## Which files run
+
+`npm test` is plain `node --test`, so Node's default patterns decide which files run: every `.mjs` file under `test/`, the helpers and the files under `test/fixtures/` included, and files such as `*.test.mjs` or `test-*.mjs` anywhere else. A helper under `test/` therefore also runs as a test file with no tests in it, which is why its module code must do nothing harmful when loaded on its own.
+
+## Helpers
+
+- **test/temp-root.mjs** gives every test one temporary root. `TEST_TMP` is a folder of its own for the current test-file process, made under the root and removed when the file ends. The root is `HB_TEST_TMP` when that is set and not empty, otherwise `~/.dev-harness/test-tmp`. A relative `HB_TEST_TMP` is resolved against the runner's working folder, and the resolved root is written back to `HB_TEST_TMP`, so a child process started in another folder uses the same root. A runner that may not write to the home folder, such as a sandboxed agent, sets `HB_TEST_TMP` to a folder it may write to. The root sits inside `~/.dev-harness`, so a person can exclude that one folder from antivirus scanning, which makes the git-heavy tests much faster on Windows.
+- **test/backlog-helpers.mjs** builds backlog projects with real git:
+  - `git(cwd, ...args)` runs git and returns trimmed stdout.
+  - `makeProject()` makes a bare remote and a clone `p` with one commit under a fresh folder in `TEST_TMP`, and returns `{ root, remote, project }`.
+  - `clone(root, remote, name)` clones the remote, sets a test identity and copies the task script into `.harness/bin`.
+  - `task(project, args, { as, env, fail, anyExit })` runs the task script in a child process; it returns parsed JSON for `--json` calls, and stderr when `fail` is set and the command fails as expected.
+  - `setup(n)` is `makeProject()` plus `init` and `n` refined tasks `DH-1` to `DH-n`.
+  - `snapshot(name, build)` runs `build()` once per name in the test-file process and returns a fresh copy for every call, with the remote URL and backlog worktrees moved into the copy.
+  - `fixtures` names the common states, each a snapshot built from the one before: `tasks(n)`, `ready()`, `claimed()` and `at(stage)`.
+- **test/count-git.mjs** counts git processes: run the task script as `node --import <file URL of count-git.mjs> task.mjs ...` with `HB_TEST_GIT_LOG` naming a file, and it appends one JSON line per git process.
+- **test/fixtures/** holds fixed inputs and golden outputs: `backlogmd/`, `groom-6ae7aef1/` and `models/`.
+
+The helpers assume the `node --test` runner. `process.argv[1]` names the test file, and its name prefixes the `TEST_TMP` folder; without it, for example under `node -e`, the folder is named `eval`.
+
+## Time goals
+
+Each check should finish in under 240 s, and each test file in under 60 s. These are goals for now; DH-91 makes them a setting and reports the files that miss them.
+
+To measure one file, run it alone and read the `ℹ duration_ms` line at the end:
+
+```
+node --test test/snapshot.test.mjs
+```
+
+Measured with DH-68, the full suite at ad91471 (167 tests) took 325290 and 414064 ms with the Defender exclusion of `C:\Users\rober\.dev-harness` in place, and 423258 and 485842 ms with `HB_TEST_TMP` outside every exclusion. The first run was quiet; the other three ran while another project's tests used the machine.
+
+## Nested test runs
+
+A test that starts `node --test` in a child process builds the child's environment itself and removes `NODE_TEST_CONTEXT` from it. Otherwise the child believes it reports to a parent runner and prints no reporter output (checked on Node 24.19.0).
+
+## Test logic in the test process
+
+Starting git or Node is the slow part of most tests here: one profiled file started 2,417 git processes, plus one Node process for every task-script call. Test logic by calling it directly. For the backlog, import the exported functions in `components/backlog/lib/*.mjs`, such as `buildModel` in `state.mjs`, and pass them the inputs a test needs. Keep real git repositories, remotes and task-script processes for the few end-to-end tests that need them, such as two agents racing for the same claim or a real push.

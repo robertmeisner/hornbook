@@ -6,7 +6,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test from 'node:test';
 import { buildBatch, roundProblems, verifyRun } from '../src/archon.mjs';
-import { readJson, walk, writeFile, writeJson } from '../src/util.mjs';
+import { readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { parseTask, proposalProblems, SECTIONS, setField, taskSize, taskVersion } from '../components/backlog/lib/format.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -268,10 +268,32 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
   const shim = path.join(root, 'archon-fixture.cjs');
   writeFile(shim, `process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);
   process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
-  const runWith = (runId, art, nodes) => {
+  const runWith = (runId, art, nodes, baseline) => {
     fs.cpSync(art, path.join(root, 'artifacts/runs', runId), { recursive: true });
-    writeJson(detail, { status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${runId}.jsonl`), nodes });
+    const checkout = baseline ? { checkout_baseline: { commit: baseline } } : {};
+    writeJson(detail, { status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${runId}.jsonl`), nodes, ...checkout });
     return verifyRun(p, runId, 'harness-groom');
+  };
+  const sh = (...a) => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: p, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  // An older installed release, trusted as in run-release.test.mjs: its content hash matches its folder, and a
+  // baseline commit holds the ledger activating it would record. It has no harness files, so that ledger is empty.
+  // alter changes the folder after hashing, so the release no longer matches its content hash.
+  const olderRelease = (id, extra = {}, { alter = false } = {}) => {
+    const dir = path.join(p, '.harness/releases', id);
+    if (alter) writeFile(path.join(dir, 'rules/r/rule.md'), 'rule\n');
+    writeJson(path.join(dir, 'release.json'), { id, content: treeHash(dir), skills: {}, gates: release.gates, ...extra });
+    if (alter) fs.appendFileSync(path.join(dir, 'rules/r/rule.md'), 'x');
+    const ledger = path.join(p, '.harness/ledger.json');
+    const active = fs.readFileSync(ledger);
+    writeJson(ledger, { release: id, files: {}, preexisting: {}, reused: {} });
+    sh('add', '.harness/ledger.json');
+    sh('commit', '-qm', `baseline on ${id}`);
+    fs.writeFileSync(ledger, active);
+    return sh('rev-parse', 'HEAD');
   };
   try {
     const real = runWith(RUN, FIXTURE, fixtureNodes());
@@ -286,13 +308,17 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
     assert.equal(fixed.verdict, 'passed');
     // Sessions are checked against the release the run's provenance names, not the active one.
     writeJson(path.join(p, '.harness/releases/test/release.json'), { ...release, sessions: { 'harness-groom': { 'draft-r2': { resume: 'draft-r1' } } } });
-    writeJson(path.join(p, '.harness/releases/old-none/release.json'), { id: 'old-none' });
-    writeJson(path.join(p, '.harness/releases/old-fresh/release.json'), { id: 'old-fresh', sessions: { 'harness-groom': { 'draft-r2': 'fresh' } } });
+    sh('init', '-q', '-b', 'main');
+    const baselines = {
+      'old-none': olderRelease('old-none'),
+      'old-fresh': olderRelease('old-fresh', { sessions: { 'harness-groom': { 'draft-r2': 'fresh' } } }),
+      'old-altered': olderRelease('old-altered', { sessions: { 'harness-groom': { 'draft-r2': { resume: 'draft-r1' } } } }, { alter: true }),
+    };
     const onRelease = (id) => {
       const { art: a, nodes: n } = renumbered();
       writeJson(path.join(a, 'provenance.json'), { release: id });
       n.find((x) => x.nodeId === 'draft-r2').execution = { binding: { sessionOrigin: 'fresh' } };
-      return runWith(`on-${id}`, a, n);
+      return runWith(`on-${id}`, a, n, baselines[id]);
     };
     const current = onRelease('test');
     assert.equal(current.verdict, 'blocked');
@@ -302,6 +328,10 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
       assert.deepEqual(old.problems, [], id);
       assert.equal(old.verdict, 'passed', id);
     }
+    // A release that cannot be trusted is not checked against at all: its sessions would flag draft-r2, but only the release problem is reported.
+    const untrusted = onRelease('old-altered');
+    assert.deepEqual(untrusted.problems, ['release old-altered named in provenance.json does not match its content hash; not verified against another release']);
+    assert.equal(untrusted.verdict, 'blocked');
   } finally {
     for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }

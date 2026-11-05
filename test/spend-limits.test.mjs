@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
-import { buildBatch, checkRun, runWorkflow, todaySpend } from '../src/archon.mjs';
+import { buildBatch, checkRun, runWorkflow, todaySpend, verifyRun } from '../src/archon.mjs';
 import { buildRelease, capSteps } from '../src/build.mjs';
 import { printDoctor } from '../src/doctor.mjs';
 import { DEFAULT_LIMITS, LIMITS_FILE, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendLine } from '../src/limits.mjs';
@@ -299,7 +299,9 @@ describe('builds beside runs', { concurrency: true }, () => {
         child.stderr.on('data', (d) => { output += d; });
         child.on('close', (status) => resolve({ w, status, output }));
       });
-      for (const { w, status, output } of await Promise.all(WORKFLOWS.map(validate))) {
+      // One at a time: three Archon processes at once add load the other test files' timeouts feel.
+      for (const w of WORKFLOWS) {
+        const { status, output } = await validate(w);
         assert.equal(status, 0, `${w}: ${output}`);
         assert.ok(!/WARN|maxBudgetUsd/.test(output), `${w}: ${output}`);
       }
@@ -460,6 +462,32 @@ describe('builds beside runs', { concurrency: true }, () => {
         const r = await checkRun(p, RUN, 'test:me');
         assert.equal(r.verdict, 'blocked');
         assert.ok(r.problems.includes('spend limit: step first reached its $0.02 cap'), r.problems.join('; '));
+      });
+
+      test('a run on a missing or tampered release keeps its provenance problems and reads no limits from it', () => {
+        const over = agent('first', 31, 10);
+        const verify = (release, nodes) => {
+          fresh();
+          writeJson(path.join(ARTIFACTS, 'provenance.json'), { release });
+          put('final.json', detail('completed', [...nodes, gate]));
+          return verifyRun(p, RUN, 'w');
+        };
+        // Missing: the defaults would stop $31, but no limits are assumed for a release that is not there.
+        let r = verify('gone-1.0.0', [over]);
+        assert.ok(r.problems.some((x) => x.startsWith('release gone-1.0.0 named in provenance.json is not installed')), r.problems.join('; '));
+        assert.deepEqual([r.verdict, r.stopped, r.limits, r.spend.usd], ['blocked', null, null, 31]);
+        // Archon's own cap error still counts, because it does not depend on the release.
+        r = verify('gone-1.0.0', [agent('first', 0.03, 10, { state: 'failed', error: 'exceeded cost cap of $0.02.' })]);
+        assert.equal(r.stopped, 'step first reached its $0.02 cap');
+
+        // Tampered: its limits file is unreadable and would stop anything; it is never read.
+        const dir = path.join(p, '.harness/releases/tampered-1.0.0');
+        writeJson(path.join(dir, 'release.json'), { id: 'tampered-1.0.0', content: 'not the hash', gates: { w: ['gate'] }, tools: {} });
+        writeFile(path.join(dir, LIMITS_FILE), '{ "runUsd": 0.01, oops');
+        r = verify('tampered-1.0.0', [agent('first', 1, 10)]);
+        assert.ok(r.problems.some((x) => x.startsWith('release tampered-1.0.0 named in provenance.json does not match its content hash')), r.problems.join('; '));
+        assert.deepEqual([r.verdict, r.stopped, r.limits], ['blocked', null, null]);
+        fs.rmSync(dir, { recursive: true });
       });
     });
 

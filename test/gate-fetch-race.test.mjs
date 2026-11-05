@@ -50,22 +50,24 @@ const gateArgs = (cmd) => {
   const log = path.join(tmp(), 'git.log');
   return { art, log, full: [...COUNTER, GATE, cmd, art, ...MSG[cmd]], env: { ...process.env, NODE_OPTIONS: '', HB_ACTOR: '', HB_SESSION: '', HB_TEST_GIT_LOG: log } };
 };
-// Starts the gate without waiting; with `act`, once the log shows a failed fetch (or after 20 s) it runs once.
-function startGate(project, cmd, act) {
-  const { art, log, full, env } = gateArgs(cmd);
-  const child = spawn(process.execPath, full, { cwd: project, env });
-  let stdout = '', stderr = '', acted = !act;
-  child.stdout.on('data', (d) => { stdout += d; });
-  child.stderr.on('data', (d) => { stderr += d; });
+// Starts both gate commands at once in the project. With `act`, it runs once when both logs show a failed fetch
+// (or after 20 s). Without `act` neither gate can update a ref (origin unchanged, the ref locked or origin missing),
+// so they cannot race each other. Each log counts only its own gate's fetches.
+function startGates(project, act) {
+  const runs = Object.keys(MSG).map((cmd) => ({ cmd, ...gateArgs(cmd) }));
+  let acted = !act;
   const guard = Date.now() + 20000;
   const timer = setInterval(() => {
-    if (!acted && (failed(lines(log)) || Date.now() > guard)) { acted = true; act(); }
+    if (!acted && (runs.every((r) => failed(lines(r.log))) || Date.now() > guard)) { acted = true; act(); }
   }, 10);
-  return new Promise((resolve) => child.on('close', (status) => { clearInterval(timer); resolve({ status, stdout, stderr, log, art }); }));
+  return Promise.all(runs.map(({ cmd, art, log, full, env }) => new Promise((resolve) => {
+    const child = spawn(process.execPath, full, { cwd: project, env });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('close', (status) => resolve({ cmd, status, stdout, stderr, log, art }));
+  }))).finally(() => clearInterval(timer));
 }
-// Both gate commands at once, where neither can update a ref (origin unchanged, the ref locked or origin missing),
-// so they cannot race each other and each log counts only its own gate's fetches.
-const bothGates = (project) => Promise.all(Object.keys(MSG).map((cmd) => startGate(project, cmd).then((res) => ({ ...res, cmd }))));
 const out = (res, cmd) => JSON.parse(fs.readFileSync(path.join(res.art, OUT[cmd]), 'utf8'));
 
 describe('gate fetch race', () => {
@@ -77,7 +79,7 @@ describe('gate fetch race', () => {
   test('without a race each gate fetches once', async () => {
     const p = race();
     assert.equal(git(p.project, 'rev-parse', REF), ledgerTip(p.remote));
-    for (const res of await bothGates(p.project)) {
+    for (const res of await startGates(p.project)) {
       assert.equal(res.status, 0, res.stderr);
       assert.equal(fetchesOf(res.log).length, 1);
     }
@@ -89,7 +91,7 @@ describe('gate fetch race', () => {
     ahead(p);
     hold(lock);
     try {
-      for (const res of await bothGates(p.project)) {
+      for (const res of await startGates(p.project)) {
         assert.equal(res.status, 1, res.stderr);
         assert.ok(res.stderr.includes(`GATE FAILED: ${FAIL[res.cmd]} after 5 attempts:`), res.stderr);
         assert.match(res.stderr, /File exists/);
@@ -99,18 +101,20 @@ describe('gate fetch race', () => {
     } finally { fs.rmSync(lock, { force: true }); }
   });
 
+  // Both gates lose the race together and then contend with each other, as two runs starting at once do;
+  // the held-lock test already moved origin, so this reuses that move.
   test('both gate fetches succeed after a lost race once the lock is released', async () => {
     const p = race();
     const lock = lockOf(p.project, REF);
-    for (const cmd of ['load-task', 'load-findings']) {
-      ahead(p);
-      hold(lock);
-      let res;
-      try { res = await startGate(p.project, cmd, () => fs.rmSync(lock, { force: true })); } finally { fs.rmSync(lock, { force: true }); }
+    ahead(p);
+    hold(lock);
+    let both;
+    try { both = await startGates(p.project, () => fs.rmSync(lock, { force: true })); } finally { fs.rmSync(lock, { force: true }); }
+    for (const res of both) {
       assert.equal(res.status, 0, res.stderr);
       assert.ok(failedThenOk(lines(res.log)), fs.readFileSync(res.log, 'utf8'));
-      if (cmd === 'load-task') assert.equal(out(res, cmd).id, 'DH-1');
-      else assert.ok(out(res, cmd).findings.some((f) => f.finding === 'F1'), JSON.stringify(out(res, cmd)));
+      if (res.cmd === 'load-task') assert.equal(out(res, res.cmd).id, 'DH-1');
+      else assert.ok(out(res, res.cmd).findings.some((f) => f.finding === 'F1'), JSON.stringify(out(res, res.cmd)));
     }
   });
 
@@ -119,7 +123,7 @@ describe('gate fetch race', () => {
     const url = git(p.project, 'remote', 'get-url', 'origin');
     git(p.project, 'remote', 'set-url', 'origin', path.join(tmp(), 'missing'));
     try {
-      for (const res of await bothGates(p.project)) {
+      for (const res of await startGates(p.project)) {
         assert.equal(res.status, 1, res.stderr);
         assert.ok(res.stderr.includes(`GATE FAILED: ${FAIL[res.cmd]}: `), res.stderr);
         assert.doesNotMatch(res.stderr, /after 5 attempts/);

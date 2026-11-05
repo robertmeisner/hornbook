@@ -3,10 +3,10 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseTask, renderTask, taskVersion } from '../components/backlog/lib/format.mjs';
+import { parseTask, renderTask, setField, taskFileName, taskVersion } from '../components/backlog/lib/format.mjs';
 import { BUILTIN, leaseOf } from '../components/backlog/lib/groom.mjs';
 import { buildModel, countedReceipts, deriveTask } from '../components/backlog/lib/state.mjs';
-import { advance, git, link, makeProject, makeReady, refine, run, snapshot, task, taskPath } from './backlog-helpers.mjs';
+import { advance, git, link, makeProject, run, snapshot, task, taskPath } from './backlog-helpers.mjs';
 
 // --- derivation and groom rules on in-memory ledgers ---
 
@@ -14,9 +14,11 @@ const at = (n) => new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString();
 const actor = (id) => ({ id, kind: id.startsWith('human:') ? 'human' : 'agent', host: id.split(':')[0], session: `s-${id}`, model: 'm' });
 const ROLES = { po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents', baseline: 'main', integration: 'main', environment: 'local', permissions: 'none' };
 
-// Each spec { id, stage, parent, deps, acceptance, claim } becomes a task file plus the receipts that give it `stage`
-// (IDEA, REFINING, READY or DONE) as a leaf; `claim` adds a claim by that actor.
-function ledger(specs) {
+// Each spec { id, title, stage, parent, deps, acceptance, questions, empty, claim, verified } becomes a task file plus the
+// receipts that give it `stage` (IDEA, REFINING, READY or DONE) as a leaf; `empty` leaves the normative sections empty,
+// `claim` adds a claim by that actor and `verified: { base, head }` a review and a verify of base..head, integrated as head.
+// Returns the ledger files and their receipt order.
+function ledgerFiles(specs) {
   const files = new Map(), order = new Map();
   let n = 0;
   const add = (task, type, who, fields) => {
@@ -25,10 +27,11 @@ function ledger(specs) {
     order.set(name, { index: n++, commit: null });
   };
   specs.forEach((s, i) => {
-    const meta = { id: s.id, ...(s.parent ? { parent_task_id: s.parent } : {}), title: s.id, status: s.stage ?? 'IDEA', created_date: '2026-01-01', labels: [], dependencies: s.deps ?? [], ordinal: i + 1, ...ROLES, paths: [`src/${s.id}`] };
-    const text = renderTask(meta, { description: `Do ${s.id}.`, scope: 'The change.', excluded: 'Nothing else.', acceptance: (s.acceptance ?? ['It works']).map((t) => ({ checked: false, text: t })),
-      dod: [{ checked: false, text: 'Tests pass' }], plan: '1. Build it' });
-    files.set(`tasks/${s.id}.md`, text);
+    const title = s.title ?? s.id;
+    const meta = { id: s.id, ...(s.parent ? { parent_task_id: s.parent } : {}), title, status: s.stage ?? 'IDEA', created_date: '2026-01-01', labels: [], dependencies: s.deps ?? [], ordinal: i + 1, ...ROLES, paths: [`src/${s.id}`] };
+    const text = renderTask(meta, s.empty ? { questions: s.questions ?? '' } : { description: `Do ${s.id}.`, scope: 'The change.', excluded: 'Nothing else.', acceptance: (s.acceptance ?? ['It works']).map((t) => ({ checked: false, text: t })),
+      dod: [{ checked: false, text: 'Tests pass' }], plan: '1. Build it', questions: s.questions ?? '' });
+    files.set(`tasks/${taskFileName(s.id, title)}`, text);
     const V = taskVersion(parseTask(text));
     if (s.stage === 'DONE') add(s.id, 'migrated', 'claude:coord', { legacyStage: 'DONE', history: 'x', taskVersion: V });
     if (s.stage === 'REFINING' || s.stage === 'READY') add(s.id, 'draft', 'claude:coord', { taskVersion: V });
@@ -36,8 +39,18 @@ function ledger(specs) {
       add(s.id, 'grill', 'claude:reviewer', { taskVersion: V, findings: [] });
       add(s.id, 'po-decision', 'human:robert', { outcome: 'approve', taskVersion: V, channel: 'c' });
     }
-    if (s.claim) add(s.id, 'claim', s.claim, { taskVersion: V, branch: `hb/task/${s.id}`, baseline: 'abc', paths: [] });
+    if (s.claim) add(s.id, 'claim', s.claim, { taskVersion: V, branch: `hb/task/${s.id}`, baseline: s.verified?.base ?? 'abc', paths: [] });
+    if (s.verified) {
+      const { base, head } = s.verified;
+      add(s.id, 'review', 'claude:reviewer', { base, head, findings: [] });
+      add(s.id, 'verify', 'claude:coord', { integrated: head, integration: 'main', range: { base, head }, reviewedHead: head, checks: [{ name: 'test', exitCode: 0 }] });
+    }
   });
+  return { files, order };
+}
+
+function ledger(specs) {
+  const { files, order } = ledgerFiles(specs);
   const model = buildModel(files, order);
   const memo = new Map();
   model.now = at(60);
@@ -153,33 +166,63 @@ describe('parent derivation', () => {
 
 const COORD = 'claude:coord';
 const ok = (res) => { assert.equal(res.status, 0, `${res.stderr}${res.stdout}`); return res; };
-const status = (p, id, args = ['--json']) => task(p, ['status', id, ...args]);
+// Reads skip the fetch: each test's clone is the only writer of its ledger.
+const read = (p, args) => task(p, [...args, '--no-fetch']);
+const status = (p, id, args = ['--json']) => read(p, ['status', id, ...args]);
 // The status copy in the task's file on the remote ledger.
 const ledgerStatus = ({ project, remote }, id) => git(remote, 'show', `hb/backlog:tasks/${path.basename(taskPath(project, id))}`).match(/^status: (\S+)$/m)[1];
-const drafts = (p, id) => task(p, ['history', '--task', id, '--json']).history.filter((r) => r.type === 'draft').length;
+const drafts = (p, id) => read(p, ['history', '--task', id, '--json']).history.filter((r) => r.type === 'draft').length;
 
-// DH-1 is the parent of DH-2 (DONE, migrated) and DH-3 (READY); DH-4 (DONE) is a separate leaf.
+// One ledger commit, built from the same receipts as the in-memory ledgers, with every status copy equal to its stage:
+// DH-1 (empty sections, an open material question, claimed by codex:w1 before its split) is the parent of DH-2 (DONE)
+// and DH-3 (READY); DH-4 is a DONE leaf; DH-5 is the DONE parent of DH-6; DH-7 is an unlinked IDEA task; DH-9 is the
+// parent of DH-10, the parent of DH-8, which depends on DH-6 and is claimed by codex:w1, so all three are IMPLEMENTING;
+// DH-11 is the parent of DH-12, verified on main and waiting for its owner acceptance, and of DH-13 (DONE).
+const specs = (base, head) => [
+  { id: 'DH-1', title: 'Parent', empty: true, questions: '- [ ] material: which child owns the guard?', claim: 'codex:w1' },
+  { id: 'DH-2', title: 'Child one', stage: 'DONE', parent: 'DH-1' },
+  { id: 'DH-3', title: 'Child two', stage: 'READY', parent: 'DH-1' },
+  { id: 'DH-4', title: 'Other', stage: 'DONE' },
+  { id: 'DH-5', title: 'Done parent', stage: 'DONE' },
+  { id: 'DH-6', title: 'Done child', stage: 'DONE', parent: 'DH-5' },
+  { id: 'DH-7', title: 'Late child' },
+  { id: 'DH-8', title: 'Dependent child', stage: 'READY', parent: 'DH-10', deps: ['DH-6'], claim: 'codex:w1' },
+  { id: 'DH-9', title: 'Grandparent' },
+  { id: 'DH-10', title: 'Middle parent', parent: 'DH-9' },
+  { id: 'DH-11', title: 'Closing parent' },
+  { id: 'DH-12', title: 'Verified child', stage: 'READY', parent: 'DH-11', claim: 'codex:w1', verified: { base, head } },
+  { id: 'DH-13', title: 'Closed child', stage: 'DONE', parent: 'DH-11' },
+];
 const family = () => snapshot('family', () => {
   const p = makeProject();
-  task(p.project, ['init', '--prefix', 'DH'], { as: COORD });
-  const file = path.join(p.root, 'legacy.md');
-  fs.writeFileSync(file, '## DH-1: Parent\n\n## DH-2: Child one\n\n## DH-3: Child two\n\n## DH-4: Other\n');
-  task(p.project, ['migrate', file, '--stage', 'DH-1=REFINING', '--stage', 'DH-2=DONE', '--stage', 'DH-3=REFINING', '--stage', 'DH-4=DONE', '--po', 'human:robert', '--coordinator', COORD], { as: COORD });
-  refine(p.project, 'DH-3', COORD);
-  for (const id of ['DH-2', 'DH-3']) ok(link(p.project, id, 'DH-1'));
-  makeReady(p.project, 'DH-3');
-  return p;
-});
-// The same with DH-3 taken to DONE, so DH-1 is DONE.
-const done = () => snapshot('done', () => {
-  const p = family();
-  task(p.project, ['claim', 'DH-3'], { as: 'codex:w1' });
-  advance(p.project, 'DH-3', 'DONE');
+  // DH-12's work: one commit on main and on its task branch.
+  const base = git(p.project, 'rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(p.project, 'app.txt'), 'v2\n');
+  git(p.project, 'commit', '-qam', 'DH-12');
+  const head = git(p.project, 'rev-parse', 'HEAD');
+  git(p.project, 'push', '-q', 'origin', 'HEAD:refs/heads/main', 'HEAD:refs/heads/hb/task/DH-12');
+  const { files, order } = ledgerFiles(specs(base, head));
+  const model = buildModel(files, order);
+  model.refs = new Map([['refs/remotes/origin/hb/task/DH-12', head], ['refs/remotes/origin/main', head]]);
+  const src = path.join(p.root, 'ledger-src');
+  for (const [f, c] of files) {
+    const id = f.startsWith('tasks/') ? parseTask(c).meta.id : null;
+    fs.mkdirSync(path.join(src, path.dirname(f)), { recursive: true });
+    fs.writeFileSync(path.join(src, f), id ? setField(c, 'status', deriveTask(model, id, { repo: p.project }).stage) : c);
+  }
+  fs.writeFileSync(path.join(src, 'config.yml'), 'task_prefix: DH\n');
+  fs.writeFileSync(path.join(src, 'hb.json'), `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxCriteria: 15, maxPlanSteps: 20, maxRunChars: 20000 })}\n`);
+  git(p.root, 'init', '-q', src);
+  git(src, 'add', '-A');
+  git(src, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'fixture ledger');
+  git(src, 'push', '-q', p.remote, 'HEAD:refs/heads/hb/backlog');
+  fs.rmSync(src, { recursive: true, force: true });
+  task(p.project, ['init'], { as: COORD });
   return p;
 });
 
 describe('parent commands', () => {
-  test('status shows the parent and child links (AC 1)', () => {
+  test('status and show give the parent and child links; a parent is never claimed (AC 1, 6)', () => {
     const { project } = family();
     const p = status(project, 'DH-1');
     assert.deepEqual(Object.keys(p), ['ledger', 'now', ...PARENT_FIELDS, 'lease']);
@@ -188,14 +231,12 @@ describe('parent commands', () => {
     const c = status(project, 'DH-3');
     assert.deepEqual([c.parent, c.children], ['DH-1', []]);
     assert.match(status(project, 'DH-1', []), /^DH-1 READY\nparent of DH-2 DONE, DH-3 READY; its stage follows its children\n/);
-    assert.match(task(project, ['show', 'DH-3']), /\nDH-3 READY\nchild of DH-1\n/);
-  });
+    assert.match(read(project, ['show', 'DH-3']), /\nDH-3 READY\nchild of DH-1\n/);
 
-  test('a parent is never claimed: claim refuses it, next takes a child, who lists no parent (AC 6)', () => {
-    const { project } = family();
     assert.match(task(project, ['claim', 'DH-1'], { as: 'codex:w1', fail: true }), /DH-1 is a parent task; claim one of its children: DH-2, DH-3/);
     assert.equal(task(project, ['next'], { as: 'codex:w1' }).trim(), 'codex:w1 claimed DH-3');
-    assert.deepEqual(task(project, ['who', '--json']).claims.map((c) => c.task), ['DH-3']);
+    // DH-1's claim from before its split no longer counts.
+    assert.deepEqual(read(project, ['who', '--json']).claims.map((x) => x.task).sort(), ['DH-12', 'DH-3', 'DH-8']);
   });
 
   test('linking and unlinking a READY task keeps its version and stage (AC 5)', () => {
@@ -211,14 +252,15 @@ describe('parent commands', () => {
   test('a grandparent follows its child and list shows the tree (AC 3, 9)', () => {
     const { project } = family();
     assert.match(ok(link(project, 'DH-1', 'DH-4')).stderr, /note: DH-4 moved from DONE to READY \(children changed\)/);
-    const lines = task(project, ['list']).trimEnd().split('\n');
-    assert.equal(lines.length, 4);
-    assert.match(lines[0], /^DH-4 +READY .*\(parent, 0\/1 children DONE\)$/);
-    assert.match(lines[1], /^ {2}DH-1 +READY .*\(parent, 1\/2 children DONE\)$/);
-    assert.match(lines[2], /^ {4}DH-2 +DONE +Child one$/);
-    assert.match(lines[3], /^ {4}DH-3 +READY +Child two$/);
-    assert.deepEqual(task(project, ['list', '--status', 'READY', '--json']).tasks.map((r) => r.id), ['DH-3']);
-    assert.deepEqual(task(project, ['list', '--json']).tasks.map((r) => [r.id, r.parent, r.children]),
+    const rows = read(project, ['list']).trimEnd().split('\n').map((l) => [l.match(/^ */)[0], ...l.trim().split(/ +/).slice(0, 2), l.match(/\(parent, (\d+\/\d+) children DONE\)$/)?.[1]]);
+    assert.deepEqual(rows, [
+      ['', 'DH-4', 'READY', '0/1'], ['  ', 'DH-1', 'READY', '1/2'], ['    ', 'DH-2', 'DONE', undefined], ['    ', 'DH-3', 'READY', undefined],
+      ['', 'DH-5', 'DONE', '1/1'], ['  ', 'DH-6', 'DONE', undefined], ['', 'DH-7', 'IDEA', undefined],
+      ['', 'DH-9', 'IMPLEMENTING', '0/1'], ['  ', 'DH-10', 'IMPLEMENTING', '0/1'], ['    ', 'DH-8', 'IMPLEMENTING', undefined],
+      ['', 'DH-11', 'ACCEPTANCE', '1/2'], ['  ', 'DH-12', 'ACCEPTANCE', undefined], ['  ', 'DH-13', 'DONE', undefined],
+    ]);
+    assert.deepEqual(read(project, ['list', '--status', 'READY', '--json']).tasks.map((r) => r.id), ['DH-3']);
+    assert.deepEqual(read(project, ['list', '--json']).tasks.slice(0, 4).map((r) => [r.id, r.parent, r.children]),
       [['DH-4', null, ['DH-1']], ['DH-1', 'DH-4', ['DH-2', 'DH-3']], ['DH-2', 'DH-1', []], ['DH-3', 'DH-1', []]]);
   });
 
@@ -226,11 +268,11 @@ describe('parent commands', () => {
     const p = family();
     const dir = path.join(p.project, 'backlog');
     const file = taskPath(p.project, 'DH-1');
+    const before = status(p.project, 'DH-1');
+    const n = drafts(p.project, 'DH-1');
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^status: .*$/m, 'status: IDEA'));
     git(dir, 'commit', '-qam', 'an older release left the status copy behind');
     git(dir, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
-    const before = status(p.project, 'DH-1');
-    const n = drafts(p.project, 'DH-1');
     assert.equal(ledgerStatus(p, 'DH-1'), 'IDEA');
     assert.equal(task(p.project, ['save', 'DH-1'], { as: COORD }).trim(), 'saved DH-1');
     assert.equal(ledgerStatus(p, 'DH-1'), 'READY');
@@ -238,64 +280,40 @@ describe('parent commands', () => {
     assert.equal(task(p.project, ['save', 'DH-1'], { as: COORD }).trim(), 'DH-1 unchanged');
   });
 
-  test('groom skips leaf rules on parents and reports a claim kept from before the split (AC 11, 4, 6)', () => {
+  test('groom skips leaf rules on parents and reports a claim kept from before the split (AC 11)', () => {
     const { project } = family();
-    task(project, ['claim', 'DH-3'], { as: 'codex:w1' });
-    task(project, ['new', 'Grandchild'], { as: COORD });
-    const notes = ok(link(project, 'DH-5', 'DH-3')).stderr;
-    assert.match(notes, /note: DH-3 moved from IMPLEMENTING to IDEA \(children changed\)/);
-    assert.match(notes, /note: DH-1 moved from IMPLEMENTING to IDEA \(child reopened\)/);
-    // DH-1, migrated, has empty sections; an open material question is added to it.
-    const file = taskPath(project, 'DH-1');
-    const t = parseTask(fs.readFileSync(file, 'utf8'));
-    fs.writeFileSync(file, renderTask(t.meta, { ...t.sections, questions: '- [ ] material: which child owns the guard?' }));
-    task(project, ['save', 'DH-1'], { as: COORD });
-    const groom = () => task(project, ['groom', 'DH-1', 'DH-3', '--json', '--now', '2030-01-01T00:00:00Z']).findings;
+    const groom = () => read(project, ['groom', 'DH-1', '--json', '--now', '2030-01-01T00:00:00Z']).findings;
     const found = groom();
     const leafOnly = ['missing-ready-items', 'material-questions', 'stale', 'blocked-without-next', 'oversized', 'overlap', 'ready-invalidated', 'unadjudicated-findings', 'expired-lease', 'superseded-claim', 'claim-without-activity'];
     assert.deepEqual(found.filter((f) => leafOnly.includes(f.rule)), []);
-    assert.ok(found.some((f) => f.task === 'DH-1' && f.rule === 'parent-coverage' && f.message.startsWith('no acceptance criteria')));
-    const claimed = { task: 'DH-3', rule: 'parent-link', message: 'claimed by codex:w1 before it became a parent; release the claim' };
-    assert.ok(found.some((f) => JSON.stringify(f) === JSON.stringify(claimed)));
-    assert.deepEqual(task(project, ['who', '--json']).claims, []);
-    task(project, ['release', 'DH-3', '--reason', 'split'], { as: 'codex:w1' });
-    assert.ok(!groom().some((f) => f.rule === 'parent-link' && f.task === 'DH-3'));
-  });
-
-  test('a parent\'s status copy follows a child moved back by its dependency (AC 2, 4)', () => {
-    // DH-5, a claimed child of DH-2, depends on DH-4 (DONE); rejecting DH-4 moves DH-5, DH-2 and DH-1 back to READY.
-    const p = family();
-    task(p.project, ['new', 'Dependent child'], { as: COORD });
-    refine(p.project, 'DH-5', COORD, { dependencies: '[DH-4]' });
-    makeReady(p.project, 'DH-5');
-    task(p.project, ['claim', 'DH-5'], { as: 'codex:w1' });
-    ok(link(p.project, 'DH-5', 'DH-2'));
-    assert.deepEqual(['DH-5', 'DH-2', 'DH-1'].map((id) => ledgerStatus(p, id)), ['IMPLEMENTING', 'IMPLEMENTING', 'READY']);
-    const res = ok(run(p.project, ['reject', 'DH-4', '--to', 'IMPLEMENTING', '--reason', 'no', '--channel', 'c'], { as: 'human:robert' }));
-    assert.match(res.stderr, /note: DH-2 moved from IMPLEMENTING to READY \(child reopened\)/);
-    for (const id of ['DH-5', 'DH-2', 'DH-1']) assert.deepEqual([id, ledgerStatus(p, id)], [id, status(p.project, id).stage]);
-    assert.equal(ledgerStatus(p, 'DH-2'), 'READY');
+    assert.deepEqual(found.filter((f) => f.rule.startsWith('parent-')).map((f) => `${f.task} ${f.rule}: ${f.message}`), [
+      'DH-1 parent-link: claimed by codex:w1 before it became a parent; release the claim',
+      'DH-1 parent-coverage: no acceptance criteria: list each promise as a criterion naming the child that delivers it',
+    ]);
+    task(project, ['release', 'DH-1', '--reason', 'split'], { as: 'codex:w1' });
+    assert.ok(!groom().some((f) => f.rule === 'parent-link'));
   });
 
   test('a parent is DONE once every child is, and its status copy follows (AC 2)', () => {
-    const p = done();
-    assert.equal(status(p.project, 'DH-1').stage, 'DONE');
-    assert.equal(ledgerStatus(p, 'DH-1'), 'DONE');
+    const p = family();
+    assert.deepEqual(status(p.project, 'DH-11').children, [{ id: 'DH-12', stage: 'ACCEPTANCE' }, { id: 'DH-13', stage: 'DONE' }]);
+    advance(p.project, 'DH-12', 'DONE');
+    assert.equal(status(p.project, 'DH-11').stage, 'DONE');
+    assert.equal(ledgerStatus(p, 'DH-11'), 'DONE');
   });
 
   test('a new child reopens a DONE parent (AC 4)', () => {
-    const p = done();
-    task(p.project, ['new', 'Late child'], { as: COORD });
-    assert.match(ok(link(p.project, 'DH-5', 'DH-1')).stderr, /note: DH-1 moved from DONE to IDEA \(children changed\)/);
-    assert.equal(status(p.project, 'DH-1').stage, 'IDEA');
-    assert.equal(ledgerStatus(p, 'DH-1'), 'IDEA');
+    const p = family();
+    assert.match(ok(link(p.project, 'DH-7', 'DH-5')).stderr, /note: DH-5 moved from DONE to IDEA \(children changed\)/);
+    assert.equal(status(p.project, 'DH-5').stage, 'IDEA');
+    assert.equal(ledgerStatus(p, 'DH-5'), 'IDEA');
   });
 
-  test('an owner reject of a DONE child reopens its DONE parent (AC 4)', () => {
-    const p = done();
-    const res = ok(run(p.project, ['reject', 'DH-2', '--to', 'IMPLEMENTING', '--reason', 'no', '--channel', 'c'], { as: 'human:robert' }));
-    assert.match(res.stderr, /note: DH-2 moved from DONE to READY \(owner reject\)/);
-    assert.match(res.stderr, /note: DH-1 moved from DONE to READY \(child reopened\)/);
-    assert.equal(ledgerStatus(p, 'DH-1'), 'READY');
+  test('an owner reject of a DONE child reopens its parent, and the parents of its dependents follow (AC 4)', () => {
+    const p = family();
+    const res = ok(run(p.project, ['reject', 'DH-6', '--to', 'IMPLEMENTING', '--reason', 'no', '--channel', 'c'], { as: 'human:robert' }));
+    for (const note of ['DH-6 moved from DONE to READY (owner reject)', 'DH-5 moved from DONE to READY (child reopened)', 'DH-8 moved from IMPLEMENTING to READY (dependency reopened)',
+      'DH-10 moved from IMPLEMENTING to READY (child reopened)', 'DH-9 moved from IMPLEMENTING to READY (child reopened)']) assert.ok(res.stderr.includes(`note: ${note}\n`), `${note}\n${res.stderr}`);
+    for (const id of ['DH-5', 'DH-6', 'DH-8', 'DH-9', 'DH-10']) assert.deepEqual([id, ledgerStatus(p, id)], [id, 'READY']);
   });
 });

@@ -17,6 +17,12 @@ const history = (p, id = 'DH-1') => task(p, ['history', '--task', id, '--json'])
 const tip = (p) => git(p, 'ls-remote', 'origin', 'refs/heads/hb/backlog').split(/\s/)[0];
 const blob = (p, ref) => spawnSync('git', ['cat-file', 'blob', ref], { cwd: p }).stdout;
 const gateRun = (p, args, input) => spawnSync(process.execPath, [GATE, ...args], { cwd: p, encoding: 'utf8', input });
+// load-findings copies the task file byte for byte from the ledger commit to evidence/<file>; returns <file>.
+function taskCopy(p, prop) {
+  const { file } = JSON.parse(fs.readFileSync(path.join(prop.art, 'evidence/task.json'), 'utf8'));
+  assert.ok(blob(p, `${prop.selection.ledger}:${file}`).equals(fs.readFileSync(path.join(prop.art, 'evidence', file))), `evidence/${file} is the ledger blob`);
+  return file;
+}
 const accept = (f) => ({ disposition: 'accepted', reason: 'the finding is right', evidence: [`evidence/${f.receipt}`] });
 
 function grill(p, findings, as = 'claude:reviewer') {
@@ -79,6 +85,7 @@ describe('harness-adjudicate selection', () => {
     const prop = propose(p, 'code', 'code-run', () => ({ disposition: 'rejected', reason: 'x.txt is fine', evidence: [`${head}:src/x.txt:1`] }));
     assert.equal(prop.res.status, 0, prop.res.stderr);
     assert.equal(JSON.parse(prop.bytes).findings[0].head, head);
+    taskCopy(p, prop);
     confirm(p, prop, 'claude:coord', { subject: 'code' });
     assert.equal(status(p).stage, 'VERIFY');
   });
@@ -121,6 +128,30 @@ describe('harness-adjudicate proposal gate', () => {
     assert.match(propose(p, 'code', 'run-2').load.stderr, /no open material code findings/);
     task(p, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
     assert.match(propose(p, 'task', 'run-3').load.stderr, /paused/);
+  });
+
+  test('a ledger file is cited by the ledger commit or its evidence copy, never by a branch name', () => {
+    const { project: p } = fixtures.tasks(1);
+    grill(p, [{ id: 'F1', severity: 'blocker', text: 'b' }]);
+    const good = propose(p, 'task', 'run-1');
+    assert.equal(good.res.status, 0, good.res.stderr);
+    const file = taskCopy(p, good);
+    assert.ok(fs.existsSync(path.join(good.art, 'evidence/task.json')) && fs.existsSync(path.join(good.art, 'evidence', good.selection.findings[0].receipt)));
+    assert.notEqual(git(p, 'rev-parse', '--verify', 'origin/hb/backlog'), '', 'git resolves the remote ref in this clone');
+    const cite = (evidence) => save(p, good, { findings: good.selection.findings.map((f) => ({ receipt: f.receipt, finding: f.finding, ...accept(f), evidence: [evidence] })) });
+    for (const ref of ['hb/backlog', 'origin/hb/backlog']) {
+      const r = cite(`${ref}:${file}:1`);
+      assert.notEqual(r.res.status, 0, ref);
+      assert.match(r.res.stderr, /GATE FAILED: proposal refused:/, ref);
+      assert.ok(r.res.stderr.includes('is neither evidence/<file> nor <commit>:<path>[:<line>]'), `${ref}: ${r.res.stderr}`);
+      assert.equal(r.bytes, null, `${ref}: no proposal is left behind`);
+    }
+    for (const ref of [`${good.selection.ledger}:${file}:1`, `evidence/${file}`]) {
+      const r = cite(ref);
+      assert.equal(r.res.status, 0, `${ref}: ${r.res.stderr}`);
+      assert.ok(r.bytes, ref);
+      assert.equal(gateRun(p, ['check-adjudication', good.art]).status, 0, ref);
+    }
   });
 });
 

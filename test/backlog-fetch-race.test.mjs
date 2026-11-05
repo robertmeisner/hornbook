@@ -1,0 +1,221 @@
+// DH-90: a ledger fetch, a claim's fetch and the ref update after a push retry a lost ref-lock race with another git
+// process. End-to-end: these start the real program with the git counter and hold real lock files.
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { isLockRace } from '../components/backlog/lib/ledger.mjs';
+import { clone, git, ledgerTip, makeReady, run, setup, snapshot, task, tmp } from './backlog-helpers.mjs';
+
+const COUNTER = ['--import', pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'count-git.mjs')).href];
+const REF = 'refs/remotes/origin/hb/backlog';
+const MAIN = '+refs/heads/main:refs/remotes/origin/main';
+const AS = 'claude:coord';
+
+// DH-1 READY, DH-2 a draft, and a second clone `other` of the same remote.
+const race = () => snapshot('race', () => {
+  const p = setup(1);
+  makeReady(p.project, 'DH-1');
+  task(p.project, ['new', 'Task 2'], { as: AS });
+  const other = clone(p.root, p.remote, 'o');
+  task(other, ['list', '--json']);
+  return { ...p, other };
+});
+
+const lockOf = (project, ref) => path.resolve(project, git(project, 'rev-parse', '--git-path', `${ref}.lock`));
+const hold = (file) => fs.writeFileSync(file, '');
+const lines = (log) => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+const fetchesOf = (log) => lines(log).filter((l) => l.args[0] === 'fetch');
+const updatesOf = (log) => lines(log).filter((l) => l.args[0] === 'update-ref');
+const counted = (project, args, env = {}, as) => {
+  const log = path.join(tmp(), 'git.log');
+  const res = run(project, args, { as, nodeArgs: COUNTER, env: { HB_TEST_GIT_LOG: log, ...env } });
+  return { ...res, log };
+};
+const tasksOnOrigin = (remote) => git(remote, 'ls-tree', '--name-only', 'refs/heads/hb/backlog', 'tasks/').split('\n');
+// Task files are named "<id> - <title with dashes for spaces>.md".
+const has = (remote, title) => tasksOnOrigin(remote).some((f) => f.toLowerCase().endsWith(` - ${title.replaceAll(' ', '-').toLowerCase()}.md`));
+
+// Starts the program as run() does, but without waiting; `when(lines)` true runs `act` once, then the exit is awaited.
+function start(project, args, { as, env = {}, when, act } = {}) {
+  const log = path.join(tmp(), 'git.log');
+  const full = [...COUNTER, path.join(project, '.harness/bin/task.mjs'), ...args, ...(as ? ['--as', as] : [])];
+  const child = spawn(process.execPath, full, { cwd: project, env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', HB_TEST_GIT_LOG: log, ...env } });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { stderr += d; });
+  let acted = !when, timer;
+  if (when) {
+    const guard = Date.now() + 20000;
+    timer = setInterval(() => {
+      if (acted) return;
+      if (when(lines(log))) { acted = true; act(); }
+      else if (Date.now() > guard) { acted = true; act(); }
+    }, 10);
+  }
+  return new Promise((resolve) => child.on('close', (status) => { clearInterval(timer); resolve({ status, stdout, stderr, log, acted }); }));
+}
+const failed = (cmd, match = () => true) => (ls) => ls.some((l) => l.args[0] === cmd && l.status !== 0 && match(l));
+const failedThenOk = (ls, match = () => true) => {
+  const f = ls.filter((l) => l.args[0] === 'fetch' && match(l));
+  const i = f.findIndex((l) => l.status !== 0);
+  return i >= 0 && f.slice(i + 1).some((l) => l.status === 0);
+};
+
+describe('ledger fetch race', () => {
+  test('isLockRace names the lock-race messages only', () => {
+    const a = 'a'.repeat(40), b = 'b'.repeat(40);
+    for (const t of [
+      `error: cannot lock ref '${REF}': is at ${a} but expected ${b}`,
+      `error: cannot lock ref '${REF}': Unable to create 'C:/p/.git/${REF}.lock': File exists.`,
+      "error: could not delete reference refs/remotes/origin/hb/x: Unable to create 'C:/p/.git/packed-refs.lock': File exists.",
+      `fatal: update_ref failed for ref '${REF}': cannot lock ref '${REF}': reference already exists`,
+    ]) assert.equal(isLockRace(t), true, t);
+    for (const t of [
+      "fatal: 'C:/nowhere' does not appear to be a git repository",
+      'fatal: Could not read from remote repository.',
+      "error: cannot lock ref 'refs/remotes/origin/hb/x/y': 'refs/remotes/origin/hb/x' exists; cannot create 'refs/remotes/origin/hb/x/y'",
+      `fatal: update_ref failed for ref '${REF}': cannot lock ref '${REF}': unable to resolve reference '${REF}'`,
+      '',
+    ]) assert.equal(isLockRace(t), false, t);
+  });
+
+  test('a write and a read survive a fetch that lost the race', async () => {
+    const p = race();
+    const lock = lockOf(p.project, REF);
+    task(p.other, ['new', 'Other'], { as: AS });
+    fs.writeFileSync(path.join(commonDir(p.project), 'hb/last-fetch'), `${Date.now()}\n`);
+    hold(lock);
+    const w = await start(p.project, ['new', 'Mine'], { as: AS, env: { HB_FETCH_WINDOW: '30' }, when: failed('fetch'), act: () => fs.rmSync(lock) });
+    assert.equal(w.status, 0, w.stderr);
+    assert.ok(has(p.remote, 'Other') && has(p.remote, 'Mine'), tasksOnOrigin(p.remote).join('\n'));
+    assert.ok(failedThenOk(lines(w.log)), fs.readFileSync(w.log, 'utf8'));
+
+    task(p.other, ['new', 'Other 2'], { as: AS });
+    hold(lock);
+    const r = await start(p.project, ['list', '--json'], { when: failed('fetch'), act: () => fs.rmSync(lock) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(JSON.parse(r.stdout).tasks.some((t) => t.title === 'Other 2'));
+    assert.ok(failedThenOk(lines(r.log)), fs.readFileSync(r.log, 'utf8'));
+  });
+
+  test('a lock held throughout fails after five fetches; no race or another failure is not retried', () => {
+    const p = race();
+    const lock = lockOf(p.project, REF);
+    task(p.other, ['new', 'Other'], { as: AS });
+    const before = ledgerTip(p.remote);
+    hold(lock);
+    for (const [args, as] of [[['list', '--json']], [['new', 'Mine'], AS]]) {
+      const t0 = performance.now();
+      const res = counted(p.project, args, {}, as);
+      const ms = performance.now() - t0;
+      assert.equal(res.status, 1, res.stderr);
+      assert.match(res.stderr, /cannot fetch hb\/backlog from origin after 5 attempts/);
+      assert.match(res.stderr, /File exists/);
+      assert.equal(fetchesOf(res.log).length, 5);
+      assert.ok(ms >= 400, `${ms} ms`);
+    }
+    assert.equal(ledgerTip(p.remote), before);
+    fs.rmSync(lock);
+
+    // Without a race a read and a write each start one fetch, and the write no update-ref.
+    const read = counted(p.project, ['list', '--json']);
+    assert.equal(read.status, 0, read.stderr);
+    assert.equal(fetchesOf(read.log).length, 1);
+    const w = counted(p.project, ['new', 'Mine'], {}, AS);
+    assert.equal(w.status, 0, w.stderr);
+    assert.equal(fetchesOf(w.log).length, 1);
+    assert.equal(updatesOf(w.log).length, 0);
+
+    git(p.project, 'remote', 'set-url', 'origin', path.join(tmp(), 'missing'));
+    const res = counted(p.project, ['list', '--json']);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /cannot fetch hb\/backlog from origin:/);
+    assert.doesNotMatch(res.stderr, /after 5 attempts/);
+    assert.equal(fetchesOf(res.log).length, 1);
+  });
+
+  test('a ref update that loses throughout still writes, notes it and moves backlog/', () => {
+    const p = race();
+    const pre = ledgerTip(p.remote);
+    assert.equal(git(p.project, 'rev-parse', REF), pre);
+    const dir = path.join(p.project, 'backlog/tasks');
+    const file = path.join(dir, fs.readdirSync(dir).find((f) => f.toLowerCase().startsWith('dh-2 - ')));
+    const edited = fs.readFileSync(file, 'utf8').replace(/^ordinal: .*$/m, 'ordinal: 7');
+    fs.writeFileSync(file, edited);
+    const lock = lockOf(p.project, REF);
+    hold(lock);
+    const res = counted(p.project, ['save', 'DH-2'], {}, AS);
+    assert.equal(res.status, 0, res.stderr);
+    const pushed = ledgerTip(p.remote);
+    assert.match(git(p.remote, 'show', `${pushed}:tasks/${path.basename(file)}`), /^ordinal: 7$/m);
+    const updates = updatesOf(res.log);
+    assert.equal(updates.length, 5);
+    assert.ok(updates.every((u) => u.args[3] === pre), JSON.stringify(updates));
+    assert.ok(res.stderr.includes(`note: wrote ${pushed.slice(0, 12)} to hb/backlog, but could not update ${REF}`), res.stderr);
+    assert.equal(fs.existsSync(path.join(commonDir(p.project), 'hb/last-fetch')), false);
+    assert.equal(git(path.join(p.project, 'backlog'), 'rev-parse', 'HEAD'), pushed);
+    assert.equal(fs.readFileSync(file, 'utf8'), edited);
+    assert.equal(git(path.join(p.project, 'backlog'), 'status', '--porcelain'), '');
+    fs.rmSync(lock);
+    const read = counted(p.project, ['list', '--json'], { HB_FETCH_WINDOW: '30' });
+    assert.equal(read.status, 0, read.stderr);
+    assert.equal(fetchesOf(read.log).length, 1);
+    assert.equal(JSON.parse(read.stdout).tasks.find((t) => t.id === 'DH-2').ordinal, 7);
+  });
+
+  test('a ref update that lost once lands, or leaves a ref another process moved alone', async () => {
+    const p = race();
+    const lock = lockOf(p.project, REF);
+    hold(lock);
+    const a = await start(p.project, ['new', 'Mine'], { as: AS, when: failed('update-ref'), act: () => fs.rmSync(lock) });
+    assert.equal(a.status, 0, a.stderr);
+    assert.doesNotMatch(a.stderr, /could not update/);
+    assert.equal(git(p.project, 'rev-parse', REF), ledgerTip(p.remote));
+
+    const pre = ledgerTip(p.remote);
+    const x = git(p.project, 'commit-tree', `${pre}^{tree}`, '-p', pre, '-m', 'X');
+    const loose = path.resolve(p.project, git(p.project, 'rev-parse', '--git-path', REF));
+    hold(lock);
+    const b = await start(p.project, ['new', 'Mine 2'], { as: AS, when: failed('update-ref'), act: () => { fs.writeFileSync(loose, `${x}\n`); fs.rmSync(lock); } });
+    assert.equal(b.status, 0, b.stderr);
+    assert.doesNotMatch(b.stderr, /could not update/);
+    assert.equal(git(p.project, 'rev-parse', REF), x);
+    assert.ok(updatesOf(b.log).length && updatesOf(b.log).every((u) => u.status !== 0), fs.readFileSync(b.log, 'utf8'));
+  });
+
+  test('two writes started together in one repository both land', async () => {
+    const p = race();
+    for (let round = 1; round <= 3; round++) {
+      task(p.other, ['new', `Other ${round}`], { as: AS });
+      const both = await Promise.all(['a', 'b'].map((k) => start(p.project, ['new', `Mine ${round}${k}`], { as: AS })));
+      for (const r of both) assert.equal(r.status, 0, r.stderr);
+    }
+    for (let round = 1; round <= 3; round++) for (const t of [`Other ${round}`, `Mine ${round}a`, `Mine ${round}b`]) assert.ok(has(p.remote, t), `${t}: ${tasksOnOrigin(p.remote).join(', ')}`);
+  });
+
+  test('a claim retries its fetch of the integration branch', async () => {
+    const p = race();
+    fs.appendFileSync(path.join(p.other, 'app.txt'), 'v2\n');
+    git(p.other, 'commit', '-qam', 'v2');
+    git(p.other, 'push', '-q', 'origin', 'main');
+    const main = git(p.remote, 'rev-parse', 'refs/heads/main');
+    const lock = lockOf(p.project, 'refs/remotes/origin/main');
+    hold(lock);
+    const held = counted(p.project, ['claim', 'DH-1'], {}, 'codex:w1');
+    assert.equal(held.status, 1);
+    assert.match(held.stderr, /cannot fetch main from origin after 5 attempts/);
+    assert.equal(fetchesOf(held.log).filter((l) => l.args.includes(MAIN)).length, 5);
+    const claims = () => task(p.project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'claim');
+    assert.equal(claims().length, 0);
+    const res = await start(p.project, ['claim', 'DH-1'], { as: 'codex:w1', when: failed('fetch', (l) => l.args.includes(MAIN)), act: () => fs.rmSync(lock) });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(claims().length, 1);
+    // The claim pushes its task branch at its baseline.
+    assert.equal(git(p.remote, 'rev-parse', 'refs/heads/hb/task/DH-1'), main);
+  });
+
+});

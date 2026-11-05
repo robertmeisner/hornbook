@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { commonDir, recordFetch } from './cache.mjs';
+import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
 
 export const BRANCH = 'hb/backlog';
 export const REMOTE_REF = `refs/remotes/origin/${BRANCH}`;
@@ -20,12 +20,31 @@ export function git(cwd, args, { input, env, allowFail = false } = {}) {
 
 export const repoRoot = (cwd) => git(cwd, ['rev-parse', '--show-toplevel']).out;
 
+// git's English text when another git process in this repository held or moved a ref this one wanted to change.
+// A name conflict or a missing ref also says "cannot lock ref" but is no race.
+export const isLockRace = (text) => /\.lock': File exists/.test(text)
+  || /cannot lock ref '[^']+': (?:is at [0-9a-f]+ but expected [0-9a-f]+|reference already exists)/.test(text);
+
+const LOCK_ATTEMPTS = 5;
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// Runs attempt() (which returns git()'s { ok, err }) until it succeeds, fails another way, or has lost five lock races.
+export function lockRetry(attempt) {
+  let res;
+  for (let i = 0; i < LOCK_ATTEMPTS; i++) {
+    if (i) pause(100 + Math.random() * 400);
+    res = attempt();
+    if (res.ok || !isLockRace(res.err)) return res;
+  }
+  return res;
+}
+export const fetchFailure = (what, err) => `cannot fetch ${what} from origin${isLockRace(err) ? ` after ${LOCK_ATTEMPTS} attempts` : ''}: ${err}`;
+
 export function fetchLedger(repo) {
   // Task branches come along, so gates and claims see them without another round trip.
   // A glob refspec with no matches succeeds and --prune drops stale refs, so any failure is a real one.
   const before = tip(repo);
-  const res = git(repo, ['fetch', '-q', '--prune', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*'], { allowFail: true });
-  if (!res.ok) throw new Error(`cannot fetch ${BRANCH} from origin: ${res.err}`);
+  const res = lockRetry(() => git(repo, ['fetch', '-q', '--prune', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*'], { allowFail: true }));
+  if (!res.ok) throw new Error(fetchFailure(BRANCH, res.err));
   staleRefs(repo);
   recordFetch(commonDir(repo));
   const after = tip(repo);
@@ -209,11 +228,17 @@ export function casWrite(repo, prepare, { attempts = 3, trailers = {}, cache } =
       'origin', `${commit}:refs/heads/${BRANCH}`, ...(plan.extraRefs ?? [])];
     const res = git(repo, args, { allowFail: true });
     if (res.ok) {
+      // With the default fetch refspec the push has already moved the remote-tracking ref. Otherwise it moves only
+      // from base: a ref another process has moved since is left alone, so it never goes backwards.
+      const moved = () => { staleRefs(repo); return tip(repo) !== base; };
+      const update = ['update-ref', REMOTE_REF, commit, base ?? '0'.repeat(commit.length)];
+      const upd = lockRetry(() => (moved() ? { ok: true } : git(repo, update, { allowFail: true })));
+      let trackingError;
+      if (!upd.ok && !isLockRace(upd.err)) throw new Error(`git ${update.join(' ')}: ${upd.err}`);
+      if (!upd.ok && !moved()) { trackingError = upd.err.split('\n')[0]; forgetFetch(commonDir(repo)); }
       staleRefs(repo);
-      // With the default fetch refspec the push has already moved the remote-tracking ref.
-      if (tip(repo) !== commit) { git(repo, ['update-ref', REMOTE_REF, commit]); staleRefs(repo); }
       if (cache) { try { cache.putSnapshot(pushedSnapshot(readLedger(repo, base, cache), plan.changes, blobs, commit)); } catch {} }
-      return { commit, attempts: i + 1, result: plan.result };
+      return { commit, attempts: i + 1, result: plan.result, ...(trackingError ? { trackingError } : {}) };
     }
     lastErr = `${res.err}\n${res.out}`;
     if (!isRejection(lastErr)) throw new Error(`push failed: ${lastErr.trim()}`);
@@ -260,7 +285,8 @@ export const RECOVERY = (file) => `copy your edit of backlog/${file} aside, run 
 // ledger also changed, or a saved file edited again since it was read, keeps the checkout where it is.
 // `cache` gives the checkout's own copies of the saved files without starting git when it holds that commit.
 // Returns { state: 'absent' | 'current' | 'behind', conflicts: [path] }.
-export function syncCheckout(repo, saved = new Map(), { cache } = {}) {
+// `target` is the commit to move to, the ledger's remote-tracking ref unless a write could not update that ref.
+export function syncCheckout(repo, saved = new Map(), { cache, target = REMOTE_REF } = {}) {
   const dir = path.join(repo, 'backlog');
   if (!fs.existsSync(path.join(dir, '.git'))) return { state: 'absent', conflicts: [] };
   const read = (f) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n') : null);
@@ -278,13 +304,13 @@ export function syncCheckout(repo, saved = new Map(), { cache } = {}) {
       put(f, head);
     }
   }
-  const fast = git(dir, ['merge', '--ff-only', '-q', REMOTE_REF], { allowFail: true });
+  const fast = git(dir, ['merge', '--ff-only', '-q', target], { allowFail: true });
   if (fast.ok) { staleRefs(repo); return { state: 'current', conflicts: [] }; }
   for (const [f, bytes] of kept) put(f, bytes);
   // Refused: the full check, which names the unsaved edits in the way.
   const dirty = dirtyFiles(dir);
   const ours = dirty.filter((f) => saved.has(f) && read(f) === saved.get(f));
-  const changed = new Set(git(dir, ['diff', '--name-only', '-z', 'HEAD', REMOTE_REF]).out.split('\0').filter(Boolean));
+  const changed = new Set(git(dir, ['diff', '--name-only', '-z', 'HEAD', target]).out.split('\0').filter(Boolean));
   const conflicts = dirty.filter((f) => changed.has(f) && !ours.includes(f));
   if (conflicts.length) return { state: 'behind', conflicts };
   const raw = new Map(ours.map((f) => [f, rawOf(f)]));
@@ -292,7 +318,7 @@ export function syncCheckout(repo, saved = new Map(), { cache } = {}) {
     if (git(dir, ['cat-file', '-e', `HEAD:${f}`], { allowFail: true }).ok) git(dir, ['checkout', '-q', 'HEAD', '--', f]);
     else put(f, null);
   }
-  const res = git(dir, ['merge', '--ff-only', '-q', REMOTE_REF], { allowFail: true });
+  const res = git(dir, ['merge', '--ff-only', '-q', target], { allowFail: true });
   if (res.ok) { staleRefs(repo); return { state: 'current', conflicts: [] }; }
   for (const f of ours) put(f, raw.get(f));
   return { state: 'behind', conflicts: dirty.filter((f) => res.err.includes(f)) };

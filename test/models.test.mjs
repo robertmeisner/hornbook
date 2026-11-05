@@ -100,6 +100,17 @@ test('two wildcards matching one node fail naming both; an exact key wins; a qua
   assert.equal(qualified.archon.models['fixture-flow']['review-security'].model, 'wild');
 });
 
+test('a byte-order mark at the start of workflow-models.yaml is ignored', () => {
+  const entries = (text) => {
+    const dir = fs.mkdtempSync(path.join(TEST_TMP, 'bom-'));
+    writeFile(path.join(dir, 'workflow-models.yaml'), text);
+    return readModels(dir).entries.map(({ matches, ...e }) => e);
+  };
+  const plain = entries(MIXED);
+  assert.equal(plain.length, 3);
+  assert.deepEqual(entries(`\uFEFF${MIXED}`), plain);
+});
+
 test('each malformed or inconsistent mapping fails the build naming its key or line', async () => {
   const d = 'default: claude/opus high\n';
   const cases = [

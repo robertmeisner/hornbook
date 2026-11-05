@@ -79,7 +79,7 @@ harness-task.review: codex/gpt-6.1-sol high
 review*: codex/gpt-6.1-sol medium
 ```
 
-`default` is required and covers every AI step that no other key selects. A key is a step (the node id in the workflow source, such as `review`, never `review-r2`) or `<workflow>.<step>`, and `*` in the step matches any run of letters, digits, `_` or `-`. A workflow-qualified key wins over a plain key, and an exact key wins over a wildcard. Two matching wildcards with no exact key fail the build. A value is `<claude|codex>/<model>`, optionally followed by an effort (`low` to `max`). The effort is a request that Archon moves to the nearest level the provider offers, and loop steps keep `archon.effort`. `hb build` writes each step's provider, model and effort into the generated workflow files, so a changed mapping gives a new release content hash. It also lists the mapping in `release.json`. `hb tools` registers every provider the release uses. `hb run` records the provider and model Archon actually bound to each step under `bindings`, and blocks a run with `node <id> ran on <p>/<m>; the release maps it to <p>/<m>` when they differ. Codex steps run with full file access, no approval prompts and no hooks; `mutates_checkout: false` is what stops them changing the worktree. Without the file nothing changes. See [Choosing the model for each step](docs/guide.md#choosing-the-model-for-each-step).
+`default` is required and covers every AI step that no other key selects. A key is a step (the node id in the workflow source, such as `review`, never `review-r2`) or `<workflow>.<step>`, and `*` in the step matches any run of letters, digits, `_` or `-`. A workflow-qualified key wins over a plain key, and an exact key wins over a wildcard. Two matching wildcards with no exact key fail the build. A value is `<claude|codex>/<model>`, optionally followed by an effort (`low` to `max`). The effort is a request that Archon moves to the nearest level the provider offers, and loop steps keep `archon.effort`. `hb build` writes each step's provider, model and effort into the generated workflow files, so a changed mapping gives a new release content hash. It also lists the mapping in `release.json`. `hb tools` registers every provider the release uses. `hb run` records the provider and model Archon actually bound to each step under `bindings`, and blocks a run with `node <id> ran on <p>/<m>; the release maps it to <p>/<m>` when they differ. Codex steps run with full file access, no approval prompts and no hooks; `mutates_checkout: false` is what stops them changing the worktree. A UTF-8 byte-order mark at the start of the file is ignored. Without the file nothing changes. See [Choosing the model for each step](docs/guide.md#choosing-the-model-for-each-step).
 
 ## Everyday commands
 
@@ -100,6 +100,8 @@ git add -A
 git commit -m "Activate harness 0.2.0"
 git push
 ```
+
+`hb validate` fails a release that pins no Archon tool and names the missing tool: "the release pins no Archon tool".
 
 ```bash
 hb update

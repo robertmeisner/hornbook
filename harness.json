@@ -18,6 +18,7 @@
       "reuse": "none"
     }
   },
+  "improvement": { "retrospective": "always", "file_to": "project" },
   "modelSet": "mix",
   "jev": true
 }

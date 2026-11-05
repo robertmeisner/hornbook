@@ -178,3 +178,35 @@ export function acceptanceAnswers(criteria, decisions) {
     return { n: i + 1, met: m.value === true, status: m.status, probability: m.probability, reference: r.value };
   });
 }
+
+// An improvement idea: is it a harness problem or a task's own, and does an open task already cover it?
+// open: [{ id, title }] in ordinal order; at most the first 40 are choices, and with none the second question is not asked.
+export function improvementRequest({ idea, open }) {
+  const choices = open.slice(0, 40);
+  const state = { idea: { title: idea.title, cause: idea.cause, text: idea.text }, open: choices.map((t) => ({ id: t.id, title: t.title })) };
+  const questions = {
+    kind: {
+      type: 'choice',
+      instructions: 'Is the idea in state a problem of the harness itself, or a problem of one task\'s own work? Choose harness or task.',
+      criteria: {
+        harness: 'the harness itself (its workflows, scripts, rules or defaults) causes the problem, and improving the harness would prevent it',
+        task: 'the problem belongs to one task\'s own work and is fixed inside that task',
+      },
+    },
+  };
+  if (choices.length) {
+    questions.task = {
+      type: 'choice',
+      instructions: 'Which open task in state already covers the idea? Choose none when no open task covers it.',
+      criteria: { none: 'no open task covers the idea', ...Object.fromEntries(choices.map((t) => [t.id, t.title || t.id])) },
+    };
+  }
+  return { request: { model: ALIAS, state, questions } };
+}
+
+// { verdict: harness|task, task: <id>|null, status, probability }; task is null when the question was not asked or none won.
+export function improvementAnswers(decisions) {
+  const kind = decisions.kind ?? {};
+  const t = decisions.task;
+  return { verdict: kind.value, task: t && t.value !== 'none' ? t.value : null, status: kind.status, probability: kind.probability };
+}

@@ -389,6 +389,31 @@ When the setting is on, `harness-adjudicate` gets a `propose-jev` step before th
 - For an adjudication: the task file text, the text of each open finding, the full text of the receipt each finding came from, and, for a code finding, the text of each repository file the finding names, read at the commit the finding was made against. Jev answers one disposition per finding and cites one of those references.
 - For an acceptance check: the task file text, including its Final Summary, the acceptance criteria, and the full text of the valid verify, review and recheck receipts. With `--image`, it also sends each PNG or JPEG file you name, through the launcher's image route.
 
+### Learning from its own runs
+
+The harness looks at each of its own runs for problems it already knows how to spot, keeps a local record of them, and turns a problem seen twice into an idea for the product owner. People who write the backlog record the friction they meet in the same way, instead of working around it.
+
+Set it under `improvement` in `harness.json`:
+
+```json
+"improvement": { "retrospective": "blocked-only", "file_to": "project" }
+```
+
+- `retrospective`: `off` records nothing; `blocked-only` (the default) keeps the step history of every finished run but looks for problems only in a blocked run and in refused run starts; `always` looks at every finished run. dev-harness uses `always`.
+- `file_to`: `project` (the default) files an idea on this project's backlog; `upstream` writes a draft report instead; `both` does both.
+
+`hb build` refuses any other value, and `release.json` carries the setting, so a run is judged by the setting of the release it started on. A paused or still running run is looked at only once it has finished.
+
+**What it spots.** A failed final gate (`final-gate-failed`); a `harness-task` review cycle that used every round (`review-cycle-limit`); a Jev fallback, by its cause (`jev-fallback:<cause>`); a step that took at least 15 minutes and three times the median of the last 20 earlier runs of that workflow step, or read at least 1,000,000 input tokens and three times their median (`slow-step:<workflow>:<node>`, needing at least three earlier runs); and a refused run start (`refusal:stale-task-branch`, `refusal:claim-missing`, `refusal:actor-missing` or `refusal:message-too-long`).
+
+**What it keeps.** `retrospective.json` in the run's artifacts, `.harness/steps.jsonl` (each finished step's duration and input tokens) and `.harness/friction.jsonl` (each finding, judgement and filed idea). They stay on this machine and are git-ignored, like `.harness/runs.jsonl`.
+
+**What it files.** When the same cause has been seen in two different runs or refusals, hb files one IDEA labelled `improvement` through `hb task improvement --as hb:retrospective`. Its Description opens with two plain sentences, lists each run with its date and detail, and ends with `Cause: <cause>`. An open `improvement` task with the same cause line or title is not filed again; a later run reports `already open as <id>`. With Jev mode on, Jev first answers whether the problem is the harness's or one task's, and which open task, if any, already covers it; only a harness problem that no open task covers is filed. If Jev cannot answer, the idea is filed anyway and the record notes the fallback. With `file_to` `upstream` or `both`, the first time a cause reaches two runs hb writes `.harness/upstream/<cause>.md` (every `:` becomes `-`), with a title, summary, evidence and a minimal reproduction. It never publishes the draft or opens a network connection; the owner reviews it.
+
+**What `hb run` shows.** The summary gains `retrospective: { line, findings, filed, alreadyOpen, upstream }`, and the `line`, which starts with `retrospective:`, is also printed on stderr. A retrospective that fails prints `retrospective: failed: <cause>`. It never changes the run's verdict or exit code.
+
+**Recording friction yourself.** `hb task lesson "<text>" --task <id> --as <you>` adds `- <date>: <text>` to that task's Implementation Notes without changing its version or stage. Without `--task` it creates an IDEA labelled `improvement` for the PO to triage. A workflow node does not write the backlog; it reports friction in its output, and the coordinator files it.
+
 ## What it does not promise
 
 - **Tamper-evident, not tamper-proof.** Agents can edit files, so the harness detects and reports changes to its records but cannot prevent them. Names such as `--as claude:me` are declared by whoever runs the command.

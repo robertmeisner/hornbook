@@ -1,0 +1,360 @@
+// DH-32: the retrospective helpers: setting, detectors, local stores, filing, upstream drafts and refusals.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { TEST_TMP } from './temp-root.mjs';
+import { buildRelease } from '../src/build.mjs';
+import {
+  DEFAULT_IMPROVEMENT, afterRun, appendFriction, detect, fileImprovements, groups, history, improvementConfig, normalizeCause, readFriction, recordRefusal, safeCause,
+} from '../src/retrospect.mjs';
+import { treeHash, writeJson } from '../src/util.mjs';
+
+const repoRoot = path.resolve(import.meta.dirname, '..');
+const MIN = 60_000;
+
+const project = () => {
+  const p = fs.mkdtempSync(path.join(TEST_TMP, 'retro-'));
+  fs.mkdirSync(path.join(p, '.harness'));
+  return p;
+};
+const lines = (p, f) => (fs.existsSync(path.join(p, '.harness', f)) ? fs.readFileSync(path.join(p, '.harness', f), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+
+// A finished run record as verifyRun returns it; artifacts is a real folder unless null.
+function record(p, run, { verdict = 'blocked', status = 'completed', nodes = {}, outputs = {}, steps = {}, workflow = 'harness-task', mode = 'always', jev = false, file_to = 'project', startedAt = '2026-11-05T10:00:00.000Z', artifacts = true } = {}) {
+  const dir = artifacts ? path.join(p, 'artifacts', run) : null;
+  if (dir) fs.mkdirSync(dir, { recursive: true });
+  return { run, workflow, status, verdict, nodes, outputs, steps, artifacts: dir, startedAt, completedAt: startedAt, settings: { improvement: { retrospective: mode, file_to }, jev } };
+}
+const gateFailed = (p, run, extra = {}) => record(p, run, { nodes: { 'final-gate': 'failed' }, outputs: { 'final-gate': 'checks failed: npm test\nmore' }, ...extra });
+
+// A task runner stand-in: records each call and answers like hb task improvement --json.
+function runner(answer = (n) => ({ filed: true, task: `DH-${100 + n}` })) {
+  const calls = [];
+  const fn = (args) => { calls.push(args); return answer(calls.length, args); };
+  fn.calls = calls;
+  return fn;
+}
+
+test('improvementConfig gives the defaults for a missing or unknown setting', () => {
+  assert.deepEqual(DEFAULT_IMPROVEMENT, { retrospective: 'blocked-only', file_to: 'project' });
+  assert.deepEqual(improvementConfig({}), { retrospective: 'blocked-only', file_to: 'project' });
+  assert.deepEqual(improvementConfig(null), { retrospective: 'blocked-only', file_to: 'project' });
+  assert.deepEqual(improvementConfig({ improvement: { retrospective: 'sometimes', file_to: 'both' } }), { retrospective: 'blocked-only', file_to: 'both' });
+  assert.deepEqual(improvementConfig({ improvement: { retrospective: 'always' } }), { retrospective: 'always', file_to: 'project' });
+});
+
+function fixture(improvement, jev) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'retro-build-'));
+  writeJson(path.join(dir, 'harness.json'), {
+    name: 'retro-fixture', version: '1.0.0', agents: ['claude'], ...(improvement && { improvement }), ...(jev !== undefined && { jev }),
+    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing', 'ds-ship', 'ds-before-ship'] },
+    components: {
+      policy: { kind: 'policy', source: { type: 'local', path: path.join(repoRoot, 'components/policy') } },
+      workflows: { kind: 'workflows', source: { type: 'local', path: path.join(repoRoot, 'components/workflows') } },
+    },
+  });
+  return dir;
+}
+
+test('hb build refuses an unknown improvement value and a release carries improvement and jev', async () => {
+  const sometimes = fixture({ retrospective: 'sometimes' });
+  await assert.rejects(buildRelease(sometimes, { outDir: path.join(sometimes, 'out') }), { message: 'harness.json: improvement.retrospective must be off, blocked-only or always' });
+  const github = fixture({ file_to: 'github' });
+  await assert.rejects(buildRelease(github, { outDir: path.join(github, 'out') }), { message: 'harness.json: improvement.file_to must be project, upstream or both' });
+  const ok = fixture({ retrospective: 'always', file_to: 'both' }, true);
+  const built = await buildRelease(ok, { outDir: path.join(ok, 'out') });
+  const release = JSON.parse(fs.readFileSync(path.join(built.dir, 'release.json'), 'utf8'));
+  assert.deepEqual(release.improvement, { retrospective: 'always', file_to: 'both' });
+  assert.equal(release.jev, true);
+  const plain = fixture();
+  const none = JSON.parse(fs.readFileSync(path.join((await buildRelease(plain, { outDir: path.join(plain, 'out') })).dir, 'release.json'), 'utf8'));
+  assert.equal(none.improvement, null);
+  assert.equal(none.jev, false);
+});
+
+test('causes are normalized and safe as file names', () => {
+  assert.equal(normalizeCause('Request too large (2 MB)!'), 'request-too-large-n-mb');
+  assert.equal(normalizeCause('review-r12'), 'review-rnn');
+  assert.equal(normalizeCause('x'.repeat(200)).length, 120);
+  assert.equal(safeCause('slow-step:harness-task:implement'), 'slow-step-harness-task-implement');
+});
+
+test('the final-gate detector fires only for a failed final gate', () => {
+  const p = project();
+  const found = detect(gateFailed(p, 'r1'));
+  assert.deepEqual(found.map((f) => [f.cause, f.detail]), [['final-gate-failed', 'checks failed: npm test']]);
+  for (const state of ['completed', 'skipped']) assert.deepEqual(detect(record(p, 'r2', { nodes: { 'final-gate': state } })), []);
+});
+
+test('the review-cycle detector fires when the unrolled review cycle failed at its limit', () => {
+  const p = project();
+  const nodes = { 'review-r1': 'completed', 'review-r2': 'completed', 'review-r3': 'completed', 'review-cycle': 'failed' };
+  assert.deepEqual(detect(record(p, 'r1', { nodes })).map((f) => f.cause), ['review-cycle-limit']);
+  assert.deepEqual(detect(record(p, 'r2', { nodes: { ...nodes, 'review-cycle': 'completed' } })), []);
+});
+
+test('the Jev fallback detector reads jev/route.json by cause', () => {
+  const p = project();
+  const route = (run, text) => {
+    const r = record(p, run);
+    if (text !== undefined) { fs.mkdirSync(path.join(r.artifacts, 'jev')); fs.writeFileSync(path.join(r.artifacts, 'jev/route.json'), text); }
+    return detect(r).map((f) => f.cause);
+  };
+  assert.deepEqual(route('a', JSON.stringify({ route: 'agent', cause: 'request too large' })), ['jev-fallback:request-too-large']);
+  assert.deepEqual(route('b', JSON.stringify({ route: 'jev', model: 'jev-1' })), []);
+  assert.deepEqual(route('c'), []);
+  assert.deepEqual(route('d', '{not json'), []);
+});
+
+// Three earlier steps of 10 minutes and 200,000 input tokens, then the step under test.
+function slow(steps, { past = 3, durationMs = 10 * MIN, inputTokens = 200_000 } = {}) {
+  const p = project();
+  const rows = Array.from({ length: past }, (_, i) => ({ run: `old-${i}`, workflow: 'harness-task', node: 'implement', durationMs, inputTokens, at: `2026-11-0${i + 1}T00:00:00.000Z` }));
+  fs.writeFileSync(path.join(p, '.harness/steps.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
+  const r = record(p, 'now', { verdict: 'passed', steps: { implement: { ...steps, at: '2026-11-05T00:00:00.000Z' } } });
+  const out = afterRun(p, { record: r, runTask: runner() });
+  return out.findings.map((f) => f.cause);
+}
+
+test('the slow-step detector compares duration with the median of earlier steps, with a 15-minute floor', () => {
+  const cause = 'slow-step:harness-task:implement';
+  assert.deepEqual(slow({ durationMs: 40 * MIN, inputTokens: 200_000 }), [cause]);
+  assert.deepEqual(slow({ durationMs: 20 * MIN, inputTokens: 200_000 }), []);
+  assert.deepEqual(slow({ durationMs: 40 * MIN, inputTokens: 200_000 }, { past: 2 }), []);
+  assert.deepEqual(slow({ durationMs: 10 * MIN, inputTokens: 200_000 }, { durationMs: 2 * MIN }), []);
+});
+
+test('the slow-step detector compares input tokens with a 1,000,000-token floor', () => {
+  assert.deepEqual(slow({ durationMs: 10 * MIN, inputTokens: 3_000_000 }), ['slow-step:harness-task:implement']);
+  assert.deepEqual(slow({ durationMs: 10 * MIN, inputTokens: 900_000 }), []);
+});
+
+test('history excludes the run itself and steps that started after it, whatever order they were indexed in', () => {
+  const p = project();
+  const row = (run, at, durationMs = 10 * MIN) => ({ run, workflow: 'harness-task', node: 'implement', durationMs, inputTokens: 1, at });
+  // A newer run was checked first; the older run checked later must not count it.
+  const rows = [row('newer', '2026-11-04T00:00:00.000Z', 100 * MIN), row('a', '2026-11-01T00:00:00.000Z'), row('old', '2026-11-03T00:00:00.000Z', 40 * MIN), row('b', '2026-11-02T00:00:00.000Z')];
+  fs.writeFileSync(path.join(p, '.harness/steps.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
+  assert.deepEqual(history(p, 'harness-task', 'implement', 'old').map((e) => e.run), ['a', 'b']);
+  assert.deepEqual(history(p, 'harness-task', 'implement', 'newer').map((e) => e.run), ['a', 'b', 'old']);
+  assert.ok(!history(p, 'harness-task', 'implement', 'unknown').some((e) => e.run === 'unknown'));
+});
+
+test('a cause seen in two runs is filed once; a third run reports it already open', () => {
+  const p = project();
+  const task = runner();
+  const first = afterRun(p, { record: gateFailed(p, 'run-1', { jev: true }), runTask: task });
+  assert.equal(task.calls.length, 0);
+  assert.deepEqual(first.filed, []);
+  const second = afterRun(p, { record: gateFailed(p, 'run-2', { jev: true }), runTask: task });
+  assert.equal(task.calls.length, 1);
+  const args = task.calls[0];
+  const at = (k) => args[args.indexOf(k) + 1];
+  assert.equal(args[0], 'improvement');
+  assert.equal(at('--cause'), 'final-gate-failed');
+  assert.equal(at('--run'), 'run-1,run-2');
+  assert.equal(at('--as'), 'hb:retrospective');
+  assert.ok(args.includes('--json') && args.includes('--judge'));
+  const body = fs.readFileSync(at('--body'), 'utf8').trim().split('\n');
+  assert.match(body[0], /^[^.]+\. [^.]+\.$/);
+  assert.ok(body.some((l) => l.startsWith('- run-1 2026-11-05 ')) && body.some((l) => l.startsWith('- run-2 2026-11-05 ')));
+  assert.equal(body.at(-1), 'Cause: final-gate-failed');
+  assert.deepEqual(second.filed, [{ cause: 'final-gate-failed', task: 'DH-101' }]);
+  const saved = JSON.parse(fs.readFileSync(path.join(p, 'artifacts/run-2/retrospective.json'), 'utf8'));
+  assert.deepEqual(saved.findings.map((f) => f.cause), ['final-gate-failed']);
+  assert.deepEqual(saved.filed, [{ cause: 'final-gate-failed', task: 'DH-101' }]);
+  assert.equal(lines(p, 'friction.jsonl').filter((e) => e.kind === 'filed').length, 1);
+  const third = afterRun(p, { record: gateFailed(p, 'run-3'), runTask: task });
+  assert.equal(task.calls.length, 1);
+  assert.deepEqual(third.alreadyOpen, [{ cause: 'final-gate-failed', task: 'DH-101' }]);
+  assert.match(third.line, /already open as DH-101/);
+});
+
+test('without jev the call has no --judge; a Jev fallback is recorded and later runs still report the idea open', () => {
+  const p = project();
+  const task = runner(() => ({ filed: true, task: 'DH-7', jevFallback: 'jev-fallback' }));
+  afterRun(p, { record: gateFailed(p, 'a'), runTask: task });
+  afterRun(p, { record: gateFailed(p, 'b'), runTask: task });
+  assert.ok(!task.calls[0].includes('--judge'));
+  const judged = lines(p, 'friction.jsonl').filter((e) => e.kind === 'judged');
+  assert.deepEqual(judged.map((e) => e.detail), ['jev-fallback:retrospective']);
+  const third = afterRun(p, { record: gateFailed(p, 'c'), runTask: task });
+  assert.equal(task.calls.length, 1);
+  assert.deepEqual(third.alreadyOpen, [{ cause: 'final-gate-failed', task: 'DH-7' }]);
+});
+
+test('a task judgement suppresses the cause; a duplicate answer records the open task', () => {
+  const p = project();
+  const judged = runner(() => ({ filed: false, reason: 'judged-task', task: 'DH-3' }));
+  afterRun(p, { record: gateFailed(p, 'a'), runTask: judged });
+  afterRun(p, { record: gateFailed(p, 'b'), runTask: judged });
+  afterRun(p, { record: gateFailed(p, 'c'), runTask: judged });
+  assert.equal(judged.calls.length, 1);
+  assert.deepEqual(lines(p, 'friction.jsonl').filter((e) => e.kind === 'judged').map((e) => e.detail), ['task:DH-3']);
+  const q = project();
+  const dup = runner(() => ({ filed: false, reason: 'duplicate', task: 'DH-9' }));
+  afterRun(q, { record: gateFailed(q, 'a'), runTask: dup });
+  const out = afterRun(q, { record: gateFailed(q, 'b'), runTask: dup });
+  assert.deepEqual(out.alreadyOpen, [{ cause: 'final-gate-failed', task: 'DH-9' }]);
+  assert.deepEqual(lines(q, 'friction.jsonl').filter((e) => e.kind === 'filed').map((e) => e.evidence), ['DH-9']);
+});
+
+test('the event store skips repeats and counts only run and refusal evidence', () => {
+  const p = project();
+  const e = { kind: 'run', cause: 'c', evidence: 'r1', at: 'x', detail: 'd' };
+  appendFriction(p, [e, e, { ...e, kind: 'judged', evidence: 'c' }]);
+  appendFriction(p, [e]);
+  assert.equal(readFriction(p).length, 2);
+  const g = groups(readFriction(p)).get('c');
+  assert.equal(g.evidence.length, 1);
+  assert.equal(g.judged.kind, 'judged');
+});
+
+test('off writes nothing; blocked-only keeps steps but looks only at blocked runs; always looks at every run', () => {
+  const steps = { implement: { durationMs: MIN, inputTokens: 1 } };
+  const files = (p) => ['steps.jsonl', 'friction.jsonl'].filter((f) => fs.existsSync(path.join(p, '.harness', f)));
+  const off = project();
+  const r0 = gateFailed(off, 'r', { mode: 'off', steps });
+  assert.equal(afterRun(off, { record: r0, runTask: runner() }).skipped, 'off');
+  assert.deepEqual(files(off), []);
+  assert.ok(!fs.existsSync(path.join(r0.artifacts, 'retrospective.json')));
+  const only = project();
+  const passed = record(only, 'p', { verdict: 'passed', mode: 'blocked-only', steps });
+  assert.equal(afterRun(only, { record: passed, runTask: runner() }).skipped, 'passed');
+  assert.deepEqual(files(only), ['steps.jsonl']);
+  assert.ok(!fs.existsSync(path.join(passed.artifacts, 'retrospective.json')));
+  const blocked = gateFailed(only, 'b', { mode: 'blocked-only', steps });
+  afterRun(only, { record: blocked, runTask: runner() });
+  assert.ok(fs.existsSync(path.join(blocked.artifacts, 'retrospective.json')));
+  const always = project();
+  const ok = record(always, 'p', { verdict: 'passed', mode: 'always', steps });
+  const out = afterRun(always, { record: ok, runTask: runner() });
+  assert.match(out.line, /^retrospective: 0 finding\(s\)$/);
+  assert.ok(fs.existsSync(path.join(ok.artifacts, 'retrospective.json')));
+});
+
+test('a paused or still active run writes nothing until it finishes', () => {
+  const p = project();
+  const steps = { implement: { durationMs: MIN, inputTokens: 1 } };
+  for (const status of ['paused', 'running']) {
+    const r = gateFailed(p, 'r', { status, verdict: status === 'paused' ? 'paused' : 'blocked', steps });
+    assert.equal(afterRun(p, { record: r, runTask: runner() }).skipped, status);
+    assert.ok(!fs.existsSync(path.join(p, '.harness/steps.jsonl')));
+    assert.ok(!fs.existsSync(path.join(r.artifacts, 'retrospective.json')));
+  }
+  const done = gateFailed(p, 'r', { steps: { implement: { durationMs: 2 * MIN, inputTokens: 1 }, verify: { durationMs: MIN, inputTokens: 1 } } });
+  afterRun(p, { record: done, runTask: runner() });
+  assert.deepEqual(lines(p, 'steps.jsonl').map((e) => [e.node, e.durationMs]), [['implement', 2 * MIN], ['verify', MIN]]);
+  assert.deepEqual(lines(p, 'friction.jsonl').map((e) => e.evidence), ['r']);
+});
+
+test('a failing task runner or a broken record never throws and reports retrospective: failed', () => {
+  const p = project();
+  const boom = runner(() => { throw new Error('task improvement: exit 1'); });
+  afterRun(p, { record: gateFailed(p, 'a'), runTask: boom });
+  const out = afterRun(p, { record: gateFailed(p, 'b'), runTask: boom });
+  assert.match(out.line, /^retrospective: failed: final-gate-failed: task improvement: exit 1/);
+  assert.deepEqual(lines(p, 'friction.jsonl').filter((e) => e.kind === 'filed'), []);
+  assert.match(afterRun(p, { record: { ...gateFailed(p, 'c'), steps: 5, nodes: null, get workflow() { throw new Error('bad record'); } }, runTask: boom }).line, /^retrospective: failed: bad record/);
+});
+
+test('with file_to upstream two qualifying runs write one draft and call no task runner', () => {
+  const p = project();
+  const task = runner();
+  const draft = path.join(p, '.harness/upstream/final-gate-failed.md');
+  assert.deepEqual(afterRun(p, { record: gateFailed(p, 'a', { file_to: 'upstream' }), runTask: task }).upstream, []);
+  assert.ok(!fs.existsSync(draft));
+  const second = afterRun(p, { record: gateFailed(p, 'b', { file_to: 'upstream' }), runTask: task });
+  assert.deepEqual(second.upstream, [draft]);
+  assert.match(second.line, /upstream draft /);
+  const text = fs.readFileSync(draft, 'utf8');
+  for (const h of ['# The final gate of a run failed', '## Summary', '## Evidence', '## Minimal reproduction']) assert.ok(text.includes(h), h);
+  assert.ok(text.includes('- a 2026-11-05') && text.includes('- b 2026-11-05'));
+  afterRun(p, { record: gateFailed(p, 'c', { file_to: 'upstream' }), runTask: task });
+  assert.equal(fs.readFileSync(draft, 'utf8'), text);
+  assert.equal(task.calls.length, 0);
+  const slug = project();
+  const r = record(slug, 'a', { file_to: 'upstream' });
+  fs.mkdirSync(path.join(r.artifacts, 'jev'));
+  fs.writeFileSync(path.join(r.artifacts, 'jev/route.json'), JSON.stringify({ route: 'agent', cause: 'timeout' }));
+  appendFriction(slug, [{ kind: 'run', cause: 'jev-fallback:timeout', evidence: 'older', at: 'x', detail: 'timeout' }]);
+  afterRun(slug, { record: r, runTask: task });
+  assert.ok(fs.existsSync(path.join(slug, '.harness/upstream/jev-fallback-timeout.md')));
+});
+
+test('both drafts and files; project writes no draft', () => {
+  const both = project();
+  const task = runner();
+  afterRun(both, { record: gateFailed(both, 'a', { file_to: 'both' }), runTask: task });
+  const out = afterRun(both, { record: gateFailed(both, 'b', { file_to: 'both' }), runTask: task });
+  assert.equal(task.calls.length, 1);
+  assert.equal(out.upstream.length, 1);
+  const only = project();
+  afterRun(only, { record: gateFailed(only, 'a'), runTask: task });
+  afterRun(only, { record: gateFailed(only, 'b'), runTask: task });
+  assert.ok(!fs.existsSync(path.join(only, '.harness/upstream')));
+});
+
+test('two processes reaching the threshold together ask the task runner once', async () => {
+  const p = project();
+  appendFriction(p, [{ kind: 'run', cause: 'final-gate-failed', evidence: 'a', at: 'x', detail: 'd' }, { kind: 'run', cause: 'final-gate-failed', evidence: 'b', at: 'y', detail: 'd' }]);
+  const calls = path.join(p, 'calls.txt');
+  const mod = pathToFileURL(path.join(repoRoot, 'src/retrospect.mjs')).href;
+  const script = `import fs from 'node:fs';
+const { fileImprovements } = await import(${JSON.stringify(mod)});
+const runTask = () => { fs.appendFileSync(${JSON.stringify(calls)}, 'x'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500); return { filed: true, task: 'DH-5' }; };
+const f = { cause: 'final-gate-failed', title: 't', summary: 's.', repro: 'r' };
+process.stdout.write(JSON.stringify(fileImprovements(${JSON.stringify(p)}, { findings: [f], config: { retrospective: 'always', file_to: 'project' }, runTask })));`;
+  const one = () => new Promise((resolve) => {
+    const c = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    c.stdout.on('data', (d) => { out += d; });
+    c.on('close', () => resolve(JSON.parse(out)));
+  });
+  const results = await Promise.all([one(), one()]);
+  assert.equal(fs.readFileSync(calls, 'utf8'), 'x');
+  assert.deepEqual(results.map((r) => r.filed.length + r.alreadyOpen.length), [1, 1]);
+  assert.equal(fileImprovements(p, { findings: [], config: DEFAULT_IMPROVEMENT, runTask: runner() }).errors.length, 0);
+});
+
+// An installed release whose content hash matches its folder, as readRelease trusts it.
+function withRelease(p, improvement, extra = {}) {
+  const dir = path.join(p, '.harness/releases/rel-1');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'marker.txt'), 'x\n');
+  writeJson(path.join(dir, 'release.json'), { id: 'rel-1', content: treeHash(dir), improvement, ...extra });
+  writeJson(path.join(p, '.harness/active.json'), { release: 'rel-1', history: [] });
+}
+const refusal = (code, message = `refused for ${code}\nsecond line`) => Object.assign(new Error(message), { refusal: code });
+
+test('a refusal is recorded under its code, and a second one files through the task runner', () => {
+  const p = project();
+  withRelease(p, { retrospective: 'blocked-only', file_to: 'project' }, { jev: true });
+  const task = runner();
+  assert.deepEqual(recordRefusal(p, refusal('stale-task-branch'), { workflow: 'harness-task', task: 'DH-1', runTask: task }).filed, []);
+  const events = lines(p, 'friction.jsonl');
+  assert.deepEqual(events.map((e) => [e.kind, e.cause, e.detail]), [['refusal', 'refusal:stale-task-branch', 'refused for stale-task-branch']]);
+  assert.match(events[0].evidence, /^DH-1@\d{4}-/);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+  const second = recordRefusal(p, refusal('stale-task-branch'), { workflow: 'harness-task', task: 'DH-1', runTask: task });
+  assert.equal(task.calls.length, 1);
+  assert.ok(task.calls[0].includes('--judge'));
+  assert.deepEqual(second.filed, [{ cause: 'refusal:stale-task-branch', task: 'DH-101' }]);
+  for (const code of ['actor-missing', 'claim-missing', 'message-too-long']) recordRefusal(p, refusal(code), { workflow: 'harness-groom', runTask: task });
+  assert.deepEqual(lines(p, 'friction.jsonl').filter((e) => e.kind === 'refusal').map((e) => e.cause).slice(2),
+    ['refusal:actor-missing', 'refusal:claim-missing', 'refusal:message-too-long']);
+});
+
+test('a refusal writes nothing when the setting is off, the error has no code, or the active release has no release.json', () => {
+  const off = project();
+  withRelease(off, { retrospective: 'off' });
+  assert.equal(recordRefusal(off, refusal('claim-missing'), { workflow: 'w' }).skipped, 'off');
+  assert.equal(recordRefusal(off, new Error('plain'), { workflow: 'w' }).skipped, 'no-cause');
+  const none = project();
+  writeJson(path.join(none, '.harness/active.json'), { release: 'gone', history: [] });
+  assert.equal(recordRefusal(none, refusal('claim-missing'), { workflow: 'w' }).skipped, 'no-release');
+  for (const p of [off, none]) assert.ok(!fs.existsSync(path.join(p, '.harness/friction.jsonl')));
+});

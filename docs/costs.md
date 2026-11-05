@@ -326,3 +326,16 @@ A read outside the fetch window adds one `fetch` (for example 295 ms for `status
 | --- | --- | --- |
 | Before (8bf32e2, 149 tests) | 843,886 | 967,913 |
 | After (278daa3, 162 tests) | 534,863 | 545,787 |
+
+## Test suite processes
+
+Measured by hand for DH-78 on 2026-11-05, on this Windows machine. The before runs were on the baseline commit feb5626 (191 tests); the after runs were on the DH-78 commit 8c605d6 (204 tests: the same 191 plus 13 new ones). This section is kept by hand: keep it when the run-cost tables above are regenerated.
+
+Node processes were counted with `test/count-node.mjs`, using a copy kept outside the worktree: `NODE_OPTIONS=--import=file:///<copy>/count-node.mjs HB_TEST_NODE_LOG=<log> npm test`, which writes one line per Node process. The two runs on each commit were made one after the other.
+
+| | Node processes | Of these, task.mjs | Run 1 `duration_ms` | Run 2 `duration_ms` |
+| --- | --- | --- | --- | --- |
+| Before (feb5626) | 1,325 | 1,134 | 393,261 | 352,622 |
+| After (8c605d6) | 391 | 195 | 367,632 | 373,663 |
+
+The process count fell by 70%. The duration did not fall clearly: both after runs are faster than the slower before run but slower than the faster one. Most of the suite's time is spent in the git processes the tests start, and test files run in parallel, so removing Node start-ups mostly frees processor time instead of shortening the run. One file on its own did get faster: test/backlog-cache.test.mjs took 350,821 ms inside the before run and 65,766 ms when run alone after the change.

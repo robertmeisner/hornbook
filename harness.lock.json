@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "dev-harness",
-  "fingerprint": "9c3eee89c9be8fbe082201a1dc33d005f9efa582084b199f6561d4e044b3fc2b",
+  "fingerprint": "ef9d7df72cd4b446313c5784c1b3893dcb014a7349158233a24f7632604153ad",
   "components": {
     "archon": {
       "kind": "tool",
@@ -206,9 +206,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-bab63606591d",
+      "version": "local-4a34f0e832ac",
       "snapshot": "content",
-      "treeSha256": "bab63606591df91a57ed6a317b43ae353787a9a4c1d21135e816f9bd7a7ccc43",
+      "treeSha256": "4a34f0e832acd246c69eacfbe31a30df1637a08fdc30665958d1e239168e1b03",
       "license": "project"
     }
   }

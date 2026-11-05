@@ -68,8 +68,8 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-74 | 2 | groom, adjudicate | 26m | 7.23M | 6.87M | 0.36M | 96k | $6.02 |
 | DH-75 | 2 | groom, adjudicate | 11m | 2.03M | 1.76M | 0.27M | 39k | $1.75 |
 | DH-77 | 6 | groom, adjudicate, task | 2h 51m | 32.57M | 31.23M | 1.34M | 434k | $25.12 |
-| DH-78 | 2 | groom, adjudicate | 20m | 7.03M | 6.63M | 0.40M | 114k | $6.67 |
-| DH-79 | 2 | groom, adjudicate | 22m | 5.06M | 4.68M | 0.38M | 133k | $6.50 |
+| DH-78 | 6 | groom, adjudicate, task | 1h 56m | 24.43M | 22.90M | 1.53M | 269k | $15.98 |
+| DH-79 | 3 | groom, adjudicate, task | 1h 13m | 13.44M | 12.74M | 0.70M | 223k | $11.41 |
 | DH-80 | 2 | groom, adjudicate | 17m | 6.12M | 5.77M | 0.34M | 93k | $5.63 |
 | DH-81 | 2 | groom, adjudicate | 12m | 4.98M | 4.69M | 0.29M | 65k | $4.42 |
 | DH-82 | 3 | groom, adjudicate | 11m | 3.33M | 3.07M | 0.26M | 58k | $3.76 |
@@ -77,12 +77,14 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-85 | 2 | groom, adjudicate | 17m | 7.30M | 6.92M | 0.38M | 97k | $6.24 |
 | DH-86 | 2 | groom, adjudicate | 12m | 4.24M | 3.97M | 0.27M | 64k | $4.12 |
 | DH-87 | 2 | groom, adjudicate | 13m | 4.46M | 4.20M | 0.26M | 54k | $3.85 |
+| DH-88 | 2 | groom, task | 45m | 4.60M | 4.28M | 0.32M | 61k | $3.07 |
 | DH-89 | 1 | groom | 6m | 2.09M | 1.95M | 0.14M | 31k | $2.03 |
-| DH-90 | 2 | groom, adjudicate | 21m | 4.89M | 4.54M | 0.35M | 116k | $5.89 |
+| DH-90 | 3 | groom, adjudicate, task | 1h 07m | 8.22M | 7.65M | 0.58M | 159k | $8.14 |
 | DH-91 | 3 | groom, adjudicate, task | 40m | 9.90M | 9.32M | 0.58M | 129k | $7.87 |
 | DH-92 | 3 | groom, adjudicate, task | 21m | 4.64M | 4.22M | 0.41M | 47k | $2.65 |
+| DH-93 | 3 | groom, adjudicate, task | 28m | 3.94M | 3.58M | 0.36M | 41k | $2.27 |
 | (no task: self-tests, early runs) | 22 | selftest, task | 1h 31m | 16.10M | 14.92M | 1.18M | 98k | – |
-| **Total** | 216 | selftest, task, groom, adjudicate | 55h 20m | 713.18M | 674.35M | 38.83M | 8619k | $509.22 |
+| **Total** | 227 | selftest, task, groom, adjudicate | 59h 46m | 750.84M | 709.65M | 41.18M | 9010k | $531.03 |
 
 ## Per run
 
@@ -304,6 +306,17 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | fa67d8ea | 2026-11-05 01:09 | harness-task | DH-91 | completed | 26m | 4.17M | 3.91M | 0.26M | 48k | $2.71 |
 | b9a39051 | 2026-11-05 01:16 | harness-adjudicate | DH-92 | completed | 1m | 0.17M | 0.13M | 0.03M | 2k | – |
 | 2395d0ed | 2026-11-05 01:43 | harness-task | DH-92 | completed | 13m | 2.13M | 1.98M | 0.15M | 21k | $1.20 |
+| 6ce21524 | 2026-11-05 02:06 | harness-task | DH-78 | completed | 1h 06m | 12.66M | 12.10M | 0.56M | 108k | $6.43 |
+| c170db27 | 2026-11-05 03:14 | harness-groom | DH-78 | completed | 7m | 2.04M | 1.72M | 0.32M | 23k | $1.54 |
+| 967be0a9 | 2026-11-05 03:21 | harness-adjudicate | DH-78 | completed | 2m | 0.29M | 0.24M | 0.04M | 3k | – |
+| 7ac0223e | 2026-11-05 03:24 | harness-task | DH-78 | completed | 21m | 2.41M | 2.20M | 0.21M | 21k | $1.33 |
+| 4a5421a6 | 2026-11-05 03:53 | harness-groom | DH-93 | completed | 9m | 2.87M | 2.66M | 0.21M | 28k | $1.67 |
+| 3114b5e3 | 2026-11-05 04:03 | harness-adjudicate | DH-93 | completed | 1m | 0.13M | 0.10M | 0.03M | 2k | – |
+| 5870e191 | 2026-11-05 04:05 | harness-task | DH-93 | completed | 18m | 0.94M | 0.82M | 0.12M | 12k | $0.60 |
+| a038432d | 2026-11-05 04:35 | harness-task | DH-79 | completed | 51m | 8.38M | 8.06M | 0.32M | 90k | $4.90 |
+| ff9cb009 | 2026-11-05 05:34 | harness-task | DH-90 | completed | 46m | 3.34M | 3.11M | 0.23M | 44k | $2.25 |
+| 3a2fc241 | 2026-11-05 06:21 | harness-groom | DH-88 | completed | 10m | 1.77M | 1.63M | 0.14M | 29k | $1.52 |
+| 36b07e4c | 2026-11-05 06:33 | harness-task | DH-88 | completed | 35m | 2.83M | 2.65M | 0.18M | 32k | $1.55 |
 ## Backlog command times
 
 Measured by hand for DH-77 on 2026-11-04, on this Windows machine, with release 0.12.4 before and the DH-77 branch (commit 278daa3) after. This section is kept by hand: keep it when the run-cost tables above are regenerated.

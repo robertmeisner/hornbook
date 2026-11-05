@@ -1,11 +1,13 @@
 {
   "name": "dev-harness",
-  "version": "0.12.7",
+  "version": "0.12.8",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
   },
-  "testBudget": { "fileSeconds": 60 },
+  "testBudget": {
+    "fileSeconds": 60
+  },
   "archon": {
     "provider": "claude",
     "model": "opus",

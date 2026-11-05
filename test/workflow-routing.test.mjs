@@ -70,18 +70,23 @@ function routingSection(file) {
   const end = lines.findIndex((line, i) => i > 0 && line.startsWith('## '));
   const body = (end === -1 ? lines : lines.slice(0, end)).join('\n');
   assert.ok(body.length > '## Which workflow does each job'.length, `${file} has content in the routing section`);
-  return body;
+  return { body, next: end === -1 ? null : lines[end] };
 }
 
 test('the built policy carries the workflow routing line exactly once', () => {
   for (const file of ['policy.md', 'claude/hb-core/policy.md']) {
-    assert.equal(occurrences(read(path.join(built.dir, file))), 1, `${file} carries the routing line once`);
+    const lines = read(path.join(built.dir, file)).split('\n');
+    assert.equal(occurrences(lines.join('\n')), 1, `${file} carries the routing line once`);
+    const at = lines.indexOf(POLICY_LINE);
+    assert.ok(at > 0 && lines[at - 1].startsWith('- Orchestration:'), `${file} places the routing line directly after Orchestration:`);
+    assert.ok(POLICY_LINE.length <= 700, `${file} routing line is at most 700 characters`);
   }
 });
 
 test('both shipped copies of hb-delivery describe which workflow does each job', () => {
   for (const file of ['claude/hb-delivery/skills/hb-delivery/SKILL.md', 'skills/hb-delivery/SKILL.md']) {
-    const body = routingSection(path.join(built.dir, file));
+    const { body, next } = routingSection(path.join(built.dir, file));
+    assert.equal(next, '## Rules that do not bend', `${file} places the routing section directly before "## Rules that do not bend"`);
     const missing = ROUTING_STRINGS.filter((s) => !body.includes(s));
     assert.deepEqual(missing, [], `${file} routing section is missing: ${missing.join(', ')}`);
   }

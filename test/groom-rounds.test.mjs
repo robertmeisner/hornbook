@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { buildBatch, roundProblems, verifyRun } from '../src/archon.mjs';
 import { readJson, walk, writeFile, writeJson } from '../src/util.mjs';
-import { parseTask, setField, taskSize, taskVersion } from '../components/backlog/lib/format.mjs';
+import { parseTask, proposalProblems, SECTIONS, setField, taskSize, taskVersion } from '../components/backlog/lib/format.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/groom-6ae7aef1');
@@ -442,5 +442,107 @@ test('the README and the guide say which rounds are recorded and what a mismatch
   for (const f of ['README.md', 'docs/guide.md']) {
     const text = fs.readFileSync(path.join(repoRoot, f), 'utf8').replace(/\s+/g, ' ');
     for (const phrase of [/bash nodes printed/, /round mismatch/, /task text unchanged/]) assert.ok(phrase.test(text), `${f}: ${phrase}`);
+  }
+});
+
+// --- proposals that would not read back whole ---
+
+const PROPOSAL = fs.readFileSync(path.join(FIXTURE, 'proposal.md'), 'utf8');
+const comment = (marker, edge) => `<!-- ${marker}:${edge} -->`;
+const DEFINED = Object.values(SECTIONS).flatMap((s) => [comment(s.marker, 'BEGIN'), comment(s.marker, 'END')]);
+const markersIn = (text) => [...text.matchAll(/<!--\s*([^>]*?)\s*:\s*(BEGIN|END)\s*-->/gi)].map((m) => m[0]);
+// The DH-68 mistake: the drafter wrote SECTION:AC and SECTION:DOD where the format defines AC and DOD.
+const dh68 = (t) => t.replaceAll('<!-- AC:', '<!-- SECTION:AC:').replaceAll('<!-- DOD:', '<!-- SECTION:DOD:');
+const between = (t, marker) => t.slice(t.indexOf(comment(marker, 'BEGIN')) + comment(marker, 'BEGIN').length, t.indexOf(comment(marker, 'END')));
+const withContent = (t, marker, content) => t.replace(`${comment(marker, 'BEGIN')}${between(t, marker)}`, `${comment(marker, 'BEGIN')}\n${content}`);
+const QUESTION = '- [ ] material: owner: may the gate refuse a draft twice?';
+
+test('proposalProblems finds nothing in a whole proposal, and format.mjs still imports only node:crypto', () => {
+  assert.deepEqual(proposalProblems(PROPOSAL), []);
+  const src = fs.readFileSync(path.join(repoRoot, 'components/backlog/lib/format.mjs'), 'utf8');
+  assert.deepEqual(src.match(/^import .*$/gm), ["import { createHash } from 'node:crypto';"]);
+  assert.deepEqual(proposalProblems('no front matter'), ['not a task file: task file has no front matter']);
+});
+
+test('proposalProblems reports the DH-68 mistake exactly: the unknown markers, the lost lines and the empty sections', () => {
+  const lost = ['AC', 'DOD'].flatMap((m) => between(PROPOSAL, m).split('\n').map((l) => l.trim()).filter(Boolean));
+  const { sections } = parseTask(PROPOSAL);
+  assert.equal(lost.length, sections.acceptance.length + sections.dod.length);
+  const expected = [
+    ...['AC', 'DOD'].flatMap((m) => ['BEGIN', 'END'].map((e) => `unknown section marker: ${comment(`SECTION:${m}`, e)}`)),
+    ...lost.map((l) => `text outside any section: ${l.slice(0, 80)}`),
+    'section Acceptance Criteria is empty',
+    'section Definition of Done is empty',
+  ];
+  assert.deepEqual(proposalProblems(dh68(PROPOSAL)).sort(), expected.sort());
+});
+
+test('proposalProblems reports each empty normative section and accepts the optional ones left out', () => {
+  for (const k of ['description', 'scope', 'excluded', 'acceptance', 'dod', 'plan']) {
+    const { title, marker } = SECTIONS[k];
+    assert.deepEqual(proposalProblems(withContent(PROPOSAL, marker, '')), [`section ${title} is empty`], title);
+  }
+  for (const k of ['questions', 'summary']) assert.ok(!PROPOSAL.includes(comment(SECTIONS[k].marker, 'BEGIN')), `the fixture has no ${k}`);
+  const notes = `## Implementation Notes\n\n${comment('SECTION:NOTES', 'BEGIN')}${between(PROPOSAL, 'SECTION:NOTES')}${comment('SECTION:NOTES', 'END')}`;
+  assert.ok(PROPOSAL.includes(notes));
+  assert.deepEqual(proposalProblems(PROPOSAL.replace(notes, '')), []);
+});
+
+test('proposalProblems quotes a misspaced or miscased marker as written, and reports repeats, missing partners and order', () => {
+  for (const wrong of ['<!--AC:BEGIN-->', '<!-- ac:BEGIN -->', '<!-- AC:BEGIN-->']) {
+    assert.ok(proposalProblems(PROPOSAL.replace('<!-- AC:BEGIN -->', wrong)).includes(`unknown section marker: ${wrong}`), wrong);
+  }
+  const quoted = PROPOSAL.replace('<!-- SECTION:DESCRIPTION:BEGIN -->\n', '<!-- SECTION:DESCRIPTION:BEGIN -->\nThe list starts at `<!-- AC:BEGIN -->`.\n');
+  assert.ok(proposalProblems(quoted).includes('section Acceptance Criteria: <!-- AC:BEGIN --> appears 2 times'));
+  assert.ok(proposalProblems(PROPOSAL.replace('<!-- SECTION:PLAN:END -->', ''))
+    .includes('section Implementation Plan: <!-- SECTION:PLAN:BEGIN --> without <!-- SECTION:PLAN:END -->'));
+  const swapped = PROPOSAL.replace('<!-- DOD:BEGIN -->', '@@').replace('<!-- DOD:END -->', '<!-- DOD:BEGIN -->').replace('@@', '<!-- DOD:END -->');
+  assert.ok(proposalProblems(swapped).includes('section Definition of Done: END before BEGIN'));
+});
+
+test('proposalProblems reports a line in a checklist section that is not a checklist item', () => {
+  const ac = PROPOSAL.replace('<!-- AC:END -->', '- [] broken\n<!-- AC:END -->');
+  assert.deepEqual(proposalProblems(ac), ['section Acceptance Criteria: not a checklist item: - [] broken']);
+  const dod = PROPOSAL.replace('<!-- DOD:END -->', 'Also run the linter.\n<!-- DOD:END -->');
+  assert.deepEqual(proposalProblems(dod), ['section Definition of Done: not a checklist item: Also run the linter.']);
+});
+
+test('proposalProblems reports text outside every complete section, whatever wrong markers surround it', () => {
+  for (const added of [
+    `## Open Questions\n\n${QUESTION}`,
+    `## Open Questions\n\n<!-- HB_QUESTIONS BEGIN -->\n${QUESTION}\n<!-- HB_QUESTIONS END -->`,
+    `<!-- SECTION:NOTES-BEGIN -->\n${QUESTION}\n<!-- SECTION:NOTES-END -->`,
+  ]) assert.ok(proposalProblems(`${PROPOSAL}\n${added}\n`).includes(`text outside any section: ${QUESTION}`), added);
+  assert.deepEqual(proposalProblems(`${PROPOSAL}\n## Acceptance criteria\n`), ['text outside any section: ## Acceptance criteria']);
+});
+
+test('gate proposal refuses the DH-68 mistake before writing anything', () => {
+  const { cwd, art } = gateDir();
+  fs.writeFileSync(path.join(art, 'proposal.md'), dh68(PROPOSAL));
+  const before = snapshot(art);
+  const res = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+  refused(res, /^GATE FAILED: proposal\.md refused: /);
+  assert.ok(res.stderr.includes('section Acceptance Criteria is empty') && res.stderr.includes('unknown section marker:'), res.stderr);
+  assert.deepEqual(snapshot(art), before);
+  assert.ok(!fs.existsSync(path.join(art, 'rounds')) && !fs.existsSync(path.join(art, 'round')));
+});
+
+test('the drafter and synthesis prompts list every defined section marker and no other', () => {
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  const node = (id) => { const from = yaml.indexOf(`- id: ${id}\n`); return yaml.slice(from, yaml.indexOf('- id: ', from + 1)); };
+  for (const id of ['draft', 'synthesize']) assert.deepEqual([...new Set(markersIn(node(id)))].sort(), [...DEFINED].sort(), id);
+  assert.equal(markersIn(node('draft')).join(' '), DEFINED.join(' '), 'the draft prompt lists them in SECTIONS order');
+  const draftPrompt = node('draft').replace(/\s+/g, ' ');
+  for (const s of [
+    'The raw field shows only the sections that already have text',
+    'No text sits outside the marker pairs other than the `## <Title>` headings.',
+    'Acceptance Criteria and Definition of Done lines take the form `- [ ] #1 text`.',
+    'mention a marker in prose by its name only, such as AC:BEGIN, without the comment brackets.',
+  ]) assert.ok(draftPrompt.includes(s), s);
+});
+
+test('the README and the guide say that a groom run refuses a proposal whose sections do not read back', () => {
+  for (const f of ['README.md', 'docs/guide.md']) {
+    assert.match(fs.readFileSync(path.join(repoRoot, f), 'utf8').replace(/\s+/g, ' '), /refuses a proposal whose sections do not read back/, f);
   }
 });

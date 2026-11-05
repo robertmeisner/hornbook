@@ -226,7 +226,7 @@ hb version
 - `hb ui` opens the workflow runs. Each loop round shows as its own branch, and rounds that were not needed are marked skipped.
 - `hb version` shows the builder version and the project's active release.
 
-Reads such as `list`, `status` and `who` reuse a fetch of the backlog made in the last 30 seconds. Set `HB_FETCH_WINDOW` to another number of seconds to change that (`0` fetches every time), or add `--no-fetch` to skip the fetch. Writes always fetch. A backlog fetch or ref update that collides with another git process in the same repository is tried again, up to five times within about two seconds. The backlog keeps a cache under `.git/hb/cache`; you may delete it at any time, for example after a git upgrade or a change to your diff settings.
+Reads such as `list`, `status` and `who` reuse a fetch of the backlog made in the last 30 seconds. Set `HB_FETCH_WINDOW` to another number of seconds to change that (`0` fetches every time), or add `--no-fetch` to skip the fetch. Writes always fetch. A backlog fetch or ref update that collides with another git process in the same repository is tried again, up to five times within about two seconds; a workflow gate's fetch of the backlog or of origin's branches is retried the same way. The backlog keeps a cache under `.git/hb/cache`; you may delete it at any time, for example after a git upgrade or a change to your diff settings.
 
 A malformed argument, for example `--as` with no value, prints `task: <message>` on stderr (here `task: --as needs a value`) and exits 1.
 

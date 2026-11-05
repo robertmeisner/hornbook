@@ -75,7 +75,7 @@ describe('graded overlap', () => {
     assert.deepEqual(parallelSettings({}), { max: 3, exclusive: ['package.json', 'package-lock.json', 'harness.json', 'harness.lock.json'] });
     assert.deepEqual(parallelSettings({ parallel: { exclusive: ['CHANGELOG.md'] } }), { max: 3, exclusive: ['CHANGELOG.md'] });
     for (const [bad, key] of [[{ max: 0 }, 'parallel\\.max'], [{ max: 1.5 }, 'parallel\\.max'], [{ max: '3' }, 'parallel\\.max'],
-      [{ exclusive: 'x' }, 'parallel\\.exclusive'], [{ exclusive: ['a', 1] }, 'parallel\\.exclusive'], ['x', 'parallel ']]) {
+      [{ exclusive: 'x' }, 'parallel\\.exclusive'], [{ exclusive: ['a', 1] }, 'parallel\\.exclusive'], ['x', 'parallel '], [null, 'parallel ']]) {
       assert.throws(() => parallelSettings({ parallel: bad }), new RegExp(`hb.json ${key}`));
     }
   });
@@ -193,17 +193,20 @@ describe('the task script', () => {
     assert.deepEqual(of('coarse-paths'), ['test', 'src/', '*.md'].map((e) => `${draft}: ${e} covers a whole folder; list the files the task changes and adds`).sort());
   });
 
-  test('an invalid parallel value committed by other means stops claim, next, next --parallel and groom', () => {
-    const { project } = setup(0);
-    const ledger = path.join(project, 'backlog');
-    const file = path.join(ledger, 'hb.json');
-    fs.writeFileSync(file, `${JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), parallel: { max: 0 } }, null, 2)}\n`);
-    git(ledger, 'commit', '-qam', 'invalid parallel.max');
-    git(ledger, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
-    for (const args of [['claim', 'DH-1', '--as', 'codex:w1'], ['next', '--as', 'codex:w1'], ['next', '--parallel', '2'], ['groom']]) {
-      const r = run(project, args);
-      assert.equal(r.status, 1, args.join(' '));
-      assert.match(r.stderr, /hb\.json parallel\.max must be a positive integer/, args.join(' '));
-    }
-  });
+  for (const [bad, message] of [[{ max: 0 }, /hb\.json parallel\.max must be a positive integer/], [null, /hb\.json parallel must be an object/]]) {
+    test(`an invalid parallel value ${JSON.stringify(bad)} committed by other means stops claim, next, next --parallel and groom`, () => {
+      const { project } = setup(0);
+      const ledger = path.join(project, 'backlog');
+      const file = path.join(ledger, 'hb.json');
+      fs.writeFileSync(file, `${JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), parallel: bad }, null, 2)}
+`);
+      git(ledger, 'commit', '-qam', 'invalid parallel');
+      git(ledger, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+      for (const args of [['claim', 'DH-1', '--as', 'codex:w1'], ['next', '--as', 'codex:w1'], ['next', '--parallel', '2'], ['groom']]) {
+        const r = run(project, args);
+        assert.equal(r.status, 1, args.join(' '));
+        assert.match(r.stderr, message, args.join(' '));
+      }
+    });
+  }
 });

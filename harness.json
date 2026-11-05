@@ -1,6 +1,6 @@
 {
   "name": "dev-harness",
-  "version": "0.12.20",
+  "version": "0.12.21",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -18,6 +18,6 @@
       "reuse": "none"
     }
   },
-  "modelSet": "deepseek-only",
+  "modelSet": "mix",
   "jev": true
 }

@@ -49,6 +49,14 @@ test('a plain run merges, checks on the host, updates main by compare-and-swap a
   // Only the launch actor finishes it.
   assert.equal(await refusal(check(p, r.run, 'claude:other')), 'wrong-actor');
   assert.equal(journal(p, r.run).phase, 'done');
+  // A finished run is verified again on every --check: a failing check refuses, keeps the push evidence and records nothing.
+  process.env.FAKE_CHECK_FAIL = '1';
+  assert.equal(await refusal(check(p, r.run)), 'check-failed');
+  delete process.env.FAKE_CHECK_FAIL;
+  assert.deepEqual([journal(p, r.run).refusal.from, journal(p, r.run).pushProof.to], ['done', candidate]);
+  assert.equal((await check(p, r.run)).recorded.status, 'ACCEPTANCE');
+  assert.equal(journal(p, r.run).phase, 'done');
+  assert.equal(verifies(p).length, 1);
 });
 
 test('a failing host check blocks the update; forged run checks are ignored; the retry passes once it is fixed', async () => {

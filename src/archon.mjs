@@ -439,13 +439,25 @@ const ADJUDICATE = 'harness-adjudicate';
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 
 // The exact bytes the coordinator reads; their digest is what a confirmation must name.
-function inspectProposal(record) {
+// by names the route that proposed them, from the run's jev/route.json when that file is present.
+export function inspectProposal(record) {
   if (record.verdict !== 'passed' || !record.artifacts) return null;
   const file = path.join(record.artifacts, 'proposal.json');
   if (!exists(file)) return null;
   const bytes = fs.readFileSync(file);
-  return { file, bytes, digest: sha256(bytes) };
+  const routeFile = path.join(record.artifacts, 'jev/route.json');
+  let by = null;
+  if (exists(routeFile)) {
+    try {
+      const r = readJson(routeFile);
+      by = r.route === 'jev' && r.model ? { route: 'jev', model: r.model } : { route: 'agent', cause: r.cause ?? 'unknown' };
+    } catch { by = { route: 'agent', cause: 'route.json is unreadable' }; }
+  }
+  return { file, bytes, digest: sha256(bytes), ...(by && { by }) };
 }
+
+// The one line the CLI adds to stderr after the digest, so stdout stays exactly the proposal bytes.
+export const proposalRouteLine = (by) => (by?.route === 'jev' ? `proposed by: jev ${by.model}` : `proposed by: agent (${by?.cause ?? 'unknown'})`);
 
 function confirmAdjudication(project, record, detail, actor, digest) {
   if (!actor) throw new Error('name the coordinator with --as');

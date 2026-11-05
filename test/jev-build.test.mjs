@@ -1,0 +1,88 @@
+// DH-98: the `jev` setting, its rendering into harness-adjudicate, and the release marker.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { buildRelease } from '../src/build.mjs';
+import { loadManifest, validate } from '../src/manifest.mjs';
+import { writeFile, writeJson } from '../src/util.mjs';
+
+const repoRoot = path.resolve(import.meta.dirname, '..');
+const local = (c) => path.join(repoRoot, 'components', c);
+
+function manifest(jev) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'jev-build-'));
+  writeJson(path.join(dir, 'harness.json'), {
+    name: 'jev-fixture',
+    version: '1.0.0',
+    ...(jev === undefined ? {} : { jev }),
+    agents: ['claude'],
+    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing', 'ds-ship', 'ds-before-ship'] },
+    components: {
+      policy: { kind: 'policy', source: { type: 'local', path: local('policy') } },
+      workflows: { kind: 'workflows', source: { type: 'local', path: local('workflows') } },
+    },
+  });
+  return dir;
+}
+
+async function build(jev) {
+  const dir = manifest(jev);
+  return (await buildRelease(dir, { outDir: path.join(dir, 'out') })).dir;
+}
+
+const read = (release, ...p) => fs.readFileSync(path.join(release, ...p), 'utf8');
+const yamlFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? yamlFiles(path.join(dir, e.name)) : e.name.endsWith('.yaml') ? [path.join(dir, e.name)] : []));
+
+test('harness.json accepts jev true or false and refuses anything else', () => {
+  const base = { name: 'x', version: '1.0.0', components: {} };
+  validate({ ...base, jev: true });
+  validate({ ...base, jev: false });
+  validate(base);
+  assert.throws(() => validate({ ...base, jev: 'yes' }), { message: 'harness.json: jev must be true or false' });
+  assert.throws(() => validate({ ...base, jev: 1 }), { message: 'harness.json: jev must be true or false' });
+});
+
+test('a project inherits jev from its profile and may override it', () => {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'jev-extends-'));
+  writeJson(path.join(root, 'profile/harness.json'), { name: 'profile', version: '1.0.0', jev: true, components: {} });
+  const project = (own) => {
+    const dir = fs.mkdtempSync(path.join(root, 'p-'));
+    writeJson(path.join(dir, 'harness.json'), { extends: '../profile', components: {}, ...own });
+    return dir;
+  };
+  assert.equal(loadManifest(project({})).jev, true);
+  assert.equal(loadManifest(project({ jev: false })).jev, false);
+  fs.mkdirSync(path.join(root, 'broken'), { recursive: true });
+  writeFile(path.join(root, 'broken/harness.json'), JSON.stringify({ extends: '../profile', jev: 'on', components: {} }));
+  assert.throws(() => loadManifest(path.join(root, 'broken')), { message: 'harness.json: jev must be true or false' });
+});
+
+test('with jev off, no Jev node, marker or release file is rendered', async () => {
+  const off = await build(false);
+  const kube = read(off, 'archon/harness/harness-adjudicate/harness-adjudicate.yaml');
+  assert.ok(!kube.includes('- id: propose-jev'), 'propose-jev is rendered with jev off');
+  assert.ok(!kube.includes('save-proposal-jev'), 'the Jev save node is rendered with jev off');
+  assert.match(kube, /- id: propose\n\s+depends_on: \[load\]/);
+  assert.ok(!fs.existsSync(path.join(off, 'archon/harness/.shared/jev.json')));
+  for (const file of yamlFiles(off)) assert.ok(!/#hb-(?:jev|nojev)\b/.test(fs.readFileSync(file, 'utf8')), `${file} keeps a jev marker`);
+});
+
+test('with jev on, propose-jev runs first and the agent proposal runs only on its fallback', async () => {
+  const off = await build(false);
+  const on = await build(true);
+  assert.deepEqual(JSON.parse(read(on, 'archon/harness/.shared/jev.json')), { enabled: true });
+  assert.ok(!fs.existsSync(path.join(off, 'archon/harness/.shared/jev.json')));
+  const kube = read(on, 'archon/harness/harness-adjudicate/harness-adjudicate.yaml');
+  assert.match(kube, /- id: propose-jev\n\s+depends_on: \[load\]/);
+  assert.match(kube, /- id: propose\n\s+depends_on: \[propose-jev\]\n\s+when: "\$propose-jev\.output == 'agent'"/);
+  assert.match(kube, /- id: save-proposal\n\s+depends_on: \[propose\]/);
+  assert.match(kube, /- id: save-proposal-jev\n\s+depends_on: \[propose-jev\]\n\s+when: "\$propose-jev\.output == 'jev'"/);
+  assert.match(kube, /- id: final-gate # hb:gate\n\s+depends_on: \[save-proposal, save-proposal-jev\]\n\s+trigger_rule: all_done/);
+  for (const file of yamlFiles(on)) assert.ok(!/#hb-(?:jev|nojev)\b/.test(fs.readFileSync(file, 'utf8')), `${file} keeps a jev marker`);
+  // Only the adjudication workflow changes.
+  for (const name of ['harness-groom/harness-groom.yaml', 'harness-task/harness-task.yaml']) {
+    assert.equal(read(on, 'archon/harness', name), read(off, 'archon/harness', name), `${name} differs between the two builds`);
+  }
+});

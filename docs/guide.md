@@ -273,6 +273,7 @@ A move to a new major or minor version of an outside tool, such as Archon 0.13 t
 - **Your checks:** set them in `harness.json` under `checks`.
 - **Time budgets for checks and test files:** set `testBudget: { "suiteSeconds": <n>, "fileSeconds": <n> }` in `harness.json`. The default profile sets 240 s for each check and leaves the per-file report off (`null`); this repository sets `"fileSeconds": 60`. `null` switches a report off. The verify output then prints `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s`, and `checks.json` records `durationMs`, `fileMs`, `slowCheck` and `slowFiles`. The report never fails a check. The per-file report works for Node's built-in test runner only, and adds its own `--test-reporter` options: a project whose check sets its own `--test-reporter`, or uses another runner, keeps `fileSeconds` at `null`.
 - **The model for each step:** see the next section.
+- **Jev for the two reading checks:** see [Jev mode](#jev-mode).
 - **Planned in dev-harness itself:** adding other coding tools, such as Gemini CLI, through one adapter per tool.
 
 ### Choosing the model for each step
@@ -325,6 +326,19 @@ harness-adjudicate.propose: codex/gpt-6.1-sol high
 **What `hb run` checks.** For a release with a mapping, the run record gets `bindings`: for each AI step, the provider and model Archon actually used, the effort, the token counts and the session ids. Codex reports no resolved model and no cost, so those steps record only the requested model. A completed step that ran on another provider or model than the release maps it to blocks the run with `node <id> ran on <provider>/<model>; the release maps it to <provider>/<model>`. A step with no binding in Archon's record blocks it with `node <id> has no provider binding in Archon's record`. Receipts name each review or Grill step's own provider and requested model.
 
 **What guards a Codex step.** Archon starts Codex with full file access, no approval prompts and no hooks. The Claude plugins, such as the policy at session start and the read guard, load only on Claude steps. Archon passes `systemPrompt` to every provider, but this harness has not confirmed that its Codex provider applies it. The Codex steps in this project's workflows declare `mutates_checkout: false`. Archon then snapshots the worktree's git status and file contents before and after the step, and fails the step if anything changed. The read-only Claude steps have the same guard. It does not see git-ignored files or files outside the worktree, such as `$ARTIFACTS_DIR`, and a step on either provider can write there. The `untouched` gate and the `hb run` surface check cover only `backlog/` and the harness files.
+
+### Jev mode
+
+Jev is a typed decision service already installed on this machine. Some steps ask only for a choice over evidence they are handed, or a yes/no answer per criterion; those steps can run on Jev instead of an AI agent. Add `"jev": true` to `harness.json` to turn the mode on. It is off by default, and a project inherits it from its `extends` profile unless it sets its own value. Only `harness-adjudicate propose` and the coordinator's two reading checks use it; every step that writes prose that a later step reads stays an agent. Gates never read a Jev probability, and the coordinator still confirms every proposal by its digest.
+
+When the setting is on, `harness-adjudicate` gets a `propose-jev` step before the agent's `propose`. It asks Jev for every open finding in one request and turns the answers into the same proposal the agent writes. If the launcher is missing, exits 1, prints no answer, exceeds 120 s, marks any answer `needs_review`, names no file for a code finding, builds a request over 200,000 characters, or the converted proposal fails the usual checks, `propose-jev` prints `agent` and the agent's `propose` runs as it does today. `hb run --check` prints which path proposed the result: `proposed by: jev <model>` or `proposed by: agent (<cause>)`.
+
+`hb task jev-check <id> --for adjudication [--subject task|code]` asks Jev for a second opinion on the open findings, and `--for acceptance [--image FILE ...]` asks whether each acceptance criterion is met. Both are read only: they record nothing and change no ledger or backlog file. Each line prints Jev's answer, its status and probability, and the reference it cites. `--json` gives the same rows as data. The command refuses when the active release was built without `"jev": true`, and exits 1 with `task: Jev call failed: <cause>` when Jev cannot answer.
+
+**What is sent to Jev.** Nothing leaves the machine except through the shared launcher, which holds the key; the harness never reads, copies or stores it.
+
+- For an adjudication: the task file text, the text of each open finding, the full text of the receipt each finding came from, and, for a code finding, the text of each repository file the finding names, read at the commit the finding was made against. Jev answers one disposition per finding and cites one of those references.
+- For an acceptance check: the task file text, including its Final Summary, the acceptance criteria, and the full text of the valid verify, review and recheck receipts. With `--image`, it also sends each PNG or JPEG file you name, through the launcher's image route.
 
 ## What it does not promise
 

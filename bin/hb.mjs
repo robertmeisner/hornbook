@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { checkRun, runWorkflow, serve, installTools } from '../src/archon.mjs';
+import { checkRun, proposalRouteLine, runWorkflow, serve, installTools } from '../src/archon.mjs';
 import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
@@ -161,6 +161,7 @@ const commands = {
       console.error(JSON.stringify(summary, null, 2));
       process.stdout.write(r.proposal.bytes);
       console.error(`proposal ${r.proposal.file}\nsha256 ${r.proposal.digest}\nnothing recorded; to confirm: hb run --check ${r.run} --as <coordinator> --digest ${r.proposal.digest}`);
+      if (r.proposal.by) console.error(proposalRouteLine(r.proposal.by));
       return;
     }
     show(summary);

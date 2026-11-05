@@ -13,6 +13,10 @@ import { snapshot } from './backlog-helpers.mjs';
 const ID = 'T-90417';
 const BRANCH = `hb/task/${ID}`;
 const ACTOR = 'claude:tester';
+// Two suites on one machine would otherwise share os.tmpdir()/hb-fix-<ID>, and one run's cleanup can delete
+// the other's worktree between the printed commands. Point os.tmpdir() at a folder of this test process.
+const OS_TMP = fs.mkdtempSync(path.join(TEST_TMP, 'os-tmp-'));
+for (const v of ['TMPDIR', 'TMP', 'TEMP']) process.env[v] = OS_TMP;
 const TMP = path.join(os.tmpdir(), `hb-fix-${ID}`);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const ledger = (dir, release) => fs.writeFileSync(path.join(dir, '.harness/ledger.json'), `${JSON.stringify({ release, files: {} })}\n`);

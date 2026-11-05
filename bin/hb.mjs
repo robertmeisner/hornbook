@@ -88,7 +88,7 @@ const commands = {
   async build() {
     const b = await buildRelease(project, { bump: opts.bump });
     if (b.modelSetIgnored) console.error(`modelSet ${b.modelSetIgnored} ignored: ${MODELS_FILE} takes precedence`);
-    show({ release: b.id, dir: b.dir, unchanged: b.unchanged, modelSource: b.modelSource, lockDiff: b.diff });
+    show({ release: b.id, dir: b.dir, unchanged: b.unchanged, modelSource: b.modelSource, sessionFallbacks: b.sessionFallbacks, lockDiff: b.diff });
   },
   async upgrade() {
     const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'] });

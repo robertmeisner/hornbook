@@ -66,7 +66,7 @@ export function parseModels(text, label) {
 // Logical nodes at the fixed indentation expandRounds reads: top nodes at 2 spaces, hb_rounds inner nodes at 8.
 // A node's keys sit two spaces deeper than its dash, so output_format properties and block text never count.
 // owner[i] is the innermost node line i belongs to.
-function parseNodes(text) {
+export function parseNodes(text) {
   const lines = text.split('\n');
   const nodes = [];
   const owner = [];

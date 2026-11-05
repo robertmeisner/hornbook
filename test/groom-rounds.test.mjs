@@ -249,7 +249,7 @@ test('a folder that is not a round number is a problem and records nothing', () 
   assert.equal(batch.proposal, undefined);
 });
 
-test('verifyRun blocks a harness-groom run with round mismatches and records node outputs', () => {
+test('verifyRun blocks a harness-groom run with round or session mismatches, checking sessions against the run release', () => {
   const root = tmp('hb-verify-');
   const previous = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
   process.env.HB_HOME = path.join(root, 'home');
@@ -284,6 +284,24 @@ test('verifyRun blocks a harness-groom run with round mismatches and records nod
     const fixed = runWith('renumbered', art, nodes);
     assert.deepEqual(fixed.problems, []);
     assert.equal(fixed.verdict, 'passed');
+    // Sessions are checked against the release the run's provenance names, not the active one.
+    writeJson(path.join(p, '.harness/releases/test/release.json'), { ...release, sessions: { 'harness-groom': { 'draft-r2': { resume: 'draft-r1' } } } });
+    writeJson(path.join(p, '.harness/releases/old-none/release.json'), { id: 'old-none' });
+    writeJson(path.join(p, '.harness/releases/old-fresh/release.json'), { id: 'old-fresh', sessions: { 'harness-groom': { 'draft-r2': 'fresh' } } });
+    const onRelease = (id) => {
+      const { art: a, nodes: n } = renumbered();
+      writeJson(path.join(a, 'provenance.json'), { release: id });
+      n.find((x) => x.nodeId === 'draft-r2').execution = { binding: { sessionOrigin: 'fresh' } };
+      return runWith(`on-${id}`, a, n);
+    };
+    const current = onRelease('test');
+    assert.equal(current.verdict, 'blocked');
+    assert.deepEqual(current.problems, ['session mismatch: draft-r2 was fresh, expected resumed from draft-r1']);
+    for (const id of ['old-none', 'old-fresh']) {
+      const old = onRelease(id);
+      assert.deepEqual(old.problems, [], id);
+      assert.equal(old.verdict, 'passed', id);
+    }
   } finally {
     for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }

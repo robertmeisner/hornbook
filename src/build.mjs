@@ -4,7 +4,7 @@ import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LOCK, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
-import { MODELS_FILE, applyModels, readModelSet, readModels, resolveModels } from './models.mjs';
+import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels } from './models.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
 export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -129,6 +129,12 @@ export function expandRounds(text, name) {
     const outside = [...lines.slice(0, i), ...lines.slice(end)].join('\n');
     for (const id of ids) if (new RegExp(`\\$${id}\\.output|depends_on: \\[[^\\]]*(?<![\\w-])${id}(?![\\w-])`).test(outside)) throw new Error(`${name}: ${id} is inside ${cycle}; outside nodes may only depend on ${cycle}`);
     for (const n of inner) {
+      const resume = n.lines.findIndex((l) => /^    hb_resume:/.test(l));
+      if (resume >= 0) {
+        if (n.lines[resume].replace(/^    hb_resume:/, '').trim() !== 'previous') throw new Error(`${name}: ${cycle}.${n.id}: hb_resume must be "previous"`);
+        if (n.lines.some((l) => /^    context:/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: set either hb_resume or context, not both`);
+        n.resume = resume;
+      }
       if (/# hb:gate/.test(n.lines[0])) throw new Error(`${name}: ${cycle}.${n.id}: a gate cannot sit inside a loop; gate on ${cycle} instead`);
       if (n.lines.some((l) => /^    depends_on:\s*$/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: write depends_on inline`);
       n.deps = n.lines.find((l) => /^    depends_on: \[/.test(l))?.match(/\[(.*)\]/)[1].split(',').map((s) => s.trim()).filter(Boolean) ?? [];
@@ -141,7 +147,9 @@ export function expandRounds(text, name) {
       for (const n of inner) {
         if (n.root && r > 1 && n.lines.some((l) => /^    when:/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: the first node of a round cannot use when`);
         const deps = (n.root ? (r === 1 ? outer : [`${cycle}-check-r${r - 1}`, ...outer]) : n.deps.map((d) => (ids.includes(d) ? `${d}-r${r}` : d))).join(', ');
-        const body2 = n.lines.slice(1).filter((l) => !/^    depends_on: \[/.test(l)).map((l) => ref(l, r).replace(/\{\{round\}\}/g, String(r)));
+        // hb_resume: previous continues the same node's previous round; round 1 starts fresh.
+        const lines = n.resume === undefined ? n.lines : n.lines.with(n.resume, r === 1 ? '    context: fresh' : `    context: { resume: ${n.id}-r${r - 1} }`);
+        const body2 = lines.slice(1).filter((l) => !/^    depends_on: \[/.test(l)).map((l) => ref(l, r).replace(/\{\{round\}\}/g, String(r)));
         out.push(`  - id: ${n.id}-r${r}`);
         if (deps) out.push(`    depends_on: [${deps}]`);
         if (n.root && r > 1) out.push(`    when: "$${cycle}-check-r${r - 1}.output == 'open'"`);
@@ -154,7 +162,50 @@ export function expandRounds(text, name) {
       `      if ${until}; then echo "${cycle} settled"; else echo "${cycle} reached its limit of ${max} rounds without settling"; exit 1; fi`, '');
     i = end;
   }
+  if (out.some((l) => /^    hb_resume:/.test(l))) throw new Error(`${name}: hb_resume is only allowed inside hb_rounds`);
   return out.join('\n');
+}
+
+const RESUME = /^\{ *resume: *([\w-]+) *\}$/;
+const keyValue = (lines, node, key) => {
+  const k = node.keys.find((x) => x.name === key && !x.claudeOnly);
+  return k && lines[k.line].slice(lines[k.line].indexOf(':') + 1).trim();
+};
+
+// Every prompt node says how its session starts, and a read-only judge never inherits an author's session:
+// it starts fresh or continues its own previous round. Returns { node: 'fresh' | { resume } } for the release record.
+export function checkSessionRules(name, yaml) {
+  const { lines, nodes } = parseNodes(yaml);
+  const sessions = {};
+  for (const n of nodes) {
+    const value = keyValue(lines, n, 'context');
+    if (value === undefined) {
+      if (n.ai && !n.loop) throw new Error(`${name}: ${n.id}: a prompt node must declare context`);
+      continue;
+    }
+    const src = value.match(RESUME)?.[1];
+    if (value !== 'fresh' && !src) throw new Error(`${name}: ${n.id}: context must be fresh or { resume: <node> }`);
+    sessions[n.id] = src ? { resume: src } : 'fresh';
+    const round = n.id.match(/^(.+)-r(\d+)$/);
+    const ownPrevious = round && Number(round[2]) > 1 && src === `${round[1]}-r${round[2] - 1}`;
+    if (keyValue(lines, n, 'mutates_checkout') === 'false' && src && !ownPrevious) throw new Error(`${name}: ${n.id}: a read-only node must be fresh or resume its own previous round`);
+  }
+  return sessions;
+}
+
+// A forked session on another provider, model or effort rereads everything without cache, so the build starts that
+// node fresh instead and reports it. Runs on the source, where node ids are logical.
+function sessionFallback(text, picks) {
+  const { lines, nodes } = parseNodes(text);
+  const fallbacks = [];
+  const same = (a, b) => a.provider === b.provider && a.model === b.model && a.effort === b.effort;
+  for (const n of nodes) {
+    const source = keyValue(lines, n, 'context')?.match(RESUME)?.[1];
+    if (!source || !picks[n.id] || !picks[source] || same(picks[n.id], picks[source])) continue;
+    lines[n.keys.find((k) => k.name === 'context' && !k.claudeOnly).line] = `${' '.repeat(n.keyIndent)}context: fresh`;
+    fallbacks.push({ node: n.id, source });
+  }
+  return { text: lines.join('\n'), fallbacks };
 }
 
 // With a workflow-models.yaml, node lines and per-node skill syntax go into the source before hb_rounds expansion,
@@ -162,6 +213,8 @@ export function expandRounds(text, name) {
 function renderWorkflows(manifest, releaseDir, tokens, mapping, agents) {
   const { provider, workflowSkills = [] } = manifest.archon;
   const gates = {};
+  const sessions = {};
+  const sessionFallbacks = {};
   const dir = path.join(releaseDir, 'archon/harness');
   const files = walk(dir).filter((x) => x.endsWith('.yaml'));
   const name = (f) => path.basename(f, '.yaml');
@@ -171,7 +224,13 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents) {
     for (const m of sources[f].matchAll(/\{\{skill:([\w-]+)\}\}/g)) {
       if (!workflowSkills.includes(m[1])) throw new Error(`${f}: skill ${m[1]} is not in archon.workflowSkills`);
     }
-    let text = expandRounds(models ? applyModels(sources[f], models[name(f)], provider) : sources[f], f);
+    let source = sources[f];
+    if (models) {
+      const fb = sessionFallback(source, models[name(f)]);
+      source = applyModels(fb.text, models[name(f)], provider);
+      if (fb.fallbacks.length) sessionFallbacks[name(f)] = fb.fallbacks;
+    }
+    let text = expandRounds(source, f);
     text = text
       .replace(/\{\{skill:([\w-]+)\}\}/g, (_, s) => (provider === 'codex' ? `$${s}` : `the ${s} skill`))
       .replace(/^(\s*)#hb-claude (.*)\n/gm, (_, indent, rest) => (provider === 'claude' ? `${indent}${rest}\n` : ''))
@@ -180,9 +239,10 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents) {
         return tokens[k];
       });
     gates[name(f)] = checkGateRules(f, text);
+    sessions[name(f)] = checkSessionRules(f, text);
     writeFile(path.join(dir, f), text);
   }
-  return { gates, models };
+  return { gates, models, sessions, sessionFallbacks };
 }
 
 export async function buildRelease(dir, { bump, outDir, recovery = false } = {}) {
@@ -254,6 +314,8 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
 
   const builder = builderIdentity();
   let gates = {};
+  let sessions = {};
+  let sessionFallbacks = {};
   let models;
   let modelSource = null;
   let modelSetIgnored;
@@ -279,7 +341,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
       release: id, lockFingerprint: lock.fingerprint, provider: manifest.archon.provider,
       model: manifest.archon.model, effort: manifest.archon.effort, ...(modelSource && { modelSource }),
     });
-    ({ gates, models } = renderWorkflows(manifest, tmp, {
+    ({ gates, models, sessions, sessionFallbacks } = renderWorkflows(manifest, tmp, {
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
       releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
     }, mapping, agents));
@@ -289,7 +351,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
   writeJson(path.join(tmp, LOCK), lock);
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
-    components, plugins, skills, tools, gates, agents, backlog,
+    components, plugins, skills, tools, gates, sessions, sessionFallbacks, agents, backlog,
     archon: models ? { ...manifest.archon, models, modelSource, providers: [...new Set([manifest.archon.provider, ...Object.values(models).flatMap((w) => Object.values(w).map((m) => m.provider))])] } : manifest.archon,
   });
   const source = { ...(modelSource && { modelSource }), ...(modelSetIgnored && { modelSetIgnored }) };
@@ -297,11 +359,11 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
     const existing = readJson(path.join(out, 'release.json'));
     fs.rmSync(tmp, { recursive: true, force: true });
     if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
-    return { id, dir: out, diff, unchanged: true, ...source };
+    return { id, dir: out, diff, unchanged: true, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };
   }
   if (!recovery) writeFile(path.join(dir, '.harness/.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);
-  return { id, dir: out, diff, unchanged: false, ...source };
+  return { id, dir: out, diff, unchanged: false, sessionFallbacks, ...source };
 }
 
 // Built-in and component grooming rules share one id space.

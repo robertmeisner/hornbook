@@ -55,13 +55,23 @@ export const BUILTIN = [
     const { chars, budget, over } = taskSize({ ...t, title: t.meta.title }, hb);
     return over && b.derived(t.id).stage !== 'DONE' ? [`run text is ${chars} characters, over the budget of ${budget}; split or tighten it before its next run`] : [];
   } },
-  { id: 'overlap', check: (t, b) => {
+  { id: 'overlap', check: (t, b, c) => {
     const mine = pathClaim(b, t.id);
     if (!mine) return [];
+    const { exclusive } = parallelSettings(c);
     return [...b.tasks.keys()].filter((o) => o !== t.id).flatMap((o) => {
       const other = pathClaim(b, o);
-      return other && pathsOverlap(mine.paths, other.paths) ? [`claimed paths overlap ${o}`] : [];
+      return other && pathOverlap(mine.paths, other.paths, exclusive).blocking.length ? [`claimed paths overlap ${o}`] : [];
     });
+  } },
+  // Unclaimed tasks up to READY should name the files they change, not whole folders.
+  { id: 'coarse-paths', check: (t, b) => {
+    const d = b.derived(t.id);
+    if (d.claim || STAGE[d.stage] > STAGE.READY) return [];
+    return (t.meta.paths ?? []).filter((raw) => {
+      const { s, key, star } = entry(raw);
+      return key === '' || star || /^[^/]+\/+$/.test(s) || /^[a-z][^/.]*$/.test(key);
+    }).map((raw) => `${raw} covers a whole folder; list the files the task changes and adds`);
   } },
   { id: 'ready-invalidated', check: (t, b) => {
     const { valid } = countedReceipts(b, t.id);
@@ -92,19 +102,117 @@ export const BUILTIN = [
 ];
 
 
-// A retained claim stops reserving its paths once the task's current derived stage is past review.
+// A task is in flight while its active claim holds its paths: its derived stage is before VERIFY. From VERIFY on
+// the work only waits for integration, so the claim stays visible but holds no paths and does not count.
 const FREES_PATHS = new Set(['VERIFY', 'ACCEPTANCE', 'DONE']);
 export function pathClaim(model, id) {
   const d = model.derived(id);
   return FREES_PATHS.has(d.stage) ? null : d.claim;
 }
 
-export function pathsOverlap(a = [], b = []) {
-  const norm = (p) => p.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
-  return a.some((x) => b.some((y) => {
-    const [p, q] = [norm(x), norm(y)];
-    return !p || !q || p === q || p.startsWith(`${q}/`) || q.startsWith(`${p}/`);
-  }));
+export const PARALLEL_DEFAULTS = { max: 3, exclusive: ['package.json', 'package-lock.json', 'harness.json', 'harness.lock.json'] };
+
+// The backlog-wide parallel settings in the ledger's hb.json, with defaults; an invalid value names its key.
+export function parallelSettings(hb = {}) {
+  const p = hb.parallel ?? {};
+  if (typeof p !== 'object' || Array.isArray(p)) throw new Error('hb.json parallel must be an object with max and exclusive');
+  const { max = PARALLEL_DEFAULTS.max, exclusive = PARALLEL_DEFAULTS.exclusive } = p;
+  if (!Number.isInteger(max) || max < 1) throw new Error(`hb.json parallel.max must be a positive integer, not ${JSON.stringify(max)}`);
+  if (!Array.isArray(exclusive) || exclusive.some((x) => typeof x !== 'string')) throw new Error(`hb.json parallel.exclusive must be an array of strings, not ${JSON.stringify(exclusive)}`);
+  return { max, exclusive };
+}
+
+// One paths entry, on the string alone. key: the normalised path, '' for the repository root; an entry with `*` stands
+// for the folder holding its first `*`. file: the entry names one file (no `*`, no trailing `/`, and a `.` after the
+// first character of its last segment), so `.github` and `Makefile` are folders.
+function entry(raw) {
+  const s = String(raw).replace(/\\/g, '/').replace(/^\.\//, '');
+  let key = s.replace(/\/+$/, '');
+  if (key === '.') key = '';
+  const star = key.indexOf('*');
+  if (star >= 0) key = key.slice(0, Math.max(0, key.lastIndexOf('/', star)));
+  const file = key !== '' && star < 0 && !s.endsWith('/') && key.split('/').at(-1).indexOf('.', 1) > 0;
+  return { s, key, star: star >= 0, file };
+}
+
+// Graded overlap of two path lists. The root, a folder, a folder prefix, or the same file on the exclusive list blocks;
+// the same file elsewhere is shared, because integration lands the tasks one at a time and merges it.
+// Returns { blocking: [[x, y]...], shared: [x...] } with the entries as `a` writes them.
+export function pathOverlap(a = [], b = [], exclusive = PARALLEL_DEFAULTS.exclusive) {
+  const only = new Set(exclusive.map((x) => entry(x).key));
+  const blocking = [], shared = [];
+  for (const x of a) for (const y of b) {
+    const [p, q] = [entry(x), entry(y)];
+    if (p.key && q.key && p.key !== q.key && !p.key.startsWith(`${q.key}/`) && !q.key.startsWith(`${p.key}/`)) continue;
+    if (p.key && p.key === q.key && p.file && q.file && !only.has(p.key)) shared.push(x);
+    else blocking.push([x, y]);
+  }
+  return { blocking, shared };
+}
+
+// Refusals are gate answers; next() moves on to another task only for these.
+export const refuse = (message) => Object.assign(new Error(message), { refusal: true });
+
+export const byOrdinal = (model) => [...model.tasks.values()].sort((a, b) => (a.meta.ordinal ?? 1e9) - (b.meta.ordinal ?? 1e9) || (a.id < b.id ? -1 : 1));
+
+// The claims that hold paths (the tasks in flight), as overlap holders, in ordinal order.
+export const pathHolders = (model) => byOrdinal(model).flatMap((t) => {
+  const c = pathClaim(model, t.id);
+  return c ? [{ id: t.id, paths: c.paths ?? [], by: `claimed by ${c.actor.id}` }] : [];
+});
+
+// The claim rules that need no git, shared by claim, next and next --parallel; the first that fails throws a refusal.
+// A null actor is an agent from the pool. Returns the files shared with holders: [{ path, with }].
+export function claimChecks(model, t, actor, holders, exclusive) {
+  const id = t.id;
+  const d = model.derived(id);
+  if (!d.claim && STAGE[d.stage] >= STAGE.VERIFY) throw refuse(`${id} is ${d.stage}; finished work needs no claim`);
+  const ready = d.gates.find((g) => g.into === 'READY');
+  if (!ready?.ok) throw refuse(`${id} is not READY: ${ready?.reasons.join('; ')}`);
+  if (d.condition === 'PAUSED') throw refuse(`${id} is paused`);
+  const implementing = d.gates.find((g) => g.into === 'IMPLEMENTING');
+  const depProblems = (implementing?.reasons ?? []).filter((r) => r.startsWith('dependency'));
+  if (depProblems.length) throw refuse(`${id}: ${depProblems.join('; ')}`);
+  const current = d.claim;
+  if (current && current.actor.id !== actor?.id) throw refuse(`${id} is claimed by ${current.actor.id} since ${current.at}`);
+  if (current && current.actor.session && current.actor.session !== actor.session && actor.session !== 'unknown') throw refuse(`${actor.id} already holds ${id} from session ${current.actor.session}`);
+  const shared = [];
+  for (const h of holders) {
+    if (h.id === id) continue;
+    const o = pathOverlap(t.meta.paths ?? [], h.paths, exclusive);
+    if (o.blocking.length) throw refuse(`${id} paths overlap ${h.id}, ${h.by}`);
+    for (const p of o.shared) shared.push({ path: p, with: h.id });
+  }
+  const who = actor?.id ?? 'a pool agent';
+  if (!current && !['pool:any', 'pool:agents'].includes(t.meta.implementer) && !(actor && t.meta.implementer.split(',').map((s) => s.trim()).includes(actor.id))) throw refuse(`${who} does not match implementer ${t.meta.implementer}`);
+  if (!current && t.meta.implementer === 'pool:agents' && actor?.kind === 'human') throw refuse('this task is for agents');
+  return shared;
+}
+
+// The proposal of next --parallel: up to n unclaimed READY tasks, in ordinal order, that pass every claim rule and do not
+// block each other, capped by max minus the tasks in flight. Every candidate runs through all checks; one that passes
+// after the proposal is full is skipped with "no free slot".
+export function proposeSet(model, actor, n, { max, exclusive }) {
+  const claims = pathHolders(model);
+  const inFlight = claims.map((c) => c.id);
+  const free = Math.max(0, max - inFlight.length);
+  const limit = Math.min(n, free);
+  const tasks = [], skipped = [];
+  for (const t of byOrdinal(model)) {
+    const d = model.derived(t.id);
+    if (d.claim || d.stage !== 'READY') continue;
+    try {
+      const proposed = tasks.map((p) => ({ id: p.id, paths: p.paths, by: 'proposed in this set' }));
+      const shared = claimChecks(model, t, actor, [...claims, ...proposed], exclusive);
+      if (tasks.length >= limit) skipped.push({ id: t.id, reason: 'no free slot' });
+      else tasks.push({ id: t.id, title: t.meta.title, paths: t.meta.paths ?? [], shared });
+    } catch (e) {
+      if (!e.refusal) throw e;
+      skipped.push({ id: t.id, reason: e.message });
+    }
+  }
+  const reason = tasks.length ? null : free === 0 ? `parallel.max ${max} reached; in flight: ${inFlight.join(', ') || 'none'}` : 'no task qualifies';
+  return { max, inFlight, free, reason, tasks, skipped };
 }
 
 export function leaseOf(list, valid, legacy, hb, now) {

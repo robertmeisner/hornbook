@@ -7,7 +7,7 @@ Drafters and reviewers of a backlog task use these meanings.
 - **baseline:** the branch or commit the implementation starts from. A branch name is enough. The claim records the exact commit when work starts, so a branch that moves before the claim is not a finding.
 - **integration:** the branch the finished work lands in.
 - **environment:** where the acceptance checks run.
-- **paths:** the files and folders the implementer may change. Two active claims may not overlap.
+- **paths:** the exact files the task changes and the new files it adds, one per entry. Name a folder only when the task creates it, and write it with a trailing `/`. Prefer adding a new test file to editing a shared one. Two claims may share an exact file, which integration merges one task at a time. A folder, the root, an entry with `*`, or a file on the backlog's exclusive list (`package.json` by default) blocks every claim that touches it. Reviewers flag entries that cover the whole repository or a whole top-level folder (`test`, `src/`, `*.md`); `groom` reports them as `coarse-paths`.
 - **permissions:** what the implementer may do beyond editing `paths` and running the project's checks. Examples are network access, pushes, deployment, spend and external services. "Local remote push only" means the implementer may push the task branch to the project's own origin and nothing else.
 - **po, owner, coordinator, implementer:** actor ids. `pool:agents` means any agent may claim the task.
 - **Owner questions:** a decision only the PO or owner can make, such as authority, spend or a scope trade-off. These go in Open Questions as `- [ ] material: owner: <question>`. They are not findings: the PO answers them at the decision step.

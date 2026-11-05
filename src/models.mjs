@@ -14,7 +14,7 @@ export function readModels(dir) {
   const file = path.join(dir, MODELS_FILE);
   if (!exists(file)) return null;
   const entries = [];
-  fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').split('\n').forEach((raw, i) => {
+  fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n').forEach((raw, i) => {
     const line = i + 1;
     const text = raw.trimEnd();
     const fail = (msg) => { throw new Error(`${MODELS_FILE}:${line}: ${msg}`); };

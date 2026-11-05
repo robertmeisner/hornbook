@@ -232,7 +232,7 @@ hb upgrade
 
 1. It checks for newer versions of every component, within their pinned limits.
 2. It builds a new release.
-3. It checks the release in a throwaway project, with real Claude Code and Archon validation.
+3. It checks the release in a throwaway project, with real Claude Code and Archon validation. A release that pins no Archon tool fails this check with "the release pins no Archon tool".
 4. Only if the check passes, it makes the new release active.
 
 Review the changes, then commit and push.
@@ -272,7 +272,7 @@ harness-groom.grill-structure: codex/gpt-6.1-sol medium
 harness-adjudicate.propose: codex/gpt-6.1-sol high
 ```
 
-**Format.** Each line is one `key: value` pair, with no indentation. Blank lines and comment lines that start with `#` are allowed. A value may be wrapped in single or double quotes. Nothing else is accepted: no nesting, lists, anchors, multi-line values or trailing comments. `hb build` fails on such a line and names the file and line number.
+**Format.** Each line is one `key: value` pair, with no indentation. A UTF-8 byte-order mark at the start of the file, which some Windows editors add, is ignored. Blank lines and comment lines that start with `#` are allowed. A value may be wrapped in single or double quotes. Nothing else is accepted: no nesting, lists, anchors, multi-line values or trailing comments. `hb build` fails on such a line and names the file and line number.
 
 **Keys.**
 - `default` is required. It applies to every AI step that no other key selects.

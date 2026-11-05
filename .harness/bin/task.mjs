@@ -3,6 +3,7 @@
 // Run it as a program, or call runSync() or run() to run one command in the calling process.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
@@ -11,6 +12,7 @@ import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, pathHolders, proposeSet, refuse } from './lib/groom.mjs';
 import { STAGE, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
+import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, adjudicationRequest, callJev, codeFilesAt, requestSize } from './lib/jev.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run']);
@@ -44,7 +46,7 @@ function harness() {
 // --- arguments ---
 
 function parseArgs(argv) {
-  const opts = { _: [], stage: [], claim: [] };
+  const opts = { _: [], stage: [], claim: [], image: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
@@ -363,6 +365,72 @@ const commands = {
     const findings = d.open[subject].map(({ deferred, ...f }) => f);
     print(opts, { id: t.id, stage: d.stage, condition: d.condition, subject, taskVersion: t.version, ledger: model.commit, findings },
       (x) => x.findings.map((e) => `${e.severity.padEnd(8)} ${e.receipt}#${e.finding} ${e.text}`).join('\n') || `no open material ${subject} findings`);
+  },
+
+  // Asks Jev for a second opinion on the open findings or on acceptance. It advises and writes nothing.
+  'jev-check'(opts) {
+    const id = opts._[0];
+    const mode = opts.for;
+    if (!id || !['adjudication', 'acceptance'].includes(mode)) throw new Error('usage: jev-check <id> --for adjudication|acceptance [--subject task|code] [--image FILE ...] [--json]');
+    const images = opts.image ?? [];
+    if (images.length && mode !== 'acceptance') throw new Error('--image takes PNG or JPEG files for --for acceptance');
+    const files = images.map((p) => path.resolve(call.cwd, p));
+    for (const f of files) if (!/\.(?:png|jpe?g)$/i.test(f)) throw new Error('--image takes PNG or JPEG files for --for acceptance');
+    if (!fs.existsSync(path.join(call.project, '.archon/workflows/harness/.shared/jev.json'))) throw new Error('Jev is off in this project; set "jev": true in harness.json');
+    const model = load(opts);
+    const t = task(model, id);
+    const ledger = model.commit;
+    const textAt = (file) => git(call.project, ['show', `${ledger}:${file}`]).out;
+    let request, route, findings, criteria;
+    if (mode === 'adjudication') {
+      const d = model.derived(id);
+      const subject = selectSubject(d.stage, opts.subject);
+      const open = d.open[subject];
+      if (!open.length) throw new Error(`${id} has no open material ${subject} findings`);
+      const taskRef = `${ledger}:${t.file}`;
+      findings = open.map((f) => {
+        const source = { ref: `${ledger}:${f.receipt}`, text: textAt(f.receipt) };
+        const candidates = [{ ref: taskRef, text: t.raw }, source];
+        if (subject === 'code') for (const x of codeFilesAt(call.project, f.head, f.text)) candidates.push({ ref: `${f.head}:${x.path}`, text: x.text });
+        return { receipt: f.receipt, finding: f.finding, severity: f.severity, text: f.text, source, candidates };
+      });
+      ({ request } = adjudicationRequest({ goal: 'Propose one disposition (accepted, rejected or deferred) for every open finding, citing the evidence that settles it.', task: { ref: taskRef, text: t.raw }, findings }));
+      route = 'decide';
+    } else {
+      const { valid } = countedReceipts(model, id);
+      if (!valid.some((r) => r.type === 'verify')) throw new Error(`${id} has no verify receipt to check`);
+      criteria = t.sections.acceptance;
+      if (!criteria.length) throw new Error(`${id} has no acceptance criteria to check`);
+      const receipts = valid.filter((r) => ['verify', 'review', 'recheck'].includes(r.type))
+        .map((r) => ({ ref: `${ledger}:${r.file}`, type: r.type, text: textAt(r.file) }));
+      const pictures = files.map((f) => ({ ref: f, format: /\.png$/i.test(f) ? 'png' : 'jpeg', data_base64: fs.readFileSync(f).toString('base64') }));
+      ({ request, route } = acceptanceRequest({
+        goal: 'Say whether each acceptance criterion is met by the task, its final summary and the receipts in state, citing the reference that best shows it.',
+        task: { ref: `${ledger}:${t.file}`, text: t.raw },
+        summary: t.sections.summary,
+        criteria: criteria.map((c) => ({ text: c.text })),
+        receipts,
+        images: pictures,
+      }));
+    }
+    const size = requestSize(request);
+    if (size > MAX_REQUEST_CHARS) throw new Error(`Jev call failed: the request is ${size} characters, over the limit of ${MAX_REQUEST_CHARS}`);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-jev-'));
+    let res;
+    try {
+      const file = path.join(dir, 'request.json');
+      fs.writeFileSync(file, `${JSON.stringify(request, null, 2)}\n`);
+      res = callJev(route, file, call.env);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    if (!res.ok) throw new Error(`Jev call failed: ${res.cause}`);
+    if (typeof res.model !== 'string' || !res.model.trim()) throw new Error('Jev call failed: Jev answered without naming its model');
+    const decisions = mode === 'adjudication' ? adjudicationAnswers(findings, res.decisions) : acceptanceAnswers(criteria, res.decisions);
+    const lines = mode === 'adjudication'
+      ? decisions.map((d) => `${d.receipt}#${d.finding}: ${d.disposition} (${d.status} p=${d.probability}) cites ${d.reference}`)
+      : decisions.map((d) => `#${d.n}: ${d.met ? 'met' : 'not met'} (${d.status} p=${d.probability}) cites ${d.reference}`);
+    print(opts, { id: t.id, model: res.model, route, decisions }, [`Jev ${res.model}`, ...lines].join('\n'));
   },
 
   // Records the coordinator's confirmation of an adjudication proposal. Every check runs again on each write attempt.
@@ -749,6 +817,8 @@ const HELP = `usage: task.mjs <command> [args]
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
   record-batch --file batch.json       several receipts in one commit, idempotent per run and node
   findings <id> [--subject task|code]  open material findings an adjudication weighs (read only)
+  jev-check <id> --for adjudication|acceptance [--image FILE ...] [--json]
+                                       ask Jev for a second opinion; writes nothing (read only)
   adjudicate <id> --run R --subject S --proposal F --digest D --artifacts DIR
                                        record a confirmed harness-adjudicate proposal (coordinator)
   ready <id> --channel "<PO words>" [--decline]

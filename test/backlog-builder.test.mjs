@@ -112,6 +112,11 @@ test('built harness-groom and harness-task pass each gate call its round number,
   }
   assert.match(node(groom, 'draft-r1'), /Do not run the scripts in \.archon\/workflows\/harness\/\.shared\//);
   for (const yaml of [groom, task]) assert.doesNotMatch(yaml, /\{\{\w+\}\}/, 'every token is rendered');
+  // The Language rule reaches the policy files and, through systemPrompt, each node.
+  const language = /^- Language: write task text, findings, receipts, commit messages, code comments and documents in the language of the task and repository you work in/m;
+  assert.match(fs.readFileSync(path.join(built.dir, 'policy.md'), 'utf8'), language);
+  assert.match(fs.readFileSync(shared('policy.md'), 'utf8'), language);
+  for (const [yaml, id] of [[task, 'review-r1'], [groom, 'draft-r1']]) assert.ok(node(yaml, id).includes('in the language of the task and repository you work in'), `${id} carries the Language rule`);
   // The nodes that write or check tests name the hb-testing skill, rendered for each provider.
   m.archon.provider = 'claude';
   writeJson(path.join(b, 'harness.json'), m);

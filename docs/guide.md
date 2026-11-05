@@ -39,7 +39,7 @@ components ──► hb build ──► release ──► hb activate ──► 
 | **Manifest** (`harness.json`) | Your project's list of components and settings. It builds on a shared default profile. |
 | **Release** | A built, numbered harness that never changes once built. It is named after your project and the version in `harness.json`, for example `my-project-0.1.0`. |
 | **Active harness** | The release your project currently uses. Only commands that activate a release change it: `hb apply`, `hb install`, `hb activate`, `hb upgrade` and `hb rollback`. |
-| **Policy** | The one set of working rules every agent receives, for example "questions to people carry context" and "evidence names the command that was run". |
+| **Policy** | The one set of working rules every agent receives, for example "questions to people carry context", "evidence names the command that was run" and "write in the task's language". |
 | **Workflow** | A fixed sequence of steps that Archon runs, for example `harness-task`: plan, design review, implement, review, fix, re-review. |
 | **Gate** | A check a workflow or task must pass before it moves on. A failing gate blocks; it is never skipped. |
 | **Backlog** | The shared task list. It lives on its own git branch, `hb/backlog`, and appears as the `backlog/` folder in your project. |

@@ -42,6 +42,13 @@ function verify(release, digest) {
   console.log(`harness ${release} verified`);
 }
 
+// The slow lines of one result, from its recorded fields and the budget recorded with them.
+function slow(r) {
+  const s = (ms) => (ms / 1000).toFixed(1);
+  if (r.slowCheck) console.log(`slow check ${r.name}: ${s(r.durationMs)} s, budget ${String(r.testBudget?.suiteSeconds)} s`);
+  for (const f of r.slowFiles ?? []) console.log(`slow test file ${f.file}: ${s(f.ms)} s, budget ${String(r.testBudget?.fileSeconds)} s`);
+}
+
 // A result is reusable only for the same committed tree, checks and release, on a clean worktree, after a pass.
 function checks(outDir, step = null, flag) {
   if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
@@ -59,18 +66,37 @@ function checks(outDir, step = null, flag) {
   if (flag === '--reuse' && key && list.length && Array.isArray(prev) && prev.length === list.length && prev.every((r) => r?.exitCode === 0 && r.key === key)) {
     fs.writeFileSync(file, JSON.stringify(prev.map((r) => ({ ...r, reused: true })), null, 2));
     console.log(`checks key ${key} reused from ${prev[0].step}`);
-    for (const r of prev) console.log(`reused ${r.name} (${r.command})`);
+    for (const r of prev) { console.log(`reused ${r.name} (${r.command})`); slow(r); }
     return;
   }
   console.log(`checks key ${key ?? 'none'}`);
+  // Time budgets only report; they never change an exit code or the key. test-budget.json is not in the key.
+  let budget = {};
+  try { budget = readJson(`${SHARED}/test-budget.json`); } catch {}
+  const on = (s) => typeof s === 'number' && s > 0;
+  const reporter = pathToFileURL(path.join(import.meta.dirname, 'file-times.mjs')).href;
+  const flags = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=${reporter} --test-reporter-destination=stdout`;
+  const env = on(budget.fileSeconds) ? { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') } : process.env;
   const results = [];
   for (const [name, command] of list) {
-    const res = spawnSync(command, { shell: true, encoding: 'utf8', maxBuffer: 1 << 28 });
+    const t = performance.now();
+    const res = spawnSync(command, { shell: true, encoding: 'utf8', maxBuffer: 1 << 28, env });
+    const durationMs = Math.round(performance.now() - t);
     const log = path.join(outDir, `check-${name}.log`);
-    fs.writeFileSync(log, `${res.stdout ?? ''}${res.stderr ?? ''}`);
-    results.push({ name, command, exitCode: res.status, log, head, tree, key, step, reused: false });
+    const text = `${res.stdout ?? ''}${res.stderr ?? ''}`;
+    fs.writeFileSync(log, text);
+    // Read only the lines of the reporter the gate added; the last line for a path is the gate's own.
+    const fileMs = {};
+    if (env !== process.env) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);
+    const slowCheck = on(budget.suiteSeconds) && durationMs > budget.suiteSeconds * 1000;
+    const slowFiles = on(budget.fileSeconds) ? Object.entries(fileMs).filter(([, ms]) => ms > budget.fileSeconds * 1000).sort((a, b) => b[1] - a[1]).map(([file, ms]) => ({ file, ms })) : [];
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles };
+    // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
+    if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
+    results.push(r);
     console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${command})`);
-    if (res.status !== 0) console.log(fs.readFileSync(log, 'utf8').slice(-2000));
+    slow(r);
+    if (res.status !== 0) console.log(text.replace(/^# hb-test-file .*\r?\n?/gm, '').slice(-2000));
   }
   fs.writeFileSync(file, JSON.stringify(results, null, 2));
   if (!list.length) die('set checks in harness.json');

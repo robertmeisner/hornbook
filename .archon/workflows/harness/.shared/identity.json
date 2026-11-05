@@ -1,8 +1,8 @@
 {
-  "release": "dev-harness-0.12.15",
+  "release": "dev-harness-0.12.16",
   "lockFingerprint": "ef9d7df72cd4b446313c5784c1b3893dcb014a7349158233a24f7632604153ad",
   "provider": "claude",
   "model": "opus",
   "effort": "high",
-  "modelSource": "workflow-models.yaml"
+  "modelSource": "set:deepseek-only"
 }

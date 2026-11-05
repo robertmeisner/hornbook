@@ -443,3 +443,9 @@ Node processes were counted with `test/count-node.mjs`, using a copy kept outsid
 | After (8c605d6) | 391 | 195 | 367,632 | 373,663 |
 
 The process count fell by 70%. The duration barely changed: both after runs are faster than the slower before run and slower than the faster one. No duration limit applies to DH-78; the change is kept for the processor time it frees. The summed durations of the individual tests agree: 6,404 s and 5,671 s before, 5,894 s and 6,120 s after. Most of the suite's time is spent in the git processes the tests start, and test files run in parallel, so removing Node start-ups mostly frees processor time instead of shortening the run. One file on its own did get faster: test/backlog-cache.test.mjs took 350,821 ms inside the before run and 65,766 ms when run alone after the change.
+
+## Model switches
+
+Kept by hand: keep this section when the run-cost tables above are regenerated.
+
+- 2026-11-05: dev-harness switched from the `mix` mapping (Codex gpt-6.1-sol for review, design review, grills and adjudication proposals; Claude Opus for the rest) to the `deepseek-only` set, so every AI step runs on `claude/deepseek-flash` (DeepSeek-V4.1-Flash-1017) through DeepSeek's Anthropic-compatible API (DH-95, Robert: "chce bys zaczal uzywac potem deepseek 4.1 flash (latest) do wykonywania nodeow"). Runs before this date are on `mix`. The test run before the switch (scratch project, run ddb31044, one groom round, four AI steps, 1.73M input tokens of which 1.60M were cache reads) cost US$0.01 on the DeepSeek balance. Claude spend figures above cover only Anthropic; DeepSeek spend is read from the DeepSeek balance.

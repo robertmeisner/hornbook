@@ -1,6 +1,0 @@
-default: claude/opus high
-harness-task.design-review: codex/gpt-6.1-sol high
-harness-task.review: codex/gpt-6.1-sol high
-harness-groom.grill-risk: codex/gpt-6.1-sol high
-harness-groom.grill-structure: codex/gpt-6.1-sol medium
-harness-adjudicate.propose: codex/gpt-6.1-sol high

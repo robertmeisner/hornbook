@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { NORMATIVE_SECTIONS, SECTIONS, openQuestions } from './format.mjs';
+import { NORMATIVE_SECTIONS, SECTIONS, openQuestions, taskSize } from './format.mjs';
 import { STAGE, activeClaim, countedReceipts, lastActivity } from './state.mjs';
 
 const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']);
@@ -50,6 +50,10 @@ export const BUILTIN = [
     const ac = t.sections.acceptance.length, steps = t.sections.plan.split('\n').filter((l) => /^\s*(\d+\.|-)\s/.test(l)).length;
     const maxAc = c.maxCriteria ?? 15, maxSteps = c.maxPlanSteps ?? 20;
     return ac > maxAc || steps > maxSteps ? [`${ac} criteria and ${steps} plan steps; consider splitting`] : [];
+  } },
+  { id: 'over-budget', check: (t, b, hb) => {
+    const { chars, budget, over } = taskSize({ ...t, title: t.meta.title }, hb);
+    return over && b.derived(t.id).stage !== 'DONE' ? [`run text is ${chars} characters, over the budget of ${budget}; split or tighten it before its next run`] : [];
   } },
   { id: 'overlap', check: (t, b) => {
     const mine = pathClaim(b, t.id);

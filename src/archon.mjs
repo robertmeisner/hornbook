@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { runMessage } from '../components/backlog/lib/format.mjs';
 import { readActive, readLedger, releasePath, surfaceFiles, verifyReused } from './project.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, writeJson } from './util.mjs';
@@ -107,15 +108,6 @@ const taskScript = (project, args, opts = {}) => {
   if (!res.ok) throw new Error(`task ${args[0]}: ${res.stderr.trim()}`);
   return args.includes('--json') ? JSON.parse(res.stdout) : res.stdout;
 };
-
-// The run message for a backlog task: its normative content and the batch baseline the review must cover.
-function taskMessage(show, status, extra) {
-  const s = show.sections;
-  const list = (items) => items.map((i, n) => `${n + 1}. ${i.text}`).join('\n');
-  return [`Backlog task ${show.id} (version ${show.version.slice(0, 12)}): ${show.meta.title}`,
-    `Batch baseline: ${status.batchBaseline}`, `Outcome:\n${s.description}`, `Scope:\n${s.scope}`, `Excluded:\n${s.excluded}`,
-    `Acceptance criteria:\n${list(s.acceptance)}`, `Definition of done:\n${list(s.dod)}`, `Plan:\n${s.plan}`, extra ? `Coordinator notes: ${extra}` : ''].filter(Boolean).join('\n\n');
-}
 
 // Ledger commits made while a run was going, with their recorded actors; other agents may write too.
 function ledgerTip(project) {
@@ -229,9 +221,12 @@ export function preflightRun(project, workflow, message, { noWorktree, task, act
     if (!status.claim || status.claim.actor.id !== actor) throw new Error(`${task} must be claimed by ${actor} before a run (claim: ${status.claim?.actor.id ?? 'none'})`);
     const show = taskScript(project, ['show', task, '--json']);
     if (!noWorktree) checkTaskBranch(project, task, { integration: show.meta.integration || 'main', claimBaseline: status.claim.baseline, actor });
-    message = taskMessage(show, status, message);
+    message = runMessage({ id: show.id, version: show.version, title: show.meta.title, sections: show.sections }, { batchBaseline: status.batchBaseline, notes: message });
     base = `hb/task/${task}`;
   } else if (task && workflow !== ADJUDICATE) message = `${task} ${message ?? ''}`.trim();
+  // The message is one command-line argument; Windows caps a command line near 32K characters.
+  const length = (message ?? '').length;
+  if (length > 24000) throw new Error(`the run message is ${length} characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it`);
   return { message, base };
 }
 
@@ -250,8 +245,6 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   const bin = archonBin(project);
   const before = new Set(archonJson(project, ['workflow', 'runs']).runs.map((r) => r.id));
   const where = noWorktree ? ['--no-worktree'] : ['--branch', branch ?? `hb/${workflow}-${Date.now()}`, '--base', base];
-  // The message is one command-line argument; Windows caps a command line near 32K characters.
-  if (message.length > 24000) throw new Error(`the run message is ${message.length} characters; shorten the task text`);
   const ledgerBefore = ledgerTip(project);
   const log = path.join(project, '.harness', `last-run-${process.pid}.log`);
   let runId = null;
@@ -388,6 +381,9 @@ const GRILLS = ['grill-structure', 'grill-risk'];
 const ROUND = /^[1-9]\d*$/;
 // Raw bytes, as gate.mjs hashes them; hashFile would normalise line endings.
 const hash32 = (f) => sha256(fs.readFileSync(f)).slice(0, 32);
+// The split drafts as gate.mjs hashes them: 1.md..m.md in order, each by its raw-byte hash; other names never match.
+const splitHash = (dir, names) => (names.every((f, i) => f === `${i + 1}.md`)
+  ? sha256(names.map((f) => `${f}\0${hash32(path.join(dir, f))}\n`).join('')).slice(0, 32) : null);
 const jsonOrNull = (f) => { try { return readJson(f, null); } catch { return null; } };
 
 // Round files are written inside the run, where any node could write or renumber them, so each round must
@@ -414,6 +410,12 @@ export function roundProblems(nodes, artifacts, status) {
     else {
       if (line[1] !== round.version) add(n, `round.json version ${round.version} is not ${line[1]}, which ${check} printed`);
       if (!exists(at('proposal.md')) || hash32(at('proposal.md')) !== line[2]) add(n, `proposal.md does not match the hash ${check} printed`);
+      const split = output(check).match(new RegExp(`^round ${n}: split ([0-9]+) sha256 ([0-9a-f]{32})$`, 'm'));
+      const drafts = readDir(at('split'));
+      if (drafts.length && !split) add(n, `split/ has ${drafts.length} draft(s), but ${check} printed no split line`);
+      else if (split && !drafts.length) add(n, `${check} printed ${split[1]} split draft(s), but split/ is empty`);
+      else if (split && Number(split[1]) !== drafts.length) add(n, `split/ has ${drafts.length} draft(s), but ${check} printed ${split[1]}`);
+      else if (split && splitHash(at('split'), drafts) !== split[2]) add(n, `split/ does not match the hash ${check} printed`);
     }
     const save = `save-grills-r${n}`;
     const printed = new Map(done(save) ? [...output(save).matchAll(new RegExp(`^(${GRILLS.join('|')}) round ${n} sha256 ([0-9a-f]{32})$`, 'gm'))].map((m) => [m[1], m[2]]) : []);

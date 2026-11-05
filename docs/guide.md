@@ -142,6 +142,8 @@ Every command that changes the backlog names who is making the change, with `--a
    hb task ready APP-1 --channel "<your words>" --as human:you
    ```
 
+   **Task size budget.** Every agent step re-reads the whole task, so a task's run text, the message `hb run` hands the workflow, has a budget of 20,000 characters. Set another budget with `maxRunChars` in the ledger's `hb.json`; a new ledger gets `"maxRunChars": 20000`, and a value that is not a positive integer makes `show`, `groom` and `ready` fail. `hb task show APP-1 --json` reports the task's `size` (characters, budget and its three largest sections). `hb task ready` refuses to approve a task over the budget with `task: APP-1 run text is <n> characters, over the budget of <budget>; largest sections: ...; tighten it or split it`; a decline is still recorded. `hb task groom` lists each unfinished task over the budget under the rule `over-budget`. The grooming workflow measures every draft: an over-budget draft gets a `SIZE` blocker and the round does not settle. When a task cannot fit, the drafter splits it into a short parent and child drafts, each within the budget; the coordinator creates the children with `hb task new`, links each to the parent with `parent_task_id`, and grooms each child.
+
 5. **Implement and review.** An agent that matches `implementer` takes the task with `hb task next --as codex:worker-1` or `hb task claim APP-1 --as codex:worker-1`, and runs:
 
    ```bash

@@ -130,6 +130,8 @@ const git = (...a) => spawnSync('git', a, { encoding: 'utf8' });
 const stdin = () => fs.readFileSync(0, 'utf8');
 const writeJson = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`); };
 const MATERIAL = new Set(['blocker', 'should']);
+// SIZE is the gate's own finding; one a model writes is dropped.
+const notSize = (findings) => (findings ?? []).filter((f) => f.id !== 'SIZE');
 // Raw bytes, no line-ending conversion: the host compares this with the hash it computes from the same file.
 const hash32 = (f) => sha256(fs.readFileSync(f)).slice(0, 32);
 
@@ -200,11 +202,37 @@ function loadTask(outDir, args) {
   console.log(`${id} version ${task.version.slice(0, 12)} at ledger ${task.ledger.slice(0, 12)}`);
 }
 
+const format = () => import(pathToFileURL(path.resolve('.harness/bin/lib/format.mjs')).href);
+const byNumber = (a, b) => parseInt(a, 10) - parseInt(b, 10) || (a < b ? -1 : 1);
+const draftNames = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).sort(byNumber) : []);
+// The split drafts 1.md..m.md in order, each by its raw-byte hash; the host recomputes it from rounds/<n>/split/.
+const splitHash = (dir, names) => sha256(names.map((f) => `${f}\0${hash32(path.join(dir, f))}\n`).join('')).slice(0, 32);
+
+// The run-text budget load-task recorded with the task.
+function budgetOf(outDir) {
+  const budget = readJson(path.join(outDir, 'task.json')).size?.budget;
+  if (!Number.isInteger(budget) || budget <= 0) die('task.json has no size budget');
+  return budget;
+}
+
+// The run-text size of round n's proposal and of each of its split drafts.
+async function roundSizes(outDir, n) {
+  const maxRunChars = budgetOf(outDir);
+  const { parseTask, taskVersion, taskSize } = await format();
+  const dir = path.join(outDir, 'rounds', String(n));
+  const files = [['proposal.md', 'proposal'], ...draftNames(path.join(dir, 'split')).map((f) => [`split/${f}`, `split ${parseInt(f, 10)}`])];
+  return files.map(([name, label]) => {
+    const p = parseTask(fs.readFileSync(path.join(dir, name), 'utf8'));
+    return { name, label, size: taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, sections: p.sections }, { maxRunChars }) };
+  });
+}
+
 // Each round starts when a proposal passes the format check; reviews of that round attach to it.
 async function proposal(outDir, raw) {
   const n = roundCall('check-proposal', raw);
-  const { parseTask, taskVersion } = await import(pathToFileURL(path.resolve('.harness/bin/lib/format.mjs')).href);
+  const { parseTask, taskVersion } = await format();
   const task = readJson(path.join(outDir, 'task.json'));
+  budgetOf(outDir);
   const file = path.join(outDir, 'proposal.md');
   if (!fs.existsSync(file)) die('the drafter wrote no proposal.md');
   const text = fs.readFileSync(file, 'utf8');
@@ -212,46 +240,71 @@ async function proposal(outDir, raw) {
   try { parsed = parseTask(text); } catch (e) { die(`proposal.md is not a task file: ${e.message}`); }
   if (parsed.meta.id !== task.id) die(`proposal.md has id ${parsed.meta.id}, expected ${task.id}`);
   if (parsed.meta.po !== task.meta.po || parsed.meta.owner !== task.meta.owner) die('the proposal must keep the task\'s po and owner');
+  // Split drafts are the children of a task too large to fit its budget: split/1.md, split/2.md, ...
+  const split = path.join(outDir, 'split');
+  const drafts = draftNames(split);
+  drafts.forEach((f, i) => {
+    if (f !== `${i + 1}.md` || !fs.statSync(path.join(split, f)).isFile()) die(`split/${f}: drafts are files named 1.md, 2.md, ... without gaps, and ${i + 1}.md is not there`);
+    let child;
+    try { child = parseTask(fs.readFileSync(path.join(split, f), 'utf8')); } catch (e) { die(`split/${f}: not a task file: ${e.message}`); }
+    if (child.meta.id !== `${task.id}.${i + 1}`) die(`split/${f}: id ${child.meta.id}, expected ${task.id}.${i + 1}`);
+    if (child.meta.po !== task.meta.po || child.meta.owner !== task.meta.owner) die(`split/${f}: a draft must keep the task's po and owner`);
+  });
   const rounds = path.join(outDir, 'rounds');
-  if (fs.existsSync(path.join(rounds, String(n), 'round.json'))) die(`round: round ${n} is already saved`);
+  const dir = path.join(rounds, String(n));
+  if (fs.existsSync(path.join(dir, 'round.json'))) die(`round: round ${n} is already saved`);
   if (n > 1 && !fs.existsSync(path.join(rounds, String(n - 1), 'round.json'))) die(`round: round ${n - 1} is not saved`);
-  fs.mkdirSync(path.join(rounds, String(n)), { recursive: true });
-  fs.copyFileSync(file, path.join(rounds, String(n), 'proposal.md'));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(file, path.join(dir, 'proposal.md'));
+  // The drafts belong to this round only; a later round has drafts only if its drafter writes them again.
+  fs.rmSync(path.join(dir, 'split'), { recursive: true, force: true });
+  if (drafts.length) fs.renameSync(split, path.join(dir, 'split'));
+  else fs.rmSync(split, { recursive: true, force: true });
   fs.rmSync(path.join(outDir, 'round'), { recursive: true, force: true });
   writeJson(path.join(outDir, 'round/round.json'), { n, version: taskVersion(parsed) });
-  writeJson(path.join(rounds, String(n), 'round.json'), { n, version: taskVersion(parsed) });
-  console.log(`round ${n}: proposal version ${taskVersion(parsed)} sha256 ${hash32(path.join(rounds, String(n), 'proposal.md'))}`);
+  writeJson(path.join(dir, 'round.json'), { n, version: taskVersion(parsed) });
+  // The host reads the first two lines from Archon's 200-character output preview; the size lines may be cut off.
+  console.log(`round ${n}: proposal version ${taskVersion(parsed)} sha256 ${hash32(path.join(dir, 'proposal.md'))}`);
+  if (drafts.length) console.log(`round ${n}: split ${drafts.length} sha256 ${splitHash(path.join(dir, 'split'), drafts)}`);
+  for (const { label, size } of await roundSizes(outDir, n)) console.log(`round ${n}: ${label} size ${size.chars} of ${size.budget} characters`);
 }
 
 function saveGrill(outDir, node, raw) {
   const round = currentRound(outDir, roundCall('save-grills', raw));
   const out = JSON.parse(stdin());
-  const data = { node, round: round.n, version: round.version, findings: out.findings ?? [] };
+  const data = { node, round: round.n, version: round.version, findings: notSize(out.findings) };
   const saved = path.join(outDir, 'rounds', String(round.n), `${node}.json`);
   writeJson(path.join(outDir, 'round', `${node}.json`), data);
   writeJson(saved, data);
   console.log(`${node} round ${round.n} sha256 ${hash32(saved)}`);
 }
 
-function saveSynthesis(outDir, raw) {
+async function saveSynthesis(outDir, raw) {
   const round = currentRound(outDir, roundCall('save-synthesis', raw));
   const out = JSON.parse(stdin());
-  const data = { round: round.n, version: round.version, findings: out.findings ?? [] };
+  const data = { round: round.n, version: round.version, findings: notSize(out.findings) };
+  const over = (await roundSizes(outDir, round.n)).filter((x) => x.size.over);
+  if (over.length) {
+    const files = over.map(({ name, size }) => `${name} is ${size.chars} characters, over the budget of ${size.budget}; largest sections: ${size.largest.map((s) => `${s.section} ${s.chars}`).join(', ')}`);
+    data.findings.push({ id: 'SIZE', severity: 'blocker', text: `${files.join('. ')}. Tighten or replace text, or split the task.` });
+  }
   writeJson(path.join(outDir, 'synthesis.json'), data);
   writeJson(path.join(outDir, 'rounds', String(round.n), 'synthesis.json'), data);
   const material = data.findings.filter((f) => MATERIAL.has(f.severity)).length;
   console.log(`round ${round.n}: ${material} material finding(s)`);
 }
 
-// Quiet exit code for until_bash: the latest round's reviewers and synthesis left nothing material.
-function settled(outDir) {
+// Quiet exit code for until_bash: the latest round's reviewers and synthesis left nothing material,
+// and its proposal and split drafts fit the budget. Size is decided from the round's own files, never a saved SIZE finding.
+async function settled(outDir) {
   const file = path.join(outDir, 'synthesis.json');
   if (!fs.existsSync(file)) process.exit(1);
   const s = readJson(file);
   const round = readJson(path.join(outDir, 'round/round.json'));
   const grills = ['grill-structure', 'grill-risk'].map((n) => readJson(path.join(outDir, 'round', `${n}.json`)));
-  const material = [s, ...grills].flatMap((x) => x.findings).filter((f) => MATERIAL.has(f.severity));
+  const material = [s, ...grills].flatMap((x) => x.findings).filter((f) => MATERIAL.has(f.severity) && f.id !== 'SIZE');
   if (s.round !== round.n || material.length) process.exit(1);
+  if ((await roundSizes(outDir, round.n)).some((x) => x.size.over)) process.exit(1);
   console.log(`round ${round.n} settled`);
 }
 
@@ -325,8 +378,8 @@ else if (cmd === 'approved') approved(...args);
 else if (cmd === 'load-task') loadTask(args[0], args.slice(1).join(' '));
 else if (cmd === 'proposal') await proposal(...args);
 else if (cmd === 'save-grill') saveGrill(...args);
-else if (cmd === 'save-synthesis') saveSynthesis(...args);
-else if (cmd === 'settled') settled(...args);
+else if (cmd === 'save-synthesis') await saveSynthesis(...args);
+else if (cmd === 'settled') await settled(...args);
 else if (cmd === 'load-findings') await loadFindings(args[0], args.slice(1).join(' '));
 else if (cmd === 'save-adjudication') await saveAdjudication(...args);
 else if (cmd === 'check-adjudication') await finalAdjudication(...args);

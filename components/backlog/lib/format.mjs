@@ -180,3 +180,32 @@ export function openQuestions(task) {
 export function stamp(at) {
   return new Date(at).toISOString().replace(/[-:]/g, '').replace('.', '');
 }
+
+// --- run message and its size budget ---
+
+const numbered = (items) => items.map((i, n) => `${n + 1}. ${i.text}`).join('\n');
+// Section key -> label in the run message, in message order.
+const RUN_BLOCKS = [['description', 'Outcome'], ['scope', 'Scope'], ['excluded', 'Excluded'], ['acceptance', 'Acceptance criteria'], ['dod', 'Definition of done'], ['plan', 'Plan']];
+const runBlocks = (sections) => RUN_BLOCKS.map(([key, label]) => ({ key, text: `${label}:\n${SECTIONS[key].list ? numbered(sections[key]) : sections[key]}` }));
+
+// The message hb run hands a workflow for a backlog task: its normative content and the batch baseline the review must cover.
+export function runMessage({ id, version, title, sections }, { batchBaseline, notes } = {}) {
+  return [`Backlog task ${id} (version ${version.slice(0, 12)}): ${title}`, `Batch baseline: ${batchBaseline}`,
+    ...runBlocks(sections).map((b) => b.text), notes ? `Coordinator notes: ${notes}` : ''].filter(Boolean).join('\n\n');
+}
+
+// The run-text budget from the ledger's hb.json, 20000 when it names none.
+export function runBudget(hb = {}) {
+  const budget = hb?.maxRunChars === undefined ? 20000 : hb.maxRunChars;
+  if (!Number.isInteger(budget) || budget <= 0) throw new Error('hb.json maxRunChars must be a positive integer');
+  return budget;
+}
+
+// A task's size is its run message with a 40-character baseline stand-in and no notes. task: { id, version, title, sections }.
+export function taskSize(task, hb = {}) {
+  const budget = runBudget(hb);
+  const chars = runMessage(task, { batchBaseline: '0'.repeat(40) }).length;
+  const largest = runBlocks(task.sections).map((b) => ({ section: SECTIONS[b.key].title, chars: b.text.length }))
+    .sort((a, b) => b.chars - a.chars).slice(0, 3);
+  return { chars, budget, over: chars > budget, largest };
+}

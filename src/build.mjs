@@ -4,7 +4,7 @@ import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LOCK, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
-import { applyModels, readModels, resolveModels } from './models.mjs';
+import { MODELS_FILE, applyModels, readModelSet, readModels, resolveModels } from './models.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
 export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -255,7 +255,15 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
   const builder = builderIdentity();
   let gates = {};
   let models;
+  let modelSource = null;
+  let modelSetIgnored;
   if (workflows) {
+    // A project's own workflow-models.yaml wins over harness.json modelSet.
+    const file = readModels(dir);
+    const set = manifest.modelSet ?? null;
+    const mapping = file ?? (set ? readModelSet(set) : null);
+    if (mapping) modelSource = file ? MODELS_FILE : `set:${set}`;
+    if (file && set) modelSetIgnored = set;
     for (const [sub, from] of Object.entries(workflows.shared ?? {})) {
       const [cid, rel] = from.split(':');
       const src = componentContent(manifest.components[cid], lock.components[cid]);
@@ -269,12 +277,12 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
     writeJson(path.join(tmp, 'archon/harness/.shared/test-budget.json'), manifest.testBudget ?? {});
     writeJson(path.join(tmp, 'archon/harness/.shared/identity.json'), {
       release: id, lockFingerprint: lock.fingerprint, provider: manifest.archon.provider,
-      model: manifest.archon.model, effort: manifest.archon.effort,
+      model: manifest.archon.model, effort: manifest.archon.effort, ...(modelSource && { modelSource }),
     });
     ({ gates, models } = renderWorkflows(manifest, tmp, {
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
       releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
-    }, readModels(dir), agents));
+    }, mapping, agents));
   }
 
   const content = treeHash(tmp);
@@ -282,17 +290,18 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
     components, plugins, skills, tools, gates, agents, backlog,
-    archon: models ? { ...manifest.archon, models, providers: [...new Set([manifest.archon.provider, ...Object.values(models).flatMap((w) => Object.values(w).map((m) => m.provider))])] } : manifest.archon,
+    archon: models ? { ...manifest.archon, models, modelSource, providers: [...new Set([manifest.archon.provider, ...Object.values(models).flatMap((w) => Object.values(w).map((m) => m.provider))])] } : manifest.archon,
   });
+  const source = { ...(modelSource && { modelSource }), ...(modelSetIgnored && { modelSetIgnored }) };
   if (exists(out)) {
     const existing = readJson(path.join(out, 'release.json'));
     fs.rmSync(tmp, { recursive: true, force: true });
     if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
-    return { id, dir: out, diff, unchanged: true };
+    return { id, dir: out, diff, unchanged: true, ...source };
   }
   if (!recovery) writeFile(path.join(dir, '.harness/.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);
-  return { id, dir: out, diff, unchanged: false };
+  return { id, dir: out, diff, unchanged: false, ...source };
 }
 
 // Built-in and component grooming rules share one id space.

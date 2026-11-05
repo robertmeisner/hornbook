@@ -84,6 +84,15 @@ test('verifyRun records bindings and blocks a mapped node that ran elsewhere or 
     const unmapped = run({ provider: 'claude' }, nodes);
     assert.deepEqual(unmapped.problems, []);
     assert.equal('bindings' in unmapped, false);
+    assert.equal('modelSource' in unmapped, false);
+    // Each run has its own project, so its runs.jsonl holds that run's line only.
+    const runsLine = (r) => fs.readFileSync(path.join(path.dirname(r.workingPath), 'p/.harness/runs.jsonl'), 'utf8').trim();
+    assert.doesNotMatch(runsLine(unmapped), /modelSource/);
+
+    const fromSet = run({ provider: 'claude', models: MODELS, modelSource: 'set:mix' }, codex);
+    assert.equal(fromSet.modelSource, 'set:mix');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(fromSet.artifacts, 'run-record.json'), 'utf8')).modelSource, 'set:mix');
+    assert.match(runsLine(fromSet), /"modelSource":"set:mix"/);
   } finally {
     for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }

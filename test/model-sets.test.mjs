@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { buildRelease } from '../src/build.mjs';
+import { loadManifest } from '../src/manifest.mjs';
+import { SETS_DIR, applyModels, modelSets, readModelSet, readModels, resolveModels } from '../src/models.mjs';
+import { readJson, writeFile, writeJson } from '../src/util.mjs';
+
+const REPO = path.resolve(import.meta.dirname, '..');
+const FIXTURE = path.join(import.meta.dirname, 'fixtures/models');
+const GOLDEN = path.join(FIXTURE, 'golden');
+const HOME = fs.mkdtempSync(path.join(TEST_TMP, 'home-'));
+process.env.HB_HOME = HOME;
+
+const read = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
+const OPUS = { provider: 'claude', model: 'opus', effort: 'high' };
+const SOL = { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' };
+
+// A copy of the fixture project; modelSet undefined leaves harness.json without the key.
+function project({ modelSet, agents, models } = {}) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'model-sets-'));
+  fs.cpSync(FIXTURE, dir, { recursive: true, filter: (src) => path.resolve(src) !== GOLDEN });
+  const m = readJson(path.join(dir, 'harness.json'));
+  if (modelSet !== undefined) m.modelSet = modelSet;
+  if (agents) m.agents = agents;
+  writeJson(path.join(dir, 'harness.json'), m);
+  if (models !== undefined) writeFile(path.join(dir, 'workflow-models.yaml'), models);
+  return dir;
+}
+
+const build = (dir, outDir = 'out') => buildRelease(dir, { outDir: path.join(dir, outDir) });
+const releaseOf = (rel) => readJson(path.join(rel, 'release.json'));
+const identityOf = (rel) => readJson(path.join(rel, 'archon/harness/.shared/identity.json'));
+const flowOf = (rel) => read(path.join(rel, 'archon/harness/fixture-flow/fixture-flow.yaml'));
+const FLOW_NODES = ['plan', 'build', 'review', 'review-security'];
+const every = (pick) => ({ 'fixture-flow': Object.fromEntries(FLOW_NODES.map((n) => [n, pick])), 'fixture-bash': {} });
+const lineOf = (name, key) => read(path.join(SETS_DIR, `${name}.yaml`)).split('\n').findIndex((l) => l.startsWith(`${key}:`)) + 1;
+const body = (name) => read(path.join(SETS_DIR, `${name}.yaml`)).split('\n').filter((l) => l && !l.startsWith('#'));
+
+test('the builder ships claude-only, mix and openai-only, each with one comment line', () => {
+  assert.deepEqual(fs.readdirSync(SETS_DIR).sort(), ['claude-only.yaml', 'mix.yaml', 'openai-only.yaml']);
+  assert.deepEqual(modelSets(), ['claude-only', 'mix', 'openai-only']);
+  for (const name of modelSets()) assert.match(read(path.join(SETS_DIR, `${name}.yaml`)), /^# [^\n]+\n[^#]/, name);
+  assert.deepEqual(body('claude-only'), ['default: claude/opus']);
+  assert.deepEqual(body('openai-only'), ['default: codex/gpt-6.1-sol']);
+  const own = read(path.join(REPO, 'workflow-models.yaml')).split('\n').filter((l) => l.includes('.'));
+  assert.equal(own.length, 5);
+  assert.deepEqual(body('mix'), ['default: claude/opus', ...own]);
+});
+
+test("each set resolves against this repository's workflows; mix equals its own file and openai-only renders no #hb-claude line", () => {
+  const manifest = loadManifest(REPO);
+  const dir = path.join(REPO, 'components/workflows');
+  const workflows = Object.fromEntries(fs.readdirSync(dir).filter((w) => fs.existsSync(path.join(dir, w, `${w}.yaml`))).map((w) => [w, read(path.join(dir, w, `${w}.yaml`))]));
+  const resolve = (mapping) => resolveModels(mapping, workflows, manifest.archon, manifest.agents);
+  assert.deepEqual(resolve(readModelSet('mix')), resolve(readModels(REPO)));
+  const all = (pick, models) => {
+    for (const [w, nodes] of Object.entries(models)) for (const [n, got] of Object.entries(nodes)) assert.deepEqual(got, pick, `${w}.${n}`);
+  };
+  const claude = resolve(readModelSet('claude-only'));
+  all(OPUS, claude);
+  assert.ok(Object.keys(claude['harness-task']).includes('implement'));
+  const openai = resolve(readModelSet('openai-only'));
+  all(SOL, openai);
+  for (const w of ['harness-task', 'harness-groom']) {
+    const text = applyModels(workflows[w], openai[w], manifest.archon.provider);
+    assert.doesNotMatch(text, /#hb-claude/, w);
+    assert.equal((text.match(/^\s+provider: codex$/gm) ?? []).length, Object.keys(openai[w]).length, w);
+    assert.doesNotMatch(text, /^\s+provider: claude$/m, w);
+  }
+});
+
+test('a modelSet maps every fixture AI node and records set:<name> as the source', async () => {
+  const claude = await build(project({ modelSet: 'claude-only' }));
+  assert.equal(claude.modelSource, 'set:claude-only');
+  assert.equal('modelSetIgnored' in claude, false);
+  const rel = releaseOf(claude.dir);
+  assert.equal(rel.archon.modelSource, 'set:claude-only');
+  assert.deepEqual(rel.archon.models, every(OPUS));
+  assert.equal(identityOf(claude.dir).modelSource, 'set:claude-only');
+
+  const openai = await build(project({ modelSet: 'openai-only' }));
+  assert.deepEqual(releaseOf(openai.dir).archon.models, every(SOL));
+  // Each node's lines in the rendered workflow, by id.
+  const nodes = Object.fromEntries(flowOf(openai.dir).split(/\n(?=  - id: |  # )/).filter((b) => b.startsWith('  - id: ')).map((b) => [b.match(/^  - id: ([\w-]+)/)[1], b]));
+  for (const id of ['plan', 'build', 'review-r1', 'review-r2', 'review-security-r1', 'review-security-r2']) assert.match(nodes[id], /^    provider: codex$/m, id);
+});
+
+test('workflow-models.yaml wins over modelSet, and hb build reports it on stderr', async () => {
+  const models = 'default: claude/opus high\nreview: codex/gpt-6.1-sol medium\n';
+  const dir = project({ modelSet: 'openai-only', models });
+  const b = await build(dir);
+  assert.equal(b.modelSource, 'workflow-models.yaml');
+  assert.equal(b.modelSetIgnored, 'openai-only');
+  const rel = releaseOf(b.dir);
+  assert.equal(rel.archon.modelSource, 'workflow-models.yaml');
+  assert.deepEqual(rel.archon.models['fixture-flow'], { plan: OPUS, build: OPUS, review: { ...SOL, effort: 'medium' }, 'review-security': OPUS });
+
+  const cli = spawnSync(process.execPath, [path.join(REPO, 'bin/hb.mjs'), 'build'], { cwd: dir, encoding: 'utf8', env: { ...process.env, HB_HOME: HOME } });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.equal(JSON.parse(cli.stdout).modelSource, 'workflow-models.yaml');
+  assert.match(cli.stderr, /modelSet openai-only ignored: workflow-models\.yaml takes precedence/);
+});
+
+test('without a mapping the build has no modelSource, and modelSet null is the same as none', async () => {
+  const none = await build(project());
+  const nulled = await build(project({ modelSet: null }));
+  for (const b of [none, nulled]) {
+    assert.equal('modelSource' in b, false);
+    assert.equal('modelSource' in releaseOf(b.dir).archon, false);
+    assert.equal('models' in releaseOf(b.dir).archon, false);
+    assert.equal('modelSource' in identityOf(b.dir), false);
+  }
+  assert.equal(releaseOf(nulled.dir).content, releaseOf(none.dir).content);
+});
+
+test('a set that cannot be applied is refused naming the set and its line', async () => {
+  const dir = project({ modelSet: 'openai-only' });
+  const flow = path.join(dir, 'workflows/fixture-flow/fixture-flow.yaml');
+  const lines = read(flow).split('\n');
+  const at = lines.findIndex((l, i) => l.includes('#hb-claude skills: [x]') && lines.slice(0, i).some((x) => x.includes('- id: review')));
+  lines[at] = lines[at].replace('#hb-claude ', '');
+  writeFile(flow, lines.join('\n'));
+  const line = lineOf('openai-only', 'default');
+  await assert.rejects(build(dir), { message: new RegExp(`node review keeps skills: on line ${at + 1}, which Codex cannot load; model set openai-only:${line}: default maps it to codex`) });
+
+  await assert.rejects(build(project({ modelSet: 'mix' })), { message: new RegExp(`model set mix:${lineOf('mix', 'harness-task.design-review')}: harness-task\\.design-review: no workflow harness-task in this release`) });
+  await assert.rejects(build(project({ modelSet: 'openai-only', agents: ['claude'] })), { message: new RegExp(`model set openai-only:${line}: default: provider codex is not in harness\\.json agents`) });
+});
+
+test('harness.json modelSet must name a shipped set or be null', () => {
+  assert.throws(() => loadManifest(project({ modelSet: 'deepseek-only' })), { message: 'harness.json: modelSet deepseek-only is not a model set; use one of claude-only, mix, openai-only' });
+  for (const value of [1, ['mix'], { name: 'mix' }]) {
+    assert.throws(() => loadManifest(project({ modelSet: value })), { message: 'harness.json: modelSet must be a set name or null' }, JSON.stringify(value));
+  }
+});
+
+test('switching from an equal file to a set changes the content hash', async () => {
+  const dir = project({ models: 'default: claude/opus\n' });
+  await build(dir);
+  fs.rmSync(path.join(dir, 'workflow-models.yaml'));
+  const m = readJson(path.join(dir, 'harness.json'));
+  writeJson(path.join(dir, 'harness.json'), { ...m, modelSet: 'claude-only' });
+  await assert.rejects(build(dir), /already exists with different content; bump the version/);
+});
+
+test('the guide, README and docs/workflows.md describe the model sets', () => {
+  const text = (f) => read(path.join(REPO, f)).replace(/\s+/g, ' ');
+  const guide = text('docs/guide.md');
+  const readme = text('README.md');
+  assert.doesNotMatch(guide, /ships no mapping/);
+  for (const [f, t] of [['docs/guide.md', guide], ['README.md', readme]]) {
+    for (const phrase of [/`modelSet`|"modelSet"/, /`claude-only` \(?(runs )?every AI step on `claude\/opus`/, /`openai-only` \(?(runs )?every AI step on `codex\/gpt-6\.1-sol`/,
+      /`mix`/, /workflow-models\.yaml wins over `modelSet`/, /`hb build` reports/, /`modelSource`/, /`mix` names the default workflows/, /without an effort uses `archon\.effort`/]) {
+      assert.match(t, phrase, `${f}: ${phrase}`);
+    }
+  }
+  assert.match(guide, /`openai-only` runs every AI step on `codex\/gpt-6\.1-sol`\. It runs no step with the Claude plugins, so no step gets the policy at session start or the read guard/);
+  assert.match(text('docs/workflows.md'), /`bindings`[^]*- `modelSource`, only for a release built with a mapping: `set:<name>`/);
+});

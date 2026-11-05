@@ -8,6 +8,7 @@ import { doctor, printDoctor } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { spawnSync } from 'node:child_process';
 import { activate, install, readActive, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
+import { MODELS_FILE } from '../src/models.mjs';
 import { exists } from '../src/util.mjs';
 import { upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
@@ -86,7 +87,8 @@ const commands = {
   },
   async build() {
     const b = await buildRelease(project, { bump: opts.bump });
-    show({ release: b.id, dir: b.dir, unchanged: b.unchanged, lockDiff: b.diff });
+    if (b.modelSetIgnored) console.error(`modelSet ${b.modelSetIgnored} ignored: ${MODELS_FILE} takes precedence`);
+    show({ release: b.id, dir: b.dir, unchanged: b.unchanged, modelSource: b.modelSource, lockDiff: b.diff });
   },
   async upgrade() {
     const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'] });

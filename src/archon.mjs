@@ -86,12 +86,14 @@ export function verifyRun(project, runId, workflow) {
     }
   }
   const meta = detail.metadata ?? {};
+  const modelSource = release.archon?.modelSource;
   const record = {
     run: runId, workflow, status: detail.status, verdict: detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
     artifacts: exists(artifacts) ? artifacts : null,
     problems, gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
     outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
     ...(bindings && { bindings }),
+    ...(modelSource && { modelSource }),
     baseline: detail.checkout_baseline?.commit ?? null, workingPath: wt,
     provenance: readJson(path.join(artifacts, 'provenance.json'), null),
     checks: readJson(path.join(artifacts, 'checks.json'), null),
@@ -99,7 +101,7 @@ export function verifyRun(project, runId, workflow) {
     costUsd: null, startedAt: detail.started_at, completedAt: detail.completed_at,
   };
   if (exists(artifacts)) writeJson(path.join(artifacts, 'run-record.json'), record);
-  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: runId, workflow, verdict: record.verdict, release: release.id, at: detail.completed_at })}\n`);
+  fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: runId, workflow, verdict: record.verdict, release: release.id, ...(modelSource && { modelSource }), at: detail.completed_at })}\n`);
   return record;
 }
 

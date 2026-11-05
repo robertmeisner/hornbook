@@ -175,7 +175,8 @@ test('release.json lists the mapping and providers; a changed value changes the 
   assert.deepEqual(first.archon.models['fixture-bash'], {});
   assert.deepEqual(Object.keys(first.archon.models['fixture-flow']).sort(), ['build', 'plan', 'review', 'review-security']);
   assert.deepEqual(first.archon.providers, ['claude', 'codex']);
-  assert.deepEqual(readJson(path.join(rel, 'archon/harness/.shared/identity.json')), readJson(path.join(await build(project()), 'archon/harness/.shared/identity.json')));
+  const { modelSource, ...identity } = readJson(path.join(rel, 'archon/harness/.shared/identity.json'));
+  assert.deepEqual(identity, readJson(path.join(await build(project()), 'archon/harness/.shared/identity.json')));
   writeFile(path.join(dir, 'workflow-models.yaml'), MIXED.replace('medium', 'low'));
   await assert.rejects(build(dir), /already exists with different content/);
   const other = releaseOf((await buildRelease(dir, { outDir: path.join(dir, 'out2') })).dir);

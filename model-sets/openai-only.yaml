@@ -1,0 +1,2 @@
+# openai-only: every AI step on OpenAI Codex gpt-6.1-sol; effort from harness.json archon.effort.
+default: codex/gpt-6.1-sol

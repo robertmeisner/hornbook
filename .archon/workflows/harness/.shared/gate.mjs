@@ -103,11 +103,40 @@ function checks(outDir, step = null, flag) {
   if (results.some((r) => r.exitCode !== 0)) process.exit(1);
 }
 
+// The rule an honest build follows; the three violation messages below carry it.
+const DURING = 'While the run is going, work only from the claim baseline; do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.';
+
+// A build may only add its own work on the claim baseline. hb run sets HB_INTEGRATION_BRANCH from the
+// task's integration field (main when empty); a node never sets it.
 function commits(base) {
-  const res = spawnSync('git', ['rev-list', '--count', `${base}..HEAD`], { encoding: 'utf8' });
+  const git = (...a) => spawnSync('git', ['rev-list', ...a], { encoding: 'utf8' });
+  const res = git('--count', `${base}..HEAD`);
   if (res.status !== 0) die(`cannot compare with ${base}: ${res.stderr.trim()}`);
-  if (Number(res.stdout) === 0) die(`no commits on this branch since ${base}`);
-  console.log(`${res.stdout.trim()} commit(s) since ${base}`);
+  const count = res.stdout.trim();
+  if (Number(count) === 0) die(`no commits on this branch since ${base}`);
+  const integration = (process.env.HB_INTEGRATION_BRANCH ?? '').trim();
+  if (!integration) die("HB_INTEGRATION_BRANCH is not set: start the run through hb run harness-task --task <ID> --as <actor>, or set it to the task's integration branch");
+  const ref = `origin/${integration}`;
+  if (spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { encoding: 'utf8' }).status !== 0) {
+    die(`cannot resolve ${ref}: push that branch or correct the task's integration field, then run again`);
+  }
+  const list = (...a) => {
+    const r = git(...a);
+    if (r.status !== 0) die(`cannot read this branch against ${base}: ${r.stderr.trim()}`);
+    return r.stdout.trim().split('\n').filter(Boolean);
+  };
+  const sha = (c) => c.slice(0, 7);
+  const merges = list('--merges', `${base}..HEAD`);
+  if (merges.length) die(`this branch holds merge commit ${sha(merges[0])} since ${base}: another branch's commit came into this branch. ${DURING}`);
+  const theirs = new Set(list(ref, '--not', base));
+  const shared = list('HEAD', '--not', base).find((c) => theirs.has(c));
+  if (shared) die(`this branch holds another branch's commit ${sha(shared)} from ${ref} beyond ${base}. ${DURING}`);
+  // A cherry-picked commit has a new hash, so reachability misses it; git cherry finds the same patch.
+  const cherry = spawnSync('git', ['cherry', '-v', ref, 'HEAD'], { encoding: 'utf8' });
+  if (cherry.status !== 0) die(`cannot compare this branch with ${ref}: ${cherry.stderr.trim()}`);
+  const copied = cherry.stdout.split('\n').find((l) => l.startsWith('- '));
+  if (copied) die(`this branch holds ${sha(copied.split(/\s+/)[1])}, whose patch is already on ${ref}. ${DURING}`);
+  console.log(`${count} commit(s) since ${base}`);
 }
 
 function provenance(outDir, runId, workflow, task) {

@@ -48,6 +48,42 @@ export async function installTools(project, { exec = run } = {}) {
   return done;
 }
 
+// Archon calls added for stopping runs: never throw and never hang. null is no answer: a non-zero exit, a timeout,
+// a spawn error or invalid JSON. SIGKILL on timeout, so a call that ignores SIGTERM still ends.
+function archonTry(bin, project, args, timeout, env = archonEnv()) {
+  const r = run(bin, args, { env, cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' });
+  if (!r.ok) return null;
+  if (!args.includes('--json')) return true;
+  try { return JSON.parse(r.stdout); } catch { return null; }
+}
+
+// True only when this machine reports that no process has the pid (ESRCH); EPERM or success means alive.
+// pid 0 or below would address a process group, so it never counts as gone.
+function gone(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; }
+}
+
+// Runs Archon shows as running whose owner process on this machine no longer exists, as after a forced kill of hb run.
+export function staleRuns(project, { timeout = 60000, env } = {}) {
+  const runs = archonTry(archonBin(project), project, ['workflow', 'status', '--json'], timeout, env)?.runs;
+  if (!Array.isArray(runs)) return [];
+  return runs.filter((r) => r?.status === 'running' && r.metadata?.execution_owner?.host === os.hostname() && gone(r.metadata.execution_owner.pid))
+    .map((r) => ({ id: r.id, workflow: r.workflow_name, pid: r.metadata.execution_owner.pid }));
+}
+
+const ACTIVE = ['running', 'pending', 'queued'];
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])];
+const RUN_ID = /logs[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl/;
+const KILL_GRACE = 3000;
+
+function stopMessage({ signal, id, status }, bin, log) {
+  if (!id) return `hb: ${signal} received before Archon named the run; nothing cancelled; see ${log}`;
+  if (status === null) return `hb: run ${id} was asked to cancel after ${signal}, but Archon did not report its status; check it with: "${bin}" workflow get ${id}`;
+  if (ACTIVE.includes(status)) return `hb: run ${id} is still ${status} after ${signal}; release it with: "${bin}" workflow abandon ${id}`;
+  return `hb: run ${id} cancelled after ${signal}; Archon reports it ${status}; nothing recorded`;
+}
+
 const archonJson = (project, args) => JSON.parse(run(archonBin(project), [...args, '--json'], { env: archonEnv(), cwd: project }).stdout);
 
 // The release a run started on, from its provenance.json, and the ledger it started with.
@@ -273,7 +309,7 @@ export function preflightRun(project, workflow, message, { noWorktree, task, act
   return { message, base };
 }
 
-export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject } = {}) {
+export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, signals = process, queryTimeout = 60000 } = {}) {
   if (subject !== undefined && workflow !== ADJUDICATE) throw new Error(`--subject is only for ${ADJUDICATE}`);
   if (workflow === ADJUDICATE) {
     if (!task) throw new Error(`${ADJUDICATE} needs --task`);
@@ -285,29 +321,82 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   }
   let base;
   ({ message, base } = preflightRun(project, workflow, message, { noWorktree, task, actor }));
-  const env = runEnv(activeRelease(project), archonEnv());
+  const plain = archonEnv();
+  const env = runEnv(activeRelease(project), plain);
   const bin = archonBin(project);
+  for (const s of staleRuns(project, { timeout: queryTimeout, env: plain })) {
+    console.error(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${s.id}`);
+  }
   const before = new Set(archonJson(project, ['workflow', 'runs']).runs.map((r) => r.id));
   const where = noWorktree ? ['--no-worktree'] : ['--branch', branch ?? `hb/${workflow}-${Date.now()}`, '--base', base];
   const ledgerBefore = ledgerTip(project);
   const log = path.join(project, '.harness', `last-run-${process.pid}.log`);
   let runId = null;
-  const code = await new Promise((resolve, reject) => {
-    // Workflow nodes only read this project's backlog; the task script refuses writes to the ledger HB_READONLY names.
-    const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
-    const child = spawn(bin, ['workflow', 'run', workflow, ...where, message], { cwd: project, env: { ...env, HB_READONLY: origin }, stdio: ['ignore', 'pipe', 'pipe'] });
-    const out = fs.createWriteStream(log);
-    const tail = (d) => {
-      out.write(d);
-      // This process's own run id, so concurrent runs of one workflow are never confused.
-      runId ??= d.toString().match(/logs[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl/)?.[1] ?? null;
-      for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
-    };
-    child.stdout.on('data', tail);
-    child.stderr.on('data', tail);
-    child.on('error', reject);
-    child.on('close', resolve);
-  });
+  let stop = null;
+  const handlers = {};
+  let code;
+  try {
+    code = await new Promise((resolve, reject) => {
+      // Workflow nodes only read this project's backlog; the task script refuses writes to the ledger HB_READONLY names.
+      const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
+      const child = spawn(bin, ['workflow', 'run', workflow, ...where, message], { cwd: project, env: { ...env, HB_READONLY: origin }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const out = fs.createWriteStream(log);
+      const carry = { stdout: '', stderr: '' };
+      const tail = (name) => (d) => {
+        out.write(d);
+        // This process's own run id, so concurrent runs of one workflow are never confused. The carry finds an id split across chunks.
+        const text = carry[name] + d.toString();
+        carry[name] = text.slice(-120);
+        if (!runId && (runId = text.match(RUN_ID)?.[1] ?? null)) console.error(`hb: run ${runId} started`);
+        for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
+      };
+      const exited = () => child.exitCode !== null || child.signalCode !== null;
+      // After a stop the wait ends when the process exits: a descendant may keep its pipes open, so they are let go here.
+      const finish = () => { out.end(); child.stdout.destroy(); child.stderr.destroy(); resolve(child.exitCode); };
+      let timer;
+      // Archon names the run's owner { host, pid } of this process; a run is cancelled only when it is proven to be this one.
+      const own = () => {
+        const runs = archonTry(bin, project, ['workflow', 'runs', '--json'], queryTimeout, plain)?.runs;
+        const mine = Array.isArray(runs) ? runs.filter((r) => !before.has(r?.id) && r.metadata?.execution_owner?.host === os.hostname() && r.metadata.execution_owner.pid === child.pid) : [];
+        return mine.length === 1 ? mine[0].id : null;
+      };
+      const get = (id) => archonTry(bin, project, ['workflow', 'get', id, '--json'], queryTimeout, plain)?.status ?? null;
+      const onSignal = (signal) => {
+        if (stop) return;
+        stop = { signal, id: null, status: null };
+        console.error(`hb: ${signal} received; cancelling run ${runId ?? 'not yet named'}`);
+        try {
+          stop.id = runId ?? own();
+          if (stop.id) {
+            archonTry(bin, project, ['workflow', 'cancel', stop.id], queryTimeout, plain);
+            stop.status = get(stop.id);
+            if (ACTIVE.includes(stop.status)) {
+              archonTry(bin, project, ['workflow', 'abandon', stop.id], queryTimeout, plain);
+              stop.status = get(stop.id);
+            }
+          }
+        } finally {
+          if (exited()) finish();
+          else {
+            child.kill();
+            timer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE);
+          }
+        }
+      };
+      for (const s of STOP_SIGNALS) signals.on(s, (handlers[s] = () => onSignal(s)));
+      child.stdout.on('data', tail('stdout'));
+      child.stderr.on('data', tail('stderr'));
+      child.on('error', reject);
+      child.on('exit', () => { clearTimeout(timer); if (stop) finish(); });
+      child.on('close', resolve);
+    });
+  } finally {
+    for (const s of STOP_SIGNALS) if (handlers[s]) signals.off(s, handlers[s]);
+  }
+  if (stop) {
+    const { signal } = stop;
+    return { run: stop.id, status: stop.status, verdict: 'cancelled', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: stopMessage(stop, bin, log) };
+  }
   const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow);
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
   if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);
@@ -325,7 +414,7 @@ async function settle(project, runId, ms = 60000) {
   const end = Date.now() + ms;
   for (;;) {
     const { status } = archonJson(project, ['workflow', 'get', runId]);
-    if (!['running', 'pending', 'queued'].includes(status) || Date.now() > end) return status;
+    if (!ACTIVE.includes(status) || Date.now() > end) return status;
     await new Promise((r) => setTimeout(r, 2000));
   }
 }

@@ -170,7 +170,7 @@ test('hb run gives the fake Archon the DeepSeek environment, stops without the k
     process.env.DEEPSEEK_API_KEY = sentinel;
     const ds = await run(dsRelease.archon);
     assert.match(ds.error?.message ?? '', /cannot tell which run this was/);
-    assert.deepEqual(ds.calls, [['workflow', 'runs'], ['workflow', 'run'], ['workflow', 'runs']]);
+    assert.deepEqual(ds.calls, [['workflow', 'status'], ['workflow', 'runs'], ['workflow', 'run'], ['workflow', 'runs']]);
     assert.ok(ds.env, 'the fake Archon wrote env.json');
     assert.deepEqual(ds.env, {
       ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic', ...Object.fromEntries(MODEL_VARS.map((k) => [k, 'deepseek-flash'])),

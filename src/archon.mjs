@@ -290,25 +290,36 @@ export function checkTaskBranch(project, id, { integration = 'main', claimBaseli
   throw new Error(lines.join('\n'));
 }
 
-// Every check a new run needs before any Archon process starts. Returns the run message and the base branch.
-// A harness-task worktree run fetches its task branch and integration branch into their remote-tracking refs.
+// Every check a new run needs before any Archon process starts. Returns the run message, the base branch
+// and, for a task run, the task's integration branch, which the run's gate checks against.
+// Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
 export function preflightRun(project, workflow, message, { noWorktree, task, actor } = {}) {
   if (task && workflow !== ADJUDICATE && !/^[a-z]+:\S+$/.test(actor ?? '')) {
     throw new Error('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor');
   }
   let base = git(project, 'branch', '--show-current').stdout.trim();
+  let integration;
   if (task && workflow === 'harness-task') {
     const status = taskScript(project, ['status', task, '--json']);
     if (!status.claim || status.claim.actor.id !== actor) throw new Error(`${task} must be claimed by ${actor} before a run (claim: ${status.claim?.actor.id ?? 'none'})`);
     const show = taskScript(project, ['show', task, '--json']);
-    if (!noWorktree) checkTaskBranch(project, task, { integration: show.meta.integration || 'main', claimBaseline: status.claim.baseline, actor });
+    integration = show.meta.integration || 'main';
+    // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
+    if (fetchBranch(project, integration).missing) throw new Error(`origin has no ${integration}; push that branch or correct the task's integration field, then run again`);
+    if (!noWorktree) checkTaskBranch(project, task, { integration, claimBaseline: status.claim.baseline, actor });
     message = runMessage({ id: show.id, version: show.version, title: show.meta.title, sections: show.sections }, { batchBaseline: status.batchBaseline, notes: message });
     base = `hb/task/${task}`;
   } else if (task && workflow !== ADJUDICATE) message = `${task} ${message ?? ''}`.trim();
   // The message is one command-line argument; Windows caps a command line near 32K characters.
   const length = (message ?? '').length;
   if (length > 24000) throw new Error(`the run message is ${length} characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it`);
-  return { message, base };
+  return { message, base, integration };
+}
+
+// The environment of the Archon process a run starts. An inherited HB_INTEGRATION_BRANCH is kept when hb run
+// knows no task integration branch, so a --task-less run can be pointed at one; `plain` stays for hb's own queries.
+export function runChildEnv(env, origin, integration) {
+  return { ...env, HB_READONLY: origin, ...(integration && { HB_INTEGRATION_BRANCH: integration }) };
 }
 
 export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, signals = process, queryTimeout = 60000 } = {}) {
@@ -322,7 +333,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     message = `${task} ${sel.subject}`;
   }
   let base;
-  ({ message, base } = preflightRun(project, workflow, message, { noWorktree, task, actor }));
+  let integration;
+  ({ message, base, integration } = preflightRun(project, workflow, message, { noWorktree, task, actor }));
   const plain = archonEnv();
   const env = runEnv(activeRelease(project), plain);
   const bin = archonBin(project);
@@ -341,7 +353,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     code = await new Promise((resolve, reject) => {
       // Workflow nodes only read this project's backlog; the task script refuses writes to the ledger HB_READONLY names.
       const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
-      const child = spawn(bin, ['workflow', 'run', workflow, ...where, message], { cwd: project, env: { ...env, HB_READONLY: origin }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(bin, ['workflow', 'run', workflow, ...where, message], { cwd: project, env: runChildEnv(env, origin, integration), stdio: ['ignore', 'pipe', 'pipe'] });
       const out = fs.createWriteStream(log);
       const carry = { stdout: '', stderr: '' };
       const tail = (name) => (d) => {

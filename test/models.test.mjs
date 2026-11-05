@@ -5,7 +5,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { loadManifest } from '../src/manifest.mjs';
-import { readModels, resolveModels } from '../src/models.mjs';
+import { readModelSet, readModels, resolveModels } from '../src/models.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/models');
@@ -184,12 +184,12 @@ test('release.json lists the mapping and providers; a changed value changes the 
   assert.deepEqual(releaseOf(await build(project({ models: 'default: claude/opus high\n' }))).archon.providers, ['claude']);
 });
 
-test("this repository's workflow-models.yaml maps half of the AI nodes to Codex", () => {
+test('the mix set maps half of the AI nodes to Codex', () => {
   const repo = path.resolve(import.meta.dirname, '..');
   const manifest = loadManifest(repo);
   const dir = path.join(repo, 'components/workflows');
   const workflows = Object.fromEntries(fs.readdirSync(dir).filter((w) => fs.existsSync(path.join(dir, w, `${w}.yaml`))).map((w) => [w, read(path.join(dir, w, `${w}.yaml`))]));
-  const models = resolveModels(readModels(repo), workflows, manifest.archon, manifest.agents);
+  const models = resolveModels(readModelSet('mix'), workflows, manifest.archon, manifest.agents);
   const sol = (effort) => ({ provider: 'codex', model: 'gpt-6.1-sol', effort });
   const opus = { provider: 'claude', model: 'opus', effort: 'high' };
   assert.deepEqual(models, {

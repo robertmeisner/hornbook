@@ -1,0 +1,2 @@
+# deepseek-only: every AI step on DeepSeek V4.1 Flash through DeepSeek's Anthropic API; key from DEEPSEEK_API_KEY; effort from harness.json archon.effort.
+default: claude/deepseek-flash

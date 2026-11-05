@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runMessage } from '../components/backlog/lib/format.mjs';
+import { DEEPSEEK, deepseekRelease } from './models.mjs';
 import { readActive, readLedger, releasePath, surfaceFiles, verifyReused } from './project.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, writeJson } from './util.mjs';
@@ -18,6 +19,17 @@ export function archonEnv() {
   const found = run(process.platform === 'win32' ? 'where' : 'which', ['codex'], { allowFail: true }).stdout.split(/\r?\n/);
   const codex = found.find((l) => l.endsWith('.exe')) ?? found[0];
   return { ...process.env, DO_NOT_TRACK: '1', ...(codex ? { CODEX_BIN_PATH: codex.trim() } : {}) };
+}
+
+// Archon 0.13.2 has no per-step base URL or key, so a DeepSeek release points the whole Archon process at DeepSeek.
+export function runEnv(release, env) {
+  if (!deepseekRelease(release.archon?.models)) return env;
+  const token = (env[DEEPSEEK.key] ?? '').trim();
+  if (!token) throw new Error(`${DEEPSEEK.key} is not set; this release runs every AI step on DeepSeek. Set it in your environment, not in a file`);
+  const out = { ...env, ANTHROPIC_BASE_URL: DEEPSEEK.url, ANTHROPIC_AUTH_TOKEN: token };
+  for (const k of ['ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']) out[k] = DEEPSEEK.background;
+  for (const k of ['ANTHROPIC_API_KEY', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN']) delete out[k];
+  return out;
 }
 
 export function archonBin(project) {
@@ -244,6 +256,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   }
   let base;
   ({ message, base } = preflightRun(project, workflow, message, { noWorktree, task, actor }));
+  const env = runEnv(activeRelease(project), archonEnv());
   const bin = archonBin(project);
   const before = new Set(archonJson(project, ['workflow', 'runs']).runs.map((r) => r.id));
   const where = noWorktree ? ['--no-worktree'] : ['--branch', branch ?? `hb/${workflow}-${Date.now()}`, '--base', base];
@@ -253,7 +266,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   const code = await new Promise((resolve, reject) => {
     // Workflow nodes only read this project's backlog; the task script refuses writes to the ledger HB_READONLY names.
     const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
-    const child = spawn(bin, ['workflow', 'run', workflow, ...where, message], { cwd: project, env: { ...archonEnv(), HB_READONLY: origin }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(bin, ['workflow', 'run', workflow, ...where, message], { cwd: project, env: { ...env, HB_READONLY: origin }, stdio: ['ignore', 'pipe', 'pipe'] });
     const out = fs.createWriteStream(log);
     const tail = (d) => {
       out.write(d);

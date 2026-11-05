@@ -5,7 +5,9 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 - **Time** is the wall-clock time of the runs, from start to end.
 - **Input, all** is every input token the provider counted. **Cached** is the part read from the provider's prompt cache, which is cheap and fast. **Non-cached** is the rest (new input and cache writes), the part that drives most of the cost; runs whose provider reports no cache reads show –.
 - **USD** exists only for runs on the Claude provider, which reports cost; the earlier Codex runs report tokens only.
-- Totals are what Archon recorded per run; completeness is not guaranteed. Collected 2026-11-05 from `archon workflow runs` and `archon workflow get`; until DH-23 records this automatically, the coordinator regenerates this file after each batch of runs.
+- Totals are what Archon recorded per run; completeness is not guaranteed. `hb run` and `hb run --check` regenerate the tables between the `hb:costs` markers from `archon workflow runs` after each run that prints a summary; the coordinator commits the file. Everything outside the markers is kept by hand.
+
+<!-- hb:costs:begin -->
 
 ## Per task
 
@@ -425,6 +427,9 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | c8fcbe3f | 2026-11-05 18:21 | harness-adjudicate | DH-112 | completed | 3m | 0.95M | 0.89M | 0.06M | 16k | $1.15 |
 | 08e7fd95 | 2026-11-05 18:25 | harness-task | DH-112 | cancelled | 20m | – | – | – | – | – |
 | 759dec50 | 2026-11-05 18:26 | harness-task | DH-23 | failed | 19m | 4.84M | 4.65M | 0.19M | 144k | $6.87 |
+
+<!-- hb:costs:end -->
+
 ## Backlog command times
 
 Measured by hand for DH-77 on 2026-11-04, on this Windows machine, with release 0.12.4 before and the DH-77 branch (commit 278daa3) after. This section is kept by hand: keep it when the run-cost tables above are regenerated.

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runMessage } from '../components/backlog/lib/format.mjs';
+import { accounting, renderCosts } from './costs.mjs';
 import { DEEPSEEK, deepseekRelease } from './models.mjs';
 import { ledgerProblems, readActive, readLedger, readRelease, releasePath, surfaceFiles, verifyReused } from './project.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
@@ -164,7 +165,7 @@ export function verifyRun(project, runId, workflow) {
       else if (got.provider !== want.provider || got.requestedModel !== want.model) problems.push(`node ${n.nodeId} ran on ${got.provider}/${got.requestedModel}; the release maps it to ${want.provider}/${want.model}`);
     }
   }
-  const meta = detail.metadata ?? {};
+  const tokens = accounting(detail);
   const modelSource = release?.archon?.modelSource;
   const record = {
     run: runId, workflow, status: detail.status, verdict: detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
@@ -176,8 +177,7 @@ export function verifyRun(project, runId, workflow) {
     baseline: detail.checkout_baseline?.commit ?? null, workingPath: wt,
     provenance,
     checks: readJson(path.join(artifacts, 'checks.json'), null),
-    tokens: { input: meta.total_tokens_in ?? null, output: meta.total_tokens_out ?? null, source: 'archon recorded totals; completeness unknown' },
-    costUsd: null, startedAt: detail.started_at, completedAt: detail.completed_at,
+    tokens, costUsd: tokens.run.costUsd, startedAt: detail.started_at, completedAt: detail.completed_at,
   };
   if (exists(artifacts)) writeJson(path.join(artifacts, 'run-record.json'), record);
   fs.appendFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: runId, workflow, verdict: record.verdict, release: started.id, ...(modelSource && { modelSource }), at: detail.completed_at })}\n`);
@@ -636,7 +636,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
     batch.receipts.push({ ...base, type: 'run', node: 'run', actor: actorOf(actor, record.run), role: 'coordinator',
       release: provenance.release, checkout_baseline: provenance.baseline, head, tree, verdict: record.verdict,
       claimant: status.claim?.actor.id ?? null, implementers: ['implement', 'fix'].map((n) => `archon:${record.run}:${n}`).concat(Object.keys(record.nodes ?? {}).filter((n) => /^fix-r\d+$/.test(n)).map((n) => `archon:${record.run}:${n}`)),
-      ...(delivery ? { delivery } : {}) });
+      ...(delivery ? { delivery } : {}), tokens: record.tokens });
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
     reviews.forEach((r, i) => {
       const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings };
@@ -694,6 +694,36 @@ function recordRun(project, record, actor, trustedId) {
   writeJson(file, batch);
   taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);
   return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, status: taskScript(project, ['status', id, '--json']).stage, delivery };
+}
+
+const COSTS_BEGIN = /^<!-- hb:costs:begin -->\r?\n/m;
+const COSTS_END = /^<!-- hb:costs:end -->\r?$/m;
+
+// Regenerates the marked part of docs/costs.md from one run-list call. Never throws: the outcome is only reported.
+// Each process writes its own temporary file and renames it, so the record is never half-written.
+export function updateCostRecord(project, listRuns = () => archonJson(project, ['workflow', 'runs', '--limit', '10000'])) {
+  const file = path.join(project, 'docs/costs.md');
+  let bytes;
+  try { bytes = fs.readFileSync(file); } catch { return { skipped: true }; }
+  // latin1 keeps one character per byte, so offsets are byte offsets and the bytes outside the markers stay exact.
+  const text = bytes.toString('latin1');
+  const begin = COSTS_BEGIN.exec(text);
+  const from = begin ? begin.index + begin[0].length : -1;
+  const end = begin ? COSTS_END.exec(text.slice(from)) : null;
+  if (!end) return { skipped: true };
+  let list;
+  try { list = listRuns(); } catch (e) { return { error: `archon workflow runs failed: ${e.message}` }; }
+  const out = renderCosts(list);
+  if (out.refused) return { error: out.refused };
+  const tmp = path.join(path.dirname(file), `.costs.md.${process.pid}.tmp`);
+  try {
+    fs.writeFileSync(tmp, Buffer.concat([bytes.subarray(0, from), Buffer.from(out.text, 'utf8'), bytes.subarray(from + end.index)]));
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* the error below is what is reported */ }
+    return { error: e.message };
+  }
+  return { updated: out.runs };
 }
 
 export function serve(project, port) {

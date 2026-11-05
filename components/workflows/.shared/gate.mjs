@@ -230,7 +230,7 @@ async function roundSizes(outDir, n) {
 // Each round starts when a proposal passes the format check; reviews of that round attach to it.
 async function proposal(outDir, raw) {
   const n = roundCall('check-proposal', raw);
-  const { parseTask, taskVersion } = await format();
+  const { parseTask, taskVersion, proposalProblems } = await format();
   const task = readJson(path.join(outDir, 'task.json'));
   budgetOf(outDir);
   const file = path.join(outDir, 'proposal.md');
@@ -240,6 +240,9 @@ async function proposal(outDir, raw) {
   try { parsed = parseTask(text); } catch (e) { die(`proposal.md is not a task file: ${e.message}`); }
   if (parsed.meta.id !== task.id) die(`proposal.md has id ${parsed.meta.id}, expected ${task.id}`);
   if (parsed.meta.po !== task.meta.po || parsed.meta.owner !== task.meta.owner) die('the proposal must keep the task\'s po and owner');
+  // A proposal that would lose text when read back is refused before anything is written.
+  const problems = proposalProblems(text);
+  if (problems.length) die(`proposal.md refused: ${problems.join('; ')}`);
   // Split drafts are the children of a task too large to fit its budget: split/1.md, split/2.md, ...
   const split = path.join(outDir, 'split');
   const drafts = draftNames(split);

@@ -101,8 +101,11 @@ export function stringifyYaml(data) {
 const normalizeText = (s) => String(s ?? '').replace(/^﻿/, '').replace(/\r\n?/g, '\n').normalize('NFC')
   .split('\n').map((l) => l.replace(/[ \t]+$/, '')).join('\n').replace(/^\n+|\n+$/g, '');
 
+// A checklist line, as Acceptance Criteria, Definition of Done and Open Questions hold them.
+const CHECKLIST = /^- \[([ xX])\] (?:#\d+ )?(.*)$/;
+
 function parseList(body) {
-  return body.split('\n').map((l) => l.match(/^- \[([ xX])\] (?:#\d+ )?(.*)$/)).filter(Boolean)
+  return body.split('\n').map((l) => l.match(CHECKLIST)).filter(Boolean)
     .map(([, mark, text]) => ({ checked: mark !== ' ', text: text.trim() }));
 }
 
@@ -173,8 +176,59 @@ export const canonical = (v) => JSON.stringify(v, (k, x) => (x && typeof x === '
 export const taskVersion = (task) => sha256(canonical(normativeValues(task)));
 
 export function openQuestions(task) {
-  return task.sections.questions.split('\n').map((l) => l.match(/^- \[([ xX])\] (?:#\d+ )?(.*)$/)).filter(Boolean)
+  return task.sections.questions.split('\n').map((l) => l.match(CHECKLIST)).filter(Boolean)
     .filter(([, mark]) => mark === ' ').map(([, , text]) => ({ text, material: /^material:/i.test(text) }));
+}
+
+// Any comment shaped like a section marker, defined or not, and a line that is one such comment and nothing else.
+const MARKER = /<!--\s*([^>]*?)\s*:\s*(BEGIN|END)\s*-->/gi;
+const LONE = new RegExp(`^${MARKER.source}$`, 'i');
+const cut = (line) => line.trim().slice(0, 80);
+const markersOf = (s) => ['BEGIN', 'END'].map((edge) => `<!-- ${s.marker}:${edge} -->`);
+
+// What a proposed task file would lose when read back: unknown or unpaired markers, non-checklist lines in list sections,
+// text outside every complete section, and empty normative sections. An empty list means the text reads back whole.
+export function proposalProblems(raw) {
+  let task;
+  try { task = parseTask(raw); } catch (e) { return [`not a task file: ${e.message}`]; }
+  const { body } = task;
+  const problems = [];
+  const at = new Map(Object.values(SECTIONS).flatMap(markersOf).map((c) => [c, []]));
+  for (const m of body.matchAll(MARKER)) {
+    if (at.has(m[0])) at.get(m[0]).push(m.index);
+    else problems.push(`unknown section marker: ${m[0]}`);
+  }
+  const spans = [];
+  for (const s of Object.values(SECTIONS)) {
+    const [bc, ec] = markersOf(s);
+    const [b, e] = [at.get(bc), at.get(ec)];
+    for (const [c, found] of [[bc, b], [ec, e]]) if (found.length > 1) problems.push(`section ${s.title}: ${c} appears ${found.length} times`);
+    if (b.length && !e.length) problems.push(`section ${s.title}: ${bc} without ${ec}`);
+    if (e.length && !b.length) problems.push(`section ${s.title}: ${ec} without ${bc}`);
+    if (b.length !== 1 || e.length !== 1) continue;
+    if (e[0] < b[0]) { problems.push(`section ${s.title}: END before BEGIN`); continue; }
+    spans.push([b[0], e[0] + ec.length]);
+    if (!s.list) continue;
+    for (const line of body.slice(b[0] + bc.length, e[0]).split('\n')) {
+      if (line.trim() && !CHECKLIST.test(line)) problems.push(`section ${s.title}: not a checklist item: ${cut(line)}`);
+    }
+  }
+  // Cut the complete sections out, each leaving a line break; overlapping spans are cut as one.
+  let outside = '', from = 0;
+  for (const [a, b] of spans.sort((x, y) => x[0] - y[0])) {
+    outside += `${body.slice(from, Math.max(from, a))}\n`;
+    from = Math.max(from, b);
+  }
+  outside += body.slice(from);
+  const headings = new Set(Object.values(SECTIONS).map((s) => `## ${s.title}`));
+  for (const line of outside.split('\n').map((l) => l.trim())) {
+    if (line && !headings.has(line) && !LONE.test(line)) problems.push(`text outside any section: ${cut(line)}`);
+  }
+  for (const k of NORMATIVE_SECTIONS) {
+    const v = task.sections[k];
+    if (SECTIONS[k].list ? !v.length : !v) problems.push(`section ${SECTIONS[k].title} is empty`);
+  }
+  return problems;
 }
 
 export function stamp(at) {

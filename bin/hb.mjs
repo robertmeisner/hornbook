@@ -155,7 +155,11 @@ const commands = {
     if (r.status === 'no-work') return console.log(r.message);
     // A run stopped by a signal was cancelled in Archon; its receipts are not recorded.
     if (r.verdict === 'cancelled') { console.error(r.message); process.exitCode = r.exitCode; return; }
-    const summary = { run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: r.tokens, recorded: r.recorded };
+    const summary = {
+      run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: r.tokens,
+      spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens }, stopped: r.stopped, recorded: r.recorded,
+    };
+    if (r.spend?.unmetered.length) console.error(`unmetered steps: ${r.spend.unmetered.join(', ')}`);
     if (r.proposal) {
       // stdout carries exactly the proposal bytes that were hashed; everything else goes to stderr.
       console.error(JSON.stringify(summary, null, 2));

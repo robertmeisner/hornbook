@@ -78,6 +78,10 @@ export function verifyRun(project, runId, workflow) {
   let checks = null;
   try { checks = JSON.parse(fs.readFileSync(path.join(artifacts, 'checks.json'), 'utf8')); } catch { /* no or unreadable checks.json */ }
   problems.push(...checksProblems(detail.nodes ?? [], checks, checksExpected(project, release.id, wt)));
+  // Sessions are checked against what the run's own release declared, so a run on an earlier release keeps its rules.
+  const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
+  const runRelease = typeof provenance?.release === 'string' ? readJson(path.join(releasePath(project, provenance.release), 'release.json'), null) : null;
+  problems.push(...sessionProblems(detail.nodes ?? [], runRelease?.sessions?.[workflow] ?? {}));
   // A release built with workflow-models.yaml records what Archon bound to each node and checks it against the mapping.
   let bindings;
   if (release.archon?.models) {
@@ -107,7 +111,7 @@ export function verifyRun(project, runId, workflow) {
     ...(bindings && { bindings }),
     ...(modelSource && { modelSource }),
     baseline: detail.checkout_baseline?.commit ?? null, workingPath: wt,
-    provenance: readJson(path.join(artifacts, 'provenance.json'), null),
+    provenance,
     checks: readJson(path.join(artifacts, 'checks.json'), null),
     tokens: { input: meta.total_tokens_in ?? null, output: meta.total_tokens_out ?? null, source: 'archon recorded totals; completeness unknown' },
     costUsd: null, startedAt: detail.started_at, completedAt: detail.completed_at,
@@ -376,6 +380,25 @@ export function checksProblems(nodes, checks, expected) {
     ...(k === expected ? [] : [`checks mismatch: the reused checks are for key ${k}, but the final commit's key is ${expected ?? 'none'}`]),
     ...(lines.some((l) => l.startsWith(`checks key ${k}`)) ? [] : [`checks mismatch: node verify did not print checks key ${k}`]),
   ]);
+}
+
+// sessions: { node: 'fresh' | { resume: source } } from release.json. Each completed node must have started its session
+// as declared, and a continued node must have forked rather than reused its source's session.
+export function sessionProblems(nodes, sessions) {
+  const byId = new Map(nodes.map((n) => [n.nodeId, n]));
+  const problems = [];
+  for (const n of nodes.filter((x) => x.state === 'completed' && sessions[x.nodeId])) {
+    const want = sessions[n.nodeId];
+    const origin = n.execution?.binding?.sessionOrigin ?? 'unrecorded';
+    if (want === 'fresh') {
+      if (origin !== 'fresh') problems.push(`session mismatch: ${n.nodeId} was ${origin}, expected fresh`);
+      continue;
+    }
+    if (origin !== 'resumed') problems.push(`session mismatch: ${n.nodeId} was ${origin}, expected resumed from ${want.resume}`);
+    const source = new Set(byId.get(want.resume)?.sessionIds ?? []);
+    if ((n.sessionIds ?? []).some((id) => source.has(id))) problems.push(`session mismatch: ${n.nodeId} reused the session of ${want.resume}`);
+  }
+  return problems;
 }
 
 // Review files are written inside the run, where an implementer node could forge one, so each must

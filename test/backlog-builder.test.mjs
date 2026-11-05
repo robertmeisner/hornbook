@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test from 'node:test';
-import { buildRelease, checkGateRules, expandRounds } from '../src/build.mjs';
+import { buildRelease, checkGateRules, checkSessionRules, expandRounds } from '../src/build.mjs';
 import { install, rollback, uninstall, verify } from '../src/project.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
 import { task } from './backlog-helpers.mjs';
@@ -111,6 +111,26 @@ test('built harness-groom and harness-task pass each gate call its round number,
     assert.match(node(task, `save-review-r${r}`), new RegExp(`gate\\.mjs save-review "\\$ARTIFACTS_DIR" ${r}\\n`));
   }
   assert.match(node(groom, 'draft-r1'), /Do not run the scripts in \.archon\/workflows\/harness\/\.shared\//);
+  // Sessions: drafts and re-reviews continue their previous round, fixes continue the implementer, judges stay fresh.
+  const context = (yaml, id) => node(yaml, id).match(/^    context: (.*)$/m)?.[1];
+  const contexts = (yaml, ids) => Object.fromEntries(ids.map((id) => [id, context(yaml, id)]));
+  assert.deepEqual(contexts(groom, ['draft-r1', 'draft-r2', 'draft-r3']), { 'draft-r1': 'fresh', 'draft-r2': '{ resume: draft-r1 }', 'draft-r3': '{ resume: draft-r2 }' });
+  for (const r of [1, 2, 3]) for (const id of ['grill-structure', 'grill-risk', 'synthesize']) assert.equal(context(groom, `${id}-r${r}`), 'fresh', `${id}-r${r}`);
+  assert.deepEqual(contexts(task, ['plan', 'design-review', 'implement', 'review-r1', 'review-r2', 'review-r3', 'fix-r1', 'fix-r2', 'fix-r3']), {
+    plan: 'fresh', 'design-review': 'fresh', implement: undefined, 'review-r1': 'fresh', 'review-r2': '{ resume: review-r1 }', 'review-r3': '{ resume: review-r2 }',
+    'fix-r1': '{ resume: implement }', 'fix-r2': '{ resume: implement }', 'fix-r3': '{ resume: implement }',
+  });
+  for (const r of [1, 2, 3]) assert.doesNotMatch(node(task, `fix-r${r}`), /systemPrompt/, `fix-r${r} shares the implementer's cache prefix`);
+  for (const yaml of [groom, task]) assert.doesNotMatch(yaml, /hb_resume/);
+  assert.doesNotMatch(node(task, 'review-r1'), /You have no earlier context/);
+  // release.json records every declared context, and the record matches the built YAML.
+  for (const [w, yaml] of [['harness-groom', groom], ['harness-task', task]]) {
+    const declared = Object.fromEntries([...yaml.matchAll(/^  - id: ([\w-]+)/gm)].map((m) => [m[1], context(yaml, m[1])]).filter(([, c]) => c)
+      .map(([id, c]) => [id, c === 'fresh' ? 'fresh' : { resume: c.match(/resume: ([\w-]+)/)[1] }]));
+    assert.ok(Object.keys(declared).length > 5, w);
+    assert.deepEqual(release.sessions[w], declared, w);
+  }
+  assert.deepEqual(release.sessionFallbacks, {});
   for (const yaml of [groom, task]) assert.doesNotMatch(yaml, /\{\{\w+\}\}/, 'every token is rendered');
   // The Language rule reaches the policy files and, through systemPrompt, each node.
   const language = /^- Language: write task text, findings, receipts, commit messages, code comments and documents in the language of the task and repository you work in/m;
@@ -258,6 +278,57 @@ test('hb_rounds: the real task and groom workflows chain later rounds to the loo
   assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, load');
   assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, load');
   assert.deepEqual(checkGateRules('harness-groom.yaml', groom), ['provenance', 'final-gate']);
+  // Session keys change no depends_on or when line.
+  const graph = (text) => text.split('\n').filter((l) => /^(  - id: |    depends_on: |    when: )/.test(l));
+  for (const w of ['harness-groom', 'harness-task']) {
+    const src = fs.readFileSync(path.join(components('workflows'), w, `${w}.yaml`), 'utf8').replace(/\r\n/g, '\n');
+    assert.match(src, /hb_resume: previous|resume: implement/, w);
+    assert.deepEqual(graph(expand(w)), graph(expandRounds(src.replace(/^ +(hb_resume|context):.*\n/gm, ''), w)), w);
+  }
+});
+
+const sessionLoop = (inner, outside = '') => `name: w
+nodes:
+  - id: start # hb:gate
+    bash: echo s
+${outside}  - id: cycle
+    depends_on: [start]
+    hb_rounds:
+      max: 3
+      until_bash: test -f ok
+      nodes:
+        - id: review
+${inner}          mutates_checkout: false
+          prompt: review
+  - id: final # hb:gate
+    depends_on: [cycle]
+    trigger_rule: all_done
+    bash: echo done
+`;
+
+test('hb_resume: previous starts round 1 fresh and continues the previous round after it', () => {
+  const out = expandRounds(sessionLoop('          hb_resume: previous\n'), 'w.yaml');
+  assert.match(out, /- id: review-r1\n    depends_on: \[start\]\n    context: fresh\n/);
+  assert.match(out, /- id: review-r2\n.*\n.*\n    context: \{ resume: review-r1 \}\n/);
+  assert.match(out, /- id: review-r3\n.*\n.*\n    context: \{ resume: review-r2 \}\n/);
+  assert.doesNotMatch(out, /hb_resume/);
+  assert.deepEqual(checkSessionRules('w.yaml', out), { 'review-r1': 'fresh', 'review-r2': { resume: 'review-r1' }, 'review-r3': { resume: 'review-r2' } });
+});
+
+test('session rules: each broken case fails the build, naming the workflow and the node', async () => {
+  const expand = (inner, outside) => expandRounds(sessionLoop(inner, outside), 'w.yaml');
+  assert.throws(() => expand('          hb_resume: next\n'), /^Error: w\.yaml: cycle\.review: hb_resume must be "previous"$/);
+  assert.throws(() => expand('          hb_resume: previous\n          context: fresh\n'), /^Error: w\.yaml: cycle\.review: set either hb_resume or context, not both$/);
+  assert.throws(() => expand('          context: fresh\n', '  - id: lone\n    hb_resume: previous\n    prompt: p\n'), /^Error: w\.yaml: hb_resume is only allowed inside hb_rounds$/);
+  const rules = (inner, outside) => checkSessionRules('w.yaml', expand(inner, outside));
+  assert.throws(() => rules(''), /^Error: w\.yaml: review-r1: a prompt node must declare context$/);
+  assert.throws(() => rules('          context: { resume: author }\n', '  - id: author\n    depends_on: [start]\n    context: fresh\n    prompt: a\n'), /^Error: w\.yaml: review-r1: a read-only node must be fresh or resume its own previous round$/);
+  assert.throws(() => rules('          context: maybe\n'), /^Error: w\.yaml: review-r1: context must be fresh or \{ resume: <node> \}$/);
+  // The build applies the rules to every workflow it renders.
+  const bad = fs.mkdtempSync(path.join(TEST_TMP, 'hb-bad-'));
+  writeFile(path.join(bad, 'w/w.yaml'), sessionLoop(''));
+  const b = builder({ workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-selftest'] }, bad: { kind: 'workflows', source: { type: 'local', path: bad } } });
+  await assert.rejects(buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /w[\\/]w\.yaml: review-r1: a prompt node must declare context/);
 });
 
 test('run recording: groom rounds become drafts, a Grill and rechecks; review files must match Archon nodes', async () => {

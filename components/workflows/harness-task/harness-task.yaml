@@ -74,7 +74,8 @@ nodes:
       node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" verify --reuse
 
-  # Review, fix and re-review until a fresh reviewer approves; hb build unrolls the rounds and the limit fails the run.
+  # Review, fix and re-review until the reviewer approves; hb build unrolls the rounds and the limit fails the run.
+  # The first review starts fresh and each re-review continues the previous one; each fix continues the implementer.
   - id: review-cycle
     depends_on: [verify]
     hb_rounds:
@@ -86,7 +87,7 @@ nodes:
 
         - id: review
           depends_on: [review-head]
-          context: fresh
+          hb_resume: previous
           mutates_checkout: false
           systemPrompt: {{policy}}
           #hb-claude skills: [ds-blast-radius]
@@ -107,11 +108,13 @@ nodes:
             required: [verdict, findings]
             additionalProperties: false
           prompt: |
-            You have no earlier context and did not write this change. Read .archon/workflows/harness/.shared/egm/implementation_readiness.md for review discipline.
+            You did not write this change. Read .archon/workflows/harness/.shared/egm/implementation_readiness.md for review discipline.
 
             Task: $ARGUMENTS
 
-            Review the whole change: if the task names a batch baseline, the diff from that commit to HEAD; otherwise the diff against the merge base with $BASE_BRANCH. Use {{skill:ds-blast-radius}}. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
+            If $ARTIFACTS_DIR/reviews/ holds an earlier round's review, this is a re-review: read the latest review file (its `head` and `findings`) and `git diff <its head> HEAD`, recheck each of its findings, review the new commits fully, and give the verdict on the whole change at HEAD.
+
+            On a first review, or when this session does not already hold the change, review the whole change: if the task names a batch baseline, the diff from that commit to HEAD; otherwise the diff against the merge base with $BASE_BRANCH. Use {{skill:ds-blast-radius}}. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
 
             When the change adds or changes tests, check them against {{skill:hb-testing}} by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows is a finding: should, or blocker when a test cannot fail or was weakened. Running time is at most a nit, and a check or test file that was already slow at the baseline is not a finding. checks.json names any check or test file over its time budget in `slowCheck` and `slowFiles`, timed while other test files ran at the same time. For a test file the change adds that is in `slowFiles`, run it alone with `node --test <file>`: it is a should finding only when that run's `duration_ms` is also over the file budget. A slow file that existed at the batch baseline is at most a nit.
 
@@ -127,10 +130,11 @@ nodes:
         - id: fix
           depends_on: [save-review]
           when: "$review.output.verdict == 'changes'"
-          context: fresh
-          systemPrompt: {{policy}}
+          context: { resume: implement }
           prompt: |
             Task: $ARGUMENTS
+
+            If this session continues the implementer's, .archon/workflows/harness/.shared/policy.md still applies; otherwise read and follow it first. Either way, read `git log` and `git diff origin/$BASE_BRANCH` before you edit, because earlier fixes may have changed the code.
 
             The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change, such as the test files that cover the files you changed. Do not run the full project checks, because the final gate covers the final commit. When you write or change tests, follow {{skill:hb-testing}}, but run only the checks this step names.
 

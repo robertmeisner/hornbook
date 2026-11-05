@@ -221,4 +221,13 @@ describe('runSync and run', () => {
     assert.equal(events[1][0], 'stdout');
     for (const stream of ['stdout', 'stderr']) assert.equal(events.filter(([s]) => s === stream).map(([, t]) => t).join(''), res[stream]);
   });
+
+  test('a writer that throws ends the call; the next call runs', async () => {
+    const { project } = fixtures.tasks(1);
+    const stderr = () => { throw new Error('writer broke'); };
+    assert.throws(() => runSync(['list', '--as'], { ...at(project), stderr }), /writer broke/);
+    assert.equal(runSync([], at(project)).status, 0);
+    await assert.rejects(run(['list', '--as'], { ...at(project), stderr }), /writer broke/);
+    assert.equal((await run([], at(project))).status, 0);
+  });
 });

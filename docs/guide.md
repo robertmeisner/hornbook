@@ -280,14 +280,17 @@ By default, every AI step of every workflow runs on the provider, model and effo
 **Model sets.** Instead of writing the file, a project can pick one of the builder's ready-made sets with `"modelSet": "<name>"` in `harness.json`. This makes it easy to switch a whole project between providers and to compare their cost and quality on the same work:
 - `claude-only` runs every AI step on `claude/opus`.
 - `openai-only` runs every AI step on `codex/gpt-6.1-sol`. It runs no step with the Claude plugins, so no step gets the policy at session start or the read guard; see [What guards a Codex step](#what-guards-a-codex-step) below.
-- `mix` is this project's split: Codex `gpt-6.1-sol` for `harness-task` design-review and review, `harness-groom` grill-risk and grill-structure and `harness-adjudicate` propose, Claude `opus` for every other AI step.
+- `deepseek-only` runs every AI step on `claude/deepseek-flash`, DeepSeek V4.1 Flash; see **DeepSeek** below.
+- `mix` splits the default workflows: Codex `gpt-6.1-sol` for `harness-task` design-review and review, `harness-groom` grill-risk and grill-structure and `harness-adjudicate` propose, Claude `opus` for every other AI step.
 
 The sets live in the builder's `model-sets/` folder, use the same syntax and get the same checks as the file. An error names the set instead of the file, for example `model set openai-only:2: default maps it to codex`. A set without an effort uses `archon.effort`, so loop steps keep their effort in any project. `mix` names the default workflows, so a project with other workflows gets a `no workflow` or `matches no AI node` error and writes its own file. A project's workflow-models.yaml wins over `modelSet`; `hb build` then prints `modelSet <name> ignored: workflow-models.yaml takes precedence` to stderr. `hb build` reports where the mapping came from as `modelSource`, `set:<name>` or `workflow-models.yaml`, and `release.json` (`archon.modelSource`) and the run record keep it, so runs can be compared per set. Changing the source gives the release a new content hash. `modelSet` is inherited from an `extends` profile, and `null` clears it.
 
-This project's file:
+**DeepSeek.** `deepseek-only` runs the steps in Claude Code against DeepSeek's Anthropic-compatible API, which costs far less than Claude or OpenAI. Set your DeepSeek key as `DEEPSEEK_API_KEY` in your environment, not in a file; the harness never writes it down, and `hb run` stops before Archon starts when it is not set. Archon cannot give one step its own endpoint or key, so `hb run` points the whole Archon process at `https://api.deepseek.com/anthropic`: it passes the key as `ANTHROPIC_AUTH_TOKEN`, sets Claude Code's background and subagent models to `deepseek-flash`, and removes any Anthropic credential, for that process only. A release therefore cannot mix DeepSeek with other steps: when some AI steps are on a `claude/deepseek-*` model and others are not, `hb build` fails and names both groups. Runs started from `hb serve` are not covered, because Archon's web server keeps its own environment. Claude plugins, hooks and skills still load, because the steps still run in Claude Code. DeepSeek has no per-key spending limit; it refuses requests once the prepaid balance is spent.
+
+The `mix` set (`model-sets/mix.yaml`):
 
 ```yaml
-default: claude/opus high
+default: claude/opus
 harness-task.design-review: codex/gpt-6.1-sol high
 harness-task.review: codex/gpt-6.1-sol high
 harness-groom.grill-risk: codex/gpt-6.1-sol high

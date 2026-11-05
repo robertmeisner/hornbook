@@ -9,6 +9,15 @@ const PROVIDERS = ['claude', 'codex'];
 const CLAUDE_ONLY_KEYS = ['skills', 'hooks', 'agents', 'allowed_tools', 'denied_tools', 'sandbox', 'settingSources'];
 const KEY = /^(?:([A-Za-z0-9_-]+)\.)?([A-Za-z0-9_*-]+)$/;
 
+// DeepSeek's Anthropic-compatible API; Claude steps reach it when hb run points the Archon process at it.
+export const DEEPSEEK = { url: 'https://api.deepseek.com/anthropic', key: 'DEEPSEEK_API_KEY', background: 'deepseek-flash' };
+export const onDeepseek = (pick) => pick.provider === 'claude' && pick.model.startsWith('deepseek-');
+// True when the release maps at least one AI step and every mapped step is on DeepSeek.
+export function deepseekRelease(models) {
+  const picks = Object.values(models ?? {}).flatMap((w) => Object.values(w));
+  return picks.length > 0 && picks.every(onDeepseek);
+}
+
 export const SETS_DIR = path.resolve(import.meta.dirname, '../model-sets');
 export const modelSets = () => fs.readdirSync(SETS_DIR).filter((f) => f.endsWith('.yaml')).map((f) => f.slice(0, -5)).sort();
 
@@ -112,6 +121,8 @@ export function resolveModels(mapping, workflows, archon, agents) {
   }
   const used = new Set();
   const models = {};
+  const on = [];
+  const off = [];
   for (const [workflow, text] of Object.entries(workflows)) {
     models[workflow] = {};
     for (const node of parseNodes(text).nodes.filter((n) => n.ai)) {
@@ -124,10 +135,12 @@ export function resolveModels(mapping, workflows, archon, agents) {
       if (pick.provider === 'codex' && kept) throw new Error(`${name} keeps ${kept.name}: on line ${kept.line + 1}, which Codex cannot load; ${at(e)} maps it to codex. Mark the line #hb-claude or map the node to claude`);
       if (node.loop && pick.effort !== archon.effort) throw new Error(`${name} is a loop node and Archon ignores node effort there; ${at(e)} asks for effort ${pick.effort} but harness.json archon.effort is ${archon.effort}`);
       models[workflow][node.id] = pick;
+      (onDeepseek(pick) ? on : off).push(`${workflow}.${node.id}`);
     }
   }
   const unused = entries.find((e) => e.key !== 'default' && !used.has(e));
   if (unused) throw new Error(`${at(unused)}: matches no AI node`);
+  if (on.length && off.length) throw new Error(`${label}: a release runs every AI step on DeepSeek or none, because hb run points the whole Archon process at DeepSeek; on DeepSeek: ${on.join(', ')}; not on DeepSeek: ${off.join(', ')}`);
   return models;
 }
 

@@ -99,7 +99,7 @@ You need:
    hb doctor
    ```
 
-   Doctor lists each component, the backlog and anything that has drifted from the release.
+   Doctor lists each component, the backlog and anything that has drifted from the release. It also warns when the project has no committed `AGENTS.md` or `CLAUDE.md`, because workflow worktrees and other machines only see committed files.
 
 Two one-time steps happen in the tools themselves:
 
@@ -150,7 +150,7 @@ Every command that changes the backlog names who is making the change, with `--a
    hb run harness-task --task APP-1 --as codex:worker-1
    ```
 
-   The workflow plans and implements until the checks pass, then reviews, fixes and re-reviews, for up to three rounds. The first review starts fresh; each fix continues the implementer's session, and each re-review continues the previous review, so it rechecks the earlier findings and the new commits. The full checks run again only when the code changed since the last passing run, and `hb run` blocks a run whose reused result does not belong to its final commit. Before Archon starts, `hb run` refuses a run without an actor, a task not claimed by you, or a task branch made with an older harness release, and prints the fix. When that branch has no commits of its own, the refusal offers release-and-claim-again first: a released task needs the PO's approval again, and the new claim moves the branch to `origin/<integration>`; a merge keeps the old claim baseline, so its review would also cover commits from before the batch. [docs/workflows.md](workflows.md#harness-task-implement-and-review-a-task) explains each check, step and outcome.
+   The workflow plans and implements until the checks pass, then reviews, fixes and re-reviews, for up to three rounds. The first review starts fresh; each fix continues the implementer's session, and each re-review continues the previous review, so it rechecks the earlier findings and the new commits. The full checks run again only when the code changed since the last passing run, and `hb run` blocks a run whose reused result does not belong to its final commit. Before Archon starts, `hb run` refuses a run without an actor, a task not claimed by you, a task branch made with an older harness release, or an integration branch that origin does not have, and prints the fix. When that older task branch has no commits of its own, the refusal offers release-and-claim-again first: a released task needs the PO's approval again, and the new claim moves the branch to `origin/<integration>`; a merge, which you run yourself before the run, keeps the old claim baseline, so its review would also cover commits from before the batch. `hb run` also gives the run the task's integration branch, and the build's commit checks refuse any merge, rebase, pull or cherry-pick of another branch into the task branch; [docs/workflows.md](workflows.md#harness-task-implement-and-review-a-task) explains each check, step and outcome.
 
    When the run completes and passes, `hb run` fast-forwards `hb/task/APP-1` on origin to the run's head, so the work goes straight to review. If the branch already contains the run's head, it is left alone and the exit code stays 0. `hb run` refuses, with `task branch not delivered: <reason>` and exit code 1, when Archon's run message and the run's provenance name different tasks, when the task has no active claim on `hb/task/APP-1`, or when the branch has commits the run does not contain; it never force-pushes, so a diverged branch is yours to sort out. The run's receipts are still recorded. A failed, cancelled, paused or blocked run leaves the branch alone. `hb run --check <run-id>` delivers a passing `harness-task` run the same way.
 
@@ -193,6 +193,20 @@ hb run --check <run-id> --as claude:me --digest <sha256>
 Only a completed passing run can be confirmed, and only by the task's coordinator or a coordinator delegate named by a human coordinator. If the proposal changed after you read it, or another change landed first, nothing is recorded; inspect it again, or run the workflow again.
 
 The adjudication receipt records you, the run, the subject, the task version, the proposal digest, the source receipt hashes, and each finding with its disposition, reason and evidence. A deferred finding stays open. READY, VERIFY and the integration recheck stay blocked until a later adjudication accepts or rejects it, and deferring never counts as a repair or a recheck. Adjudications by anyone other than the coordinator or a delegate do not count, including ones written by hand with `hb task record`. They also stop counting if the coordinator changes.
+
+### Which workflow for which job
+
+Outside a workflow node, do project work with the installed workflow that fits it. Each folder in `.archon/workflows/harness/` is one, except `.shared`.
+
+- Refining a task, including its Grill, task rechecks and repairs: `hb run harness-groom --task <id>`.
+- Writing or changing code, tests or docs, including review repairs: claim the task and run `hb run harness-task --task <id>`.
+- Weighing findings: `hb run harness-adjudicate --task <id>`, or record the decision by hand as the fallback.
+- Integrating: `harness-integrate` where installed, otherwise the integration step (stage 9) by hand.
+- Building and activating a release: `harness-release` where installed, otherwise `hb upgrade`.
+
+When no installed workflow fits the job, do not do the work by hand and do not improvise one inside a node. Create a task with `hb task new`, refine it with harness-groom, get the PO's `ready`, claim it, deliver it with harness-task, integrate it as stage 9 says, and run `hb upgrade` to install a release that contains the workflow. Only then do the work with it, and name the new task in the Implementation Notes of any task waiting for it. Where harness-groom or harness-task is missing, the agent creates or changes the workflow and follows the delivery stages by hand, including the integration step, then runs `hb upgrade`; only then does the rule apply. A project that holds the harness source changes `components/workflows/`; a project that adds a workflow adds a workflows component of its own; and a workflow inherited from `hb:default` is changed by pointing that component at a project copy of the whole workflows folder, because the build refuses a second component that replaces the inherited one.
+
+Some work needs no workflow: reading, answering questions, reporting status, running the project's checks, taking, claiming, heartbeating and releasing a task, recording decisions, and pushing under the project's rules. An independent Grill, review or recheck by a native subagent under its own identity needs none either, and nor does the coordinator's own repair of a task during adjudication, saved and then rechecked independently. The rule addresses agents outside a workflow node; a node never starts a workflow because of it. The harness does not check which workflow was chosen.
 
 ### Seeing what is going on
 
@@ -268,7 +282,7 @@ A move to a new major or minor version of an outside tool, such as Archon 0.13 t
 ## Making it yours
 
 - **Your own skills, plugins or workflows:** add them as components, for example `hb component add my-skills skills --local ./harness/my-skills`, then run `hb upgrade`.
-- **Project rules:** add them to the policy in `harness.json`, for example `"policy": { "append": ["Database migrations need a rollback script."] }`.
+- **Project rules:** short rules every agent and workflow step must receive go in the policy in `harness.json`, for example `"policy": { "append": ["Database migrations need a rollback script."] }`. The project's own working instructions go in a committed `AGENTS.md`, with a `CLAUDE.md` that imports it (`@AGENTS.md`), which hb never writes.
 - **Grooming rules:** add your own as a `backlog-rules` component.
 - **Your checks:** set them in `harness.json` under `checks`.
 - **Time budgets for checks and test files:** set `testBudget: { "suiteSeconds": <n>, "fileSeconds": <n> }` in `harness.json`. The default profile sets 240 s for each check and leaves the per-file report off (`null`); this repository sets `"fileSeconds": 60`. `null` switches a report off. The verify output then prints `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s`, and `checks.json` records `durationMs`, `fileMs`, `slowCheck` and `slowFiles`. The report never fails a check. The per-file report works for Node's built-in test runner only, and adds its own `--test-reporter` options: a project whose check sets its own `--test-reporter`, or uses another runner, keeps `fileSeconds` at `null`.
@@ -329,7 +343,7 @@ harness-adjudicate.propose: codex/gpt-6.1-sol high
 
 ### Jev mode
 
-Jev is a typed decision service already installed on this machine. Some steps ask only for a choice over evidence they are handed, or a yes/no answer per criterion; those steps can run on Jev instead of an AI agent. Add `"jev": true` to `harness.json` to turn the mode on. It is off by default, and a project inherits it from its `extends` profile unless it sets its own value. Only `harness-adjudicate propose` and the coordinator's two reading checks use it; every step that writes prose that a later step reads stays an agent. Gates never read a Jev probability, and the coordinator still confirms every proposal by its digest.
+Jev is a typed decision service already installed on this machine. Some steps ask only for a choice over evidence they are handed, or a yes/no answer per criterion; those steps can run on Jev instead of an AI agent. Add `"jev": true` to `harness.json` to turn the mode on. It is off by default, and a project inherits it from its `extends` profile unless it sets its own value. Only `harness-adjudicate propose` and the coordinator's two reading checks use it; every step that writes prose that a later step reads stays an agent. Gates never read a Jev probability, and the coordinator still confirms every proposal by its digest. dev-harness itself sets `"jev": true` from this release on, and DH-101 measures the result against the agent steps.
 
 When the setting is on, `harness-adjudicate` gets a `propose-jev` step before the agent's `propose`. It asks Jev for every open finding in one request and turns the answers into the same proposal the agent writes. If the launcher is missing, exits 1, prints no answer, exceeds 120 s, marks any answer `needs_review`, names no file for a code finding, builds a request over 200,000 characters, or the converted proposal fails the usual checks, `propose-jev` prints `agent` and the agent's `propose` runs as it does today. `hb run --check` prints which path proposed the result: `proposed by: jev <model>` or `proposed by: agent (<cause>)`.
 

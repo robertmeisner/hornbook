@@ -1,0 +1,35 @@
+# dev-harness project rules
+
+These are the rules for the dev-harness repository. The shipped policy (`components/policy/policy.md`) and the hb-delivery skill still apply; this file adds the rules specific to this project. `human:robert` is the owner and `claude:dh-coordinator` is the coordinator. Roles and delegations are set by the receipts on the backlog ledger, shown by `hb task history`; that ledger, not this summary, is the authority.
+
+## Workflows are mandatory
+
+Every task is refined with `hb run harness-groom --task <id>`, and every code change, including review repairs, goes through a claimed task and `hb run harness-task`. Outside workflows the coordinator only adjudicates findings, integrates branches, verifies results, builds and activates releases (see Release and use), pushes and publishes (see Publishing), records decisions (including task notes and new tasks for a new binding rule), and updates `docs/costs.md`. A broken workflow is reported and recorded in the task, never silently bypassed. Enforced or tracked by DH-18 and DH-19.
+
+## Workflow nodes are bounded
+
+Inside a workflow node an agent performs only that node's assignment, once. It does not start workflow runs, claims or backlog writes because of the rules in this file; these rules address the coordinator and interactive sessions, as the Orchestration line of the shipped policy says.
+
+## Release and use
+
+After a builder change is integrated into the task's integration branch, the coordinator builds and activates a new release here before starting any new workflow run (`hb upgrade --bump patch`, until a harness-release workflow exists), commits and pushes the activation, checks `hb doctor` and a short workflow run, and rolls back and files a task if it breaks. Never activate a release while a workflow run is in progress. Task branches cut before a release are brought up to date before their next run. Tracked by DH-27, DH-53, DH-55 and DH-56.
+
+## Publishing
+
+The coordinator may push and publish on GitHub itself: this repository, and upstream issues and pull requests. It first reviews and approves the exact text and patch, and sweeps everything that will become public (files, history, commit messages, ledger) for mistakes, secrets and private material, then records each link and its approval in the related task. Upstream proposals are small, name the root cause in the upstream source with a minimal reproduction, and never mention dev-harness, hb or its workarounds. Tracked by DH-9 and DH-15.
+
+## Authority and decisions
+
+The coordinator makes design decisions and records the reasoning in the task. READY approval and acceptance follow the delegations recorded on the ledger (shown by `hb task history`), which stay the authority. Paid heavy benchmark runs, spend beyond recorded limits, and new authority or permissions are `human:robert`'s decision, asked with context as the shipped policy describes. Tracked by DH-38.
+
+## Editing a READY task
+
+For a task at READY or later, added context goes into Implementation Notes. Editing Description, Scope, Excluded, Acceptance Criteria, Definition of Done, Implementation Plan or another normative field changes its version and drops its grill and approval. Tracked by DH-2.
+
+## Costs
+
+After a batch of workflow runs the coordinator regenerates `docs/costs.md` (time; input split into all, cached and non-cached; output; cost) and commits it with the integration branch, until DH-23 automates it. Tracked by DH-23.
+
+## Capturing a new rule
+
+A new binding rule from the owner is recorded at once in the notes of the task it concerns, or in a new task, and folded into this file through a task. Private agent memory holds at most a pointer to that record.

@@ -95,12 +95,28 @@ export function skillWarnings(project, ledger) {
   return warnings;
 }
 
+export function instructionWarnings(project) {
+  const names = ['AGENTS.md', 'CLAUDE.md'];
+  const present = names.filter((name) => exists(path.join(project, name)));
+  const noFile = 'no project instruction file: commit an AGENTS.md (and a CLAUDE.md that imports it) so every agent, machine and workflow worktree sees the project\'s rules';
+  const notCommitted = `project instruction file not committed: ${present.join(', ')} exist only in this checkout; workflow worktrees and other machines do not see them`;
+  const repo = git(project, 'rev-parse', '--is-inside-work-tree');
+  if (!repo.ok && !/not a git repository/i.test(repo.stderr)) throw new Error(`git rev-parse failed: ${repo.stderr}`);
+  if (!(repo.ok && repo.stdout.trim() === 'true')) return present.length ? [] : [noFile];
+  if (!present.length) return [noFile];
+  const tracked = git(project, 'ls-files', '--', ...names.map((name) => `:(literal)${name}`));
+  if (!tracked.ok) throw new Error(`git ls-files failed: ${tracked.stderr}`);
+  const trackedNames = new Set(tracked.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean));
+  return present.some((name) => trackedNames.has(name)) ? [] : [notCommitted];
+}
+
 export function doctor(project) {
   const active = readActive(project);
   const ledger = readLedger(project);
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project) };
   if (report.backlog.state === 'ok') report.warnings.push(...report.backlog.verify.problems.map((p) => `backlog: ${p}`));
   report.warnings.push(...skillWarnings(project, ledger));
+  report.warnings.push(...instructionWarnings(project));
   if (!active.release) return report;
   if (!exists(path.join(releasePath(project, active.release), 'release.json'))) {
     report.warnings.push(`active release ${active.release} is missing; rebuild required`);

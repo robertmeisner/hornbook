@@ -16,8 +16,16 @@ nodes:
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs load-findings "$ARTIFACTS_DIR" "$ARGUMENTS"
 
+  #hb-jev - id: propose-jev
+    #hb-jev depends_on: [load]
+    #hb-jev bash: |
+      #hb-jev set -euo pipefail
+      #hb-jev node .archon/workflows/harness/.shared/gate.mjs jev-adjudicate "$ARTIFACTS_DIR"
+
   - id: propose
-    depends_on: [load]
+    #hb-nojev depends_on: [load]
+    #hb-jev depends_on: [propose-jev]
+    #hb-jev when: "$propose-jev.output == 'agent'"
     context: fresh
     mutates_checkout: false
     systemPrompt: {{policy}}
@@ -58,10 +66,19 @@ nodes:
       p=$propose.output
       printf '%s' "$p" | node .archon/workflows/harness/.shared/gate.mjs save-adjudication "$ARTIFACTS_DIR"
 
+  #hb-jev - id: save-proposal-jev
+    #hb-jev depends_on: [propose-jev]
+    #hb-jev when: "$propose-jev.output == 'jev'"
+    #hb-jev bash: |
+      #hb-jev set -euo pipefail
+      #hb-jev p=$(cat "$ARTIFACTS_DIR/jev/output.json")
+      #hb-jev printf '%s' "$p" | node .archon/workflows/harness/.shared/gate.mjs save-adjudication "$ARTIFACTS_DIR"
+
   # No confirmation node: Archon cannot record who confirmed. hb run --check shows the proposal and its sha256;
   # hb run --check <run> --digest <sha256> records the coordinator's adjudication.
   - id: final-gate # hb:gate
-    depends_on: [save-proposal]
+    #hb-nojev depends_on: [save-proposal]
+    #hb-jev depends_on: [save-proposal, save-proposal-jev]
     trigger_rule: all_done
     bash: |
       set -euo pipefail

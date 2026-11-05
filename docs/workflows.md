@@ -276,6 +276,8 @@ Estimates from the 41 groom runs in [docs/costs.md](costs.md), collected on 2026
 
 Every blocker and should finding from a Grill, a review or a recheck needs a decision from the coordinator before the task moves on. This workflow prepares that decision. A fresh model proposes `accepted`, `rejected` or `deferred` for each open finding, with a reason and evidence. The proposal is not a decision: only the coordinator confirms it. Run it after `harness-groom` (for the task's findings) and after `harness-task` (for the code findings), whenever `hb task status` says findings are open. Do not use it to repair anything.
 
+When the project sets `"jev": true` in `harness.json`, an extra `propose-jev` step runs first. It asks Jev, the typed decision service described in [Jev mode](#jev-mode), for one disposition and one cited reference per finding, and converts the answers into the same proposal. If Jev cannot answer cleanly, `propose-jev` prints `agent` and the usual `propose` node runs. Only one of `save-proposal` and its Jev variant runs, so `proposal.json` is the same whatever the route. `hb run --check` then prints `proposed by: jev <model>` or `proposed by: agent (<cause>)` on stderr, after the sha256; stdout is still exactly the proposal bytes.
+
 ### Commands
 
 ```bash
@@ -302,9 +304,13 @@ hb run --check <run-id> --as claude:me --digest <sha256>
 ```mermaid
 flowchart TD
   provenance["provenance<br/>gate"] --> load["load"]
-  load --> propose["propose<br/>model"]
+  load -->|"jev: true"| jev["propose-jev<br/>script"]
+  load -->|"jev off"| propose["propose<br/>model"]
+  jev -->|"printed agent"| propose
+  jev -->|"printed jev"| saveJev["save-proposal-jev"]
   propose --> save["save-proposal"]
   save -->|"runs even after a failure"| final["final-gate<br/>gate"]
+  saveJev -->|"runs even after a failure"| final
 ```
 
 ### Nodes
@@ -313,15 +319,17 @@ flowchart TD
 |---|---|---|
 | `provenance` | gate | Checks the harness files and writes `provenance.json`, as in `harness-groom`. |
 | `load` | script | Fetches the ledger, or reuses a fetch made in the last 30 seconds, and saves every open blocker and should finding for the task and subject to `selection.json`. Copies each source receipt to `evidence/receipts/`, checking its hash, the task to `evidence/task.json`, and the task file itself, byte for byte from the ledger commit, to `evidence/<task file path>`, for example `evidence/tasks/<task file>`. Checks that each code finding's commit is available. |
-| `propose` | model | A fresh model that decides nothing. It reads the evidence and the code at each finding's own commit, and proposes one disposition per finding, with a reason and evidence references. |
-| `save-proposal` | script | Turns the proposal into `proposal.json`, but only if every check passes: each finding exactly once, no extra finding, a reason for each, and evidence that resolves. Otherwise it fails with `proposal refused: …` and writes nothing. |
+| `propose-jev` | script | Only with `jev: true`, and before `propose`. Makes one launcher call, `node <launcher> decide <absolute request> --live`, asking a Choice of `accepted`, `rejected` or `deferred` and a Choice of the reference to cite for each finding. The candidates are the task file and the source receipt under `evidence/`, plus `<head>:<path>` for each file a code finding names. Writes `jev/request.json`, `jev/response.json`, `jev/route.json` and, on the Jev path, `jev/output.json`, and prints exactly `jev` or `agent` on stdout. It never fails the run: a missing launcher, a timeout, an unclear answer or a failed check records the cause in `jev/route.json` and prints `agent`. |
+| `propose` | model | A fresh model that decides nothing. It reads the evidence and the code at each finding's own commit, and proposes one disposition per finding, with a reason and evidence references. With `jev: true` it runs only when `propose-jev` printed `agent`. |
+| `save-proposal` | script | Turns the proposal into `proposal.json`, but only if every check passes: each finding exactly once, no extra finding, a reason for each, and evidence that resolves. Otherwise it fails with `proposal refused: …` and writes nothing. Runs only on the agent path. |
+| `save-proposal-jev` | script | Only with `jev: true`, and only when `propose-jev` printed `jev`. Saves `jev/output.json` with the same `save-adjudication` checks as `save-proposal`. Both save nodes feed `final-gate`, which runs even when one of them was skipped. |
 | `final-gate` | gate | Runs even when an earlier node failed. Checks the harness files, that `backlog/` is unchanged, that `proposal.json` exists and still passes the same checks, and that the worktree is clean. |
 
 Evidence references have exactly two forms: `evidence/<file>` for a file under the run's `evidence/` folder, with no line number, or `<commit>:<path>` or `<commit>:<path>:<line>`, where `<commit>` is a commit id in hexadecimal. Code is cited at the finding's head or another commit id. A ledger file (a task file, receipt or version, including another task's) is cited by the `ledger` commit in `selection.json`, as `<ledger>:<path>[:<line>]`, or by its `evidence/` copy. A branch name, remote ref, tag or `HEAD` is refused, and the path is written in full, as git lists it.
 
 ### What it reads
 
-The open findings on the ledger and their source receipts, the task, and the code at each finding's commit.
+The open findings on the ledger and their source receipts, the task, and the code at each finding's commit. With `jev: true`, `propose-jev` sends Jev the task file text, each finding's text, the full text of its source receipt, and the text of each file a code finding names at its head; nothing else leaves the machine, and the shared launcher holds the key.
 
 ### What it records, and when
 
@@ -341,16 +349,16 @@ It never records anything by itself, not even at the end of `hb run --task`.
 |---|---|---|
 | No work | No Archon run. `hb run` prints `<ID> has no open material <subject> findings; nothing to adjudicate`. | Nothing to decide. Go on to the next stage. |
 | Refused: task paused | No Archon run. `hb run` fails with `<ID> is paused; nothing to adjudicate`. | Resume the task with `hb task resume` if it should go on, then run again. |
-| Passed | All five nodes completed. Verdict `passed`. The proposal is printed with its sha256 and `nothing recorded; to confirm: …`. | Read the proposal. If you agree, confirm it with `hb run --check <run-id> --as <coordinator> --digest <sha256>`. Then repair the accepted findings, and have them rechecked. If you disagree, do not confirm; nothing is recorded. |
-| Blocked: proposal refused | `save-proposal` failed with `GATE FAILED: proposal refused: <problems>`, for a missing, duplicate or extra finding, an empty reason, or evidence that does not resolve. `final-gate` failed with `GATE FAILED: no proposal.json`. Status `failed`, problems `gate final-gate is failed`. | Nothing was recorded. Run it again. |
-| Blocked: `load` failed | `load` failed, for example with `GATE FAILED: source receipt <file> does not match its hash` or `GATE FAILED: reviewed head <commit> is not available`. `propose` and `save-proposal` are skipped, and `final-gate` fails. | Fetch the missing commit, or check the ledger with `hb doctor`, then run again. |
+| Passed | All five nodes completed, or seven with `jev: true`. Verdict `passed`. The proposal is printed with its sha256, `nothing recorded; to confirm: …` and, when the release has Jev, `proposed by: jev <model>` or `proposed by: agent (<cause>)`. | Read the proposal. If you agree, confirm it with `hb run --check <run-id> --as <coordinator> --digest <sha256>`. Then repair the accepted findings, and have them rechecked. If you disagree, do not confirm; nothing is recorded. |
+| Blocked: proposal refused | `save-proposal` (or `save-proposal-jev`) failed with `GATE FAILED: proposal refused: <problems>`, for a missing, duplicate or extra finding, an empty reason, or evidence that does not resolve. `final-gate` failed with `GATE FAILED: no proposal.json`. Status `failed`, problems `gate final-gate is failed`. | Nothing was recorded. Run it again, or clear the cause in `jev/route.json` if the Jev path was taken. |
+| Blocked: `load` failed | `load` failed, for example with `GATE FAILED: source receipt <file> does not match its hash` or `GATE FAILED: reviewed head <commit> is not available`. `propose-jev`, `propose` and the save nodes are skipped, and `final-gate` fails. | Fetch the missing commit, or check the ledger with `hb doctor`, then run again. |
 | Confirmation refused | `hb run --check … --digest` fails and says `nothing recorded`. Causes: the digest is not the 64-character sha256 shown; `the proposal of run <run> no longer has sha256 <digest>; inspect it again`; the run did not complete and pass; the actor is not the coordinator or a delegate; or the confirmation is stale because the task or its findings changed after the run. | Inspect again with `hb run --check <run-id>` and confirm with the digest it shows. If the confirmation is stale, run the workflow again. |
 | Failed Archon run | Status `failed` for a reason outside the checks, such as a provider error. Problems list the gates that did not complete. | Read the failed node's log in hb ui, fix the cause, and run again. |
 | Paused | Verdict `paused`. | Resume or cancel it in hb ui, then inspect it with `hb run --check <run-id> --as <you>`. |
 
 ### Artifacts and hb ui
 
-In the run's artifacts folder: `provenance.json`, `selection.json` (the findings weighed), `evidence/receipts/<ID>/…`, `evidence/task.json` and `evidence/tasks/<task file>` (the copied evidence), `proposal.json` (the proposal whose sha256 is confirmed), and `run-record.json`. In hb ui, the run is listed as `harness-adjudicate`, with five nodes.
+In the run's artifacts folder: `provenance.json`, `selection.json` (the findings weighed), `evidence/receipts/<ID>/…`, `evidence/task.json` and `evidence/tasks/<task file>` (the copied evidence), `proposal.json` (the proposal whose sha256 is confirmed), and `run-record.json`. A release with `jev: true` also writes `jev/request.json` (what was sent), `jev/response.json` (the launcher's answer), `jev/route.json` (`{"route":"jev","model":…}` or `{"route":"agent","cause":…}`) and, on the Jev path, `jev/output.json` (the converted proposal). In hb ui, the run is listed as `harness-adjudicate`, with five nodes, or seven with Jev on.
 
 ### Time and tokens
 

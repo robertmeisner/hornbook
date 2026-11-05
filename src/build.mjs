@@ -54,7 +54,9 @@ function coreDigest(releaseDir) {
   for (const f of walk(path.join(releaseDir, 'claude'))) entries.push([`.claude/skills/${f}`, path.join(releaseDir, 'claude', f)]);
   for (const root of ['bin', 'rules']) for (const f of walk(path.join(releaseDir, root))) entries.push([`.harness/${root}/${f}`, path.join(releaseDir, root, f)]);
   const shared = path.join(releaseDir, 'archon/harness/.shared');
-  for (const f of walk(shared)) entries.push([`.archon/workflows/harness/.shared/${f}`, path.join(shared, f)]);
+  // jev.json only marks the setting for hb task jev-check; leaving it out keeps groom and task identical
+  // between a release with Jev on and one with it off, and it grants nothing a run can use.
+  for (const f of walk(shared)) if (f !== 'jev.json') entries.push([`.archon/workflows/harness/.shared/${f}`, path.join(shared, f)]);
   entries.sort((a, b) => (a[0] < b[0] ? -1 : 1));
   return sha256(entries.map(([p, f]) => `${p}\0${hashFile(f)}\n`).join(''));
 }
@@ -220,11 +222,17 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents) {
   const name = (f) => path.basename(f, '.yaml');
   const sources = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n')]));
   const models = mapping && resolveModels(mapping, Object.fromEntries(files.map((f) => [name(f), sources[f]])), manifest.archon, agents);
+  const jev = manifest.jev === true;
   for (const f of files) {
     for (const m of sources[f].matchAll(/\{\{skill:([\w-]+)\}\}/g)) {
       if (!workflowSkills.includes(m[1])) throw new Error(`${f}: skill ${m[1]} is not in archon.workflowSkills`);
     }
-    let source = sources[f];
+    // A marker sits where its line's own indentation belongs: keep the jev variant or the nojev one,
+    // then strip the marker so no rendered workflow contains one.
+    let source = sources[f].split('\n')
+      .filter((l) => !(jev ? /^[ \t]*#hb-nojev\b/.test(l) : /^[ \t]*#hb-jev\b/.test(l)))
+      .map((l) => l.replace(/^([ \t]*)#hb-(?:jev|nojev)\b[ \t]+/, '$1'))
+      .join('\n');
     if (models) {
       const fb = sessionFallback(source, models[name(f)]);
       source = applyModels(fb.text, models[name(f)], provider);
@@ -341,6 +349,8 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
       release: id, lockFingerprint: lock.fingerprint, provider: manifest.archon.provider,
       model: manifest.archon.model, effort: manifest.archon.effort, ...(modelSource && { modelSource }),
     });
+    // The installed marker that tells `hb task jev-check` this project turned Jev on.
+    if (manifest.jev === true) writeJson(path.join(tmp, 'archon/harness/.shared/jev.json'), { enabled: true });
     ({ gates, models, sessions, sessionFallbacks } = renderWorkflows(manifest, tmp, {
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
       releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),

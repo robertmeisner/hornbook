@@ -1,0 +1,415 @@
+// DH-98: the Jev launcher module, the propose-jev gate step, hb task jev-check and the route line.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { fixtures, git, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { acceptanceRequest, adjudicationRequest, allSelected, callJev, codeFilesAt, launcher, needsReview, requestSize, timeoutFrom, toProposalOutput } from '../components/backlog/lib/jev.mjs';
+import { inspectProposal, proposalRouteLine } from '../src/archon.mjs';
+
+const repoRoot = path.resolve(import.meta.dirname, '..');
+const GATE = path.join(repoRoot, 'components/workflows/.shared/gate.mjs');
+const STUB = path.join(import.meta.dirname, 'fixtures/jev/stub.mjs');
+const IMAGE = path.join(import.meta.dirname, 'fixtures/jev/image.png');
+const MARKER = '.archon/workflows/harness/.shared/jev.json';
+
+const taskFinding = (head = null) => ({
+  receipt: 'receipts/DH-1/g.json',
+  finding: 'F1',
+  severity: 'should',
+  text: 'tighten the rule',
+  source: { ref: 'abc1234:receipts/DH-1/g.json', text: '{"findings":[]}' },
+  candidates: [
+    { ref: 'abc1234:tasks/DH-1.md', text: 'task text' },
+    { ref: 'abc1234:receipts/DH-1/g.json', text: 'receipt text' },
+    ...(head ? [{ ref: `${head}:src/a.txt`, text: 'code text' }] : []),
+  ],
+});
+
+function answerFile(fields) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'jev-answer-'));
+  const file = path.join(dir, 'answer.json');
+  fs.writeFileSync(file, JSON.stringify({ model: 'jev-stub-1.0.0', ...fields }));
+  return file;
+}
+
+test('the adjudication request asks one disposition and one citation per finding', () => {
+  const { request } = adjudicationRequest({
+    goal: 'propose',
+    task: { ref: 'abc1234:tasks/DH-1.md', text: 'the task' },
+    findings: [taskFinding('deadbee')],
+  });
+  assert.equal(request.model, 'jev-latest');
+  assert.equal(request.state.task.text, 'the task');
+  assert.equal(request.state.findings[0].text, 'tighten the rule');
+  assert.equal(request.state.findings[0].source.text, '{"findings":[]}');
+  assert.deepEqual(request.state.findings[0].candidates.map((c) => c.ref), ['abc1234:tasks/DH-1.md', 'abc1234:receipts/DH-1/g.json', 'deadbee:src/a.txt']);
+  assert.deepEqual(Object.keys(request.questions), ['d0', 'c0']);
+  assert.equal(request.questions.d0.type, 'choice');
+  assert.deepEqual(Object.keys(request.questions.d0.criteria), ['accepted', 'rejected', 'deferred']);
+  assert.match(request.questions.d0.instructions, /receipts\/DH-1\/g\.json#F1/);
+  assert.deepEqual(Object.keys(request.questions.c0.criteria), ['abc1234:tasks/DH-1.md', 'abc1234:receipts/DH-1/g.json', 'deadbee:src/a.txt']);
+  assert.equal(request.assets, undefined);
+});
+
+test('the acceptance request asks met or not met per criterion, and adds images as assets', () => {
+  const receipts = [{ ref: 'abc1234:receipts/DH-1/v.json', type: 'verify', text: 'verify text' }];
+  const plain = acceptanceRequest({ goal: 'check', task: { ref: 'abc1234:tasks/DH-1.md', text: 'task' }, summary: 'done', criteria: [{ text: 'It works' }], receipts });
+  assert.equal(plain.route, 'decide');
+  assert.equal(plain.request.assets, undefined);
+  assert.equal(plain.request.state.summary, 'done');
+  assert.deepEqual(plain.request.state.criteria, ['It works']);
+  assert.equal(plain.request.state.receipts[0].type, 'verify');
+  assert.equal(plain.request.questions.m0.type, 'noul');
+  assert.deepEqual(Object.keys(plain.request.questions.c0.criteria), ['abc1234:tasks/DH-1.md', 'abc1234:receipts/DH-1/v.json']);
+
+  const data = fs.readFileSync(IMAGE).toString('base64');
+  const pictured = acceptanceRequest({ goal: 'check', task: { ref: 'abc1234:tasks/DH-1.md', text: 'task' }, criteria: [{ text: 'It works' }], receipts, images: [{ ref: IMAGE, format: 'png', data_base64: data }] });
+  assert.equal(pictured.route, 'decide-images');
+  assert.deepEqual(pictured.request.assets['image-1'], { type: 'image', format: 'png', data_base64: data });
+  assert.deepEqual(pictured.request.state.images, [{ ref: IMAGE, asset: 'image-1' }]);
+  assert.ok(Object.keys(pictured.request.questions.c0.criteria).includes(IMAGE));
+  assert.equal(requestSize(pictured.request), JSON.stringify({ ...pictured.request, assets: { 'image-1': {} } }).length);
+});
+
+test('Jev answers become the agent proposal shape and the jev-check rows', () => {
+  const decisions = {
+    d0: { status: 'selected', value: 'rejected', probability: 0.83, margin: 0.21 },
+    c0: { status: 'selected', value: 'abc1234:receipts/DH-1/g.json' },
+  };
+  const output = toProposalOutput([taskFinding()], decisions, { model: 'jev-1.14.0' });
+  assert.deepEqual(output.findings, [{
+    receipt: 'receipts/DH-1/g.json',
+    finding: 'F1',
+    disposition: 'rejected',
+    reason: 'Jev jev-1.14.0 answered rejected over the handed evidence (p=0.83, margin=0.21)',
+    evidence: ['abc1234:receipts/DH-1/g.json'],
+  }]);
+  assert.equal(allSelected(decisions, 1), true);
+  assert.equal(allSelected({ ...decisions, c0: { status: 'needs_review', value: 'a' } }, 1), false);
+  assert.deepEqual(needsReview({ ...decisions, d0: { status: 'needs_review' } }, 1), ['d0']);
+});
+
+test('the launcher is HB_JEV_LAUNCHER, else the shared install under LOCALAPPDATA', () => {
+  assert.equal(launcher({ HB_JEV_LAUNCHER: '/tmp/stub.mjs' }), '/tmp/stub.mjs');
+  assert.equal(launcher({ LOCALAPPDATA: 'C:/Local' }), path.join('C:/Local', 'Jev', 'bin', 'jev.mjs'));
+  assert.equal(timeoutFrom({}), 120_000);
+  assert.equal(timeoutFrom({ HB_JEV_TIMEOUT_MS: '250' }), 250);
+  assert.throws(() => timeoutFrom({ HB_JEV_TIMEOUT_MS: '0' }), /HB_JEV_TIMEOUT_MS must be a positive whole number/);
+  const missing = callJev('decide', path.join(TEST_TMP, 'no-request.json'), { HB_JEV_LAUNCHER: path.join(TEST_TMP, 'no-such-launcher.mjs') });
+  assert.equal(missing.ok, false);
+  assert.match(missing.cause, /^Jev launcher not found at /);
+});
+
+test('a code finding reads only the whole paths it names, at its head', () => {
+  const repo = fs.mkdtempSync(path.join(TEST_TMP, 'jev-code-'));
+  git(repo, 'init', '-q', '-b', 'main');
+  git(repo, 'config', 'user.email', 't@t');
+  git(repo, 'config', 'user.name', 't');
+  fs.mkdirSync(path.join(repo, 'src'));
+  fs.writeFileSync(path.join(repo, 'src/a.mjs'), 'export const a = 1;\n');
+  fs.writeFileSync(path.join(repo, 'src/ab.mjs'), 'export const ab = 1;\n');
+  fs.writeFileSync(path.join(repo, 'blob.bin'), Buffer.from([0, 1, 2, 3]));
+  fs.writeFileSync(path.join(repo, 'long.txt'), `${'x'.repeat(25_000)}\n`);
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'files');
+  const head = git(repo, 'rev-parse', 'HEAD');
+  assert.deepEqual(codeFilesAt(repo, head, 'src/a.mjs:12 is wrong').map((f) => f.path), ['src/a.mjs']);
+  assert.ok(codeFilesAt(repo, head, 'src/a.mjs').every((f) => f.path !== 'src/ab.mjs'));
+  assert.match(codeFilesAt(repo, head, 'long.txt')[0].text, /… \(truncated\)$/);
+  assert.deepEqual(codeFilesAt(repo, head, 'nothing here'), []);
+  assert.deepEqual(codeFilesAt(repo, head, 'blob.bin'), []);
+  assert.deepEqual(codeFilesAt(repo, 'not-a-commit', 'src/a.mjs'), []);
+});
+
+// --- the gate step -------------------------------------------------------------------------------
+
+function gateRepo(subject = 'task', text = 'tighten the rule') {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'jev-gate-'));
+  fs.cpSync(path.join(repoRoot, 'components/backlog'), path.join(root, '.harness/bin'), { recursive: true });
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, 'config', 'user.email', 't@t');
+  git(root, 'config', 'user.name', 't');
+  fs.mkdirSync(path.join(root, 'src'));
+  fs.writeFileSync(path.join(root, 'src/a.txt'), 'a\n');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-qm', 'repo');
+  const head = git(root, 'rev-parse', 'HEAD');
+  const dir = path.join(root, 'artifacts');
+  fs.mkdirSync(path.join(dir, 'evidence/receipts/DH-1'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'evidence/task.json'), JSON.stringify({ file: 'task.txt' }));
+  fs.writeFileSync(path.join(dir, 'evidence/task.txt'), 'Task DH-1\n');
+  fs.writeFileSync(path.join(dir, 'evidence/receipts/DH-1/g.json'), JSON.stringify({ type: 'grill', findings: [{ id: 'F1', severity: 'should', text }] }));
+  fs.writeFileSync(path.join(dir, 'selection.json'), JSON.stringify({
+    id: 'DH-1', subject, taskVersion: 'v1', ledger: 'abc1234',
+    findings: [{ receipt: 'receipts/DH-1/g.json', hash: 'h', finding: 'F1', severity: 'should', text, head: subject === 'code' ? head : null, taskVersion: 'v1', deferred: false }],
+  }));
+  fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify({ run: 'run-1' }));
+  return { root, head, dir };
+}
+
+function gateRun(root, dir, env = {}) {
+  const res = spawnSync(process.execPath, [GATE, 'jev-adjudicate', dir], { cwd: root, encoding: 'utf8', env: { ...process.env, HB_JEV_LAUNCHER: STUB, ...env } });
+  assert.equal(res.status, 0, res.stderr);
+  return { stdout: res.stdout, stderr: res.stderr, route: JSON.parse(fs.readFileSync(path.join(dir, 'jev/route.json'), 'utf8')) };
+}
+
+test('the gate turns a clean Jev answer into a proposal the agent checks accept', () => {
+  const { root, dir } = gateRepo();
+  const keep = path.join(root, 'kept.json');
+  const res = gateRun(root, dir, { HB_JEV_STUB_KEEP: keep });
+  assert.equal(res.stdout, 'jev\n');
+  assert.deepEqual(res.route, { route: 'jev', model: 'jev-stub-1.0.0' });
+  const argv = JSON.parse(fs.readFileSync(`${keep}.argv.json`, 'utf8'));
+  assert.equal(argv.route, 'decide');
+  assert.deepEqual(argv.args.slice(1), [path.resolve(dir, 'jev/request.json'), '--live']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(keep, 'utf8')), JSON.parse(fs.readFileSync(path.join(dir, 'jev/request.json'), 'utf8')));
+  const request = JSON.parse(fs.readFileSync(path.join(dir, 'jev/request.json'), 'utf8'));
+  assert.equal(request.model, 'jev-latest');
+  assert.equal(request.state.task.text, 'Task DH-1\n');
+  assert.equal(request.state.findings[0].source.text.includes('"F1"'), true);
+  const proposal = JSON.parse(fs.readFileSync(path.join(dir, 'jev/output.json'), 'utf8'));
+  assert.equal(proposal.run, 'run-1');
+  assert.equal(proposal.task, 'DH-1');
+  assert.equal(proposal.subject, 'task');
+  assert.deepEqual(proposal.findings.map((f) => [f.finding, f.disposition, f.evidence]), [['F1', 'accepted', ['evidence/task.txt']]]);
+  assert.match(proposal.findings[0].reason, /^Jev jev-stub-1\.0\.0 answered accepted over the handed evidence \(p=0\.9, margin=0\.5\)$/);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dir, 'jev/response.json'), 'utf8'))), ['mode', 'transport', 'model', 'jev_called', 'decisions']);
+});
+
+test('a code finding hands the gate the files it names at its head', () => {
+  const { root, head, dir } = gateRepo('code', 'src/a.txt is wrong');
+  const keep = path.join(root, 'kept.json');
+  gateRun(root, dir, { HB_JEV_STUB_KEEP: keep });
+  const request = JSON.parse(fs.readFileSync(keep, 'utf8'));
+  assert.deepEqual(Object.keys(request.questions.c0.criteria), ['evidence/task.txt', 'evidence/receipts/DH-1/g.json', `${head}:src/a.txt`]);
+  assert.ok(request.state.findings[0].candidates.some((c) => c.ref === `${head}:src/a.txt` && c.text === 'a\n'));
+});
+
+test('every unclear Jev answer falls back to the agent with its cause', () => {
+  const cases = [
+    ['missing launcher', { HB_JEV_LAUNCHER: path.join(TEST_TMP, 'absent-launcher.mjs') }, /^Jev launcher not found at /],
+    ['exit 1', { HB_JEV_STUB_ANSWER: 'exit1' }, /^Jev failed: Request failed validation or transport$/],
+    ['no JSON', { HB_JEV_STUB_ANSWER: 'no-json' }, /^Jev exited 0 without printing an answer$/],
+    ['timeout', { HB_JEV_STUB_ANSWER: 'timeout', HB_JEV_TIMEOUT_MS: '200' }, /^Jev did not answer within 200 ms$/],
+    ['needs review', { HB_JEV_STUB_ANSWER: 'needs-review' }, /^Jev needs review on d0, c0$/],
+    ['conversion fails', { HB_JEV_STUB_ANSWER: answerFile({ decisions: { d0: { status: 'selected', value: 'rejected', probability: 0.9 }, c0: { status: 'selected', value: 'nowhere' } } }) }, /^the Jev proposal failed the proposal checks: /],
+  ];
+  for (const [name, env, cause] of cases) {
+    const { root, dir } = gateRepo();
+    const res = gateRun(root, dir, env);
+    assert.equal(res.stdout, 'agent\n', name);
+    assert.equal(res.route.route, 'agent', name);
+    assert.match(res.route.cause, cause, name);
+    assert.ok(!fs.existsSync(path.join(dir, 'jev/output.json')), `${name} wrote a Jev proposal`);
+  }
+});
+
+test('a code finding that names no file at its head falls back without calling Jev', () => {
+  const { root, dir } = gateRepo('code', 'the rule is unclear');
+  const res = gateRun(root, dir, { HB_JEV_LAUNCHER: path.join(TEST_TMP, 'absent-launcher.mjs') });
+  assert.equal(res.stdout, 'agent\n');
+  assert.match(res.route.cause, /^code finding F1 names no file at its head$/);
+});
+
+test('a request over 200,000 characters falls back before calling Jev', () => {
+  const { root, dir } = gateRepo();
+  fs.writeFileSync(path.join(dir, 'evidence/receipts/DH-1/g.json'), `${'x'.repeat(250_000)}\n`);
+  const res = gateRun(root, dir, { HB_JEV_STUB_ANSWER: 'needs-review' });
+  assert.equal(res.stdout, 'agent\n');
+  assert.match(res.route.cause, /^the request is \d+ characters, over the limit of 200000$/);
+});
+
+test('the stub refuses requests the installed launcher would refuse, one rule per case', async (t) => {
+  const base = () => ({ model: 'jev-latest', state: { goal: 'g' }, questions: { q: { type: 'choice', instructions: 'pick one', criteria: { a: 'a', b: 'b' } } } });
+  const png = fs.readFileSync(IMAGE).toString('base64');
+  const image = (over = {}) => ({ model: 'jev-latest', state: { goal: 'image-1 shows it' }, questions: { q: { type: 'noul', instructions: 'met?' } }, assets: { 'image-1': { type: 'image', format: 'png', data_base64: png, ...over } } });
+  const runStub = (request, { route = 'decide', args = [] } = {}) => {
+    const dir = fs.mkdtempSync(path.join(TEST_TMP, 'jev-stub-'));
+    const file = path.join(dir, 'request.json');
+    fs.writeFileSync(file, typeof request === 'string' ? request : JSON.stringify(request));
+    return spawnSync(process.execPath, [STUB, route, file, ...args], { encoding: 'utf8' });
+  };
+  const refused = (name, request, options) => t.test(name, () => {
+    const res = runStub(request, options);
+    assert.equal(res.status, 1);
+    assert.equal(res.stdout, '{"error":"Request failed validation or transport"}\n');
+  });
+  const tweak = (change, options) => { const r = base(); change(r); return [r, options]; };
+
+  await t.test('an accepted request answers and exits 0', () => {
+    const res = runStub(base());
+    assert.equal(res.status, 0, res.stdout);
+    assert.equal(JSON.parse(res.stdout).decisions.q.value, 'a');
+  });
+  await refused('an unknown route', base(), { route: 'compare' });
+  await refused('a missing model', tweak((r) => { delete r.model; }));
+  await refused('a model other than the alias', tweak((r) => { r.model = 'jev-1.13.0'; }));
+  await refused('an array for state', tweak((r) => { r.state = []; }));
+  await refused('no questions', tweak((r) => { r.questions = {}; }));
+  await refused('an unknown question type', tweak((r) => { r.questions.q.type = 'rank'; }));
+  await refused('empty instructions', tweak((r) => { r.questions.q.instructions = ' '; }));
+  await refused('a choice with one label', tweak((r) => { r.questions.q.criteria = { a: 'a' }; }));
+  await refused('a choice with 256 labels', tweak((r) => { r.questions.q.criteria = Object.fromEntries(Array.from({ length: 256 }, (_, i) => [`l${i}`, `l${i}`])); }));
+  await refused('an empty choice description', tweak((r) => { r.questions.q.criteria.b = ''; }));
+  await refused('a noul criterion that is not a boolean', tweak((r) => { r.questions.q = { type: 'noul', instructions: 'met?', criteria: 'yes' }; }));
+  await refused('assets on the decide route', image(), { route: 'decide' });
+  await refused('decide-images without assets', { model: 'jev-latest', state: { goal: 'g' }, questions: { q: { type: 'noul', instructions: 'met?' } } }, { route: 'decide-images' });
+  await refused('an asset id missing from state', { ...image(), state: { goal: 'nothing named' } }, { route: 'decide-images' });
+  await refused('an unsupported image format', image({ format: 'gif' }), { route: 'decide-images' });
+  await refused('non-canonical base64', image({ data_base64: '!!!!' }), { route: 'decide-images' });
+  const tiny = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl9sAAAAASUVORK5CYII=';
+  await refused('an image outside 280 to 1568 pixels', image({ data_base64: tiny }), { route: 'decide-images' });
+  await t.test('a valid image request answers through decide-images', () => {
+    const res = runStub(image(), { route: 'decide-images' });
+    assert.equal(res.status, 0, res.stdout);
+  });
+});
+
+// --- hb task jev-check ---------------------------------------------------------------------------
+
+const withMarker = (p) => {
+  fs.mkdirSync(path.join(p.project, '.archon/workflows/harness/.shared'), { recursive: true });
+  fs.writeFileSync(path.join(p.project, MARKER), JSON.stringify({ enabled: true }));
+  return p;
+};
+const openFinding = (p) => task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [{ id: 'F1', severity: 'should', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+const jev = (p) => task(p.project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'grill').receipt;
+const check = (p, args, env = {}) => run(p.project, ['jev-check', ...args], { env: { HB_JEV_LAUNCHER: STUB, ...env } });
+
+test('jev-check prints one line per open finding and writes nothing', () => {
+  const p = withMarker(fixtures.tasks(1));
+  openFinding(p);
+  const receipt = jev(p);
+  const file = task(p.project, ['show', 'DH-1', '--json']).file;
+  const tip = git(p.remote, 'rev-parse', 'refs/heads/hb/backlog');
+  const res = check(p, ['DH-1', '--for', 'adjudication']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, new RegExp(`^Jev jev-stub-1\\.0\\.0\\n${receipt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}#F1: accepted \\(selected p=0\\.9\\) cites [0-9a-f]+:${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n$`));
+  assert.equal(git(p.remote, 'rev-parse', 'refs/heads/hb/backlog'), tip);
+  const json = check(p, ['DH-1', '--for', 'adjudication', '--json']);
+  assert.equal(json.status, 0);
+  const data = JSON.parse(json.stdout);
+  assert.deepEqual(Object.keys(data), ['id', 'model', 'route', 'decisions']);
+  assert.equal(data.route, 'decide');
+  assert.deepEqual(data.decisions[0], { receipt, finding: 'F1', disposition: 'accepted', status: 'selected', probability: 0.9, margin: 0.5, reference: `${tip}:${file}` });
+});
+
+test('jev-check exits 0 when Jev needs review, and fails only when Jev cannot answer', () => {
+  const p = withMarker(fixtures.tasks(1));
+  openFinding(p);
+  const review = check(p, ['DH-1', '--for', 'adjudication'], { HB_JEV_STUB_ANSWER: 'needs-review' });
+  assert.equal(review.status, 0, review.stderr);
+  assert.match(review.stdout, /\(needs_review p=0\.9\)/);
+  const failed = check(p, ['DH-1', '--for', 'adjudication'], { HB_JEV_LAUNCHER: path.join(TEST_TMP, 'absent.mjs') });
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /^task: Jev call failed: Jev launcher not found at /);
+});
+
+test('jev-check refuses without the release marker or with images it cannot send', () => {
+  const off = fixtures.tasks(1);
+  openFinding(off);
+  const res = check(off, ['DH-1', '--for', 'adjudication']);
+  assert.equal(res.status, 1);
+  assert.equal(res.stderr, 'task: Jev is off in this project; set "jev": true in harness.json\n');
+  const p = withMarker(fixtures.tasks(1));
+  openFinding(p);
+  for (const args of [['DH-1', '--for', 'adjudication', '--image', IMAGE], ['DH-1', '--for', 'acceptance', '--image', path.join(TEST_TMP, 'shot.txt')]]) {
+    if (args.includes('acceptance')) fs.writeFileSync(path.join(TEST_TMP, 'shot.txt'), 'x');
+    const refused = check(p, args);
+    assert.equal(refused.status, 1);
+    assert.equal(refused.stderr, 'task: --image takes PNG or JPEG files for --for acceptance\n');
+  }
+});
+
+test('jev-check acceptance judges the criteria over the receipts, and sends screenshots', () => {
+  const p = withMarker(fixtures.at('ACCEPTANCE'));
+  const file = task(p.project, ['show', 'DH-1', '--json']).file;
+  const tip = git(p.remote, 'rev-parse', 'refs/heads/hb/backlog');
+  const keep = path.join(TEST_TMP, `kept-${process.pid}-acceptance.json`);
+  const res = check(p, ['DH-1', '--for', 'acceptance'], { HB_JEV_STUB_KEEP: keep });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, new RegExp(`^Jev jev-stub-1\\.0\\.0\\n#1: met \\(selected p=0\\.9\\) cites [0-9a-f]+:${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n$`));
+  const request = JSON.parse(fs.readFileSync(keep, 'utf8'));
+  assert.equal(request.questions.m0.type, 'noul');
+  assert.ok(request.state.receipts.some((r) => r.type === 'verify'));
+
+  const pictured = check(p, ['DH-1', '--for', 'acceptance', '--image', IMAGE, '--json'], { HB_JEV_STUB_KEEP: keep });
+  assert.equal(pictured.status, 0, pictured.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(`${keep}.argv.json`, 'utf8')).route, 'decide-images');
+  const sent = JSON.parse(fs.readFileSync(keep, 'utf8'));
+  assert.equal(sent.assets['image-1'].format, 'png');
+  assert.ok(sent.state.images.some((i) => i.ref === IMAGE));
+  assert.equal(JSON.parse(pictured.stdout).decisions[0].met, true);
+
+  // Two --image flags both reach the request; each gets its own asset id.
+  const second = path.join(TEST_TMP, `second-${process.pid}.png`);
+  fs.copyFileSync(IMAGE, second);
+  const twice = check(p, ['DH-1', '--for', 'acceptance', '--image', IMAGE, '--image', second], { HB_JEV_STUB_KEEP: keep });
+  assert.equal(twice.status, 0, twice.stderr);
+  const both = JSON.parse(fs.readFileSync(keep, 'utf8'));
+  assert.deepEqual(Object.keys(both.assets), ['image-1', 'image-2']);
+  assert.deepEqual(both.state.images.map((i) => i.ref), [IMAGE, second]);
+  assert.equal(git(p.remote, 'rev-parse', 'refs/heads/hb/backlog'), tip);
+});
+
+test('jev-check refuses an adjudication with nothing open instead of asking an empty question set', () => {
+  const p = withMarker(fixtures.at('ACCEPTANCE'));
+  const res = check(p, ['DH-1', '--for', 'adjudication', '--subject', 'task']);
+  assert.equal(res.status, 1);
+  assert.equal(res.stderr, 'task: DH-1 has no open material task findings\n');
+});
+
+test('jev-check refuses acceptance without a verify receipt', () => {
+  const p = withMarker(fixtures.tasks(1));
+  const res = check(p, ['DH-1', '--for', 'acceptance']);
+  assert.equal(res.status, 1);
+  assert.equal(res.stderr, 'task: DH-1 has no verify receipt to check\n');
+});
+
+test('jev-check asks about the code findings from IMPLEMENTING on', () => {
+  const p = withMarker(fixtures.at('REVIEW'));
+  const status = task(p.project, ['status', 'DH-1', '--json', '--no-fetch']);
+  const base = status.batchBaseline;
+  const head = git(p.project, 'rev-parse', 'origin/hb/task/DH-1');
+  task(p.project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r.json', { base, head, findings: [{ id: 'R1', severity: 'should', text: 'src/dh-1/DH-1.txt is wrong' }] })], { as: 'claude:reviewer' });
+  const res = check(p, ['DH-1', '--for', 'adjudication', '--subject', 'code', '--json']);
+  assert.equal(res.status, 0, res.stderr);
+  const data = JSON.parse(res.stdout);
+  assert.equal(data.decisions[0].finding, 'R1');
+});
+
+// --- hb run --check route line ------------------------------------------------------------------
+
+test('inspectProposal reports the route without touching the proposal bytes', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'jev-route-'));
+  const bytes = Buffer.from('{"findings":[]}\n');
+  fs.writeFileSync(path.join(dir, 'proposal.json'), bytes);
+  fs.mkdirSync(path.join(dir, 'jev'));
+  const inspect = (route) => {
+    fs.writeFileSync(path.join(dir, 'jev/route.json'), JSON.stringify(route));
+    return inspectProposal({ verdict: 'passed', artifacts: dir });
+  };
+  const jev = inspect({ route: 'jev', model: 'jev-1.14.0' });
+  assert.equal(jev.digest, createHash('sha256').update(bytes).digest('hex'));
+  assert.ok(jev.bytes.equals(bytes));
+  assert.deepEqual(jev.by, { route: 'jev', model: 'jev-1.14.0' });
+  assert.equal(proposalRouteLine(jev.by), 'proposed by: jev jev-1.14.0');
+  fs.rmSync(path.join(dir, 'jev/route.json'));
+  const agent = inspectProposal({ verdict: 'passed', artifacts: dir });
+  assert.equal(agent.by, undefined);
+  assert.equal(proposalRouteLine(agent.by), 'proposed by: agent (unknown)');
+  const fallback = inspect({ route: 'agent', cause: 'Jev launcher not found' });
+  assert.equal(proposalRouteLine(fallback.by), 'proposed by: agent (Jev launcher not found)');
+});
+
+test('the module pins only the jev-latest alias and writes no key', () => {
+  const source = fs.readFileSync(path.join(repoRoot, 'components/backlog/lib/jev.mjs'), 'utf8');
+  const models = (source.match(/['"]jev-[a-z0-9.-]+['"]/g) ?? []).map((s) => s.slice(1, -1));
+  assert.deepEqual([...new Set(models)], ['jev-latest']);
+  const request = adjudicationRequest({ goal: 'g', task: { ref: 'a:t', text: 't' }, findings: [taskFinding()] }).request;
+  assert.ok(!/key|token|secret|authorization/i.test(JSON.stringify(request)));
+});

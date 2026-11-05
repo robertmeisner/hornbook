@@ -40,7 +40,7 @@ To measure one file, run it alone and read the `ℹ duration_ms` line at the end
 node --test test/snapshot.test.mjs
 ```
 
-Measured with DH-68, the full suite at ad91471 (167 tests) took 325290 and 414064 ms with the Defender exclusion of `C:\Users\user\.dev-harness` in place, and 423258 and 485842 ms with `HB_TEST_TMP` outside every exclusion. The first run was quiet; the other three ran while another project's tests used the machine.
+Measured with DH-68, the full suite at ad91471 (167 tests) took 325290 and 414064 ms with the Defender exclusion of `C:\Users\user\.dev-harness` in place, and 423258 and 485842 ms with `HB_TEST_TMP` outside every exclusion. The first run was quiet; the other three ran while another project's tests used the machine. Measured with DH-88 in four quiet runs, the full suite at 67a4808 (219 tests) took 312610 and 318491 ms with the exclusion in place, and 312935 and 324406 ms with `HB_TEST_TMP` outside every exclusion.
 
 ## Nested test runs
 

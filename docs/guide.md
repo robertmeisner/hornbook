@@ -194,6 +194,20 @@ Only a completed passing run can be confirmed, and only by the task's coordinato
 
 The adjudication receipt records you, the run, the subject, the task version, the proposal digest, the source receipt hashes, and each finding with its disposition, reason and evidence. A deferred finding stays open. READY, VERIFY and the integration recheck stay blocked until a later adjudication accepts or rejects it, and deferring never counts as a repair or a recheck. Adjudications by anyone other than the coordinator or a delegate do not count, including ones written by hand with `hb task record`. They also stop counting if the coordinator changes.
 
+### Which workflow for which job
+
+Outside a workflow node, do project work with the installed workflow that fits it. Each folder in `.archon/workflows/harness/` is one, except `.shared`.
+
+- Refining a task, including its Grill, task rechecks and repairs: `hb run harness-groom --task <id>`.
+- Writing or changing code, tests or docs, including review repairs: claim the task and run `hb run harness-task --task <id>`.
+- Weighing findings: `hb run harness-adjudicate --task <id>`, or record the decision by hand as the fallback.
+- Integrating: `harness-integrate` where installed, otherwise the integration step (stage 9) by hand.
+- Building and activating a release: `harness-release` where installed, otherwise `hb upgrade`.
+
+When no installed workflow fits the job, do not do the work by hand and do not improvise one inside a node. Create a task with `hb task new`, refine it with harness-groom, get the PO's `ready`, claim it, deliver it with harness-task, integrate it as stage 9 says, and run `hb upgrade` to install a release that contains the workflow. Only then do the work with it, and name the new task in the Implementation Notes of any task waiting for it. Where harness-groom or harness-task is missing, the agent creates or changes the workflow and follows the delivery stages by hand, including the integration step, then runs `hb upgrade`; only then does the rule apply. A project that holds the harness source changes `components/workflows/`; a project that adds a workflow adds a workflows component of its own; and a workflow inherited from `hb:default` is changed by pointing that component at a project copy of the whole workflows folder, because the build refuses a second component that replaces the inherited one.
+
+Some work needs no workflow: reading, answering questions, reporting status, running the project's checks, taking, claiming, heartbeating and releasing a task, recording decisions, and pushing under the project's rules. An independent Grill, review or recheck by a native subagent under its own identity needs none either, and nor does the coordinator's own repair of a task during adjudication, saved and then rechecked independently. The rule addresses agents outside a workflow node; a node never starts a workflow because of it. The harness does not check which workflow was chosen.
+
 ### Seeing what is going on
 
 ```bash

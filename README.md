@@ -164,6 +164,7 @@ hb ui
 ```
 
 `hb ui` serves Archon's Web UI at <http://localhost:3090>. `hb run` prints its own verdict from Archon's event log and a host-side check of the harness files, and writes `run-record.json` into the run's artifacts. With `--task`, it also records the run's receipts on the backlog.
+Every kind of project work has a workflow; [Which workflow for which job](docs/guide.md#which-workflow-for-which-job) says which one to run and what needs none.
 
 Before any Archon process starts, `hb run` refuses a run that would fail late, such as a `--task` run without an actor of the form `<host>:<name>`, or a `harness-task` run whose task is not claimed by `--as`. A task branch made with an older harness release is refused too, with the commands that fix it; `hb run` never changes branches itself.
 

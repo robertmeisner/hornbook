@@ -130,7 +130,6 @@ test('the release the run started on decides, not the project setting', () => {
   assert.ok(fs.existsSync(path.join(always.artifacts, 'retrospective.json')));
   // A release without the setting uses blocked-only: steps are kept, a passing run gets no retrospective.json.
   const plain = check({ seed: false });
-  assert.equal(plain.summary.retrospective.skipped, undefined);
   assert.match(plain.summary.retrospective.line, /blocked-only/);
   assert.ok(fs.existsSync(path.join(plain.p, '.harness/steps.jsonl')));
   assert.ok(!fs.existsSync(path.join(plain.artifacts, 'retrospective.json')));

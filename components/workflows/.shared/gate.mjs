@@ -337,6 +337,12 @@ async function loadFindings(outDir, args) {
   const show = spawnSync(process.execPath, ['.harness/bin/task.mjs', 'show', id, '--ref', selection.ledger, '--json'], { encoding: 'utf8' });
   if (show.status !== 0) die(`cannot load ${id}: ${show.stderr.trim()}`);
   fs.writeFileSync(path.join(outDir, 'evidence', 'task.json'), show.stdout);
+  // The task file itself, byte for byte, so the proposer can read and cite it as evidence/<file>.
+  const { file } = JSON.parse(show.stdout);
+  const taskBlob = spawnSync('git', ['cat-file', 'blob', `${selection.ledger}:${file}`], { maxBuffer: 1 << 28 });
+  if (taskBlob.status !== 0) die(`task file ${file} is unavailable at ledger ${selection.ledger}`);
+  fs.mkdirSync(path.dirname(path.join(outDir, 'evidence', file)), { recursive: true });
+  fs.writeFileSync(path.join(outDir, 'evidence', file), taskBlob.stdout);
   console.log(`${id} ${subject}: ${selection.findings.length} open material finding(s) at ledger ${selection.ledger.slice(0, 12)}`);
 }
 

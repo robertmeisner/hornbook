@@ -263,12 +263,12 @@ flowchart TD
 | Node | Kind | What it does |
 |---|---|---|
 | `provenance` | gate | Checks the harness files and writes `provenance.json`, as in `harness-groom`. |
-| `load` | script | Fetches the ledger, or reuses a fetch made in the last 30 seconds, and saves every open blocker and should finding for the task and subject to `selection.json`. Copies each source receipt to `evidence/receipts/`, checking its hash, and the task to `evidence/task.json`. Checks that each code finding's commit is available. |
+| `load` | script | Fetches the ledger, or reuses a fetch made in the last 30 seconds, and saves every open blocker and should finding for the task and subject to `selection.json`. Copies each source receipt to `evidence/receipts/`, checking its hash, the task to `evidence/task.json`, and the task file itself, byte for byte from the ledger commit, to `evidence/<task file path>`, for example `evidence/tasks/<task file>`. Checks that each code finding's commit is available. |
 | `propose` | model | A fresh model that decides nothing. It reads the evidence and the code at each finding's own commit, and proposes one disposition per finding, with a reason and evidence references. |
 | `save-proposal` | script | Turns the proposal into `proposal.json`, but only if every check passes: each finding exactly once, no extra finding, a reason for each, and evidence that resolves. Otherwise it fails with `proposal refused: …` and writes nothing. |
 | `final-gate` | gate | Runs even when an earlier node failed. Checks the harness files, that `backlog/` is unchanged, that `proposal.json` exists and still passes the same checks, and that the worktree is clean. |
 
-Evidence references are `evidence/<file>` for a file under the run's `evidence/` folder, or `<commit>:<path>` or `<commit>:<path>:<line>` for code.
+Evidence references have exactly two forms: `evidence/<file>` for a file under the run's `evidence/` folder, with no line number, or `<commit>:<path>` or `<commit>:<path>:<line>`, where `<commit>` is a commit id in hexadecimal. Code is cited at the finding's head or another commit id. A ledger file (a task file, receipt or version, including another task's) is cited by the `ledger` commit in `selection.json`, as `<ledger>:<path>[:<line>]`, or by its `evidence/` copy. A branch name, remote ref, tag or `HEAD` is refused, and the path is written in full, as git lists it.
 
 ### What it reads
 
@@ -301,7 +301,7 @@ It never records anything by itself, not even at the end of `hb run --task`.
 
 ### Artifacts and hb ui
 
-In the run's artifacts folder: `provenance.json`, `selection.json` (the findings weighed), `evidence/receipts/<ID>/…` and `evidence/task.json` (the copied evidence), `proposal.json` (the proposal whose sha256 is confirmed), and `run-record.json`. In hb ui, the run is listed as `harness-adjudicate`, with five nodes.
+In the run's artifacts folder: `provenance.json`, `selection.json` (the findings weighed), `evidence/receipts/<ID>/…`, `evidence/task.json` and `evidence/tasks/<task file>` (the copied evidence), `proposal.json` (the proposal whose sha256 is confirmed), and `run-record.json`. In hb ui, the run is listed as `harness-adjudicate`, with five nodes.
 
 ### Time and tokens
 

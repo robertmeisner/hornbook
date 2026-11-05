@@ -104,7 +104,6 @@ When a run ends, `hb run` prints a summary with these fields:
   - `passed`: Archon's status is `completed`, every gate completed, and `problems` is empty.
   - `blocked`: anything else. An Archon run whose status is `failed` is always reported as `blocked`.
   - `paused`: Archon reports the run as paused. `hb run` prints `paused: open the run in hb ui, then run hb run --check <run> --as <you>` and records nothing.
-  - `no-work`: only `harness-adjudicate`, when the task has no open findings. No Archon run starts.
 - `problems`: one line per thing that blocks the run, for example:
   - `gate verify is skipped` or `gate final-gate is failed`: a gate that did not complete, with its state;
   - `surface changed in run: <file>`: a harness file in the run's worktree no longer matches the release the run started on;
@@ -122,7 +121,7 @@ When a run ends, `hb run` prints a summary with these fields:
 - `bindings`, only for a release built with `workflow-models.yaml`: for each node Archon bound to a provider, `{ provider, requestedModel, resolvedModel, effort, tokens, sessions }`, as Archon recorded them. Codex reports no resolved model, so `resolvedModel` is `null` there. Without the file, the run record has no `bindings`.
 - `modelSource`, only for a release built with a mapping: `set:<name>` for a `harness.json` `modelSet` or `workflow-models.yaml` for the project file. The `.harness/runs.jsonl` line carries it too.
 
-`hb run` also writes `run-record.json` into the run's artifacts and appends one line to `.harness/runs.jsonl` in your checkout. If someone wrote to the ledger while the run was going, it prints `ledger written during the run: <commit>`. It exits with code 1 unless the verdict is `passed`, `paused` or `no-work`.
+`hb run` also writes `run-record.json` into the run's artifacts and appends one line to `.harness/runs.jsonl` in your checkout. When someone wrote to the ledger while a new run was going, it prints `ledger written during the run: <commit>` after the summary; `hb run --check` does not print this line, and neither does a passing `harness-adjudicate` run that prints its proposal. It exits with code 1 unless the verdict is `passed` or `paused`. A passing `harness-task` run also exits 1 when its task branch is not delivered, with `task branch not delivered: <reason>`; [step 5 of the guide's walkthrough](guide.md#a-task-from-idea-to-done) explains the delivery check. The exception is a `harness-adjudicate` task with no open findings: no Archon run starts, and `hb run` prints only `<ID> has no open material <subject> findings; nothing to adjudicate`, with no summary and no run record, and exits 0.
 
 ### Checks before a run starts
 
@@ -137,7 +136,7 @@ Before any Archon process starts, `hb run` refuses a run that would fail later, 
   - A missing active release, a task branch missing on origin, a branch without a readable `.harness/ledger.json`, or an origin that cannot be read is refused with that cause.
   - `hb run` only prints these commands. It never merges, pushes or deletes a branch itself.
 - **Message length.** A run message over 24000 characters is refused for every workflow, before any Archon process starts, with `the run message is <n> characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it`, because Windows limits the length of a command line. The task size budget, 20000 characters by default, keeps tasks well under this limit.
-- **Options.** `--subject` is refused on any workflow but `harness-adjudicate`, and `--digest` is refused without `--check`. A missing Archon install prints `Archon is not installed; run: hb tools`.
+- **Options.** `--subject` is refused on any workflow but `harness-adjudicate`; with `--check` it is refused with `--subject goes with a new run; --check takes the subject from the run`. `--digest` is refused without `--check`. A missing Archon install prints `Archon is not installed; run: hb tools`.
 
 ### Where runs are kept
 
@@ -297,7 +296,7 @@ hb run --check <run-id> --as claude:me --digest <sha256>
 
 - `harness-adjudicate needs --task`.
 - A paused task is refused: `<ID> is paused; nothing to adjudicate`.
-- A task with nothing open starts no run. `hb run` prints `<ID> has no open material <subject> findings; nothing to adjudicate`, with the verdict `no-work`.
+- A task with nothing open starts no run. `hb run` prints only `<ID> has no open material <subject> findings; nothing to adjudicate`, with no summary, and exits 0.
 
 ### Diagram
 
@@ -458,7 +457,7 @@ It records at the end of `hb run --task`. A run started without `--task`, or one
 
 In the run's artifacts folder: `provenance.json`, `plan.md`, `checks.json` and `check-<name>.log` (the latest check run), `review-head.json`, `reviews/01.json` to `reviews/03.json`, `receipts-batch.json` (what was recorded) and `run-record.json`. In hb ui, the run is listed as `harness-task`. Its graph shows `review-head-r1` to `fix-r3` and the check nodes `review-cycle-check-r1` to `review-cycle-check-r3`.
 
-`checks.json` holds one entry per check: `name`, `command`, `exitCode`, `log` (the path of its `check-<name>.log`), `head` and `tree` (the commit and tree it ran on), `key` (made from the tree, the checks configuration and the release; empty when the worktree was not clean), `step` (the node that ran it: `implement`, `verify` or `final-gate`), `reused` (true when a later step reused it instead of running it), `durationMs` (the check's wall time in ms), `fileMs` (for Node's test runner with `testBudget.fileSeconds` set: each test file's time in ms, by path; absent otherwise), `slowCheck` (true when the check took longer than `testBudget.suiteSeconds`), `slowFiles` (`[{ file, ms }]`, slowest first, for test files over `testBudget.fileSeconds`; `[]` when none are or the budget is off) and, on a result with a slow check or file, `testBudget` (the budget it was judged against, which a reused result prints). The same fields appear wherever `checks` writes `checks.json`: implement's stop check, `verify`, `final-gate` and harness-selftest's `required-check`.
+`checks.json` holds one entry per check: `name`, `command`, `exitCode`, `log` (the path of its `check-<name>.log`), `head` and `tree` (the commit and tree it ran on), `key` (made from the tree, the checks configuration and the release; `null` when the worktree was not clean, or when the commit's tree or the release in `identity.json` cannot be read), `step` (the node that ran it: `implement`, `verify` or `final-gate`), `reused` (true when a later step reused it instead of running it), `durationMs` (the check's wall time in ms), `fileMs` (for Node's test runner with `testBudget.fileSeconds` set: each test file's time in ms, by path; absent otherwise), `slowCheck` (true when the check took longer than `testBudget.suiteSeconds`), `slowFiles` (`[{ file, ms }]`, slowest first, for test files over `testBudget.fileSeconds`; `[]` when none are or the budget is off) and, on a result with a slow check or file, `testBudget` (the budget it was judged against, which a reused result prints). The same fields appear wherever `checks` writes `checks.json`: implement's stop check, `verify`, `final-gate` and harness-selftest's `required-check`.
 
 ### Time and tokens
 

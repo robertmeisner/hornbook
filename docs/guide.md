@@ -166,6 +166,8 @@ Every command that changes the backlog names who is making the change, with `--a
 
 `hb task status APP-1` shows every stage and what it still needs. Read it whenever a task is not moving.
 
+**Stopping a run.** `hb run` prints `hb: run <id> started` on stderr as soon as Archon names the run. Ctrl+C or SIGTERM (also SIGHUP, and SIGBREAK on Windows) cancels that run in Archon, abandons it if Archon still shows it running, stops the Archon process, records nothing and exits with 128 plus the signal number: 130 for Ctrl+C, 143 for SIGTERM. You can also cancel the run by its id in `hb ui`; `hb run` then ends with status `cancelled`, verdict `blocked` and exit code 1. A forced kill, such as `kill -9` or ending the process tree, gives `hb run` no chance to react and leaves the run marked running. The next `hb run` in the project then prints `hb: run <id> (<workflow>) is marked running but its owner, process <pid> on this machine, has gone; release it with: "<archon>" workflow abandon <id>`. It abandons nothing itself; run that command once you have checked the run is yours to release.
+
 ### Weighing findings
 
 Every blocker and should finding from a Grill, a review or a recheck needs a decision from the coordinator before the task can move on. A workflow can prepare that decision, but only the coordinator makes it:

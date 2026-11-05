@@ -195,7 +195,7 @@ describe('the task script', () => {
 
   for (const [bad, message] of [[{ max: 0 }, /hb\.json parallel\.max must be a positive integer/], [null, /hb\.json parallel must be an object/]]) {
     test(`an invalid parallel value ${JSON.stringify(bad)} committed by other means stops claim, next, next --parallel and groom`, () => {
-      const { project } = setup(0);
+      const { project, remote } = setup(0);
       const ledger = path.join(project, 'backlog');
       const file = path.join(ledger, 'hb.json');
       fs.writeFileSync(file, `${JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), parallel: bad }, null, 2)}
@@ -206,6 +206,14 @@ describe('the task script', () => {
         const r = run(project, args);
         assert.equal(r.status, 1, args.join(' '));
         assert.match(r.stderr, message, args.join(' '));
+      }
+      // Setting the same invalid value again is refused, not reported unchanged.
+      if (bad) {
+        const tip = ledgerTip(remote);
+        const r = run(project, ['set', 'parallel.max', '0'], { as: PERSON });
+        assert.equal(r.status, 1, r.stdout);
+        assert.match(r.stderr, message);
+        assert.equal(ledgerTip(remote), tip);
       }
     });
   }

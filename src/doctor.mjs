@@ -31,10 +31,12 @@ function backlogReport(project) {
   const [list, who, verifyResult] = results;
   if (results.some((r) => r.ledger !== list.ledger)) return { state: 'unavailable', reason: 'backlog ledger tips differ' };
   const counts = new Map();
-  for (const task of list.tasks) counts.set(task.stage, (counts.get(task.stage) ?? 0) + 1);
+  // Parents are not work: their stage follows their children. A row without `children` (an older script) is a leaf.
+  const leaves = list.tasks.filter((t) => !t.children?.length);
+  for (const task of leaves) counts.set(task.stage, (counts.get(task.stage) ?? 0) + 1);
   const stages = Object.fromEntries(counts);
   const claims = who.claims.map((c) => ({ task: c.task, actor: c.actor.id, expires: c.expires, expired: c.expired }));
-  return { state: 'ok', ledger: list.ledger, stages, claims, verify: verifyResult };
+  return { state: 'ok', ledger: list.ledger, stages, parents: list.tasks.length - leaves.length, claims, verify: verifyResult };
 }
 
 function agentAuth() {
@@ -182,7 +184,7 @@ export function doctor(project) {
 
 export function printDoctor(r) {
   console.log(`project ${r.project}\nactive  ${r.active ?? 'none'}  previous ${r.previous ?? 'none'}`);
-  console.log(r.backlog.state === 'ok' ? `backlog ledger ${r.backlog.ledger} stages ${JSON.stringify(r.backlog.stages)} claims ${r.backlog.claims.length}` : `backlog ${r.backlog.state}${r.backlog.reason ? `: ${r.backlog.reason}` : ''}`);
+  console.log(r.backlog.state === 'ok' ? `backlog ledger ${r.backlog.ledger} stages ${JSON.stringify(r.backlog.stages)} parents ${r.backlog.parents} claims ${r.backlog.claims.length}` : `backlog ${r.backlog.state}${r.backlog.reason ? `: ${r.backlog.reason}` : ''}`);
   if (r.backlog.state === 'ok') for (const c of r.backlog.claims) console.log(`claim ${c.task} ${c.actor} expires=${c.expires ?? 'none'} expired=${c.expired}`);
   for (const c of r.components) {
     console.log(`${c.id.padEnd(11)} ${String(c.version).padEnd(20)} enabled=${c.enabled} installed=${c.installed} auth=${c.authenticated} active=${c.active} exercised=${c.exercised}`);

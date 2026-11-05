@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { hashFile, walk } from '../src/util.mjs';
-import { makeProject, setup, snapshot, task } from './backlog-helpers.mjs';
+import { link, makeProject, setup, snapshot, task } from './backlog-helpers.mjs';
 
 test('doctor reads a real ledger without changing the last-seen tip', () => {
   const { project } = setup(1);
@@ -27,6 +27,21 @@ test('doctor reads a real ledger without changing the last-seen tip', () => {
     assert.deepEqual(report.backlog.verify, verify);
     assert.equal(fs.existsSync(tipFile) ? fs.readFileSync(tipFile, 'utf8') : null, before);
   } finally { if (previous === undefined) delete process.env.HB_PROJECT; else process.env.HB_PROJECT = previous; }
+});
+
+test('doctor counts leaf tasks only and reports the parents (DH-44)', () => {
+  const { project, root } = makeProject();
+  task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  const file = path.join(root, 'legacy.md');
+  fs.writeFileSync(file, '## DH-1: Parent\n\n## DH-2: Child one\n\n## DH-3: Child two\n');
+  task(project, ['migrate', file, '--stage', 'DH-1=IDEA', '--stage', 'DH-2=DONE', '--stage', 'DH-3=READY', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+  for (const id of ['DH-2', 'DH-3']) assert.equal(link(project, id, 'DH-1').status, 0);
+  const report = doctor(project);
+  assert.deepEqual(report.backlog.stages, { DONE: 1, READY: 1 });
+  assert.equal(report.backlog.parents, 1);
+  const lines = []; const log = console.log; console.log = (s) => lines.push(s);
+  try { printDoctor(report); } finally { console.log = log; }
+  assert.match(lines.join('\n'), /stages \{"DONE":1,"READY":1\} parents 1 claims 0/);
 });
 
 test('active backlog component and CLI exit decision survive backlog failures', () => {
@@ -94,7 +109,9 @@ test('doctor validates responses and preserves verification problems', () => {
   }
   mock({ list, who, verify }, 1);
   const report = doctor(project);
+  // Rows without `children`, as an older task script prints them, are leaves.
   assert.deepEqual(report.backlog.stages, { ready: 2 });
+  assert.equal(report.backlog.parents, 0);
   assert.deepEqual(report.backlog.claims, [{ task: 'DH-1', actor: 'agent:a', expires: null, expired: false }]);
   assert.ok(report.warnings.includes('backlog: bad'));
   const lines = []; const log = console.log; console.log = (s) => lines.push(s);

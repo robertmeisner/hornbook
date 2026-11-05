@@ -491,13 +491,14 @@ const commands = {
   claim(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
-    let shared = [];
+    let shared = [], restart;
     const res = write(opts, actor, (model) => {
       // Read first, so an invalid setting fails on any ledger.
       const plan = claimPlan(model, id, actor, parallelSettings(model.hb));
-      shared = plan.shared;
+      ({ shared, restart } = plan);
       return plan;
     });
+    restartNote(`hb/task/${id}`, restart);
     sharedNotes(id, shared);
     print(opts, { id, ledger: res.commit, branch: `hb/task/${id}` }, `${actor.id} claimed ${id} on hb/task/${id}`);
   },
@@ -505,7 +506,7 @@ const commands = {
   next(opts) {
     if (opts.parallel !== undefined) return proposeParallel(opts);
     const actor = makeActor(opts, call.env);
-    let shared = [];
+    let shared = [], restart;
     const res = write(opts, actor, (model) => {
       const settings = parallelSettings(model.hb);
       for (const t of byOrdinal(model)) {
@@ -513,12 +514,13 @@ const commands = {
         if (d.claim || STAGE[d.stage] > STAGE.READY) continue;
         try {
           const plan = claimPlan(model, t.id, actor, settings);
-          shared = plan.shared;
+          ({ shared, restart } = plan);
           return { ...plan, result: t.id };
         } catch (e) { if (!e.refusal) throw e; }
       }
       throw new Error('no task is available for this actor');
     });
+    restartNote(`hb/task/${res.result}`, restart);
     sharedNotes(res.result, shared);
     print(opts, { id: res.result, ledger: res.commit }, `${actor.id} claimed ${res.result}`);
   },
@@ -745,6 +747,15 @@ function sharedNotes(id, shared) {
   for (const [other, files] of by) out('stderr', `note: ${id} shares ${files.join(', ')} with ${other}; integration lands them one at a time and merges the files\n`);
 }
 
+// One stderr note when a claim restarted an existing task branch, or found it already at the integration head.
+function restartNote(branch, restart) {
+  if (!restart) return;
+  const s = (x) => x.slice(0, 12);
+  out('stderr', restart.from === restart.to
+    ? `note: ${branch} is already at the head of ${restart.base}, ${s(restart.to)}; this claim's baseline is ${s(restart.to)}\n`
+    : `note: ${branch} had no commits of its own; moved it from ${s(restart.from)} to the head of ${restart.base}, ${s(restart.to)}; this claim's baseline is ${s(restart.to)}\n`);
+}
+
 // next --parallel <n>: a read that proposes up to n tasks that can run at once. It writes nothing and needs no actor.
 function proposeParallel(opts) {
   if (!/^[1-9]\d*$/.test(opts.parallel)) throw new Error(`--parallel needs a positive whole number, not "${opts.parallel}"`);
@@ -769,11 +780,33 @@ function claimPlan(model, id, actor, settings) {
   const remoteBranch = model.refs.get(`refs/remotes/origin/${branch}`) ?? null;
   const list = model.receipts.get(id) ?? [];
   const priorClaims = list.filter((r) => r.type === 'claim');
-  let baseline, extraRefs = [], leases = [];
+  let baseline, extraRefs = [], leases = [], restart;
   if (current) baseline = current.baseline;
   else if (remoteBranch) {
-    if (!priorClaims.length) throw refuse(`${branch} exists on origin but ${id} has no claim history; the coordinator resolves it`);
-    baseline = priorClaims[0].baseline;
+    // A released claim can leave the task branch on an older integration head. Read both heads, then move the
+    // branch only when it has no commit of its own. A missing origin/<base> fails here, as it does on a first
+    // claim, rather than reusing the old baseline.
+    const base = t.meta.integration || 'main';
+    const args = ['fetch', '-q', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`, `+refs/heads/${base}:refs/remotes/origin/${base}`];
+    const fetched = lockRetry(() => git(call.project, args, { allowFail: true }));
+    if (!fetched.ok) throw new Error(fetchFailure(`${branch} and ${base}`, fetched.err));
+    staleRefs(call.project);
+    const taskSha = git(call.project, ['rev-parse', `refs/remotes/origin/${branch}`]).out;
+    const baseSha = git(call.project, ['rev-parse', `refs/remotes/origin/${base}`]).out;
+    // Contained means the branch has no commit the integration branch lacks: it can fast-forward to that head.
+    const anc = taskSha === baseSha ? { status: 0 } : git(call.project, ['merge-base', '--is-ancestor', taskSha, baseSha], { allowFail: true });
+    if (anc.status !== 0 && anc.status !== 1) throw new Error(`cannot compare ${taskSha.slice(0, 12)} with origin/${base}: ${anc.err || `git exited ${anc.status}`}`);
+    if (anc.status === 0) {
+      baseline = baseSha;
+      restart = { from: taskSha, to: baseSha, base };
+      if (taskSha !== baseSha) {
+        extraRefs = [`${baseSha}:refs/heads/${branch}`];   // fast-forward; no "+", which would drop the lease
+        leases = [`refs/heads/${branch}:${taskSha}`];      // lease on the head just read
+      }
+    } else {
+      if (!priorClaims.length) throw refuse(`${branch} exists on origin but ${id} has no claim history; the coordinator resolves it`);
+      baseline = priorClaims[0].baseline;
+    }
   } else {
     const base = t.meta.integration || 'main';
     const args = ['fetch', '-q', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`];
@@ -784,7 +817,7 @@ function claimPlan(model, id, actor, settings) {
     extraRefs = [`${baseline}:refs/heads/${branch}`];
     leases = [`refs/heads/${branch}:`];
   }
-  return { message: `${actor.id} claims ${id}`, changes: [newReceipt('claim', id, { taskVersion: t.version, branch, baseline, paths }, actor, 'implementer')], extraRefs, leases, shared };
+  return { message: `${actor.id} claims ${id}`, changes: [newReceipt('claim', id, { taskVersion: t.version, branch, baseline, paths }, actor, 'implementer')], extraRefs, leases, shared, restart };
 }
 
 // Script hashes from the activation histories on origin/<base> and in this checkout.

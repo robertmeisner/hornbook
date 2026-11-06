@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { GUIDE_DIR } from './guide.mjs';
+import { GUIDE_DIR, syncGuide } from './guide.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
 
@@ -298,16 +298,19 @@ function ignoredPaths(project, rels) {
 export function install(project, releaseDir, { activateNow = true, force = false } = {}) {
   const release = readJson(path.join(releaseDir, 'release.json'));
   const dest = releasePath(project, release.id);
+  let guideRefreshed = false;
   if (exists(dest)) {
     const have = readJson(path.join(dest, 'release.json'));
     if (have.content !== release.content) throw new Error(`${release.id} is installed with different content`);
+    // Same content: a newer guide from the same release id replaces the stored one, and activation then updates the project's copies.
+    guideRefreshed = syncGuide(releaseDir, dest);
   } else {
     copyTree(releaseDir, `${dest}.tmp`);
     fs.renameSync(`${dest}.tmp`, dest);
   }
   if (!activateNow) return { id: release.id, activated: false };
   const current = readActive(project).release;
-  if (current === release.id && verify(project).length === 0) {
+  if (current === release.id && !guideRefreshed && verify(project).length === 0) {
     if (!readRelease(project, release.id).release) throw new Error('release content hash mismatch');
     return { id: release.id, activated: true, noop: true };
   }

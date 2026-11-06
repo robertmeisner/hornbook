@@ -193,6 +193,8 @@ test('AC8: the improvement section gives the local and upstream routes, the buil
     assert.ok(body.includes(text), text);
   }
   assert.match(body, /builder version/);
+  assert.match(body, /following its `CONTRIBUTING` file/);
+  assert.match(body, /show the project's owner the exact text and patch before anything is published/i);
 });
 
 const RECOVERY = [
@@ -205,9 +207,9 @@ const RECOVERY = [
   ['Stopping a run', ['Ctrl+C', 'SIGTERM', '`hb ui`', 'forced kill', 'prints the abandon command']],
   ['Abandoning a run left without an owner', ['workflow abandon <run-id>', 'owner process has gone', 'hb` never abandons']],
   ['Activating a release while runs are in flight', ['each run is checked against the release it started on', 'wait for the runs']],
-  ['A task split into children', ['rounds/<n>/split/', 'hb task new', 'parent_task_id: <parent id>', 'hb task save', 'Never claim the parent', 'its own `dependencies` are ignored', 'put each dependency on every child']],
+  ['A task split into children', ['rounds/<n>/split/', 'hb task new', 'parent_task_id: <parent id>', 'hb task save', 'Never claim the parent', 'its own `dependencies` are ignored', 'put each dependency on each child that needs it', 'waits on its children\'s dependencies', 'copies every section', 'except `id` and `status`', 'hb run harness-groom --task <child id>']],
   ['A criterion quotes text that later changed', ['hb task scope-change', '--regrill', 'Only the PO changes scope']],
-  ['Reading a failed run when the shell log is gone', ['.harness/last-run-<pid>.log', 'hb ui', 'run-record.json', 'provenance.json', 'logs/<run-id>.jsonl', 'workflow get <run-id> --json']],
+  ['Reading a failed run when the shell log is gone', ['.harness/last-run-<pid>.log', 'hb ui', 'run-record.json', 'provenance.json', 'logs/<run-id>.jsonl', 'workflow get <run-id> --json', 'the node logs the nodes wrote there', '`checks.json`', '`check-<name>.log`']],
   ['A request for paid spend or a new data recipient', ['paid heavy run', 'data to a new service', 'Ask the person']],
 ];
 
@@ -238,6 +240,8 @@ test('AC11: the built policy holds the guide bullet first, and the other bullets
   const guideBullets = repo.filter((l) => l.includes('`hb-guide`'));
   assert.equal(guideBullets.length, 1);
   assert.match(guideBullets[0], /before starting work/);
+  assert.match(guideBullets[0], /starts no workflow/);
+  assert.doesNotMatch(guideBullets[0], /outside|except/i, 'the bullet carves out no workflow node');
   for (const file of ['policy.md', 'archon/harness/.shared/policy.md']) {
     const built = fs.readFileSync(path.join(release.dir, file), 'utf8').split('\n').filter((l) => l.startsWith('- '));
     assert.equal(built[0], guideBullets[0], `${file} starts with the guide bullet`);
@@ -318,6 +322,9 @@ test('AC14: recovery fails with a content mismatch when a component changed', as
   const release = await buildRelease(dir);
   install(dir, release.dir);
   const rel = releaseOf(release);
+  fs.rmSync(path.join(projectArchive(dir), rel.id), { recursive: true, force: true });
+  assert.equal(await recoverRelease(dir), true, 'an unchanged project recovers first');
+  // recoverRelease returns at once while the release folder exists, so the negative case removes it again.
   fs.rmSync(path.join(projectArchive(dir), rel.id), { recursive: true, force: true });
   writeFile(path.join(dir, 'mine/my-skill/SKILL.md'), '---\nname: my-skill\ndescription: x\n---\nchanged\n');
   await assert.rejects(recoverRelease(dir), /rebuilt release content or lock mismatch/);

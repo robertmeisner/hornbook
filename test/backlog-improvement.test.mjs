@@ -285,49 +285,59 @@ test('a Jev call that throws, or a lease that does not read, settles as a fallba
   assert.deepEqual(judgeCause(project, 't2', { request: {}, ask: () => { throw new Error('asked'); } }), { judged: { fallback: true } });
 });
 
-// Two real `hb task improvement --judge` calls for one cause, released together at the point where each publishes its lease.
-// HB_JEV_LEASE_HOLD holds each call there until the lease gate exists, so both have checked for a lease and found none before
-// either publishes: the race DH-32-R1 describes. The winner's launcher holds its Jev call until the Jev gate exists, so the
-// loser is the first call to exit. The test waits on events from the processes, never on time. Jev is asked once.
-test('two direct improvement calls released together at the lease publication: one takes the lease and asks Jev once, the other reports judging', { timeout: 30_000 }, async () => {
+// Two real `hb task improvement --judge` calls for one cause, both stopped between checking for a lease and linking it: the
+// race DH-32-R1 describes. HB_JEV_HOLD makes each call wait on its stdin at that point. The test releases the first call to
+// link its lease and to stop before its Jev call; only then does it release the second, whose link must fail, so it reports
+// judging. The test waits on stderr events and process exits, never on time. Jev is asked once. If the link overwrote the
+// lease, the second call would reach its own Jev call, which the test reports as a failure at once.
+test('two direct improvement calls race at the lease link: the call that links first asks Jev once, the other reports judging', { timeout: 30_000 }, async () => {
   const { project } = base();
   const dir = tmp();
-  const leaseGate = path.join(dir, 'lease-gate');
-  const jevGate = path.join(dir, 'jev-gate');
   const asked = path.join(dir, 'asked.txt');
   const reply = JSON.stringify({ model: 'jev-stub-1.0.0', decisions: { kind: pick('harness'), task: pick('none') } });
-  const launcher = path.join(dir, 'held-launcher.cjs');
+  const launcher = path.join(dir, 'counting-launcher.cjs');
   fs.writeFileSync(launcher, [
-    "const fs = require('node:fs');",
-    "fs.appendFileSync(process.env.RACE_ASKED, 'asked\\n');",
-    "while (!fs.existsSync(process.env.RACE_JEV_GATE)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);",
+    "require('node:fs').appendFileSync(process.env.RACE_ASKED, 'asked\\n');",
     `process.stdout.write(${JSON.stringify(reply)} + '\\n');`,
   ].join('\n'));
-  const env = { HB_JEV_LAUNCHER: launcher, RACE_ASKED: asked, RACE_JEV_GATE: jevGate, HB_JEV_LEASE_HOLD: leaseGate };
+  const env = { HB_JEV_LAUNCHER: launcher, RACE_ASKED: asked, HB_JEV_HOLD: 'lease,ask' };
   const args = ['improvement', '--title', 'Race', '--body', body(), '--cause', 'race1', '--run', 'r1,r2', '--json', '--judge'];
   const e = { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', ...env };
   const start = () => {
     const child = spawn(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...args, '--as', AS], { cwd: project, env: e, windowsHide: true });
-    const call = { stdout: '', stderr: '' };
+    // A call that has already exited ignores a release, so a write to its closed stdin is not an error.
+    child.stdin.on('error', () => {});
+    const call = { child, stdout: '', stderr: '' };
     child.stdout.on('data', (d) => { call.stdout += d; });
     child.stderr.on('data', (d) => { call.stderr += d; });
-    call.arrived = new Promise((resolve) => child.stderr.on('data', () => { if (call.stderr.includes('lease: arrived')) resolve(); }));
+    // Each point resolves on the event that says the call has stopped there; the listener runs after the accumulator above.
+    const reached = (point) => new Promise((resolve) => child.stderr.on('data', () => { if (call.stderr.includes(`hold: ${point}`)) resolve(call); }));
+    call.lease = reached('lease');
+    call.ask = reached('ask');
     call.exited = new Promise((resolve) => child.on('close', (code) => resolve({ code, stdout: call.stdout, call })));
     return call;
   };
   const calls = [start(), start()];
   try {
-    // Both calls reach the publication point before either publishes. A call that exits first failed before it got there.
+    // Both calls stop at the publication point before either publishes. A call that exits first failed before it got there.
     await Promise.race([
-      Promise.all(calls.map((c) => c.arrived)),
+      Promise.all(calls.map((c) => c.lease)),
       ...calls.map((c) => c.exited.then((r) => { throw new Error(`a call exited before the lease point: ${r.stdout}`); })),
     ]);
-    fs.writeFileSync(leaseGate, '');
-    const first = await Promise.race(calls.map((c) => c.exited));
-    assert.deepEqual(JSON.parse(first.stdout), { filed: false, reason: 'judging' });
-    fs.writeFileSync(jevGate, '');
-    const winner = calls.find((c) => c !== first.call);
-    const done = await winner.exited;
+    // The first call links its lease, then stops before its Jev call, with the lease in flight.
+    const [holder, loser] = calls;
+    holder.child.stdin.write('\n');
+    await holder.ask;
+    // The second call's link must fail: it reports judging and exits, and Jev is not asked by it.
+    loser.child.stdin.write('\n');
+    // A second call that reaches its own Jev call has overwritten the lease: that fails at once, not after a wait for its exit.
+    const lost = await Promise.race([
+      loser.exited,
+      loser.ask.then(() => { throw new Error('the second call reached Jev: its link overwrote the lease'); }),
+    ]);
+    assert.deepEqual(JSON.parse(lost.stdout), { filed: false, reason: 'judging' });
+    holder.child.stdin.write('\n');
+    const done = await holder.exited;
     assert.equal(done.code, 0);
     const filed = JSON.parse(done.stdout);
     assert.equal(filed.filed, true);
@@ -336,8 +346,9 @@ test('two direct improvement calls released together at the lease publication: o
     assert.deepEqual(JSON.parse(fs.readFileSync(judgementPath(project, 'race1'), 'utf8')), { verdict: 'harness', task: null });
     assert.deepEqual(read(project, ['show', filed.task]).meta.labels, ['improvement']);
   } finally {
-    // Release any call still held, so a failed assertion cannot leave a process waiting.
-    fs.writeFileSync(leaseGate, '');
-    fs.writeFileSync(jevGate, '');
+    // End every call's stdin, so a call still stopped at a point after a failed assertion finishes, and wait for both to exit
+    // before the test's folder is removed. On a passing run both have already exited, so this resolves at once.
+    for (const c of calls) c.child.stdin.end();
+    await Promise.all(calls.map((c) => c.exited));
   }
 });

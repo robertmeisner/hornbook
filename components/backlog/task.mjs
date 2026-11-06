@@ -269,13 +269,14 @@ function appendNote(raw, line) {
   return `${before}${before.endsWith('\n') ? '' : '\n'}${line}\n${text.slice(b)}`;
 }
 
-// Test seam, unset in every real run: with HB_JEV_LEASE_HOLD set to a file, an attempt about to publish its lease says so on
-// stderr and waits until that file exists. A test uses it to release two direct calls together at the publication point.
-const holdGate = new Int32Array(new SharedArrayBuffer(4));
-function holdAtLease(env) {
-  if (!env.HB_JEV_LEASE_HOLD) return;
-  process.stderr.write('lease: arrived\n');
-  while (!fs.existsSync(env.HB_JEV_LEASE_HOLD)) Atomics.wait(holdGate, 0, 0, 10);
+// Test seam, unset in every real run: HB_JEV_HOLD lists the points where a command stops ("lease", before it publishes its
+// lease; "ask", before it calls Jev). At each listed point it says so on stderr and blocks reading its stdin until a newline
+// or the end of stdin, so a test releases each call at a point it has seen. Nothing here waits on time.
+function holdAt(env, point) {
+  if (!(env.HB_JEV_HOLD ?? '').split(',').includes(point)) return;
+  process.stderr.write(`hold: ${point}\n`);
+  const byte = Buffer.alloc(1);
+  while (fs.readSync(0, byte, 0, 1, null) === 1 && byte[0] !== 0x0a);
 }
 
 // Calls Jev with one request; { ok, cause } or Jev's answer. Nothing is written but a temporary request file.
@@ -362,8 +363,9 @@ const commands = {
       const res = judgeCause(call.project, cause, {
         request,
         timeoutMs,
-        beforePublish: () => holdAtLease(call.env),
+        beforePublish: () => holdAt(call.env, 'lease'),
         ask: () => {
+          holdAt(call.env, 'ask');
           const r = askJev(request);
           const ans = r.ok ? improvementAnswers(r.decisions, request.questions) : null;
           return ans ? { verdict: ans.verdict, task: ans.task } : null;

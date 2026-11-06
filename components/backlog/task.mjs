@@ -87,7 +87,8 @@ function wrap(model, commit, opts) {
   model.commit = commit;
   model.now = now;
   model.refs = refs(call.project);
-  model.ask = asker(call.project, cache());
+  // A read-only load keeps no cache file: its answers live in memory for this call only.
+  model.ask = asker(call.project, opts.readOnly ? undefined : cache());
   model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
   model.lease = (id) => {
     const { valid, legacy } = countedReceipts(model, id);
@@ -102,6 +103,49 @@ function modelAt(files, order, opts) {
 
 // The size of a ledger task's run message against the ledger's budget.
 const sizeOf = (t, hb) => taskSize({ ...t, title: t.meta.title }, hb);
+
+// The last fetched ledger, read without a fetch, a ref update or any cache file: the repository does not change.
+function loadLocal(opts) {
+  const commit = tip(call.project);
+  if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on origin; run hb task init`);
+  return wrap(buildModel(...ledgerFiles(readLedger(call.project, commit, null))), commit, { ...opts, readOnly: true });
+}
+
+// Task ids by prefix, then number: DH-9 before DH-10.
+export const idOrder = (a, b) => {
+  const [x, y] = [a.match(/^(.*)-(\d+)$/), b.match(/^(.*)-(\d+)$/)];
+  const [p, q] = [x ? x[1] : a, y ? y[1] : b];
+  if (p !== q) return p < q ? -1 : 1;
+  return (x ? Number(x[2]) : 0) - (y ? Number(y[2]) : 0) || (a < b ? -1 : a > b ? 1 : 0);
+};
+
+// Files and changed lines of a range, with code, tests and docs apart. A rename is one file, its lines counted from the
+// new path; a binary file counts as a file with no lines. Null when git cannot diff the range.
+const KIND = (p) => (p.startsWith('test/') || p.includes('.test.') ? 'tests' : p.endsWith('.md') ? 'docs' : 'code');
+// The counts of `git diff --numstat -z` output: one file per record, a rename included.
+export function numstatCounts(text) {
+  const lines = { code: 0, tests: 0, docs: 0 };
+  const parts = text.split('\0');
+  let files = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const m = /^([\d-]+)\t([\d-]+)\t(.*)$/s.exec(parts[i]);
+    if (!m) continue;
+    let file = m[3];
+    // A rename is a record with an empty path, then the old path and the new one; the category is the new path's.
+    if (file === '') { file = parts[i + 2]; i += 2; }
+    files += 1;
+    lines[KIND(file)] += (m[1] === '-' ? 0 : Number(m[1])) + (m[2] === '-' ? 0 : Number(m[2]));
+  }
+  return { files, lines };
+}
+export function delivered(project, base, head) {
+  const res = git(project, ['diff', '--numstat', '-z', base, head], { allowFail: true });
+  return res.ok ? numstatCounts(res.out) : null;
+}
+
+const sizeLine = (t) => `${t.id.padEnd(8)} ${t.class} ${t.chars} characters, ${t.criteria} criteria, ${t.steps} plan steps, ${t.paths} paths; `
+  + `delivered ${t.files ?? 'unknown'} files, code ${t.lines.code ?? 'unknown'}, tests ${t.lines.tests ?? 'unknown'}, docs ${t.lines.docs ?? 'unknown'}; `
+  + `groom rounds ${t.groomRounds}, review rounds ${t.reviewRounds ?? 'unknown'}`;
 
 const task = (model, id) => {
   const t = model.tasks.get(id);
@@ -260,7 +304,7 @@ const commands = {
         message: 'Create the backlog',
         changes: [
           ['config.yml', `${stringifyYaml({ task_prefix: prefix })}\nstatuses: [${STATUSES.join(', ')}]\ndefault_status: IDEA\nremote_operations: false\ncheck_active_branches: false\n`],
-          ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxCriteria: 15, maxPlanSteps: 20, maxRunChars: 20000 }, null, 2)}\n`],
+          ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 20000 }, null, 2)}\n`],
           ['tasks/.keep', ''],
         ],
       }));
@@ -650,6 +694,23 @@ const commands = {
     print(opts, { ledger: model.commit, tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
   },
 
+  // Read only: the estimate of each finished task and what its last verified range delivered, with its rounds.
+  sizes(opts) {
+    const model = loadLocal(opts);
+    runBudget(model.hb);
+    const tasks = [...model.tasks.keys()].filter((id) => model.derived(id).stage === 'DONE').sort(idOrder).map((id) => {
+      const { chars, criteria, steps, paths, class: cls } = sizeOf(model.tasks.get(id), model.hb);
+      const { valid } = countedReceipts(model, id);
+      const verify = valid.filter((r) => r.type === 'verify').at(-1);
+      const diff = verify ? delivered(call.project, verify.range.base, verify.range.head) : null;
+      const runs = valid.filter((r) => r.type === 'run' && r.tokens);
+      const reviews = runs.flatMap((r) => r.tokens.nodes ?? []).filter((n) => /^review-r\d+$/.test(n.node) && n.state === 'completed').length;
+      return { id, chars, class: cls, criteria, steps, paths, files: diff?.files ?? null, lines: diff?.lines ?? { code: null, tests: null, docs: null },
+        groomRounds: valid.filter((r) => r.type === 'draft' && r.actor?.kind === 'workflow-node').length, reviewRounds: runs.length ? reviews : null };
+    });
+    print(opts, { ledger: model.commit, tasks }, () => tasks.map(sizeLine).join('\n') || 'no finished tasks');
+  },
+
   show(opts) {
     const model = load(opts);
     const t = task(model, opts._[0]);
@@ -887,6 +948,7 @@ const HELP = `usage: task.mjs <command> [args]
   new <title> | save <id>              add a task; commit your edit of backlog/tasks/<file>
   list | show <id> | status <id>       read; add --json for deterministic output, --now <iso>, --ref <ref>
   groom [<id>] | who | history [--actor A] [--task T] | verify
+  sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
   record-batch --file batch.json       several receipts in one commit, idempotent per run and node
   findings <id> [--subject task|code]  open material findings an adjudication weighs (read only)

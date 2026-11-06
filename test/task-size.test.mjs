@@ -7,7 +7,8 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { preflightRun } from '../src/archon.mjs';
 import { runMessage, taskSize } from '../components/backlog/lib/format.mjs';
-import { fixtures, git, makeProject, run, task } from './backlog-helpers.mjs';
+import { advance, commitOnTaskBranch, fixtures, git, link, makeProject, makeReady, refine, run, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { delivered, idOrder, numstatCounts } from '../components/backlog/task.mjs';
 
 const ACTOR = 'claude:tester';
 const sections = {
@@ -139,4 +140,242 @@ test('groom reports over-budget for an unfinished task over the budget, not at i
   const done = fixtures.at('DONE');
   setBudget(done, 1);
   assert.deepEqual(overBudget(done.project), []);
+});
+
+// A task whose run message is exactly `chars` long, with the given criteria, plan steps and paths (the paths in meta).
+function sized({ chars = 1000, criteria = 1, steps = 1, paths = 1 } = {}) {
+  const make = (pad) => ({ id: 'T-2', version: 'f'.repeat(64), title: 'Sized', meta: { title: 'Sized', paths: Array.from({ length: paths }, (_, i) => `src/p${i}.mjs`) },
+    sections: { description: pad, scope: 's', excluded: 'e', acceptance: Array.from({ length: criteria }, (_, i) => ({ text: `c${i}` })),
+      dod: [{ text: 'd' }], plan: Array.from({ length: steps }, (_, i) => `${i + 1}. step`).join('\n') } });
+  const pad = chars - taskSize(make(''), {}).chars;
+  const task = make('x'.repeat(pad));
+  assert.equal(taskSize(task, {}).chars, chars);
+  return task;
+}
+
+test('taskSize puts a task in the first size class whose four bounds all hold, and XL above L', () => {
+  const cases = [
+    // S: its bounds at the bound, then each one above it moves the task to M.
+    [{ chars: 6000, criteria: 5, steps: 5, paths: 4 }, 'S'],
+    [{ chars: 6001, criteria: 5, steps: 5, paths: 4 }, 'M'],
+    [{ chars: 6000, criteria: 6, steps: 5, paths: 4 }, 'M'],
+    [{ chars: 6000, criteria: 5, steps: 6, paths: 4 }, 'M'],
+    [{ chars: 6000, criteria: 5, steps: 5, paths: 5 }, 'M'],
+    // M: at the bound, then each one above it moves the task to L.
+    [{ chars: 12000, criteria: 10, steps: 10, paths: 8 }, 'M'],
+    [{ chars: 12001, criteria: 10, steps: 10, paths: 8 }, 'L'],
+    [{ chars: 12000, criteria: 11, steps: 10, paths: 8 }, 'L'],
+    [{ chars: 12000, criteria: 10, steps: 11, paths: 8 }, 'L'],
+    [{ chars: 12000, criteria: 10, steps: 10, paths: 9 }, 'L'],
+    // L: at the bound, then each one above it moves the task to XL.
+    [{ chars: 20000, criteria: 15, steps: 20, paths: 15 }, 'L'],
+    [{ chars: 20001, criteria: 15, steps: 20, paths: 15 }, 'XL'],
+    [{ chars: 20000, criteria: 16, steps: 20, paths: 15 }, 'XL'],
+    [{ chars: 20000, criteria: 15, steps: 21, paths: 15 }, 'XL'],
+    [{ chars: 20000, criteria: 15, steps: 20, paths: 16 }, 'XL'],
+    // A small task with many paths is XL by its paths alone.
+    [{ chars: 1000, criteria: 1, steps: 1, paths: 16 }, 'XL'],
+    [{ chars: 1000, criteria: 1, steps: 1, paths: 1 }, 'S'],
+  ];
+  for (const [shape, cls] of cases) {
+    const size = taskSize(sized(shape), {});
+    assert.equal(size.class, cls, JSON.stringify(shape));
+    assert.deepEqual([size.chars, size.criteria, size.steps, size.paths], [shape.chars, shape.criteria, shape.steps, shape.paths], JSON.stringify(shape));
+  }
+});
+
+test('taskSize counts plan steps by the old rule and paths from the task, else its meta, else none', () => {
+  const plan = '1. one\n- two\n  3. indented\n  - indented dash\nno step\n10.tight\n-x\n';
+  const t = { id: 'T-3', version: 'f'.repeat(64), title: 'T', sections: { description: 'd', scope: 's', excluded: 'e', acceptance: [], dod: [], plan } };
+  assert.equal(taskSize(t, {}).steps, 4);
+  assert.equal(taskSize(t, {}).paths, 0);
+  assert.equal(taskSize({ ...t, meta: { title: 'T', paths: ['a', 'b'] } }, {}).paths, 2);
+  assert.equal(taskSize({ ...t, paths: ['a'], meta: { title: 'T', paths: ['a', 'b'] } }, {}).paths, 1);
+  assert.equal(taskSize({ ...t, meta: { title: 'T', paths: 'a' } }, {}).paths, 0);
+});
+
+test('show --json gives the size its criteria, plan steps, paths and class', () => {
+  const { project } = fixtures.tasks(1);
+  const size = task(project, ['show', 'DH-1', '--json']).size;
+  assert.equal(size.criteria, 1);
+  assert.equal(size.steps, 1);
+  assert.equal(size.paths, 1);
+  assert.equal(size.class, 'S');
+});
+
+// Sets keys in the ledger's hb.json with a plain commit, as a person editing it would.
+function editHb({ root, remote }, patch) {
+  const dir = path.join(root, `hb-json-${++pushes}`);
+  git(root, 'clone', '-q', '-c', 'core.autocrlf=false', '-b', 'hb/backlog', remote, dir);
+  const file = path.join(dir, 'hb.json');
+  fs.writeFileSync(file, `${JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), ...patch }, null, 2)}\n`);
+  git(dir, '-c', 'user.name=tester', '-c', 'user.email=tester@example.com', 'commit', '-qam', 'hb');
+  git(dir, 'push', '-q', 'origin', 'hb/backlog');
+}
+
+// DH-1 with its Description set to `text`, and the run budget raised so that the task can still be approved.
+function withDescription(text, budget = 30000) {
+  const p = fixtures.tasks(1);
+  refine(p.project, 'DH-1', 'claude:coord', { description: text });
+  editHb(p, { maxRunChars: budget });
+  return p;
+}
+const oversized = (project) => task(project, ['groom', '--json']).findings.filter((f) => f.rule === 'oversized');
+
+test('init writes no maxCriteria or maxPlanSteps, and a leftover key in hb.json changes nothing', () => {
+  const p = fixtures.tasks(1);
+  const hb = JSON.parse(git(p.project, 'show', 'origin/hb/backlog:hb.json'));
+  assert.equal('maxCriteria' in hb, false);
+  assert.equal('maxPlanSteps' in hb, false);
+  assert.deepEqual(oversized(p.project), []);
+  editHb(p, { maxCriteria: 0, maxPlanSteps: 0 });
+  assert.deepEqual(oversized(p.project), [], 'an S task under retired keys');
+});
+
+test('groom reports an unfinished XL task, a parent included, and nothing for S, M, L or DONE tasks', () => {
+  assert.deepEqual(oversized(withDescription('x'.repeat(10000)).project), [], 'M');
+  assert.deepEqual(oversized(withDescription('x'.repeat(19000)).project), [], 'L');
+
+  const xl = withDescription('x'.repeat(20000));
+  const { size } = task(xl.project, ['show', 'DH-1', '--json']);
+  assert.equal(size.class, 'XL');
+  assert.deepEqual(oversized(xl.project), [{ task: 'DH-1', rule: 'oversized', message: `size XL: ${size.chars} characters, 1 criteria, 1 plan steps, ${size.paths} paths; consider splitting` }]);
+
+  // A parent is groomed as a task, so an XL parent is reported too.
+  const parent = fixtures.tasks(1);
+  task(parent.project, ['new', 'Child task'], { as: 'claude:coord' });
+  refine(parent.project, 'DH-2', 'claude:coord');
+  link(parent.project, 'DH-2', 'DH-1');
+  refine(parent.project, 'DH-1', 'claude:coord', { description: 'x'.repeat(20000) });
+  editHb(parent, { maxRunChars: 30000 });
+  assert.deepEqual(oversized(parent.project).map((f) => f.task), ['DH-1'], 'an XL parent');
+
+  // Finished work is not reported, even when it is XL.
+  const done = withDescription('x'.repeat(20000));
+  makeReady(done.project, 'DH-1');
+  task(done.project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  advance(done.project, 'DH-1', 'DONE');
+  assert.equal(task(done.project, ['show', 'DH-1', '--json']).size.class, 'XL');
+  assert.deepEqual(oversized(done.project), [], 'a DONE XL task');
+});
+
+test('sizes writes nothing: refs, the ledger commit, fetch metadata and cache files stay as they were', () => {
+  const state = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const f = path.join(dir, e.name);
+    if (e.isDirectory()) return state(f);
+    const s = fs.statSync(f);
+    return [[f, s.size, s.mtimeMs]];
+  });
+  const p = fixtures.at('DONE');
+  const snap = () => ({ refs: git(p.project, 'for-each-ref'), remote: git(p.remote, 'for-each-ref'), ledger: git(p.project, 'rev-parse', 'origin/hb/backlog'), dir: state(path.join(p.project, '.git')) });
+  const before = snap();
+  const res = run(p.project, ['sizes', '--json']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(snap(), before);
+});
+
+test('sizes lists each DONE task with its estimate and delivered size, and prints one line per task', () => {
+  const p = fixtures.at('DONE');
+  const out = task(p.project, ['sizes', '--json']);
+  const ledger = git(p.project, 'rev-parse', 'origin/hb/backlog');
+  assert.deepEqual(out, {
+    ledger,
+    tasks: [{ id: 'DH-1', chars: out.tasks[0].chars, class: 'S', criteria: 1, steps: 1, paths: 1, files: 1, lines: { code: 1, tests: 0, docs: 0 }, groomRounds: 0, reviewRounds: null }],
+  });
+  assert.equal(out.tasks[0].chars, task(p.project, ['show', 'DH-1', '--json']).size.chars);
+  const text = run(p.project, ['sizes']).stdout;
+  assert.match(text, /^DH-1 +S \d+ characters, 1 criteria, 1 plan steps, 1 paths; delivered 1 files, code 1, tests 0, docs 0; groom rounds 0, review rounds unknown\n$/);
+  assert.equal(run(fixtures.tasks(1).project, ['sizes']).stdout, 'no finished tasks\n');
+  assert.deepEqual(task(fixtures.tasks(1).project, ['sizes', '--json']).tasks, []);
+});
+
+test('sizes counts the files and lines of the last verified range by category', () => {
+  const p = snapshot('sized DH-1', () => {
+    const q = fixtures.claimed();
+    commitOnTaskBranch(q.project, 'DH-1', 'src/sized.mjs');
+    commitOnTaskBranch(q.project, 'DH-1', 'test/sized.test.mjs');
+    commitOnTaskBranch(q.project, 'DH-1', 'docs/sized.md');
+    advance(q.project, 'DH-1', 'DONE');
+    return q;
+  });
+  const [t] = task(p.project, ['sizes', '--json']).tasks;
+  // Each commit appends one line; the squash of the range holds exactly these three files.
+  assert.deepEqual([t.files, t.lines], [3, { code: 1, tests: 1, docs: 1 }]);
+  assert.equal(t.groomRounds, 0);
+  assert.equal(t.reviewRounds, null, 'no run receipt has tokens');
+});
+
+test('sizes counts workflow-node drafts and the completed review nodes of runs that have tokens', () => {
+  const p = fixtures.at('DONE');
+  const dir = tmp();
+  task(p.project, ['record', 'DH-1', 'draft', '--file', writeJsonFile(dir, 'd.json', { taskVersion: task(p.project, ['show', 'DH-1', '--json']).version })], { as: 'archon:run-7:draft-r1' });
+  const head = git(p.project, 'rev-parse', 'origin/hb/task/DH-1');
+  const nodes = [{ node: 'review-r1', state: 'completed' }, { node: 'review-r2', state: 'completed' }, { node: 'review-r3', state: 'failed' }, { node: 'review-r2-extra', state: 'completed' }, { node: 'draft', state: 'completed' }];
+  task(p.project, ['record', 'DH-1', 'run', '--file', writeJsonFile(dir, 'r.json', { run: 'run-tokens', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer', tokens: { nodes } })], { as: 'codex:w1' });
+  const [t] = task(p.project, ['sizes', '--json']).tasks;
+  assert.equal(t.groomRounds, 1);
+  assert.equal(t.reviewRounds, 2);
+});
+
+test('sizes with an invalid maxRunChars exits 1 with the budget message, even with no finished task', () => {
+  const msg = 'task: hb.json maxRunChars must be a positive integer\n';
+  // sizes reads the last fetched ledger, so the test fetches the edit it made in another clone.
+  const p = fixtures.at('DONE');
+  editHb(p, { maxRunChars: 0 });
+  git(p.project, 'fetch', '-q', 'origin');
+  const res = run(p.project, ['sizes']);
+  assert.equal(res.status, 1);
+  assert.equal(res.stderr, msg);
+  const empty = makeProject();
+  task(empty.project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  editHb(empty, { maxRunChars: '20000' });
+  git(empty.project, 'fetch', '-q', 'origin');
+  assert.equal(run(empty.project, ['sizes']).stderr, msg);
+});
+
+test('the help text lists sizes', () => {
+  const p = fixtures.tasks(1);
+  assert.match(run(p.project, []).stdout, /^ {2}sizes \[--json\] +read only: estimated and delivered size of each DONE task/m);
+});
+
+test('delivered counts a rename once from its new path, and a binary file as a file with no lines', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-numstat-'));
+  execFileSync('git', ['init', '-q', '-b', 'main', dir]);
+  const g = (...args) => git(dir, ...args);
+  const commit = (msg) => { g('add', '-A'); g('-c', 'user.name=tester', '-c', 'user.email=tester@example.com', 'commit', '-qm', msg); return g('rev-parse', 'HEAD'); };
+  fs.mkdirSync(path.join(dir, 'src'));
+  fs.writeFileSync(path.join(dir, 'src/a.mjs'), 'one\ntwo\n');
+  fs.writeFileSync(path.join(dir, 'keep.md'), 'x\n');
+  fs.writeFileSync(path.join(dir, 'bin.dat'), Buffer.from([0, 1, 2]));
+  const base = commit('base');
+
+  // A pure rename across categories, with a doc change beside it.
+  fs.mkdirSync(path.join(dir, 'test'));
+  g('mv', 'src/a.mjs', 'test/a.test.mjs');
+  fs.appendFileSync(path.join(dir, 'keep.md'), 'y\n');
+  const renamed = commit('rename');
+  assert.deepEqual(delivered(dir, base, renamed), { files: 2, lines: { code: 0, tests: 0, docs: 1 } });
+
+  // A rename that also adds a line counts its line in the category of the new path.
+  g('mv', 'test/a.test.mjs', 'src/moved.mjs');
+  fs.appendFileSync(path.join(dir, 'src/moved.mjs'), 'three\n');
+  const moved = commit('move with a change');
+  assert.deepEqual(delivered(dir, renamed, moved), { files: 1, lines: { code: 1, tests: 0, docs: 0 } });
+
+  // A binary file counts as a file with no lines.
+  fs.writeFileSync(path.join(dir, 'bin.dat'), Buffer.from([0, 9, 9]));
+  const binary = commit('binary');
+  assert.deepEqual(delivered(dir, moved, binary), { files: 1, lines: { code: 0, tests: 0, docs: 0 } });
+
+  assert.equal(delivered(dir, 'f'.repeat(40), 'HEAD'), null, 'a range git cannot diff');
+});
+
+test('numstatCounts reads each category from the path and gives no lines to a dash', () => {
+  assert.deepEqual(numstatCounts('3\t1\tsrc/x.mjs\0-\t-\tlogo.png\0'), { files: 2, lines: { code: 4, tests: 0, docs: 0 } });
+  assert.deepEqual(numstatCounts('2\t0\ttest/x.mjs\0' + '5\t5\tsrc/y.test.mjs\0' + '1\t0\tREADME.md\0'), { files: 3, lines: { code: 0, tests: 12, docs: 1 } });
+  assert.deepEqual(numstatCounts(''), { files: 0, lines: { code: 0, tests: 0, docs: 0 } });
+});
+
+test('idOrder sorts ids by prefix, then by number', () => {
+  assert.deepEqual(['DH-10', 'DH-9', 'AB-3', 'DH-2'].sort(idOrder), ['AB-3', 'DH-2', 'DH-9', 'DH-10']);
 });

@@ -5,6 +5,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 - **Time** is the wall-clock time of the runs, from start to end.
 - **Input, all** is every input token the provider counted. **Cached** is the part read from the provider's prompt cache, which is cheap and fast. **Non-cached** is the rest (new input and cache writes), the part that drives most of the cost; runs whose provider reports no cache reads show –.
 - **USD** exists only for runs on the Claude provider, which reports cost; the earlier Codex runs report tokens only.
+- **Size per task** lists each finished task with its size class, its run text, criteria, plan steps and paths (the estimate, made from the task's approved text), and what its last verified range delivered: files, and changed lines split into code, tests and docs, with its groom and review rounds. Its Runs, Time, Non-cached and USD are the task's figures in Per task. **Size per class** gives the means of each class (S, M, L, XL) over the tasks that have each value, with a dash where none does; `Lines` is code plus tests plus docs. People revise the class bounds, and later the budgets, from these tables; nothing sets them automatically.
 - Totals are what Archon recorded per run; completeness is not guaranteed. `hb run` and `hb run --check` regenerate the tables between the `hb:costs` markers from `archon workflow runs` after each run that prints a summary; the coordinator commits the file. Everything outside the markers is kept by hand.
 
 <!-- hb:costs:begin -->

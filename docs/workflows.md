@@ -268,10 +268,12 @@ flowchart TD
 | `grill-risk` | model | A second fresh reviewer, in parallel. It looks for what an implementer would have to guess: owners, paths, permissions, risks and missing checks. |
 | `save-grills` | script | Saves both reviewers' findings for the round, without any finding with id `SIZE`, and prints their hashes. |
 | `synthesize` | model | A fresh node that merges and deduplicates the two reviewers' findings. It adds none of its own. |
-| `save-synthesis` | script | Saves the merged findings to `synthesis.json` and counts the material ones. It drops any incoming `SIZE` finding and adds its own `SIZE` blocker when the round's proposal or a split draft is over the size budget, naming each such file, its size, the budget and its three largest sections. |
+| `save-synthesis` | script | Saves the merged findings to `synthesis.json` and counts the material ones. It drops any incoming `SIZE`, `SPLIT` or `GROWTH` finding and adds its own `SIZE` blocker when the round's proposal or a split draft is over the size budget, naming each such file, its size, the budget and its three largest sections. It adds the `SPLIT` and `GROWTH` nits as described above. |
 | `final-gate` | gate | Runs even when an earlier node failed. Checks the harness files again, that the run did not change `backlog/`, that the last round settled, and that the worktree has no uncommitted files. |
 
 A round settles when its synthesis and both reviewers report no blocker or should finding, and the round's proposal and split drafts are within the size budget. The size is measured from the files in `rounds/<n>/`, so a `SIZE` finding itself never decides it.
+
+Each size line the gate prints ends with the draft's class (S, M, L or XL, see the size classes in `docs/guide.md`). `save-synthesis` also adds two nits, which never make a round unsettled: `SPLIT` when the proposal is XL, naming its characters, criteria, plan steps and paths, and `GROWTH` when the proposal is more than 1.5 times the size the task started from. That baseline is the task's own size when all its normative sections already have text; otherwise it is round 1's proposal, so round 1 of a stub never has `GROWTH`. `save-grill` and `save-synthesis` drop any incoming `SIZE`, `SPLIT` or `GROWTH` finding. The drafter records its split decision in Implementation Notes before it drafts the full task, and the reviewers check that decision: a finding that a task should or should not be split is a nit.
 
 ### What it reads
 

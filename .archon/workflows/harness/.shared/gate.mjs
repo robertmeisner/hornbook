@@ -418,7 +418,9 @@ const jev = () => import(pathToFileURL(path.resolve('.harness/bin/lib/jev.mjs'))
 async function jevAdjudicate(outDir) {
   const dir = path.join(outDir, 'jev');
   fs.rmSync(dir, { recursive: true, force: true });
-  const route = (data) => writeJson(path.join(dir, 'route.json'), data);
+  // `requests` is read from progress, so every path, including an exception after a call, records the calls started.
+  const progress = { requests: 0 };
+  const route = (data) => writeJson(path.join(dir, 'route.json'), { ...data, requests: progress.requests });
   const fallback = (cause) => {
     console.error(`jev: ${cause}`);
     route({ route: 'agent', cause });
@@ -428,43 +430,28 @@ async function jevAdjudicate(outDir) {
     const J = await jev();
     const selection = readJson(path.join(outDir, 'selection.json'));
     const taskFile = readJson(path.join(outDir, 'evidence/task.json')).file;
-    const taskText = fs.readFileSync(path.join(outDir, 'evidence', taskFile), 'utf8');
+    const task = { ref: `evidence/${taskFile}`, text: fs.readFileSync(path.join(outDir, 'evidence', taskFile), 'utf8') };
     const receipts = new Map();
     for (const f of selection.findings) if (!receipts.has(f.receipt)) receipts.set(f.receipt, fs.readFileSync(path.join(outDir, 'evidence', f.receipt), 'utf8'));
     const input = selection.findings.map((f) => {
-      const candidates = [
-        { ref: `evidence/${taskFile}`, text: taskText },
-        { ref: `evidence/${f.receipt}`, text: receipts.get(f.receipt) },
-      ];
+      const cites = [task, { ref: `evidence/${f.receipt}`, text: receipts.get(f.receipt) }];
       if (selection.subject === 'code') {
         const files = J.codeFilesAt('.', f.head, f.text);
         if (!files.length) throw Object.assign(new Error(`code finding ${f.finding} names no file at its head`), { fallback: true });
-        for (const x of files) candidates.push({ ref: `${f.head}:${x.path}`, text: x.text });
+        for (const x of files) cites.push({ ref: `${f.head}:${x.path}`, text: x.text });
       }
-      return { receipt: f.receipt, finding: f.finding, severity: f.severity, text: f.text, source: { ref: `evidence/${f.receipt}`, text: receipts.get(f.receipt) }, candidates };
+      return { receipt: f.receipt, finding: f.finding, severity: f.severity, text: f.text, cites };
     });
-    const { request } = J.adjudicationRequest({
-      goal: 'Propose one disposition (accepted, rejected or deferred) for every open finding, citing the evidence that settles it.',
-      task: { ref: `evidence/${taskFile}`, text: taskText },
-      findings: input,
-    });
-    const requestFile = path.join(dir, 'request.json');
-    writeJson(requestFile, request);
-    const size = J.requestSize(request);
-    if (size > J.MAX_REQUEST_CHARS) return fallback(`the request is ${size} characters, over the limit of ${J.MAX_REQUEST_CHARS}`);
-    const res = J.callJev('decide', requestFile, process.env);
-    if (!res.ok) return fallback(res.cause);
-    if (typeof res.model !== 'string' || !res.model.trim()) return fallback('Jev answered without naming its model');
-    writeJson(path.join(dir, 'response.json'), res.response);
-    if (!J.allSelected(res.decisions, input.length)) return fallback(`Jev needs review on ${J.needsReview(res.decisions, input.length).join(', ')}`);
+    const outcome = J.askAdjudication({ task, findings: input, dir, env: process.env, stopOnReview: true, progress });
+    if (!outcome.ok) return fallback(outcome.cause);
     const run = readJson(path.join(outDir, 'provenance.json')).run;
     const { buildProposal, checkProposal, evidenceProblems } = await adjudicate();
-    const bytes = buildProposal(selection, J.toProposalOutput(input, res.decisions, { model: res.model }), run);
+    const bytes = buildProposal(selection, J.toProposalOutput(input, outcome.decisions, { model: outcome.model }), run);
     const { proposal, problems } = checkProposal(bytes, { run, task: selection.id, subject: selection.subject, taskVersion: selection.taskVersion, selection: selection.findings });
     if (proposal && !problems.length) problems.push(...evidenceProblems(proposal, { artifacts: outDir, repo: '.' }));
     if (problems.length) return fallback(`the Jev proposal failed the proposal checks: ${problems.join('; ')}`);
     fs.writeFileSync(path.join(dir, 'output.json'), bytes);
-    route({ route: 'jev', model: res.model });
+    route({ route: 'jev', model: outcome.model });
     console.log('jev');
   } catch (e) {
     fallback(e.fallback ? e.message : `Jev step failed: ${e.message}`);

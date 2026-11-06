@@ -357,3 +357,15 @@ describe('updateCostRecord with the task sizes', () => {
     assert.deepEqual(record(garbled), file);
   });
 });
+
+describe('the class USD mean', () => {
+  test('averages the unrounded task totals and rounds once: $0.004 and $0.005 average $0.0045, which is $0.00, not $0.01', () => {
+    const run = (id, cost) => ({ id, workflow_name: 'harness-task', user_message: `${id} x`, status: 'completed', started_at: '2026-11-01T10:00:00.000Z', completed_at: '2026-11-01T10:01:00.000Z', metadata: { total_cost_usd: cost } });
+    const task = (id) => ({ id, chars: 1000, class: 'S', criteria: 1, steps: 1, paths: 1, files: null, lines: { code: null, tests: null, docs: null }, groomRounds: 0, reviewRounds: null });
+    const text = renderCosts({ runs: [run('DH-21', 0.004), run('DH-22', 0.005)], total: 2 }, { ledger: 'a'.repeat(40), tasks: [task('DH-21'), task('DH-22')] }).text;
+    // Each task keeps its own rounded figure in both tables.
+    assert.ok(text.includes('| DH-21 | S | 1,000 | 1 | 1 | 1 | – | – | – | – | 0 | – | 1 | 1m | – | $0.00 |'), text);
+    assert.ok(text.includes('| DH-22 | S | 1,000 | 1 | 1 | 1 | – | – | – | – | 0 | – | 1 | 1m | – | $0.01 |'), text);
+    assert.ok(text.includes('| S | 2 | 1,000 | – | – | 1 | 1m | – | $0.00 |'), text);
+  });
+});

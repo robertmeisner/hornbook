@@ -49,15 +49,24 @@ const pad2 = (n) => String(n).padStart(2, '0');
 
 // USD is summed and rounded half up to cents in exact decimals, from the shortest string that names each value,
 // which is what the provider wrote: 1.005 is $1.01 although its binary double lies just below, and 1.004999999999 is $1.00.
-function cents(values) {
-  const ds = values.map((v) => {
-    const [, int, frac = '', exp = '0'] = String(v).match(/^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/);
-    return [BigInt(int + frac), frac.length - Number(exp)];
-  });
+// One value as [digits, decimal places], read from the shortest string that names it.
+const decimal = (v) => {
+  const [, int, frac = '', exp = '0'] = String(v).match(/^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/);
+  return [BigInt(int + frac), frac.length - Number(exp)];
+};
+// The exact sum of values, as [digits, places] with at least two places.
+const exactSum = (values) => {
+  const ds = values.map(decimal);
   const scale = Math.max(2, ...ds.map(([, s]) => s));
-  const sum = ds.reduce((a, [d, s]) => a + d * 10n ** BigInt(scale - s), 0n);
+  return [ds.reduce((a, [d, s]) => a + d * 10n ** BigInt(scale - s), 0n), scale];
+};
+// An exact sum rounded half up to whole cents.
+const roundCents = ([d, scale]) => {
   const unit = 10n ** BigInt(scale - 2);
-  return (sum + unit / 2n) / unit;
+  return (d + unit / 2n) / unit;
+};
+function cents(values) {
+  return roundCents(exactSum(values));
 }
 const dollars = (c) => `$${c / 100n}.${String(c % 100n).padStart(2, '0')}`;
 const money = (values) => dollars(cents(values));
@@ -137,7 +146,18 @@ export function checkRunList(list) {
 
 const known = (values) => values.filter((v) => v !== null);
 const sumKnown = (values) => (known(values).length ? sumOf(known(values)) : null);
-const usdCents = (values) => (known(values).length ? cents(known(values)) : null);
+// A task's USD total, kept exact, or null when no run reports one.
+const usdTotal = (values) => (known(values).length ? exactSum(known(values)) : null);
+// The class mean of exact task totals, rounded half up to cents once: the unrounded sums are averaged.
+const usdMean = (totals) => {
+  const k = totals.filter((t) => t !== null);
+  if (!k.length) return '–';
+  const scale = Math.max(2, ...k.map(([, s]) => s));
+  const sum = k.reduce((a, [d, s]) => a + d * 10n ** BigInt(scale - s), 0n);
+  const n = BigInt(k.length);
+  const unit = 10n ** BigInt(scale - 2);
+  return dollars((2n * sum + n * unit) / (2n * n * unit));
+};
 const grouped = (n) => (n === null ? '–' : String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','));
 const average = (values) => (known(values).length ? sumOf(known(values)) / known(values).length : null);
 const halfUp = (x) => Math.floor(x + 0.5);
@@ -147,7 +167,7 @@ const halfUp = (x) => Math.floor(x + 0.5);
 function sizeTables(tasks, byTask) {
   const usage = (t) => {
     const rows = byTask.get(t);
-    return rows ? { runs: rows.length, time: sumKnown(rows.map((r) => r.time)), nonCached: sumKnown(rows.map((r) => r.nonCached)), usd: usdCents(rows.map((r) => r.costUsd)) } : null;
+    return rows ? { runs: rows.length, time: sumKnown(rows.map((r) => r.time)), nonCached: sumKnown(rows.map((r) => r.nonCached)), usd: usdTotal(rows.map((r) => r.costUsd)) } : null;
   };
   const entries = tasks.map((s) => {
     const u = usage(s.id);
@@ -159,14 +179,8 @@ function sizeTables(tasks, byTask) {
     grouped(s.files), grouped(s.lines?.code ?? null), grouped(s.lines?.tests ?? null), grouped(s.lines?.docs ?? null),
     grouped(s.groomRounds), grouped(s.reviewRounds ?? null),
     u ? String(u.runs) : '–', u?.time == null ? '–' : FORMAT.time(u.time), u?.nonCached == null ? '–' : FORMAT.M(u.nonCached),
-    u?.usd == null ? '–' : dollars(u.usd),
+    u?.usd == null ? '–' : dollars(roundCents(u.usd)),
   ]);
-  const usdMean = (values) => {
-    const k = known(values);
-    if (!k.length) return '–';
-    const n = BigInt(k.length);
-    return dollars((2n * k.reduce((a, b) => a + b, 0n) + n) / (2n * n));
-  };
   const perClass = ['S', 'M', 'L', 'XL'].map((c) => {
     const rows = entries.filter((e) => e.s.class === c);
     const mean = (f) => average(rows.map(f));

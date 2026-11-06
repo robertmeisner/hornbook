@@ -76,6 +76,19 @@ test('hb build refuses an unknown improvement value and a release carries improv
   assert.equal(none.jev, false);
 });
 
+test('a rebuild of the same version with another improvement setting is refused, and the built release keeps its setting', async () => {
+  const dir = fixture({ retrospective: 'always' });
+  const out = path.join(dir, 'out');
+  const first = await buildRelease(dir, { outDir: out });
+  assert.equal(first.unchanged, false);
+  assert.equal((await buildRelease(dir, { outDir: out })).unchanged, true, 'the same setting rebuilds as unchanged');
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'harness.json'), 'utf8'));
+  writeJson(path.join(dir, 'harness.json'), { ...manifest, improvement: { retrospective: 'off', file_to: 'project' } });
+  await assert.rejects(buildRelease(dir, { outDir: out }), { message: /already exists with a different improvement or jev setting; bump the version/ });
+  const kept = JSON.parse(fs.readFileSync(path.join(first.dir, 'release.json'), 'utf8'));
+  assert.equal(kept.improvement.retrospective, 'always');
+});
+
 test('causes are normalized and safe as file names', () => {
   assert.equal(normalizeCause('Request too large (2 MB)!'), 'request-too-large-n-mb');
   assert.equal(normalizeCause('review-r12'), 'review-rnn');

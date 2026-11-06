@@ -398,6 +398,9 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
     const existing = readJson(path.join(out, 'release.json'));
     fs.rmSync(tmp, { recursive: true, force: true });
     if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
+    // The setting is not in the content hash, so a rebuild with another setting is refused rather than reported unchanged.
+    const sameSetting = JSON.stringify(existing.improvement ?? null) === JSON.stringify(manifest.improvement ?? null) && (existing.jev === true) === (manifest.jev === true);
+    if (!sameSetting) throw new Error(`${id} already exists with a different improvement or jev setting; bump the version`);
     return { id, dir: out, diff, unchanged: true, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };
   }
   if (!recovery) writeFile(path.join(dir, '.harness/.gitignore'), HARNESS_GITIGNORE);

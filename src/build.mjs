@@ -8,6 +8,9 @@ import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels } from './models.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
+// The release-level settings file: the retrospective setting and the Jev switch, hashed with the release's content.
+const SETTINGS_FILE = 'harness-settings.json';
+
 export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const builderVersion = () => readJson(path.join(builderRoot, 'package.json')).version;
 
@@ -348,6 +351,9 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
 
   // In every release, before the hashes, so changing any limit changes the release.
   writeJson(path.join(tmp, LIMITS_FILE), limits);
+  // The retrospective setting and the Jev switch are part of the content: a release that differs only by one of them is another
+  // release, so upgrade and recovery see the change. Written only when one is set, so a release with neither keeps its content.
+  if (manifest.improvement !== undefined || manifest.jev === true) writeJson(path.join(tmp, SETTINGS_FILE), { improvement: manifest.improvement ?? null, jev: manifest.jev === true });
   const builder = builderIdentity();
   let gates = {};
   let sessions = {};
@@ -397,10 +403,10 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
   if (exists(out)) {
     const existing = readJson(path.join(out, 'release.json'));
     fs.rmSync(tmp, { recursive: true, force: true });
-    if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
-    // The setting is not in the content hash, so a rebuild with another setting is refused rather than reported unchanged.
+    // The setting is checked first, so a rebuild with another setting gets the setting message; the content differs by it too.
     const sameSetting = JSON.stringify(existing.improvement ?? null) === JSON.stringify(manifest.improvement ?? null) && (existing.jev === true) === (manifest.jev === true);
     if (!sameSetting) throw new Error(`${id} already exists with a different improvement or jev setting; bump the version`);
+    if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
     return { id, dir: out, diff, unchanged: true, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };
   }
   if (!recovery) writeFile(path.join(dir, '.harness/.gitignore'), HARNESS_GITIGNORE);

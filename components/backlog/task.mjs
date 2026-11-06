@@ -12,7 +12,7 @@ import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, pathHolders, proposeSet, refuse } from './lib/groom.mjs';
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
-import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, adjudicationRequest, callJev, codeFilesAt, improvementAnswers, improvementRequest, requestSize } from './lib/jev.mjs';
+import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, adjudicationRequest, callJev, codeFilesAt, improvementAnswers, improvementRequest, oneLine, requestSize, scrub } from './lib/jev.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run']);
@@ -325,10 +325,12 @@ const commands = {
 
   // An improvement idea filed by the retrospective, at most one open per cause or title.
   improvement(opts) {
-    const { title, cause } = opts;
+    // The evidence policy applies to every improvement: no secret, absolute path or e-mail address reaches the ledger or Jev.
+    const title = oneLine(opts.title);
+    const cause = oneLine(opts.cause);
     if (!title || !opts.body || !cause) throw new Error('usage: improvement --title T --body FILE --cause C [--run IDS] [--judge] --as A [--json]');
     const actor = makeActor(opts, call.env);
-    const text = fs.readFileSync(path.resolve(call.cwd, opts.body), 'utf8').replace(/\r\n?/g, '\n').trim();
+    const text = scrub(fs.readFileSync(path.resolve(call.cwd, opts.body), 'utf8')).replace(/\r\n?/g, '\n').trim();
     const line = `Cause: ${cause}`;
     const description = text.split('\n').includes(line) ? text : `${text}\n\n${line}`;
     const runs = String(opts.run ?? '').split(',').filter(Boolean);
@@ -341,7 +343,7 @@ const commands = {
     if (dup) return reply({ filed: false, reason: 'duplicate', task: dup.id });
     let jevFallback;
     if (opts.judge) {
-      const open = openTasks(model).slice(0, 40).map((t) => ({ id: t.id, title: t.meta.title }));
+      const open = openTasks(model).slice(0, 40).map((t) => ({ id: t.id, title: oneLine(t.meta.title) }));
       const { request } = improvementRequest({ idea: { title, cause, text: description }, open });
       const res = askJev(request);
       // A failed call or an incomplete or invalid answer files the idea unclassified.
@@ -362,7 +364,7 @@ const commands = {
 
   // A lesson: one dated line in a task's Implementation Notes, or a new improvement idea without --task.
   lesson(opts) {
-    const text = opts._.join(' ').replace(/\s+/g, ' ').trim();
+    const text = scrub(opts._.join(' ')).replace(/\s+/g, ' ').trim();
     if (!text) throw new Error('usage: lesson <text> [--task ID] --as A');
     const actor = makeActor(opts, call.env);
     if (!opts.task) {

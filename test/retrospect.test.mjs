@@ -1,14 +1,13 @@
 // DH-32: the retrospective helpers: setting, detectors, local stores, filing, upstream drafts and refusals.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import {
-  DEFAULT_IMPROVEMENT, afterRun, appendFriction, detect, fileImprovements, groups, history, improvementConfig, normalizeCause, readFriction, recordRefusal, safeCause,
+  DEFAULT_IMPROVEMENT, REVIEW_ROUNDS, afterRun, appendFriction, detect, fileImprovements, groups, history, improvementConfig, normalizeCause, readFriction, recordRefusal, safeCause,
 } from '../src/retrospect.mjs';
 import { treeHash, writeJson } from '../src/util.mjs';
 
@@ -89,11 +88,24 @@ test('the final-gate detector fires only for a failed final gate', () => {
   for (const state of ['completed', 'skipped']) assert.deepEqual(detect(record(p, 'r2', { nodes: { 'final-gate': state } })), []);
 });
 
-test('the review-cycle detector fires when the unrolled review cycle failed at its limit', () => {
+test('the review-cycle detector fires only when every configured round completed and the cycle then failed', () => {
   const p = project();
-  const nodes = { 'review-r1': 'completed', 'review-r2': 'completed', 'review-r3': 'completed', 'review-cycle': 'failed' };
-  assert.deepEqual(detect(record(p, 'r1', { nodes })).map((f) => f.cause), ['review-cycle-limit']);
-  assert.deepEqual(detect(record(p, 'r2', { nodes: { ...nodes, 'review-cycle': 'completed' } })), []);
+  const rounds = Object.fromEntries(Array.from({ length: REVIEW_ROUNDS }, (_, i) => [`review-r${i + 1}`, 'completed']));
+  const cycle = { ...rounds, 'review-cycle': 'failed' };
+  assert.deepEqual(detect(record(p, 'r1', { nodes: cycle })).map((f) => f.cause), ['review-cycle-limit']);
+  assert.deepEqual(detect(record(p, 'r2', { nodes: { ...cycle, 'review-cycle': 'completed' } })), []);
+  // A failed cycle without every round completed failed for another reason: a missing, failed or skipped round.
+  const last = `review-r${REVIEW_ROUNDS}`;
+  const missing = Object.fromEntries(Object.entries(cycle).filter(([node]) => node !== last));
+  for (const nodes of [missing, { ...cycle, [last]: 'failed' }, { ...cycle, 'review-r1': 'skipped' }]) {
+    assert.deepEqual(detect(record(p, 'r3', { nodes })), []);
+  }
+  assert.deepEqual(detect(record(p, 'r4', { workflow: 'harness-groom', nodes: cycle })), []);
+});
+
+test('REVIEW_ROUNDS is the review cycle limit in the harness-task workflow source', () => {
+  const source = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-task/harness-task.yaml'), 'utf8');
+  assert.equal(Number(source.match(/id: review-cycle[\s\S]*?hb_rounds:\s*\n\s*max:\s*(\d+)/)?.[1]), REVIEW_ROUNDS);
 });
 
 test('the Jev fallback detector reads jev/route.json by cause', () => {
@@ -298,46 +310,92 @@ test('both drafts and files; project writes no draft', () => {
   assert.ok(!fs.existsSync(path.join(only, '.harness/upstream')));
 });
 
-test('a process waiting for a cause reads the record again once it holds the lock, and files nothing already filed', async () => {
-  const p = project();
+// The lock file a filing process holds for final-gate-failed, and the text it writes: its pid and a token.
+const lockFor = (p) => path.join(p, '.harness/retrospective/final-gate-failed.lock');
+const holding = (pid, token) => JSON.stringify({ pid, token });
+const gateFinding = { cause: 'final-gate-failed', title: 'The final gate of a run failed', summary: 'A run ended with its final gate failed.', repro: 'Run a final gate that fails.' };
+const always = { retrospective: 'always', file_to: 'project' };
+// Two runs with the cause: the evidence that makes it file.
+function twoRuns(p) {
   appendFriction(p, [{ kind: 'run', cause: 'final-gate-failed', evidence: 'a', at: 'x', detail: 'd' }, { kind: 'run', cause: 'final-gate-failed', evidence: 'b', at: 'y', detail: 'd' }]);
-  // This test holds the cause's lock, as another hb process filing it would.
-  const lock = path.join(p, '.harness/retrospective/final-gate-failed.lock');
-  fs.mkdirSync(path.dirname(lock), { recursive: true });
-  fs.writeFileSync(lock, 'other');
-  const calls = path.join(p, 'calls.txt');
-  const mod = pathToFileURL(path.join(repoRoot, 'src/retrospect.mjs')).href;
-  const script = `import fs from 'node:fs';
-const { fileImprovements } = await import(${JSON.stringify(mod)});
-const runTask = () => { fs.appendFileSync(${JSON.stringify(calls)}, 'x'); return { filed: true, task: 'DH-6' }; };
-const f = { cause: 'final-gate-failed', title: 't', summary: 's.', repro: 'r' };
-// Says "blocked" once its own lock attempt is refused: by then its first read of the record is done.
-const write = fs.writeFileSync;
-let told = false;
-fs.writeFileSync = (file, data, opts) => {
-  try { return write(file, data, opts); } catch (e) {
-    if (e.code === 'EEXIST' && String(file).endsWith('.lock') && !told) { told = true; fs.writeSync(1, 'blocked\\n'); }
-    throw e;
+}
+function holdLock(p, text) {
+  fs.mkdirSync(path.dirname(lockFor(p)), { recursive: true });
+  fs.writeFileSync(lockFor(p), text);
+  return lockFor(p);
+}
+
+test('a live lock holder is never evicted, however old its lock is: the cause is busy, nothing is filed, and a later filing reads the record again', () => {
+  const p = project();
+  twoRuns(p);
+  const lock = holdLock(p, holding(process.pid, 'live'));
+  const old = new Date(Date.now() - 60 * MIN);
+  fs.utimesSync(lock, old, old);
+  const task = runner();
+  const opts = { findings: [gateFinding], config: always, runTask: task, lockWaitMs: 0 };
+  assert.deepEqual(fileImprovements(p, opts), { filed: [], alreadyOpen: [], upstream: [], busy: ['final-gate-failed'], errors: [] });
+  assert.equal(task.calls.length, 0);
+  assert.equal(fs.readFileSync(lock, 'utf8'), holding(process.pid, 'live'));
+  // The holder finishes after another process filed the idea: the next filing sees that under the lock and files nothing.
+  fs.rmSync(lock);
+  appendFriction(p, [{ kind: 'filed', cause: 'final-gate-failed', evidence: 'DH-5', at: 'z', detail: 'filed' }]);
+  assert.deepEqual(fileImprovements(p, opts), { filed: [], alreadyOpen: [{ cause: 'final-gate-failed', task: 'DH-5' }], upstream: [], busy: [], errors: [] });
+  assert.equal(task.calls.length, 0);
+});
+
+test('a lock whose owner has exited, or that cannot be read, is reclaimed: the filing proceeds and the lock is gone afterwards', () => {
+  for (const text of [holding(spawnSync(process.execPath, ['-e', '0']).pid, 'gone'), 'not a lock']) {
+    const p = project();
+    twoRuns(p);
+    const lock = holdLock(p, text);
+    const task = runner();
+    const res = fileImprovements(p, { findings: [gateFinding], config: always, runTask: task, lockWaitMs: 0 });
+    assert.deepEqual(res, { filed: [{ cause: 'final-gate-failed', task: 'DH-101' }], alreadyOpen: [], upstream: [], busy: [], errors: [] }, text);
+    assert.equal(task.calls.length, 1, text);
+    assert.equal(fs.existsSync(lock), false, text);
   }
-};
-fs.writeSync(1, JSON.stringify(fileImprovements(${JSON.stringify(p)}, { findings: [f], config: { retrospective: 'always', file_to: 'project' }, runTask })));`;
-  const out = await new Promise((resolve) => {
-    const c = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
-    let text = '';
-    c.stdout.on('data', (d) => {
-      text += d;
-      // Only once the child waits on the lock does the other process finish: it records the filed idea, then lets the lock go.
-      if (text.startsWith('blocked\n') && fs.existsSync(lock)) {
-        appendFriction(p, [{ kind: 'filed', cause: 'final-gate-failed', evidence: 'DH-5', at: 'z', detail: 'filed' }]);
-        fs.rmSync(lock);
-      }
-    });
-    c.on('close', () => resolve(text));
+});
+
+test('a process removes only the lock it holds: a lock another process wrote while it filed survives its release', () => {
+  const p = project();
+  twoRuns(p);
+  const lock = lockFor(p);
+  const replaced = () => { fs.writeFileSync(lock, holding(process.pid, 'replacement')); return { filed: true, task: 'DH-7' }; };
+  fileImprovements(p, { findings: [gateFinding], config: always, runTask: replaced, lockWaitMs: 0 });
+  assert.equal(fs.readFileSync(lock, 'utf8'), holding(process.pid, 'replacement'));
+});
+
+test('evidence is scrubbed before it is stored, filed, drafted or judged: no secret, absolute path or e-mail address survives', () => {
+  const p = project();
+  const dirty = 'checks failed: ghp_0123456789abcdefghijklmnop at C:\\Users\\user\\repo, password=hunter2 for 946465+robertmeisner@users.noreply.github.com\nsecond line';
+  const cause = 'the route came from /home/user/x with key sk-proj-AAAABBBBCCCCDDDD';
+  const runs = ['a', 'b'].map((run) => {
+    const r = record(p, run, { nodes: { 'final-gate': 'failed' }, outputs: { 'final-gate': dirty }, mode: 'always', file_to: 'both', jev: true });
+    fs.mkdirSync(path.join(r.artifacts, 'jev'), { recursive: true });
+    writeJson(path.join(r.artifacts, 'jev/route.json'), { route: 'agent', cause });
+    return r;
   });
-  assert.ok(out.startsWith('blocked\n'), `the child never waited on the lock: ${out}`);
-  const result = JSON.parse(out.slice('blocked\n'.length));
-  assert.ok(!fs.existsSync(calls), 'the waiting process called the task runner');
-  assert.deepEqual(result, { filed: [], alreadyOpen: [{ cause: 'final-gate-failed', task: 'DH-5' }], upstream: [], errors: [] });
+  const task = runner();
+  for (const r of runs) afterRun(p, { record: r, runTask: task });
+  const read = (dir) => fs.readdirSync(path.join(p, dir)).map((f) => fs.readFileSync(path.join(p, dir, f), 'utf8'));
+  const friction = fs.readFileSync(path.join(p, '.harness/friction.jsonl'), 'utf8');
+  const written = [friction, ...read('.harness/retrospective'), ...read('.harness/upstream'), ...runs.map((r) => fs.readFileSync(path.join(r.artifacts, 'retrospective.json'), 'utf8'))];
+  const sensitive = ['ghp_', 'C:\\Users', '/home/user', 'hunter2', '946465+robertmeisner@users.noreply.github.com', 'sk-proj-', 'AAAABBBB'];
+  for (const text of written) assert.deepEqual(sensitive.filter((s) => text.includes(s)), [], text.slice(0, 300));
+  assert.match(friction, /<secret>/);
+  assert.match(friction, /<path>/);
+  assert.match(friction, /"cause":"jev-fallback:the-route-came-from-path-with-key-secret"/);
+  assert.equal(task.calls.length, 2);
+});
+
+test('a run whose starting release cannot be read writes nothing, whatever the active release says', () => {
+  const p = project();
+  const r = { ...gateFailed(p, 'a'), settings: null };
+  const task = runner();
+  assert.equal(afterRun(p, { record: r, runTask: task }).skipped, 'no-release');
+  assert.equal(task.calls.length, 0);
+  for (const f of ['.harness/friction.jsonl', '.harness/steps.jsonl', '.harness/retrospective', '.harness/upstream']) assert.equal(fs.existsSync(path.join(p, f)), false, f);
+  assert.equal(fs.existsSync(path.join(r.artifacts, 'retrospective.json')), false);
 });
 
 // An installed release whose content hash matches its folder, as readRelease trusts it.

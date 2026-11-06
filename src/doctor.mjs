@@ -1,7 +1,8 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { todaySpend } from './archon.mjs';
+import { archonProjects, todaySpend } from './archon.mjs';
 import { spendLine } from './limits.mjs';
 import { readActive, readLedger, readLocal, releasePath, verify } from './project.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
@@ -114,6 +115,25 @@ export function instructionWarnings(project) {
   return present.some((name) => trackedNames.has(name)) ? [] : [notCommitted];
 }
 
+const LEFTOVER = ': remove it in the Archon Web UI; agents: find the probe or scratch run that registered it and give it its own ARCHON_HOME';
+
+// One warning for each Archon project whose folder is gone or lies in one of the temporary roots. A root matches
+// by path prefix ending at a separator, and case-insensitively on Windows.
+export function projectWarnings(projects, { roots, exists: present }) {
+  const key = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+  const inside = (dir, root) => {
+    const d = key(dir);
+    const r = key(root);
+    return d === r || d.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
+  };
+  return projects.flatMap((p) => {
+    const folder = p.default_cwd;
+    if (typeof folder !== 'string' || !present(folder)) return [`Archon project ${p.name} at ${folder} has no folder${LEFTOVER}`];
+    if (roots.some((root) => inside(folder, root))) return [`Archon project ${p.name} at ${folder} is in a temporary folder${LEFTOVER}`];
+    return [];
+  });
+}
+
 export function doctor(project) {
   const active = readActive(project);
   const ledger = readLedger(project);
@@ -122,6 +142,11 @@ export function doctor(project) {
   if (report.backlog.state === 'ok') report.warnings.push(...report.backlog.verify.problems.map((p) => `backlog: ${p}`));
   report.warnings.push(...skillWarnings(project, ledger));
   report.warnings.push(...instructionWarnings(project));
+  // Probe and scratch runs leave projects in temporary folders; the person's Archon home is the one listed here.
+  try {
+    const roots = [os.tmpdir(), process.env.HB_TEST_TMP, path.join(userHome(), '.dev-harness', 'test-tmp'), path.join(os.homedir(), '.dev-harness', 'test-tmp')];
+    report.warnings.push(...projectWarnings(archonProjects(project), { roots: roots.filter(Boolean), exists }));
+  } catch (e) { report.archonProjects = { unavailable: e.message.split('\n')[0].trim() }; }
   if (!active.release) return report;
   if (!exists(path.join(releasePath(project, active.release), 'release.json'))) {
     report.warnings.push(`active release ${active.release} is missing; rebuild required`);
@@ -188,6 +213,7 @@ export function doctor(project) {
 export function printDoctor(r) {
   console.log(`project ${r.project}\nactive  ${r.active ?? 'none'}  previous ${r.previous ?? 'none'}`);
   console.log(r.spend.unavailable ? `spend unavailable: ${r.spend.unavailable}` : spendLine(r.spend, r.spend));
+  if (r.archonProjects) console.log(`archon projects unavailable: ${r.archonProjects.unavailable}`);
   console.log(r.backlog.state === 'ok' ? `backlog ledger ${r.backlog.ledger} stages ${JSON.stringify(r.backlog.stages)} parents ${r.backlog.parents} claims ${r.backlog.claims.length}` : `backlog ${r.backlog.state}${r.backlog.reason ? `: ${r.backlog.reason}` : ''}`);
   if (r.backlog.state === 'ok') for (const c of r.backlog.claims) console.log(`claim ${c.task} ${c.actor} expires=${c.expires ?? 'none'} expired=${c.expired}`);
   for (const c of r.components) {

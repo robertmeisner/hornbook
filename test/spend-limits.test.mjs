@@ -318,9 +318,12 @@ describe('builds beside runs', { concurrency: true }, () => {
       // The skills the nodes name, as project skills, so Archon has no host-directory warning to give.
       const named = new Set(WORKFLOWS.flatMap((w) => [...text(claude, w).matchAll(/^ +skills: \[(.*)\]$/gm)].flatMap((m) => m[1].split(',').map((x) => x.trim()))));
       for (const s of named) writeFile(path.join(project, '.claude/skills', s, 'SKILL.md'), `---\nname: ${s}\ndescription: stub\n---\nstub\n`);
-      // The test's own Archon home (temp-root) starts with no provider plugins. `provider add` would download one from GitHub,
-      // and no offline source is set up for it, so this test never installs one: without the provider, validate says so and
-      // the check is skipped with that reason.
+      // The test's own Archon home (temp-root) starts with no provider plugins, and `provider add` downloads one. Validation
+      // reads only the provider's install receipt, so the Claude receipt of the pinned Archon version (a repository fixture,
+      // see test/fixtures/archon/provider-claude/README.md) goes into that home: no network, and the person's home is not read.
+      const receipt = path.join(process.env.ARCHON_HOME, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
+      fs.mkdirSync(path.dirname(receipt), { recursive: true });
+      fs.copyFileSync(path.join(ROOT, 'test/fixtures/archon/provider-claude/receipt.json'), receipt);
       const validate = (w) => new Promise((resolve) => {
         const child = spawn(archon, ['validate', 'workflows', w, '--cwd', project], { env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' } });
         let output = '';
@@ -331,7 +334,6 @@ describe('builds beside runs', { concurrency: true }, () => {
       // One at a time: three Archon processes at once add load the other test files' timeouts feel.
       for (const w of WORKFLOWS) {
         const { status, output } = await validate(w);
-        if (/is not installed/.test(output)) { t.skip('Archon validate needs the claude provider in its home, which the test home lacks; no offline source is set up for it'); return; }
         assert.equal(status, 0, `${w}: ${output}`);
         assert.ok(!/WARN|maxBudgetUsd/.test(output), `${w}: ${output}`);
       }

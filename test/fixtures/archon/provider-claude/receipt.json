@@ -1,0 +1,256 @@
+{
+  "schemaVersion": 1,
+  "id": "coleam00/Archon/plugins/provider-claude",
+  "manifest": {
+    "schemaVersion": 1,
+    "name": "provider-claude",
+    "description": "Archon maintained Claude provider.",
+    "kind": "provider",
+    "executable": "archon-provider-claude"
+  },
+  "tag": "v0.13.2",
+  "commit": "b8d01782fac602231a95685dabf42cc0edb0f1c1",
+  "installedAt": "2026-11-06T04:55:00.374Z",
+  "files": [
+    {
+      "path": "archon-provider-claude.exe",
+      "sha256": "3ee501bc09e33ac5118d2c5e994886f615c21e5719a730f2496cdb45ead716f4"
+    }
+  ],
+  "descriptor": {
+    "protocol": 3,
+    "id": "claude",
+    "displayName": "Claude (Anthropic)",
+    "version": "0.13.2",
+    "capabilities": {
+      "backgroundWork": "reported",
+      "sessionResume": true,
+      "sessionFork": true,
+      "mcp": true,
+      "hooks": true,
+      "skills": true,
+      "plugins": true,
+      "agents": true,
+      "toolRestrictions": true,
+      "knownToolNames": [
+        "Agent",
+        "Artifact",
+        "AskUserQuestion",
+        "Bash",
+        "ClaudeDesign",
+        "CronCreate",
+        "CronDelete",
+        "CronList",
+        "Edit",
+        "EndConversation",
+        "EnterPlanMode",
+        "EnterWorktree",
+        "ExitPlanMode",
+        "ExitWorktree",
+        "Glob",
+        "Grep",
+        "ListAgents",
+        "ListMcpResourcesTool",
+        "LSP",
+        "Monitor",
+        "NotebookEdit",
+        "OfferChromeSetup",
+        "PowerShell",
+        "Projects",
+        "propose_skills",
+        "ProposeGoal",
+        "PushNotification",
+        "Read",
+        "ReadMcpResourceDirTool",
+        "ReadMcpResourceTool",
+        "ReadNotifications",
+        "RemoteTrigger",
+        "ReportFindings",
+        "ScheduleWakeup",
+        "SendFeedback",
+        "SendMessage",
+        "SendUserFile",
+        "SendUserMessage",
+        "ShareOnboardingGuide",
+        "ShowOnboardingRolePicker",
+        "Skill",
+        "SubagentHandback",
+        "TaskCreate",
+        "TaskGet",
+        "TaskList",
+        "TaskStop",
+        "TaskUpdate",
+        "TodoWrite",
+        "ToolSearch",
+        "WaitForMcpServers",
+        "WebFetch",
+        "WebSearch",
+        "Workflow",
+        "Write"
+      ],
+      "renamedTools": {
+        "Task": "Agent",
+        "KillShell": "TaskStop",
+        "KillBash": "TaskStop",
+        "ListPeers": "ListAgents",
+        "Brief": "SendUserMessage",
+        "ListMcpResources": "ListMcpResourcesTool",
+        "ReadMcpResource": "ReadMcpResourceTool",
+        "ReadMcpResourceDir": "ReadMcpResourceDirTool"
+      },
+      "structuredOutput": "enforced",
+      "requiresAllPropertiesRequired": false,
+      "envInjection": true,
+      "costControl": true,
+      "costReporting": true,
+      "tokenReporting": true,
+      "stopReasonReporting": true,
+      "turnCountReporting": true,
+      "resolvedModelReporting": true,
+      "effortControl": true,
+      "fallbackModel": true,
+      "sandbox": true,
+      "settingSources": true,
+      "nativeTools": true,
+      "containerExec": true
+    },
+    "credentials": {
+      "kind": "static",
+      "specs": [
+        {
+          "vendor": "anthropic",
+          "displayName": "Anthropic",
+          "kinds": [
+            "api_key",
+            "subscription"
+          ]
+        }
+      ]
+    },
+    "configSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "model": {
+          "x-archon-normalize": "trim",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "settingSources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "project",
+              "user"
+            ]
+          }
+        },
+        "claudeBinaryPath": {
+          "x-archon-normalize": "trim",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "additionalProperties": false
+    },
+    "config": {
+      "install": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "model": {
+            "x-archon-normalize": "trim",
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "settingSources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "project",
+                "user"
+              ]
+            }
+          },
+          "claudeBinaryPath": {
+            "x-archon-normalize": "trim",
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "additionalProperties": false
+      },
+      "run": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "model": {
+            "x-archon-normalize": "trim",
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "settingSources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "project",
+                "user"
+              ]
+            }
+          },
+          "claudeBinaryPath": {
+            "x-archon-normalize": "trim",
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "additionalProperties": false
+      },
+      "snapshot": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "model": {
+            "x-archon-normalize": "trim",
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "settingSources": {
+            "writeOnly": true,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "project",
+                "user"
+              ]
+            }
+          },
+          "claudeBinaryPath": {
+            "writeOnly": true,
+            "x-archon-normalize": "trim",
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "additionalProperties": false
+      },
+      "stripUnknownKeys": true
+    },
+    "skillDiscovery": {
+      "project": [
+        ".claude/skills"
+      ],
+      "user": [
+        "skills"
+      ],
+      "userDirectory": {
+        "env": "CLAUDE_CONFIG_DIR",
+        "home": ".claude"
+      }
+    }
+  }
+}

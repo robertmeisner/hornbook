@@ -8,7 +8,7 @@ import { capStop, dayRefusal, daySpend, overLimit, releaseLimits, runSpend } fro
 import { accounting, renderCosts } from './costs.mjs';
 import { DEEPSEEK, deepseekRelease } from './models.mjs';
 import { ledgerProblems, readActive, readLedger, readRelease, releasePath, surfaceFiles, verifyReused } from './project.mjs';
-import { INTEGRATE, Refusal, cancelLaunch, finishIntegrate, launchIntegrate, settleLaunch } from './integrate.mjs';
+import { INTEGRATE, Refusal, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, settleLaunch } from './integrate.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, writeJson } from './util.mjs';
 
@@ -557,10 +557,13 @@ async function settle(project, runId, ms = 60000) {
 
 // Re-checks a run after a decision, then records its receipts on the ledger.
 // An adjudication run is inspected without --digest and confirmed only with the digest read during inspection.
-export async function checkRun(project, runId, actor, { digest, reconcile } = {}) {
+export async function checkRun(project, runId, actor, { digest, reconcile, close } = {}) {
   await settle(project, runId);
   const detail = archonJson(project, ['workflow', 'get', runId]);
   if (reconcile && detail.workflow_name !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
+  if (close && detail.workflow_name !== INTEGRATE) throw new Error(`--close applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
+  if (close && reconcile) throw new Error('--close and --reconcile are different recoveries; give one');
+  if (close) return closeIntegrate(project, runId, actor);
   // --digest confirms only an adjudication; refused before any integration finish, which would otherwise ignore it.
   if (digest !== undefined && detail.workflow_name !== ADJUDICATE) {
     if (detail.workflow_name === INTEGRATE) throw new Refusal('digest-refused', `--digest confirms only ${ADJUDICATE} runs; ${runId} is ${INTEGRATE}; nothing finished`);

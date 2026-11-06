@@ -23,7 +23,8 @@ export const REFUSALS = {
   'candidate-changed': 'final', 'evidence-missing': 'final', 'checks-altered': 'final', 'check-failed': 'retry', 'release-changed': 'final',
   'task-changed': 'final', 'target-moved': 'final', 'range-differs': 'retry', permission: 'retry', 'lock-held': 'retry', 'push-failed': 'retry',
   'ambiguous-update': 'hold', 'not-contained': 'hold', 'receipt-refused': 'hold', 'reconciled-already': 'final', 'no-reconcile-window': 'retry',
-  'ledger-unreadable': 'retry', 'run-active': 'retry', 'digest-refused': 'final',
+  'ledger-unreadable': 'retry', 'run-active': 'retry', 'digest-refused': 'final', 'already-finished': 'final', 'close-refused': 'final',
+  closed: 'final',
 };
 // Refusals that leave the journal alone: no journal exists, another process owns it, or it is already final.
 const KEEP = new Set(['no-journal', 'lock-held', 'reconciled-already']);
@@ -468,5 +469,26 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       recorded: { task: j.task, integration: j.integration, candidate, receipts: 1, status: stage, reconciled: j.reconciled, checks: checks.map((c) => `${c.name} ${c.exitCode}`) },
       problems: [...record.problems, ...(stage === 'ACCEPTANCE' ? [] : [`${j.task} is at ${stage} after the verify receipt, not ACCEPTANCE`])],
     };
+  });
+}
+
+// Closes an integration that has not reached its update intent, so a new launch of the task may start. The launch actor
+// closes it, and only once Archon shows the run has ended. Nothing outside this machine changes: no ref is moved, no
+// receipt is written, and the candidate and its evidence stay as they are. Once an intent exists the target may have
+// moved, so such an integration is finished or reconciled, never closed.
+export function closeIntegrate(project, runId, actor) {
+  const detail = archonJson(project, ['workflow', 'get', runId]);
+  const message = String(detail.user_message ?? '').trim();
+  const first = loadJournal(project, runId, message);
+  return withLock(targetLock(project, first.j.integration), () => {
+    const at = { file: first.file, j: readJson(first.file) };
+    const { j } = at;
+    if (finished(j)) throw new Refusal('already-finished', `${runId} is already ${j.phase === 'done' ? 'done' : `closed for good (${j.refusal.code})`}; nothing to close`, at.file);
+    if (actor !== j.actor) throw new Refusal('wrong-actor', `${actor ?? 'nobody'} did not launch this integration; ${j.actor} closes it`, at.file);
+    const from = j.phase === 'refused' ? j.refusal.from : j.phase;
+    if (PHASES.indexOf(from) >= PHASES.indexOf('intent')) throw new Refusal('close-refused', `${runId} reached ${from}, so it may have moved ${j.integration}; finish it with hb run --check, or reconcile it, instead of closing it`, at.file);
+    if (UNFINISHED_RUN.includes(detail.status)) throw new Refusal('run-active', `run ${runId} is still ${detail.status}; close it once it has ended`, at.file);
+    mark('closed', `closed by ${actor} at ${from}; ${j.integration} was not changed and no receipt was written`, at);
+    return { run: runId, task: j.task, integration: j.integration, closedAt: from, journal: at.file };
   });
 }

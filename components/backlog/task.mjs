@@ -12,7 +12,7 @@ import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, pathHolders, proposeSet, refuse } from './lib/groom.mjs';
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
-import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, adjudicationRequest, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgementPath, oneLine, requestSize, scrub } from './lib/jev.mjs';
+import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, adjudicationRequest, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run']);
@@ -269,30 +269,6 @@ function appendNote(raw, line) {
   return `${before}${before.endsWith('\n') ? '' : '\n'}${line}\n${text.slice(b)}`;
 }
 
-// The saved judgement of an improvement cause, or null. A file that does not read as a judgement is no judgement.
-function readJudgement(project, cause) {
-  try {
-    const j = JSON.parse(fs.readFileSync(judgementPath(project, cause), 'utf8'));
-    return j && (j.pending === true || j.fallback === true || typeof j.verdict === 'string') ? j : null;
-  } catch {
-    return null;
-  }
-}
-
-// Whether a process with this pid exists. A pid that is not a number is no process.
-function pidAlive(pid) {
-  if (!Number.isInteger(pid) || pid === process.pid) return false;
-  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
-}
-
-// Saves a judgement by replacing the file whole, so a reader sees the old or the new judgement, never a partial one.
-function saveJudgement(project, cause, judged) {
-  const file = judgementPath(project, cause);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(judged)}\n`);
-  fs.renameSync(`${file}.tmp`, file);
-}
-
 // Calls Jev with one request; { ok, cause } or Jev's answer. Nothing is written but a temporary request file.
 function askJev(request, route = 'decide') {
   const size = requestSize(request);
@@ -367,26 +343,23 @@ const commands = {
     if (dup) return reply({ filed: false, reason: 'duplicate', task: dup.id });
     let jevFallback;
     if (opts.judge) {
-      // Jev is asked once per cause. The attempt is saved as pending, with its pid, before the call, and the answer, or a
-      // fallback, before the ledger write. A pending attempt whose process is still running is in flight: this call
-      // reports judging and changes nothing, so the answer is not taken for an interrupted one. A pending attempt whose
-      // process has ended may have been answered by Jev before it was interrupted, so it is not asked again: it is saved
-      // as a fallback and files unclassified. An attempt that failed before the call saved nothing, so the next attempt
-      // is judged.
-      let judged = readJudgement(call.project, cause);
-      if (judged?.pending && pidAlive(judged.pid)) return reply({ filed: false, reason: 'judging' });
-      if (judged?.pending) {
-        judged = { fallback: true };
-        saveJudgement(call.project, cause, judged);
-      } else if (!judged) {
-        const open = openTasks(model).slice(0, 40).map((t) => ({ id: t.id, title: oneLine(t.meta.title) }));
-        const { request } = improvementRequest({ idea: { title, cause, text: description }, open });
-        saveJudgement(call.project, cause, { pending: true, pid: process.pid, at: new Date().toISOString() });
-        const res = askJev(request);
-        const ans = res.ok ? improvementAnswers(res.decisions, request.questions) : null;
-        judged = ans ? { verdict: ans.verdict, task: ans.task } : { fallback: true };
-        saveJudgement(call.project, cause, judged);
-      }
+      // Jev is asked once per cause, through judgeCause (lib/jev.mjs): a lease is published before the call and the answer,
+      // or a fallback, is published once after it, before the ledger write. A cause whose lease is in flight reports judging
+      // and changes nothing. A lease whose process has ended may have been answered before the interruption, so it settles
+      // as a fallback and is not asked again. A call that fails before the lease leaves nothing, so the next attempt is judged.
+      timeoutFrom(call.env); // a bad timeout fails the call here, before any lease is written
+      const open = openTasks(model).slice(0, 40).map((t) => ({ id: t.id, title: oneLine(t.meta.title) }));
+      const { request } = improvementRequest({ idea: { title, cause, text: description }, open });
+      const res = judgeCause(call.project, cause, {
+        request,
+        ask: () => {
+          const r = askJev(request);
+          const ans = r.ok ? improvementAnswers(r.decisions, request.questions) : null;
+          return ans ? { verdict: ans.verdict, task: ans.task } : null;
+        },
+      });
+      if (res.inFlight) return reply({ filed: false, reason: 'judging' });
+      const judged = res.judged;
       if (judged.fallback) jevFallback = 'jev-fallback';
       else if (judged.verdict !== 'harness' || judged.task) return reply({ filed: false, reason: 'judged-task', task: judged.task });
     }

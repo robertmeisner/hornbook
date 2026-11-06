@@ -1,8 +1,10 @@
-// hb run --wait and --check on a run that is still going: progress with bounded reads, pause, stale and unsupervised
-// reports, interruption that cancels nothing, and one record lock per run, reclaimed only from a dead local holder.
+// hb run --wait and --check on a run that is still going: progress with bounded reads, pause and resume, stale and
+// unsupervised reports, interruption that cancels nothing, a waited adjudication's proposal, and one record lock per run,
+// reclaimed only from a dead local holder. Tests wait on events the code emits, never on elapsed time.
 import { after, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,6 +13,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { checkRun, waitRun, withRecordLock } from '../src/archon.mjs';
 
+const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-wait-'));
 const home = path.join(root, 'home');
@@ -27,7 +30,7 @@ fs.mkdirSync(STATE, { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', p]);
 fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
 fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
-fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-selftest': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-selftest': ['x'], 'harness-adjudicate': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
 const shim = path.join(root, 'shim.cjs');
 fs.writeFileSync(shim, standInSource({ STATE, PIPE: path.join(root, 'ipc'), UUID, HELLO_GRANDCHILD: '' }));
 const previous = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS'].map((k) => [k, process.env[k]]));
@@ -35,6 +38,7 @@ Object.assign(process.env, { HB_HOME: home, NODE_OPTIONS: `--require="${shim.rep
 after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
 
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
+const unflag = (n) => fs.rmSync(path.join(STATE, n), { force: true });
 const runs = (list) => fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: list }));
 const run = (status, extra = {}) => ({ id: UUID, workflow_name: 'harness-selftest', status, metadata: {}, ...extra });
 const calls = (sub) => {
@@ -44,9 +48,21 @@ const calls = (sub) => {
 };
 const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid;
 const runsLines = () => (fs.existsSync(path.join(p, '.harness/runs.jsonl')) ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// A status read takes about a second on Windows, so the read bound is well above a stand-in's start.
 const FAST = { readMs: 3000, sleepMs: 50 };
+const quiet = { say: () => {} };
+
+// Progress lines from waitRun, and a way to wait for one: it resolves when the line is emitted, or at once if it already was.
+const progress = () => {
+  const lines = [];
+  const seen = new EventEmitter();
+  const say = (m) => { lines.push(m); seen.emit('line'); };
+  const next = (re) => new Promise((resolve) => {
+    const check = () => { const m = lines.find((x) => re.test(x)); if (m) { seen.off('line', check); resolve(m); } };
+    seen.on('line', check);
+    check();
+  });
+  return { say, next, lines };
+};
 
 beforeEach(() => {
   fs.rmSync(STATE, { recursive: true, force: true });
@@ -56,19 +72,14 @@ beforeEach(() => {
   for (const ref of RECORD_REFS().split('\n').filter(Boolean)) spawnSync('git', ['update-ref', '-d', ref], { cwd: p });
 });
 
-// Signals for waitRun come from an emitter, so a test sends SIGINT without signalling this process.
-const signals = () => new EventEmitter();
-
 describe('hb run --wait reports progress and ends when the run pauses or ends', () => {
   test('progress lines come while the run goes, then the run is recorded as --check does', async () => {
-    const said = [];
-    const sig = signals();
-    const wait = waitRun(p, UUID, 'claude:wait', { signals: sig, ...FAST, say: (m) => said.push(m) });
-    await sleep(200);
+    const log = progress();
+    const wait = waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, say: log.say });
+    const first = await log.next(/running/);
+    assert.match(first, /^hb: run abcdef01-.* running; UNSUPERVISED \(no detached supervisor started this run\); its spend limit is not enforced here; nothing is cancelled$/);
     runs([run('completed')]);
     const r = await wait;
-    assert.ok(said.length >= 2, said.join('\n'));
-    assert.match(said[0], /^hb: run abcdef01-.* running; UNSUPERVISED \(no detached supervisor started this run\); its spend limit is not enforced here; nothing is cancelled$/);
     assert.equal(r.status, 'completed');
     assert.equal(r.verdict, 'blocked');
     assert.equal(calls('cancel').length, 0, 'a wait cancels nothing');
@@ -77,15 +88,14 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
 
   test('a hung status read keeps progress going; SIGINT ends the wait within the read bound, cancels nothing and says the run continues', async () => {
     flag('get.hang');
-    const said = [];
-    const sig = signals();
+    const log = progress();
+    const sig = new EventEmitter();
     const started = Date.now();
-    const wait = waitRun(p, UUID, 'claude:wait', { signals: sig, ...FAST, say: (m) => said.push(m) });
-    await sleep(3500);
+    const wait = waitRun(p, UUID, 'claude:wait', { signals: sig, ...FAST, say: log.say });
+    await log.next(/status not read/);
     sig.emit('SIGINT');
     const r = await wait;
     assert.ok(Date.now() - started < 12000, 'the wait ends within the bound of the status read in progress');
-    assert.ok(said.some((m) => /status not read/.test(m)), said.join('\n'));
     assert.equal(r.verdict, 'interrupted');
     assert.equal(r.exitCode, 130);
     assert.match(r.message, new RegExp(`^hb: SIGINT received; run ${UUID} is not reported and keeps going; nothing cancelled; wait again with: hb run --wait ${UUID} --as claude:wait$`));
@@ -93,30 +103,66 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     assert.equal(calls('abandon').length, 0);
   });
 
-  test('a pause ends the wait on the next status read with status paused, and records nothing', async () => {
+  test('an interrupted wait cancels nothing, and a later wait picks the run up with the same result', async () => {
+    flag('get.hang');
+    const log = progress();
+    const sig = new EventEmitter();
+    const wait = waitRun(p, UUID, 'claude:wait', { signals: sig, ...FAST, say: log.say });
+    await log.next(/status not read/);
+    sig.emit('SIGINT');
+    assert.equal((await wait).verdict, 'interrupted');
+    unflag('get.hang');
+    runs([run('completed')]);
+    const again = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet });
+    assert.equal(again.status, 'completed');
+    assert.equal(again.verdict, 'blocked');
+    assert.equal(calls('cancel').length, 0);
+  });
+
+  test('a pause ends the wait with status paused and records nothing; after the decision the next wait returns the run result', async () => {
     runs([run('paused')]);
-    const r = await waitRun(p, UUID, 'claude:wait', { signals: signals(), ...FAST, say: () => {} });
-    assert.equal(r.status, 'paused');
-    assert.equal(r.verdict, 'paused');
-    assert.equal(r.recorded, null);
+    const first = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet });
+    assert.equal(first.status, 'paused');
+    assert.equal(first.verdict, 'paused');
+    assert.equal(first.recorded, null);
+    assert.equal(RECORD_REFS(), '');
+    runs([run('completed')]);
+    const second = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet });
+    assert.equal(second.status, 'completed');
+    assert.equal(second.verdict, 'blocked');
     assert.equal(calls('cancel').length, 0);
   });
 
   test('a run whose owner process on this machine has gone is reported stale, with the abandon command', async () => {
     runs([run('running', { metadata: { execution_owner: { host: os.hostname(), pid: deadPid() } } })]);
-    const r = await waitRun(p, UUID, 'claude:wait', { signals: signals(), ...FAST, say: () => {} });
+    const r = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet });
     assert.equal(r.verdict, 'stale');
     assert.equal(r.exitCode, 1);
     assert.match(r.message, /is marked running but its owner, process \d+ on this machine, has gone; release it with: ".*" workflow abandon abcdef01-/);
   });
 
   test('check on a run still going reports running at once and records nothing', async () => {
-    const started = Date.now();
     const r = await checkRun(p, UUID, 'claude:check');
     assert.equal(r.verdict, 'running');
     assert.equal(r.recorded, null);
-    assert.ok(Date.now() - started < 5000, 'no settle wait');
     assert.ok(!fs.existsSync(path.join(p, '.harness/runs.jsonl')));
+  });
+
+  test('a waited harness-adjudicate run prints only its proposal bytes on stdout, with the digest of inspection on stderr, and records nothing', () => {
+    const proposal = Buffer.from('{"dispositions":[]}\n');
+    const art = path.join(root, 'artifacts/runs', UUID);
+    fs.mkdirSync(art, { recursive: true });
+    fs.writeFileSync(path.join(art, 'proposal.json'), proposal);
+    runs([{ id: UUID, workflow_name: 'harness-adjudicate', status: 'completed', metadata: {}, user_message: 'DH-1 task', working_path: p,
+      transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), nodes: [{ nodeId: 'x', state: 'completed' }] }]);
+    const digest = createHash('sha256').update(proposal).digest('hex');
+    const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--wait', UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8' });
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.equal(cli.stdout, proposal.toString(), 'stdout is exactly the proposal bytes');
+    assert.match(cli.stderr, new RegExp(`sha256 ${digest}`));
+    // Only the verification line is written; no receipt is recorded for an adjudication, and the lock is released.
+    assert.equal(runsLines().filter((l) => l.run === UUID).length, 1);
+    assert.equal(RECORD_REFS(), '');
   });
 });
 
@@ -162,14 +208,19 @@ describe('one record lock per run', () => {
 
   test('two callers on one run are serialised: the second waits for the first, and says so', async () => {
     const order = [];
-    const said = [];
-    const first = withRecordLock(p, UUID, async () => { order.push('first in'); await sleep(300); order.push('first out'); }, { pollMs: 20, say: (m) => said.push(m) });
-    await sleep(50);
-    const second = withRecordLock(p, UUID, async () => { order.push('second in'); }, { pollMs: 20, say: (m) => said.push(m) });
+    const log = progress();
+    let enter;
+    const entered = new Promise((r) => { enter = r; });
+    let leave;
+    const leaving = new Promise((r) => { leave = r; });
+    const first = withRecordLock(p, UUID, async () => { order.push('first in'); enter(); await leaving; order.push('first out'); }, { pollMs: 20, say: log.say });
+    await entered;
+    const second = withRecordLock(p, UUID, async () => { order.push('second in'); }, { pollMs: 20, say: log.say });
+    await log.next(/waiting for the record lock of run abcdef01-/);
+    leave();
     await Promise.all([first, second]);
     assert.deepEqual(order, ['first in', 'first out', 'second in']);
-    assert.equal(said.length, 1);
-    assert.match(said[0], /^hb: waiting for the record lock of run abcdef01-/);
+    assert.equal(log.lines.length, 1, 'it says so once');
     assert.equal(RECORD_REFS(), '');
   });
 });

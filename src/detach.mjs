@@ -40,7 +40,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   const log = path.join(project, '.harness', `last-run-${launch}.log`);
   const spec = {
     launch, token, host: os.hostname(), project, bin: prep.bin, workflow, args: [...prep.where, prep.message],
-    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, timing,
+    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, log, timing,
   };
   const fd = fs.openSync(log, 'a');
   const child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env: prep.env, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });

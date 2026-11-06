@@ -48,7 +48,9 @@ const calls = (sub) => {
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
 const runsLines = () => (fs.existsSync(path.join(p, '.harness/runs.jsonl')) ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(check, what, ms = 20000) {
+// Polls a condition the code reaches on its own; the limit only turns a missing event into a failure. It is generous
+// because the stand-in Archon starts in about a second on Windows and several suite files share the machine.
+async function until(check, what, ms = 60000) {
   const end = Date.now() + ms;
   for (;;) {
     const v = check();
@@ -97,7 +99,9 @@ describe('hb run --detach starts a run that outlives its command', () => {
   test('the run id is confirmed from Archon, and the run and its supervisor go on after the launch returns', async () => {
     const r = await launch();
     assert.ok(r.started, JSON.stringify(r));
-    const { run, launch: id, log, wait, supervisorPid } = r.started;
+    const { run, launch: id, log, wait } = r.started;
+    const { supervisorPid } = r;
+    assert.equal(typeof supervisorPid, 'number', 'the launch names its supervisor');
     started.push(supervisorPid);
     assert.equal(run, UUID);
     assert.equal(wait, `hb run --wait ${UUID} --as claude:test`);
@@ -114,6 +118,9 @@ ${fs.readFileSync(log, 'utf8')}`);
     assert.equal(calls('run')[0][1], 'harness-selftest');
     assert.deepEqual(calls('run')[0].slice(-2), ['--no-worktree', 'x']);
     assert.match(fs.readFileSync(log, 'utf8'), /heartbeat [0-9a-f]{24} /);
+    // The wait sees a real launch as supervised, which needs the launch line to name the log the supervisor writes to.
+    await until(() => supervisionOf(p, UUID).spendEnforced, 'a spend check line');
+    assert.equal(supervisionOf(p, UUID).state, 'supervised');
   });
 
   test('a launch Archon exits without naming a run fails with the reason, the log and no retry', async () => {
@@ -149,7 +156,7 @@ ${fs.readFileSync(log, 'utf8')}`);
   test('the supervisor stops a detached run at its spend limit after the launch has returned, with the reason in runs.jsonl', async () => {
     flag('spend.over');
     const r = await launch();
-    started.push(r.started.supervisorPid);
+    started.push(r.supervisorPid);
     const stop = await until(() => runsLines().find((l) => l.stopped), 'the spend stop line');
     assert.equal(stop.run, UUID);
     assert.match(stop.stopped, /^run limit \$40\.00 of \$30\.00 reached/);

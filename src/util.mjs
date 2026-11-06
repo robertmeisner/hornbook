@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -29,6 +29,13 @@ export function writeFile(file, content) {
 }
 
 export const writeJson = (file, data) => writeFile(file, JSON.stringify(data, null, 2) + '\n');
+
+// Written to a temporary file of its own and renamed over the target, so a reader never sees half of it.
+export function writeJsonAtomic(file, data) {
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  writeJson(tmp, data);
+  fs.renameSync(tmp, file);
+}
 
 export function copyFile(from, to) {
   fs.mkdirSync(path.dirname(to), { recursive: true });

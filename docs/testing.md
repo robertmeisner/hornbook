@@ -4,7 +4,7 @@ The rules for writing tests are in the [hb-testing skill](../components/delivery
 
 ## Which files run
 
-In this repository only files named `*.test.mjs` under `test/` are tests: `npm test` runs `node --test "test/**/*.test.mjs"`, and nothing else. Helpers and fixtures may live under `test/`, including `test/fixtures/`; they do not run as test files, so a fixture that needs arguments does not fail the suite. A test file must therefore be named `*.test.mjs` and sit under `test/`, or `npm test` skips it.
+In this repository only files named `*.test.mjs` under `test/` are tests: `npm test` runs `node test/run-suite.mjs`, which starts `node --test` on `test/**/*.test.mjs` and nothing else, with the cap in [Several builds at once](#several-builds-at-once) when several builds are active. Helpers and fixtures may live under `test/`, including `test/fixtures/`; they do not run as test files, so a fixture that needs arguments does not fail the suite. A test file must therefore be named `*.test.mjs` and sit under `test/`, or `npm test` skips it.
 
 ## Helpers
 
@@ -30,7 +30,7 @@ A file's time in `fileMs` comes from the gate's Node test reporter, `components/
 
 - code that runs at module top level, outside any test or suite, is not counted;
 - top-level tests that run at the same time in one file are added up, so the file's time is over-counted;
-- `node --test` runs several files at once by default, so a file's time under the full suite can be well above its time when run alone. The 60 s goal is therefore checked on the file run alone, as the harness-task review does for a test file a change adds.
+- `node --test` runs several files at once by default, so a file's time under the full suite can be well above its time when run alone. The 60 s goal is therefore checked on the file run alone, as the harness-task review does for a test file a change adds. When several builds are active, `npm test` runs fewer files at once, so the file's time under it can differ again.
 
 A reused result keeps the slow flags, and the budget, it was recorded under. test-budget.json is not in the checks key, so a changed budget does not make the checks run again.
 
@@ -47,6 +47,17 @@ Measured with DH-68, the full suite at ad91471 (167 tests) took 325290 and 41406
 A test that starts `node --test` in a child process builds the child's environment itself and removes `NODE_TEST_CONTEXT` from it. Otherwise the child believes it reports to a parent runner and prints no reporter output (checked on Node 24.19.0).
 
 A test that starts `node --test`, or the gate, in a child process also sets `NODE_OPTIONS` to the value the test needs, or removes it, instead of passing on its own. Under the gate with `fileSeconds` set, the inherited `NODE_OPTIONS` carries the gate's reporters, so the child would print `# hb-test-file` lines and every reporter twice (checked on Node 24.19.0).
+
+It also removes `HB_ACTIVE_BUILDS` from the child's environment unless the test sets it, so the child reads the count from its own checkout, as [Several builds at once](#several-builds-at-once) explains.
+
+## Several builds at once
+
+Several builds on one computer share its cores. `npm test` gives each build's test run its share: `test/run-suite.mjs` starts `node --test` with `--test-concurrency=max(2, floor(cores / active))` when more than one build is active, where `cores` is `os.availableParallelism()` and `active` is the count below. With one active build the arguments are the ones Node has always had. The rule lives in `components/workflows/.shared/test-concurrency.mjs`, which the gate uses too.
+
+- **The count:** the tasks in flight on `origin/hb/backlog` as this checkout holds it. The read fetches nothing and writes no file or ref, so a claim made from this repository's worktrees counts at once, and a claim made from another clone counts after this checkout fetches the ledger. The preflight of `hb run` fetches when its last fetch is over 30 seconds old.
+- **The override:** `HB_ACTIVE_BUILDS` set to a positive whole number is the count. Any other non-empty value, such as `0`, `four` or `1.5`, stops `npm test` and the gate before any test runs, and the error names the variable. An empty value counts as unset.
+- **The gate:** `checks` reads the count once per run that runs checks, gives it to each check as `HB_ACTIVE_BUILDS`, and records the cap in `checks.json` as `testConcurrency` (see [docs/workflows.md](workflows.md)). A check that does not run `npm test` does not apply the cap.
+- **Test writers:** a test that starts a suite or the gate in a child process removes `HB_ACTIVE_BUILDS` from that child's environment unless the test sets it, so the child reads the count from its own checkout. Tests of the rule call `testConcurrency` and `suiteArgs` directly and start no full suite.
 
 ## Test logic in the test process
 

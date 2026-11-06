@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { git } from './backlog-helpers.mjs';
+import { finishIntegrate } from '../src/integrate.mjs';
 import { COORD, check, fixture, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
 
 test('a plain run merges, checks on the host, updates main by compare-and-swap and records one verify receipt', async () => {
@@ -32,13 +33,19 @@ test('a plain run merges, checks on the host, updates main by compare-and-swap a
   assert.equal(j.target, before);
   assert.equal(j.reviewedHead, reviewed);
   assert.equal(j.actor, COORD);
-  assert.deepEqual(j.intent, { at: j.intent.at, from: before, to: candidate });
+  assert.deepEqual(j.intent, { at: j.intent.at, from: before, to: candidate, attempt: j.intent.attempt });
+  assert.match(j.intent.attempt, /^[0-9a-f]{16}$/);
+  assert.equal(j.pushProof.attempt, j.intent.attempt);
   assert.equal(j.pushProof.from, before);
+  // git wrote the push's own output to the attempt's record, which is what a crash-safe reconcile reads.
+  assert.match(fs.readFileSync(path.join(p.project, '.harness/integration/attempts', `${j.intent.attempt}.push`), 'utf8'), /^ \t\S+:refs\/heads\/main\t/m);
   const [v] = verifies(p);
   assert.equal(v.node, 'host');
   assert.equal(v.actor.id, COORD);
   assert.deepEqual([v.integration, v.integrated, v.reviewedHead, v.range], ['main', candidate, reviewed, { base: before, head: candidate }]);
   assert.deepEqual(v.checks.map((c) => [c.name, c.exitCode]), [['test', 0]]);
+  assert.match(v.checks[0].command, /check.cjs"$/);
+  assert.ok(Number.isInteger(v.checks[0].durationMs) && v.checks[0].durationMs >= 0);
   assert.match(v.checks[0].outputSha256, /^[0-9a-f]{64}$/);
   assert.equal(st.checksRun(), 1);
   // hb run --check re-runs the checks on the host and does not record a second receipt.
@@ -112,5 +119,27 @@ test('a run whose journal is gone is refused as no-journal; a candidate moved of
   git(p.project, 'update-ref', `refs/hb/integrate/${r.run}`, journal(p, r.run).reviewedHead);
   assert.equal(await refusal(check(p, r.run)), 'candidate-changed');
   assert.equal(journal(p, r.run).refusal.kind, 'final');
+  assert.equal(verifies(p).length, 1);
+});
+
+test('a run still going is refused as run-active, retryably and without a verdict; the finish once it has ended records once', async () => {
+  const p = fixture();
+  const st = useArchon(p);
+  process.env.FAKE_CHECK_FAIL = '1';
+  assert.equal(await refusal(integrate(p)), 'check-failed');
+  delete process.env.FAKE_CHECK_FAIL;
+  const run = journalFiles(p)[0].replace('.json', '');
+  // Archon still reports the run as running. finishIntegrate is called directly, so the test does not wait out settle().
+  const dbFile = path.join(st.state, 'db.json');
+  const setStatus = (status) => { const db = JSON.parse(fs.readFileSync(dbFile, 'utf8')); db.details[run].status = status; fs.writeFileSync(dbFile, JSON.stringify(db)); };
+  setStatus('running');
+  const finishNow = () => Promise.resolve().then(() => finishIntegrate(p.project, run, COORD));
+  assert.equal(await refusal(finishNow()), 'run-active');
+  assert.deepEqual([journal(p, run).refusal.kind, journal(p, run).refusal.from], ['retry', 'checked']);
+  assert.equal(st.checksRun(), 1);
+  assert.equal(verifies(p).length, 0);
+  setStatus('completed');
+  const r = await check(p, run);
+  assert.equal(r.recorded.status, 'ACCEPTANCE');
   assert.equal(verifies(p).length, 1);
 });

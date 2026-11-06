@@ -8,7 +8,7 @@ import { capStop, dayRefusal, daySpend, overLimit, releaseLimits, runSpend } fro
 import { accounting, renderCosts } from './costs.mjs';
 import { DEEPSEEK, deepseekRelease } from './models.mjs';
 import { ledgerProblems, readActive, readLedger, readRelease, releasePath, surfaceFiles, verifyReused } from './project.mjs';
-import { INTEGRATE, cancelLaunch, finishIntegrate, launchIntegrate, settleLaunch } from './integrate.mjs';
+import { INTEGRATE, Refusal, cancelLaunch, finishIntegrate, launchIntegrate, settleLaunch } from './integrate.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, writeJson } from './util.mjs';
 
@@ -561,8 +561,12 @@ export async function checkRun(project, runId, actor, { digest, reconcile } = {}
   await settle(project, runId);
   const detail = archonJson(project, ['workflow', 'get', runId]);
   if (reconcile && detail.workflow_name !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
+  // --digest confirms only an adjudication; refused before any integration finish, which would otherwise ignore it.
+  if (digest !== undefined && detail.workflow_name !== ADJUDICATE) {
+    if (detail.workflow_name === INTEGRATE) throw new Refusal('digest-refused', `--digest confirms only ${ADJUDICATE} runs; ${runId} is ${INTEGRATE}; nothing finished`);
+    throw new Error(`--digest confirms only ${ADJUDICATE} runs; ${runId} is ${detail.workflow_name}`);
+  }
   if (detail.workflow_name === INTEGRATE) return finishIntegrate(project, runId, actor, { reconcile });
-  if (digest !== undefined && detail.workflow_name !== ADJUDICATE) throw new Error(`--digest confirms only ${ADJUDICATE} runs; ${runId} is ${detail.workflow_name}`);
   const record = verifyRun(project, runId, detail.workflow_name);
   // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
   const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;

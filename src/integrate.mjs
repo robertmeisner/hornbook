@@ -15,7 +15,7 @@ export const INTEGRATE = 'harness-integrate';
 
 // Refusal codes. retry: hb run --check may finish later; hold: needs a person (or --reconcile); final: launch again.
 // Codes in KEEP are refused without writing the journal: another process may own it, or nothing changed.
-const REFUSALS = {
+export const REFUSALS = {
   'no-task': 'final', 'not-authorized': 'final', 'wrong-stage': 'final', 'no-claim-baseline': 'final', 'reviewed-head-mismatch': 'final',
   'no-integration': 'final', 'no-origin-target': 'final', 'no-worktree': 'final', 'no-checks': 'final', 'run-unfinished': 'final', 'base-failed': 'final',
   'no-run': 'final', 'ambiguous-launch': 'hold', 'no-journal': 'final', 'wrong-actor': 'retry', 'run-failed': 'final', 'run-mismatch': 'final',
@@ -23,7 +23,7 @@ const REFUSALS = {
   'candidate-changed': 'final', 'evidence-missing': 'final', 'checks-altered': 'final', 'check-failed': 'retry', 'release-changed': 'final',
   'task-changed': 'final', 'target-moved': 'final', 'range-differs': 'retry', permission: 'retry', 'lock-held': 'retry', 'push-failed': 'retry',
   'ambiguous-update': 'hold', 'not-contained': 'hold', 'receipt-refused': 'hold', 'reconciled-already': 'final', 'no-reconcile-window': 'retry',
-  'ledger-unreadable': 'retry',
+  'ledger-unreadable': 'retry', 'run-active': 'retry', 'digest-refused': 'final',
 };
 // Refusals that leave the journal alone: no journal exists, another process owns it, or it is already final.
 const KEEP = new Set(['no-journal', 'lock-held', 'reconciled-already']);
@@ -61,13 +61,9 @@ export function journals(project) {
 }
 
 const finished = (j) => j.phase === 'done' || (j.phase === 'refused' && REFUSALS[j.refusal?.code] === 'final');
-// A journal blocks a new launch while its run may still be going or once it has an intent to update the target.
-// A run refused before its intent has changed nothing outside this machine; a new launch replaces it.
-const blocking = (j) => {
-  if (finished(j)) return false;
-  const at = j.phase === 'refused' ? j.refusal.from : j.phase;
-  return at === 'launching' || at === 'running' || PHASES.indexOf(at) >= PHASES.indexOf('intent');
-};
+// Any journal that is not finished blocks a new launch: a retryable refusal leaves a run that hb run --check may still
+// finish, and two open integrations of one task would compete for the same target.
+const blocking = (j) => !finished(j);
 
 // Records a refusal in the journal with the phase it was refused at, unless the code leaves the journal as it is.
 // Callers mark only a journal they have read under the lock, so no stale copy is written.
@@ -309,26 +305,52 @@ function hostChecks(project, at, candidate) {
   }
 }
 
-// A push proves this run updated the ref only when git reports the exact pin..candidate update; "up to date" does not.
-function push(project, j, candidate, runId) {
+// The durable record of one push attempt. git writes the output of its own `git push` into this file, so the record
+// survives this process being killed after the push. The name carries the attempt nonce that the intent recorded, so a
+// record is bound to one run and one attempt; nothing else in the clone (a reflog entry, another push) can stand for it.
+const ATTEMPT = /^[0-9a-f]{16}$/;
+const attemptFile = (project, nonce) => path.join(dir(project), 'attempts', `${nonce}.push`);
+
+// What one attempt's porcelain output proves: the integration ref moved from the pinned target to the candidate. Only a
+// " " or "+" line for that exact update counts; "=" (already up to date), a rejection or an error proves nothing.
+function pushProofOf(j, candidate, runId, nonce, text) {
   const dst = `refs/heads/${j.integration}`;
-  const res = git(project, 'push', '--porcelain', 'origin', `--force-with-lease=${dst}:${j.target}`, `${candidate}:${dst}`);
-  const line = res.stdout.split('\n').map((l) => l.split('\t')).find((f) => f[1]?.endsWith(`:${dst}`));
+  const line = text.split('\n').map((l) => l.split('\t')).find((f) => f[1]?.endsWith(`:${dst}`));
   const m = line?.[2]?.match(/^([0-9a-f]+)\.\.\.?([0-9a-f]+)/);
-  if (res.ok && [' ', '+'].includes(line?.[0]) && m && j.target.startsWith(m[1]) && candidate.startsWith(m[2])) return { proof: { run: runId, at: now(), from: j.target, to: candidate, out: line.join('\t') } };
-  if (line?.[0] === '=') return { ambiguous: line.join('\t') };
-  return { error: (res.stderr || res.stdout).trim() || `git exited ${res.status}` };
+  if ([' ', '+'].includes(line?.[0]) && m && j.target.startsWith(m[1]) && candidate.startsWith(m[2])) {
+    return { proof: { run: runId, attempt: nonce, at: now(), from: j.target, to: candidate, out: line.join('\t') } };
+  }
+  return { flag: line?.[0] ?? null, out: line?.join('\t') ?? null };
 }
 
-// A phase after the push counts only with the intent this run recorded and its push proof. A reconciled proof is one
-// written only after pushedByThisClone() saw this clone's own push; a phase written by hand, or equality alone, is not.
-const pushedHere = (j, runId, candidate) => j.intent?.from === j.target && j.intent?.to === candidate
-  && j.pushProof?.run === runId && j.pushProof.from === j.target && j.pushProof.to === candidate;
+// Runs this run's push of the candidate, with its output written to the attempt's own file.
+function push(project, j, candidate, runId, nonce) {
+  const dst = `refs/heads/${j.integration}`;
+  const file = attemptFile(project, nonce);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const fd = fs.openSync(file, 'w');
+  let res;
+  try {
+    res = spawnSync('git', ['push', '--porcelain', 'origin', `--force-with-lease=${dst}:${j.target}`, `${candidate}:${dst}`], { cwd: project, stdio: ['ignore', fd, fd] });
+  } finally { fs.closeSync(fd); }
+  const text = fs.readFileSync(file, 'utf8');
+  const { proof, flag, out } = pushProofOf(j, candidate, runId, nonce, text);
+  if (res.status === 0 && proof) return { proof };
+  if (flag === '=') return { ambiguous: out };
+  return { error: text.trim() || `git exited ${res.status}` };
+}
 
-// git records a push in this clone's remote-tracking ref as "update by push"; a fetch records only what origin already had.
-// So this is the evidence that this clone, and so this run's process, published the candidate, and not another clone.
-const pushedByThisClone = (project, integration, candidate) => git(project, 'reflog', 'show', '--format=%H|%gs', `refs/remotes/origin/${integration}`).stdout
-  .split('\n').includes(`${candidate}|update by push`);
+// This run's own push, from the attempt its intent names; null when no such record shows the update.
+const attemptProof = (project, j, runId, candidate) => {
+  const nonce = j.intent?.attempt;
+  if (!ATTEMPT.test(nonce ?? '') || !exists(attemptFile(project, nonce))) return null;
+  return pushProofOf(j, candidate, runId, nonce, fs.readFileSync(attemptFile(project, nonce), 'utf8')).proof ?? null;
+};
+
+// A phase after the push counts only with the intent this run recorded and its push proof. A reconciled proof is one
+// read from the attempt file by attemptProof(); a phase written by hand, or equality alone, is not.
+const pushedHere = (j, runId, candidate) => j.intent?.from === j.target && j.intent?.to === candidate
+  && j.pushProof?.run === runId && j.pushProof.attempt === j.intent.attempt && j.pushProof.from === j.target && j.pushProof.to === candidate;
 
 
 // Test hook: HB_TEST_INTEGRATE_CRASH kills this process at the named point, inside the locked section.
@@ -351,6 +373,8 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     if (actor !== j.actor) stray('wrong-actor', `${actor ?? 'nobody'} did not launch this integration; ${j.actor} finishes it`);
     if (message !== j.message || messageActor(message) !== j.actor) fail('run-mismatch', `Archon's message for run ${runId} is not the one this launch pinned`);
     if (reconcile && j.reconciled) throw new Refusal('reconciled-already', 'this integration was already reconciled once', at.file);
+    // A run still going has no settled verdict; its refusal would be final, so it is refused as retryable instead.
+    if (UNFINISHED_RUN.includes(detail.status)) stray('run-active', `run ${runId} is ${detail.status}; hb run --check finishes it once it has ended`);
     if (readActive(project).release !== j.release) fail('release-changed', `the active release is ${readActive(project).release}, not ${j.release}`);
     // Once a candidate is pinned, the run is verified again from its host evidence and git, since its worktree may be gone.
     if (j.candidate && !evidenceOf(project, j)) fail('evidence-missing', `the host's verification evidence for ${runId} is missing or does not match the journal`);
@@ -370,6 +394,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     if (readActive(project).release !== j.release) fail('release-changed', `the active release changed to ${readActive(project).release} during the checks`);
     const pushedBefore = PUSHED.includes(from);
     let window = false;
+    let windowProof = null;
     const tip = tipNow();
     if (pushedBefore) {
       if (!pushedHere(j, runId, candidate)) fail('ambiguous-update', `${j.integration} is recorded at ${from} without this run's intent and push proof; check origin's ${j.integration} before any further step`);
@@ -378,8 +403,10 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       if (tip !== candidate) fail('target-moved', `origin's ${j.integration} is at ${tip ?? 'none'}, not the pinned ${j.target}`);
       if (from !== 'intent') fail('ambiguous-update', `origin's ${j.integration} already equals the candidate, but this run recorded no intent; nothing in this run updated it`);
       if (!reconcile) fail('ambiguous-update', `origin's ${j.integration} already equals the candidate but this run has no proof it pushed it; check, then run hb run --check ${runId} --as ${j.actor} --reconcile`);
-      // Equality alone is not proof: only this clone's own recorded push of the candidate counts. Another clone's push refuses.
-      if (!pushedByThisClone(project, j.integration, candidate)) fail('ambiguous-update', `origin's ${j.integration} equals the candidate, but this clone's reflog shows no push of it, so another clone may have published it and this run cannot show it updated ${j.integration}; a person decides how to record it`);
+      // Equality alone is not proof, and neither is a reflog entry or another clone's push: only the attempt record of this
+      // run's own push, written by git for the intent's nonce, counts. Without it a person decides how to record the update.
+      windowProof = attemptProof(project, j, runId, candidate);
+      if (!windowProof) fail('ambiguous-update', `origin's ${j.integration} equals the candidate, but this run left no record that its own push updated it (no attempt record for ${j.intent?.attempt ?? 'its intent'}), so another clone or process may have published it; a person decides how to record it`);
       window = true;
     }
     if (reconcile && !window) stray('no-reconcile-window', '--reconcile applies only to a target that equals the candidate after a recorded intent without push proof');
@@ -398,9 +425,11 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       if (before !== j.target) fail('target-moved', `origin's ${j.integration} is at ${before ?? 'none'}, not the pinned ${j.target}, before the update`);
       const allowed = permission(project, before, j.integration, j.actor);
       if (!allowed.ok) fail('permission', allowed.reason);
-      progress('intent', { intent: { at: now(), from: j.target, to: candidate } });
+      // The intent names the attempt's nonce before the push starts, so the attempt's own record can be found after a crash.
+      const nonce = randomBytes(8).toString('hex');
+      progress('intent', { intent: { at: now(), from: j.target, to: candidate, attempt: nonce } });
       crash('before-push');
-      const pushed = push(project, j, candidate, runId);
+      const pushed = push(project, j, candidate, runId, nonce);
       crash('after-push');
       if (pushed.ambiguous) fail('ambiguous-update', `git reports ${j.integration} already up to date (${pushed.ambiguous}); this run cannot prove it pushed it`);
       if (pushed.error) fail(tipNow() === j.target ? 'push-failed' : 'target-moved', `the push of ${candidate.slice(0, 12)} to ${j.integration} failed: ${pushed.error}`);
@@ -410,7 +439,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       // The window closes under the permission the launch read at the pinned target: the tip is the candidate now.
       const allowed = permission(project, j.target, j.integration, j.actor);
       if (!allowed.ok) fail('permission', allowed.reason);
-      progress('pushed', { reconciled: true, pushProof: { run: runId, at: now(), from: j.target, to: candidate, reconciled: true } });
+      progress('pushed', { reconciled: true, pushProof: windowProof });
     }
     // The ref the acceptance gate reads must contain the candidate before the receipt is written.
     const after = tipNow();

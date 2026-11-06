@@ -98,6 +98,23 @@ test('record-batch refuses a batch whose checked facts moved, in the same write,
   assert.equal(task(p.project, ['history', '--task', ID, '--json']).history.filter((h) => h.type === 'verify').length, 1);
 });
 
+test('a verify receipt that names an old reviewed head keeps the task out of ACCEPTANCE, even once the candidate is on main', () => {
+  const p = fixtures.at('VERIFY');
+  const { base, head, wt } = merge(p);
+  const reviewedHead = git(p.project, 'rev-parse', 'origin/hb/task/DH-1');
+  // origin/main is an old commit of this batch, not the last reviewed task-branch head.
+  const receipt = {
+    task: ID, type: 'verify', node: 'host', run: 'run-stale', role: 'coordinator', actor: { kind: 'agent', id: 'claude:coord', host: 'claude', model: 'unknown', session: 'run-stale' },
+    integration: 'main', integrated: head, reviewedHead: base, range: { base, head }, checks: [{ name: 'test', command: 'x', exitCode: 0, durationMs: 1, outputSha256: 'a'.repeat(64) }],
+  };
+  task(p.project, ['record-batch', '--file', writeJsonFile(tmp(), 'stale.json', { message: 'Record integrate', receipts: [receipt] }), '--json'], { as: 'claude:coord' });
+  git(wt, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  git(p.project, 'fetch', '-q', 'origin');
+  const status = task(p.project, ['status', ID, '--json']);
+  assert.equal(status.stage, 'VERIFY');
+  assert.match(status.gates.find((g) => g.into === 'ACCEPTANCE').reasons.join(), new RegExp(`verify must name the last reviewed task-branch head ${reviewedHead.slice(0, 12)}, not ${base.slice(0, 12)}`));
+});
+
 // A patch that git cannot compute is a named blocking reason, not a difference, and two failures are not "the same patch".
 test('integration-check blocks by name when the integrated patch cannot be computed', () => {
   const p = fixtures.at('VERIFY');

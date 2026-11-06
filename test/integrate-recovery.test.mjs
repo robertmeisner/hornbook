@@ -71,7 +71,7 @@ test('a candidate another clone published after the intent is ambiguous, and --r
   git(other, 'push', '-q', 'origin', `${j.candidate}:refs/heads/main`);
   assert.equal(await refusal(check(p, run)), 'ambiguous-update');
   assert.equal(await refusal(check(p, run, COORD, { reconcile: true })), 'ambiguous-update');
-  assert.match(journal(p, run).refusal.message, /another clone may have published it/);
+  assert.match(journal(p, run).refusal.message, /another clone or process may have published it/);
   assert.equal(originMain(p), j.candidate);
   assert.equal(verifies(p).length, 0);
 });
@@ -130,13 +130,26 @@ test('a held lock refuses without touching the journal; a second run that update
   assert.equal(await refusal(check(p, first)), 'lock-held');
   assert.deepEqual(journal(p, first), saved);
   fs.rmSync(lockFile(p));
-  // A run refused before its intent does not block a new launch; that one updates main first.
-  const second = await integrate(p);
-  assert.equal(second.recorded.status, 'ACCEPTANCE');
-  assert.equal(await refusal(check(p, first)), 'target-moved');
-  assert.equal(originMain(p), journal(p, second.run).candidate);
+  // The refused run is still open, so a second launch is refused until it is finished or closed.
+  assert.equal(await refusal(integrate(p)), 'run-unfinished');
+  const r = await check(p, first);
+  assert.equal(r.recorded.status, 'ACCEPTANCE');
+  assert.equal(originMain(p), journal(p, first).candidate);
   assert.equal(verifies(p).length, 1);
-  assert.equal(st.checksRun(), 3);
+  assert.equal(st.checksRun(), 2);
+});
+
+test('a candidate another process in this clone pushed after the intent is not this run\'s push, though this clone\'s reflog shows it', async () => {
+  const p = fixture();
+  const { run, j } = killed(p, 'before-push');
+  // The same clone, a second process: git writes "update by push" to refs/remotes/origin/main, which a reflog check would accept.
+  git(p.project, 'push', '-q', 'origin', `${j.candidate}:refs/heads/main`);
+  assert.match(git(p.project, 'reflog', 'show', '--format=%gs', 'refs/remotes/origin/main'), /update by push/);
+  assert.equal(await refusal(check(p, run, COORD, { reconcile: true })), 'ambiguous-update');
+  assert.deepEqual([journal(p, run).refusal.kind, journal(p, run).refusal.from], ['hold', 'intent']);
+  assert.equal(journal(p, run).pushProof, null);
+  assert.equal(originMain(p), j.candidate);
+  assert.equal(verifies(p).length, 0);
 });
 
 // The run's worktree path, as the stand-in Archon recorded it.

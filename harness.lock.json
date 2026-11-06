@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "dev-harness",
-  "fingerprint": "646dbdf7523769c86b96a570dbb717e30d1ec3e529e3d5f4ee86d680f8bcf951",
+  "fingerprint": "4ab761bf48e3d421709d486ffdd2e75f8c21d23ce2a24101758e731edd0e1f8b",
   "components": {
     "archon": {
       "kind": "tool",
@@ -98,10 +98,10 @@
         "resources",
         "skills"
       ],
-      "version": "0.1.0",
-      "tag": "v0.1.0",
-      "commit": "b3a35956759bf7f024af2ff061b2e0b44b438e4c",
-      "treeSha256": "593c9d802136bb35c326f5debc62a0524df401feb5c8b8875946deb7d05136af",
+      "version": "0.1.1",
+      "tag": "v0.1.1",
+      "commit": "dea7761de06ce5b51c177ebb9bba0469f24af5a4",
+      "treeSha256": "967b4dd68830f8e0718ed260f55dfe99b6d4a001d6839a56dfdbdd8626f9f498",
       "license": "Apache-2.0"
     },
     "ds": {
@@ -206,9 +206,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-8d384b2ac792",
+      "version": "local-954df592e22a",
       "snapshot": "content",
-      "treeSha256": "8d384b2ac792f406bd14fd2069b00a539a6485bb1768e5dba8c18173e9f3367e",
+      "treeSha256": "954df592e22acb292d72342e15f1fcb28f8d8ddb6c155380d0b769163a5eee4b",
       "license": "project"
     }
   }

@@ -341,7 +341,7 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
 
 const sizeOfFile = (f) => {
   const p = parseTask(fs.readFileSync(f, 'utf8'));
-  return taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, sections: p.sections }, {});
+  return taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, sections: p.sections, integration: p.meta.integration }, {});
 };
 const PROPOSAL_SIZE = sizeOfFile(path.join(FIXTURE, 'proposal.md'));
 // A child draft of the fixture proposal: id <task id>.<k>, with `extra` characters added to its Description.

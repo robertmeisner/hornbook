@@ -366,7 +366,7 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
     `${branch} has no commits of its own, so release it and claim again: the new claim moves it to origin/${integration} and starts its baseline there. A released task needs the PO's approval again, with hb task ready ${id} --channel "<the PO's words>", before the claim.`,
     `hb task release ${id} --reason "stale harness branch" --as ${actor}`,
     `hb task claim ${id} --as ${actor}`,
-    `Or merge origin/${integration} into the task branch and push it. A merge keeps the old claim baseline, so the review would also cover commits from before this batch:`,
+    `Or merge origin/${integration} into the task branch and push it. A merge keeps the old claim baseline; the commits which came in with the merge are left out of the review:`,
     ...merge].join('\n'));
 }
 
@@ -387,7 +387,7 @@ export function preflightRun(project, workflow, message, { noWorktree, task, act
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
     if (fetchBranch(project, integration).missing) throw new Error(`origin has no ${integration}; push that branch or correct the task's integration field, then run again`);
     if (!noWorktree) checkTaskBranch(project, task, { integration, actor });
-    message = runMessage({ id: show.id, version: show.version, title: show.meta.title, sections: show.sections }, { batchBaseline: status.batchBaseline, notes: message });
+    message = runMessage({ id: show.id, version: show.version, title: show.meta.title, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: message });
     base = `hb/task/${task}`;
   } else if (task && workflow !== ADJUDICATE) message = `${task} ${message ?? ''}`.trim();
   // The message is one command-line argument; Windows caps a command line near 32K characters.

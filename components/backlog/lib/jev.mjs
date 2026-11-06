@@ -1,7 +1,7 @@
 // Jev decisions: one launcher call, request builders for adjudication and acceptance, and answer conversion.
 // Jev reads only what a request carries; nothing here reads or writes the service key.
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -9,6 +9,9 @@ export const ALIAS = 'jev-latest';
 export const MAX_REQUEST_CHARS = 200_000;
 export const MAX_FILE_CHARS = 20_000;
 export const TIMEOUT_MS = 120_000;
+// The longest Jev wait a machine may configure. A lease stays in flight for IN_FLIGHT_MS, whatever timeout its owner had.
+export const MAX_TIMEOUT_MS = 600_000;
+export const IN_FLIGHT_MS = MAX_TIMEOUT_MS + 60_000;
 
 const DISPOSITIONS = {
   accepted: 'the finding is right and needs a repair, which an independent recheck will confirm later',
@@ -28,6 +31,7 @@ export function timeoutFrom(env = process.env) {
   const raw = env.HB_JEV_TIMEOUT_MS;
   if (raw === undefined || raw === '') return TIMEOUT_MS;
   if (!/^[1-9]\d*$/.test(raw)) throw new Error(`HB_JEV_TIMEOUT_MS must be a positive whole number of milliseconds, not "${raw}"`);
+  if (Number(raw) > MAX_TIMEOUT_MS) throw new Error(`HB_JEV_TIMEOUT_MS must be at most ${MAX_TIMEOUT_MS} ms, not "${raw}"`);
   return Number(raw);
 }
 
@@ -208,9 +212,80 @@ export function improvementRequest({ idea, open }) {
 // { verdict: harness|task, task: <id>|null, status, probability }; task is null when the question was not asked or none won.
 // With the request's questions, null unless every asked question has a selected answer among its own choices,
 // so a missing, unsettled or unknown answer never counts as a judgement.
-// The judgement of one improvement cause, saved before its ledger write: { verdict, task } when Jev answered, or { fallback: true }.
-// A later attempt for the same cause answers from it, so Jev is asked once per cause even when the write fails.
-export const judgementPath = (project, cause) => path.join(project, '.harness/retrospective', `judgement-${createHash('sha256').update(cause).digest('hex').slice(0, 16)}.json`);
+// One improvement cause is judged by two write-once files in .harness/retrospective, so no writer replaces another's record.
+// The lease, leasePath, is published before Jev is asked: { pending, pid, at }. It is in flight while its pid is alive and it
+// is younger than IN_FLIGHT_MS. That bound comes from the lease and from MAX_TIMEOUT_MS, not from the reader's environment, so
+// every reader judges the same lease. The outcome, judgementPath, is published once after the answer: { verdict, task } when
+// Jev answered, or { fallback: true }. A lease that is not in flight is settled by a fallback outcome, so Jev is never asked
+// twice for one cause. Whoever publishes the outcome first decides it; a later writer, even one that asked Jev, reads that
+// outcome and changes nothing.
+const judgementName = (cause) => `judgement-${createHash('sha256').update(cause).digest('hex').slice(0, 16)}`;
+export const judgementPath = (project, cause) => path.join(project, '.harness/retrospective', `${judgementName(cause)}.json`);
+export const leasePath = (project, cause) => path.join(project, '.harness/retrospective', `${judgementName(cause)}.lease.json`);
+
+// A record in a file, or null when the file is missing or does not read as an object.
+function readRecord(file) {
+  try {
+    const v = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return v && typeof v === 'object' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+// Publishes a record as a whole file, failing when the name exists (the takeClaim pattern): false when it exists.
+function publishExclusive(file, record) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(record)}\n`, { flag: 'wx' });
+  try {
+    fs.linkSync(tmp, file);
+    return true;
+  } catch (e) {
+    if (e.code === 'EEXIST') return false;
+    throw e;
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+// Whether a process with this pid exists. A pid that is not a number, or this process, is no other live process.
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid === process.pid) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
+const inFlight = (lease, now) => Number.isInteger(lease.pid) && pidAlive(lease.pid) && now - Date.parse(lease.at) < IN_FLIGHT_MS;
+
+// The published outcome of a cause, or null while none is published. A file that does not read as an outcome is a fallback.
+function outcomeOf(project, cause) {
+  const file = judgementPath(project, cause);
+  if (!fs.existsSync(file)) return null;
+  const j = readRecord(file);
+  return j && (j.fallback === true || typeof j.verdict === 'string') ? j : { fallback: true };
+}
+
+// { judged } with { verdict, task } or { fallback: true }, or { inFlight: true } while another attempt is asking Jev.
+// ask(request) returns { verdict, task } or null, and a throw counts as null. now is epoch milliseconds. beforePublish runs
+// just before this attempt takes the lease, so a test can interleave another attempt at that point.
+export function judgeCause(project, cause, { request, ask, now = Date.now(), beforePublish = () => {} }) {
+  const settle = (value) => (publishExclusive(judgementPath(project, cause), value)
+    ? { judged: value } : { judged: outcomeOf(project, cause) });
+  for (;;) {
+    const judged = outcomeOf(project, cause);
+    if (judged) return { judged };
+    const lease = leasePath(project, cause);
+    if (fs.existsSync(lease)) {
+      const l = readRecord(lease);
+      return l && inFlight(l, now) ? { inFlight: true } : settle({ fallback: true });
+    }
+    beforePublish();
+    if (publishExclusive(lease, { pending: true, pid: process.pid, at: new Date(now).toISOString() })) break;
+  }
+  let answer = null;
+  try { answer = ask(request); } catch { answer = null; }
+  return settle(answer ? { verdict: answer.verdict, task: answer.task } : { fallback: true });
+}
 
 export function improvementAnswers(decisions, questions) {
   if (questions && !Object.entries(questions).every(([q, spec]) => decisions?.[q]?.status === 'selected' && Object.hasOwn(spec.criteria, String(decisions[q].value)))) return null;

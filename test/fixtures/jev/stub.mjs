@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-// `node --test` runs every .mjs under test/; with no arguments this file is not a launcher call.
+// Run with no arguments, this file is not a launcher call, so it exits 0.
 if (process.argv.length <= 2) process.exit(0);
 
 const refuse = () => {

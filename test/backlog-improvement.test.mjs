@@ -54,8 +54,6 @@ const jev = (mode, keep) => ({ HB_JEV_LAUNCHER: STUB, ...(mode && { HB_JEV_STUB_
 const improvement = (project, { cause = 'final-gate-failed', title = 'The final gate of a run failed', text, env, judge = true, as = AS, fail = false, noFetch = false } = {}) =>
   task(project, ['improvement', '--title', title, '--body', body(text), '--cause', cause, '--run', 'r1,r2', '--json', ...(judge ? ['--judge'] : []),
     ...(noFetch ? ['--no-fetch'] : [])], { as, env, fail });
-// A dry run that would add exactly one task file whose path matches the pattern, as lesson without --task does.
-const wouldFile = (out, pattern) => out.dryRun === true && out.files.filter((f) => f.action === 'add' && f.path.startsWith('tasks/') && pattern.test(f.path)).length === 1;
 const taskFiles = (project) => fs.readdirSync(path.join(project, 'backlog/tasks')).length;
 
 test('lesson --task appends one dated line to the notes and keeps version and stage; without --task it creates an improvement idea', () => {
@@ -68,8 +66,16 @@ test('lesson --task appends one dated line to the notes and keeps version and st
   // The lesson is appended after the note already there, never in its place.
   assert.equal(after.sections.notes, '- 2026-11-04: An earlier note\n- 2026-11-05: Record friction instead of working around it at <path>');
   assert.match(git(remote, 'log', '-1', '--format=%B', 'hb/backlog'), /Hb-Actor: claude:coord/);
-  // Without --task the lesson creates an improvement idea; a dry run shows the one task file it adds, without a write.
-  assert.ok(wouldFile(task(project, ['lesson', 'Claims go stale after a release', '--dry-run', '--json'], { as: 'claude:coord' }), /claims/i));
+  // Without --task the lesson writes a new improvement idea: one task file more, labelled, with the lesson as its Description.
+  const files = taskFiles(project);
+  const made = task(project, ['lesson', 'Claims go stale after a release', '--json'], { as: 'claude:coord' });
+  assert.equal(made.created, true);
+  assert.equal(taskFiles(project), files + 1);
+  const idea = read(project, ['show', made.id]);
+  assert.equal(idea.meta.status, 'IDEA');
+  assert.deepEqual(idea.meta.labels, ['improvement']);
+  assert.equal(idea.meta.title, 'Claims go stale after a release');
+  assert.equal(idea.sections.description, 'Claims go stale after a release');
 });
 
 test('improvement and lesson without --as fail like other ledger writes and write nothing', () => {
@@ -180,9 +186,9 @@ test('the help lists both commands', () => {
 test('a pending attempt whose process is still running is in flight: the call reports judging, asks nothing and writes nothing', () => {
   const { project } = base();
   // The lease names this test process's parent, which is alive; a dead pid would read as an interrupted attempt. Its deadline is
-  // fresh, because a lease past its deadline is no longer in flight.
-  const at = new Date().toISOString();
-  const until = new Date(Date.now() + 600_000).toISOString();
+  // a fixed instant far in the future, so the test never depends on the wall clock to stay in flight.
+  const at = '2099-01-01T00:00:00.000Z';
+  const until = '2099-01-01T00:10:00.000Z';
   fs.mkdirSync(path.dirname(leasePath(project, 'live1')), { recursive: true });
   fs.writeFileSync(leasePath(project, 'live1'), JSON.stringify({ pending: true, pid: process.ppid, at, until }));
   const before = taskFiles(project);

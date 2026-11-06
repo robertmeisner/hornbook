@@ -103,7 +103,7 @@ When a run ends, `hb run` prints a summary with these fields:
 - `verdict`:
   - `passed`: Archon's status is `completed`, every gate completed, and `problems` is empty.
   - `blocked`: anything else. An Archon run whose status is `failed` is always reported as `blocked`.
-  - `paused`: Archon reports the run as paused. `hb run` prints `paused: open the run in hb ui, then run hb run --check <run> --as <you>` and records nothing.
+  - `paused`: Archon reports the run as paused. `hb run` prints `paused: open the run in hb ui, then run hb run --check <run> --as <you>` and records nothing. A paused run is `blocked` instead when either Archon project problem below applies.
 - `problems`: one line per thing that blocks the run, for example:
   - `gate verify is skipped` or `gate final-gate is failed`: a gate that did not complete, with its state;
   - `surface changed in run: <file>`: a harness file in the run's worktree no longer matches the release the run started on;
@@ -118,6 +118,9 @@ When a run ends, `hb run` prints a summary with these fields:
   - `session mismatch: <node> was <origin>, expected fresh`, `session mismatch: <node> was <origin>, expected resumed from <source>` and `session mismatch: <node> reused the session of <source>`: a completed node did not start its session as its release declared. See [Shared sessions](#shared-sessions);
   - `node <id> ran on <provider>/<model>; the release maps it to <provider>/<model>` and `node <id> has no provider binding in Archon's record`: a completed AI node that did not run on the provider and model `workflow-models.yaml` gave it. See "Choosing the model for each step" in the guide.
   - `spend limit: <reason>`: the run reached a spend limit, and the verdict is `blocked` even when Archon paused the run. See [Stopped at a spend limit](#stopped-at-a-spend-limit).
+  - `run registered Archon project <name> at <folder>; probes must use their own ARCHON_HOME`: Archon created that project while this run went, so a probe or scratch run used the person's Archon home. See [Archon projects left by runs](#archon-projects-left-by-runs).
+  - `Archon project list unavailable: <reason>; projects registered during the run not checked`: hb could not read Archon's project list, so it could not check for projects the run registered. See the same section.
+  - `run start or end time unreadable; projects registered during the run not checked`, or `Archon project <name> has no readable created_at; projects registered during the run not checked`: Archon's record of the run or of a project has no readable time, so the check could not place it in the run's window. The run is blocked.
 - `gates`, `tokens` (`{ total, run }`, described in [What each step used](#what-each-step-used)), and `recorded`, which says what was written to the ledger.
 - `spend`: `{ usd, tokens }` the run's AI nodes reported, and `stopped`: the spend-limit reason that decided the verdict, or `null`. `run-record.json` also holds the spend of each node, the `unmetered` nodes and the `limits` the run was checked against; each `.harness/runs.jsonl` verdict line has `usd`, `tokens` and `stopped`, and a `harness-task` run receipt carries `spend` and `stopped`. When a finished AI node reported no usage, `hb run` prints `unmetered steps: <nodes>`.
 - `bindings`, only for a release built with `workflow-models.yaml`: for each node Archon bound to a provider, `{ provider, requestedModel, resolvedModel, effort, tokens, sessions }`, as Archon recorded them. Codex reports no resolved model, so `resolvedModel` is `null` there. Without the file, the run record has no `bindings`.
@@ -138,6 +141,19 @@ Every run has spend limits, set under `limits` in `harness.json` and described i
 | `could not stop run <id>: Archon reports it <status>; check it with: "<archon>" workflow get <id>` after `stopped:` | `hb run` ended the run's Archon process, but Archon still reports the run active after a cancel and an abandon. The verdict is still `blocked`. | Check the run with the printed command and abandon it in hb ui. |
 
 `hb run --check <run-id>` reports the same reason: it reads the `stopped` line `hb run` wrote to `.harness/runs.jsonl`, or, without that file, Archon's node error and the run's final spend.
+
+### Archon projects left by runs
+
+Archon registers a project for each folder a run works in, and the Archon Web UI lists them. A probe, scratch or test run that starts Archon with the person's own Archon home leaves its folder there. So `hb run` and `hb run --check` read Archon's project list and block the run when a project other than its own was created between the run's start and its end. The times are compared at whole seconds, with both ends included; a run with no end yet is checked up to the check. The run's own project is the one at the folder `hb run` works in (compared case-insensitively on Windows). Archon's id for a project is not compared, so a project at another folder is a leak even when it carries the run's id. When runs overlap, every run whose window holds the registration is blocked. Nothing is saved when a run starts. Each check reads only Archon's current record of the run and the list as they are then. So once a leftover is removed from Archon, a later check no longer sees it and can pass. The first verdict stays in `.harness/runs.jsonl`, with the project's name in `leaks`, as a record that no check reads back. The exception is a run stopped by a signal: it records nothing, so a leftover removed before its first `hb run --check` is never seen.
+
+A run stopped by a signal, such as Ctrl+C, ends `cancelled` with no problems and records nothing, as before. The exception is `hb run --check <run-id>` on that run, which applies this check.
+
+Either problem makes the verdict `blocked`, even when Archon paused the run. A paused run still records nothing.
+
+| What you see | What happened | Next action |
+|---|---|---|
+| `run registered Archon project <name> at <folder>; probes must use their own ARCHON_HOME` | A probe, scratch or test run started Archon with the person's own Archon home while this run went, and Archon registered `<folder>` as project `<name>`. | Remove `<name>` in the Archon Web UI, since Archon 0.13.2 has no command for it. Find the probe or scratch run that registered it and give it its own `ARCHON_HOME`, as the `hb-testing` skill says. Then run `hb run --check <run-id> --as <you>`: once the project is gone, the check can pass. The first verdict stays in `.harness/runs.jsonl`, and a run started with `--task` keeps the receipt it got first in the ledger, since a later check writes no new receipt. Whether a run that was blocked first is accepted is the acceptance owner's decision. |
+| `Archon project list unavailable: <reason>; projects registered during the run not checked`, where `<reason>` is `exited <n>: <first line of stderr>`, `no exit status (timed out, was killed or did not start)`, `invalid JSON` or `no projects array` | hb ran `archon project list --json` for its Archon home and got no usable list, so it could not check for projects the run registered. | Run `"<archon>" project list --json` in the project, with `<archon>` the Archon binary `hb` uses, and fix what it reports. When Archon is not installed, run `hb tools`. Then run `hb run --check <run-id> --as <you>`. |
 
 ### What each step used
 

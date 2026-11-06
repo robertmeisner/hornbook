@@ -80,7 +80,7 @@ function world({ provenance = { release: A } } = {}) {
   if (provenance) writeJson(path.join(artifacts, 'provenance.json'), provenance);
   const detailFile = path.join(root, 'detail.json');
   const shim = path.join(root, 'archon.cjs');
-  writeFile(shim, `process.stdout.write(require('fs').readFileSync(${JSON.stringify(detailFile)}, 'utf8')); process.exit(0);`);
+  writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detailFile)}, 'utf8')); process.exit(0);`);
   const detail = {
     working_path: wt, transcript_path: path.join(root, 'logs/run.jsonl'), checkout_baseline: { commit: baseline },
     status: 'completed', completed_at: 'now', nodes: [done],

@@ -7,22 +7,23 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { fixtures, git, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
-import { acceptanceRequest, adjudicationRequest, allSelected, callJev, codeFilesAt, launcher, needsReview, requestSize, timeoutFrom, toProposalOutput } from '../components/backlog/lib/jev.mjs';
+import { MAX_REQUEST_CHARS, acceptanceRequest, adjudicationRequest, callJev, codeFilesAt, launcher, needsReview, requestSize, timeoutFrom, toProposalOutput } from '../components/backlog/lib/jev.mjs';
 import { inspectProposal, proposalRouteLine } from '../src/archon.mjs';
+import { callsLogged, gateRepo, gateRepoWith, gateRun, standIn } from './jev-helpers.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
-const GATE = path.join(repoRoot, 'components/workflows/.shared/gate.mjs');
 const STUB = path.join(import.meta.dirname, 'fixtures/jev/stub.mjs');
 const IMAGE = path.join(import.meta.dirname, 'fixtures/jev/image.png');
 const MARKER = '.archon/workflows/harness/.shared/jev.json';
 
-const taskFinding = (head = null) => ({
+// A finding as the adjudication builder takes it: its position in the run and its cites, the task first.
+const taskFinding = (head = null, index = 0) => ({
+  index,
   receipt: 'receipts/DH-1/g.json',
   finding: 'F1',
   severity: 'should',
   text: 'tighten the rule',
-  source: { ref: 'abc1234:receipts/DH-1/g.json', text: '{"findings":[]}' },
-  candidates: [
+  cites: [
     { ref: 'abc1234:tasks/DH-1.md', text: 'task text' },
     { ref: 'abc1234:receipts/DH-1/g.json', text: 'receipt text' },
     ...(head ? [{ ref: `${head}:src/a.txt`, text: 'code text' }] : []),
@@ -38,21 +39,51 @@ function answerFile(fields) {
 
 test('the adjudication request asks one disposition and one citation per finding', () => {
   const { request } = adjudicationRequest({
-    goal: 'propose',
     task: { ref: 'abc1234:tasks/DH-1.md', text: 'the task' },
     findings: [taskFinding('deadbee')],
   });
   assert.equal(request.model, 'jev-latest');
+  assert.equal(request.state.goal, 'Propose one disposition (accepted, rejected or deferred) for every open finding, citing the evidence that settles it.');
   assert.equal(request.state.task.text, 'the task');
-  assert.equal(request.state.findings[0].text, 'tighten the rule');
-  assert.equal(request.state.findings[0].source.text, '{"findings":[]}');
-  assert.deepEqual(request.state.findings[0].candidates.map((c) => c.ref), ['abc1234:tasks/DH-1.md', 'abc1234:receipts/DH-1/g.json', 'deadbee:src/a.txt']);
+  assert.deepEqual(request.state.evidence, [
+    { ref: 'abc1234:receipts/DH-1/g.json', text: 'receipt text' },
+    { ref: 'deadbee:src/a.txt', text: 'code text' },
+  ]);
+  assert.deepEqual(request.state.findings, [{
+    receipt: 'receipts/DH-1/g.json', finding: 'F1', severity: 'should', text: 'tighten the rule',
+    cites: ['abc1234:tasks/DH-1.md', 'abc1234:receipts/DH-1/g.json', 'deadbee:src/a.txt'],
+  }]);
   assert.deepEqual(Object.keys(request.questions), ['d0', 'c0']);
   assert.equal(request.questions.d0.type, 'choice');
   assert.deepEqual(Object.keys(request.questions.d0.criteria), ['accepted', 'rejected', 'deferred']);
   assert.match(request.questions.d0.instructions, /receipts\/DH-1\/g\.json#F1/);
   assert.deepEqual(Object.keys(request.questions.c0.criteria), ['abc1234:tasks/DH-1.md', 'abc1234:receipts/DH-1/g.json', 'deadbee:src/a.txt']);
   assert.equal(request.assets, undefined);
+});
+
+test('a request holds the task, each receipt and each code file once, however many findings cite them', () => {
+  const shared = (index) => ({
+    ...taskFinding('deadbee', index),
+    finding: `F${index + 1}`,
+    text: `finding ${index} about the rule`,
+    cites: [
+      { ref: 'abc1234:tasks/DH-1.md', text: 'TASK-MARKER' },
+      { ref: 'abc1234:receipts/DH-1/g.json', text: 'RECEIPT-MARKER' },
+      { ref: 'deadbee:src/a.txt', text: 'CODE-MARKER' },
+    ],
+  });
+  const { request } = adjudicationRequest({ task: { ref: 'abc1234:tasks/DH-1.md', text: 'TASK-MARKER' }, findings: [shared(0), shared(1), shared(2)] });
+  const sent = JSON.stringify(request);
+  for (const marker of ['TASK-MARKER', 'RECEIPT-MARKER', 'CODE-MARKER']) assert.equal(sent.split(marker).length - 1, 1, marker);
+  assert.equal(request.state.evidence.length, 2);
+  assert.deepEqual(Object.keys(request.questions), ['d0', 'c0', 'd1', 'c1', 'd2', 'c2']);
+  assert.deepEqual(request.state.findings.map((f) => f.cites.length), [3, 3, 3]);
+});
+
+test('a finding keeps its position in the run for its question ids', () => {
+  const { request } = adjudicationRequest({ task: { ref: 'abc1234:tasks/DH-1.md', text: 'task' }, findings: [taskFinding(null, 4)] });
+  assert.deepEqual(Object.keys(request.questions), ['d4', 'c4']);
+  assert.match(request.questions.d4.instructions, /receipts\/DH-1\/g\.json#F1/);
 });
 
 test('the acceptance request asks met or not met per criterion, and adds images as assets', () => {
@@ -88,9 +119,10 @@ test('Jev answers become the agent proposal shape and the jev-check rows', () =>
     reason: 'Jev jev-1.14.0 answered rejected over the handed evidence (p=0.83, margin=0.21)',
     evidence: ['abc1234:receipts/DH-1/g.json'],
   }]);
-  assert.equal(allSelected(decisions, 1), true);
-  assert.equal(allSelected({ ...decisions, c0: { status: 'needs_review', value: 'a' } }, 1), false);
-  assert.deepEqual(needsReview({ ...decisions, d0: { status: 'needs_review' } }, 1), ['d0']);
+  assert.deepEqual(needsReview(decisions, [0]), []);
+  assert.deepEqual(needsReview({ ...decisions, c0: { status: 'needs_review', value: 'a' } }, [0]), ['c0']);
+  assert.deepEqual(needsReview({ ...decisions, d0: { status: 'needs_review' } }, [0]), ['d0']);
+  assert.deepEqual(needsReview({ ...decisions, d1: { status: 'selected' } }, [0, 1]), ['c1']);
 });
 
 test('the launcher is HB_JEV_LAUNCHER, else the shared install under LOCALAPPDATA', () => {
@@ -101,6 +133,7 @@ test('the launcher is HB_JEV_LAUNCHER, else the shared install under LOCALAPPDAT
   assert.throws(() => timeoutFrom({ HB_JEV_TIMEOUT_MS: '0' }), /HB_JEV_TIMEOUT_MS must be a positive whole number/);
   const missing = callJev('decide', path.join(TEST_TMP, 'no-request.json'), { HB_JEV_LAUNCHER: path.join(TEST_TMP, 'no-such-launcher.mjs') });
   assert.equal(missing.ok, false);
+  assert.equal(missing.started, false);
   assert.match(missing.cause, /^Jev launcher not found at /);
 });
 
@@ -127,42 +160,12 @@ test('a code finding reads only the whole paths it names, at its head', () => {
 
 // --- the gate step -------------------------------------------------------------------------------
 
-function gateRepo(subject = 'task', text = 'tighten the rule') {
-  const root = fs.mkdtempSync(path.join(TEST_TMP, 'jev-gate-'));
-  fs.cpSync(path.join(repoRoot, 'components/backlog'), path.join(root, '.harness/bin'), { recursive: true });
-  git(root, 'init', '-q', '-b', 'main');
-  git(root, 'config', 'user.email', 't@t');
-  git(root, 'config', 'user.name', 't');
-  fs.mkdirSync(path.join(root, 'src'));
-  fs.writeFileSync(path.join(root, 'src/a.txt'), 'a\n');
-  git(root, 'add', '-A');
-  git(root, 'commit', '-qm', 'repo');
-  const head = git(root, 'rev-parse', 'HEAD');
-  const dir = path.join(root, 'artifacts');
-  fs.mkdirSync(path.join(dir, 'evidence/receipts/DH-1'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'evidence/task.json'), JSON.stringify({ file: 'task.txt' }));
-  fs.writeFileSync(path.join(dir, 'evidence/task.txt'), 'Task DH-1\n');
-  fs.writeFileSync(path.join(dir, 'evidence/receipts/DH-1/g.json'), JSON.stringify({ type: 'grill', findings: [{ id: 'F1', severity: 'should', text }] }));
-  fs.writeFileSync(path.join(dir, 'selection.json'), JSON.stringify({
-    id: 'DH-1', subject, taskVersion: 'v1', ledger: 'abc1234',
-    findings: [{ receipt: 'receipts/DH-1/g.json', hash: 'h', finding: 'F1', severity: 'should', text, head: subject === 'code' ? head : null, taskVersion: 'v1', deferred: false }],
-  }));
-  fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify({ run: 'run-1' }));
-  return { root, head, dir };
-}
-
-function gateRun(root, dir, env = {}) {
-  const res = spawnSync(process.execPath, [GATE, 'jev-adjudicate', dir], { cwd: root, encoding: 'utf8', env: { ...process.env, HB_JEV_LAUNCHER: STUB, ...env } });
-  assert.equal(res.status, 0, res.stderr);
-  return { stdout: res.stdout, stderr: res.stderr, route: JSON.parse(fs.readFileSync(path.join(dir, 'jev/route.json'), 'utf8')) };
-}
-
 test('the gate turns a clean Jev answer into a proposal the agent checks accept', () => {
   const { root, dir } = gateRepo();
   const keep = path.join(root, 'kept.json');
   const res = gateRun(root, dir, { HB_JEV_STUB_KEEP: keep });
   assert.equal(res.stdout, 'jev\n');
-  assert.deepEqual(res.route, { route: 'jev', model: 'jev-stub-1.0.0' });
+  assert.deepEqual(res.route, { route: 'jev', model: 'jev-stub-1.0.0', requests: 1 });
   const argv = JSON.parse(fs.readFileSync(`${keep}.argv.json`, 'utf8'));
   assert.equal(argv.route, 'decide');
   assert.deepEqual(argv.args.slice(1), [path.resolve(dir, 'jev/request.json'), '--live']);
@@ -170,7 +173,7 @@ test('the gate turns a clean Jev answer into a proposal the agent checks accept'
   const request = JSON.parse(fs.readFileSync(path.join(dir, 'jev/request.json'), 'utf8'));
   assert.equal(request.model, 'jev-latest');
   assert.equal(request.state.task.text, 'Task DH-1\n');
-  assert.equal(request.state.findings[0].source.text.includes('"F1"'), true);
+  assert.equal(request.state.evidence.find((e) => e.ref === 'evidence/receipts/DH-1/g.json').text.includes('"F1"'), true);
   const proposal = JSON.parse(fs.readFileSync(path.join(dir, 'jev/output.json'), 'utf8'));
   assert.equal(proposal.run, 'run-1');
   assert.equal(proposal.task, 'DH-1');
@@ -186,7 +189,7 @@ test('a code finding hands the gate the files it names at its head', () => {
   gateRun(root, dir, { HB_JEV_STUB_KEEP: keep });
   const request = JSON.parse(fs.readFileSync(keep, 'utf8'));
   assert.deepEqual(Object.keys(request.questions.c0.criteria), ['evidence/task.txt', 'evidence/receipts/DH-1/g.json', `${head}:src/a.txt`]);
-  assert.ok(request.state.findings[0].candidates.some((c) => c.ref === `${head}:src/a.txt` && c.text === 'a\n'));
+  assert.ok(request.state.evidence.some((e) => e.ref === `${head}:src/a.txt` && e.text === 'a\n'));
 });
 
 test('every unclear Jev answer falls back to the agent with its cause', () => {
@@ -204,6 +207,7 @@ test('every unclear Jev answer falls back to the agent with its cause', () => {
     assert.equal(res.stdout, 'agent\n', name);
     assert.equal(res.route.route, 'agent', name);
     assert.match(res.route.cause, cause, name);
+    assert.equal(res.route.requests, name === 'missing launcher' ? 0 : 1, name);
     assert.ok(!fs.existsSync(path.join(dir, 'jev/output.json')), `${name} wrote a Jev proposal`);
   }
 });
@@ -213,14 +217,23 @@ test('a code finding that names no file at its head falls back without calling J
   const res = gateRun(root, dir, { HB_JEV_LAUNCHER: path.join(TEST_TMP, 'absent-launcher.mjs') });
   assert.equal(res.stdout, 'agent\n');
   assert.match(res.route.cause, /^code finding F1 names no file at its head$/);
+  assert.equal(res.route.requests, 0);
 });
 
-test('a request over 200,000 characters falls back before calling Jev', () => {
-  const { root, dir } = gateRepo();
-  fs.writeFileSync(path.join(dir, 'evidence/receipts/DH-1/g.json'), `${'x'.repeat(250_000)}\n`);
+test('a finding whose request alone is over 96,000 characters falls back before calling Jev', () => {
+  const { root, dir } = gateRepoWith([{ text: 'tighten the rule', pad: 250_000 }]);
   const res = gateRun(root, dir, { HB_JEV_STUB_ANSWER: 'needs-review' });
   assert.equal(res.stdout, 'agent\n');
-  assert.match(res.route.cause, /^the request is \d+ characters, over the limit of 200000$/);
+  assert.match(res.route.cause, /^finding receipts\/DH-1\/g\.json#F1 alone needs \d+ characters, over the limit of 96000$/);
+  assert.equal(res.route.requests, 0);
+  assert.ok(!fs.existsSync(path.join(dir, 'jev/request.json')));
+});
+
+test('the request limit is 96,000 characters, named as an estimate and not a token count', () => {
+  assert.equal(MAX_REQUEST_CHARS, 96_000);
+  const source = fs.readFileSync(path.join(repoRoot, 'components/backlog/lib/jev.mjs'), 'utf8');
+  assert.match(source, /An estimate, not a token count\. Jev documents a limit of 32,000 tokens/);
+  assert.match(source, /three characters per token, which is not measured/);
 });
 
 test('the stub refuses requests the installed launcher would refuse, one rule per case', async (t) => {
@@ -370,6 +383,19 @@ test('jev-check refuses acceptance without a verify receipt', () => {
   assert.equal(res.stderr, 'task: DH-1 has no verify receipt to check\n');
 });
 
+test('jev-check acceptance refuses a text request over the limit before any call', () => {
+  const p = withMarker(fixtures.at('ACCEPTANCE'));
+  const receipt = task(p.project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'verify').receipt;
+  const original = JSON.parse(git(p.remote, 'show', `refs/heads/hb/backlog:${receipt}`));
+  const big = writeJsonFile(tmp(), 'verify-big.json', { ...original, checks: [...original.checks, { name: 'x'.repeat(100_000), exitCode: 0 }] });
+  task(p.project, ['record', 'DH-1', 'verify', '--file', big], { as: 'claude:coord' });
+  const env = standIn();
+  const res = check(p, ['DH-1', '--for', 'acceptance'], env);
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /^task: Jev call failed: the request is \d+ characters, over the limit of 96000\n$/);
+  assert.deepEqual(callsLogged(env), []);
+});
+
 test('jev-check asks about the code findings from IMPLEMENTING on', () => {
   const p = withMarker(fixtures.at('REVIEW'));
   const status = task(p.project, ['status', 'DH-1', '--json', '--no-fetch']);
@@ -410,6 +436,6 @@ test('the module pins only the jev-latest alias and writes no key', () => {
   const source = fs.readFileSync(path.join(repoRoot, 'components/backlog/lib/jev.mjs'), 'utf8');
   const models = (source.match(/['"]jev-[a-z0-9.-]+['"]/g) ?? []).map((s) => s.slice(1, -1));
   assert.deepEqual([...new Set(models)], ['jev-latest']);
-  const request = adjudicationRequest({ goal: 'g', task: { ref: 'a:t', text: 't' }, findings: [taskFinding()] }).request;
+  const request = adjudicationRequest({ task: { ref: 'a:t', text: 't' }, findings: [taskFinding()] }).request;
   assert.ok(!/key|token|secret|authorization/i.test(JSON.stringify(request)));
 });

@@ -36,12 +36,12 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-22 | 6 | groom, adjudicate, task | 1h 15m | 26.07M | 24.95M | 1.12M | 217k | $13.78 |
 | DH-23 | 5 | groom, adjudicate, task | 2h 03m | 23.50M | 22.41M | 1.09M | 341k | $18.10 |
 | DH-24 | 2 | groom | 14m | 2.20M | 1.91M | 0.28M | 20k | – |
-| DH-25 | 8 | groom, adjudicate, task | 10h 33m | 56.95M | 55.32M | 1.63M | 518k | $41.57 |
+| DH-25 | 9 | groom, adjudicate, task | 14h 06m | 77.22M | 75.12M | 2.10M | 751k | $43.30 |
 | DH-26 | 3 | groom, task, adjudicate | 2h 25m | 21.03M | 20.24M | 0.79M | 181k | $12.19 |
 | DH-27 | 3 | groom, adjudicate | 39m | 11.11M | 10.42M | 0.70M | 143k | $7.61 |
 | DH-28 | 4 | groom, adjudicate | 35m | 8.42M | 7.75M | 0.67M | 116k | $5.59 |
 | DH-29 | 2 | groom, adjudicate | 1h 01m | 1.67M | 1.59M | 0.07M | 33k | $22.82 |
-| DH-32 | 8 | groom, adjudicate, task | 8h 07m | 58.06M | 56.51M | 1.55M | 466k | $38.20 |
+| DH-32 | 14 | groom, adjudicate, task | 11h 56m | 112.01M | 108.50M | 3.51M | 1113k | $42.60 |
 | DH-33 | 4 | groom, adjudicate, task | 1h 51m | 17.17M | 16.22M | 0.95M | 221k | $14.76 |
 | DH-35 | 3 | groom, adjudicate, task | 1h 26m | 13.74M | 12.91M | 0.83M | 186k | $12.56 |
 | DH-37 | 3 | groom, adjudicate, task | 1h 58m | 10.55M | 9.92M | 0.63M | 128k | $9.23 |
@@ -100,7 +100,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-104 | 2 | groom, adjudicate | 48m | 4.17M | 4.04M | 0.13M | 77k | $24.43 |
 | DH-105 | 2 | groom, adjudicate | 35m | 1.85M | 1.78M | 0.07M | 31k | $14.66 |
 | DH-106 | 2 | groom, adjudicate | 57m | 5.28M | 5.19M | 0.09M | 64k | $27.47 |
-| DH-107 | 4 | groom, adjudicate, task | 5h 28m | 0.63M | 0.59M | 0.05M | 14k | $10.56 |
+| DH-107 | 5 | groom, adjudicate, task | 7h 24m | 6.81M | 6.23M | 0.58M | 219k | $11.31 |
 | DH-108 | 2 | groom, adjudicate | 33m | 0.88M | 0.82M | 0.06M | 45k | $14.64 |
 | DH-109 | 3 | groom, adjudicate | 31m | 1.20M | 1.13M | 0.07M | 35k | $16.56 |
 | DH-110 | 2 | groom, adjudicate | 52m | 3.66M | 3.55M | 0.10M | 46k | $33.23 |
@@ -113,10 +113,13 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-118 | 2 | groom, adjudicate | 44m | 9.72M | 8.89M | 0.83M | 410k | $1.37 |
 | DH-119 | 2 | groom, adjudicate | 49m | 10.71M | 9.85M | 0.86M | 415k | $1.41 |
 | DH-120 | 2 | groom, adjudicate | 48m | 18.40M | 17.60M | 0.80M | 452k | $1.85 |
-| DH-121 | 4 | groom, adjudicate, task | 6h 06m | 22.10M | 21.15M | 0.94M | 278k | $4.18 |
+| DH-121 | 6 | groom, adjudicate, task | 7h 32m | 48.37M | 46.53M | 1.84M | 565k | $6.25 |
 | DH-124 | 4 | groom, adjudicate, task | 1h 18m | 13.72M | 12.65M | 1.07M | 485k | $1.65 |
-| (no task) | 23 | selftest, task | 1h 48m | 16.10M | 14.92M | 1.18M | 98k | – |
-| **Total** | 366 | selftest, task, groom, adjudicate | 146h 15m | 1397.76M | 1328.54M | 69.22M | 18752k | $1215.79 |
+| DH-133 | 6 | groom, adjudicate | 2h 42m | 42.37M | 39.71M | 2.66M | 1564k | $5.50 |
+| DH-134 | 4 | groom, adjudicate, task | 1h 55m | 21.68M | 20.51M | 1.17M | 546k | $2.40 |
+| DH-136 | 2 | groom, adjudicate | 32m | 8.91M | 8.29M | 0.62M | 318k | $1.12 |
+| (no task) | 24 | selftest, task | 1h 57m | 16.10M | 14.92M | 1.18M | 98k | – |
+| **Total** | 389 | selftest, task, groom, adjudicate | 162h 18m | 1577.38M | 1499.85M | 77.53M | 22551k | $1233.75 |
 
 ## Per run
 
@@ -488,6 +491,29 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | 05d6d43e | 2026-11-06 07:35 | harness-adjudicate | DH-59 | completed | 2m | 0.34M | 0.30M | 0.05M | 4k | – |
 | fd4451da | 2026-11-06 07:39 | harness-groom | DH-59 | failed | 38m | 19.11M | 18.21M | 0.89M | 460k | $2.06 |
 | d6face5b | 2026-11-06 08:26 | harness-adjudicate | DH-124 | completed | 3m | 0.20M | 0.15M | 0.04M | 2k | – |
+| c710392a | 2026-11-06 09:01 | harness-task | DH-121 | failed | 1h 23m | 26.09M | 25.24M | 0.85M | 284k | $2.07 |
+| f08dbc09 | 2026-11-06 09:02 | harness-task | DH-32 | failed | 1h 24m | 30.63M | 29.60M | 1.02M | 328k | $2.38 |
+| 43c24267 | 2026-11-06 09:02 | harness-task | DH-25 | failed | 3h 33m | 20.27M | 19.80M | 0.47M | 233k | $1.73 |
+| b6237705 | 2026-11-06 10:26 | harness-adjudicate | DH-121 | completed | 3m | 0.18M | 0.13M | 0.05M | 3k | – |
+| 3ca000a7 | 2026-11-06 10:30 | harness-adjudicate | DH-32 | completed | 5m | 0.39M | 0.32M | 0.07M | 6k | – |
+| eb882897 | 2026-11-06 10:32 | harness-task | DH-107 | completed | 1h 56m | 6.18M | 5.64M | 0.54M | 205k | $0.75 |
+| b36581a7 | 2026-11-06 10:32 | harness-groom | DH-133 | failed | 56m | 16.09M | 15.14M | 0.95M | 543k | $2.05 |
+| 2ed85b73 | 2026-11-06 10:37 | harness-adjudicate | DH-32 | completed | 1m | – | – | – | – | – |
+| 5f6d1077 | 2026-11-06 10:38 | harness-task | DH-32 | failed | 2h 15m | 22.63M | 21.85M | 0.79M | 309k | $2.02 |
+| bdf4a808 | 2026-11-06 10:47 | harness-selftest | (no task) | cancelled | 10m | – | – | – | – | – |
+| 6e1e6c29 | 2026-11-06 11:34 | harness-adjudicate | DH-133 | completed | 6m | 0.28M | 0.23M | 0.05M | 5k | – |
+| 5c5abca9 | 2026-11-06 11:35 | harness-groom | DH-134 | completed | 33m | 7.67M | 7.17M | 0.49M | 249k | $0.96 |
+| c0a4cc23 | 2026-11-06 11:46 | harness-groom | DH-133 | failed | 53m | 14.21M | 13.33M | 0.88M | 567k | $2.01 |
+| 3b341ca3 | 2026-11-06 12:10 | harness-adjudicate | DH-134 | completed | 3m | 0.22M | 0.17M | 0.05M | 3k | – |
+| 10b8e244 | 2026-11-06 12:31 | harness-task | DH-134 | completed | 1h 17m | 13.79M | 13.16M | 0.63M | 294k | $1.44 |
+| bf108575 | 2026-11-06 12:39 | harness-groom | DH-136 | completed | 29m | 8.72M | 8.12M | 0.60M | 315k | $1.12 |
+| 9c54a981 | 2026-11-06 12:41 | harness-adjudicate | DH-133 | completed | 3m | 0.16M | 0.11M | 0.04M | 4k | – |
+| eb80f4d1 | 2026-11-06 12:45 | harness-groom | DH-133 | failed | 39m | 11.39M | 10.70M | 0.69M | 441k | $1.44 |
+| 84e93ac0 | 2026-11-06 12:55 | harness-adjudicate | DH-32 | completed | 2m | 0.18M | 0.13M | 0.05M | 3k | – |
+| c5d7c7a4 | 2026-11-06 13:09 | harness-adjudicate | DH-136 | completed | 3m | 0.19M | 0.17M | 0.03M | 3k | – |
+| c34a1296 | 2026-11-06 13:10 | harness-adjudicate | DH-32 | completed | 2m | 0.12M | 0.08M | 0.04M | 2k | – |
+| 8fbd368c | 2026-11-06 13:28 | harness-adjudicate | DH-133 | completed | 4m | 0.25M | 0.21M | 0.04M | 4k | – |
+| 81ecafb8 | 2026-11-06 13:51 | harness-adjudicate | DH-134 | completed | 2m | – | – | – | – | – |
 
 <!-- hb:costs:end -->
 

@@ -12,7 +12,7 @@ import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, pathHolders, proposeSet, refuse } from './lib/groom.mjs';
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
-import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, adjudicationRequest, callJev, codeFilesAt, requestSize } from './lib/jev.mjs';
+import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, requestSize } from './lib/jev.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run']);
@@ -395,56 +395,73 @@ const commands = {
     const t = task(model, id);
     const ledger = model.commit;
     const textAt = (file) => git(call.project, ['show', `${ledger}:${file}`]).out;
-    let request, route, findings, criteria;
+    const tempFolder = () => fs.mkdtempSync(path.join(os.tmpdir(), 'hb-jev-'));
+    let answer;
     if (mode === 'adjudication') {
       const d = model.derived(id);
       const subject = selectSubject(d.stage, opts.subject);
       const open = d.open[subject];
       if (!open.length) throw new Error(`${id} has no open material ${subject} findings`);
-      const taskRef = `${ledger}:${t.file}`;
-      findings = open.map((f) => {
-        const source = { ref: `${ledger}:${f.receipt}`, text: textAt(f.receipt) };
-        const candidates = [{ ref: taskRef, text: t.raw }, source];
-        if (subject === 'code') for (const x of codeFilesAt(call.project, f.head, f.text)) candidates.push({ ref: `${f.head}:${x.path}`, text: x.text });
-        return { receipt: f.receipt, finding: f.finding, severity: f.severity, text: f.text, source, candidates };
+      const task = { ref: `${ledger}:${t.file}`, text: t.raw };
+      const findings = open.map((f) => {
+        const cites = [task, { ref: `${ledger}:${f.receipt}`, text: textAt(f.receipt) }];
+        if (subject === 'code') for (const x of codeFilesAt(call.project, f.head, f.text)) cites.push({ ref: `${f.head}:${x.path}`, text: x.text });
+        return { receipt: f.receipt, finding: f.finding, severity: f.severity, text: f.text, cites };
       });
-      ({ request } = adjudicationRequest({ goal: 'Propose one disposition (accepted, rejected or deferred) for every open finding, citing the evidence that settles it.', task: { ref: taskRef, text: t.raw }, findings }));
-      route = 'decide';
+      // The requests of the same packing and merge as the gate. Advice only: the folder is removed whatever the outcome.
+      const dir = tempFolder();
+      let outcome;
+      try {
+        outcome = askAdjudication({ task, findings, dir, env: call.env, stopOnReview: false, progress: { requests: 0 } });
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+      if (!outcome.ok) throw new Error(`Jev call failed: ${outcome.cause}`);
+      const decisions = adjudicationAnswers(findings, outcome.decisions);
+      answer = {
+        model: outcome.model,
+        route: 'decide',
+        decisions,
+        lines: decisions.map((d) => `${d.receipt}#${d.finding}: ${d.disposition} (${d.status} p=${d.probability}) cites ${d.reference}`),
+      };
     } else {
       const { valid } = countedReceipts(model, id);
       if (!valid.some((r) => r.type === 'verify')) throw new Error(`${id} has no verify receipt to check`);
-      criteria = t.sections.acceptance;
+      const criteria = t.sections.acceptance;
       if (!criteria.length) throw new Error(`${id} has no acceptance criteria to check`);
       const receipts = valid.filter((r) => ['verify', 'review', 'recheck'].includes(r.type))
         .map((r) => ({ ref: `${ledger}:${r.file}`, type: r.type, text: textAt(r.file) }));
       const pictures = files.map((f) => ({ ref: f, format: /\.png$/i.test(f) ? 'png' : 'jpeg', data_base64: fs.readFileSync(f).toString('base64') }));
-      ({ request, route } = acceptanceRequest({
+      const { request, route } = acceptanceRequest({
         goal: 'Say whether each acceptance criterion is met by the task, its final summary and the receipts in state, citing the reference that best shows it.',
         task: { ref: `${ledger}:${t.file}`, text: t.raw },
         summary: t.sections.summary,
         criteria: criteria.map((c) => ({ text: c.text })),
         receipts,
         images: pictures,
-      }));
+      });
+      const size = requestSize(request);
+      if (size > MAX_REQUEST_CHARS) throw new Error(`Jev call failed: the request is ${size} characters, over the limit of ${MAX_REQUEST_CHARS}`);
+      const dir = tempFolder();
+      let res;
+      try {
+        const file = path.join(dir, 'request.json');
+        fs.writeFileSync(file, JSON.stringify(request));
+        res = callJev(route, file, call.env);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+      if (!res.ok) throw new Error(`Jev call failed: ${res.cause}`);
+      if (typeof res.model !== 'string' || !res.model.trim()) throw new Error('Jev call failed: Jev answered without naming its model');
+      const decisions = acceptanceAnswers(criteria, res.decisions);
+      answer = {
+        model: res.model,
+        route,
+        decisions,
+        lines: decisions.map((d) => `#${d.n}: ${d.met ? 'met' : 'not met'} (${d.status} p=${d.probability}) cites ${d.reference}`),
+      };
     }
-    const size = requestSize(request);
-    if (size > MAX_REQUEST_CHARS) throw new Error(`Jev call failed: the request is ${size} characters, over the limit of ${MAX_REQUEST_CHARS}`);
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-jev-'));
-    let res;
-    try {
-      const file = path.join(dir, 'request.json');
-      fs.writeFileSync(file, `${JSON.stringify(request, null, 2)}\n`);
-      res = callJev(route, file, call.env);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-    if (!res.ok) throw new Error(`Jev call failed: ${res.cause}`);
-    if (typeof res.model !== 'string' || !res.model.trim()) throw new Error('Jev call failed: Jev answered without naming its model');
-    const decisions = mode === 'adjudication' ? adjudicationAnswers(findings, res.decisions) : acceptanceAnswers(criteria, res.decisions);
-    const lines = mode === 'adjudication'
-      ? decisions.map((d) => `${d.receipt}#${d.finding}: ${d.disposition} (${d.status} p=${d.probability}) cites ${d.reference}`)
-      : decisions.map((d) => `#${d.n}: ${d.met ? 'met' : 'not met'} (${d.status} p=${d.probability}) cites ${d.reference}`);
-    print(opts, { id: t.id, model: res.model, route, decisions }, [`Jev ${res.model}`, ...lines].join('\n'));
+    print(opts, { id: t.id, model: answer.model, route: answer.route, decisions: answer.decisions }, [`Jev ${answer.model}`, ...answer.lines].join('\n'));
   },
 
   // Records the coordinator's confirmation of an adjudication proposal. Every check runs again on each write attempt.

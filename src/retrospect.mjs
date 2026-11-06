@@ -1,6 +1,7 @@
 // The retrospective: after a verified run or a refused one, hb looks for problems it already knows how to spot,
 // keeps a local record of them and files a problem seen twice as an improvement idea. It runs in the hb process,
 // never changes a run's verdict and never throws to its caller.
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -111,11 +112,13 @@ export function appendSteps(project, record) {
 }
 
 // The last 20 steps of workflow and node that started before excludeRun's own step, by time, never excludeRun itself.
+// Without that step's start time nothing can be called earlier, so there is no history.
 export function history(project, workflow, node, excludeRun) {
   const all = lines(STEPS(project)).filter((e) => e.workflow === workflow && e.node === node);
-  const cutoff = all.find((e) => e.run === excludeRun)?.at ?? null;
-  return all.filter((e) => e.run !== excludeRun && (cutoff === null || (typeof e.at === 'string' && e.at < cutoff)))
-    .sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? ''))).slice(-HISTORY);
+  const cutoff = all.find((e) => e.run === excludeRun)?.at;
+  if (typeof cutoff !== 'string') return [];
+  return all.filter((e) => e.run !== excludeRun && typeof e.at === 'string' && e.at < cutoff)
+    .sort((a, b) => a.at.localeCompare(b.at)).slice(-HISTORY);
 }
 
 export const readFriction = (project) => lines(FRICTION(project));
@@ -151,14 +154,34 @@ export function groups(events) {
 const readText = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 const holderOf = (text) => { try { const h = JSON.parse(text ?? ''); return Number.isInteger(h?.pid) ? h : null; } catch { return null; } };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-// A claim whose holder is this process was left by a call that did not finish (hb is synchronous): it is not live.
-const liveHolder = (text) => { const h = holderOf(text); return h && h.pid !== process.pid && alive(h.pid) ? h : null; };
+
+// The start time of a process, or null where the platform does not say. A pid that a later process reuses starts at another
+// time, so the start time tells the first holder of a pid from a later process that has its number.
+export function processStart(pid) {
+  const r = process.platform === 'win32'
+    ? spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`], { encoding: 'utf8', timeout: 30_000, windowsHide: true })
+    : spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 30_000 });
+  return (r.status === 0 && r.stdout.trim()) || null;
+}
+let own; // this process's start time, read once: the claims it writes carry it
+const selfStart = () => (own === undefined ? (own = processStart(process.pid)) : own);
+
+// A claim is live while its holder is alive and still the process that wrote it. A claim whose holder is this process was
+// left by a call that did not finish (hb is synchronous): it is not live. A claim without a start time, or a platform that
+// cannot read one, counts by pid alone; that never displaces a holder that may still be running.
+const liveHolder = (text) => {
+  const h = holderOf(text);
+  if (!h || h.pid === process.pid || !alive(h.pid)) return null;
+  const now = h.start == null ? null : processStart(h.pid);
+  return h.start == null || now == null || now === h.start ? h : null;
+};
 
 // Claims are numbered files, <cause>.<n>.claim. They are never deleted or rewritten, so a live claim cannot be displaced.
 // A filing takes claim n+1 by publishing it whole: the pid is written to a temporary file that is then hard-linked to the
 // claim name, and the link fails when that name exists. So a reader never sees an empty or partial claim, and of two
-// processes that want one cause, one takes the claim and the other reports it busy. A claim whose holder has exited
-// without a filed or judged event was interrupted, and the next filing takes the following number.
+// processes that want one cause, one takes the claim and the other reports it busy. A claim whose holder has exited, or
+// whose pid now belongs to another process, was interrupted, and the next filing takes the following number. No age limit
+// applies: a holder still in a long Jev call keeps its claim however long the call takes.
 const claimFile = (project, cause, n) => path.join(project, '.harness/retrospective', `${safeCause(cause)}.${n}.claim`);
 
 // The number of the newest claim of a cause; 0 when there is none.
@@ -173,7 +196,7 @@ function takeClaim(project, cause, n) {
   const file = claimFile(project, cause, n);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify({ pid: process.pid, at: new Date().toISOString() })}\n`, { flag: 'wx' });
+  fs.writeFileSync(tmp, `${JSON.stringify({ pid: process.pid, start: selfStart(), at: new Date().toISOString() })}\n`, { flag: 'wx' });
   try {
     fs.linkSync(tmp, file);
     return true;
@@ -197,7 +220,7 @@ function draft(f, g) {
 }
 
 // Files each finding's cause that has two or more pieces of evidence. Never throws: a failure goes to errors, and a cause
-// another live process is filing goes to busy. Every attempt passes --judge; the task script decides whether Jev is asked,
+// another live process is filing goes to busy. Every attempt passes --judge when Jev is on; the task script decides whether Jev is asked,
 // and saves each attempt before the call, so an attempt interrupted during the call is never judged again.
 // beforeClaim exists so a test can interleave.
 export function fileImprovements(project, { findings, config, jev = false, runTask, beforeClaim = () => {} }) {

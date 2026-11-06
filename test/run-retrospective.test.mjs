@@ -18,12 +18,20 @@ const exe = path.basename(process.execPath);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const commitAs = (cwd, message, file) => git(cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', 'commit', '-q', '-m', message, '--', file);
 
-// The stand-in task script: logs each call and answers improvement from .harness/stub.json; exit 1 when it says so.
+// The stand-in task script: logs each call and answers from .harness/stub.json; exit 1 when it says so. 'stall' never answers,
+// and first writes whether the run's record lock is held (.harness/lock.txt), so a test sees the lock free during a filing.
 const TASK_STUB = `import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 const stub = JSON.parse(fs.readFileSync(new URL('../stub.json', import.meta.url), 'utf8'));
 fs.appendFileSync(new URL('../calls.jsonl', import.meta.url), JSON.stringify(process.argv.slice(2)) + '\\n');
 const answer = stub[process.argv[2]];
 if (answer === 'exit1') { process.stderr.write('task: refused by the stub\\n'); process.exit(1); }
+if (answer === 'stall') {
+  let lock = 'free';
+  try { execFileSync('git', ['rev-parse', '-q', '--verify', 'refs/hb/record/${RUN}'], { stdio: 'ignore' }); lock = 'held'; } catch { /* no record lock */ }
+  fs.writeFileSync(new URL('../lock.txt', import.meta.url), lock);
+  setInterval(() => {}, 1000);
+}
 process.stdout.write(JSON.stringify(answer ?? {}));
 `;
 
@@ -34,7 +42,7 @@ function project(root, improvement, stub) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'marker.txt'), 'x\n');
   writeJson(path.join(dir, 'release.json'), {
-    id: 'rel-1', content: treeHash(dir), skills: {}, gates: { 'harness-task': ['final-gate'] }, improvement, jev: false,
+    id: 'rel-1', content: treeHash(dir), skills: {}, gates: { 'harness-task': ['final-gate'], 'harness-check': ['final-gate'] }, improvement, jev: false,
     tools: { archon: { version: 'test', bin: { [platform]: exe } } },
   });
   writeJson(path.join(p, '.harness/active.json'), { release: 'rel-1', history: [] });
@@ -85,7 +93,7 @@ function baselineRepo() {
 }
 
 function stage({ improvement, stub = { improvement: { filed: true, task: 'DH-9' } }, implementMs = 40 * MIN, gate = 'completed', seed = true, projectSetting,
-  release = 'rel-1' } = {}) {
+  release = 'rel-1', workflow = 'harness-task' } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-'));
   const p = project(root, improvement, stub);
   // The project is a repository whose baseline commit holds the ledger naming the release, as a run's baseline does.
@@ -97,26 +105,26 @@ function stage({ improvement, stub = { improvement: { filed: true, task: 'DH-9' 
   fs.mkdirSync(wt);
   const artifacts = path.join(root, 'artifacts/runs', RUN);
   fs.mkdirSync(artifacts, { recursive: true });
-  writeJson(path.join(artifacts, 'provenance.json'), { run: RUN, workflow: 'harness-task', task: 'DH-1', release, baseline });
+  writeJson(path.join(artifacts, 'provenance.json'), { run: RUN, workflow, task: 'DH-1', release, baseline });
   const node = (nodeId, state, durationMs, input) => ({ nodeId, state, durationMs, startedAt: '2026-11-05T10:00:00.000Z', outputPreview: `${nodeId} done`,
     execution: { node: { kind: 'agent' }, spend: { tokens: { source: 'provider', value: { input, output: 10 } } } } });
   const detail = path.join(root, 'detail.json');
   writeJson(detail, {
-    status: 'completed', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 v', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`),
+    status: 'completed', workflow_name: workflow, user_message: 'Backlog task DH-1 v', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`),
     started_at: '2026-11-05T10:00:00.000Z', completed_at: '2026-11-05T11:00:00.000Z', checkout_baseline: { commit: baseline },
     nodes: [node('implement', 'completed', implementMs, 200_000), node('final-gate', gate, 1000, 0)],
   });
   if (seed) {
-    const rows = [0, 1, 2].map((i) => ({ run: `old-${i}`, workflow: 'harness-task', node: 'implement', durationMs: 10 * MIN, inputTokens: 200_000, at: `2026-11-0${i + 1}T00:00:00.000Z` }));
+    const rows = [0, 1, 2].map((i) => ({ run: `old-${i}`, workflow, node: 'implement', durationMs: 10 * MIN, inputTokens: 200_000, at: `2026-11-0${i + 1}T00:00:00.000Z` }));
     fs.writeFileSync(path.join(p, '.harness/steps.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
-    fs.writeFileSync(path.join(p, '.harness/friction.jsonl'), `${JSON.stringify({ kind: 'run', cause: 'slow-step:harness-task:implement', evidence: 'old-2', at: '2026-11-03T00:00:00.000Z', detail: '40 min' })}\n`);
+    fs.writeFileSync(path.join(p, '.harness/friction.jsonl'), `${JSON.stringify({ kind: 'run', cause: `slow-step:${workflow}:implement`, evidence: 'old-2', at: '2026-11-03T00:00:00.000Z', detail: '40 min' })}\n`);
   }
   return { p, artifacts, detail };
 }
 
 // hb run --check of the staged run, as a separate process.
-const checkRun = ({ p, detail }) => spawnSync(process.execPath, [HB, 'run', '--check', RUN, '--as', 'claude:tester', '--project', p], {
-  cwd: p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: detail, HB_ACTOR: '' },
+const checkRun = ({ p, detail }, extra = {}) => spawnSync(process.execPath, [HB, 'run', '--check', RUN, '--as', 'claude:tester', '--project', p], {
+  cwd: p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: detail, HB_ACTOR: '', ...extra },
 });
 
 test('a blocked run from the CLI keeps its blocked verdict and exit status when the task script exits 1, and the failure is printed', () => {
@@ -146,10 +154,32 @@ test('hb run --check writes retrospective.json and prints the summary field; a t
   const saved = JSON.parse(fs.readFileSync(path.join(artifacts, 'retrospective.json'), 'utf8'));
   assert.equal(saved.line, summary.retrospective.line);
   // The retrospective called the task script as the host, with both runs as evidence.
-  const [args] = calls(p);
+  const args = calls(p).find((a) => a[0] === 'improvement');
   assert.equal(args[0], 'improvement');
   assert.equal(args[args.indexOf('--run') + 1], `old-2,${RUN}`);
   assert.equal(args[args.indexOf('--as') + 1], 'hb:retrospective');
+});
+
+test('a passed run exits 0 whether or not its task script exits 1, and the failure is printed (the exit-0 proof for AC 13)', () => {
+  // A passed run of a workflow other than harness-task delivers no task branch, so the stand-in is the only thing that differs.
+  const passed = (stub) => stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' }, stub });
+  const failing = checkRun(passed({ improvement: 'exit1' }));
+  const working = checkRun(passed({ improvement: { filed: true, task: 'DH-9' } }));
+  assert.equal(JSON.parse(working.stdout).verdict, 'passed', working.stderr);
+  assert.equal(JSON.parse(failing.stdout).verdict, 'passed', failing.stderr);
+  assert.equal(working.status, 0, working.stderr);
+  assert.equal(failing.status, 0, failing.stderr);
+  assert.match(failing.stderr, /retrospective: failed: slow-step:harness-check:implement: task improvement: task: refused by the stub/);
+});
+
+test('a stalled task script ends its filing at the bound: the run keeps its verdict and exit code, and the record lock is free during the filing', () => {
+  const s = stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' }, stub: { improvement: 'stall' } });
+  const stalled = checkRun(s, { HB_RETRO_TIMEOUT_MS: '3000' });
+  assert.equal(JSON.parse(stalled.stdout).verdict, 'passed', stalled.stderr);
+  assert.equal(stalled.status, 0, stalled.stderr);
+  assert.match(stalled.stderr, /retrospective: failed: slow-step:harness-check:implement: task improvement: stopped before it finished/);
+  // No process held the record lock during the stalled filing, so a concurrent check would have acquired it at once.
+  assert.equal(fs.readFileSync(path.join(s.p, '.harness/lock.txt'), 'utf8'), 'free');
 });
 
 // Points this process at the stand-in Archon, as hb run would have it; the returned function restores the environment.

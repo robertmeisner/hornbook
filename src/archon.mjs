@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runMessage } from '../components/backlog/lib/format.mjs';
+import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { capStop, dayRefusal, daySpend, overLimit, releaseLimits, runSpend } from './limits.mjs';
 import { accounting, renderCosts } from './costs.mjs';
 import { DEEPSEEK, deepseekRelease } from './models.mjs';
@@ -278,9 +279,20 @@ function recordedStop(project, runId) {
 
 const taskScript = (project, args, opts = {}) => {
   const res = run(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...args], { cwd: project, allowFail: true, ...opts });
-  if (!res.ok) throw new Error(`task ${args[0]}: ${res.stderr.trim()}`);
+  if (!res.ok) throw new Error(`task ${args[0]}: ${res.stderr.trim() || (res.status === null ? 'stopped before it finished' : `exited ${res.status}`)}`);
   return args.includes('--json') ? JSON.parse(res.stdout) : res.stdout;
 };
+
+// A filing's task-script call is bounded, so a stalled script ends that filing and never the run: its Jev call ends by the
+// Jev timeout, and the margin covers the ledger write around it. shortcut: HB_RETRO_TIMEOUT_MS replaces the bound for tests.
+const FILING_MARGIN_MS = 5 * 60_000;
+function filingTimeout(env = process.env) {
+  const raw = env.HB_RETRO_TIMEOUT_MS;
+  if (raw === undefined || raw === '') return timeoutFrom(env) + FILING_MARGIN_MS;
+  if (!/^[1-9]\d*$/.test(raw)) throw new Error(`HB_RETRO_TIMEOUT_MS must be a positive whole number of milliseconds, not "${raw}"`);
+  return Number(raw);
+}
+const filer = (project) => (args) => taskScript(project, args, { timeout: filingTimeout() });
 
 // Ledger commits made while a run was going, with their recorded actors; other agents may write too.
 function ledgerTip(project) {
@@ -444,7 +456,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   try {
     pre = preflightRun(project, workflow, message, { noWorktree, task, actor });
   } catch (err) {
-    const r = recordRefusal(project, err, { workflow, task, runTask: (a) => taskScript(project, a) });
+    const r = recordRefusal(project, err, { workflow, task, runTask: filer(project) });
     if (r.line) console.error(r.line);
     throw err;
   }
@@ -624,19 +636,20 @@ export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollM
 // The one path that verifies a finished run and records its receipts, for hb run, --check and --wait. It runs under the
 // run's record lock, so concurrent calls record once: the second one verifies and writes a batch that adds nothing.
 async function verifyAndRecord(project, runId, workflow, { actor, trustedId, records = true, digest, lock } = {}) {
-  return withRecordLock(project, runId, () => {
+  // The record lock covers the verdict and the receipts only. DH-32's retrospective runs after the lock is released, so a
+  // slow filing never makes a concurrent check wait; it runs for a recording and a confirmed adjudication, never on an
+  // adjudication inspection. afterRun itself skips a run that has not finished.
+  const { result, record, retro } = await withRecordLock(project, runId, () => {
     const record = verifyRun(project, runId, workflow);
-    // DH-32's retrospective runs here, once per recording under the lock: never on an adjudication inspection, after a
-    // confirmation, and before a task run's receipts. afterRun itself skips a run that has not finished.
-    const retro = () => afterRun(project, { record, runTask: (a) => taskScript(project, a) });
     if (workflow === ADJUDICATE) {
-      if (digest === undefined) return { ...record, recorded: null, proposal: inspectProposal(record) };
+      if (digest === undefined) return { result: { ...record, recorded: null, proposal: inspectProposal(record) }, record, retro: false };
       const recorded = confirmAdjudication(project, record, archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS), actor, digest);
-      return { ...record, recorded, retrospective: retro() };
+      return { result: { ...record, recorded }, record, retro: true };
     }
-    const retrospective = retro();
-    return { ...record, recorded: !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId), retrospective };
+    const recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId);
+    return { result: { ...record, recorded }, record, retro: true };
   }, lock);
+  return retro ? { ...result, retrospective: afterRun(project, { record, runTask: filer(project) }) } : result;
 }
 
 // Today's spend of this project against the active release's daily limits, for hb doctor.

@@ -53,7 +53,7 @@ test('verifyRun records bindings and blocks a mapped node that ran elsewhere or 
       // A fake Archon: the copied node binary prints the run detail and exits before running anything.
       const detail = path.join(root, 'detail.json');
       const shim = path.join(root, 'archon-fixture.cjs');
-      writeFile(shim, `process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);
+      writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);
       process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
       writeJson(detail, { status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), nodes });
       return verifyRun(p, RUN, 'harness-task');

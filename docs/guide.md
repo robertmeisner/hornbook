@@ -337,6 +337,16 @@ The defaults come from Archon's own record of the dev-harness runs, read on 2026
 - A run whose last step crosses the daily limit is not blocked for it; the daily limit stops the next start.
 - Runs started from `hb ui` or the Archon command line are counted, but only `hb run` stops them.
 
+### Archon projects and probes
+
+Archon lists every folder it has registered as a project in its Web UI, and each Archon home keeps its own list. A probe, scratch or test run that starts Archon with your own home leaves its folder there, where it has to be removed by hand. So the harness works in three places:
+
+- Every probe, scratch or test run sets `ARCHON_HOME` to a folder of its own. The `hb-testing` skill says how, and the test suite does it for its own processes.
+- `hb run` and `hb run --check` block a run that registered a project while it went. [Archon projects left by runs](workflows.md#archon-projects-left-by-runs) describes the check.
+- `hb doctor` lists each Archon project whose folder is missing or lies in a temporary folder, with the action to take: remove it in the Archon Web UI, and give the probe or scratch run that registered it its own `ARCHON_HOME`. When the list cannot be read it prints `archon projects unavailable: <reason>`. A run started outside `hb run`, such as a coordinator's scratch run, is not blocked; `hb doctor` shows what it leaves behind only when its folder is gone or temporary.
+
+Archon 0.13.2 has no command to remove a project, so removal happens in the Web UI. Removing a leftover does not rewrite a verdict already recorded. A later `hb run --check` reads the list as it is then, so a run whose only leftover was removed can pass.
+
 ### Choosing the model for each step
 
 By default, every AI step of every workflow runs on the provider, model and effort set under `archon` in `harness.json`. An optional `workflow-models.yaml` in the project root, next to `harness.json`, picks them per step instead. You can then, for example, have a model from another vendor review the work, or give an easy step a cheaper model. Without the file, nothing changes. The file is not merged from `extends` profiles.

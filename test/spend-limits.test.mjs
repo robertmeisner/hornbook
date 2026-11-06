@@ -45,6 +45,7 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const alive = () => { try { process.kill(json('run.pid'), 0); return true; } catch { return false; } };
   const args = process.argv.slice(2);
   const [sub, id] = args;
+  if (path.basename(process.argv[1] ?? '') === 'project') out({ projects: [] });
   fs.appendFileSync(f('argv.jsonl'), JSON.stringify(args) + '\\n');
   if (sub === 'status') out({ runs: [] });
   if (sub === 'runs') out(json('listing.json', { runs: [] }));

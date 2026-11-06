@@ -71,6 +71,19 @@ test('lesson --task appends one dated line to the notes and keeps version and st
   assert.ok(wouldFile(task(project, ['lesson', 'Claims go stale after a release', '--dry-run', '--json'], { as: 'claude:coord' }), /claims/i));
 });
 
+test('improvement and lesson without --as fail like other ledger writes and write nothing', () => {
+  const { project } = base();
+  const notes = read(project, ['show', 'DH-1']).sections.notes;
+  const files = taskFiles(project);
+  const file = body();
+  // makeActor names the missing actor; neither command gets as far as a write, or a Jev call, without one.
+  assert.match(task(project, ['improvement', '--title', 'T', '--body', file, '--cause', 'c-noactor', '--json'], { fail: true }), /name the actor/);
+  assert.match(task(project, ['lesson', 'Record friction', '--json'], { fail: true }), /name the actor/);
+  assert.match(task(project, ['lesson', 'Record friction', '--task', 'DH-1', '--json'], { fail: true }), /name the actor/);
+  assert.equal(taskFiles(project), files);
+  assert.equal(read(project, ['show', 'DH-1']).sections.notes, notes);
+});
+
 test('improvement files one IDEA with its evidence scrubbed, files unclassified when Jev fails or answers incompletely, and refuses duplicates', () => {
   const { project } = base();
   const secret = 'ghp_0123456789abcdefghijklmnop';

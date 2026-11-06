@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { checkRun as recheckRun, preflightRun, runWorkflow, verifyRun } from '../src/archon.mjs';
+import { checkRun as recheckRun, checkTaskBranch, preflightRun, runWorkflow, verifyRun } from '../src/archon.mjs';
 import { afterRun } from '../src/retrospect.mjs';
 import { treeHash, writeJson } from '../src/util.mjs';
 
@@ -226,4 +226,13 @@ test('preflight refusals carry their code and runWorkflow records them, rethrowi
   writeJson(path.join(p, '.harness/stub.json'), { status: { id: 'DH-1', claim: null }, improvement: { filed: true, task: 'DH-9' } });
   assert.equal((await thrown(() => runWorkflow(p, 'harness-task', '', opts))).refusal, 'claim-missing');
   assert.ok(fs.readFileSync(path.join(p, '.harness/friction.jsonl'), 'utf8').includes('refusal:claim-missing'));
+});
+
+test('checkTaskBranch tags only its release-mismatch refusal: a project with no active harness throws untagged', () => {
+  // No active release: the first check throws before any git call, so the refusal carries no code.
+  const p = fs.mkdtempSync(path.join(TEST_TMP, 'untagged-'));
+  let err = null;
+  try { checkTaskBranch(p, 'DH-1'); } catch (e) { err = e; }
+  assert.equal(err?.message, 'no active harness in this project');
+  assert.equal(err.refusal, undefined);
 });

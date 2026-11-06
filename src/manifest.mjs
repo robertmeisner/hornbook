@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { resolveLimits } from './limits.mjs';
 import { modelSets } from './models.mjs';
-import { MODES, TARGETS } from './retrospect.mjs';
+import { ALLOWED } from './retrospect.mjs';
 import { exists, readJson, writeJson } from './util.mjs';
 
 export const MANIFEST = 'harness.json';
@@ -79,10 +79,9 @@ export function validate(m) {
     if (!modelSets().includes(m.modelSet)) fail(`modelSet ${m.modelSet} is not a model set; use one of ${modelSets().join(', ')}`);
   }
   resolveLimits(m.limits);
-  const allowed = { retrospective: MODES, file_to: TARGETS };
   for (const [k, v] of Object.entries(m.improvement ?? {})) {
-    if (!allowed[k]) fail(`improvement.${k} is not a setting`);
-    if (!allowed[k].includes(v)) fail(`improvement.${k} must be ${allowed[k].slice(0, -1).join(', ')} or ${allowed[k].at(-1)}`);
+    if (!Object.hasOwn(ALLOWED, k)) fail(`improvement.${k} is not a setting`);
+    if (!ALLOWED[k].includes(v)) fail(`improvement.${k} must be ${ALLOWED[k].slice(0, -1).join(', ')} or ${ALLOWED[k].at(-1)}`);
   }
   for (const [k, v] of Object.entries(m.testBudget ?? {})) {
     if (!['suiteSeconds', 'fileSeconds'].includes(k)) fail(`testBudget.${k} is not a setting`);

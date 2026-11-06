@@ -36,12 +36,18 @@ for (const v of ['test', repoArchon.version]) {
 
 // runs: listing.json. get <other>: details.json. get --verbose <run> while its process lives: polls.json, one per call.
 // Any other get <run>: the next of statuses.json as { status }, then final.json. cancel and abandon fail on their .fail flag.
-// run: prints its log path and waits run.ms, or until hb ends it. argv.jsonl logs every call.
+// run: prints its log path and waits run.ms; wait.json instead keeps it until hb ends it (hold) or until it has answered
+// `answers` polls. answered counts the poll answers written. Either wait ends at LIMIT_MS, and limit.json then names it.
+// argv.jsonl logs every call.
+const LIMIT_MS = 120000;
 const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const fs = require('fs'), path = require('path');
   const f = (n) => path.join(${JSON.stringify(STATE)}, n), has = (n) => fs.existsSync(f(n));
   const json = (n, d) => (has(n) ? JSON.parse(fs.readFileSync(f(n), 'utf8')) : d);
   const out = (o) => { fs.writeSync(1, JSON.stringify(o)); process.exit(0); };
+  // answered is an append-only log, one line per answer: appending never truncates it, and a count of complete lines never reads a partial one.
+  const answered = () => (has('answered') ? (fs.readFileSync(f('answered'), 'utf8').match(/\\n/g) ?? []).length : 0);
+  const answer = (o) => { fs.writeSync(1, JSON.stringify(o)); fs.appendFileSync(f('answered'), '1\\n'); process.exit(0); };
   const alive = () => { try { process.kill(json('run.pid'), 0); return true; } catch { return false; } };
   const args = process.argv.slice(2);
   const [sub, id] = args;
@@ -53,7 +59,7 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     const polls = json('polls.json', [{ nodes: [] }]);
     const n = json('poll.n', 0);
     fs.writeFileSync(f('poll.n'), String(n + 1));
-    out(polls[Math.min(n, polls.length - 1)]);
+    answer(polls[Math.min(n, polls.length - 1)]);
   }
   const statuses = json('statuses.json', []);
   if (sub === 'get' && !args.includes('--verbose') && statuses.length) {
@@ -65,8 +71,11 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   if (sub === 'run') {
     fs.writeFileSync(f('run.pid'), String(process.pid));
     fs.writeSync(1, 'run log logs/' + ${JSON.stringify(RUN)} + '.jsonl\\n');
-    const end = Date.now() + json('run.ms', 0);
-    while (Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    const wait = json('wait.json', null);
+    const end = Date.now() + json('run.ms', 0), limit = Date.now() + ${LIMIT_MS};
+    const ended = () => (wait?.answers ? answered() >= wait.answers : false);
+    while (wait ? !ended() && Date.now() < limit : Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    if (wait && !ended()) fs.writeFileSync(f('limit.json'), JSON.stringify({ mode: wait.answers ? 'answers' : 'hold', answered: answered(), expected: wait.answers ?? null }));
   }
   process.exit(0);
 }
@@ -345,16 +354,26 @@ describe('builds beside runs', { concurrency: true }, () => {
     const today = (id, usd, tokens = 0) => ({ id, workflow_name: 'w', status: 'completed', started_at: new Date().toISOString(), metadata: { total_tokens_in: tokens, total_tokens_out: 0, total_cost_usd: usd } });
     const runsLog = () => fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 
-    // Runs w in this process with a fast poll; stderr lines are kept.
-    async function go(t, { polls = [{ nodes: [] }], final, ms = 0 } = {}) {
+    // Runs w in this process with a fast poll; stderr lines are kept. The stand-in run lasts ms, or until hb ends it (hold),
+    // or until answers polls are answered. Both waits end at 120,000 ms, and then the test fails naming that limit.
+    async function go(t, { polls = [{ nodes: [] }], final, ms = 0, hold = false, answers = 0 } = {}) {
       put('polls.json', polls.map((d) => ({ status: 'running', ...d })));
       put('final.json', final);
       put('run.ms', ms);
+      for (const n of ['wait.json', 'answered', 'limit.json']) fs.rmSync(path.join(STATE, n), { force: true });
+      if (hold || answers) put('wait.json', hold ? { hold: true } : { answers });
       const errors = [];
       t.mock.method(console, 'error', (m) => errors.push(String(m)));
       t.mock.method(console, 'log', () => {});
-      const r = await runWorkflow(p, 'w', 'x', { noWorktree: true, signals: new EventEmitter(), queryTimeout: 5000, pollMs: 50 });
+      const done = await runWorkflow(p, 'w', 'x', { noWorktree: true, signals: new EventEmitter(), queryTimeout: 30000, pollMs: 50 }).then((value) => ({ value }), (error) => ({ error }));
       t.mock.restoreAll();
+      const limit = path.join(STATE, 'limit.json');
+      if (fs.existsSync(limit)) {
+        const { mode, answered, expected } = readJson(limit);
+        throw new Error(mode === 'answers' ? `answered ${answered} of ${expected} scripted polls within 120,000 ms` : `hb did not end the stand-in run within 120,000 ms; it answered ${answered} polls`);
+      }
+      if (done.error) throw done.error;
+      const r = done.value;
       return { r, errors, stopped: errors.filter((e) => /stopped:/.test(e)) };
     }
 
@@ -375,7 +394,7 @@ describe('builds beside runs', { concurrency: true }, () => {
       test('a run reaching runUsd while it goes is cancelled once, blocked, and runs.jsonl holds the reason', async (t) => {
         useLimits({ runUsd: 1, stepUsd: 1 });
         const nodes = [agent('first', 0.4, 100), agent('second', 0.7, 200, { start: 5 })];
-        const { r, stopped } = await go(t, { polls: [{ nodes: nodes.slice(0, 1) }, { nodes }], final: detail('cancelled', nodes), ms: 20000 });
+        const { r, stopped } = await go(t, { polls: [{ nodes: nodes.slice(0, 1) }, { nodes }], final: detail('cancelled', nodes), hold: true });
         const reason = 'run limit $1.10 of $1.00 reached after step second';
         // hb ends its Archon process, then cancels the run; Archon reports it cancelled, so nothing is abandoned.
         assert.deepEqual(calls('cancel'), [['cancel', RUN]]);
@@ -407,7 +426,7 @@ describe('builds beside runs', { concurrency: true }, () => {
         put('abandon.fail', true);
         put('statuses.json', ['running', 'running']);
         const nodes = [agent('review', null, 1200)];
-        const { r, stopped, errors } = await go(t, { polls: [{ nodes }], final: detail('completed', [...nodes, gate]), ms: 20000 });
+        const { r, stopped, errors } = await go(t, { polls: [{ nodes }], final: detail('completed', [...nodes, gate]), hold: true });
         const reason = 'run limit 1200 of 1000 tokens reached after step review';
         assert.deepEqual(stopped, [`hb: stopped: ${reason}`]);
         assert.deepEqual(errors.filter((e) => /could not stop/.test(e)).map((e) => e.split(';')[0]), [`hb: could not stop run ${RUN}: Archon reports it running`]);
@@ -449,7 +468,7 @@ describe('builds beside runs', { concurrency: true }, () => {
         put('cancel.fail', true);
         put('statuses.json', ['running']);
         const nodes = [agent('first', 15, 10)];
-        const { r, stopped, errors } = await go(t, { polls: [{ nodes }], final: detail('cancelled', nodes), ms: 20000 });
+        const { r, stopped, errors } = await go(t, { polls: [{ nodes }], final: detail('cancelled', nodes), hold: true });
         assert.deepEqual(stopped, ['hb: stopped: daily limit $1005.00 of $1000.00 reached after step first']);
         assert.deepEqual(calls().filter((c) => ['cancel', 'abandon'].includes(c[0])), [['cancel', RUN], ['abandon', RUN]]);
         assert.equal(errors.filter((e) => /could not stop/.test(e)).length, 0);
@@ -458,7 +477,7 @@ describe('builds beside runs', { concurrency: true }, () => {
 
         fresh();
         const under = [agent('first', 5, 10)];
-        const a = await go(t, { polls: [{ nodes: under }], final: detail('completed', [...under, gate]), ms: 300 });
+        const a = await go(t, { polls: [{ nodes: under }, { nodes: under }], final: detail('completed', [...under, gate]), answers: 2 });
         assert.equal(calls('cancel').length, 0);
         assert.ok(calls('get').filter((c) => c.includes('--verbose')).length > 1, 'the run was polled');
         // The same run without any spend in Archon's record: the verdict and problems do not change.
@@ -574,7 +593,7 @@ describe('builds beside runs', { concurrency: true }, () => {
       put('final.json', detail('completed', [gate]));
       t.mock.method(console, 'error', () => {});
       t.mock.method(console, 'log', () => {});
-      const run = () => runWorkflow(dir, 'w', 'x', { noWorktree: true, signals: new EventEmitter(), queryTimeout: 5000 });
+      const run = () => runWorkflow(dir, 'w', 'x', { noWorktree: true, signals: new EventEmitter(), queryTimeout: 30000 });
       await assert.rejects(run(), /daily limit reached: today's spend for this project is \$1500\.00 of \$1000\.00/);
       assert.equal(calls('run').length, 0);
 

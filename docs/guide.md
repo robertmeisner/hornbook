@@ -310,7 +310,7 @@ A move to a new major or minor version of an outside tool, such as Archon 0.13 t
 - **Project rules:** short rules every agent and workflow step must receive go in the policy in `harness.json`, for example `"policy": { "append": ["Database migrations need a rollback script."] }`. The project's own working instructions go in a committed `AGENTS.md`, with a `CLAUDE.md` that imports it (`@AGENTS.md`), which hb never writes.
 - **Grooming rules:** add your own as a `backlog-rules` component.
 - **Your checks:** set them in `harness.json` under `checks`.
-- **Time budgets for checks and test files:** set `testBudget: { "suiteSeconds": <n>, "fileSeconds": <n> }` in `harness.json`. The default profile sets 240 s for each check and leaves the per-file report off (`null`); this repository sets `"fileSeconds": 60`. `null` switches a report off. The verify output then prints `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s`, and `checks.json` records `durationMs`, `fileMs`, `slowCheck` and `slowFiles`. The report never fails a check. The per-file report works for Node's built-in test runner only, and adds its own `--test-reporter` options: a project whose check sets its own `--test-reporter`, or uses another runner, keeps `fileSeconds` at `null`.
+- **Time budgets for checks and test files:** set `testBudget: { "suiteSeconds": <n>, "fileSeconds": <n> }` in `harness.json`. The default profile sets 240 s for each check and leaves the per-file report off (`null`); this repository sets `"fileSeconds": 180`. `null` switches a report off. The verify output then prints `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s`, and `checks.json` records `durationMs`, `fileMs`, `slowCheck` and `slowFiles`. The report never fails a check. The per-file report works for Node's built-in test runner only, and adds its own `--test-reporter` options: a project whose check sets its own `--test-reporter`, or uses another runner, keeps `fileSeconds` at `null`.
 - **Spend limits:** see [Spend limits](#spend-limits).
 - **The model for each step:** see [Choosing the model for each step](#choosing-the-model-for-each-step).
 - **Jev for the two reading checks:** see [Jev mode](#jev-mode).
@@ -347,6 +347,16 @@ The defaults come from Archon's own record of the dev-harness runs, read on 2026
 - Runs that start together each check the daily limit at their own start and watch only their own spend, so together they can pass it by up to one run limit each.
 - A run whose last step crosses the daily limit is not blocked for it; the daily limit stops the next start.
 - Runs started from `hb ui` or the Archon command line are counted, but only `hb run` stops them.
+
+### Archon projects and probes
+
+Archon lists every folder it has registered as a project in its Web UI, and each Archon home keeps its own list. A probe, scratch or test run that starts Archon with your own home leaves its folder there, where it has to be removed by hand. So the harness works in three places:
+
+- Every probe, scratch or test run sets `ARCHON_HOME` to a folder of its own. The `hb-testing` skill says how, and the test suite does it for its own processes.
+- `hb run` and `hb run --check` block a run that registered a project while it went. [Archon projects left by runs](workflows.md#archon-projects-left-by-runs) describes the check.
+- `hb doctor` lists each Archon project whose folder is missing or lies in a temporary folder, with the action to take: remove it in the Archon Web UI, and give the probe or scratch run that registered it its own `ARCHON_HOME`. When the list cannot be read it prints `archon projects unavailable: <reason>`. A run started outside `hb run`, such as a coordinator's scratch run, is not blocked; `hb doctor` shows what it leaves behind only when its folder is gone or temporary.
+
+Archon 0.13.2 has no command to remove a project, so removal happens in the Web UI. A later `hb run --check` reads only Archon's current record, so once you remove a leftover, the run's verdict can change to `passed`. The verdict the run got first stays in `.harness/runs.jsonl` as a record. A run stopped by a signal records nothing until its first `hb run --check`, so a leftover removed before that check is never seen.
 
 ### Choosing the model for each step
 

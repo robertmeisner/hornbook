@@ -70,15 +70,28 @@ function archon() {
 
 // A finished harness-task run as Archon reports it: implement took implementMs, final-gate is gate.
 // seed adds three earlier 10-minute implement steps and one earlier run that saw the same slow step.
+// The baseline every stage starts from: a repository whose one commit holds the ledger that names rel-1. It is made once
+// per file and its .git copied into each project, which saves four git processes per stage.
+let baseRepo = null;
+function baselineRepo() {
+  if (baseRepo) return baseRepo;
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-base-'));
+  writeJson(path.join(dir, '.harness/ledger.json'), { release: 'rel-1', files: {}, preexisting: {}, reused: {} });
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'add', '.harness/ledger.json');
+  commitAs(dir, 'baseline', '.harness/ledger.json');
+  baseRepo = { git: path.join(dir, '.git'), commit: git(dir, 'rev-parse', 'HEAD') };
+  return baseRepo;
+}
+
 function stage({ improvement, stub = { improvement: { filed: true, task: 'DH-9' } }, implementMs = 40 * MIN, gate = 'completed', seed = true, projectSetting,
   release = 'rel-1' } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-'));
   const p = project(root, improvement, stub);
   // The project is a repository whose baseline commit holds the ledger naming the release, as a run's baseline does.
-  git(p, 'init', '-q', '-b', 'main');
-  git(p, 'add', '.harness/ledger.json');
-  commitAs(p, 'baseline', '.harness/ledger.json');
-  const baseline = git(p, 'rev-parse', 'HEAD');
+  const base = baselineRepo();
+  fs.cpSync(base.git, path.join(p, '.git'), { recursive: true });
+  const baseline = base.commit;
   if (projectSetting) writeJson(path.join(p, 'harness.json'), { name: 'p', version: '1.0.0', improvement: projectSetting });
   const wt = path.join(root, 'wt');
   fs.mkdirSync(wt);
@@ -201,9 +214,12 @@ test('a run whose provenance names a release that is missing or does not match w
   }
 });
 
+// The stale history is built once per file and copied for each test; each copy points its origin at its own remote.
+let staleRoot = null;
 // Origin's task branch holds rel-old while main and the project hold rel-1, the active release.
-function staleProject() {
-  const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-stale-'));
+function staleTemplate() {
+  if (staleRoot) return staleRoot;
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-stale-base-'));
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
   git(root, 'clone', '-q', remote, path.join(root, 'p'));
@@ -222,8 +238,19 @@ function staleProject() {
   git(p, 'push', '-q', 'origin', 'HEAD:main', 'HEAD:refs/heads/hb/task/DH-1');
   commit('rel-1');
   git(p, 'push', '-q', 'origin', 'HEAD:main');
+  staleRoot = root;
+  return root;
+}
+
+// A project for one test: a copy of the stale history, with its origin pointed at the copy's own remote.
+function staleProject() {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-stale-'));
+  fs.cpSync(staleTemplate(), root, { recursive: true });
+  const p = path.join(root, 'p');
+  git(p, 'remote', 'set-url', 'origin', path.join(root, 'remote.git'));
   return p;
 }
+
 const thrown = async (fn) => { try { await fn(); } catch (e) { return e; } assert.fail('expected a refusal'); };
 
 test('preflight refusals carry their code and runWorkflow records them, rethrowing the same message', async () => {

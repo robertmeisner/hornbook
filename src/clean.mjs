@@ -116,9 +116,9 @@ export function cleanPlan(project, { cwd = process.cwd() } = {}) {
       if (stage === undefined) return `task ${id} is not on the backlog`;
       if (stage !== 'DONE') return `task ${id} is ${stage}`;
     }
-    return kept.get(name) ?? null;
+    return name === defaultBranch ? "origin's default branch" : kept.get(name) ?? null;
   };
-  const isKept = (name) => name === defaultBranch || name === 'hb/backlog' || name.startsWith('hb/keep/') || keptReason(name) !== null;
+  const isKept = (name) => name === 'hb/backlog' || name.startsWith('hb/keep/') || keptReason(name) !== null;
   const targets = [...origin].filter(([name]) => isKept(name));
 
   // One git call per target: every hb ref whose tip the target contains.
@@ -177,7 +177,9 @@ export function cleanPlan(project, { cwd = process.cwd() } = {}) {
     (why ? keep : remove).push({ kind: 'branch', name, reason: why ?? `merged into ${mergedInto(sha)}`, sha });
   }
   const originPath = url.stdout.trim();
-  const localRemote = path.isAbsolute(originPath) && !originPath.includes('://') && inside(originPath, path.join(storeDir(), 'remotes'));
+  // A URL (scheme:// or scp-like host:path) is never the local remote; a path, relative ones too, is read against the project.
+  const isPath = !/^[a-z][a-z0-9+.-]*:\/\//i.test(originPath) && !/^[^/\\]{2,}:/.test(originPath);
+  const localRemote = isPath && inside(path.resolve(project, originPath), path.join(storeDir(), 'remotes'));
   for (const [name, sha] of [...origin].sort()) {
     if (!CANDIDATE.test(name)) continue;
     const why = branchRule(name, sha) ?? (localRemote ? null : 'origin is not the local remote');

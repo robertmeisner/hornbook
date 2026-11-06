@@ -141,5 +141,5 @@ test('AC 4: a build with a token outside archon.workflowSkills in implement is r
 });
 
 test('AC 12: the hb-archon skill lists the rules token', () => {
-  assert.match(fs.readFileSync(components('delivery') + '/skills/hb-archon/SKILL.md', 'utf8'), /\{\{skill-rules:NAME\}\}/);
+  assert.match(fs.readFileSync(path.join(components('delivery'), 'skills/hb-archon/SKILL.md'), 'utf8'), /\{\{skill-rules:name\}\}/);
 });

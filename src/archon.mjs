@@ -91,7 +91,10 @@ function stopMessage({ signal, id, status }, bin, log) {
   return `hb: run ${id} cancelled after ${signal}; Archon reports it ${status}; nothing recorded`;
 }
 
-const archonJson = (project, args) => JSON.parse(run(archonBin(project), [...args, '--json'], { env: archonEnv(), cwd: project }).stdout);
+// A status read is bounded by this, as the wait loop needs (a read that hangs fails and is retried).
+export const STATUS_READ_MS = 10000;
+// Every Archon call here is bounded: killed at the timeout, which fails the call. 120 s by default; status reads pass 10 s.
+const archonJson = (project, args, timeout = 120000) => JSON.parse(run(archonBin(project), [...args, '--json'], { env: archonEnv(), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
 
 // The release a run started on, from its provenance.json, and the surface ledger at the run's baseline commit. A run on
 // another release is checked against that release's installed copy and its baseline ledger; a run on the active release
@@ -109,11 +112,8 @@ function runRelease(project, provenance, baseline) {
   }
   const holds = base && base.release !== id ? [`provenance.json names release ${id} but the run's baseline ${baseline.slice(0, 12)} holds ${base.release}`] : [];
   const blocked = (problems) => ({ id, release: null, ledger: null, problems });
-  // A run with no recorded baseline commit (no checkout) keeps the active ledger as it is.
-  if (id === active.id) {
-    if (!base && baseline != null) return blocked([`release ${id} named in provenance.json has no readable ledger at the run's baseline`]);
-    return { id, release: active, ledger: base ? { files: {}, preexisting: {}, reused: {}, ...base } : readLedger(project), problems: holds };
-  }
+  // The named release is checked the same way whether or not it is active: its copy must hash as installed, and the
+  // baseline ledger at the run's commit must name it and match its copy. Missing evidence blocks the run.
   const found = readRelease(project, id);
   if (found.missing) return blocked([`release ${id} named in provenance.json is not installed in .harness/releases; not verified against another release`]);
   if (found.mismatch) return blocked([`release ${id} named in provenance.json does not match its content hash; not verified against another release`]);
@@ -160,7 +160,7 @@ export function projectLeaks(projects, { startedAt, completedAt, now, project })
 
 // The event log and a host-side hash check decide the verdict, not the agent-writable worktree.
 export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
-  const detail = archonJson(project, ['workflow', 'get', runId, '--verbose']);
+  const detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
   const logs = path.dirname(detail.transcript_path ?? '');
   const artifacts = path.join(path.dirname(logs), 'artifacts', 'runs', runId);
   const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
@@ -607,7 +607,7 @@ async function verifyAndRecord(project, runId, workflow, { actor, trustedId, rec
     const record = verifyRun(project, runId, workflow);
     if (workflow === ADJUDICATE) {
       if (digest === undefined) return { ...record, recorded: null, proposal: inspectProposal(record) };
-      return { ...record, recorded: confirmAdjudication(project, record, archonJson(project, ['workflow', 'get', runId]), actor, digest) };
+      return { ...record, recorded: confirmAdjudication(project, record, archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS), actor, digest) };
     }
     return { ...record, recorded: !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId) };
   }, lock);
@@ -624,7 +624,7 @@ export function todaySpend(project) {
 async function settle(project, runId, ms = 60000) {
   const end = Date.now() + ms;
   for (;;) {
-    const { status } = archonJson(project, ['workflow', 'get', runId]);
+    const { status } = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
     if (!ACTIVE.includes(status) || Date.now() > end) return status;
     await new Promise((r) => setTimeout(r, 2000));
   }
@@ -633,7 +633,7 @@ async function settle(project, runId, ms = 60000) {
 // Re-checks a run and, once it has ended, records its receipts. A run still going is reported as running, and nothing is
 // recorded. An adjudication run is inspected without --digest and confirmed only with the digest read during inspection.
 export async function checkRun(project, runId, actor, { digest, lock } = {}) {
-  const detail = archonJson(project, ['workflow', 'get', runId]);
+  const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
   if (digest !== undefined && detail.workflow_name !== ADJUDICATE) throw new Error(`--digest confirms only ${ADJUDICATE} runs; ${runId} is ${detail.workflow_name}`);
   if (ACTIVE.includes(detail.status)) return { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null };
   // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.

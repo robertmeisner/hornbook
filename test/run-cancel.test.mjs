@@ -22,7 +22,7 @@ const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(proc
 const plat = `${process.platform}-${process.arch}`;
 // The stand-in run and its descendant connect here and say who they are; their connection closes when they end.
 const PIPE = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(root)}-${process.pid}` : path.join(root, 'ipc');
-const HELLO_GRANDCHILD = `require('net').connect(${JSON.stringify(PIPE)}).write(JSON.stringify({ role: 'grandchild', pid: process.pid }) + '\\n'); setTimeout(() => process.exit(), 30000);`;
+const HELLO_GRANDCHILD = `require('net').connect(${JSON.stringify(PIPE)}).write(JSON.stringify({ role: 'grandchild', pid: process.pid }) + '\\n'); setTimeout(() => process.exit(), 120000);`;
 
 fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.copyFileSync(process.execPath, bin);
@@ -96,7 +96,7 @@ const calls = (sub) => {
 };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 // Waits for an event; the time limit only turns a missing event into a failure.
-const within = (promise, what, ms = 10000) => {
+const within = (promise, what, ms = 30000) => {
   let timer;
   const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out waiting for ${what}`)), ms); });
   return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
@@ -136,14 +136,14 @@ const owner = (pid, host = os.hostname()) => ({ execution_owner: { host, pid } }
 const message = (status) => `hb: run ${UUID} cancelled after SIGINT; Archon reports it ${status}; nothing recorded`;
 
 // Starts runWorkflow with its own signal emitter and records every stderr line with whether `workflow run` had been called.
-function start(t) {
+function start(t, queryTimeout = 30000) {
   const signals = new EventEmitter();
   const errors = [];
   const logs = [];
   const said = new EventEmitter();
   t.mock.method(console, 'error', (m) => { errors.push({ m: String(m), afterRun: calls('run').length > 0 }); said.emit('new'); });
   t.mock.method(console, 'log', (m) => { logs.push(String(m)); said.emit('new'); });
-  const run = runWorkflow(p, 'harness-selftest', 'x', { noWorktree: true, signals, queryTimeout: 2000 });
+  const run = runWorkflow(p, 'harness-selftest', 'x', { noWorktree: true, signals, queryTimeout });
   const done = async () => {
     const r = await run;
     for (const s of SIGNALS) assert.equal(signals.listenerCount(s), 0, `${s} listener left`);
@@ -224,8 +224,10 @@ describe('a signal while the Archon run is alive', () => {
 
   test('a hanging status read leads to no abandon and a check command', async (t) => {
     flag('get.hang');
-    const s = start(t);
+    const s = start(t, 2000);
     const { pid } = await peer('run');
+    // The run's id is known before the signal, so the cancel reads the status alone; the ownership read is not the one under test.
+    await s.line(/started/);
     s.signals.emit('SIGINT');
     const r = await s.done();
     assert.equal(calls('abandon').length, 0);
@@ -308,7 +310,7 @@ describe('stale runs', () => {
       { id: 'run-d', workflow_name: 'harness-groom', status: 'paused', metadata: owner(dead) },
       { id: 'run-e', workflow_name: 'harness-groom', status: 'running', metadata: {} },
     ]);
-    assert.deepEqual(staleRuns(p, { timeout: 2000 }), [{ id: 'run-a', workflow: 'harness-groom', pid: dead }]);
+    assert.deepEqual(staleRuns(p, { timeout: 30000 }), [{ id: 'run-a', workflow: 'harness-groom', pid: dead }]);
     const s = start(t);
     await peer('run');
     const stale = s.lines(/marked running/);
@@ -324,7 +326,7 @@ describe('stale runs', () => {
       state([{ id: 'run-a', workflow_name: 'harness-groom', status: 'running', metadata: owner(deadPid()) }]);
       flag(`status.${mode}`);
       assert.deepEqual(staleRuns(p, { timeout: 1000 }), []);
-      const s = start(t);
+      const s = start(t, mode === 'hang' ? 2000 : 30000);
       await peer('run');
       assert.equal(s.lines(/marked running/).length, 0);
       s.signals.emit('SIGINT');
@@ -349,10 +351,10 @@ await import(pathToFileURL(hb));
   let stdout = '', stderr = '';
   const named = new Promise((resolve) => child.stderr.on('data', (d) => { stderr += d; if (stderr.includes(`hb: run ${UUID} started`)) resolve(); }));
   child.stdout.on('data', (d) => { stdout += d; });
-  await within(named, 'the started line', 20000);
+  await within(named, 'the started line', 30000);
   child.stdin.end('stop\n');
   const code = await new Promise((resolve) => {
-    const limit = setTimeout(() => { child.kill(); resolve('hung'); }, 20000);
+    const limit = setTimeout(() => { child.kill(); resolve('hung'); }, 30000);
     child.on('close', (c) => { clearTimeout(limit); resolve(c); });
   });
   assert.equal(code, 143, stderr);

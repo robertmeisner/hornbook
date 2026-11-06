@@ -242,9 +242,11 @@ const numbered = (items) => items.map((i, n) => `${n + 1}. ${i.text}`).join('\n'
 const RUN_BLOCKS = [['description', 'Outcome'], ['scope', 'Scope'], ['excluded', 'Excluded'], ['acceptance', 'Acceptance criteria'], ['dod', 'Definition of done'], ['plan', 'Plan']];
 const runBlocks = (sections) => RUN_BLOCKS.map(([key, label]) => ({ key, text: `${label}:\n${SECTIONS[key].list ? numbered(sections[key]) : sections[key]}` }));
 
-// The message hb run hands a workflow for a backlog task: its normative content and the batch baseline the review must cover.
-export function runMessage({ id, version, title, sections }, { batchBaseline, notes } = {}) {
-  return [`Backlog task ${id} (version ${version.slice(0, 12)}): ${title}`, `Batch baseline: ${batchBaseline}`,
+// The message hb run hands a workflow for a backlog task: its normative content, the batch baseline and the review range
+// (origin/<integration>...HEAD: the task's own change since its merge base with the integration branch).
+export function runMessage({ id, version, title, sections }, { batchBaseline, integration, notes } = {}) {
+  return [`Backlog task ${id} (version ${version.slice(0, 12)}): ${title}`,
+    `Batch baseline: ${batchBaseline}\nReview range: origin/${integration}...HEAD`,
     ...runBlocks(sections).map((b) => b.text), notes ? `Coordinator notes: ${notes}` : ''].filter(Boolean).join('\n\n');
 }
 
@@ -264,11 +266,13 @@ export const SIZE_CLASSES = [
 ];
 const PLAN_STEP = /^\s*(\d+\.|-)\s/;
 
-// A task's size is its run message with a 40-character baseline stand-in and no notes. task: { id, version, title, sections,
-// paths? }; without paths of its own the front-matter paths of task.meta count, and 0 when there are none.
+// A task's size is its run message with a 40-character baseline stand-in, its integration branch (main when empty, as
+// preflightRun sends it) and no notes. task: { id, version, title, sections, paths?, integration? }; without its own
+// paths or integration, the front matter in task.meta counts; paths count 0 when there are none.
 export function taskSize(task, hb = {}) {
   const budget = runBudget(hb);
-  const chars = runMessage(task, { batchBaseline: '0'.repeat(40) }).length;
+  const integration = (task.integration ?? task.meta?.integration) || 'main';
+  const chars = runMessage(task, { batchBaseline: '0'.repeat(40), integration }).length;
   const largest = runBlocks(task.sections).map((b) => ({ section: SECTIONS[b.key].title, chars: b.text.length }))
     .sort((a, b) => b.chars - a.chars).slice(0, 3);
   const criteria = task.sections.acceptance.length;

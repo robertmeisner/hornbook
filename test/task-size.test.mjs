@@ -18,11 +18,11 @@ const sections = {
 const STUB = { id: 'T-1', version: 'f'.repeat(64), meta: { title: 'Stub task' }, sections };
 
 // The removed taskMessage of src/archon.mjs, kept as the expected value.
-function oldTaskMessage(show, status, extra) {
+function oldTaskMessage(show, status, extra, integration = 'main') {
   const s = show.sections;
   const list = (items) => items.map((i, n) => `${n + 1}. ${i.text}`).join('\n');
   return [`Backlog task ${show.id} (version ${show.version.slice(0, 12)}): ${show.meta.title}`,
-    `Batch baseline: ${status.batchBaseline}`, `Outcome:\n${s.description}`, `Scope:\n${s.scope}`, `Excluded:\n${s.excluded}`,
+    `Batch baseline: ${status.batchBaseline}\nReview range: origin/${integration}...HEAD`, `Outcome:\n${s.description}`, `Scope:\n${s.scope}`, `Excluded:\n${s.excluded}`,
     `Acceptance criteria:\n${list(s.acceptance)}`, `Definition of done:\n${list(s.dod)}`, `Plan:\n${s.plan}`, extra ? `Coordinator notes: ${extra}` : ''].filter(Boolean).join('\n\n');
 }
 
@@ -57,7 +57,7 @@ test('the harness-task run message is the removed taskMessage, byte for byte, wi
 
 test('taskSize measures the run message with a 40-character baseline and names the three largest sections', () => {
   const size = taskSize(STUB, {});
-  assert.equal(size.chars, runMessage(STUB, { batchBaseline: 'z'.repeat(40) }).length);
+  assert.equal(size.chars, runMessage(STUB, { batchBaseline: 'z'.repeat(40), integration: 'main' }).length);
   assert.equal(size.budget, 20000);
   assert.equal(size.over, false);
   assert.deepEqual(size.largest, [
@@ -68,6 +68,22 @@ test('taskSize measures the run message with a 40-character baseline and names t
   assert.equal(taskSize(STUB, { maxRunChars: size.chars }).over, false);
   assert.deepEqual(taskSize(STUB, { maxRunChars: size.chars - 1 }), { ...size, budget: size.chars - 1, over: true });
   for (const bad of [0, -1, 1.5, '20000', null]) assert.throws(() => taskSize(STUB, { maxRunChars: bad }), { message: 'hb.json maxRunChars must be a positive integer' }, String(bad));
+});
+
+test('taskSize measures the integration branch the message names: the flat field, then meta, and main when empty', () => {
+  const chars = (task) => taskSize(task, {}).chars;
+  const main = chars(STUB);
+  const branch = chars({ ...STUB, integration: 'hb/task/DH-2' });
+  // The range line names the branch, so a longer branch name adds exactly its extra characters.
+  assert.equal(branch - main, 'hb/task/DH-2'.length - 'main'.length);
+  assert.equal(branch, runMessage(STUB, { batchBaseline: '0'.repeat(40), integration: 'hb/task/DH-2' }).length);
+  assert.equal(chars({ ...STUB, meta: { title: 'Stub task', integration: 'hb/task/DH-2' } }), branch);
+  // New tasks are written with an empty integration; that is sized as main, which preflightRun sends.
+  assert.equal(chars({ ...STUB, integration: '' }), main);
+  assert.equal(chars({ ...STUB, meta: { title: 'Stub task', integration: '' } }), main);
+  // A flat field that is present wins over meta, as ?? reads it, and an empty one still sizes as main.
+  assert.equal(chars({ ...STUB, integration: 'main', meta: { title: 'Stub task', integration: 'hb/task/DH-2' } }), main);
+  assert.equal(chars({ ...STUB, integration: '', meta: { title: 'Stub task', integration: 'hb/task/DH-2' } }), main);
 });
 
 // Sets maxRunChars on the ledger with a plain commit, as a person editing hb.json would.

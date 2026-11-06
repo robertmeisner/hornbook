@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { checkRun, proposalRouteLine, runWorkflow, serve, installTools, updateCostRecord } from '../src/archon.mjs';
+import { checkRun, proposalRouteLine, runWorkflow, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { launchDetached } from '../src/detach.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
@@ -37,8 +38,11 @@ const USAGE = `hb <command> [--project dir]
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
   component remove|enable|disable <id>
   component set <id> <key> <json>
-  run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree]
-  run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts
+  run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
+                                        --detach starts the run in the background and prints its run id
+  run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
+  run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts;
+                                        a run still going is reported as running and nothing is recorded
   run harness-adjudicate --task ID [--subject task|code] --as host:name
                                         propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
@@ -75,6 +79,7 @@ const { values: opts, positionals } = parseArgs({
   options: {
     project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     'no-activate': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
+    detach: { type: 'boolean' }, wait: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, yes: { type: 'boolean' },
   },
 });
@@ -157,15 +162,37 @@ const commands = {
     console.log(`harness.json updated; run hb build to produce a candidate`);
   },
   async run() {
-    await recoverRelease(project);
     const actor = opts.as ?? process.env.HB_ACTOR;
+    const given = (k) => opts[k] !== undefined;
+    // Refusals come before any work: a run is started, checked or waited for, never two of these at once.
+    if (opts.detach && ['check', 'wait', 'digest'].some(given)) throw new Error('--detach starts a new run; it goes with neither --check, --wait nor --digest');
+    if (opts.wait !== undefined) {
+      const bad = ['check', 'digest', 'subject', 'task', 'branch', 'no-worktree'].filter(given);
+      if (bad.length) throw new Error(`--wait <run-id> does not go with ${bad.map((k) => `--${k}`).join(', ')}`);
+      if (!actor) throw new Error('--wait <run-id> needs --as host:name: the actor its receipts are recorded as');
+    }
     if (opts.digest !== undefined && !opts.check) throw new Error('--digest goes with --check <run-id>');
     if (opts.subject !== undefined && opts.check) throw new Error('--subject goes with a new run; --check takes the subject from the run');
-    const r = opts.check ? await checkRun(project, opts.check, actor, { digest: opts.digest })
-      : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
+    await recoverRelease(project);
+    if (opts.detach) {
+      const d = await launchDetached(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
+      if (d.error) { console.error(`hb: ${d.error}`); process.exitCode = 1; return; }
+      if (d.noWork) return console.log(d.noWork.message);
+      const { supervisorPid, ...started } = d.started;
+      return show(started);
+    }
+    const r = opts.wait !== undefined ? await waitRun(project, opts.wait, actor)
+      : opts.check ? await checkRun(project, opts.check, actor, { digest: opts.digest })
+        : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
     if (r.status === 'no-work') return console.log(r.message);
-    // A run stopped by a signal was cancelled in Archon; its receipts are not recorded.
-    if (r.verdict === 'cancelled') { console.error(r.message); process.exitCode = r.exitCode; return; }
+    // A run stopped by a signal was cancelled in Archon, or is left running by a wait; its receipts are not recorded.
+    if (r.verdict === 'cancelled' || r.verdict === 'interrupted') { console.error(r.message); process.exitCode = r.exitCode; return; }
+    if (r.verdict === 'stale') { console.error(r.message); process.exitCode = 1; return; }
+    if (r.verdict === 'running') {
+      show({ run: r.run, status: r.status, verdict: 'running', recorded: null });
+      console.error(`hb: run ${r.run} is ${r.status}; nothing is recorded yet; check it again later with: hb run --check ${r.run} --as <you>`);
+      return;
+    }
     const summary = {
       run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: { total: r.tokens.total, run: r.tokens.run },
       spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens }, stopped: r.stopped, recorded: r.recorded,
@@ -188,6 +215,7 @@ const commands = {
       return;
     }
     show(summary);
+    if (r.recorded?.unchanged) console.error(`already recorded: run ${r.run} was recorded before; this call added nothing`);
     costs();
     const delivery = r.recorded?.delivery;
     if (delivery?.outcome === 'refused') {

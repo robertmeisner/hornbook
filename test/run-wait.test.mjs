@@ -1,0 +1,226 @@
+// hb run --wait and --check on a run that is still going: progress with bounded reads, pause and resume, stale and
+// unsupervised reports, interruption that cancels nothing, a waited adjudication's proposal, and one record lock per run,
+// reclaimed only from a dead local holder. Tests wait on events the code emits, never on elapsed time.
+import { after, beforeEach, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { TEST_TMP } from './temp-root.mjs';
+import { standInSource } from './archon-stand-in.mjs';
+import { checkRun, waitRun, withRecordLock } from '../src/archon.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
+const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-wait-'));
+const home = path.join(root, 'home');
+const p = path.join(root, 'project');
+const STATE = path.join(root, 'state');
+const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
+const plat = `${process.platform}-${process.arch}`;
+const RECORD_REFS = () => spawnSync('git', ['for-each-ref', '--format=%(refname)', 'refs/hb/record'], { cwd: p, encoding: 'utf8' }).stdout.trim();
+
+fs.mkdirSync(path.dirname(bin), { recursive: true });
+fs.copyFileSync(process.execPath, bin);
+fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
+fs.mkdirSync(STATE, { recursive: true });
+spawnSync('git', ['init', '-q', '-b', 'main', p]);
+fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
+fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
+fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-selftest': ['x'], 'harness-adjudicate': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+const shim = path.join(root, 'shim.cjs');
+fs.writeFileSync(shim, standInSource({ STATE, PIPE: path.join(root, 'ipc'), UUID, HELLO_GRANDCHILD: '' }));
+const previous = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS'].map((k) => [k, process.env[k]]));
+Object.assign(process.env, { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` });
+after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+
+const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
+const unflag = (n) => fs.rmSync(path.join(STATE, n), { force: true });
+const runs = (list) => fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: list }));
+const run = (status, extra = {}) => ({ id: UUID, workflow_name: 'harness-selftest', status, metadata: {}, ...extra });
+const calls = (sub) => {
+  const f = path.join(STATE, 'argv.jsonl');
+  const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  return sub ? all.filter((a) => a[0] === sub) : all;
+};
+const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid;
+const runsLines = () => (fs.existsSync(path.join(p, '.harness/runs.jsonl')) ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+const FAST = { readMs: 3000, sleepMs: 50 };
+const quiet = { say: () => {} };
+
+// Progress lines from waitRun, and a way to wait for one: it resolves when the line is emitted, or at once if it already was.
+const progress = () => {
+  const lines = [];
+  const seen = new EventEmitter();
+  const say = (m) => { lines.push(m); seen.emit('line'); };
+  const next = (re) => new Promise((resolve) => {
+    const check = () => { const m = lines.find((x) => re.test(x)); if (m) { seen.off('line', check); resolve(m); } };
+    seen.on('line', check);
+    check();
+  });
+  return { say, next, lines };
+};
+
+beforeEach(() => {
+  fs.rmSync(STATE, { recursive: true, force: true });
+  fs.mkdirSync(STATE, { recursive: true });
+  runs([run('running')]);
+  fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
+  for (const ref of RECORD_REFS().split('\n').filter(Boolean)) spawnSync('git', ['update-ref', '-d', ref], { cwd: p });
+});
+
+describe('hb run --wait reports progress and ends when the run pauses or ends', () => {
+  test('progress lines come while the run goes, then the run is recorded as --check does', async () => {
+    const log = progress();
+    const wait = waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, say: log.say });
+    const first = await log.next(/running/);
+    assert.match(first, /^hb: run abcdef01-.* running; UNSUPERVISED \(no detached supervisor started this run\); its spend limit is not enforced here; nothing is cancelled$/);
+    runs([run('completed')]);
+    const r = await wait;
+    assert.equal(r.status, 'completed');
+    assert.equal(r.verdict, 'blocked');
+    assert.equal(calls('cancel').length, 0, 'a wait cancels nothing');
+    assert.equal(RECORD_REFS(), '', 'the record lock is released');
+  });
+
+  test('a hung status read keeps progress going; SIGINT ends the wait within the read bound, cancels nothing and says the run continues', async () => {
+    flag('get.hang');
+    const log = progress();
+    const sig = new EventEmitter();
+    const started = Date.now();
+    const wait = waitRun(p, UUID, 'claude:wait', { signals: sig, ...FAST, say: log.say });
+    await log.next(/status not read/);
+    sig.emit('SIGINT');
+    const r = await wait;
+    assert.ok(Date.now() - started < 12000, 'the wait ends within the bound of the status read in progress');
+    assert.equal(r.verdict, 'interrupted');
+    assert.equal(r.exitCode, 130);
+    assert.match(r.message, new RegExp(`^hb: SIGINT received; run ${UUID} is not reported and keeps going; nothing cancelled; wait again with: hb run --wait ${UUID} --as claude:wait$`));
+    assert.equal(calls('cancel').length, 0);
+    assert.equal(calls('abandon').length, 0);
+  });
+
+  test('an interrupted wait cancels nothing, and a later wait picks the run up with the same result', async () => {
+    flag('get.hang');
+    const log = progress();
+    const sig = new EventEmitter();
+    const wait = waitRun(p, UUID, 'claude:wait', { signals: sig, ...FAST, say: log.say });
+    await log.next(/status not read/);
+    sig.emit('SIGINT');
+    assert.equal((await wait).verdict, 'interrupted');
+    unflag('get.hang');
+    runs([run('completed')]);
+    const again = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet });
+    assert.equal(again.status, 'completed');
+    assert.equal(again.verdict, 'blocked');
+    assert.equal(calls('cancel').length, 0);
+  });
+
+  test('a pause ends the wait with status paused and records nothing; after the decision the next wait returns the run result', async () => {
+    runs([run('paused')]);
+    const first = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet });
+    assert.equal(first.status, 'paused');
+    assert.equal(first.verdict, 'paused');
+    assert.equal(first.recorded, null);
+    assert.equal(RECORD_REFS(), '');
+    runs([run('completed')]);
+    const second = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet });
+    assert.equal(second.status, 'completed');
+    assert.equal(second.verdict, 'blocked');
+    assert.equal(calls('cancel').length, 0);
+  });
+
+  test('a run whose owner process on this machine has gone is reported stale, with the abandon command', async () => {
+    runs([run('running', { metadata: { execution_owner: { host: os.hostname(), pid: deadPid() } } })]);
+    const r = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet });
+    assert.equal(r.verdict, 'stale');
+    assert.equal(r.exitCode, 1);
+    assert.match(r.message, /is marked running but its owner, process \d+ on this machine, has gone; release it with: ".*" workflow abandon abcdef01-/);
+  });
+
+  test('check on a run still going reports running at once and records nothing', async () => {
+    const r = await checkRun(p, UUID, 'claude:check');
+    assert.equal(r.verdict, 'running');
+    assert.equal(r.recorded, null);
+    assert.ok(!fs.existsSync(path.join(p, '.harness/runs.jsonl')));
+  });
+
+  test('a waited harness-adjudicate run prints only its proposal bytes on stdout, with the digest of inspection on stderr, and records nothing', () => {
+    const proposal = Buffer.from('{"dispositions":[]}\n');
+    const art = path.join(root, 'artifacts/runs', UUID);
+    fs.mkdirSync(art, { recursive: true });
+    fs.writeFileSync(path.join(art, 'proposal.json'), proposal);
+    runs([{ id: UUID, workflow_name: 'harness-adjudicate', status: 'completed', metadata: {}, user_message: 'DH-1 task', working_path: p,
+      transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), nodes: [{ nodeId: 'x', state: 'completed' }] }]);
+    const digest = createHash('sha256').update(proposal).digest('hex');
+    const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--wait', UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8' });
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.equal(cli.stdout, proposal.toString(), 'stdout is exactly the proposal bytes');
+    assert.match(cli.stderr, new RegExp(`sha256 ${digest}`));
+    // Only the verification line is written; no receipt is recorded for an adjudication, and the lock is released.
+    assert.equal(runsLines().filter((l) => l.run === UUID).length, 1);
+    assert.equal(RECORD_REFS(), '');
+  });
+});
+
+describe('one record lock per run', () => {
+  const holder = (pid, host = os.hostname()) => {
+    const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: p, input: JSON.stringify({ host, pid, token: 'x', at: new Date().toISOString() }) + '\n', encoding: 'utf8' }).stdout.trim();
+    const ok = spawnSync('git', ['update-ref', `refs/hb/record/${UUID}`, blob, '0'.repeat(40)], { cwd: p }).status === 0;
+    assert.ok(ok, 'the test made its holder');
+    return blob;
+  };
+  const finished = () => runs([run('completed')]);
+
+  test('a lock left by a process that is gone is reclaimed, the run is recorded once and no lock remains', async () => {
+    holder(deadPid());
+    finished();
+    const r = await checkRun(p, UUID, 'claude:check', { lock: { waitMs: 3000, pollMs: 20, say: () => {} } });
+    assert.equal(r.verdict, 'blocked');
+    assert.equal(runsLines().filter((l) => l.run === UUID && l.verdict).length, 1);
+    assert.equal(RECORD_REFS(), '');
+  });
+
+  test('a lock held by a live process on this machine is never removed; the caller refuses with nothing recorded', async () => {
+    const blob = holder(process.pid);
+    finished();
+    await assert.rejects(checkRun(p, UUID, 'claude:check', { lock: { waitMs: 200, pollMs: 20, say: () => {} } }), /is being recorded by process \d+ on .*; waited 60 seconds; nothing recorded/);
+    assert.ok(RECORD_REFS().includes(`refs/hb/record/${UUID}`), 'the lock is still there');
+    assert.equal(spawnSync('git', ['cat-file', '-t', blob], { cwd: p, encoding: 'utf8' }).stdout.trim(), 'blob');
+    assert.ok(!fs.existsSync(path.join(p, '.harness/runs.jsonl')), 'nothing recorded');
+  });
+
+  test('a lock held by another host, or whose blob cannot be read, is never removed', async () => {
+    holder(deadPid(), 'another-host');
+    finished();
+    await assert.rejects(checkRun(p, UUID, 'claude:check', { lock: { waitMs: 150, pollMs: 20, say: () => {} } }), /nothing recorded/);
+    assert.ok(RECORD_REFS().includes(`refs/hb/record/${UUID}`));
+    spawnSync('git', ['update-ref', '-d', `refs/hb/record/${UUID}`], { cwd: p });
+    // A blob that is not JSON: the ref holds it, and no holder can be read from it.
+    const junk = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: p, input: 'not json\n', encoding: 'utf8' }).stdout.trim();
+    spawnSync('git', ['update-ref', `refs/hb/record/${UUID}`, junk, '0'.repeat(40)], { cwd: p });
+    await assert.rejects(checkRun(p, UUID, 'claude:check', { lock: { waitMs: 150, pollMs: 20, say: () => {} } }), /nothing recorded/);
+    assert.ok(RECORD_REFS().includes(`refs/hb/record/${UUID}`));
+  });
+
+  test('two callers on one run are serialised: the second waits for the first, and says so', async () => {
+    const order = [];
+    const log = progress();
+    let enter;
+    const entered = new Promise((r) => { enter = r; });
+    let leave;
+    const leaving = new Promise((r) => { leave = r; });
+    const first = withRecordLock(p, UUID, async () => { order.push('first in'); enter(); await leaving; order.push('first out'); }, { pollMs: 20, say: log.say });
+    await entered;
+    const second = withRecordLock(p, UUID, async () => { order.push('second in'); }, { pollMs: 20, say: log.say });
+    await log.next(/waiting for the record lock of run abcdef01-/);
+    leave();
+    await Promise.all([first, second]);
+    assert.deepEqual(order, ['first in', 'first out', 'second in']);
+    assert.equal(log.lines.length, 1, 'it says so once');
+    assert.equal(RECORD_REFS(), '');
+  });
+});

@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
-import { hashFile } from '../src/util.mjs';
+import { hashFile, treeHash, walk } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATES = ['provenance', 'verify', 'final-gate'];
@@ -21,6 +21,16 @@ function project() {
   fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
   fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
   fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-task': GATES }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+  // The release copy holds the harness files the ledger names, as a build copies them, and its content hash is its folder's.
+  // A run that names this release is checked against it and against the baseline ledger, as an installed release is.
+  const relDir = path.join(p, '.harness/releases/test');
+  for (const f of git(p, 'ls-files', '.harness/bin').split('\n').filter(Boolean)) {
+    const dest = path.join(relDir, 'bin', f.slice('.harness/bin/'.length));
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(p, f), dest);
+  }
+  const relJson = JSON.parse(fs.readFileSync(path.join(relDir, 'release.json'), 'utf8'));
+  fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ ...relJson, skills: {}, content: treeHash(relDir, walk(relDir).filter((x) => x !== 'release.json')) }));
   // The task branches are cut from main, so main holds the active release and the run's surfaces are unchanged.
   const preexisting = Object.fromEntries(git(p, 'ls-files', '.harness/bin').split('\n').map((f) => [f, hashFile(path.join(p, f))]));
   fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, reused: {}, preexisting }));
@@ -62,7 +72,7 @@ function project() {
     fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ task: `Backlog task ${provenance} (version x): Task`, release: 'test', baseline: git(p, 'rev-parse', from) }));
     fs.writeFileSync(path.join(art, 'reviews/1.json'), JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
     const states = { ...Object.fromEntries(GATES.map((g) => [g, 'completed'])), 'review-r1': 'completed', ...nodes };
-    fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt,
+    fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt, checkout_baseline: { commit: git(p, 'rev-parse', from) },
       transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, runs: [],
       nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}' } : {}) })) }));
     return { run, head };

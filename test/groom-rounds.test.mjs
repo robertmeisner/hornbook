@@ -268,7 +268,7 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
   const shim = path.join(root, 'archon-fixture.cjs');
   writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);
   process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
-  const runWith = (runId, art, nodes, baseline) => {
+  const runWith = (runId, art, nodes, baseline = testBase) => {
     fs.cpSync(art, path.join(root, 'artifacts/runs', runId), { recursive: true });
     const checkout = baseline ? { checkout_baseline: { commit: baseline } } : {};
     writeJson(detail, { status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${runId}.jsonl`), nodes, ...checkout });
@@ -295,6 +295,20 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
     fs.writeFileSync(ledger, active);
     return sh('rev-parse', 'HEAD');
   };
+  // The active release as the build records it: its folder hashes to its content, and a baseline commit holds the ledger
+  // that activating it records (no harness files, so it is empty). A run that names it is checked against both.
+  const activeRelease = (extra = {}) => {
+    const dir = path.join(p, '.harness/releases/test');
+    const files = walk(dir).filter((f) => f !== 'release.json' && f !== 'harness.lock.json');
+    writeJson(path.join(dir, 'release.json'), { ...release, skills: {}, ...extra, content: treeHash(dir, files) });
+  };
+  activeRelease();
+  sh('init', '-q', '-b', 'main');
+  writeJson(path.join(p, '.harness/ledger.json'), { release: 'test', files: {}, preexisting: {}, reused: {} });
+  sh('add', '.harness/ledger.json');
+  sh('commit', '-qm', 'baseline on test');
+  const testBase = sh('rev-parse', 'HEAD');
+  writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   try {
     const real = runWith(RUN, FIXTURE, fixtureNodes());
     assert.equal(real.verdict, 'blocked');
@@ -307,7 +321,7 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
     assert.deepEqual(fixed.problems, []);
     assert.equal(fixed.verdict, 'passed');
     // Sessions are checked against the release the run's provenance names, not the active one.
-    writeJson(path.join(p, '.harness/releases/test/release.json'), { ...release, sessions: { 'harness-groom': { 'draft-r2': { resume: 'draft-r1' } } } });
+    activeRelease({ sessions: { 'harness-groom': { 'draft-r2': { resume: 'draft-r1' } } } });
     sh('init', '-q', '-b', 'main');
     const baselines = {
       'old-none': olderRelease('old-none'),
@@ -341,7 +355,7 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
 
 const sizeOfFile = (f) => {
   const p = parseTask(fs.readFileSync(f, 'utf8'));
-  return taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, sections: p.sections, paths: p.meta.paths }, {});
+  return taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, sections: p.sections, paths: p.meta.paths, integration: p.meta.integration }, {});
 };
 const PROPOSAL_SIZE = sizeOfFile(path.join(FIXTURE, 'proposal.md'));
 // A child draft of the fixture proposal: id <task id>.<k>, with `extra` characters added to its Description.

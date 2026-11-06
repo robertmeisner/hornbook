@@ -82,7 +82,74 @@ export function buildModel(files, order) {
     } catch (e) { errors.push(`${name}: ${e.message}`); }
   }
   for (const list of receipts.values()) list.sort((a, b) => a.order - b.order);
-  return { tasks, receipts, errors, versions, config, hb };
+  return { tasks, receipts, errors, versions, config, hb, ...linkTasks(tasks) };
+}
+
+// Parent links from `parent_task_id`. A link to a missing task, a link on a parent loop and a link into one are dropped,
+// so loop members stay leaves; each is a problem for groom. `parentLoops` maps every task of a strongly connected
+// component of the leaf-dependency and parent-child graph that has more than one task and contains a parent to that
+// component's sorted ids (one shared array): dependencies inside it are cycles, whatever task derivation starts from.
+function linkTasks(tasks) {
+  const linkProblems = [];
+  const link = new Map();
+  for (const t of tasks.values()) {
+    const p = String(t.meta.parent_task_id ?? '').trim();
+    if (!p) continue;
+    if (tasks.has(p)) link.set(t.id, p);
+    else linkProblems.push({ task: t.id, message: `parent ${p} does not exist` });
+  }
+  // Each task has one parent at most, so a walk along the links either ends or runs into exactly one loop.
+  const onLoop = new Set();
+  const seen = new Set();
+  for (const start of [...link.keys()].sort()) {
+    const walk = [];
+    let x = start;
+    while (link.has(x) && !seen.has(x)) { seen.add(x); walk.push(x); x = link.get(x); }
+    if (walk.includes(x)) for (const m of walk.slice(walk.indexOf(x))) onLoop.add(m);
+  }
+  for (const m of [...onLoop].sort()) {
+    const loop = [m];
+    for (let x = link.get(m); x !== m; x = link.get(x)) loop.push(x);
+    linkProblems.push({ task: m, message: `parent cycle: ${[...loop, m].join(' -> ')}` });
+  }
+  const parents = new Map();
+  for (const [child, parent] of link) {
+    if (onLoop.has(child)) continue;
+    if (onLoop.has(parent)) linkProblems.push({ task: child, message: `parent ${parent} is in a parent cycle; the link is ignored` });
+    else parents.set(child, parent);
+  }
+  const children = new Map();
+  const ordinal = (id) => tasks.get(id).meta.ordinal ?? 1e9;
+  for (const [child, parent] of parents) children.set(parent, [...(children.get(parent) ?? []), child]);
+  for (const list of children.values()) list.sort((a, b) => ordinal(a) - ordinal(b) || (a < b ? -1 : 1));
+
+  // Tarjan's algorithm without recursion: a parent's edges go to its children, a leaf's to its existing dependencies.
+  const edges = (id) => children.get(id) ?? (tasks.get(id).meta.dependencies ?? []).filter((d) => tasks.has(d));
+  const parentLoops = new Map();
+  const index = new Map(), low = new Map(), onStack = new Set(), stack = [];
+  for (const root of [...tasks.keys()].sort()) {
+    if (index.has(root)) continue;
+    const work = [[root, 0]];
+    while (work.length) {
+      const frame = work[work.length - 1];
+      const [v, i] = frame;
+      if (i === 0) { index.set(v, index.size); low.set(v, index.get(v)); stack.push(v); onStack.add(v); }
+      const next = edges(v)[i];
+      if (next !== undefined) {
+        frame[1]++;
+        if (!index.has(next)) work.push([next, 0]);
+        else if (onStack.has(next)) low.set(v, Math.min(low.get(v), index.get(next)));
+        continue;
+      }
+      work.pop();
+      if (work.length) { const u = work[work.length - 1][0]; low.set(u, Math.min(low.get(u), low.get(v))); }
+      if (low.get(v) !== index.get(v)) continue;
+      const comp = [];
+      for (let w; w !== v;) { w = stack.pop(); onStack.delete(w); comp.push(w); }
+      if (comp.length > 1 && comp.some((c) => children.has(c))) { comp.sort(); for (const c of comp) parentLoops.set(c, comp); }
+    }
+  }
+  return { parents, children, linkProblems, parentLoops };
 }
 
 // --- identity ---
@@ -293,6 +360,19 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   if (!task) throw new Error(`no task ${id}`);
   if (stack.has(id)) return { stage: 'REFINING', cycle: true, gates: [] };
   stack.add(id);
+  const parent = model.parents.get(id) ?? null;
+  const kids = model.children.get(id);
+  // A parent's stage is its earliest child's; its own dependencies and receipts do not move it.
+  if (kids) {
+    const children = kids.map((c) => ({ id: c, stage: deriveTask(model, c, { repo, memo, stack, ledgerOnly }).stage }));
+    const { ignored, paused } = countedReceipts(model, id);
+    const stage = children.reduce((s, c) => (STAGE[c.stage] < STAGE[s] ? c.stage : s), 'DONE');
+    const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: task.version, gates: [], claim: null, released: null, superseded: [], ignored,
+      batchBaseline: null, reviewedHead: null, inputs: {}, open: { task: [], code: [] }, parent, children };
+    stack.delete(id);
+    memo.set(id, result);
+    return result;
+  }
   const ask = () => (model.ask ??= asker(repo));
   const list = model.receipts.get(id) ?? [];
   const globals = model.receipts.get('*') ?? [];
@@ -367,6 +447,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       for (const dep of ledgerOnly ? [] : task.meta.dependencies ?? []) {
         if (of('dependency-override', (r) => r.dependency === dep).length) continue;
         if (!model.tasks.has(dep)) { reasons.push(`dependency ${dep} does not exist`); continue; }
+        if (model.parentLoops.has(id) && model.parentLoops.get(dep) === model.parentLoops.get(id)) { reasons.push(`dependency ${dep} is in a cycle`); continue; }
         const d = deriveTask(model, dep, { repo, memo, stack });
         if (d.stage !== 'DONE') reasons.push(`dependency ${dep} is ${d.cycle ? 'in a cycle' : d.stage}`);
       }
@@ -477,7 +558,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
   const worked = list.some((r) => r.type !== 'migrated') || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
-  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, claim: claim && summarizeClaim(claim), released: released && summarizeClaim(released), superseded, ignored, batchBaseline, reviewedHead, inputs, open, ...(probe && { probe: probeResult }) };
+  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, claim: claim && summarizeClaim(claim), released: released && summarizeClaim(released), superseded, ignored, batchBaseline, reviewedHead, inputs, open, parent, children: [], ...(probe && { probe: probeResult }) };
   stack.delete(id);
   memo.set(id, result);
   return result;
@@ -506,20 +587,31 @@ const reopenReason = (id, own, versionChanged) => (own.some((a) => a.type === 'o
   : own.some((a) => a.type === 'release' && a.counted && !a.finished) ? 'unfinished release' : null);
 
 // Decides which stage changes a write may make. `before` and `after` map task ids to stages; tasks missing from
-// either side are new or gone and not compared. Returns every change with its reason (null when forward) and the refused ones.
-export function stageGuard({ before, after, ids, added, versionChanged = new Set(), dependencies = new Map() }) {
+// either side are new or gone and not compared. `children` holds each compared task's child ids before and after.
+// Returns every change with its reason (null when forward) and the refused ones.
+export function stageGuard({ before, after, ids, added, versionChanged = new Set(), dependencies = new Map(), children = { before: new Map(), after: new Map() } }) {
   const changes = [];
+  const kids = (id) => [...new Set([...(children.before.get(id) ?? []), ...(children.after.get(id) ?? [])])];
+  const sameKids = (id) => [...(children.before.get(id) ?? [])].sort().join() === [...(children.after.get(id) ?? [])].sort().join();
   for (const id of [...ids].sort()) {
     const [from, to] = [before.get(id), after.get(id)];
     if (!from || !to || from === to) continue;
     const back = STAGE[to] < STAGE[from];
-    const reason = back ? reopenReason(id, added.filter((a) => a.task === id), versionChanged) : null;
+    const reason = !back ? null : reopenReason(id, added.filter((a) => a.task === id), versionChanged) ?? (sameKids(id) ? null : 'children changed');
     changes.push({ task: id, from, to, reason, back });
   }
-  // A dependent that moved back because a (transitive) dependency was explicitly reopened is allowed too.
-  const reopened = new Set(changes.filter((c) => c.back && c.reason).map((c) => c.task));
-  const dependsOnReopened = (id, seen = new Set()) => (dependencies.get(id) ?? []).some((d) => !seen.has(d) && (seen.add(d), reopened.has(d) || dependsOnReopened(d, seen)));
-  for (const c of changes) if (c.back && !c.reason && dependsOnReopened(c.task)) c.reason = 'dependency reopened';
+  // A task that moved back because a child or a (transitive) dependency was explicitly reopened is allowed too; each
+  // allowed reopen can allow another, up nested parents and along dependencies.
+  for (let grew = true; grew;) {
+    grew = false;
+    const reopened = new Set(changes.filter((c) => c.back && c.reason).map((c) => c.task));
+    const dependsOnReopened = (id, seen = new Set()) => (dependencies.get(id) ?? []).some((d) => !seen.has(d) && (seen.add(d), reopened.has(d) || dependsOnReopened(d, seen)));
+    for (const c of changes) {
+      if (!c.back || c.reason) continue;
+      c.reason = kids(c.task).some((k) => reopened.has(k)) ? 'child reopened' : dependsOnReopened(c.task) ? 'dependency reopened' : null;
+      if (c.reason) grew = true;
+    }
+  }
   const types = [...new Set(added.map((a) => a.type))].sort();
   return {
     changes: changes.map(({ back, ...c }) => c),
@@ -527,8 +619,8 @@ export function stageGuard({ before, after, ids, added, versionChanged = new Set
   };
 }
 
-// What stageGuard compares for one write: the tasks it touches and their dependents (every task for a "*" receipt other
-// than a delegation),
+// What stageGuard compares for one write: the tasks it touches, their ancestors before and after it and their
+// dependents, until that set stops growing (every task for a "*" receipt other than a delegation),
 // the receipts it adds, as counted in the model after it, and the tasks whose version it changes.
 // `derive(model, id)` gives the derived task; write() passes the models' own derivation.
 export function guardInput(before, after, changes, derive = (m, id) => (m.derived ? m.derived(id) : deriveTask(m, id))) {
@@ -555,13 +647,17 @@ export function guardInput(before, after, changes, derive = (m, id) => (m.derive
     }
     for (const m of [before, after]) for (const t of m.tasks.values()) if (t.file === f) touched.add(t.id);
   }
-  const dependencies = new Map([...after.tasks.values()].map((t) => [t.id, t.meta.dependencies ?? []]));
+  // A parent's own dependencies do not move it.
+  const dependencies = new Map([...after.tasks.values()].map((t) => [t.id, after.children.has(t.id) ? [] : t.meta.dependencies ?? []]));
   const ids = new Set(everyTask ? [...before.tasks.keys(), ...after.tasks.keys()] : touched);
   for (let grew = !everyTask; grew;) {
     grew = false;
-    for (const [id, deps] of dependencies) if (!ids.has(id) && deps.some((d) => ids.has(d))) { ids.add(id); grew = true; }
+    const add = (id) => { if (id && !ids.has(id)) { ids.add(id); grew = true; } };
+    for (const id of [...ids]) { add(before.parents.get(id)); add(after.parents.get(id)); }
+    for (const [id, deps] of dependencies) if (deps.some((d) => ids.has(d))) add(id);
   }
   const stages = (m) => new Map([...ids].filter((id) => m.tasks.has(id)).map((id) => [id, derive(m, id).stage]));
+  const kids = (m) => new Map([...ids].map((id) => [id, m.children.get(id) ?? []]));
   const versionChanged = new Set([...ids].filter((id) => before.tasks.has(id) && after.tasks.has(id) && before.tasks.get(id).version !== after.tasks.get(id).version));
-  return { before: stages(before), after: stages(after), ids, added, versionChanged, dependencies };
+  return { before: stages(before), after: stages(after), ids, added, versionChanged, dependencies, children: { before: kids(before), after: kids(after) } };
 }

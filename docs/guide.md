@@ -356,7 +356,7 @@ Archon lists every folder it has registered as a project in its Web UI, and each
 - `hb run` and `hb run --check` block a run that registered a project while it went. [Archon projects left by runs](workflows.md#archon-projects-left-by-runs) describes the check.
 - `hb doctor` lists each Archon project whose folder is missing or lies in a temporary folder, with the action to take: remove it in the Archon Web UI, and give the probe or scratch run that registered it its own `ARCHON_HOME`. When the list cannot be read it prints `archon projects unavailable: <reason>`. A run started outside `hb run`, such as a coordinator's scratch run, is not blocked; `hb doctor` shows what it leaves behind only when its folder is gone or temporary.
 
-Archon 0.13.2 has no command to remove a project, so removal happens in the Web UI. Removing a leftover does not change a run's verdict: a later `hb run --check` repeats the project line that the run recorded, so the run stays blocked. A run stopped by a signal records nothing until its first `hb run --check`, so a leftover removed before that check is not seen.
+Archon 0.13.2 has no command to remove a project, so removal happens in the Web UI. A later `hb run --check` reads only Archon's current record, so once you remove a leftover, the run's verdict can change to `passed`. The verdict the run got first stays in `.harness/runs.jsonl` as a record. A run stopped by a signal records nothing until its first `hb run --check`, so a leftover removed before that check is never seen.
 
 ### Choosing the model for each step
 

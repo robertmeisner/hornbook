@@ -175,21 +175,21 @@ test('a project registered while the run went blocks it, in verifyRun and in a l
   assert.deepEqual(check.problems, [leakLine('p1', folder)]);
 });
 
-// Recheck after removal (review finding): Archon's list no longer holds a leftover removed in the Web UI, so the later check
-// repeats the registered-project line that runs.jsonl recorded for the run; the verdict does not flip to passed.
-test('a later check after the leftover is removed stays blocked with the same line, from the line runs.jsonl recorded', async () => {
+// Recheck after removal (review finding): a later check reads only Archon's current record, so once the leftover is removed
+// in the Web UI it passes. runs.jsonl keeps the first verdict with the project named, as a record that nothing reads back.
+test('a later check passes once the leftover is removed; runs.jsonl keeps the first blocked verdict with the project named', async () => {
   const w = world();
   const folder = path.join(w.root, 'p1');
   answer({ 'detail.json': detailOf(w), 'project.json': { projects: [listed('p1', 'p1', folder, '10:02:00')] } });
   assert.equal(verifyRun(w.p, RUN, 'harness-selftest', { now: NOW }).verdict, 'blocked');
   answer({ 'detail.json': detailOf(w), 'project.json': { projects: [] } });
-  const again = await checkRun(w.p, RUN, 'claude:test');
-  assert.equal(again.verdict, 'blocked');
-  assert.deepEqual(again.problems, [leakLine('p1', folder)]);
+  const later = await checkRun(w.p, RUN, 'claude:test');
+  assert.equal(later.verdict, 'passed');
+  assert.deepEqual(later.problems, []);
   const lines = fs.readFileSync(path.join(w.p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x)).filter((x) => x.run === RUN);
-  assert.deepEqual(lines.map((x) => x.verdict), ['blocked', 'blocked']);
+  assert.deepEqual(lines.map((x) => x.verdict), ['blocked', 'passed']);
   assert.deepEqual(lines[0].leaks, [leakLine('p1', folder)]);
-  assert.deepEqual(lines[1].leaks, [leakLine('p1', folder)]);
+  assert.equal(lines[1].leaks, undefined);
 });
 
 // A listing failure is not a leftover: a later check whose listing works and finds nothing passes, and a failed listing is

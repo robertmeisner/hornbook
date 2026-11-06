@@ -116,17 +116,21 @@ test('a launch whose Archon child fails to start is removed with its base branch
   assert.equal(code(() => launch(p)), 'launched');
 });
 
-test('only an unfinished run blocks a new launch; one refused before its intent does not', () => {
+test('a finished or finally refused journal does not block a new launch; every unfinished one does, retryable or not', () => {
   const p = project();
-  const write = (name, j) => fs.writeFileSync(path.join(p.dir, '.harness/integration', `${name}.json`), JSON.stringify({ v: 1, task: 'DH-9', launch: name, run: name, ...j }));
-  fs.mkdirSync(path.join(p.dir, '.harness/integration'), { recursive: true });
+  const dir = path.join(p.dir, '.harness/integration');
+  const write = (name, j) => fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify({ v: 1, task: 'DH-9', launch: name, run: name, ...j }));
+  const reset = () => { fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true }); };
+  fs.mkdirSync(dir, { recursive: true });
   write('done', { phase: 'done' });
   write('final', { phase: 'refused', refusal: { code: 'fast-forward', kind: 'final', from: 'running' } });
-  write('early', { phase: 'refused', refusal: { code: 'permission', kind: 'retry', from: 'checked' } });
   write('other', { task: 'DH-10', phase: 'intent' });
   assert.equal(code(() => launch(p)), 'launched');
-  fs.rmSync(path.join(p.dir, '.harness/integration'), { recursive: true });
-  fs.mkdirSync(path.join(p.dir, '.harness/integration'), { recursive: true });
+  // A retryable refusal before the intent still blocks: hb run --check may finish that run, so a second one must not start.
+  reset();
+  write('early', { phase: 'refused', refusal: { code: 'permission', kind: 'retry', from: 'checked' } });
+  assert.equal(code(() => launch(p)), 'run-unfinished');
+  reset();
   write('late', { phase: 'refused', refusal: { code: 'ambiguous-update', kind: 'hold', from: 'intent' } });
   assert.equal(code(() => launch(p)), 'run-unfinished');
 });

@@ -1,9 +1,12 @@
 // How a harness-integrate run is bound and judged: failed gates, a message Archon did not record as pinned, a run
 // found only in Archon's listing, and a launch that started no run (fixture evidence only).
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import { git } from './backlog-helpers.mjs';
-import { check, fixture, hb, integrate, journal, journalFiles, originMain, refusal, runs, useArchon, verifies } from './integrate-helpers.mjs';
+import { REFUSALS } from '../src/integrate.mjs';
+import { check, COORD, fixture, hb, integrate, journal, journalFiles, originMain, refusal, ROOT, runs, useArchon, verifies } from './integrate-helpers.mjs';
 
 test('a run whose candidate gate failed is refused as run-failed and never re-judged', async () => {
   const p = fixture();
@@ -47,4 +50,24 @@ test('hb exits non-zero with the refusal code and the journal path', () => {
   assert.equal(other.status, 1);
   assert.match(other.stderr, /integrate refused \[not-authorized\]: codex:w1 is not the coordinator/);
   assert.match(hb(p, ['run', 'harness-selftest', '--reconcile', '--as', 'claude:coord']).stderr, /--reconcile goes with --check/);
+});
+
+test('--digest on a harness-integrate run is refused by name before anything finishes; the journal and the checks are untouched', async () => {
+  const p = fixture();
+  const st = useArchon(p);
+  process.env.FAKE_CHECK_FAIL = '1';
+  assert.equal(await refusal(integrate(p)), 'check-failed');
+  delete process.env.FAKE_CHECK_FAIL;
+  const run = journalFiles(p)[0].replace('.json', '');
+  const saved = journal(p, run);
+  assert.equal(await refusal(check(p, run, COORD, { digest: 'a'.repeat(64) })), 'digest-refused');
+  assert.deepEqual(journal(p, run), saved);
+  assert.equal(st.checksRun(), 1);
+  assert.equal(verifies(p).length, 0);
+});
+
+test('every refusal code is named in docs/workflows.md, so a person can look up what it means', () => {
+  const docs = fs.readFileSync(path.join(ROOT, 'docs/workflows.md'), 'utf8');
+  const missing = Object.keys(REFUSALS).filter((c) => !docs.includes(`\`${c}\``) && !docs.includes(`[${c}]`));
+  assert.deepEqual(missing, []);
 });

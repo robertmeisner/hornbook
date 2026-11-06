@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { checkRun as recheckRun, checkTaskBranch, preflightRun, runWorkflow, verifyRun } from '../src/archon.mjs';
+import { launchDetached } from '../src/detach.mjs';
 import { afterRun } from '../src/retrospect.mjs';
 import { treeHash, writeJson } from '../src/util.mjs';
 
@@ -14,6 +15,8 @@ const RUN = '0a1b2c3d-0000-4000-8000-000000000001';
 const MIN = 60_000;
 const platform = `${process.platform}-${process.arch}`;
 const exe = path.basename(process.execPath);
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const commitAs = (cwd, message, file) => git(cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', 'commit', '-q', '-m', message, '--', file);
 
 // The stand-in task script: logs each call and answers improvement from .harness/stub.json; exit 1 when it says so.
 const TASK_STUB = `import fs from 'node:fs';
@@ -31,7 +34,7 @@ function project(root, improvement, stub) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'marker.txt'), 'x\n');
   writeJson(path.join(dir, 'release.json'), {
-    id: 'rel-1', content: treeHash(dir), gates: { 'harness-task': ['final-gate'] }, improvement, jev: false,
+    id: 'rel-1', content: treeHash(dir), skills: {}, gates: { 'harness-task': ['final-gate'] }, improvement, jev: false,
     tools: { archon: { version: 'test', bin: { [platform]: exe } } },
   });
   writeJson(path.join(p, '.harness/active.json'), { release: 'rel-1', history: [] });
@@ -68,21 +71,26 @@ function archon() {
 // A finished harness-task run as Archon reports it: implement took implementMs, final-gate is gate.
 // seed adds three earlier 10-minute implement steps and one earlier run that saw the same slow step.
 function stage({ improvement, stub = { improvement: { filed: true, task: 'DH-9' } }, implementMs = 40 * MIN, gate = 'completed', seed = true, projectSetting,
-  provenance = { run: RUN, workflow: 'harness-task', task: 'DH-1', release: 'rel-1', baseline: null } } = {}) {
+  release = 'rel-1' } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-'));
   const p = project(root, improvement, stub);
+  // The project is a repository whose baseline commit holds the ledger naming the release, as a run's baseline does.
+  git(p, 'init', '-q', '-b', 'main');
+  git(p, 'add', '.harness/ledger.json');
+  commitAs(p, 'baseline', '.harness/ledger.json');
+  const baseline = git(p, 'rev-parse', 'HEAD');
   if (projectSetting) writeJson(path.join(p, 'harness.json'), { name: 'p', version: '1.0.0', improvement: projectSetting });
   const wt = path.join(root, 'wt');
   fs.mkdirSync(wt);
   const artifacts = path.join(root, 'artifacts/runs', RUN);
   fs.mkdirSync(artifacts, { recursive: true });
-  writeJson(path.join(artifacts, 'provenance.json'), provenance);
+  writeJson(path.join(artifacts, 'provenance.json'), { run: RUN, workflow: 'harness-task', task: 'DH-1', release, baseline });
   const node = (nodeId, state, durationMs, input) => ({ nodeId, state, durationMs, startedAt: '2026-11-05T10:00:00.000Z', outputPreview: `${nodeId} done`,
     execution: { node: { kind: 'agent' }, spend: { tokens: { source: 'provider', value: { input, output: 10 } } } } });
   const detail = path.join(root, 'detail.json');
   writeJson(detail, {
     status: 'completed', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 v', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`),
-    started_at: '2026-11-05T10:00:00.000Z', completed_at: '2026-11-05T11:00:00.000Z',
+    started_at: '2026-11-05T10:00:00.000Z', completed_at: '2026-11-05T11:00:00.000Z', checkout_baseline: { commit: baseline },
     nodes: [node('implement', 'completed', implementMs, 200_000), node('final-gate', gate, 1000, 0)],
   });
   if (seed) {
@@ -179,17 +187,19 @@ test('the release the run started on decides, not the project setting', () => {
 });
 
 test('a run whose provenance names a release that is missing or does not match writes nothing, whatever the project setting', () => {
-  for (const release of ['rel-missing', 'rel-tampered']) {
-    const v = verified({ provenance: { run: RUN, workflow: 'harness-task', release, baseline: null }, improvement: { retrospective: 'always' }, projectSetting: { retrospective: 'always' } });
+  // The baseline commit is valid, so each refusal below is the release check itself, not an unreadable baseline.
+  const cases = [['rel-missing', 'is not installed in .harness/releases'], ['rel-tampered', 'does not match its content hash']];
+  for (const [release, why] of cases) {
+    const v = verified({ release, improvement: { retrospective: 'always' }, projectSetting: { retrospective: 'always' } });
     assert.equal(v.record.settings, null, release);
     assert.ok(v.record.problems.some((m) => m.includes(release)), release);
+    assert.ok(v.record.problems.some((m) => m.includes(why)), `${release}: ${v.record.problems}`);
+    assert.ok(!v.record.problems.some((m) => m.includes('baseline')), `${release}: ${v.record.problems}`);
     assert.equal(v.out.skipped, 'no-release', release);
     for (const f of ['steps.jsonl', 'friction.jsonl']) assert.ok(!fs.existsSync(path.join(v.p, '.harness', f)), `${release} ${f}`);
     assert.ok(!fs.existsSync(path.join(v.artifacts, 'retrospective.json')), release);
   }
 });
-
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 // Origin's task branch holds rel-old while main and the project hold rel-1, the active release.
 function staleProject() {
@@ -247,4 +257,27 @@ test('checkTaskBranch tags only its release-mismatch refusal: a project with no 
   try { checkTaskBranch(p, 'DH-1'); } catch (e) { err = e; }
   assert.equal(err?.message, 'no active harness in this project');
   assert.equal(err.refusal, undefined);
+});
+
+test('a refused detached start is recorded as a refusal and starts no run', async () => {
+  const p = staleProject();
+  const err = await thrown(() => launchDetached(p, 'harness-task', '', { task: 'DH-1' }));
+  assert.equal(err.refusal, 'actor-missing');
+  assert.equal(err.message, 'name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor');
+  const events = fs.readFileSync(path.join(p, '.harness/friction.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(events.map((e) => [e.kind, e.cause]), [['refusal', 'refusal:actor-missing']]);
+  assert.deepEqual(calls(p), []);
+  assert.deepEqual(fs.readdirSync(path.join(p, '.harness')).filter((f) => f.startsWith('last-run-')), []);
+});
+
+test('hb run --wait prints the retrospective line, matching the summary field, after the run is checked', () => {
+  const s = stage({ improvement: { retrospective: 'always', file_to: 'project' } });
+  const res = spawnSync(process.execPath, [HB, 'run', '--wait', RUN, '--as', 'claude:tester', '--project', s.p], {
+    cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' },
+  });
+  const summary = JSON.parse(res.stdout);
+  assert.match(summary.retrospective.line, /^retrospective: 1 finding\(s\): slow-step:harness-task:implement; filed DH-9/);
+  // Waiting may print other lines first, so the check is for a line of its own that matches the summary.
+  const lines = res.stderr.split('\n').filter((l) => l.startsWith('retrospective:'));
+  assert.deepEqual(lines, [summary.retrospective.line], res.stderr);
 });

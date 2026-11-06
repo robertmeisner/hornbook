@@ -45,7 +45,9 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const f = (n) => path.join(${JSON.stringify(STATE)}, n), has = (n) => fs.existsSync(f(n));
   const json = (n, d) => (has(n) ? JSON.parse(fs.readFileSync(f(n), 'utf8')) : d);
   const out = (o) => { fs.writeSync(1, JSON.stringify(o)); process.exit(0); };
-  const answer = (o) => { fs.writeSync(1, JSON.stringify(o)); fs.writeFileSync(f('answered'), String(json('answered', 0) + 1)); process.exit(0); };
+  // answered is an append-only log, one line per answer: appending never truncates it, and a count of complete lines never reads a partial one.
+  const answered = () => (has('answered') ? (fs.readFileSync(f('answered'), 'utf8').match(/\\n/g) ?? []).length : 0);
+  const answer = (o) => { fs.writeSync(1, JSON.stringify(o)); fs.appendFileSync(f('answered'), '1\\n'); process.exit(0); };
   const alive = () => { try { process.kill(json('run.pid'), 0); return true; } catch { return false; } };
   const args = process.argv.slice(2);
   const [sub, id] = args;
@@ -71,9 +73,9 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     fs.writeSync(1, 'run log logs/' + ${JSON.stringify(RUN)} + '.jsonl\\n');
     const wait = json('wait.json', null);
     const end = Date.now() + json('run.ms', 0), limit = Date.now() + ${LIMIT_MS};
-    const ended = () => (wait?.answers ? json('answered', 0) >= wait.answers : false);
+    const ended = () => (wait?.answers ? answered() >= wait.answers : false);
     while (wait ? !ended() && Date.now() < limit : Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-    if (wait && !ended()) fs.writeFileSync(f('limit.json'), JSON.stringify({ mode: wait.answers ? 'answers' : 'hold', answered: json('answered', 0), expected: wait.answers ?? null }));
+    if (wait && !ended()) fs.writeFileSync(f('limit.json'), JSON.stringify({ mode: wait.answers ? 'answers' : 'hold', answered: answered(), expected: wait.answers ?? null }));
   }
   process.exit(0);
 }

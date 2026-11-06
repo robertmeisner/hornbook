@@ -398,6 +398,10 @@ export function preflightRun(project, workflow, message, { noWorktree, task, act
   if (task && workflow !== ADJUDICATE && !/^[a-z]+:\S+$/.test(actor ?? '')) {
     throw new Error('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor');
   }
+  // recordRun delivers the task a run's message names, so only a --task run may carry that prefix.
+  if (!task && /^\s*Backlog task\b/.test(message ?? '')) {
+    throw new Error('a run started without --task cannot begin "Backlog task": hb sets that prefix for a --task run, whose task is the one it delivers; start it with --task <ID> --as <host>:<name>, or reword the message');
+  }
   let base = git(project, 'branch', '--show-current').stdout.trim();
   let integration;
   if (task && workflow === 'harness-task') {

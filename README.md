@@ -123,6 +123,8 @@ hb uninstall
 
 `hb update` re-resolves remote versions and prints the lock diff. `hb uninstall` removes harness-owned content, keeps files you edited and reports them, and leaves `harness.json` and the lock.
 
+`hb doctor` also reports, for the latest passed `harness-task` and `harness-groom` runs, one line per Claude step: its shell calls, the calls RTK rewrote, its piped calls with a rewritten part, and the skills it called. The RTK row names the version the user's Claude hook runs. The guide lists each count.
+
 `hb doctor` also lists the Archon projects whose folder is missing or lies in a temporary folder, the leftovers of probe and scratch runs, with the action for each: remove it in the Archon Web UI, and give the run that registered it its own `ARCHON_HOME`.
 
 `hb rollback` needs the earlier release in `.harness/releases`. In a fresh clone, go back through git history instead.

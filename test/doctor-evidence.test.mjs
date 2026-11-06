@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { verifyRun } from '../src/archon.mjs';
+import { doctor, printDoctor, rtkHookReport } from '../src/doctor.mjs';
+import { pipedKind } from '../src/evidence.mjs';
+import { standInSource } from './archon-stand-in.mjs';
+import { treeHash, writeFile, writeJson } from '../src/util.mjs';
+
+// Every fixture is a plain folder of synthetic records written by this file: no transcript, prompt or output is copied
+// from a real run. Commands are placeholders, and the marker below proves that no record text reaches the report.
+const HOME = path.join(TEST_TMP, 'doctor-home');
+process.env.HB_HOME = HOME;
+const RELEASE = 'dev-harness-1.0.0';
+const WT = 'C:\\Users\\tester\\wt\\task-1';
+const MARKER = 'MARKER-7f3a-synthetic';
+const plat = `${process.platform}-${process.arch}`;
+const SKILLS = { 'hb-testing': {}, 'ds-blast-radius': {}, ponytail: {}, 'ds-principles': {}, 'ds-blueprint': {} };
+const RELEASE_JSON = { id: RELEASE, components: { rtk: { kind: 'tool', version: '1.1.0' } }, tools: { rtk: { version: '1.1.0', bin: { 'win32-x64': 'rtk.exe', 'linux-x64': 'rtk', 'darwin-arm64': 'rtk' } } }, skills: SKILLS, plugins: [] };
+
+// --- synthetic transcript records ---
+const A = (uuid, content) => ({ type: 'assistant', uuid, message: { content } });
+const bash = (id, command) => ({ type: 'tool_use', id, name: 'Bash', input: { command } });
+const skill = (id, name) => ({ type: 'tool_use', id, name: 'Skill', input: { skill: name } });
+const hook = (uuid, toolUseID, updated) => ({ type: 'attachment', uuid, attachment: { type: 'hook_success', hookEvent: 'PreToolUse', toolUseID, stdout: JSON.stringify({ hookSpecificOutput: { permissionDecisionReason: 'RTK auto-rewrite', updatedInput: { command: updated } } }) } });
+const implement = [
+  A('a1', [bash('t1', 'cmd-a | cmd-b')]), hook('h1', 't1', 'cmd-a | rtk-b'),           // partly rewritten
+  A('a2', [bash('t2', 'cmd-c')]),                                                      // a shell call with no pipe
+  A('a3', [bash('t3', 'cmd-d | cmd-e')]), hook('h3', 't3', 'rtk-d | rtk-e'),           // fully rewritten
+  A('a4', [bash('t5', `cmd-p | cmd-q ${MARKER}`)]),                                    // piped, raw
+  A('a5', [bash('g1', 'a | b')]), hook('hg', 'g1', 'x'),                               // unequal positions
+  A('a6', [{ type: 'tool_use', id: 'm1', name: 'Monitor', input: { command: 'watch' } }]), hook('hm', 'm1', 'y'), // a Monitor call and its hook
+  A('a7', [skill('s1', 'hb-testing'), skill('s2', 'other-skill')]),
+  hook('hz', 'zz', 'q'),                                                              // a hook with no call of this node
+  { type: 'user', uuid: 'u1', message: { content: [{ type: 'tool_result', tool_use_id: 't5', content: MARKER }] } },
+  A('a2b', [bash('t2', 'cmd-c')]),                                                     // t2 repeated in a later record
+  '{not json',
+];
+// A resumed fix session starts with copies of implement's records (same uuids and tool ids), then its own records. The
+// mixed row carries a copied block (t1) with the node's own call (f2), and only the own call counts.
+const fix = [
+  ...implement,
+  A('f1', [bash('f1', 'cmd-x | cmd-y')]),
+  A('mix', [bash('t1', 'cmd-a | cmd-b'), bash('f2', 'cmd-z')]), hook('hf2', 'f2', 'rtk-z'),
+];
+const plan = [A('p1', [bash('p1', 'ls')])];
+const review = [A('r1', [bash('r1', 'ls | head')])];
+
+const ENC = (wt) => wt.replace(/[^A-Za-z0-9]/g, '-');
+const lines = (rows) => rows.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n') + '\n';
+const step = (provider, sessionIds, origin = 'fresh', resumeFrom = null, state = 'completed') => ({ provider, state, sessionIds, origin, resumeFrom });
+const STEPS = {
+  plan: step('claude', ['plan-s']),
+  implement: step('claude', ['impl-s']),
+  'review-r1': step('codex', ['rev-s']),
+  'fix-r1': step('claude', ['fix-s'], 'resumed', 'implement'),
+  'fix-r2': step('claude', [], 'fresh', null, 'skipped'),
+};
+const SESSIONS = { 'plan-s': plan, 'impl-s': implement, 'rev-s': review, 'fix-s': fix };
+
+// A project folder with its release, run lines, run records and transcripts. A line's artifacts is a folder name under
+// the project's artifacts folder, written as an absolute path.
+function world({ runs = [], records = {}, sessions = SESSIONS, settings = 'rtk hook claude', release = RELEASE_JSON, active = RELEASE } = {}) {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'doctor-'));
+  const project = path.join(root, 'project');
+  const home = path.join(root, 'home');
+  writeJson(path.join(project, '.harness/active.json'), { release: active });
+  writeJson(path.join(project, `.harness/releases/${active}/release.json`), { ...release, id: active });
+  const artifacts = (name) => path.join(root, 'artifacts', name);
+  writeFile(path.join(project, '.harness/runs.jsonl'), runs.map((l) => (typeof l === 'string' ? l : JSON.stringify(l.artifacts ? { ...l, artifacts: artifacts(l.artifacts) } : l))).join('\n') + '\n');
+  for (const [name, rec] of Object.entries(records)) writeJson(path.join(artifacts(name), 'run-record.json'), rec);
+  for (const [id, rows] of Object.entries(sessions)) writeFile(path.join(home, '.claude/projects', ENC(WT), `${id}.jsonl`), lines(rows));
+  if (settings) writeJson(path.join(home, '.claude/settings.json'), { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: settings }] }] } });
+  return { project, home };
+}
+
+const run = (id, workflow, at, artifacts = id, verdict = 'passed') => ({ run: id, workflow, verdict, release: RELEASE, at, artifacts });
+const record = (id, steps = STEPS, verdict = 'passed') => ({ run: id, verdict, workingPath: WT, steps });
+const check = (w, { versionOf = () => '0.48.0' } = {}) => doctor(w.project, {
+  home: w.home, versionOf,
+  external: { auth: () => ({ claude: true, codex: true }), plugins: () => [{ id: 'hb-core@skills-dir', enabled: true }], projects: () => [], spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 5, dayTokens: 1000 }) },
+});
+const text = (report) => {
+  const out = [];
+  const log = console.log;
+  console.log = (...a) => out.push(a.join(' '));
+  try { printDoctor(report); } finally { console.log = log; }
+  return out.join('\n');
+};
+const rtkRow = (report) => report.components.find((c) => c.id === 'rtk');
+const implementLine = 'implement (claude): shell 5, rewritten 3, piped 4 (rewritten part 2, of which partly 1; raw 1; alignment unknown 1), unmatched hook 1, skills hb-testing, other skill calls 1.';
+const fixLine = 'fix-r1 (claude): shell 2, rewritten 1, piped 1 (rewritten part 0, of which partly 0; raw 1), unmatched hook 0, skills none.';
+
+// The base world: harness-task's latest passed run is run-r1, with a resumed fix step and a Codex review.
+const base = () => world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1') } });
+
+test('AC 5: the RTK row names the version the user hook runs, a bare rtk resolved on PATH, and warns when it is not pinned', () => {
+  const seen = [];
+  const bare = check(base(), { versionOf: (exe) => { seen.push(exe); return '0.48.0'; } });
+  assert.deepEqual(seen, ['rtk']);
+  assert.match(rtkRow(bare).active, /claude: user hook runs rtk 0\.48\.0 \(PATH\)/);
+  assert.deepEqual(bare.warnings.filter((w) => /pinned/.test(w)), ['the Claude hook runs rtk 0.48.0 (PATH); the pinned version is 1.1.0']);
+
+  const pinned = check(base(), { versionOf: () => '1.1.0' });
+  assert.match(rtkRow(pinned).active, /claude: user hook runs rtk 1\.1\.0 \(PATH\)/);
+  assert.equal(pinned.warnings.some((w) => /pinned/.test(w)), false);
+
+  const absolute = world({ settings: '"C:\\tools\\rtk.exe" hook claude' });
+  const seenAbs = [];
+  check(absolute, { versionOf: (exe) => { seenAbs.push(exe); return '1.1.0'; } });
+  assert.deepEqual(seenAbs, ['C:\\tools\\rtk.exe']);
+
+  assert.equal(rtkRow(check(world({ settings: null }))).active.startsWith('claude: no hook'), true);
+  assert.deepEqual(rtkHookReport(null, '1.1.0'), { active: 'claude: no hook', warnings: [] });
+});
+
+test('AC 6: the latest passed run gets one line per Claude step, with counts; a Codex step is not measured and a skipped one is not run', () => {
+  const report = check(base());
+  const steps = report.evidence.find((e) => e.workflow === 'harness-task').steps;
+  const line = (node) => steps.find((s) => s.node === node).line;
+  assert.equal(line('plan'), 'plan (claude): shell 1, rewritten 0, piped 0 (rewritten part 0, of which partly 0; raw 0), unmatched hook 0, skills none.');
+  assert.equal(line('implement'), implementLine);
+  assert.equal(line('fix-r1'), fixLine);
+  assert.equal(line('review-r1'), 'review-r1 (codex): not measured: Codex steps run no Claude hook.');
+  assert.equal(line('fix-r2'), 'fix-r2 (claude): not run (skipped).');
+  assert.equal(report.evidence.find((e) => e.workflow === 'harness-groom').problem, 'no passed run on this release');
+  const printed = text(report);
+  assert.ok(printed.includes(implementLine) && printed.includes(fixLine));
+  assert.ok(printed.includes('harness-groom: no passed run on this release; no step lines'));
+});
+
+test('AC 6: a step whose transcript is missing or whose source is missing has boundary unknown, and only a warning', () => {
+  const noSource = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1') }, sessions: { 'plan-s': plan, 'fix-s': fix, 'rev-s': review } });
+  const report = check(noSource);
+  const fixStep = report.evidence.find((e) => e.workflow === 'harness-task').steps.find((s) => s.node === 'fix-r1');
+  assert.equal(fixStep.line, 'fix-r1 (claude): boundary unknown: source transcript of implement is missing.');
+  assert.equal(fixStep.boundary, 'unknown');
+  assert.ok(report.warnings.includes('harness-task fix-r1: transcript of session impl-s is missing'));
+  assert.equal(report.evidence.find((e) => e.workflow === 'harness-task').steps.find((s) => s.node === 'implement').line, 'implement (claude): boundary unknown: transcript missing.');
+});
+
+test('AC 7: RTK is exercised only when a counted step has a rewrite, and otherwise gives the first reason that holds', () => {
+  assert.equal(rtkRow(check(base())).exercised, 'yes');
+  assert.equal(rtkRow(check(world())).exercised, 'no (no run record)');
+  const noTranscript = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1') }, sessions: { 'plan-s': plan } });
+  assert.equal(rtkRow(check(noTranscript)).exercised, 'no (no transcript)');
+  const unknown = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { fix: step('claude', ['fix-s'], 'resumed', 'implement') }) }, sessions: { 'fix-s': fix } });
+  assert.equal(rtkRow(check(unknown)).exercised, 'no (boundary unknown)');
+  const none = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { plan: step('claude', ['plan-s']) }) }, sessions: { 'plan-s': plan } });
+  assert.equal(rtkRow(check(none)).exercised, 'no (no rewrite)');
+});
+
+test('T1: a resumed step counts only its own records, a copied block in a mixed row is dropped, and copied hooks are not unmatched', () => {
+  const step = check(base()).evidence.find((e) => e.workflow === 'harness-task').steps.find((s) => s.node === 'fix-r1');
+  assert.equal(step.counts.shell, 2);
+  assert.equal(step.counts.unmatchedHook, 0);
+  assert.deepEqual(step.counts.skills, []);
+});
+
+test('T3, T4, T5, T6: repeated calls count once; unmatched hooks and Monitor hooks; partly, fully, raw and unequal pipelines', () => {
+  const impl = check(base()).evidence.find((e) => e.workflow === 'harness-task').steps.find((s) => s.node === 'implement').counts;
+  assert.equal(impl.shell, 5, 'the repeated t2 counts once, and Monitor is not a shell call');
+  assert.equal(impl.unmatchedHook, 1, 'the hook for zz has no call of this node');
+  assert.equal(impl.partly, 1);
+  assert.equal(impl.fully, 1);
+  assert.equal(impl.raw, 1);
+  assert.equal(impl.alignmentUnknown, 1);
+  assert.deepEqual([impl.piped, impl.rewrittenPart], [4, 2]);
+  assert.equal(impl.unreadableHook, 0);
+  assert.equal(pipedKind('cmd-a | cmd-b', 'cmd-a | rtk-b'), 'partly');
+  assert.equal(pipedKind('cmd-d | cmd-e', 'rtk-d | rtk-e'), 'fully');
+  assert.equal(pipedKind('cmd-p | cmd-q', 'cmd-p | cmd-q'), 'raw');
+  assert.equal(pipedKind('a | b', 'x'), 'alignment-unknown');
+});
+
+test('T7: a superseded passed line is not chosen; the run whose last verdict is blocked gives way to an older passed run', () => {
+  const w = world({
+    runs: [
+      run('run-old', 'harness-task', '2026-11-05T10:00:00Z', 'rec-old'),
+      run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1'),
+      run('run-r1', 'harness-task', '2026-11-06T11:00:00Z', 'rec-r1', 'blocked'),
+    ],
+    records: { 'rec-old': record('run-old'), 'rec-r1': record('run-r1') },
+  });
+  const e = check(w).evidence.find((x) => x.workflow === 'harness-task');
+  assert.equal(e.run, 'run-old');
+});
+
+test('T8: a passed-then-blocked recheck is not chosen even when its at is older; the passed run with the newest at wins', () => {
+  const w = world({
+    runs: [
+      run('run-q', 'harness-task', '2026-11-06T09:30:00Z', 'rec-q'),
+      run('run-p', 'harness-task', '2026-11-06T09:00:00Z', 'rec-p'),
+      run('run-r', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r'),
+      run('run-r', 'harness-task', '2026-11-06T08:00:00Z', 'rec-r', 'blocked'),
+    ],
+    records: { 'rec-q': record('run-q'), 'rec-p': record('run-p'), 'rec-r': record('run-r') },
+  });
+  assert.equal(check(w).evidence.find((x) => x.workflow === 'harness-task').run, 'run-q');
+});
+
+test('T9: a missing or disagreeing run record gives no step lines and no older run', () => {
+  const missing = world({ runs: [run('run-old', 'harness-task', '2026-11-05T10:00:00Z', 'rec-old'), run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-gone')], records: { 'rec-old': record('run-old') } });
+  assert.deepEqual(check(missing).evidence.find((x) => x.workflow === 'harness-task'), { workflow: 'harness-task', run: 'run-r1', problem: 'run record missing' });
+  const disagree = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-other') } });
+  assert.equal(check(disagree).evidence.find((x) => x.workflow === 'harness-task').problem, 'run record disagrees');
+  const older = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': { run: 'run-r1', verdict: 'passed', workingPath: WT } } });
+  assert.equal(check(older).evidence.find((x) => x.workflow === 'harness-task').problem, 'no step records (verified before this change)');
+});
+
+test('a passed run followed by a malformed recheck line is not trusted: every workflow reads the problem', () => {
+  const w = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1'), '{"run":"run-r1","verdict":"blocked"'], records: { 'rec-r1': record('run-r1') } });
+  const report = check(w);
+  for (const e of report.evidence) assert.match(e.problem, /runs\.jsonl has 1 unreadable line/);
+  assert.ok(!report.evidence.some((e) => e.steps));
+});
+
+test('AC 10: no record text reaches the text or JSON output, and a malformed transcript line is a warning', () => {
+  const report = check(base());
+  assert.ok(report.warnings.includes('harness-task implement: 1 unreadable line(s) skipped in the transcript of session impl-s'));
+  assert.equal(text(report).includes(MARKER), false);
+  assert.equal(JSON.stringify(report).includes(MARKER), false);
+  assert.equal(JSON.stringify(report).includes('cmd-'), false);
+});
+
+test('AC 8: a verified run records its artifacts folder, and each Claude node its session ids, origin and resume source', () => {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'verify-'));
+  const p = path.join(root, 'p');
+  const wt = path.join(root, 'wt');
+  const home = path.join(root, 'home');
+  const runId = '51e898c4-0000-4000-8000-000000000001';
+  fs.mkdirSync(wt, { recursive: true });
+  const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: p, encoding: 'utf8' });
+  fs.mkdirSync(path.join(p, '.harness/releases'), { recursive: true });
+  // The release is installed with no files, so its content hash is the empty tree; a baseline commit holds its ledger.
+  const dir = path.join(p, '.harness/releases', RELEASE);
+  fs.mkdirSync(dir, { recursive: true });
+  const content = treeHash(dir);
+  writeJson(path.join(dir, 'release.json'), { id: RELEASE, content, skills: {}, gates: { 'harness-task': ['provenance'] }, sessions: { 'harness-task': { implement: 'fresh', 'fix-r1': { resume: 'implement' } } }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } });
+  writeJson(path.join(p, '.harness/active.json'), { release: RELEASE });
+  writeJson(path.join(p, '.harness/ledger.json'), { release: RELEASE, files: {}, preexisting: {}, reused: {} });
+  git('init', '-q', '-b', 'main', p);
+  git('add', '.harness/ledger.json');
+  git('commit', '-qm', 'baseline');
+  const baseline = git('rev-parse', 'HEAD').stdout.trim();
+  // The stand-in Archon: a copy of node under tools/archon, which answers workflow get from state.json.
+  const tool = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
+  fs.mkdirSync(path.dirname(tool), { recursive: true });
+  fs.copyFileSync(process.execPath, tool);
+  const state = path.join(root, 'state');
+  const shim = path.join(root, 'shim.cjs');
+  const pipe = path.join(root, 'ipc');
+  writeFile(shim, standInSource({ STATE: state, PIPE: pipe, UUID: runId, HELLO_GRANDCHILD: '' }));
+  fs.mkdirSync(state, { recursive: true });
+  const logs = path.join(root, 'logs');
+  const artifacts = path.join(root, 'artifacts/runs', runId);
+  writeJson(path.join(artifacts, 'provenance.json'), { release: RELEASE });
+  const nodes = [
+    { nodeId: 'implement', state: 'completed', sessionIds: ['impl-s'], execution: { binding: { provider: 'claude', sessionOrigin: 'fresh' } } },
+    { nodeId: 'fix-r1', state: 'completed', sessionIds: ['fix-s'], execution: { binding: { provider: 'claude', sessionOrigin: 'resumed' } } },
+  ];
+  writeJson(path.join(state, 'state.json'), { runs: [{ id: runId, status: 'completed', started_at: '2026-11-06T10:00:00Z', completed_at: '2026-11-06T10:05:00Z', working_path: wt, transcript_path: path.join(logs, `${runId}.jsonl`), checkout_baseline: { commit: baseline }, nodes }] });
+  const previous = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  process.env.HB_HOME = home;
+  process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  let record0;
+  try { record0 = verifyRun(p, runId, 'harness-task'); } finally {
+    for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+  assert.equal(record0.artifacts, artifacts);
+  assert.deepEqual(record0.steps, {
+    implement: { provider: 'claude', state: 'completed', sessionIds: ['impl-s'], origin: 'fresh', resumeFrom: null },
+    'fix-r1': { provider: 'claude', state: 'completed', sessionIds: ['fix-s'], origin: 'resumed', resumeFrom: 'implement' },
+  });
+  const onDisk = JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json'), 'utf8'));
+  assert.deepEqual(onDisk.steps, record0.steps);
+  assert.equal(onDisk.workingPath, wt);
+  const last = JSON.parse(fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').at(-1));
+  assert.equal(last.artifacts, artifacts);
+  assert.equal(last.run, runId);
+});
+

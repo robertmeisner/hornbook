@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { archonProjects, todaySpend } from './archon.mjs';
+import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { spendLine } from './limits.mjs';
 import { readActive, readLedger, readLocal, releasePath, verify } from './project.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
@@ -63,9 +64,47 @@ function codexTrusted(project) {
   return text.includes(`[projects.'${project.toLowerCase()}']`) || text.includes(`[projects."${key}"]`);
 }
 
-function userHookHasRtk() {
-  const file = path.join(userHome(), '.claude/settings.json');
-  return exists(file) && /rtk hook claude/.test(fs.readFileSync(file, 'utf8'));
+// The RTK that the user's Claude hook runs: its executable (a bare rtk resolves on PATH) and its version.
+export function claudeRtk(home, versionOf) {
+  const file = path.join(home, '.claude/settings.json');
+  if (!exists(file)) return null;
+  let settings;
+  try { settings = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { unreadable: true }; }
+  const hooks = [];
+  const visit = (v) => {
+    if (typeof v === 'string') { if (/\brtk(\.exe)?"?\s+hook claude/.test(v)) hooks.push(v); }
+    else if (v && typeof v === 'object') Object.values(v).forEach(visit);
+  };
+  visit(settings);
+  if (!hooks.length) return null;
+  const exe = hooks[0].match(/^(.*?)\s*hook claude/)[1].trim().replace(/^"(.*)"$/, '$1') || 'rtk';
+  return { exe, bare: !/[\\/]/.test(exe), version: versionOf(exe) };
+}
+
+export function rtkVersion(exe) {
+  return run(exe, ['--version'], { allowFail: true, timeout: 10000 }).stdout.match(/\d+\.\d+\.\d+/)?.[0] ?? null;
+}
+
+// The row's text and warnings for the RTK the Claude hook runs, against the pinned version.
+export function rtkHookReport(hook, pinned) {
+  if (!hook) return { active: 'claude: no hook', warnings: [] };
+  if (hook.unreadable) return { active: 'claude: user settings unreadable', warnings: ['the user Claude settings are not valid JSON; the RTK the Claude hook runs is unknown'] };
+  const where = hook.bare ? 'PATH' : hook.exe;
+  if (!hook.version) return { active: `claude: user hook runs rtk of unknown version (${where})`, warnings: [`could not read the version of the RTK the Claude hook runs (${where})`] };
+  const warnings = hook.version === pinned ? [] : [`the Claude hook runs rtk ${hook.version} (${where}); the pinned version is ${pinned}`];
+  return { active: `claude: user hook runs rtk ${hook.version} (${where})`, warnings };
+}
+
+// One line per Claude step, with counts only.
+export function stepLine(s) {
+  const head = `${s.node} (${s.provider ?? 'provider unknown'})`;
+  if (s.boundary === 'not-measured') return `${head}: not measured: ${s.reason}.`;
+  if (s.boundary === 'not-run') return `${head}: not run (${s.reason}).`;
+  if (s.boundary === 'unknown') return `${head}: boundary unknown: ${s.reason}.`;
+  const c = s.counts;
+  const align = c.alignmentUnknown ? `; alignment unknown ${c.alignmentUnknown}` : '';
+  const other = c.otherSkillCalls ? `, other skill calls ${c.otherSkillCalls}` : '';
+  return `${head}: shell ${c.shell}, rewritten ${c.rewritten}, piped ${c.piped} (rewritten part ${c.rewrittenPart}, of which partly ${c.partly}; raw ${c.raw}${align}), unmatched hook ${c.unmatchedHook}, skills ${c.skills.length ? c.skills.join(', ') : 'none'}${other}.`;
 }
 
 function pushState(project, id) {
@@ -134,18 +173,21 @@ export function projectWarnings(projects, { roots, exists: present }) {
   });
 }
 
-export function doctor(project) {
+// `home`, `versionOf` and `external` are injected by tests: the user's home, the RTK version reader, and the Archon, Claude
+// and Codex queries that would start those programs.
+export function doctor(project, { home = userHome(), versionOf = rtkVersion, external = {} } = {}) {
+  const { spend = () => todaySpend(project), projects = () => archonProjects(project), auth = agentAuth, plugins = () => claudePlugins(project) } = external;
   const active = readActive(project);
   const ledger = readLedger(project);
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project) };
-  try { report.spend = todaySpend(project); } catch (e) { report.spend = { unavailable: e.message.split('\n')[0].trim() }; }
+  try { report.spend = spend(); } catch (e) { report.spend = { unavailable: e.message.split('\n')[0].trim() }; }
   if (report.backlog.state === 'ok') report.warnings.push(...report.backlog.verify.problems.map((p) => `backlog: ${p}`));
   report.warnings.push(...skillWarnings(project, ledger));
   report.warnings.push(...instructionWarnings(project));
   // Probe and scratch runs leave projects in temporary folders; the person's Archon home is the one listed here.
   try {
     const roots = [os.tmpdir(), process.env.HB_TEST_TMP, path.join(userHome(), '.dev-harness', 'test-tmp'), path.join(os.homedir(), '.dev-harness', 'test-tmp')];
-    report.warnings.push(...projectWarnings(archonProjects(project), { roots: roots.filter(Boolean), exists }));
+    report.warnings.push(...projectWarnings(projects(), { roots: roots.filter(Boolean), exists }));
   } catch (e) { report.archonProjects = { unavailable: e.message.split('\n')[0].trim() }; }
   if (!active.release) return report;
   if (!exists(path.join(releasePath(project, active.release), 'release.json'))) {
@@ -156,31 +198,41 @@ export function doctor(project) {
   const checks = readJson(path.join(releasePath(project, active.release), 'archon/harness/.shared/checks.json'), {});
   if (!Object.keys(checks).length) report.warnings.push('set checks in harness.json');
   const local = readLocal(project);
-  const auth = agentAuth();
-  const plugins = claudePlugins(project);
+  const authState = auth();
+  const pluginList = plugins();
   const exercised = new Set();
-  const runs = path.join(project, '.harness/runs.jsonl');
-  const lines = exists(runs) ? fs.readFileSync(runs, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
+  const { lines, malformed } = readRuns(path.join(project, '.harness/runs.jsonl'));
   const passed = lines.filter((r) => r.release === release.id && r.verdict === 'passed');
   if (passed.length) ['archon', 'workflows', 'policy'].forEach((c) => exercised.add(c));
   if (passed.some((r) => r.workflow === 'harness-task')) ['ds', 'ponytail', 'egm'].forEach((c) => exercised.add(c));
+  // The latest passed harness-task and harness-groom runs on this release: their Claude steps, read from transcripts.
+  const skills = Object.keys(release.skills ?? {});
+  report.evidence = ['harness-task', 'harness-groom'].map((workflow) => workflowEvidence({ workflow, release: release.id, lines, malformed, home, skills }));
+  for (const e of report.evidence) {
+    if (e.steps) e.steps = e.steps.map((s) => ({ ...s, line: stepLine(s) }));
+    report.warnings.push(...(e.steps ?? []).flatMap((s) => s.warnings.map((w) => `${e.workflow} ${s.node}: ${w}`)));
+  }
+  const rtk = rtkExercised(report.evidence);
 
   for (const [id, c] of Object.entries(release.components)) {
     const row = { id, kind: c.kind, version: c.version, enabled: c.enabled, installed: 'n/a', authenticated: 'n/a', active: 'n/a', exercised: exercised.has(id) && ['plugin', 'skills'].includes(c.kind) ? 'workflow (codex)' : exercised.has(id) };
     if (c.kind === 'tool') {
       row.installed = toolInstalled(id, release.tools[id]);
       if (id === 'rtk') {
-        row.active = userHookHasRtk() ? 'claude: user-level hook' : 'claude: no hook';
+        const hook = rtkHookReport(claudeRtk(home, versionOf), release.tools?.rtk?.version);
+        row.active = hook.active;
+        report.warnings.push(...hook.warnings);
+        row.exercised = rtk.reason ? `${rtk.value} (${rtk.reason})` : rtk.value;
         row.active += local.entries.some((e) => e.kind === 'codex-hook') ? ', codex: project hook (needs /hooks trust)' : ', codex: no hook';
       }
-      if (id === 'archon') row.authenticated = `codex ${auth.codex}, claude ${auth.claude}`;
+      if (id === 'archon') row.authenticated = `codex ${authState.codex}, claude ${authState.claude}`;
     } else if (c.kind === 'plugin' && c.enabled) {
       const plugin = release.plugins.find((p) => p.id === id);
       if (!plugin) { report.components.push(row); continue; }
       row.installed = Object.keys(ledger.files).some((f) => f.startsWith(`.claude/skills/${plugin.dir}/`));
-      const seen = plugins?.find((p) => p.id === `${plugin.name}@skills-dir`);
-      row.active = plugins === null ? 'unknown' : seen ? (seen.errors?.length ? `error: ${seen.errors[0]}` : `claude: ${seen.enabled ? 'loaded' : 'disabled'}`) : 'claude: not loaded';
-      const other = plugins?.find((p) => p.id.startsWith(`${plugin.name}@`) && !p.id.endsWith('@skills-dir'));
+      const seen = pluginList?.find((p) => p.id === `${plugin.name}@skills-dir`);
+      row.active = pluginList === null ? 'unknown' : seen ? (seen.errors?.length ? `error: ${seen.errors[0]}` : `claude: ${seen.enabled ? 'loaded' : 'disabled'}`) : 'claude: not loaded';
+      const other = pluginList?.find((p) => p.id.startsWith(`${plugin.name}@`) && !p.id.endsWith('@skills-dir'));
       if (other) report.warnings.push(`${other.id} has the same name as hb-${id} and takes precedence over it`);
     } else if (c.kind === 'skills' && c.enabled) {
       const names = Object.keys(release.skills).filter((s) => release.skills[s].component === id);
@@ -198,12 +250,12 @@ export function doctor(project) {
       row.installed = exists(path.join(project, '.archon/workflows/harness/harness-task/harness-task.yaml'));
       row.active = pushState(project, release.id);
     } else if (c.kind === 'policy') {
-      row.active = `claude: ${plugins?.some((p) => p.id === 'hb-core@skills-dir') ? 'session hook' : 'not loaded'}, codex: ${codexTrusted(project) ? 'config block' : 'project not trusted'}`;
+      row.active = `claude: ${pluginList?.some((p) => p.id === 'hb-core@skills-dir') ? 'session hook' : 'not loaded'}, codex: ${codexTrusted(project) ? 'config block' : 'project not trusted'}`;
     }
     if (c.kind === 'backlog' && report.backlog.state === 'ok') row.active = `ledger ${report.backlog.ledger.slice(0, 12)}`;
     report.components.push(row);
   }
-  if (plugins && !plugins.some((p) => p.id === 'hb-core@skills-dir')) {
+  if (pluginList && !pluginList.some((p) => p.id === 'hb-core@skills-dir')) {
     report.warnings.push('hb-* plugins are not loading: accept the Claude Code workspace trust dialog in this folder');
   }
   report.warnings.push(...(local.skipped ?? []));
@@ -218,6 +270,13 @@ export function printDoctor(r) {
   if (r.backlog.state === 'ok') for (const c of r.backlog.claims) console.log(`claim ${c.task} ${c.actor} expires=${c.expires ?? 'none'} expired=${c.expired}`);
   for (const c of r.components) {
     console.log(`${c.id.padEnd(11)} ${String(c.version).padEnd(20)} enabled=${c.enabled} installed=${c.installed} auth=${c.authenticated} active=${c.active} exercised=${c.exercised}`);
+  }
+  for (const e of r.evidence ?? []) {
+    if (e.problem) console.log(`${e.workflow}: ${e.problem}; no step lines`);
+    else {
+      console.log(`${e.workflow}: run ${e.run} (passed ${e.at})`);
+      for (const s of e.steps) console.log(s.line);
+    }
   }
   for (const w of r.warnings) console.log(`warn  ${w}`);
   for (const d of r.drift) console.log(`drift ${d}`);

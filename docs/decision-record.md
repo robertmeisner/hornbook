@@ -82,6 +82,11 @@ Blocking fact: `claude auth status` reports `loggedIn: false`. This desktop sess
 
 Claude Code plugin manifest (`claude plugin validate`); Claude Code and Codex hook JSON contracts; Agent Skills `SKILL.md` frontmatter; Archon 0.13.2 workflow schema (`archon validate workflows`); SemVer for builder and harness versions. No wider compliance is claimed.
 
+## DH-147 decisions (2026-11-06)
+
+- **Open Question 1, route for Claude steps: answer 2** (workflow steps get their own project-level hook and settings), as recorded on the ledger by `claude:dh-coordinator` under the owner delegation. Not yet probed or built: the route-dependent work waits for the coordinator to update the task's Scope and paths and for a probe in a scratch `ARCHON_HOME`. If the probe fails, the answer goes back to the owner; another answer is not substituted. Until then Claude steps run the RTK on the user's hook, which is 0.48.0 on PATH here, and the RTK row reports that version.
+- **Open Question 2, Codex steps: answer (a)**: Codex steps run without RTK, and `hb doctor` reports them as `not measured`. Recorded the same way.
+
 ## Non-goals
 
 No GUI, no registry, no global agent settings changes, no identical model output across runs.

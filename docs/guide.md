@@ -101,6 +101,18 @@ You need:
 
    Doctor lists each component, the backlog and anything that has drifted from the release. It also warns when the project has no committed `AGENTS.md` or `CLAUDE.md`, because workflow worktrees and other machines only see committed files.
 
+   For each Claude step of the latest passed `harness-task` and `harness-groom` run on the active release, doctor prints one line with counts from that step's own transcript records (in `~/.claude/projects`):
+
+   - `shell`: Bash calls. `rewritten`: calls whose command RTK's Claude hook changed.
+   - `piped`: calls with a `|` outside quotes. `rewritten part`: piped calls where RTK changed at least one pipeline command; `of which partly`: those where some pipeline commands stayed as written. `raw`: piped calls with no change. `alignment unknown`: RTK changed the shape of the pipeline, so its parts cannot be paired.
+   - `unmatched hook`: hook records that belong to no call of the step. `skills`: the workflow skills the step called.
+
+   A resumed step counts only the records it wrote itself; a missing source transcript gives `boundary unknown`. A Codex step reads `not measured`, because Codex steps run no Claude hook. A skipped step reads `not run`.
+
+   The `rtk` row names the version the user's Claude hook runs (a bare `rtk` is resolved on PATH) and warns when it differs from the pinned version. Its `exercised` value is `yes` only when a counted step had a rewrite; otherwise it gives the first reason that holds: `no run record`, `no transcript`, `boundary unknown` or `no rewrite`. A run verified before this change has no step records, and doctor says so. A malformed line in `runs.jsonl` stops the lookup for every workflow until it is repaired, because it could be a later verdict.
+
+   Doctor prints counts, step names, tool names, skill names and session ids only. No prompt, command or transcript text is shown. `hb doctor --json` carries the same lines in `evidence`.
+
 Two one-time steps happen in the tools themselves:
 
 - Accept Claude Code's "trust this folder" prompt, so its plugins load.

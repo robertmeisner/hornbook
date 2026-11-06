@@ -159,6 +159,17 @@ export function projectLeaks(projects, { startedAt, completedAt, now, project })
 }
 
 // The event log and a host-side hash check decide the verdict, not the agent-writable worktree.
+// What Archon bound and how each node's session started, for hb doctor's evidence; the release's session map gives the source.
+export function stepRecords(nodes, sessions = {}) {
+  return Object.fromEntries(nodes.filter((n) => n.execution?.binding).map((n) => [n.nodeId, {
+    provider: n.execution.binding.provider ?? null,
+    state: n.state,
+    sessionIds: n.sessionIds ?? [],
+    origin: n.execution.binding.sessionOrigin ?? 'unrecorded',
+    resumeFrom: sessions[n.nodeId]?.resume ?? null,
+  }]));
+}
+
 export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
   const detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
   const logs = path.dirname(detail.transcript_path ?? '');
@@ -237,6 +248,7 @@ export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
     problems, gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
     outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
     ...(bindings && { bindings }),
+    steps: stepRecords(detail.nodes ?? [], release?.sessions?.[workflow] ?? {}),
     ...(modelSource && { modelSource }),
     baseline: detail.checkout_baseline?.commit ?? null, workingPath: wt,
     provenance,
@@ -247,7 +259,7 @@ export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
   // The registered-project lines are kept in runs.jsonl as a record of what the verdict was based on; no check reads them back.
   const kept = leaks.filter((l) => l.startsWith(REGISTERED));
-  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, release: started.id, ...(modelSource && { modelSource }), at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped, ...(kept.length && { leaks: kept }) });
+  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, release: started.id, ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped, ...(kept.length && { leaks: kept }) });
   return record;
 }
 

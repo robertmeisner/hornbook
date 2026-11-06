@@ -1,0 +1,229 @@
+// Evidence for hb doctor: what each Claude step of a run did with its shell calls, counted from the step's own transcript
+// records. Only counts, node, tool and skill names and session ids leave this module; no prompt, command or output text does.
+import fs from 'node:fs';
+import path from 'node:path';
+import { exists, readJson, userHome } from './util.mjs';
+
+// Claude Code names a working path's transcript folder with every character that is not a letter or digit as a hyphen.
+export const transcriptFolder = (workingPath, home = userHome()) => path.join(home, '.claude', 'projects', workingPath.replace(/[^A-Za-z0-9]/g, '-'));
+
+// Rows of one session's transcript. A line that does not parse is skipped and counted, never echoed.
+export function readTranscript(folder, sessionId) {
+  const file = folder && path.join(folder, `${sessionId}.jsonl`);
+  if (!file || !exists(file)) return { rows: [], problem: 'missing', skipped: 0 };
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return { rows: [], problem: 'unreadable', skipped: 0 }; }
+  const rows = [];
+  let skipped = 0;
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try { rows.push(JSON.parse(line)); } catch { skipped++; }
+  }
+  return { rows, problem: null, skipped };
+}
+
+const blocks = (row) => (Array.isArray(row.message?.content) ? row.message.content : []);
+const toolIdsOf = (row) => [...blocks(row).filter((b) => b.type === 'tool_use').map((b) => b.id), row.attachment?.toolUseID].filter(Boolean);
+
+// A resumed session's transcript starts with copies of its source's records, which keep the source's uuid and carry the
+// source's tool ids. Copies are removed block by block, so a row that mixes a copied block with the node's own keeps its own.
+export function ownRows(rows, source) {
+  if (!source) return rows;
+  const out = [];
+  for (const row of rows) {
+    if (row.uuid && source.uuids.has(row.uuid)) continue;
+    if (row.attachment) {
+      if (!source.toolIds.has(row.attachment.toolUseID)) out.push(row);
+      continue;
+    }
+    const content = blocks(row);
+    const kept = content.filter((b) => !(b.type === 'tool_use' && source.toolIds.has(b.id)));
+    if (kept.length === content.length) out.push(row);
+    else if (kept.length) out.push({ ...row, message: { ...row.message, content: kept } });
+  }
+  return out;
+}
+
+// Splits text where one of the separators stands outside quotes. A backslash outside single quotes escapes the next character.
+export function splitOutside(text, separators) {
+  const parts = [];
+  let cur = '';
+  let quote = null;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      if (c === '\\' && quote === '"') { cur += c + (text[++i] ?? ''); continue; }
+      if (c === quote) quote = null;
+      cur += c;
+      continue;
+    }
+    if (c === '\\') { cur += c + (text[++i] ?? ''); continue; }
+    if (c === '"' || c === "'") { quote = c; cur += c; continue; }
+    const sep = separators.find((s) => text.startsWith(s, i));
+    if (sep) { parts.push(cur.trim()); cur = ''; i += sep.length - 1; continue; }
+    cur += c;
+  }
+  parts.push(cur.trim());
+  return parts;
+}
+
+// Segments split at ; && || outside quotes, each segment's pipeline commands split at single | (a double bar is not a pipe).
+export const pipelineShape = (command) => splitOutside(command, ['&&', '||', ';']).map((seg) => splitOutside(seg, ['|']));
+export const isPiped = (command) => pipelineShape(command).some((seg) => seg.length > 1);
+
+// raw: no pipeline command changed; fully: all changed; partly: some changed; alignment-unknown: the shapes differ.
+export function pipedKind(original, updated) {
+  const a = pipelineShape(original);
+  const b = pipelineShape(updated);
+  if (a.length !== b.length || a.some((seg, i) => seg.length !== b[i].length)) return 'alignment-unknown';
+  const pairs = a.flatMap((seg, i) => seg.map((p, j) => [p, b[i][j]]));
+  const changed = pairs.filter(([p, q]) => p !== q).length;
+  if (!changed) return 'raw';
+  return changed === pairs.length ? 'fully' : 'partly';
+}
+
+// Counts over one node's own records. Each tool call counts once by its id, however many later records repeat it.
+export function countStep(rows, skills = []) {
+  const counts = { shell: 0, rewritten: 0, piped: 0, rewrittenPart: 0, partly: 0, fully: 0, raw: 0, alignmentUnknown: 0, unmatchedHook: 0, unreadableHook: 0, skills: [], otherSkillCalls: 0 };
+  const bash = new Map();
+  const owned = new Set();
+  const skillCalls = new Map();
+  for (const row of rows) {
+    for (const b of blocks(row)) {
+      if (b.type !== 'tool_use' || !b.id) continue;
+      owned.add(b.id);
+      if (b.name === 'Bash') bash.set(b.id, String(b.input?.command ?? ''));
+      if (b.name === 'Skill') skillCalls.set(b.id, String(b.input?.skill ?? '').replace(/^.*:/, ''));
+    }
+  }
+  // Only RTK's own rewrites count; other PreToolUse hooks on a shell call are matched and ignored.
+  const rewrite = new Map();
+  for (const row of rows) {
+    const a = row.attachment;
+    if (a?.type !== 'hook_success' || a.hookEvent !== 'PreToolUse' || !a.stdout?.trim()) continue;
+    if (!owned.has(a.toolUseID)) { counts.unmatchedHook++; continue; }
+    if (!bash.has(a.toolUseID)) continue;
+    let out;
+    try { out = JSON.parse(a.stdout).hookSpecificOutput; } catch { counts.unreadableHook++; continue; }
+    const updated = out?.updatedInput?.command;
+    if (/RTK auto-rewrite/.test(out?.permissionDecisionReason ?? '') && typeof updated === 'string' && updated !== bash.get(a.toolUseID)) {
+      rewrite.set(a.toolUseID, updated);
+    }
+  }
+  for (const [id, original] of bash) {
+    counts.shell++;
+    const updated = rewrite.get(id) ?? original;
+    if (updated !== original) counts.rewritten++;
+    if (!isPiped(original)) continue;
+    counts.piped++;
+    const kind = pipedKind(original, updated);
+    if (kind === 'raw') counts.raw++;
+    else if (kind === 'alignment-unknown') counts.alignmentUnknown++;
+    else {
+      counts.rewrittenPart++;
+      if (kind === 'partly') counts.partly++;
+      else counts.fully++;
+    }
+  }
+  for (const name of skillCalls.values()) {
+    if (!skills.includes(name)) counts.otherSkillCalls++;
+    else if (!counts.skills.includes(name)) counts.skills.push(name);
+  }
+  counts.skills.sort();
+  return counts;
+}
+
+// Reads every session of a node; a missing or unreadable one makes the whole node unreadable, and its lines become warnings.
+function readSessions(ids, folder, warnings) {
+  let rows = [];
+  let missing = false;
+  for (const id of ids) {
+    const t = readTranscript(folder, id);
+    if (t.problem) { warnings.push(`transcript of session ${id} is ${t.problem}`); missing = true; continue; }
+    if (t.skipped) warnings.push(`${t.skipped} unreadable line(s) skipped in the transcript of session ${id}`);
+    rows = rows.concat(t.rows);
+  }
+  return missing ? null : rows;
+}
+
+// One Claude step. Its boundary is known only when its own records can be told apart: a fresh session's are all its own, and
+// a resumed session's are those left after its source node's records are removed.
+export function stepRead(nodeId, steps, folder, skills) {
+  const step = steps[nodeId];
+  const warnings = [];
+  const base = { node: nodeId, provider: step.provider, warnings };
+  const unknown = (code, reason) => ({ ...base, boundary: 'unknown', code, reason });
+  if (step.provider !== 'claude') return { ...base, boundary: 'not-measured', reason: step.provider ? `${step.provider === 'codex' ? 'Codex' : step.provider} steps run no Claude hook` : 'provider not recorded' };
+  if (!step.sessionIds.length) return { ...base, boundary: 'not-run', reason: step.state };
+  let source = null;
+  if (step.origin === 'resumed') {
+    const from = step.resumeFrom ? steps[step.resumeFrom] : null;
+    if (!from?.sessionIds?.length) return unknown('source-unrecorded', 'source node not recorded');
+    const srcRows = readSessions(from.sessionIds, folder, warnings);
+    if (!srcRows) return unknown('source-missing', `source transcript of ${step.resumeFrom} is missing`);
+    source = { uuids: new Set(srcRows.map((r) => r.uuid).filter(Boolean)), toolIds: new Set(srcRows.flatMap(toolIdsOf)) };
+  } else if (step.origin !== 'fresh') return unknown('origin-unrecorded', `session origin is ${step.origin}`);
+  const rows = readSessions(step.sessionIds, folder, warnings);
+  if (!rows) return unknown('transcript-missing', 'transcript missing');
+  return { ...base, boundary: 'known', counts: countStep(ownRows(rows, source), skills) };
+}
+
+// The current verdict of a run is the verdict of its last line in file order that carries one.
+export function currentVerdicts(lines) {
+  const last = new Map();
+  lines.forEach((line, index) => { if (line.run && line.verdict) last.set(line.run, { line, index }); });
+  return last;
+}
+
+// The latest passed run of a workflow on a release: the greatest `at` among runs whose current verdict is passed; a tie goes to the later line.
+export function latestPassed(lines, releaseId, workflow) {
+  let best = null;
+  for (const { line, index } of currentVerdicts(lines).values()) {
+    if (line.verdict !== 'passed' || line.workflow !== workflow || line.release !== releaseId) continue;
+    const at = Date.parse(line.at) || -Infinity;
+    if (!best || at > best.at || (at === best.at && index > best.index)) best = { line, index, at };
+  }
+  return best?.line ?? null;
+}
+
+// Malformed lines are counted, not skipped silently: one could be a later verdict that changes the answer.
+export function readRuns(file) {
+  if (!exists(file)) return { lines: [], malformed: 0 };
+  const lines = [];
+  let malformed = 0;
+  for (const text of fs.readFileSync(file, 'utf8').split('\n')) {
+    if (!text.trim()) continue;
+    try { lines.push(JSON.parse(text)); } catch { malformed++; }
+  }
+  return { lines, malformed };
+}
+
+// The run's record, or null when it is missing or unreadable.
+export function readRunRecord(artifacts) {
+  if (!artifacts) return null;
+  try { return readJson(path.join(artifacts, 'run-record.json'), null); } catch { return null; }
+}
+
+// One workflow's evidence: a problem with no step lines, or the run and its step reads. Never falls back to an older run.
+export function workflowEvidence({ workflow, release, lines, malformed, home, skills }) {
+  if (malformed) return { workflow, problem: `runs.jsonl has ${malformed} unreadable line(s); the latest passed run cannot be told` };
+  const line = latestPassed(lines, release, workflow);
+  if (!line) return { workflow, problem: 'no passed run on this release' };
+  const record = readRunRecord(line.artifacts);
+  if (!record) return { workflow, run: line.run, problem: 'run record missing' };
+  if (record.run !== line.run || record.verdict !== 'passed') return { workflow, run: line.run, problem: 'run record disagrees' };
+  if (!record.steps) return { workflow, run: line.run, problem: 'no step records (verified before this change)' };
+  const folder = record.workingPath ? transcriptFolder(record.workingPath, home) : null;
+  return { workflow, run: line.run, at: line.at, steps: Object.keys(record.steps).map((n) => stepRead(n, record.steps, folder, skills)) };
+}
+
+// RTK counts as exercised only when a counted step has a rewrite; otherwise the first reason that holds, in this order.
+export function rtkExercised(evidence) {
+  const reads = evidence.flatMap((e) => e.steps ?? []);
+  if (reads.some((r) => r.boundary === 'known' && r.counts.rewritten > 0)) return { value: 'yes' };
+  if (!evidence.some((e) => e.run)) return { value: 'no', reason: 'no run record' };
+  if (reads.some((r) => r.code === 'transcript-missing')) return { value: 'no', reason: 'no transcript' };
+  if (reads.some((r) => r.boundary === 'unknown')) return { value: 'no', reason: 'boundary unknown' };
+  if (!reads.some((r) => r.boundary === 'known')) return { value: 'no', reason: 'no Claude step' };
+  return { value: 'no', reason: 'no rewrite' };
+}

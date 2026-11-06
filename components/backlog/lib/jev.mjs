@@ -1,6 +1,7 @@
 // Jev decisions: one launcher call, request builders for adjudication and acceptance, and answer conversion.
 // Jev reads only what a request carries; nothing here reads or writes the service key.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -207,6 +208,10 @@ export function improvementRequest({ idea, open }) {
 // { verdict: harness|task, task: <id>|null, status, probability }; task is null when the question was not asked or none won.
 // With the request's questions, null unless every asked question has a selected answer among its own choices,
 // so a missing, unsettled or unknown answer never counts as a judgement.
+// The judgement of one improvement cause, saved before its ledger write: { verdict, task } when Jev answered, or { fallback: true }.
+// A later attempt for the same cause answers from it, so Jev is asked once per cause even when the write fails.
+export const judgementPath = (project, cause) => path.join(project, '.harness/retrospective', `judgement-${createHash('sha256').update(cause).digest('hex').slice(0, 16)}.json`);
+
 export function improvementAnswers(decisions, questions) {
   if (questions && !Object.entries(questions).every(([q, spec]) => decisions?.[q]?.status === 'selected' && Object.hasOwn(spec.criteria, String(decisions[q].value)))) return null;
   const kind = decisions.kind ?? {};

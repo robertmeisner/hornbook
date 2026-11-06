@@ -145,6 +145,21 @@ test('the slow-step detector compares input tokens with a 1,000,000-token floor'
   assert.deepEqual(slow({ durationMs: 10 * MIN, inputTokens: 900_000 }), []);
 });
 
+test('a median needs three earlier measurements of its own kind: a row missing a measure does not count toward the other', () => {
+  const sparse = (rows, steps) => {
+    const p = project();
+    fs.writeFileSync(path.join(p, '.harness/steps.jsonl'), rows.map((r, i) => `${JSON.stringify({ run: `old-${i}`, workflow: 'harness-task', node: 'implement', at: `2026-11-0${i + 1}T00:00:00.000Z`, ...r })}\n`).join(''));
+    const r = record(p, 'now', { verdict: 'passed', steps: { implement: { ...steps, at: '2026-11-05T00:00:00.000Z' } } });
+    return afterRun(p, { record: r, runTask: runner() }).findings.map((f) => f.cause);
+  };
+  // One earlier duration is no median, so a 15-minute step is not slow.
+  assert.deepEqual(sparse([{ durationMs: MIN, inputTokens: 200_000 }, { durationMs: null, inputTokens: 200_000 }, { durationMs: null, inputTokens: 200_000 }],
+    { durationMs: 900_000, inputTokens: 200_000 }), []);
+  // One earlier token count is no median, so a 3,000,000-token step is not heavy.
+  assert.deepEqual(sparse([{ durationMs: 10 * MIN, inputTokens: 200_000 }, { durationMs: 10 * MIN, inputTokens: null }, { durationMs: 10 * MIN, inputTokens: null }],
+    { durationMs: 10 * MIN, inputTokens: 3_000_000 }), []);
+});
+
 test('history excludes the run itself and steps that started after it, whatever order they were indexed in', () => {
   const p = project();
   const row = (run, at, durationMs = 10 * MIN) => ({ run, workflow: 'harness-task', node: 'implement', durationMs, inputTokens: 1, at });
@@ -394,7 +409,7 @@ test('a process that exits after Jev was called leaves its claim behind: the nex
   assert.ok(task.calls[0].includes('--judge'));
 });
 
-test('a failure before judgement is reported; the retry is judged, and a filed idea is not judged again', () => {
+test('a failed attempt is reported and retried with --judge; the task script answers from its saved judgement, and a filed idea is not judged again', () => {
   const p = project();
   twoRuns(p);
   const failing = runner(() => { throw new Error('task script crashed'); });

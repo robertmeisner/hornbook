@@ -36,8 +36,8 @@ for (const v of ['test', repoArchon.version]) {
 
 // runs: listing.json. get <other>: details.json. get --verbose <run> while its process lives: polls.json, one per call.
 // Any other get <run>: the next of statuses.json as { status }, then final.json. cancel and abandon fail on their .fail flag.
-// run: prints its log path and waits run.ms; wait.json instead keeps it until hb ends it (hold) or until it has answered
-// `answers` polls. answered counts the poll answers written. Either wait ends at LIMIT_MS, and limit.json then names it.
+// run: prints its log path and waits run.ms; wait.json instead keeps it until hb ends it (hold) or until the poll that gives
+// its `answers`th answer ends it. answered counts the poll answers written. A hold ends at LIMIT_MS, and limit.json then names it.
 // argv.jsonl logs every call.
 const LIMIT_MS = 120000;
 const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
@@ -47,8 +47,14 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const out = (o) => { fs.writeSync(1, JSON.stringify(o)); process.exit(0); };
   // answered is an append-only log, one line per answer: appending never truncates it, and a count of complete lines never reads a partial one.
   const answered = () => (has('answered') ? (fs.readFileSync(f('answered'), 'utf8').match(/\\n/g) ?? []).length : 0);
-  const answer = (o) => { fs.writeSync(1, JSON.stringify(o)); fs.appendFileSync(f('answered'), '1\\n'); process.exit(0); };
   const alive = () => { try { process.kill(json('run.pid'), 0); return true; } catch { return false; } };
+  // The poll that gives a waiting run its last answer ends that run, so the run never polls for it.
+  const answer = (o) => {
+    fs.writeSync(1, JSON.stringify(o)); fs.appendFileSync(f('answered'), '1\\n');
+    const w = json('wait.json', null);
+    if (w?.answers && answered() >= w.answers && has('run.pid') && alive()) process.kill(json('run.pid'), 'SIGTERM');
+    process.exit(0);
+  };
   const args = process.argv.slice(2);
   const [sub, id] = args;
   fs.appendFileSync(f('argv.jsonl'), JSON.stringify(args) + '\\n');
@@ -72,10 +78,10 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     fs.writeFileSync(f('run.pid'), String(process.pid));
     fs.writeSync(1, 'run log logs/' + ${JSON.stringify(RUN)} + '.jsonl\\n');
     const wait = json('wait.json', null);
-    const end = Date.now() + json('run.ms', 0), limit = Date.now() + ${LIMIT_MS};
-    const ended = () => (wait?.answers ? answered() >= wait.answers : false);
-    while (wait ? !ended() && Date.now() < limit : Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-    if (wait && !ended()) fs.writeFileSync(f('limit.json'), JSON.stringify({ mode: wait.answers ? 'answers' : 'hold', answered: answered(), expected: wait.answers ?? null }));
+    // One blocking wait, not a loop: a scripted run lasts run.ms, and a waiting run ends when the poll that gives its last
+    // answer kills it (answers) or when hb ends it (hold). LIMIT_MS is only the failure guard; when it passes, limit.json names the wait.
+    const timedOut = Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait ? ${LIMIT_MS} : json('run.ms', 0)) === 'timed-out';
+    if (wait && timedOut) fs.writeFileSync(f('limit.json'), JSON.stringify({ mode: wait.answers ? 'answers' : 'hold', answered: answered(), expected: wait.answers ?? null }));
   }
   process.exit(0);
 }
@@ -487,7 +493,8 @@ describe('builds beside runs', { concurrency: true }, () => {
         const b = await checkRun(p, RUN, 'test:me');
         t.mock.restoreAll();
         assert.deepEqual([a.r.verdict, a.r.problems], [b.verdict, b.problems]);
-        assert.deepEqual([a.r.verdict, a.r.problems, a.r.exitCode], ['passed', [], 0]);
+        // The stand-in run is ended by the poll that gives its last answer, so its exit code is that kill's, not the run's; the verdict is what this case checks.
+        assert.deepEqual([a.r.verdict, a.r.problems], ['passed', []]);
       });
 
       test('a step stopped at its cap is reported from Archon\'s node error alone', async (t) => {

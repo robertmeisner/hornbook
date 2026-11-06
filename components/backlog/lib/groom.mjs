@@ -210,7 +210,55 @@ export function claimChecks(model, t, actor, holders, exclusive) {
   return shared;
 }
 
-// The proposal of next --parallel: up to n unclaimed READY tasks, in ordinal order, that pass every claim rule and do not
+// The priority a task writes, as text, or null. A list (`priority: [urgent]`) reads as its items, so the text shown is the
+// text ranked.
+const priorityOf = (task) => {
+  const v = task.meta.priority;
+  const text = Array.isArray(v) ? v.join(', ') : typeof v === 'string' ? v : '';
+  return text.trim() || null;
+};
+const PRIORITY_RANK = new Map([['high', 0], ['medium', 1], ['low', 2]]);
+
+// Every task in the order next and next --parallel propose them: most unblocked tasks first, then higher priority (a
+// missing or other value ranks as medium), then smaller run text, then id with numbers compared as numbers. Each entry:
+// { task, unblocks, priority, chars }. A task unblocks another when the other lists it as a dependency, directly or
+// through a chain of tasks that are not DONE; only leaves add dependency links, as the gates read them, and a link that a
+// counting dependency-override receipt names is skipped, as the gates skip it.
+export function proposalOrder(model) {
+  const waiting = new Map(); // dependency id -> the leaves that wait for it
+  for (const t of model.tasks.values()) {
+    const deps = model.children.has(t.id) ? [] : t.meta.dependencies ?? [];
+    if (!deps.length) continue;
+    const overridden = new Set(countedReceipts(model, t.id).valid.filter((r) => r.type === 'dependency-override').map((r) => r.dependency));
+    for (const dep of deps) if (!overridden.has(dep)) waiting.set(dep, [...(waiting.get(dep) ?? []), t.id]);
+  }
+  // Walks from the task over the leaves waiting for it and over the parent links, a dependency on a parent being a
+  // dependency on each child. Each task is entered once, a DONE task is neither counted nor entered, and parents are
+  // walked through but not counted; the seen set also ends a cycle.
+  const unblocks = (id) => {
+    const seen = new Set([id]);
+    const stack = [id];
+    let count = 0;
+    while (stack.length) {
+      const cur = stack.pop();
+      const parent = model.parents.get(cur);
+      for (const next of [...(waiting.get(cur) ?? []), ...(parent ? [parent] : [])]) {
+        if (seen.has(next) || model.derived(next).stage === 'DONE') continue;
+        seen.add(next);
+        if (!model.children.has(next)) count++;
+        stack.push(next);
+      }
+    }
+    return count;
+  };
+  const rank = (priority) => PRIORITY_RANK.get(priority) ?? 1;
+  return [...model.tasks.values()].map((task) => ({
+    task, unblocks: unblocks(task.id), priority: priorityOf(task), chars: taskSize({ ...task, title: task.meta.title }, {}).chars,
+  })).sort((a, b) => b.unblocks - a.unblocks || rank(a.priority) - rank(b.priority) || a.chars - b.chars
+    || a.task.id.localeCompare(b.task.id, 'en', { numeric: true }));
+}
+
+// The proposal of next --parallel: up to n unclaimed READY tasks, in proposalOrder, that pass every claim rule and do not
 // block each other, capped by max minus the tasks in flight. Every candidate runs through all checks; one that passes
 // after the proposal is full is skipped with "no free slot".
 export function proposeSet(model, actor, n, { max, exclusive }) {
@@ -219,14 +267,14 @@ export function proposeSet(model, actor, n, { max, exclusive }) {
   const free = Math.max(0, max - inFlight.length);
   const limit = Math.min(n, free);
   const tasks = [], skipped = [];
-  for (const t of byOrdinal(model)) {
+  for (const { task: t, unblocks, priority, chars } of proposalOrder(model)) {
     const d = model.derived(t.id);
     if (d.claim || d.stage !== 'READY') continue;
     try {
       const proposed = tasks.map((p) => ({ id: p.id, paths: p.paths, by: 'proposed in this set' }));
       const shared = claimChecks(model, t, actor, [...claims, ...proposed], exclusive);
       if (tasks.length >= limit) skipped.push({ id: t.id, reason: 'no free slot' });
-      else tasks.push({ id: t.id, title: t.meta.title, paths: t.meta.paths ?? [], shared });
+      else tasks.push({ id: t.id, title: t.meta.title, paths: t.meta.paths ?? [], shared, unblocks, priority, chars });
     } catch (e) {
       if (!e.refusal) throw e;
       skipped.push({ id: t.id, reason: e.message });

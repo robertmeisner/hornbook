@@ -21,9 +21,29 @@ fs.copyFileSync(process.execPath, archon);
 const shim = path.join(home, 'shim.cjs');
 fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) require(${JSON.stringify(path.join(ROOT, 'test/fixtures/integrate/fake-archon.cjs'))});\n`);
 
+// The traits of the DH-2 batch, not its content: a task branch with several commits, a merge of a sibling task branch
+// (DH-2 merged its sibling branches four times) and an activation-style change to a root file (its release commits).
+// Returns the reviewed head.
+function dh2Batch(project) {
+  const first = commitOnTaskBranch(project, 'DH-1', 'src/dh-1/DH-1.txt');
+  git(project, 'checkout', '-q', '-B', 'sibling', git(project, 'rev-parse', `${first}~1`));
+  fs.mkdirSync(path.join(project, 'src/sibling'), { recursive: true });
+  fs.writeFileSync(path.join(project, 'src/sibling/S.txt'), 'sibling\n');
+  git(project, 'add', 'src/sibling/S.txt');
+  git(project, 'commit', '-qm', 'sibling work');
+  git(project, 'checkout', '-q', 'work-DH-1');
+  git(project, 'merge', '-q', '--no-ff', '-m', 'merge sibling', 'sibling');
+  fs.writeFileSync(path.join(project, 'VERSION'), '0.1.1\n');
+  git(project, 'add', 'VERSION');
+  git(project, 'commit', '-qm', 'activate 0.1.1');
+  git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+  return git(project, 'rev-parse', 'HEAD');
+}
+
 // allow: the integration.allow list committed in harness.json on main; null leaves it out.
 // lines: DH-1 changes lines.txt instead of its own file, so a later change on main makes the merged patch differ.
-function build({ allow = [{ branch: 'main', actors: [COORD] }], lines = false } = {}) {
+// batch: DH-1's batch has the DH-2 traits (dh2Batch), so the merged patch can match the reviewed one.
+function build({ allow = [{ branch: 'main', actors: [COORD] }], lines = false, batch = false } = {}) {
   const p = setup(1);
   const { project } = p;
   fs.writeFileSync(path.join(project, 'harness.json'), `${JSON.stringify({ name: 'fixture', ...(allow && { integration: { allow } }) }, null, 2)}\n`);
@@ -45,9 +65,9 @@ process.exit(!fs.existsSync(${JSON.stringify(lines ? 'lines.txt' : 'src/dh-1/DH-
   fs.writeFileSync(path.join(rel, 'archon/harness/.shared/checks.json'), JSON.stringify({ test: `node "${path.join(rel, 'check.cjs').replaceAll('\\', '/')}"` }));
   makeReady(project, 'DH-1');
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
-  if (lines) {
-    const head = commitOnTaskBranch(project, 'DH-1', 'lines.txt');
-    task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(p.root, 'run.json', { run: 'run-lines', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
+  if (lines || batch) {
+    const head = batch ? dh2Batch(project) : commitOnTaskBranch(project, 'DH-1', 'lines.txt');
+    task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(p.root, 'run.json', { run: `run-${batch ? 'batch' : 'lines'}`, head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
   }
   advance(project, 'DH-1', 'VERIFY');
   git(project, 'checkout', '-q', 'main');
@@ -81,6 +101,18 @@ export async function refusal(promise) {
   try { await promise; } catch (e) { return e.code ?? e.message; }
   throw new Error('expected a refusal');
 }
+
+// Another clone of the same origin, the way a second person works: its changes reach this project only by a fetch.
+export function otherClone(p) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'other-clone-'));
+  git(dir, 'clone', '-q', p.remote, 'clone');
+  const c = path.join(dir, 'clone');
+  git(c, 'config', 'user.name', 'tester');
+  git(c, 'config', 'user.email', 'tester@example.com');
+  return c;
+}
+// The backlog hook that moves DH-1 (test/fixtures/integrate/move-task.mjs), run on another clone.
+export const moveTaskIn = (dir) => spawnSync(process.execPath, [path.join(ROOT, 'test/fixtures/integrate/move-task.mjs'), dir], { encoding: 'utf8' });
 
 export const journalDir = (p) => path.join(p.project, '.harness/integration');
 export const journalFiles = (p) => (fs.existsSync(journalDir(p)) ? fs.readdirSync(journalDir(p)).filter((f) => /^[\w-]+\.json$/.test(f)) : []);

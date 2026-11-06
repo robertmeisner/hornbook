@@ -330,7 +330,7 @@ function reachReasons(ctx, target, { integration, integrated, range }) {
 
 // The range: it names the last reviewed head, its base is an ancestor of its head, and its patch is the reviewed one,
 // or a non-implementer rechecked its head and every material finding of that recheck is adjudicated.
-function rangeReasons(ctx, { reviewedHead: named, range }) {
+export function rangeReasons(ctx, { reviewedHead: named, range }) {
   const { isAncestor, patchId } = ctx.ask();
   const reasons = [];
   let open = [];
@@ -338,8 +338,11 @@ function rangeReasons(ctx, { reviewedHead: named, range }) {
   const reviewed = patchId(ctx.batchBaseline, named);
   const integrated = patchId(range.base, range.head);
   if (named !== ctx.reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${ctx.reviewedHead?.slice(0, 12)}, not ${named?.slice(0, 12)}; keep it even after an integration recheck`);
+  // A patch git cannot compute is not a difference: it blocks by name, and no recheck can settle it.
+  if (reviewed === null) reasons.push(`cannot compute the patch of the reviewed range ${ctx.batchBaseline?.slice(0, 12) ?? 'none'}..${named?.slice(0, 12) ?? 'none'}`);
+  if (integrated === null) reasons.push(`cannot compute the patch of the integrated range ${range.base?.slice(0, 12) ?? 'none'}..${range.head?.slice(0, 12) ?? 'none'}`);
   const samePatch = reviewed !== null && reviewed === integrated;
-  if (reviewed !== integrated) {
+  if (reviewed !== null && integrated !== null && !samePatch) {
     // A recheck of the integrated head counts only when its material findings are adjudicated.
     const covering = ctx.codeRechecks.filter((r) => r.head === range.head && !ctx.implementers.has(r.actor.id));
     if (!covering.length) reasons.push('the integrated change differs from the reviewed one and has no recheck');

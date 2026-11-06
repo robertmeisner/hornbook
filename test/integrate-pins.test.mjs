@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { commitOnTaskBranch, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
-import { check, fixture, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
+import { check, COORD, fixture, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
 
 // Runs until the host check fails on demand, so the run waits at a retryable refusal before any intent.
 async function stopped(p, opts) {
@@ -125,4 +125,31 @@ test('a release that configures no checks refuses the launch before anything is 
   assert.equal(await refusal(integrate(p)), 'no-checks');
   assert.deepEqual(journalFiles(p), []);
   assert.equal(originMain(p), before);
+});
+
+test('a DH-2-shaped batch (several commits, a sibling merge, an activation commit) integrates when main moved in another file', async () => {
+  const p = fixture({ batch: true });
+  moveMain(p, 'unrelated.txt', () => 'main note\n');
+  const st = useArchon(p);
+  const r = await integrate(p);
+  const j = journal(p, r.run);
+  assert.equal(r.recorded.status, 'ACCEPTANCE');
+  assert.equal(originMain(p), j.candidate);
+  assert.deepEqual(git(p.project, 'rev-list', '--parents', '-n', '1', j.candidate).split(' ').slice(1), [j.target, j.reviewedHead]);
+  assert.equal(git(p.project, 'show', `${j.candidate}:VERSION`), '0.1.1');
+  assert.equal(git(p.project, 'show', `${j.candidate}:src/sibling/S.txt`), 'sibling');
+  assert.equal(st.checksRun(), 1);
+  assert.equal(verifies(p).length, 1);
+});
+
+test('a permission refused for want of an allow entry is retried, but once the entry lands on main the pin moves and the run is refused', async () => {
+  const p = fixture({ allow: null });
+  useArchon(p);
+  assert.equal(await refusal(integrate(p)), 'permission');
+  const run = journalFiles(p)[0].replace('.json', '');
+  // The permission is read before the intent, so nothing was announced and the journal is refused at checked.
+  assert.deepEqual([journal(p, run).phase, journal(p, run).refusal.kind, journal(p, run).refusal.from], ['refused', 'retry', 'checked']);
+  moveMain(p, 'harness.json', () => `${JSON.stringify({ name: 'fixture', integration: { allow: [{ branch: 'main', actors: [COORD] }] } }, null, 2)}\n`);
+  assert.equal(await refusal(check(p, run)), 'target-moved');
+  assert.equal(verifies(p).length, 0);
 });

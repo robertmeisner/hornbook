@@ -83,10 +83,12 @@ export function detect(record, { artifacts = record.artifacts, history = () => [
     }
   }
   for (const [node, s] of Object.entries(record.steps ?? {})) {
+    // Each median needs MIN_HISTORY finite measurements of its own kind; a row missing one measure does not count for the other.
     const past = history(record.workflow, node);
-    if (past.length < MIN_HISTORY) continue;
-    const md = median(past.map((e) => e.durationMs).filter(Number.isFinite));
-    const mt = median(past.map((e) => e.inputTokens).filter(Number.isFinite));
+    const durations = past.map((e) => e.durationMs).filter(Number.isFinite);
+    const tokens = past.map((e) => e.inputTokens).filter(Number.isFinite);
+    const md = durations.length >= MIN_HISTORY ? median(durations) : null;
+    const mt = tokens.length >= MIN_HISTORY ? median(tokens) : null;
     const slow = Number.isFinite(s.durationMs) && md !== null && s.durationMs >= Math.max(SLOW_MS, FACTOR * md);
     const heavy = Number.isFinite(s.inputTokens) && mt !== null && s.inputTokens >= Math.max(HEAVY_TOKENS, FACTOR * mt);
     if (!slow && !heavy) continue;

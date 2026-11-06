@@ -12,7 +12,7 @@ import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, pathHolders, proposeSet, refuse } from './lib/groom.mjs';
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
-import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, adjudicationRequest, callJev, codeFilesAt, improvementAnswers, improvementRequest, oneLine, requestSize, scrub } from './lib/jev.mjs';
+import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, adjudicationRequest, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgementPath, oneLine, requestSize, scrub } from './lib/jev.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run']);
@@ -269,6 +269,24 @@ function appendNote(raw, line) {
   return `${before}${before.endsWith('\n') ? '' : '\n'}${line}\n${text.slice(b)}`;
 }
 
+// The saved judgement of an improvement cause, or null. A file that does not read as a judgement is no judgement.
+function readJudgement(project, cause) {
+  try {
+    const j = JSON.parse(fs.readFileSync(judgementPath(project, cause), 'utf8'));
+    return j && (j.fallback === true || typeof j.verdict === 'string') ? j : null;
+  } catch {
+    return null;
+  }
+}
+
+// Saves a judgement by replacing the file whole, so a reader sees the old or the new judgement, never a partial one.
+function saveJudgement(project, cause, judged) {
+  const file = judgementPath(project, cause);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(judged)}\n`);
+  fs.renameSync(`${file}.tmp`, file);
+}
+
 // Calls Jev with one request; { ok, cause } or Jev's answer. Nothing is written but a temporary request file.
 function askJev(request, route = 'decide') {
   const size = requestSize(request);
@@ -343,13 +361,19 @@ const commands = {
     if (dup) return reply({ filed: false, reason: 'duplicate', task: dup.id });
     let jevFallback;
     if (opts.judge) {
-      const open = openTasks(model).slice(0, 40).map((t) => ({ id: t.id, title: oneLine(t.meta.title) }));
-      const { request } = improvementRequest({ idea: { title, cause, text: description }, open });
-      const res = askJev(request);
-      // A failed call or an incomplete or invalid answer files the idea unclassified.
-      const ans = res.ok ? improvementAnswers(res.decisions, request.questions) : null;
-      if (!ans) jevFallback = 'jev-fallback';
-      else if (ans.verdict !== 'harness' || ans.task) return reply({ filed: false, reason: 'judged-task', task: ans.task });
+      // The judgement is saved before the ledger write, so an attempt that fails or is interrupted after it is finished
+      // from the saved answer, and Jev is asked once per cause. A failed call or an incomplete answer is saved as a fallback.
+      let judged = readJudgement(call.project, cause);
+      if (!judged) {
+        const open = openTasks(model).slice(0, 40).map((t) => ({ id: t.id, title: oneLine(t.meta.title) }));
+        const { request } = improvementRequest({ idea: { title, cause, text: description }, open });
+        const res = askJev(request);
+        const ans = res.ok ? improvementAnswers(res.decisions, request.questions) : null;
+        judged = ans ? { verdict: ans.verdict, task: ans.task } : { fallback: true };
+        saveJudgement(call.project, cause, judged);
+      }
+      if (judged.fallback) jevFallback = 'jev-fallback';
+      else if (judged.verdict !== 'harness' || judged.task) return reply({ filed: false, reason: 'judged-task', task: judged.task });
     }
     let raced = null;
     const res = write(opts, actor, (m) => {

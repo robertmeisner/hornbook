@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { git, makeProject, run, snapshot, task, tmp } from './backlog-helpers.mjs';
-import { improvementAnswers, improvementRequest } from '../components/backlog/lib/jev.mjs';
+import { improvementAnswers, improvementRequest, judgementPath } from '../components/backlog/lib/jev.mjs';
 import { STATUSES, renderTask, taskFileName } from '../components/backlog/lib/format.mjs';
 
 const STUB = path.join(import.meta.dirname, 'fixtures/jev/stub.mjs');
@@ -124,6 +124,33 @@ test('improvement files one IDEA with its evidence scrubbed, files unclassified 
     { filed: false, reason: 'judged-task', task: 'DH-1' });
   assert.equal(taskFiles(project), before + 2);
   assert.match(improvement(project, { cause: 'c4', title: 'T4', as: null, fail: true }), /--as/);
+});
+
+test('a judgement is saved before the ledger write: a later attempt for the same cause answers from it and asks Jev nothing', () => {
+  const { project } = base();
+  // The stub writes the request it accepts to keep, so a file that is absent after a call means Jev was not asked.
+  const keep = path.join(tmp(), 'asked.json');
+  // Jev names an open task: nothing files, and the judgement is kept.
+  assert.deepEqual(improvement(project, { cause: 'j1', title: 'J1', noFetch: true, env: jev(answer({ kind: pick('harness'), task: pick('DH-1') }), keep) }),
+    { filed: false, reason: 'judged-task', task: 'DH-1' });
+  assert.equal(fs.existsSync(keep), true);
+  assert.equal(fs.existsSync(judgementPath(project, 'j1')), true);
+  // The next attempt would get a failing Jev, and it would then file unclassified: it files nothing, and asks nothing.
+  fs.rmSync(keep, { force: true });
+  assert.deepEqual(improvement(project, { cause: 'j1', title: 'J1', noFetch: true, env: jev('exit1', keep) }), { filed: false, reason: 'judged-task', task: 'DH-1' });
+  assert.equal(fs.existsSync(keep), false);
+  // A saved harness judgement files without asking Jev, and a saved fallback files unclassified without asking Jev.
+  fs.mkdirSync(path.dirname(judgementPath(project, 'j2')), { recursive: true });
+  fs.writeFileSync(judgementPath(project, 'j2'), JSON.stringify({ verdict: 'harness', task: null }));
+  const harness = improvement(project, { cause: 'j2', title: 'J2', env: jev('exit1', keep) });
+  assert.equal(harness.filed, true);
+  assert.equal(harness.jevFallback, undefined);
+  assert.equal(fs.existsSync(keep), false);
+  fs.writeFileSync(judgementPath(project, 'j3'), JSON.stringify({ fallback: true }));
+  const fallback = improvement(project, { cause: 'j3', title: 'J3', env: jev('clean', keep) });
+  assert.equal(fallback.filed, true);
+  assert.equal(fallback.jevFallback, 'jev-fallback');
+  assert.equal(fs.existsSync(keep), false);
 });
 
 test('the request asks the task question only with open tasks; an answer counts only when every asked question settled among its choices', () => {

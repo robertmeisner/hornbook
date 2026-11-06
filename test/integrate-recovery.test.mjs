@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { git } from './backlog-helpers.mjs';
+import { closeIntegrate } from '../src/integrate.mjs';
 import { check, COORD, fixture, hb, integrate, journal, journalDir, journalFiles, moveTaskIn, originMain, otherClone, refusal, ROOT, useArchon, verifies } from './integrate-helpers.mjs';
 import { sha256 } from '../src/util.mjs';
 
@@ -251,4 +252,56 @@ test('a finished run whose candidate has left the target is not-contained, and a
   const done = await integrate(q);
   assert.equal(await refusal(check(q, done.run, COORD, { reconcile: true })), 'no-reconcile-window');
   assert.equal(journal(q, done.run).phase, 'done');
+});
+
+// --close ends an integration that has not reached its update intent, so the task can be launched again. It is the launch
+// actor's call, once Archon shows the run has ended, and it changes nothing outside the journal.
+test('a refused integration before its intent is closed by its launch actor only, and then the task can be launched again', async () => {
+  const p = fixture();
+  useArchon(p);
+  process.env.FAKE_CHECK_FAIL = '1';
+  assert.equal(await refusal(integrate(p)), 'check-failed');
+  delete process.env.FAKE_CHECK_FAIL;
+  const run = journalFiles(p)[0].replace('.json', '');
+  const before = originMain(p);
+  assert.equal(await refusal(integrate(p)), 'run-unfinished');
+  assert.equal(await refusal(Promise.resolve().then(() => closeIntegrate(p.project, run, 'claude:other'))), 'wrong-actor');
+  assert.equal(journal(p, run).refusal.code, 'check-failed');
+  assert.equal(closeIntegrate(p.project, run, COORD).closedAt, 'checked');
+  assert.deepEqual([journal(p, run).phase, journal(p, run).refusal.code, journal(p, run).refusal.kind, journal(p, run).refusal.from], ['refused', 'closed', 'final', 'checked']);
+  assert.equal(await refusal(Promise.resolve().then(() => closeIntegrate(p.project, run, COORD))), 'already-finished');
+  assert.equal(originMain(p), before);
+  assert.equal(verifies(p).length, 0);
+  // Both flags are one recovery each; --close goes with --check.
+  assert.match(hb(p, ['run', '--check', run, '--as', COORD, '--close', '--reconcile']).stderr, /--close and --reconcile are different recoveries/);
+  assert.match(hb(p, ['run', 'harness-integrate', '--task', 'DH-1', '--as', COORD, '--close']).stderr, /--close goes with --check/);
+  const r = await integrate(p);
+  assert.equal(r.recorded.status, 'ACCEPTANCE');
+  assert.equal(originMain(p), journal(p, r.run).candidate);
+  assert.equal(verifies(p).length, 1);
+});
+
+test('an integration past its update intent cannot be closed; a run still going cannot be closed either', async () => {
+  const p = fixture();
+  const { run, j } = killed(p, 'before-push');
+  const saved = journal(p, run);
+  assert.equal(await refusal(Promise.resolve().then(() => closeIntegrate(p.project, run, COORD))), 'close-refused');
+  assert.deepEqual(journal(p, run), saved);
+  assert.equal(originMain(p), j.target);
+  assert.equal(verifies(p).length, 0);
+  assert.equal(j.intent.from, j.target);
+
+  const q = fixture();
+  const st = useArchon(q);
+  process.env.FAKE_CHECK_FAIL = '1';
+  assert.equal(await refusal(integrate(q)), 'check-failed');
+  delete process.env.FAKE_CHECK_FAIL;
+  const open = journalFiles(q)[0].replace('.json', '');
+  const dbFile = path.join(st.state, 'db.json');
+  const db = JSON.parse(fs.readFileSync(dbFile, 'utf8'));
+  db.details[open].status = 'running';
+  fs.writeFileSync(dbFile, JSON.stringify(db));
+  assert.equal(await refusal(Promise.resolve().then(() => closeIntegrate(q.project, open, COORD))), 'run-active');
+  assert.equal(journal(q, open).phase, 'refused');
+  assert.equal(journal(q, open).refusal.code, 'check-failed');
 });

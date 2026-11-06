@@ -173,7 +173,7 @@ hb run harness-task --task APP-1 --as codex:worker-1
 hb run harness-adjudicate --task APP-1 [--subject task|code] --as claude:me
 hb run --check <run-id> --as claude:me --digest <sha256>
 hb run harness-integrate --task APP-1 --as claude:me
-hb run --check <run-id> --as claude:me [--reconcile]
+hb run --check <run-id> --as claude:me [--reconcile | --close]
 hb run harness-selftest "check the gates"
 hb ui
 ```

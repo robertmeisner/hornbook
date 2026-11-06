@@ -1,7 +1,12 @@
-# haiku-writes-terra-checks (Robert, 2026-11-05/06): Claude Haiku writes at the default effort, which harness.json
-# archon.effort sets to max so loop steps (implement) run at max too; Codex gpt-6.1-terra checks at xhigh, its top level.
-# Project-level until DH-115 ships this as a named model set; then this file is replaced by "modelSet".
+# haiku-writes-terra-checks (Robert, 2026-11-05/06): Claude Haiku writes, Codex gpt-6.1-terra checks at xhigh, its top level.
+# Haiku steps run at max, except the implement loop, which takes harness.json archon.effort (high): the builder requires
+# a loop step to use archon.effort, and setting that to max breaks the model-set tests that read this file's project.
+# Project-level until DH-115 ships the named set with a set-level default effort; then "modelSet" replaces this file.
 default: claude/haiku
+harness-task.plan: claude/haiku max
+harness-task.fix: claude/haiku max
+harness-groom.draft: claude/haiku max
+harness-groom.synthesize: claude/haiku max
 harness-task.design-review: codex/gpt-6.1-terra xhigh
 harness-task.review: codex/gpt-6.1-terra xhigh
 harness-groom.grill-risk: codex/gpt-6.1-terra xhigh

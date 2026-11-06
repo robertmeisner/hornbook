@@ -492,7 +492,9 @@ test('a round settles on its own files: SIZE findings are ignored, an over-budge
 
 // The fixture proposal's sections and paths, and the run-text size of a task with them.
 const BASE = parseTask(fs.readFileSync(path.join(FIXTURE, 'proposal.md'), 'utf8'));
-const measure = (sections, paths = BASE.meta.paths) => taskSize({ id: 'DH-33', version: 'x'.repeat(64), title: BASE.meta.title, sections, paths }, {}).chars;
+// The size the gate measures for a proposal built from BASE: the same title, paths and integration branch.
+const sizeOf = (sections, paths = BASE.meta.paths) => taskSize({ id: 'DH-33', version: 'x'.repeat(64), title: BASE.meta.title, sections, paths, integration: BASE.meta.integration }, {});
+const measure = (sections, paths = BASE.meta.paths) => sizeOf(sections, paths).chars;
 // The Description padded so that the task's run-text size is exactly `chars`.
 const padTo = (chars, sections = BASE.sections, paths = BASE.meta.paths) => ({ ...sections, description: `${sections.description}${'x'.repeat(chars - measure(sections, paths))}` });
 const proposalOf = (sections = BASE.sections, paths = BASE.meta.paths) => renderTask({ ...BASE.meta, paths }, sections);
@@ -515,7 +517,7 @@ function roundFrom(text, { budget = 20000, synthesis = [], task } = {}) {
 
 test('the proposal size line ends with the class, and an XL proposal gets a SPLIT nit that names its size', () => {
   const sections = padTo(20001);
-  const size = taskSize({ id: 'DH-33', version: 'x'.repeat(64), title: BASE.meta.title, sections, paths: BASE.meta.paths }, {});
+  const size = sizeOf(sections);
   assert.equal(size.class, 'XL');
   const r = roundFrom(proposalOf(sections));
   assert.ok(r.proposalOut.split('\n').includes('round 1: proposal size 20001 of 20000 characters, class XL'), r.proposalOut);

@@ -159,7 +159,7 @@ test('checksProblems: reused results count only for the final key printed by a c
 
 const REVIEW = ['$ARTIFACTS_DIR/checks.json', '$ARTIFACTS_DIR/check-<name>.log', 'Do not run the full project checks', 'closest'];
 const NO_MERGE = 'do not merge, rebase, pull or cherry-pick another branch';
-const COMMITS = 'gate.mjs commits "origin/$BASE_BRANCH"';
+const COMMITS = 'gate.mjs commits "$ARTIFACTS_DIR"';
 const FIX_LAST = (ref) => `Fix these review findings and nothing else, run the checks closest to the change, then commit: ${ref}.output.findings`;
 const lastLine = (block) => block.split('\n').map((l) => l.trim()).filter(Boolean).at(-1);
 

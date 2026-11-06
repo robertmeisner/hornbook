@@ -106,14 +106,35 @@ function checks(outDir, step = null, flag) {
 // The rule an honest build follows; the three violation messages below carry it.
 const DURING = 'While the run is going, work only from the claim baseline; do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.';
 
-// A build may only add its own work on the claim baseline. hb run sets HB_INTEGRATION_BRANCH from the
-// task's integration field (main when empty); a node never sets it.
-function commits(base) {
+// The run's start commit: the baseline in its provenance.json, which must name a commit of this repository. A run
+// that names none is refused, because nothing else says where its own work begins.
+function startCommit(outDir) {
+  const file = path.join(outDir, 'provenance.json');
+  const fail = (reason) => die(`cannot read the run's start commit from ${file}: ${reason}`);
+  if (!fs.existsSync(file)) fail('missing');
+  let baseline;
+  try { baseline = readJson(file).baseline; } catch (e) { fail(`unreadable: ${e.message}`); }
+  if (baseline === undefined || baseline === null) fail('missing');
+  if (typeof baseline !== 'string' || !/^[0-9a-f]{40}$/.test(baseline)) fail('not a 40-character hex value');
+  const type = spawnSync('git', ['cat-file', '-t', baseline], { encoding: 'utf8' });
+  if (type.status !== 0 || type.stdout.trim() !== 'commit') fail('not a commit in this repository');
+  return baseline;
+}
+
+// A build may only add its own work on the run's start commit, the claim baseline. The start commit comes from the
+// run's own provenance.json, not from origin: an implementer's push moves origin's task branch, and must not fail
+// this check. hb run sets HB_INTEGRATION_BRANCH from the task's integration field (main when empty); a node never sets it.
+function commits(outDir) {
+  const start = startCommit(outDir);
+  const short = start.slice(0, 7);
   const git = (...a) => spawnSync('git', ['rev-list', ...a], { encoding: 'utf8' });
-  const res = git('--count', `${base}..HEAD`);
-  if (res.status !== 0) die(`cannot compare with ${base}: ${res.stderr.trim()}`);
+  const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', start, 'HEAD'], { encoding: 'utf8' });
+  if (ancestor.status === 1) die(`the run's start commit ${short} is no longer on this branch: the branch was reset or rewritten during the run. Keep the run's commits on top of that commit. ${DURING}`);
+  if (ancestor.status !== 0) die(`cannot compare this branch with ${short}: ${ancestor.stderr.trim()}`);
+  const res = git('--count', `${start}..HEAD`);
+  if (res.status !== 0) die(`cannot compare with ${short}: ${res.stderr.trim()}`);
   const count = res.stdout.trim();
-  if (Number(count) === 0) die(`no commits on this branch since ${base}`);
+  if (Number(count) === 0) die(`no commits on this branch since the run started at ${short}`);
   const integration = (process.env.HB_INTEGRATION_BRANCH ?? '').trim();
   if (!integration) die("HB_INTEGRATION_BRANCH is not set: start the run through hb run harness-task --task <ID> --as <actor>, or set it to the task's integration branch");
   const ref = `origin/${integration}`;
@@ -122,21 +143,22 @@ function commits(base) {
   }
   const list = (...a) => {
     const r = git(...a);
-    if (r.status !== 0) die(`cannot read this branch against ${base}: ${r.stderr.trim()}`);
+    if (r.status !== 0) die(`cannot read this branch against ${short}: ${r.stderr.trim()}`);
     return r.stdout.trim().split('\n').filter(Boolean);
   };
   const sha = (c) => c.slice(0, 7);
-  const merges = list('--merges', `${base}..HEAD`);
-  if (merges.length) die(`this branch holds merge commit ${sha(merges[0])} since ${base}: another branch's commit came into this branch. ${DURING}`);
-  const theirs = new Set(list(ref, '--not', base));
-  const shared = list('HEAD', '--not', base).find((c) => theirs.has(c));
-  if (shared) die(`this branch holds another branch's commit ${sha(shared)} from ${ref} beyond ${base}. ${DURING}`);
-  // A cherry-picked commit has a new hash, so reachability misses it; git cherry finds the same patch.
-  const cherry = spawnSync('git', ['cherry', '-v', ref, 'HEAD'], { encoding: 'utf8' });
+  const merges = list('--merges', `${start}..HEAD`);
+  if (merges.length) die(`this branch holds merge commit ${sha(merges[0])} since ${short}: another branch's commit came into this branch. ${DURING}`);
+  const theirs = new Set(list(ref, '--not', start));
+  const shared = list('HEAD', '--not', start).find((c) => theirs.has(c));
+  if (shared) die(`this branch holds another branch's commit ${sha(shared)} from ${ref} beyond ${short}. ${DURING}`);
+  // A cherry-picked commit has a new hash, so reachability misses it; git cherry finds the same patch. The start
+  // commit limits the comparison to the run's own commits, so a commit made before the run is not compared.
+  const cherry = spawnSync('git', ['cherry', '-v', ref, 'HEAD', start], { encoding: 'utf8' });
   if (cherry.status !== 0) die(`cannot compare this branch with ${ref}: ${cherry.stderr.trim()}`);
   const copied = cherry.stdout.split('\n').find((l) => l.startsWith('- '));
   if (copied) die(`this branch holds ${sha(copied.split(/\s+/)[1])}, whose patch is already on ${ref}. ${DURING}`);
-  console.log(`${count} commit(s) since ${base}`);
+  console.log(`${count} commit(s) since the run started at ${short}`);
 }
 
 function provenance(outDir, runId, workflow, task) {

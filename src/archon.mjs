@@ -118,8 +118,41 @@ function runRelease(project, provenance, baseline) {
   return { id, release: found.release, ledger: { files: {}, preexisting: {}, reused: {}, ...base }, problems: [] };
 }
 
+// The projects of the Archon home hb uses, as `archon project list --json` lists them. Throws one line when the listing
+// is unusable: no exit status (a timeout, a kill or no start), a non-zero exit, invalid JSON or no projects array.
+export function archonProjects(project, { timeout = 60000 } = {}) {
+  const r = run(archonBin(project), ['project', 'list', '--json'], { env: archonEnv(), cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' });
+  if (r.status === null) throw new Error('no exit status (timed out, was killed or did not start)');
+  if (!r.ok) throw new Error(`exited ${r.status}: ${r.stderr.trim().split(/\r?\n/)[0] || 'no error output'}`);
+  let data;
+  try { data = JSON.parse(r.stdout); } catch { throw new Error('invalid JSON'); }
+  if (!Array.isArray(data?.projects)) throw new Error('no projects array');
+  return data.projects;
+}
+
+const sameFolder = (a, b) => typeof a === 'string' && (process.platform === 'win32'
+  ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b));
+
+// Problem lines for projects Archon registered while the run went: created from its start to its end (now, while it has
+// none), at whole seconds with both ends included. The run's own project is the one Archon names for the run (codebaseId)
+// when the listing has it; otherwise it is the folder hb runs in.
+export function projectLeaks(projects, { startedAt, completedAt, now, project, codebaseId }) {
+  if (!projects.length) return [];
+  const start = Math.floor(Date.parse(startedAt) / 1000);
+  const end = Math.floor(new Date(completedAt ?? now).getTime() / 1000);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return ['run start or end time unreadable; projects registered during the run not checked'];
+  const named = typeof codebaseId === 'string' && projects.some((p) => p.id === codebaseId);
+  const own = (p) => (named ? p.id === codebaseId : sameFolder(p.default_cwd, project));
+  return projects.filter((p) => !own(p)).flatMap((p) => {
+    const created = Date.parse(`${String(p.created_at).replace(' ', 'T')}Z`) / 1000;
+    if (!Number.isFinite(created)) return [`Archon project ${p.name} has no readable created_at; projects registered during the run not checked`];
+    return created >= start && created <= end
+      ? [`run registered Archon project ${p.name} at ${p.default_cwd}; probes must use their own ARCHON_HOME`] : [];
+  });
+}
+
 // The event log and a host-side hash check decide the verdict, not the agent-writable worktree.
-export function verifyRun(project, runId, workflow) {
+export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
   const detail = archonJson(project, ['workflow', 'get', runId, '--verbose']);
   const logs = path.dirname(detail.transcript_path ?? '');
   const artifacts = path.join(path.dirname(logs), 'artifacts', 'runs', runId);
@@ -177,11 +210,20 @@ export function verifyRun(project, runId, workflow) {
   const limits = release ? releaseLimits(releasePath(project, started.id)) : null;
   const stopped = recordedStop(project, runId) ?? capStop(detail.nodes) ?? (limits && overLimit({ run: spend }, limits, { day: false }));
   if (stopped) problems.push(`spend limit: ${stopped}`);
+  // A project Archon registered while the run went means a probe used the person's Archon home. A paused run with a
+  // leak is blocked, as a spend stop is; an unreadable listing blocks too, and nothing is recorded for a paused run.
+  let leaks;
+  try {
+    leaks = projectLeaks(archonProjects(project), { startedAt: detail.started_at, completedAt: detail.completed_at, now, project, codebaseId: detail.codebase_id });
+  } catch (e) {
+    leaks = [`Archon project list unavailable: ${e.message}; projects registered during the run not checked`];
+  }
+  problems.push(...leaks);
   const tokens = accounting(detail);
   const modelSource = release?.archon?.modelSource;
   const record = {
     run: runId, workflow, status: detail.status,
-    verdict: stopped ? 'blocked' : detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
+    verdict: stopped || leaks.length ? 'blocked' : detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
     artifacts: exists(artifacts) ? artifacts : null,
     problems, gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
     outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),

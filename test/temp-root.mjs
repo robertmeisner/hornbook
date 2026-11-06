@@ -18,5 +18,8 @@ fs.mkdirSync(root, { recursive: true });
 // process.argv[1] is the test file under node --test; it is undefined under node -e, where 'eval' names the folder.
 const entry = process.argv[1] ?? 'eval';
 export const TEST_TMP = fs.mkdtempSync(path.join(root, `${path.basename(entry, path.extname(entry))}-`));
+// Archon keeps its project registry in its home. A probe or test that starts Archon would otherwise register its folders
+// in the person's own Archon home, where the Archon Web UI shows them; this sends it into TEST_TMP, which is removed.
+process.env.ARCHON_HOME = path.join(TEST_TMP, 'archon-home');
 
 after(() => fs.rmSync(TEST_TMP, { recursive: true, force: true, maxRetries: 10 }));

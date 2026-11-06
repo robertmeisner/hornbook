@@ -6,8 +6,8 @@ import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease, recoverRelease, workflowDescription } from '../src/build.mjs';
 import { GUIDE_DIR, guideBody, readGuideSources, renderGuide } from '../src/guide.mjs';
-import { install, readRelease } from '../src/project.mjs';
-import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { install, readRelease, verify } from '../src/project.mjs';
+import { readJson, walk, writeFile, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -26,7 +26,7 @@ function guideProject({ include = ['.shared', 'harness-selftest'], workflowsPath
   writeFile(path.join(dir, 'mine/my-skill/SKILL.md'), '---\nname: my-skill\ndescription: x\n---\nmine\n');
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
-    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail'] },
+    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'] },
     checks,
     components: {
       mine: { kind: 'skills', source: { type: 'local', path: 'mine' } },
@@ -76,6 +76,13 @@ test('AC2: SKILL.md has front matter naming the skill, a load-when description, 
   assert.match(skill, /source document/);
   assert.match(skill, /harness source repository/);
   assert.equal(guideBody(skill), skill.slice(skill.indexOf('\n---\n') + 5));
+});
+
+test('AC2: the map with every shipped workflow stays under the size limit', async () => {
+  const release = await buildRelease(guideProject({ include: ['.shared', 'harness-adjudicate', 'harness-groom', 'harness-selftest', 'harness-task'] }));
+  const bytes = Buffer.byteLength(skillOf(release));
+  assert.ok(bytes <= 20000, `SKILL.md is ${bytes} bytes with every shipped workflow`);
+  assert.equal(Object.keys(releaseOf(release).gates).length, 4);
 });
 
 test('AC3: the map names the release, lock fingerprint, builder version and every component, and no builder revision or path', async () => {
@@ -140,16 +147,38 @@ test('AC4: a release with no workflows component says so', async () => {
   assert.equal(skill.split('\n').some((l) => /^- `harness-/.test(l)), false);
 });
 
-test('workflowDescription reads plain, quoted, folded and empty values as one line, and null when none is declared', () => {
+test('workflowDescription reads a plain, single-quoted or double-quoted value on one line, and null when none is declared', () => {
   assert.equal(workflowDescription('name: x\ndescription: Plain text here.\n'), 'Plain text here.');
   assert.equal(workflowDescription('description: plain # a comment\n'), 'plain');
-  assert.equal(workflowDescription('description: "Quoted # kept \\"x\\""\n'), 'Quoted # kept "x"');
+  assert.equal(workflowDescription('description: "Quoted # kept \\"x\\" and \\\\ too"\n'), 'Quoted # kept "x" and \\ too');
   assert.equal(workflowDescription("description: 'it''s here' # note\n"), "it's here");
-  assert.equal(workflowDescription('description: >-\n  line one\n  line two\nnext: x\n'), 'line one line two');
-  assert.equal(workflowDescription('description:\n  block text\nnext: x\n'), 'block text');
+  assert.equal(workflowDescription('description: "DH-3 code" # the task\n'), 'DH-3 code');
   assert.equal(workflowDescription('description: ""\n'), null);
+  assert.equal(workflowDescription('description: ~\n'), null);
   assert.equal(workflowDescription('description:\nnext: x\n'), null);
   assert.equal(workflowDescription('name: x\n'), null);
+});
+
+test('workflowDescription refuses a value it cannot read as the file means it, and names the file', () => {
+  const refused = [
+    'description: >-\n  line one\n  line two\nnext: x\n', // folded block
+    'description: |\n  text\nnext: x\n', // literal block
+    'description:\n  block text\nnext: x\n', // value on the next line
+    'description: first\n  second\nnext: x\n', // plain value that goes on
+    'description: "tab\\there"\n', // escape other than \" and \\
+    'description: "a" trailing\n', // text after a closing quote
+    "description: 'a' 'b'\n", // two quoted values
+    'description: &anchor text\n', // anchor
+  ];
+  for (const yaml of refused) assert.throws(() => workflowDescription(yaml, 'x.yaml'), /x\.yaml: unsupported description/, yaml);
+});
+
+test('AC4: a workflow whose description is not one line fails the build, naming the file', async () => {
+  const copy = path.join(tmp, `workflows-${++n}`);
+  fs.cpSync(components('workflows'), copy, { recursive: true });
+  const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description: .*\n/m, 'description: >-\n  Proves the gates\n  without a model.\n'));
+  await assert.rejects(buildRelease(guideProject({ workflowsPath: copy })), /harness-selftest\.yaml: unsupported description/);
 });
 
 test('AC5: the map gives the task prefix location, how to read it, and the four roles', async () => {
@@ -184,7 +213,7 @@ test('AC7: the working section gives the task commands, the branch, receipts, th
   assert.match(body, /refuses|refused/);
   assert.match(body, /supply/i);
   assert.match(body, /Never work around/);
-  assert.match(fs.readFileSync(path.join(repoRoot, 'docs/agent-guide.md'), 'utf8'), /Load this skill before you start work/);
+  assert.match(body, /^Load this skill before you start work/m);
 });
 
 test('AC8: the improvement section gives the local and upstream routes, the builder version and the public repository status', async () => {
@@ -201,13 +230,13 @@ const RECOVERY = [
   ['A refused gate', ['names the missing check', 'Do not work around it']],
   ['A blocked run', ['`problems`', 'run the workflow again']],
   ['An untrusted folder', ['trust this folder', '/hooks', 'not loaded']],
-  ['A task branch built on an older release', ['hb task release', 'hb task ready', 'claim it again']],
+  ['A task branch built on an older release', ['hb task release', 'hb task ready', 'claim it again', 'no commit of its own', 'merge the integration head']],
   ['An integration conflict', ['integration branch', 'Resolve only the files that conflict', 'independent code recheck']],
   ['A clean merge that still fails a check', ['no textual conflict', 'do not merge any further task']],
-  ['Stopping a run', ['Ctrl+C', 'SIGTERM', '`hb ui`', 'forced kill', 'prints the abandon command']],
-  ['Abandoning a run left without an owner', ['workflow abandon <run-id>', 'owner process has gone', 'hb` never abandons']],
+  ['Stopping a run', ['Ctrl+C', 'SIGTERM', 'workflow cancel <run-id>', 'cancels nothing', 'forced kill', 'prints the abandon command']],
+  ['Abandoning a run left without an owner', ['workflow abandon <run-id>', 'owner process has gone', 'abandons only a run it has just cancelled']],
   ['Activating a release while runs are in flight', ['each run is checked against the release it started on', 'wait for the runs']],
-  ['A task split into children', ['rounds/<n>/split/', 'hb task new', 'parent_task_id: <parent id>', 'hb task save', 'Never claim the parent', 'its own `dependencies` are ignored', 'put each dependency on each child that needs it', 'waits on its children\'s dependencies', 'copies every section', 'except `id` and `status`', 'hb run harness-groom --task <child id>']],
+  ['A task split into children', ['rounds/<n>/split/', 'hb task new', 'parent_task_id: <parent id>', 'hb task save', 'Never claim the parent', 'its own `dependencies` do not move it', 'put each dependency on each child that needs it', 'waits on its children\'s dependencies', 'copies every section', 'except `id` and `status`', 'hb run harness-groom --task <child id>']],
   ['A criterion quotes text that later changed', ['hb task scope-change', '--regrill', 'Only the PO changes scope']],
   ['Reading a failed run when the shell log is gone', ['.harness/last-run-<pid>.log', 'hb ui', 'run-record.json', 'provenance.json', 'logs/<run-id>.jsonl', 'workflow get <run-id> --json', 'the node logs the nodes wrote there', '`checks.json`', '`check-<name>.log`']],
   ['A request for paid spend or a new data recipient', ['paid heavy run', 'data to a new service', 'Ask the person']],
@@ -217,6 +246,9 @@ test('AC9: the recovery section covers every case with its command or next actor
   const source = fs.readFileSync(path.join(repoRoot, 'docs/agent-guide.md'), 'utf8');
   const section = source.split('## When something refuses or blocks')[1].split('## Where to read more')[0];
   assert.match(section, /claim baseline/);
+  assert.match(section, /no commit of its own/);
+  assert.match(section, /A parent's stage is its earliest child's/);
+  assert.match(section, /says which change it follows/);
   for (const [label, keys] of RECOVERY) {
     const at = section.indexOf(`**${label}.**`);
     assert.ok(at >= 0, `case ${label}`);
@@ -278,6 +310,60 @@ test('AC12: hb guide with no active release exits 1 and names the missing step',
   const none = hb(dir, 'guide');
   assert.equal(none.status, 1);
   assert.match(none.stderr, /no active release in this project; run hb apply first/);
+});
+
+test('AC13: README and docs/guide.md name the generated hb-guide skill and hb guide', () => {
+  for (const file of ['README.md', 'docs/guide.md']) {
+    const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+    assert.ok(text.includes('hb-guide'), `${file} names hb-guide`);
+    assert.ok(text.includes('hb guide'), `${file} names hb guide`);
+  }
+});
+
+const NEWER = { agent: '---\nname: hb-guide\ndescription: newer\n---\n# Newer guide\n\n{{map}}\n', guide: 'newer guide\n' };
+
+test('C1: rebuilding the same release with newer guide documents keeps its content and takes the new guide', async () => {
+  const dir = guideProject();
+  const out = path.join(tmp, `same-${++n}`);
+  const first = await buildRelease(dir, { outDir: out });
+  const again = await buildRelease(dir, { outDir: out, guideSources: NEWER });
+  assert.equal(again.unchanged, true);
+  assert.equal(again.guideRefreshed, true);
+  assert.equal(again.dir, first.dir);
+  assert.equal(releaseOf(again).content, releaseOf(first).content);
+  assert.equal(fs.readFileSync(path.join(first.dir, GUIDE_DIR, 'guide.md'), 'utf8'), 'newer guide\n');
+  assert.ok(skillOf(again).includes('# Newer guide'));
+  const back = await buildRelease(dir, { outDir: out });
+  assert.equal(Buffer.compare(fs.readFileSync(path.join(first.dir, GUIDE_DIR, 'guide.md')), fs.readFileSync(path.join(repoRoot, 'docs/guide.md'))), 0);
+  assert.equal(back.guideRefreshed, true);
+});
+
+test('C1: installing a same-id release with newer guide documents refreshes the stored and the active guide', async () => {
+  const dir = guideProject();
+  const first = await buildRelease(dir, { outDir: path.join(tmp, `inst-a-${++n}`) });
+  const id = releaseOf(first).id;
+  install(dir, first.dir);
+  const newer = await buildRelease(dir, { outDir: path.join(tmp, `inst-b-${++n}`), guideSources: NEWER });
+  const result = install(dir, newer.dir);
+  assert.equal(result.activated, true);
+  assert.equal(result.noop, undefined, 'the active copies are rewritten, not skipped');
+  assert.equal(fs.readFileSync(path.join(projectArchive(dir), id, GUIDE_DIR, 'guide.md'), 'utf8'), 'newer guide\n');
+  assert.equal(fs.readFileSync(path.join(dir, '.claude/skills/hb-guide/guide.md'), 'utf8'), 'newer guide\n');
+  assert.equal(readRelease(dir, id).release.content, releaseOf(first).content);
+  assert.deepEqual(verify(dir), []);
+});
+
+test('D1: an installed workflow gate verifies its digest with the hb-guide skill present in the project', async () => {
+  const dir = guideProject();
+  const release = await buildRelease(dir);
+  install(dir, release.dir);
+  assert.ok(fs.existsSync(path.join(dir, '.claude/skills/hb-guide/SKILL.md')));
+  const yaml = walk(path.join(dir, '.archon/workflows/harness')).find((f) => f.endsWith('harness-selftest.yaml'));
+  const call = fs.readFileSync(path.join(dir, '.archon/workflows/harness', yaml), 'utf8').match(/gate\.mjs verify (\S+) ([0-9a-f]{64})/);
+  assert.ok(call, 'the workflow embeds a verify call');
+  const gate = spawnSync(process.execPath, ['.archon/workflows/harness/.shared/gate.mjs', 'verify', call[1], call[2]], { cwd: dir, encoding: 'utf8' });
+  assert.equal(gate.status, 0, gate.stdout + gate.stderr);
+  assert.match(gate.stdout, /verified/);
 });
 
 test('AC14: the content hash ignores the guide but still catches a changed policy', async () => {

@@ -196,6 +196,34 @@ export function checkSessionRules(name, yaml) {
   return sessions;
 }
 
+// A skill's rules as a prompt gets them: its body without the front matter, trailing blank lines dropped.
+export function skillBody(text) {
+  return text.replace(/\r\n/g, '\n').replace(/^---\n[^]*?\n---\n/, '').replace(/^(\s*\n)+/, '').trimEnd();
+}
+
+// {{skill-rules:NAME}} stands alone on its line and takes that line's indentation, so the body sits in the node's prompt.
+// It is for steps that cannot load a skill themselves: Codex steps, and Claude steps that only name the skill in text.
+export function inlineSkillRules(text, file, { allowed = [], releaseDir }) {
+  const { owner } = parseNodes(text);
+  return text.split('\n').map((line, i) => {
+    const m = line.match(/^([ \t]*)\{\{skill-rules:([\w-]+)\}\}[ \t]*$/);
+    const where = `${file}: ${owner[i]?.id ?? 'top level'}`;
+    if (!m) {
+      if (line.includes('{{skill-rules:')) throw new Error(`${where}: {{skill-rules:...}} must stand alone on its line`);
+      return line;
+    }
+    const [, indent, name] = m;
+    if (!allowed.includes(name)) throw new Error(`${where}: skill ${name} is not in archon.workflowSkills`);
+    const skill = path.join(releaseDir, 'skills', name, 'SKILL.md');
+    if (!exists(skill)) throw new Error(`${where}: skill ${name} has no SKILL.md in the release`);
+    const body = skillBody(fs.readFileSync(skill, 'utf8'));
+    // Archon reads $name as a variable and {{ }} as a token, so neither may reach a prompt.
+    if (body.includes('$')) throw new Error(`${where}: skill ${name} text contains a dollar sign`);
+    if (/\{\{|\}\}/.test(body)) throw new Error(`${where}: skill ${name} text contains a template token`);
+    return body.split('\n').map((l) => (l.trim() ? indent + l : '')).join('\n');
+  }).join('\n');
+}
+
 // A forked session on another provider, model or effort rereads everything without cache, so the build starts that
 // node fresh instead and reports it. Runs on the source, where node ids are logical.
 function sessionFallback(text, picks) {
@@ -253,7 +281,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
     }
     // A marker sits where its line's own indentation belongs: keep the jev variant or the nojev one,
     // then strip the marker so no rendered workflow contains one.
-    let source = sources[f].split('\n')
+    let source = inlineSkillRules(sources[f], f, { allowed: workflowSkills, releaseDir }).split('\n')
       .filter((l) => !(jev ? /^[ \t]*#hb-nojev\b/.test(l) : /^[ \t]*#hb-jev\b/.test(l)))
       .map((l) => l.replace(/^([ \t]*)#hb-(?:jev|nojev)\b[ \t]+/, '$1'))
       .join('\n');

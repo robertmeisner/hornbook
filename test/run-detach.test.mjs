@@ -140,6 +140,7 @@ ${fs.readFileSync(log, 'utf8')}`);
   test('a run that names another workflow is reported as a different workflow, not confirmed', async () => {
     flag('name.other');
     const r = await launch();
+    started.push(r.supervisorPid);
     assert.match(r.error, /^the run named is a different workflow \(harness-other, not harness-selftest\)/);
     const { pid } = await peer('run');
     started.push(pid);

@@ -581,6 +581,8 @@ function holderOf(project, sha) {
   try { return r.ok ? JSON.parse(r.stdout) : null; } catch { return null; }
 }
 export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollMs = 250, say = (m) => console.error(m) } = {}) {
+  // A folder that is not a git repository has no backlog ledger to record into, so there is no record to lock.
+  if (!git(project, 'rev-parse', '--git-dir').ok) return fn();
   const ref = recordRef(runId);
   const mine = run('git', ['hash-object', '-w', '--stdin'], { cwd: project, input: `${JSON.stringify({ host: os.hostname(), pid: process.pid, token: randomBytes(8).toString('hex'), at: new Date().toISOString() })}\n` }).stdout.trim();
   const deadline = Date.now() + waitMs;

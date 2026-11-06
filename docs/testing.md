@@ -24,7 +24,7 @@ The helpers assume the `node --test` runner. `process.argv[1]` names the test fi
 
 ## Budgets and measuring
 
-Each check should finish in under 240 s, and each test file in under 60 s. These goals are the `testBudget` setting in harness.json: `suiteSeconds` (240, from the default profile) and `fileSeconds` (60, set in this repository's harness.json). The gate's `checks` command reports them in the verify output, as `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s`, and in checks.json, as `durationMs`, `fileMs`, `slowCheck` and `slowFiles`. The report never fails a check.
+Each check should finish in under 240 s, and each test file in under 180 s. These goals are the `testBudget` setting in harness.json: `suiteSeconds` (240, from the default profile) and `fileSeconds` (180, set in this repository's harness.json; the default profile leaves the per-file report off). The gate's `checks` command reports them in the verify output, as `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s`, and in checks.json, as `durationMs`, `fileMs`, `slowCheck` and `slowFiles`. The report never fails a check.
 
 A file's time in `fileMs` comes from the gate's Node test reporter, `components/workflows/.shared/file-times.mjs`. It adds up the durations of the file's top-level tests, so:
 

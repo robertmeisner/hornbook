@@ -134,16 +134,14 @@ const sameFolder = (a, b) => typeof a === 'string' && (process.platform === 'win
   ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b));
 
 // Problem lines for projects Archon registered while the run went: created from its start to its end (now, while it has
-// none), at whole seconds with both ends included. The run's own project is the one Archon names for the run (codebaseId)
-// when the listing has it; otherwise it is the folder hb runs in.
-export function projectLeaks(projects, { startedAt, completedAt, now, project, codebaseId }) {
+// none), at whole seconds with both ends included. The run's own project is the one whose folder is the folder hb runs in,
+// whatever id Archon gives it: the id is not compared, so a project at another folder is a leak even when it has the run's id.
+export function projectLeaks(projects, { startedAt, completedAt, now, project }) {
   if (!projects.length) return [];
   const start = Math.floor(Date.parse(startedAt) / 1000);
   const end = Math.floor(new Date(completedAt ?? now).getTime() / 1000);
   if (!Number.isFinite(start) || !Number.isFinite(end)) return ['run start or end time unreadable; projects registered during the run not checked'];
-  const named = typeof codebaseId === 'string' && projects.some((p) => p.id === codebaseId);
-  const own = (p) => (named ? p.id === codebaseId : sameFolder(p.default_cwd, project));
-  return projects.filter((p) => !own(p)).flatMap((p) => {
+  return projects.filter((p) => !sameFolder(p.default_cwd, project)).flatMap((p) => {
     const created = Date.parse(`${String(p.created_at).replace(' ', 'T')}Z`) / 1000;
     if (!Number.isFinite(created)) return [`Archon project ${p.name} has no readable created_at; projects registered during the run not checked`];
     return created >= start && created <= end
@@ -214,7 +212,7 @@ export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
   // leak is blocked, as a spend stop is; an unreadable listing blocks too, and nothing is recorded for a paused run.
   let leaks;
   try {
-    leaks = projectLeaks(archonProjects(project), { startedAt: detail.started_at, completedAt: detail.completed_at, now, project, codebaseId: detail.codebase_id });
+    leaks = projectLeaks(archonProjects(project), { startedAt: detail.started_at, completedAt: detail.completed_at, now, project });
   } catch (e) {
     leaks = [`Archon project list unavailable: ${e.message}; projects registered during the run not checked`];
   }

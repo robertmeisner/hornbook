@@ -118,17 +118,17 @@ function captured(fn) {
 test('projectLeaks names a project registered inside the run window, and not one from before, after or the run itself', () => {
   const checkout = path.join(TEST_TMP, 'checkout');
   const folder = path.join(TEST_TMP, 'p1');
-  const leaks = (projects, extra = {}) => projectLeaks(projects, { startedAt: START, completedAt: END, now: NOW, project: checkout, codebaseId: OWN, ...extra });
+  const leaks = (projects, extra = {}) => projectLeaks(projects, { startedAt: START, completedAt: END, now: NOW, project: checkout, ...extra });
   assert.deepEqual(leaks([listed('p1', 'p1', folder, '10:02:00')]), [leakLine('p1', folder)]);
   assert.deepEqual(leaks([listed('a', 'a', folder, '09:59:59'), listed('b', 'b', folder, '10:05:01'), listed(OWN, 'mine', checkout, '10:02:00')]), []);
-  // With no project named for the run, the folder hb runs in is the run's own; Windows compares folders case-insensitively.
-  assert.deepEqual(leaks([listed('x', 'mine', checkout, '10:02:00')], { codebaseId: undefined }), []);
+  // The folder hb runs in is the run's own, whatever its id; Windows compares folders case-insensitively.
+  assert.deepEqual(leaks([listed('x', 'mine', checkout, '10:02:00')]), []);
   const upper = checkout.toUpperCase();
-  assert.deepEqual(leaks([listed('x', 'mine', upper, '10:02:00')], { codebaseId: undefined }), process.platform === 'win32' ? [] : [leakLine('mine', upper)]);
+  assert.deepEqual(leaks([listed('x', 'mine', upper, '10:02:00')]), process.platform === 'win32' ? [] : [leakLine('mine', upper)]);
 });
 
 test('created_at is read at whole seconds, with both ends of the window included', () => {
-  const leak = (createdAt, extra) => projectLeaks([listed('x', 'x', 'C:\\x', createdAt)], { project: 'C:\\y', codebaseId: OWN, ...extra }).length;
+  const leak = (createdAt, extra) => projectLeaks([listed('x', 'x', 'C:\\x', createdAt)], { project: 'C:\\y', ...extra }).length;
   // A start of 10:00:00.700 counts as 10:00:00.
   assert.equal(leak('10:00:00', { startedAt: '2026-11-06T10:00:00.700Z', completedAt: END }), 1);
   assert.equal(leak('09:59:59', { startedAt: '2026-11-06T10:00:00.700Z', completedAt: END }), 0);
@@ -190,11 +190,19 @@ test('a run is blocked only by a project in its window: one from before or after
   assert.deepEqual(passed.problems, []);
 });
 
-test('a check from another checkout names the run\'s own project by its codebase_id, and reports a leak in the checkout it runs from', () => {
+test('the run\'s own project is the folder hb runs in, whatever id Archon gives it, and a run with no codebase_id is judged the same way', () => {
   const w = world();
   const ran = path.join(w.root, 'ran-here');
+  // Conflicting ids: a project that carries the run's id at another folder is a leak; the folder hb runs in is not one, under any id.
   answer({ 'detail.json': detailOf(w), 'project.json': { projects: [listed(OWN, 'main', ran, '10:01:00'), listed('scratch', 'scratch', w.p, '10:02:00')] } });
-  assert.deepEqual(verifyRun(w.p, RUN, 'harness-selftest', { now: NOW }).problems, [leakLine('scratch', w.p)]);
+  const conflicting = verifyRun(w.p, RUN, 'harness-selftest', { now: NOW });
+  assert.equal(conflicting.verdict, 'blocked');
+  assert.deepEqual(conflicting.problems, [leakLine('main', ran)]);
+  // No codebase_id in Archon's record: the folder hb runs in still makes the project the run's own.
+  answer({ 'detail.json': detailOf(w, { codebase_id: undefined }), 'project.json': { projects: [listed('scratch', 'scratch', w.p, '10:02:00')] } });
+  const noId = verifyRun(w.p, RUN, 'harness-selftest', { now: NOW });
+  assert.equal(noId.verdict, 'passed');
+  assert.deepEqual(noId.problems, []);
 });
 
 test('a listing that fails blocks the run and names the reason', () => {
@@ -342,6 +350,11 @@ test('hb doctor names a failed listing on its own line and otherwise reports as 
   assert.deepEqual(report.archonProjects, { unavailable: 'exited 1: boom' });
   assert.equal(report.warnings.some((x) => x.startsWith('Archon project')), false);
   assert.ok(captured(() => printDoctor(report)).includes('archon projects unavailable: exited 1: boom'));
+  // The CLI exits as it always has: 1 when the report holds drift and 0 otherwise, so a failed listing adds a line and no failure.
+  const cli = spawnSync(process.execPath, [CLI, 'doctor', '--project', w.p, '--json'], { encoding: 'utf8' });
+  const json = JSON.parse(cli.stdout);
+  assert.deepEqual(json.archonProjects, { unavailable: 'exited 1: boom' });
+  assert.equal(cli.status, json.drift.length ? 1 : 0);
 });
 
 test('the policy, the hb-testing skill, the workflow reference, the guide, the README and the testing notes say what this change does', () => {

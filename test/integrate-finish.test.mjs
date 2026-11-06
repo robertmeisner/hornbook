@@ -99,3 +99,18 @@ test('checks changed in the release after launch refuse the update for good', as
   assert.equal(await refusal(check(p, run)), 'checks-altered');
   assert.equal(verifies(p).length, 0);
 });
+
+test('a run whose journal is gone is refused as no-journal; a candidate moved off its pinned ref is candidate-changed', async () => {
+  const p = fixture();
+  useArchon(p);
+  const r = await integrate(p);
+  const file = path.join(p.project, '.harness/integration', `${r.run}.json`);
+  const saved = fs.readFileSync(file, 'utf8');
+  fs.rmSync(file);
+  assert.equal(await refusal(check(p, r.run)), 'no-journal');
+  fs.writeFileSync(file, saved);
+  git(p.project, 'update-ref', `refs/hb/integrate/${r.run}`, journal(p, r.run).reviewedHead);
+  assert.equal(await refusal(check(p, r.run)), 'candidate-changed');
+  assert.equal(journal(p, r.run).refusal.kind, 'final');
+  assert.equal(verifies(p).length, 1);
+});

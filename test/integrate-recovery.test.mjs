@@ -144,3 +144,36 @@ test('a task fact that moves after the last check refuses the receipt, not the u
   assert.equal(journal(p, run).refusal.kind, 'final');
   assert.equal(verifies(p).length, 0);
 });
+
+test('a push the origin rejects before the update is retried by hb run --check, once the origin accepts it', async () => {
+  const p = fixture();
+  useArchon(p);
+  const hook = path.join(p.remote, 'hooks', 'pre-receive');
+  fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n');
+  const before = originMain(p);
+  assert.equal(await refusal(integrate(p)), 'push-failed');
+  const run = journalFiles(p)[0].replace('.json', '');
+  assert.deepEqual([journal(p, run).phase, journal(p, run).refusal.kind, journal(p, run).refusal.from], ['refused', 'retry', 'intent']);
+  assert.equal(originMain(p), before);
+  fs.rmSync(hook);
+  const r = await check(p, run);
+  assert.equal(r.recorded.status, 'ACCEPTANCE');
+  assert.equal(originMain(p), journal(p, run).candidate);
+  assert.equal(verifies(p).length, 1);
+});
+
+test('a finished run whose candidate has left the target is not-contained, and a reconcile with no window is refused', async () => {
+  const p = fixture();
+  const r = await integrate(p);
+  const before = originMain(p);
+  git(p.project, 'push', '-q', '--force', 'origin', `${r.recorded.candidate}~1:refs/heads/main`);
+  assert.equal(await refusal(check(p, r.run)), 'not-contained');
+  assert.equal(journal(p, r.run).refusal.kind, 'hold');
+  assert.equal(verifies(p).length, 1);
+  assert.notEqual(originMain(p), before);
+  // A run that was never ambiguous has no window to reconcile.
+  const q = fixture();
+  const done = await integrate(q);
+  assert.equal(await refusal(check(q, done.run, COORD, { reconcile: true })), 'no-reconcile-window');
+  assert.equal(journal(q, done.run).phase, 'done');
+});

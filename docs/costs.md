@@ -18,7 +18,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-4 | 1 | groom | 13m | 1.82M | 1.64M | 0.19M | 29k | – |
 | DH-5 | 1 | groom | 10m | 1.60M | 1.40M | 0.20M | 15k | – |
 | DH-6 | 3 | groom, task | 49m | 6.39M | 5.75M | 0.64M | 55k | – |
-| DH-7 | 7 | groom, adjudicate | 59m | 10.67M | 9.94M | 0.73M | 135k | $22.08 |
+| DH-7 | 8 | groom, adjudicate, task | 2h 07m | 19.96M | 18.84M | 1.11M | 189k | $26.57 |
 | DH-8 | 4 | groom, adjudicate, task | 1h 58m | 23.73M | 22.73M | 1.00M | 234k | $14.89 |
 | DH-9 | 11 | groom, adjudicate, task | 2h 56m | 49.41M | 47.76M | 1.65M | 402k | $28.77 |
 | DH-10 | 1 | groom | 10m | 1.51M | 1.34M | 0.17M | 22k | – |
@@ -41,7 +41,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-27 | 3 | groom, adjudicate | 39m | 11.11M | 10.42M | 0.70M | 143k | $7.61 |
 | DH-28 | 4 | groom, adjudicate | 35m | 8.42M | 7.75M | 0.67M | 116k | $5.59 |
 | DH-29 | 2 | groom, adjudicate | 1h 01m | 1.67M | 1.59M | 0.07M | 33k | $22.82 |
-| DH-32 | 2 | groom, adjudicate | 50m | 4.79M | 4.69M | 0.11M | 66k | $22.87 |
+| DH-32 | 3 | groom, adjudicate, task | 50m | 4.79M | 4.69M | 0.11M | 66k | $22.87 |
 | DH-33 | 4 | groom, adjudicate, task | 1h 51m | 17.17M | 16.22M | 0.95M | 221k | $14.76 |
 | DH-35 | 3 | groom, adjudicate, task | 1h 26m | 13.74M | 12.91M | 0.83M | 186k | $12.56 |
 | DH-37 | 3 | groom, adjudicate, task | 1h 58m | 10.55M | 9.92M | 0.63M | 128k | $9.23 |
@@ -107,8 +107,8 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-112 | 5 | groom, adjudicate, task | 2h 32m | 7.68M | 7.17M | 0.52M | 69k | $18.59 |
 | DH-113 | 2 | groom | 31m | – | – | – | – | $11.72 |
 | DH-115 | 2 | groom, adjudicate | 20m | 2.84M | 2.47M | 0.38M | 31k | $1.90 |
-| (no task) | 22 | selftest, task | 1h 34m | 16.10M | 14.92M | 1.18M | 98k | – |
-| **Total** | 324 | selftest, task, groom, adjudicate | 104h 50m | 1070.17M | 1015.05M | 55.12M | 12503k | $1146.32 |
+| (no task) | 23 | selftest, task | 1h 48m | 16.10M | 14.92M | 1.18M | 98k | – |
+| **Total** | 327 | selftest, task, groom, adjudicate | 106h 11m | 1079.45M | 1023.95M | 55.50M | 12557k | $1150.81 |
 
 ## Per run
 
@@ -438,6 +438,9 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | 3883aa67 | 2026-11-05 21:30 | harness-adjudicate | DH-115 | completed | 2m | 0.18M | 0.14M | 0.04M | 1k | – |
 | 674a8454 | 2026-11-05 21:40 | harness-adjudicate | DH-44 | completed | 2m | 0.21M | 0.15M | 0.05M | 3k | – |
 | deed2f76 | 2026-11-05 21:43 | harness-adjudicate | DH-44 | completed | 1m | 0.16M | 0.11M | 0.05M | 1k | – |
+| 9c3497d8 | 2026-11-05 21:48 | harness-selftest | (no task) | completed | 14m | – | – | – | – | – |
+| c43e10bf | 2026-11-05 22:04 | harness-task | DH-7 | completed | 1h 08m | 9.28M | 8.91M | 0.38M | 53k | $4.49 |
+| b13ae2c5 | 2026-11-05 22:04 | harness-task | DH-32 | failed | 0m | – | – | – | – | – |
 
 <!-- hb:costs:end -->
 
@@ -574,3 +577,4 @@ Kept by hand: keep this section when the run-cost tables above are regenerated.
 
 - 2026-11-05: dev-harness switched from the `mix` mapping (Codex gpt-6.1-sol for review, design review, grills and adjudication proposals; Claude Opus for the rest) to the `deepseek-only` set, so every AI step runs on `claude/deepseek-flash` (DeepSeek-V4.1-Flash-1017) through DeepSeek's Anthropic-compatible API (DH-95, Robert: "chce bys zaczal uzywac potem deepseek 4.1 flash (latest) do wykonywania nodeow"). Runs before this date are on `mix`. The test run before the switch (scratch project, run ddb31044, one groom round, four AI steps, 1.73M input tokens of which 1.60M were cache reads) cost US$0.01 on the DeepSeek balance. Claude spend figures above cover only Anthropic; DeepSeek spend is read from the DeepSeek balance.
 - 2026-11-05, about 18:40 UTC: the DeepSeek balance ran out (US$0.02, then −0.03), and every DeepSeek step failed with "402 Insufficient Balance". DeepSeek had run every step since about 12:40 UTC, roughly 45 runs, for about US$10 in total. Robert asked to switch back to the `mix` set (Codex gpt-6.1-sol for review, design review, grills and adjudication proposals; Claude Opus for the rest) in release 0.12.21. `"modelSet": "deepseek-only"` switches back once the balance is topped up.
+- 2026-11-06, about 00:20 local (UTC+1): dev-harness switched from `mix` (Opus writes at high, Codex gpt-6.1-sol checks) to Haiku writes, Codex gpt-6.1-terra checks, on Robert's request: Claude `haiku` at max effort for plan, implement, fix, groom draft and synthesize; `gpt-6.1-terra` at xhigh for design review, review, both grills and adjudication proposals. Set in the project's `workflow-models.yaml` with `archon.effort: max` and `modelSet: null` in release 0.12.24, until DH-115 ships the named set `haiku-writes-terra-checks`. Runs started before 0.12.24 (DH-25, DH-32, DH-43 builds; DH-121 groom) finish on `mix`.

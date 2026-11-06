@@ -10,7 +10,7 @@ import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, pathHolders, proposeSet, refuse } from './lib/groom.mjs';
-import { STAGE, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
+import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, adjudicationRequest, callJev, codeFilesAt, improvementAnswers, improvementRequest, requestSize } from './lib/jev.mjs';
 
@@ -170,13 +170,19 @@ function write(opts, actor, prepare, saved) {
       }
     }
     for (const [f, c] of changes) if (f.startsWith('tasks/') && c) touched.add(parseTask(c).meta.id);
+    // A parent's stage follows its children, so the ancestors' copies, before and after the write, are kept current too.
+    for (const id of [...touched]) for (const m of [model, after]) for (let p = m.parents.get(id); p; p = m.parents.get(p)) touched.add(p);
+    // The guard compares dependents and their ancestors too; each of those whose stage moves gets its copy as well.
+    // The status field is not part of a task's version, so the copies written below do not change what it compares.
+    const input = guardInput(model, after, changes);
+    for (const id of input.ids) if (input.before.get(id) !== input.after.get(id)) touched.add(id);
     for (const id of touched) {
       const t = after.tasks.get(id);
       if (!t) continue;
       const stage = after.derived(id).stage;
       if (t.meta.status !== stage) changes.set(t.file, setField(next.get(t.file), 'status', stage));
     }
-    const guard = stageGuard(guardInput(model, after, changes));
+    const guard = stageGuard(input);
     if (guard.refused.length) {
       throw new Error(`refused: ${guard.refused.map((r) => `this write would move ${r.task} from ${r.from} to ${r.to}${r.types.length ? ` (${r.types.join(', ')})` : ''}`).join('; ')}; reopen it with reject or scope-change, or change the task`);
     }
@@ -234,6 +240,10 @@ function print(opts, data, text) {
   else out('stdout', bytes);
 }
 
+const linkText = (d) => [
+  ...(d.children.length ? [`parent of ${d.children.map((c) => `${c.id} ${c.stage}`).join(', ')}; its stage follows its children`] : []),
+  ...(d.parent ? [`child of ${d.parent}`] : []),
+].map((l) => `${l}\n`).join('');
 const gateText = (d) => d.gates.map((g) => `  ${g.ok ? 'ok  ' : 'todo'} ${g.into}${g.legacy ? ' (legacy, unverified)' : ''}${g.reasons.length ? `: ${g.reasons.join('; ')}` : ''}`).join('\n');
 
 // A new IDEA task with the next id and ordinal: { id, change: [file, content] }.
@@ -390,7 +400,11 @@ const commands = {
         : git(call.project, ['show', `${head}:${current.file}`], { allowFail: true }).out;
       const seen = copy.replace(/\r\n/g, '\n');
       if (current && current.raw.replace(/\r\n/g, '\n').trim() !== seen.trim()) throw new Error(`${id} changed on the ledger since your checkout; to update: ${RECOVERY(rel)}`);
-      if (current && current.raw.replace(/\r\n/g, '\n') === content && current.file === rel) return null;
+      if (current && current.raw.replace(/\r\n/g, '\n') === content && current.file === rel) {
+        // An unchanged file whose status copy is out of date gets only that copy, as an older release may have left it.
+        const stage = model.derived(id).stage;
+        return current.meta.status === stage ? null : { message: `Save the status of ${id}`, changes: [[rel, setField(current.raw, 'status', stage)]], result: null };
+      }
       const changes = [[rel, content]];
       if (current && current.file !== rel) { changes.push([current.file, null]); saved.set(current.file, null); }
       const parsed = parseTask(content);
@@ -647,7 +661,9 @@ const commands = {
     if (!opts.reason) throw new Error('release needs --reason');
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
-      const c = model.derived(id).claim;
+      // Read from the receipts, so a claim kept on a task that has since become a parent can be released.
+      const { valid, legacy } = countedReceipts(model, id);
+      const c = activeClaim(valid, legacy).claim;
       if (!c) throw new Error(`${id} has no active claim`);
       if (![c.actor.id, t.meta.coordinator, t.meta.po].includes(actor.id)) throw new Error(`${actor.id} may not release ${id}`);
       const receipt = newReceipt('release', id, { reason: opts.reason, released: c.actor.id }, actor, actor.id === c.actor.id ? 'implementer' : 'coordinator');
@@ -689,11 +705,17 @@ const commands = {
 
   list(opts) {
     const model = load(opts);
-    const rows = byOrdinal(model).map((t) => {
+    const row = (t, depth) => {
       const d = model.derived(t.id);
-      return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null };
-    }).filter((r) => !opts.status || r.stage === opts.status);
-    print(opts, { ledger: model.commit, tasks: rows }, (d) => d.tasks.map((r) => `${r.id.padEnd(8)} ${r.stage.padEnd(12)} ${r.claimant ?? ''.padEnd(0)} ${r.title}`).join('\n') || 'no tasks');
+      return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null,
+        parent: d.parent, children: d.children.map((c) => c.id), depth, done: d.children.filter((c) => c.stage === 'DONE').length };
+    };
+    // Without --status: top-level tasks by ordinal, each parent followed by its children. With it: leaf tasks only, flat.
+    const tree = (t, depth) => [row(t, depth), ...(model.children.get(t.id) ?? []).flatMap((c) => tree(model.tasks.get(c), depth + 1))];
+    const rows = opts.status ? byOrdinal(model).map((t) => row(t, 0)).filter((r) => !r.children.length && r.stage === opts.status)
+      : byOrdinal(model).filter((t) => !model.parents.has(t.id)).flatMap((t) => tree(t, 0));
+    const line = (r) => `${'  '.repeat(r.depth)}${r.id.padEnd(8)} ${r.stage.padEnd(12)} ${r.claimant ?? ''} ${r.title}${r.children.length ? ` (parent, ${r.done}/${r.children.length} children DONE)` : ''}`;
+    print(opts, { ledger: model.commit, tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
   },
 
   show(opts) {
@@ -701,13 +723,13 @@ const commands = {
     const t = task(model, opts._[0]);
     const d = model.derived(t.id);
     const size = sizeOf(t, model.hb);
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, sections: t.sections, derived: d, size, raw: t.raw }, () => `${t.raw}\n${t.id} ${d.stage}\n${gateText(d)}`);
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, sections: t.sections, derived: d, size, raw: t.raw }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
   },
 
   status(opts) {
     const model = load(opts);
     const d = model.derived(opts._[0]);
-    print(opts, { ledger: model.commit, now: model.now, ...d, lease: model.lease(d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\n${gateText(d)}`);
+    print(opts, { ledger: model.commit, now: model.now, ...d, lease: model.lease(d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\n${linkText(d)}${gateText(d)}`);
   },
 
   who(opts) {
@@ -737,7 +759,8 @@ const commands = {
     const findings = [];
     for (const id of ids) {
       const t = task(model, id);
-      for (const rule of rules) for (const message of rule.check(t, model, hb) ?? []) findings.push({ task: id, rule: rule.id, message });
+      const parent = model.children.has(id);
+      for (const rule of rules) if (!(parent && rule.leafOnly)) for (const message of rule.check(t, model, hb) ?? []) findings.push({ task: id, rule: rule.id, message });
     }
     for (const e of model.errors) findings.push({ task: null, rule: e.startsWith('duplicate id') ? 'duplicate-id' : 'unreadable', message: e });
     const dir = path.join(call.project, 'backlog');

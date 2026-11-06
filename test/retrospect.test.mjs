@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import {
@@ -310,59 +311,95 @@ test('both drafts and files; project writes no draft', () => {
   assert.ok(!fs.existsSync(path.join(only, '.harness/upstream')));
 });
 
-// The lock file a filing process holds for final-gate-failed, and the text it writes: its pid and a token.
-const lockFor = (p) => path.join(p, '.harness/retrospective/final-gate-failed.lock');
-const holding = (pid, token) => JSON.stringify({ pid, token });
+// The claim files of the final-gate-failed cause. A claim holds its owner's pid; see fileImprovements.
+const claimFor = (p, n) => path.join(p, '.harness/retrospective', `final-gate-failed.${n}.claim`);
+const claimOf = (pid) => JSON.stringify({ pid, at: '2026-11-05T10:00:00.000Z' });
 const gateFinding = { cause: 'final-gate-failed', title: 'The final gate of a run failed', summary: 'A run ended with its final gate failed.', repro: 'Run a final gate that fails.' };
 const always = { retrospective: 'always', file_to: 'project' };
+const DEAD = spawnSync(process.execPath, ['-e', '0']).pid;
 // Two runs with the cause: the evidence that makes it file.
 function twoRuns(p) {
   appendFriction(p, [{ kind: 'run', cause: 'final-gate-failed', evidence: 'a', at: 'x', detail: 'd' }, { kind: 'run', cause: 'final-gate-failed', evidence: 'b', at: 'y', detail: 'd' }]);
 }
-function holdLock(p, text) {
-  fs.mkdirSync(path.dirname(lockFor(p)), { recursive: true });
-  fs.writeFileSync(lockFor(p), text);
-  return lockFor(p);
+function holdClaim(p, n, text) {
+  fs.mkdirSync(path.dirname(claimFor(p, n)), { recursive: true });
+  fs.writeFileSync(claimFor(p, n), text);
+  return claimFor(p, n);
 }
+const filed = (task) => ({ filed: [{ cause: 'final-gate-failed', task }], alreadyOpen: [], upstream: [], busy: [], errors: [] });
 
-test('a live lock holder is never evicted, however old its lock is: the cause is busy, nothing is filed, and a later filing reads the record again', () => {
+test('a live claim holder is never displaced: the cause is busy, nothing is filed, and the claim is untouched', () => {
   const p = project();
   twoRuns(p);
-  const lock = holdLock(p, holding(process.pid, 'live'));
-  const old = new Date(Date.now() - 60 * MIN);
-  fs.utimesSync(lock, old, old);
+  const claim = holdClaim(p, 1, claimOf(process.ppid));
   const task = runner();
-  const opts = { findings: [gateFinding], config: always, runTask: task, lockWaitMs: 0 };
-  assert.deepEqual(fileImprovements(p, opts), { filed: [], alreadyOpen: [], upstream: [], busy: ['final-gate-failed'], errors: [] });
+  assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, runTask: task }), { filed: [], alreadyOpen: [], upstream: [], busy: ['final-gate-failed'], errors: [] });
   assert.equal(task.calls.length, 0);
-  assert.equal(fs.readFileSync(lock, 'utf8'), holding(process.pid, 'live'));
-  // The holder finishes after another process filed the idea: the next filing sees that under the lock and files nothing.
-  fs.rmSync(lock);
-  appendFriction(p, [{ kind: 'filed', cause: 'final-gate-failed', evidence: 'DH-5', at: 'z', detail: 'filed' }]);
-  assert.deepEqual(fileImprovements(p, opts), { filed: [], alreadyOpen: [{ cause: 'final-gate-failed', task: 'DH-5' }], upstream: [], busy: [], errors: [] });
-  assert.equal(task.calls.length, 0);
+  assert.equal(fs.readFileSync(claim, 'utf8'), claimOf(process.ppid));
+  assert.equal(fs.existsSync(claimFor(p, 2)), false);
 });
 
-test('a lock whose owner has exited, or that cannot be read, is reclaimed: the filing proceeds and the lock is gone afterwards', () => {
-  for (const text of [holding(spawnSync(process.execPath, ['-e', '0']).pid, 'gone'), 'not a lock']) {
+test('a replacement claim that another process takes after the scan is kept: the racing filing reports busy and calls nothing', () => {
+  const p = project();
+  twoRuns(p);
+  const task = runner();
+  // The rival takes claim 1 between this process reading the newest claim and creating its own.
+  const res = fileImprovements(p, { findings: [gateFinding], config: always, runTask: task, beforeClaim: () => holdClaim(p, 1, claimOf(process.ppid)) });
+  assert.deepEqual(res.busy, ['final-gate-failed']);
+  assert.equal(task.calls.length, 0);
+  assert.equal(fs.readFileSync(claimFor(p, 1), 'utf8'), claimOf(process.ppid));
+});
+
+test('a claim whose owner has exited, or that cannot be read, is taken over; the filing does not ask Jev again', () => {
+  for (const text of [claimOf(DEAD), 'not a claim']) {
     const p = project();
     twoRuns(p);
-    const lock = holdLock(p, text);
+    const old = holdClaim(p, 1, text);
     const task = runner();
-    const res = fileImprovements(p, { findings: [gateFinding], config: always, runTask: task, lockWaitMs: 0 });
-    assert.deepEqual(res, { filed: [{ cause: 'final-gate-failed', task: 'DH-101' }], alreadyOpen: [], upstream: [], busy: [], errors: [] }, text);
-    assert.equal(task.calls.length, 1, text);
-    assert.equal(fs.existsSync(lock), false, text);
+    const res = fileImprovements(p, { findings: [gateFinding], config: always, jev: true, runTask: task });
+    assert.deepEqual(res, filed('DH-101'), text);
+    assert.ok(!task.calls[0].includes('--judge'), text);
+    assert.equal(fs.readFileSync(old, 'utf8'), text, text);
+    assert.equal(fs.existsSync(claimFor(p, 2)), true, text);
   }
 });
 
-test('a process removes only the lock it holds: a lock another process wrote while it filed survives its release', () => {
+test('a process that exits after Jev was called leaves its claim behind: the next filing files without asking Jev again', () => {
   const p = project();
   twoRuns(p);
-  const lock = lockFor(p);
-  const replaced = () => { fs.writeFileSync(lock, holding(process.pid, 'replacement')); return { filed: true, task: 'DH-7' }; };
-  fileImprovements(p, { findings: [gateFinding], config: always, runTask: replaced, lockWaitMs: 0 });
-  assert.equal(fs.readFileSync(lock, 'utf8'), holding(process.pid, 'replacement'));
+  // The child process stands in for hb: it reaches the task runner, then exits before the answer is recorded.
+  const script = `import(${JSON.stringify(pathToFileURL(path.join(repoRoot, 'src/retrospect.mjs')).href)}).then((m) => m.fileImprovements(${JSON.stringify(p)}, `
+    + `{ findings: ${JSON.stringify([gateFinding])}, config: ${JSON.stringify(always)}, jev: true, runTask: () => process.exit(3) }))`;
+  assert.equal(spawnSync(process.execPath, ['-e', script]).status, 3);
+  assert.equal(JSON.parse(fs.readFileSync(claimFor(p, 1), 'utf8')).pid !== process.pid, true);
+  const task = runner();
+  assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, jev: true, runTask: task }), filed('DH-101'));
+  assert.equal(task.calls.length, 1);
+  assert.ok(!task.calls[0].includes('--judge'));
+});
+
+test('a failure after the Jev call and before the ledger write is reported; the retry files without asking Jev again', () => {
+  const p = project();
+  twoRuns(p);
+  const failing = runner(() => { throw new Error('ledger write failed'); });
+  const first = fileImprovements(p, { findings: [gateFinding], config: always, jev: true, runTask: failing });
+  assert.deepEqual(first.errors, ['final-gate-failed: ledger write failed']);
+  assert.ok(failing.calls[0].includes('--judge'));
+  const retry = runner();
+  assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, jev: true, runTask: retry }), filed('DH-101'));
+  assert.ok(!retry.calls[0].includes('--judge'));
+});
+
+test('a cause already filed or judged is reported without taking a claim', () => {
+  const p = project();
+  twoRuns(p);
+  const claim = holdClaim(p, 1, claimOf(process.ppid));
+  appendFriction(p, [{ kind: 'filed', cause: 'final-gate-failed', evidence: 'DH-5', at: 'z', detail: 'filed' }]);
+  const task = runner();
+  assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, runTask: task }), { filed: [], alreadyOpen: [{ cause: 'final-gate-failed', task: 'DH-5' }], upstream: [], busy: [], errors: [] });
+  assert.equal(task.calls.length, 0);
+  assert.equal(fs.existsSync(claimFor(p, 2)), false);
+  assert.equal(fs.readFileSync(claim, 'utf8'), claimOf(process.ppid));
 });
 
 test('evidence is scrubbed before it is stored, filed, drafted or judged: no secret, absolute path or e-mail address survives', () => {

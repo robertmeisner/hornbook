@@ -3,7 +3,6 @@
 // never changes a run's verdict and never throws to its caller.
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { oneLine } from '../components/backlog/lib/jev.mjs';
 import { readActive, readRelease } from './project.mjs';
 import { exists, readJson, writeFile, writeJson } from './util.mjs';
@@ -11,7 +10,7 @@ import { exists, readJson, writeFile, writeJson } from './util.mjs';
 export const DEFAULT_IMPROVEMENT = { retrospective: 'blocked-only', file_to: 'project' };
 export const MODES = ['off', 'blocked-only', 'always'];
 export const TARGETS = ['project', 'upstream', 'both'];
-const ALLOWED = { retrospective: MODES, file_to: TARGETS };
+export const ALLOWED = { retrospective: MODES, file_to: TARGETS };
 
 // The harness-task review cycle runs this many rounds: hb_rounds max in components/workflows/harness-task/harness-task.yaml.
 // A test reads that file and fails when the two differ.
@@ -146,45 +145,31 @@ export function groups(events) {
 
 // --- filing ---
 
-const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-// How long a filing waits for a live process that holds the cause's lock before it reports the cause as busy.
-const LOCK_WAIT_MS = 10 * 60_000;
 const readText = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
-const holderOf = (text) => { try { const h = JSON.parse(text); return Number.isInteger(h?.pid) && typeof h.token === 'string' ? h : null; } catch { return null; } };
+const holderOf = (text) => { try { const h = JSON.parse(text ?? ''); return Number.isInteger(h?.pid) ? h : null; } catch { return null; } };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+// hb is synchronous, so a claim this process wrote earlier was left by a call that did not finish: it is not live.
+const liveHolder = (text) => { const h = holderOf(text); return h && h.pid !== process.pid && alive(h.pid) ? h : null; };
 
-// The lock is a file holding { pid, token }. It is linked into place whole, so no reader sees a partial lock.
-function acquire(file, token) {
-  const tmp = `${file}.${token}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, token }));
-  try { fs.linkSync(tmp, file); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; } finally { fs.rmSync(tmp, { force: true }); }
+// Claims are numbered files, <cause>.<n>.claim. They are never deleted or rewritten, so a live claim cannot be displaced.
+// A filing takes claim n+1 with an exclusive create: of two processes that want one cause, one wins and the other reports
+// it busy. A claim whose owner has exited without a filed or judged event was interrupted.
+const claimFile = (project, cause, n) => path.join(project, '.harness/retrospective', `${safeCause(cause)}.${n}.claim`);
+
+// The number of the newest claim of a cause; 0 when there is none.
+function newestClaim(project, cause) {
+  let n = 0;
+  while (exists(claimFile(project, cause, n + 1))) n += 1;
+  return n;
 }
 
-// Moves the lock aside before it is removed, so a lock that another process has just written is never deleted.
-function reclaim(file, text) {
-  const aside = `${file}.${randomUUID()}.gone`;
-  try { fs.renameSync(file, aside); } catch { return; }
-  if (readText(aside) === text) { fs.rmSync(aside, { force: true }); return; }
-  try { fs.linkSync(aside, file); } catch { /* the path was taken again by its new owner, which keeps it */ }
-  fs.rmSync(aside, { force: true });
-}
-
-// Returns the function that releases the lock, or null when a live process still holds it after waitMs. A live owner
-// keeps its lock however old it is; a lock whose owner has gone is reclaimed; a process releases only its own lock.
-function lockCause(project, cause, waitMs = LOCK_WAIT_MS) {
-  const file = path.join(project, '.harness/retrospective', `${safeCause(cause)}.lock`);
+// Creates claim n exclusively: false when another process created it first.
+function takeClaim(project, cause, n) {
+  const file = claimFile(project, cause, n);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const token = `${process.pid}-${randomUUID()}`;
-  const end = Date.now() + waitMs;
-  let reclaims = 0;
-  for (;;) {
-    if (acquire(file, token)) return () => { if (holderOf(readText(file) ?? '')?.token === token) fs.rmSync(file, { force: true }); };
-    const text = readText(file);
-    const held = text === null ? null : holderOf(text);
-    // A reclaimed lock is retried at once, so a dead owner does not cost the wait; the count bounds a reclaim that keeps failing.
-    if (text !== null && !(held && alive(held.pid)) && reclaims < 5) { reclaims += 1; reclaim(file, text); continue; }
-    if (Date.now() >= end) return null;
-    sleep(100);
+  try { fs.writeFileSync(file, `${JSON.stringify({ pid: process.pid, at: new Date().toISOString() })}\n`, { flag: 'wx' }); return true; } catch (e) {
+    if (e.code === 'EEXIST') return false;
+    throw e;
   }
 }
 
@@ -200,22 +185,18 @@ function draft(f, g) {
 }
 
 // Files each finding's cause that has two or more pieces of evidence. Never throws: a failure goes to errors, and a cause
-// another live process is filing goes to busy.
-export function fileImprovements(project, { findings, config, jev = false, runTask, lockWaitMs }) {
+// another live process is filing goes to busy. Jev is asked at most once per cause: a claim that was interrupted files
+// without asking again, because its Jev call may already have been made. beforeClaim exists so a test can interleave.
+export function fileImprovements(project, { findings, config, jev = false, runTask, beforeClaim = () => {} }) {
   const res = { filed: [], alreadyOpen: [], upstream: [], busy: [], errors: [] };
   const seen = new Set();
   for (const f of findings) {
     if (seen.has(f.cause)) continue;
     seen.add(f.cause);
-    if ((groups(readFriction(project)).get(f.cause)?.evidence.length ?? 0) < 2) continue;
-    let unlock = null;
     try {
-      unlock = lockCause(project, f.cause, lockWaitMs);
-      if (!unlock) { res.busy.push(f.cause); continue; }
-      // Read again under the lock: another process may have filed or judged this cause meanwhile.
       const g = groups(readFriction(project)).get(f.cause);
-      if (g.filed) { res.alreadyOpen.push({ cause: f.cause, task: g.filed.evidence }); continue; }
-      if (g.judged || g.evidence.length < 2) continue;
+      if ((g?.evidence.length ?? 0) < 2) continue;
+      // The draft is written once, with an exclusive create, and changes no ledger, so it needs no claim.
       if (config.file_to !== 'project') {
         const file = path.join(project, '.harness/upstream', `${safeCause(f.cause)}.md`);
         fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -223,10 +204,20 @@ export function fileImprovements(project, { findings, config, jev = false, runTa
         res.upstream.push(file);
       }
       if (config.file_to === 'upstream') continue;
+      if (g.filed) { res.alreadyOpen.push({ cause: f.cause, task: g.filed.evidence }); continue; }
+      if (g.judged) continue;
+      const n = newestClaim(project, f.cause);
+      if (liveHolder(readText(claimFile(project, f.cause, n)))) { res.busy.push(f.cause); continue; }
+      beforeClaim();
+      if (!takeClaim(project, f.cause, n + 1)) { res.busy.push(f.cause); continue; }
+      // Read again under the claim: a filing that finished meanwhile is the record to report.
+      const now = groups(readFriction(project)).get(f.cause);
+      if (now.filed) { res.alreadyOpen.push({ cause: f.cause, task: now.filed.evidence }); continue; }
+      if (now.judged) continue;
       const file = path.join(project, '.harness/retrospective', `${safeCause(f.cause)}.md`);
-      writeFile(file, body(f, g));
-      const out = runTask(['improvement', '--title', f.title, '--body', file, '--cause', f.cause, '--run', g.evidence.map((e) => e.evidence).join(','),
-        '--as', 'hb:retrospective', '--json', ...(jev ? ['--judge'] : [])]);
+      writeFile(file, body(f, now));
+      const out = runTask(['improvement', '--title', f.title, '--body', file, '--cause', f.cause, '--run', now.evidence.map((e) => e.evidence).join(','),
+        '--as', 'hb:retrospective', '--json', ...(jev && n === 0 ? ['--judge'] : [])]);
       const at = new Date().toISOString();
       if (out?.filed || out?.reason === 'duplicate') {
         appendFriction(project, [{ kind: 'filed', cause: f.cause, evidence: out.task, at, detail: out.filed ? 'filed' : 'duplicate' }]);
@@ -237,7 +228,7 @@ export function fileImprovements(project, { findings, config, jev = false, runTa
       } else throw new Error(`unexpected answer from task improvement: ${JSON.stringify(out)}`);
     } catch (e) {
       res.errors.push(`${f.cause}: ${oneLine(e.message)}`);
-    } finally { unlock?.(); }
+    }
   }
   return res;
 }

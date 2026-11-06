@@ -10,6 +10,7 @@ import { buildRelease } from '../src/build.mjs';
 import {
   DEFAULT_IMPROVEMENT, REVIEW_ROUNDS, afterRun, appendFriction, detect, fileImprovements, groups, history, improvementConfig, normalizeCause, readFriction, recordRefusal, safeCause,
 } from '../src/retrospect.mjs';
+import { judgementPath } from '../components/backlog/lib/jev.mjs';
 import { treeHash, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -395,12 +396,17 @@ test('two filings of one cause that interleave call the task runner once: the on
   assert.equal(fs.readdirSync(path.join(p, '.harness/retrospective')).some((f) => f.endsWith('.tmp')), false);
 });
 
-test('a process that exits after Jev was called leaves its claim behind: the next filing asks Jev again, since no judgement was recorded', () => {
+test('an interrupted attempt leaves its claim and its pending judgement: the retry is passed --judge, and the task script answers from the pending attempt', () => {
   const p = project();
   twoRuns(p);
-  // The child process stands in for hb: it reaches the task runner, then exits before the answer is recorded.
+  // The child process stands in for the task script: it saves the attempt as pending before Jev, then exits during the call.
   const script = `import(${JSON.stringify(pathToFileURL(path.join(repoRoot, 'src/retrospect.mjs')).href)}).then((m) => m.fileImprovements(${JSON.stringify(p)}, `
-    + `{ findings: ${JSON.stringify([gateFinding])}, config: ${JSON.stringify(always)}, jev: true, runTask: () => process.exit(3) }))`;
+    + `{ findings: ${JSON.stringify([gateFinding])}, config: ${JSON.stringify(always)}, jev: true, runTask: () => {
+      const f = ${JSON.stringify(judgementPath(p, 'final-gate-failed'))};
+      require('fs').mkdirSync(require('path').dirname(f), { recursive: true });
+      require('fs').writeFileSync(f, JSON.stringify({ pending: true, at: '2026-11-05T10:00:00.000Z' }));
+      process.exit(3);
+    } }))`;
   assert.equal(spawnSync(process.execPath, ['-e', script]).status, 3);
   assert.equal(JSON.parse(fs.readFileSync(claimFor(p, 1), 'utf8')).pid !== process.pid, true);
   const task = runner();

@@ -273,7 +273,7 @@ function appendNote(raw, line) {
 function readJudgement(project, cause) {
   try {
     const j = JSON.parse(fs.readFileSync(judgementPath(project, cause), 'utf8'));
-    return j && (j.fallback === true || typeof j.verdict === 'string') ? j : null;
+    return j && (j.pending === true || j.fallback === true || typeof j.verdict === 'string') ? j : null;
   } catch {
     return null;
   }
@@ -361,12 +361,18 @@ const commands = {
     if (dup) return reply({ filed: false, reason: 'duplicate', task: dup.id });
     let jevFallback;
     if (opts.judge) {
-      // The judgement is saved before the ledger write, so an attempt that fails or is interrupted after it is finished
-      // from the saved answer, and Jev is asked once per cause. A failed call or an incomplete answer is saved as a fallback.
+      // Jev is asked once per cause. The attempt is saved as pending before the call, and the answer, or a fallback, before
+      // the ledger write. A pending attempt with no saved answer may have been answered by Jev before it was interrupted, so
+      // it is not asked again: it is saved as a fallback and files unclassified. An attempt that failed before the call
+      // saved nothing, so the next attempt is judged.
       let judged = readJudgement(call.project, cause);
-      if (!judged) {
+      if (judged?.pending) {
+        judged = { fallback: true };
+        saveJudgement(call.project, cause, judged);
+      } else if (!judged) {
         const open = openTasks(model).slice(0, 40).map((t) => ({ id: t.id, title: oneLine(t.meta.title) }));
         const { request } = improvementRequest({ idea: { title, cause, text: description }, open });
+        saveJudgement(call.project, cause, { pending: true, at: new Date().toISOString() });
         const res = askJev(request);
         const ans = res.ok ? improvementAnswers(res.decisions, request.questions) : null;
         judged = ans ? { verdict: ans.verdict, task: ans.task } : { fallback: true };

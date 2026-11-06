@@ -197,9 +197,8 @@ function draft(f, g) {
 }
 
 // Files each finding's cause that has two or more pieces of evidence. Never throws: a failure goes to errors, and a cause
-// another live process is filing goes to busy. Jev is asked until a judged or filed event records its answer, so an
-// attempt that failed before judgement is judged on the retry. The one call whose answer is lost in an interruption
-// may be repeated; the task script's duplicate check runs before Jev, so a filed idea is never asked about again.
+// another live process is filing goes to busy. Every attempt passes --judge; the task script decides whether Jev is asked,
+// and saves each attempt before the call, so an attempt interrupted during the call is never judged again.
 // beforeClaim exists so a test can interleave.
 export function fileImprovements(project, { findings, config, jev = false, runTask, beforeClaim = () => {} }) {
   const res = { filed: [], alreadyOpen: [], upstream: [], busy: [], errors: [] };

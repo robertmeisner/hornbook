@@ -175,3 +175,22 @@ test('the help lists both commands', () => {
   assert.match(help, /lesson <text> \[--task ID\]/);
   assert.match(help, /improvement --title T --body FILE --cause C/);
 });
+
+test('an attempt interrupted during the Jev call is not asked again: the next attempt files unclassified with the fallback marker', () => {
+  const { project } = base();
+  const asked = path.join(tmp(), 'asked.json');
+  // The stub kills the task script that asked it, so the attempt is saved as pending and no answer is recorded.
+  // A separate process, so the kill ends only the task script and the stub, not this test run.
+  const stderr = task(project, ['improvement', '--title', 'K1', '--body', body('Interrupted.'), '--cause', 'k1', '--run', 'r1,r2', '--json', '--judge'],
+    { as: AS, env: jev('interrupt', asked), fail: true, cli: true });
+  assert.equal(typeof stderr, 'string');
+  assert.equal(fs.existsSync(asked), true);
+  assert.equal(JSON.parse(fs.readFileSync(judgementPath(project, 'k1'), 'utf8')).pending, true);
+  // The retry asks Jev nothing: the pending attempt counts as a fallback, so the idea files unclassified.
+  fs.rmSync(asked, { force: true });
+  const retry = improvement(project, { cause: 'k1', title: 'K1', env: jev('clean', asked) });
+  assert.equal(retry.filed, true);
+  assert.equal(retry.jevFallback, 'jev-fallback');
+  assert.equal(fs.existsSync(asked), false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(judgementPath(project, 'k1'), 'utf8')), { fallback: true });
+});

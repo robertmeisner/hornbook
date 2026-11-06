@@ -56,6 +56,14 @@ test('a plain run merges, checks on the host, updates main by compare-and-swap a
   assert.deepEqual([journal(p, r.run).refusal.from, journal(p, r.run).pushProof.to], ['done', candidate]);
   assert.equal((await check(p, r.run)).recorded.status, 'ACCEPTANCE');
   assert.equal(journal(p, r.run).phase, 'done');
+  // A changed pin refuses a finished run for good, too: another installed release becomes active.
+  const releases = path.join(p.project, '.harness/releases');
+  fs.cpSync(path.join(releases, 'test'), path.join(releases, 'test-2'), { recursive: true });
+  const rel = JSON.parse(fs.readFileSync(path.join(releases, 'test-2/release.json'), 'utf8'));
+  fs.writeFileSync(path.join(releases, 'test-2/release.json'), JSON.stringify({ ...rel, id: 'test-2' }));
+  fs.writeFileSync(path.join(p.project, '.harness/active.json'), JSON.stringify({ release: 'test-2' }));
+  assert.equal(await refusal(check(p, r.run)), 'release-changed');
+  assert.deepEqual([journal(p, r.run).refusal.kind, journal(p, r.run).refusal.from], ['final', 'done']);
   assert.equal(verifies(p).length, 1);
 });
 

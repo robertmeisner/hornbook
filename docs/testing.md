@@ -4,7 +4,7 @@ The rules for writing tests are in the [hb-testing skill](../components/delivery
 
 ## Which files run
 
-`npm test` is plain `node --test`, so Node's default patterns decide which files run: every `.mjs` file under `test/`, the helpers and the files under `test/fixtures/` included, and files such as `*.test.mjs` or `test-*.mjs` anywhere else. A helper under `test/` therefore also runs as a test file with no tests in it, which is why its module code must do nothing harmful when loaded on its own.
+In this repository only files named `*.test.mjs` under `test/` are tests: `npm test` runs `node --test "test/**/*.test.mjs"`, and nothing else. Helpers and fixtures may live under `test/`, including `test/fixtures/`; they do not run as test files, so a fixture that needs arguments does not fail the suite. A test file must therefore be named `*.test.mjs` and sit under `test/`, or `npm test` skips it.
 
 ## Helpers
 
@@ -18,7 +18,7 @@ The rules for writing tests are in the [hb-testing skill](../components/delivery
   - `snapshot(name, build)` runs `build()` once per name in the test-file process and returns a fresh copy for every call, with the remote URL and backlog worktrees moved into the copy.
   - `fixtures` names the common states, each a snapshot built from the one before: `tasks(n)`, `ready()`, `claimed()` and `at(stage)`.
 - **test/count-git.mjs** counts git processes: run the task script as `node --import <file URL of count-git.mjs> task.mjs ...` with `HB_TEST_GIT_LOG` naming a file, and it appends one JSON line per git process.
-- **test/fixtures/** holds fixed inputs and golden outputs: `backlogmd/`, `groom-6ae7aef1/` and `models/`.
+- **test/fixtures/** holds fixed inputs, golden outputs and launcher scripts: `archon/`, `backlogmd/`, `groom-6ae7aef1/`, `jev/` and `models/`.
 
 The helpers assume the `node --test` runner. `process.argv[1]` names the test file, and its name prefixes the `TEST_TMP` folder; without it, for example under `node -e`, the folder is named `eval`.
 

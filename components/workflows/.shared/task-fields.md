@@ -14,4 +14,7 @@ Drafters and reviewers of a backlog task use these meanings.
   - Write each one for a reader with no context. In about three plain sentences, say what the task does at that point, why it needs a decision, and what each answer would change.
   - Then ask the question and give your recommendation.
 
+- **Size class:** a task's class follows from four measures of its text: its run-text characters (`size.chars` in task.json), its acceptance criteria, its Implementation Plan steps (lines that start with a number and a dot, or a dash) and its paths. A task is **S** with at most 6000 characters, 5 criteria, 5 plan steps and 4 paths; **M** with at most 12000, 10, 10 and 8; **L** with at most 20000, 15, 20 and 15; **XL** above L. The class is computed from the text, never stored. An XL task is too large to build as it stands: the soft target is 20000 characters, and the hard run budget is `size.budget`.
+- **Split decision:** before the drafter writes the full task, it decides whether the work is one task or a split into outcomes, each its own task. It records the decision in Implementation Notes as a line that starts `Split decision: one task` or `Split decision: split into <m>`, followed by each outcome, its paths and its expected size class. Reviewers check that decision as part of their review. A finding that a task should or should not be split is a nit.
+
 A finding is material, a blocker or should, only when an implementer would have to guess, or the acceptance criteria could pass while the outcome fails. Wording, style and nice-to-haves are nits.

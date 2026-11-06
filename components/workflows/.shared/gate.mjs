@@ -159,8 +159,9 @@ const git = (...a) => spawnSync('git', a, { encoding: 'utf8' });
 const stdin = () => fs.readFileSync(0, 'utf8');
 const writeJson = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`); };
 const MATERIAL = new Set(['blocker', 'should']);
-// SIZE is the gate's own finding; one a model writes is dropped.
-const notSize = (findings) => (findings ?? []).filter((f) => f.id !== 'SIZE');
+// SIZE, SPLIT and GROWTH are the gate's own findings; one a model writes with these ids is dropped.
+const GATE_FINDINGS = new Set(['SIZE', 'SPLIT', 'GROWTH']);
+const notGate = (findings) => (findings ?? []).filter((f) => !GATE_FINDINGS.has(f.id));
 // Raw bytes, no line-ending conversion: the host compares this with the hash it computes from the same file.
 const hash32 = (f) => sha256(fs.readFileSync(f)).slice(0, 32);
 
@@ -251,7 +252,7 @@ function budgetOf(outDir) {
   return budget;
 }
 
-// The run-text size of round n's proposal and of each of its split drafts.
+// The run-text size and size class of round n's proposal and of each of its split drafts.
 async function roundSizes(outDir, n) {
   const maxRunChars = budgetOf(outDir);
   const { parseTask, taskVersion, taskSize } = await format();
@@ -259,7 +260,7 @@ async function roundSizes(outDir, n) {
   const files = [['proposal.md', 'proposal'], ...draftNames(path.join(dir, 'split')).map((f) => [`split/${f}`, `split ${parseInt(f, 10)}`])];
   return files.map(([name, label]) => {
     const p = parseTask(fs.readFileSync(path.join(dir, name), 'utf8'));
-    return { name, label, size: taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, sections: p.sections }, { maxRunChars }) };
+    return { name, label, size: taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, sections: p.sections, paths: p.meta.paths }, { maxRunChars }) };
   });
 }
 
@@ -305,13 +306,13 @@ async function proposal(outDir, raw) {
   // The host reads the first two lines from Archon's 200-character output preview; the size lines may be cut off.
   console.log(`round ${n}: proposal version ${taskVersion(parsed)} sha256 ${hash32(path.join(dir, 'proposal.md'))}`);
   if (drafts.length) console.log(`round ${n}: split ${drafts.length} sha256 ${splitHash(path.join(dir, 'split'), drafts)}`);
-  for (const { label, size } of await roundSizes(outDir, n)) console.log(`round ${n}: ${label} size ${size.chars} of ${size.budget} characters`);
+  for (const { label, size } of await roundSizes(outDir, n)) console.log(`round ${n}: ${label} size ${size.chars} of ${size.budget} characters, class ${size.class}`);
 }
 
 function saveGrill(outDir, node, raw) {
   const round = currentRound(outDir, roundCall('save-grills', raw));
   const out = JSON.parse(stdin());
-  const data = { node, round: round.n, version: round.version, findings: notSize(out.findings) };
+  const data = { node, round: round.n, version: round.version, findings: notGate(out.findings) };
   const saved = path.join(outDir, 'rounds', String(round.n), `${node}.json`);
   writeJson(path.join(outDir, 'round', `${node}.json`), data);
   writeJson(saved, data);
@@ -321,11 +322,25 @@ function saveGrill(outDir, node, raw) {
 async function saveSynthesis(outDir, raw) {
   const round = currentRound(outDir, roundCall('save-synthesis', raw));
   const out = JSON.parse(stdin());
-  const data = { round: round.n, version: round.version, findings: notSize(out.findings) };
-  const over = (await roundSizes(outDir, round.n)).filter((x) => x.size.over);
+  const data = { round: round.n, version: round.version, findings: notGate(out.findings) };
+  const sizes = await roundSizes(outDir, round.n);
+  const over = sizes.filter((x) => x.size.over);
   if (over.length) {
     const files = over.map(({ name, size }) => `${name} is ${size.chars} characters, over the budget of ${size.budget}; largest sections: ${size.largest.map((s) => `${s.section} ${s.chars}`).join(', ')}`);
     data.findings.push({ id: 'SIZE', severity: 'blocker', text: `${files.join('. ')}. Tighten or replace text, or split the task.` });
+  }
+  // Nits: the proposal is XL by the size classes, or it grew past 1.5 times the size the task started from. Round 1
+  // of a stub has no growth, because its baseline is its own proposal.
+  const { size: proposal } = sizes[0];
+  if (proposal.class === 'XL') {
+    data.findings.push({ id: 'SPLIT', severity: 'nit', text: `proposal.md is XL: ${proposal.chars} characters, ${proposal.criteria} criteria, ${proposal.steps} plan steps, ${proposal.paths} paths; consider splitting` });
+  }
+  const task = readJson(path.join(outDir, 'task.json'));
+  const { NORMATIVE_SECTIONS, SECTIONS } = await format();
+  const complete = NORMATIVE_SECTIONS.every((k) => (SECTIONS[k].list ? task.sections[k].length > 0 : !!task.sections[k]));
+  const [base, from] = complete ? [task.size.chars, 'the task'] : [(await roundSizes(outDir, 1))[0].size.chars, 'the round 1 proposal'];
+  if (2 * proposal.chars > 3 * base) {
+    data.findings.push({ id: 'GROWTH', severity: 'nit', text: `proposal.md is ${proposal.chars} characters, ${(proposal.chars / base).toFixed(1)} times ${from} of ${base} characters; the grooming grew the task` });
   }
   writeJson(path.join(outDir, 'synthesis.json'), data);
   writeJson(path.join(outDir, 'rounds', String(round.n), 'synthesis.json'), data);
@@ -341,7 +356,7 @@ async function settled(outDir) {
   const s = readJson(file);
   const round = readJson(path.join(outDir, 'round/round.json'));
   const grills = ['grill-structure', 'grill-risk'].map((n) => readJson(path.join(outDir, 'round', `${n}.json`)));
-  const material = [s, ...grills].flatMap((x) => x.findings).filter((f) => MATERIAL.has(f.severity) && f.id !== 'SIZE');
+  const material = [s, ...grills].flatMap((x) => x.findings).filter((f) => MATERIAL.has(f.severity) && !GATE_FINDINGS.has(f.id));
   if (s.round !== round.n || material.length) process.exit(1);
   if ((await roundSizes(outDir, round.n)).some((x) => x.size.over)) process.exit(1);
   console.log(`round ${round.n} settled`);

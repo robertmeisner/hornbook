@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { runMessage } from '../components/backlog/lib/format.mjs';
 import { capStop, dayRefusal, daySpend, overLimit, releaseLimits, runSpend } from './limits.mjs';
-import { accounting, renderCosts } from './costs.mjs';
+import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { DEEPSEEK, deepseekRelease } from './models.mjs';
 import { ledgerProblems, readActive, readLedger, readRelease, releasePath, surfaceFiles, verifyReused } from './project.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
@@ -824,9 +824,21 @@ function recordRun(project, record, actor, trustedId) {
 const COSTS_BEGIN = /^<!-- hb:costs:begin -->\r?\n/m;
 const COSTS_END = /^<!-- hb:costs:end -->\r?$/m;
 
-// Regenerates the marked part of docs/costs.md from one run-list call. Never throws: the outcome is only reported.
+// The task sizes from the project's task script: null when the script is missing or is a release without `sizes`, which
+// answers an unknown command with its usage text and exit 1. Any other failure throws with its reason.
+function taskSizes(project) {
+  const script = path.join(project, '.harness/bin/task.mjs');
+  if (!fs.existsSync(script)) return null;
+  const res = run(process.execPath, [script, 'sizes', '--json'], { cwd: project, allowFail: true });
+  if (res.status === 1 && res.stdout.startsWith('usage: task.mjs')) return null;
+  if (!res.ok) throw new Error(res.stderr.trim() || `task sizes exited ${res.status}`);
+  try { return JSON.parse(res.stdout); } catch (e) { throw new Error(`task sizes printed no readable JSON: ${e.message}`); }
+}
+
+// Regenerates the marked part of docs/costs.md from one run-list call and the task sizes. Never throws: the outcome is only
+// reported. The run list is checked before the sizes are read, so a refused list reports its own reason.
 // Each process writes its own temporary file and renames it, so the record is never half-written.
-export function updateCostRecord(project, listRuns = () => archonJson(project, ['workflow', 'runs', '--limit', '10000'])) {
+export function updateCostRecord(project, listRuns = () => archonJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes) {
   const file = path.join(project, 'docs/costs.md');
   let bytes;
   try { bytes = fs.readFileSync(file); } catch { return { skipped: true }; }
@@ -838,7 +850,11 @@ export function updateCostRecord(project, listRuns = () => archonJson(project, [
   if (!end) return { skipped: true };
   let list;
   try { list = listRuns(); } catch (e) { return { error: `archon workflow runs failed: ${e.message}` }; }
-  const out = renderCosts(list);
+  const refused = checkRunList(list);
+  if (refused) return { error: refused };
+  let sizes;
+  try { sizes = readSizes(project); } catch (e) { return { error: `sizes: ${e.message}` }; }
+  const out = renderCosts(list, sizes);
   if (out.refused) return { error: out.refused };
   const tmp = path.join(path.dirname(file), `.costs.md.${process.pid}.tmp`);
   try {

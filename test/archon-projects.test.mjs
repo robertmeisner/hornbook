@@ -175,6 +175,21 @@ test('a project registered while the run went blocks it, in verifyRun and in a l
   assert.deepEqual(check.problems, [leakLine('p1', folder)]);
 });
 
+// Recheck after removal (review finding): the check reads Archon's list as it is then, so a leftover removed in the Web UI
+// lets a later check pass. The first blocked verdict is kept in .harness/runs.jsonl, with the leak named, and both lines stay.
+test('a later check passes once the leftover is removed, and runs.jsonl keeps the blocked verdict with the project named', async () => {
+  const w = world();
+  const folder = path.join(w.root, 'p1');
+  answer({ 'detail.json': detailOf(w), 'project.json': { projects: [listed('p1', 'p1', folder, '10:02:00')] } });
+  assert.equal(verifyRun(w.p, RUN, 'harness-selftest', { now: NOW }).verdict, 'blocked');
+  answer({ 'detail.json': detailOf(w), 'project.json': { projects: [] } });
+  assert.equal((await checkRun(w.p, RUN, 'claude:test')).verdict, 'passed');
+  const lines = fs.readFileSync(path.join(w.p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x)).filter((x) => x.run === RUN);
+  assert.deepEqual(lines.map((x) => x.verdict), ['blocked', 'passed']);
+  assert.deepEqual(lines[0].leaks, [leakLine('p1', folder)]);
+  assert.equal(lines[1].leaks, undefined);
+});
+
 test('a run is blocked only by a project in its window: one from before or after, or its own project, leaves it passed', () => {
   const w = world();
   const folder = path.join(w.root, 'p1');

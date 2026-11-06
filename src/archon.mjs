@@ -234,7 +234,8 @@ export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
     spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered }, limits, stopped: stopped || null,
   };
   if (exists(artifacts)) writeJson(path.join(artifacts, 'run-record.json'), record);
-  fs.appendFileSync(RUNS(project), `${JSON.stringify({ run: runId, workflow, verdict: record.verdict, release: started.id, ...(modelSource && { modelSource }), at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped })}\n`);
+  // The leak lines stay in runs.jsonl with the verdict, so a project removed later still leaves its name on record.
+  fs.appendFileSync(RUNS(project), `${JSON.stringify({ run: runId, workflow, verdict: record.verdict, release: started.id, ...(modelSource && { modelSource }), at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped, ...(leaks.length && { leaks }) })}\n`);
   return record;
 }
 

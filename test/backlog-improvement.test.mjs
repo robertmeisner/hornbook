@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { git, makeProject, run, snapshot, task, tmp } from './backlog-helpers.mjs';
-import { IN_FLIGHT_MS, improvementAnswers, improvementRequest, judgeCause, judgementPath, leasePath } from '../components/backlog/lib/jev.mjs';
+import { LEASE_MARGIN_MS, improvementAnswers, improvementRequest, judgeCause, judgementPath, leasePath } from '../components/backlog/lib/jev.mjs';
 import { STATUSES, renderTask, taskFileName } from '../components/backlog/lib/format.mjs';
 
 const STUB = path.join(import.meta.dirname, 'fixtures/jev/stub.mjs');
@@ -179,17 +179,18 @@ test('the help lists both commands', () => {
 
 test('a pending attempt whose process is still running is in flight: the call reports judging, asks nothing and writes nothing', () => {
   const { project } = base();
-  // The lease names this test process's parent, which is alive; a dead pid would read as an interrupted attempt. Its time is
-  // fresh, because a lease older than IN_FLIGHT_MS is no longer in flight.
+  // The lease names this test process's parent, which is alive; a dead pid would read as an interrupted attempt. Its deadline is
+  // fresh, because a lease past its deadline is no longer in flight.
   const at = new Date().toISOString();
+  const until = new Date(Date.now() + 600_000).toISOString();
   fs.mkdirSync(path.dirname(leasePath(project, 'live1')), { recursive: true });
-  fs.writeFileSync(leasePath(project, 'live1'), JSON.stringify({ pending: true, pid: process.ppid, at }));
+  fs.writeFileSync(leasePath(project, 'live1'), JSON.stringify({ pending: true, pid: process.ppid, at, until }));
   const before = taskFiles(project);
   const asked = path.join(tmp(), 'asked.json');
   assert.deepEqual(improvement(project, { cause: 'live1', title: 'Live1', noFetch: true, env: jev('clean', asked) }), { filed: false, reason: 'judging' });
   assert.equal(fs.existsSync(asked), false);
   assert.equal(taskFiles(project), before);
-  assert.deepEqual(JSON.parse(fs.readFileSync(leasePath(project, 'live1'), 'utf8')), { pending: true, pid: process.ppid, at });
+  assert.deepEqual(JSON.parse(fs.readFileSync(leasePath(project, 'live1'), 'utf8')), { pending: true, pid: process.ppid, at, until });
 });
 
 test('an attempt interrupted during the Jev call is not asked again: the next attempt files unclassified with the fallback marker', () => {
@@ -214,23 +215,36 @@ test('an attempt interrupted during the Jev call is not asked again: the next at
 });
 
 // The in-process tests below call judgeCause directly: `now` and `beforePublish` place an attempt at an exact point.
-test('a lease is in flight for IN_FLIGHT_MS whatever Jev timeout its owner had, then settles as a fallback without a call', () => {
+test('a lease is in flight until the deadline its owner set, whatever timeout the reader has, then settles as a fallback without a call', () => {
   const project = tmp();
   const t0 = Date.parse('2026-11-06T10:00:00.000Z');
-  // This test's parent is alive, so only the lease's age decides.
+  // An owner with a 19-minute Jev timeout set this deadline; this test's parent is alive, so only the deadline decides.
+  const until = t0 + 20 * 60_000;
   fs.mkdirSync(path.dirname(leasePath(project, 'b1')), { recursive: true });
-  fs.writeFileSync(leasePath(project, 'b1'), JSON.stringify({ pending: true, pid: process.ppid, at: new Date(t0).toISOString() }));
+  fs.writeFileSync(leasePath(project, 'b1'), JSON.stringify({ pending: true, pid: process.ppid, at: new Date(t0).toISOString(), until: new Date(until).toISOString() }));
   const ask = () => { throw new Error('asked'); };
-  assert.deepEqual(judgeCause(project, 'b1', { request: {}, ask, now: t0 + IN_FLIGHT_MS - 1 }), { inFlight: true });
+  // The reader's own timeout is one second; it does not shorten the owner's deadline.
+  assert.deepEqual(judgeCause(project, 'b1', { request: {}, ask, now: until - 1, timeoutMs: 1000 }), { inFlight: true });
   assert.equal(fs.existsSync(judgementPath(project, 'b1')), false);
-  assert.deepEqual(judgeCause(project, 'b1', { request: {}, ask, now: t0 + IN_FLIGHT_MS }), { judged: { fallback: true } });
+  assert.deepEqual(judgeCause(project, 'b1', { request: {}, ask, now: until, timeoutMs: 1000 }), { judged: { fallback: true } });
   assert.deepEqual(JSON.parse(fs.readFileSync(judgementPath(project, 'b1'), 'utf8')), { fallback: true });
+});
+
+test('a lease records its owner\'s own deadline: the Jev timeout plus the margin, not the default', () => {
+  const project = tmp();
+  const now = Date.parse('2026-11-06T10:00:00.000Z');
+  let written;
+  judgeCause(project, 'd1', {
+    request: {}, now, timeoutMs: 20 * 60_000,
+    ask: () => { written = JSON.parse(fs.readFileSync(leasePath(project, 'd1'), 'utf8')); return null; },
+  });
+  assert.equal(written.until, new Date(now + 20 * 60_000 + LEASE_MARGIN_MS).toISOString());
 });
 
 test('an attempt that loses the lease to a rival reports in flight and asks nothing; the rival lease is left as it was', () => {
   const project = tmp();
   const now = Date.parse('2026-11-06T10:00:00.000Z');
-  const rival = JSON.stringify({ pending: true, pid: process.ppid, at: new Date(now).toISOString() });
+  const rival = JSON.stringify({ pending: true, pid: process.ppid, at: new Date(now).toISOString(), until: new Date(now + 600_000).toISOString() });
   const asked = [];
   const result = judgeCause(project, 'r1', {
     request: {}, now,
@@ -252,7 +266,7 @@ test('an owner whose lease was settled while it asked Jev cannot overwrite that 
     ask: () => {
       // While the owner waits for Jev, another attempt finds the lease past its bound and settles the cause. (This test's
       // own lease reads as not in flight, so the bound is not what settles it here: the order of the two publishes is.)
-      recovered.push(judgeCause(project, 'o1', { request: {}, now: now + IN_FLIGHT_MS, ask: () => { throw new Error('asked again'); } }));
+      recovered.push(judgeCause(project, 'o1', { request: {}, now: now + 1000, ask: () => { throw new Error('asked again'); } }));
       // The owner's answer arrives late and names a task, which must not replace the fallback.
       return { verdict: 'task', task: 'DH-1' };
     },
@@ -271,40 +285,59 @@ test('a Jev call that throws, or a lease that does not read, settles as a fallba
   assert.deepEqual(judgeCause(project, 't2', { request: {}, ask: () => { throw new Error('asked'); } }), { judged: { fallback: true } });
 });
 
-// Two real `hb task improvement --judge` calls for one cause. The first holds the lease while its launcher runs; the second
-// starts only once the launcher has said it was called, so it meets the lease. Jev is asked once, and the second reports judging.
-test('two direct improvement calls for one cause race: the call that takes the lease asks Jev once, and the other reports judging', async () => {
+// Two real `hb task improvement --judge` calls for one cause, released together at the point where each publishes its lease.
+// HB_JEV_LEASE_HOLD holds each call there until the lease gate exists, so both have checked for a lease and found none before
+// either publishes: the race DH-32-R1 describes. The winner's launcher holds its Jev call until the Jev gate exists, so the
+// loser is the first call to exit. The test waits on events from the processes, never on time. Jev is asked once.
+test('two direct improvement calls released together at the lease publication: one takes the lease and asks Jev once, the other reports judging', { timeout: 30_000 }, async () => {
   const { project } = base();
   const dir = tmp();
+  const leaseGate = path.join(dir, 'lease-gate');
+  const jevGate = path.join(dir, 'jev-gate');
   const asked = path.join(dir, 'asked.txt');
-  const started = path.join(dir, 'started.txt');
   const reply = JSON.stringify({ model: 'jev-stub-1.0.0', decisions: { kind: pick('harness'), task: pick('none') } });
-  const launcher = path.join(dir, 'slow-launcher.cjs');
+  const launcher = path.join(dir, 'held-launcher.cjs');
   fs.writeFileSync(launcher, [
     "const fs = require('node:fs');",
     "fs.appendFileSync(process.env.RACE_ASKED, 'asked\\n');",
-    "fs.writeFileSync(process.env.RACE_STARTED, 'started\\n');",
-    'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4000);',
+    "while (!fs.existsSync(process.env.RACE_JEV_GATE)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);",
     `process.stdout.write(${JSON.stringify(reply)} + '\\n');`,
   ].join('\n'));
-  const env = { HB_JEV_LAUNCHER: launcher, RACE_ASKED: asked, RACE_STARTED: started };
+  const env = { HB_JEV_LAUNCHER: launcher, RACE_ASKED: asked, RACE_JEV_GATE: jevGate, HB_JEV_LEASE_HOLD: leaseGate };
   const args = ['improvement', '--title', 'Race', '--body', body(), '--cause', 'race1', '--run', 'r1,r2', '--json', '--judge'];
   const e = { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', ...env };
-  const first = spawn(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...args, '--as', AS], { cwd: project, env: e, windowsHide: true });
-  let firstOut = '';
-  first.stdout.on('data', (d) => { firstOut += d; });
-  const exited = new Promise((resolve) => first.on('close', resolve));
-  for (let waited = 0; !fs.existsSync(started); waited += 20) {
-    assert.ok(waited < 30_000, 'the first call never reached Jev');
-    await new Promise((resolve) => setTimeout(resolve, 20));
+  const start = () => {
+    const child = spawn(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...args, '--as', AS], { cwd: project, env: e, windowsHide: true });
+    const call = { stdout: '', stderr: '' };
+    child.stdout.on('data', (d) => { call.stdout += d; });
+    child.stderr.on('data', (d) => { call.stderr += d; });
+    call.arrived = new Promise((resolve) => child.stderr.on('data', () => { if (call.stderr.includes('lease: arrived')) resolve(); }));
+    call.exited = new Promise((resolve) => child.on('close', (code) => resolve({ code, stdout: call.stdout, call })));
+    return call;
+  };
+  const calls = [start(), start()];
+  try {
+    // Both calls reach the publication point before either publishes. A call that exits first failed before it got there.
+    await Promise.race([
+      Promise.all(calls.map((c) => c.arrived)),
+      ...calls.map((c) => c.exited.then((r) => { throw new Error(`a call exited before the lease point: ${r.stdout}`); })),
+    ]);
+    fs.writeFileSync(leaseGate, '');
+    const first = await Promise.race(calls.map((c) => c.exited));
+    assert.deepEqual(JSON.parse(first.stdout), { filed: false, reason: 'judging' });
+    fs.writeFileSync(jevGate, '');
+    const winner = calls.find((c) => c !== first.call);
+    const done = await winner.exited;
+    assert.equal(done.code, 0);
+    const filed = JSON.parse(done.stdout);
+    assert.equal(filed.filed, true);
+    assert.equal(filed.jevFallback, undefined);
+    assert.equal(fs.readFileSync(asked, 'utf8'), 'asked\n', 'Jev was asked once');
+    assert.deepEqual(JSON.parse(fs.readFileSync(judgementPath(project, 'race1'), 'utf8')), { verdict: 'harness', task: null });
+    assert.deepEqual(read(project, ['show', filed.task]).meta.labels, ['improvement']);
+  } finally {
+    // Release any call still held, so a failed assertion cannot leave a process waiting.
+    fs.writeFileSync(leaseGate, '');
+    fs.writeFileSync(jevGate, '');
   }
-  const second = task(project, [...args, '--no-fetch'], { as: AS, env, cli: true });
-  assert.deepEqual(second, { filed: false, reason: 'judging' });
-  assert.equal(await exited, 0);
-  const filed = JSON.parse(firstOut);
-  assert.equal(filed.filed, true);
-  assert.equal(filed.jevFallback, undefined);
-  assert.equal(fs.readFileSync(asked, 'utf8'), 'asked\n', 'Jev was asked once');
-  assert.deepEqual(JSON.parse(fs.readFileSync(judgementPath(project, 'race1'), 'utf8')), { verdict: 'harness', task: null });
-  assert.deepEqual(read(project, ['show', filed.task]).meta.labels, ['improvement']);
 });

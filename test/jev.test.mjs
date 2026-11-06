@@ -99,8 +99,6 @@ test('the launcher is HB_JEV_LAUNCHER, else the shared install under LOCALAPPDAT
   assert.equal(timeoutFrom({}), 120_000);
   assert.equal(timeoutFrom({ HB_JEV_TIMEOUT_MS: '250' }), 250);
   assert.throws(() => timeoutFrom({ HB_JEV_TIMEOUT_MS: '0' }), /HB_JEV_TIMEOUT_MS must be a positive whole number/);
-  assert.equal(timeoutFrom({ HB_JEV_TIMEOUT_MS: '600000' }), 600_000);
-  assert.throws(() => timeoutFrom({ HB_JEV_TIMEOUT_MS: '600001' }), /HB_JEV_TIMEOUT_MS must be at most 600000 ms/);
   const missing = callJev('decide', path.join(TEST_TMP, 'no-request.json'), { HB_JEV_LAUNCHER: path.join(TEST_TMP, 'no-such-launcher.mjs') });
   assert.equal(missing.ok, false);
   assert.match(missing.cause, /^Jev launcher not found at /);

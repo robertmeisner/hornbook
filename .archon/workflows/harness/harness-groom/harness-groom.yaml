@@ -2,12 +2,12 @@ name: harness-groom
 description: Refine one backlog task. A context-holding drafter writes the task, fresh-context reviewers grill it in parallel, a synthesizer merges the findings, and the cycle repeats until nothing material remains or the limit is hit. Afterwards the coordinator adjudicates and the PO decides with hb task ready. Message is the task id, for example "DH-3".
 provider: claude
 model: opus
-effort: max
+effort: high
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.25 0721c7c6d723e4bfd2a9022897b1e3b2228016116fd4d693838a4ee22b3b40f3
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.26 0e6c1449916a21ae358053d74d0cc9f95e9ce909f368f21f4bdc97787b0f9d30
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-groom "$ARGUMENTS"
 
   - id: load
@@ -434,7 +434,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.25 0721c7c6d723e4bfd2a9022897b1e3b2228016116fd4d693838a4ee22b3b40f3
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.26 0e6c1449916a21ae358053d74d0cc9f95e9ce909f368f21f4bdc97787b0f9d30
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

@@ -97,6 +97,17 @@ const checkRun = ({ p, detail }) => spawnSync(process.execPath, [HB, 'run', '--c
   cwd: p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: detail, HB_ACTOR: '' },
 });
 
+test('a blocked run from the CLI keeps its blocked verdict and exit status when the task script exits 1, and the failure is printed', () => {
+  const failing = checkRun(stage({ improvement: { retrospective: 'always', file_to: 'project' }, stub: { improvement: 'exit1' }, gate: 'failed' }));
+  const working = checkRun(stage({ improvement: { retrospective: 'always', file_to: 'project' }, gate: 'failed' }));
+  assert.equal(JSON.parse(failing.stdout).verdict, 'blocked', failing.stderr);
+  assert.equal(failing.status, working.status, failing.stderr);
+  assert.ok(failing.status !== 0);
+  assert.match(failing.stderr, /retrospective: failed:/);
+  assert.match(JSON.parse(working.stdout).retrospective.line, /^retrospective: /);
+  assert.ok(!/retrospective: failed:/.test(working.stderr));
+});
+
 test('hb run --check writes retrospective.json and prints the summary field; a task script that exits 1 changes neither verdict nor exit code', () => {
   // The fixture is not a git checkout, so this passed task run's delivery is refused and both runs exit 1 alike; the claim
   // is that a failing retrospective leaves that exit code as it is.

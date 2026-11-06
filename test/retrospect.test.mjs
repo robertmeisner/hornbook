@@ -350,7 +350,7 @@ test('a replacement claim that another process takes after the scan is kept: the
   assert.equal(fs.readFileSync(claimFor(p, 1), 'utf8'), claimOf(process.ppid));
 });
 
-test('a claim whose owner has exited, or that cannot be read, is taken over; the filing does not ask Jev again', () => {
+test('a claim whose owner has exited, or that cannot be read, is taken over; the takeover still asks Jev', () => {
   for (const text of [claimOf(DEAD), 'not a claim']) {
     const p = project();
     twoRuns(p);
@@ -358,13 +358,29 @@ test('a claim whose owner has exited, or that cannot be read, is taken over; the
     const task = runner();
     const res = fileImprovements(p, { findings: [gateFinding], config: always, jev: true, runTask: task });
     assert.deepEqual(res, filed('DH-101'), text);
-    assert.ok(!task.calls[0].includes('--judge'), text);
+    assert.ok(task.calls[0].includes('--judge'), text);
     assert.equal(fs.readFileSync(old, 'utf8'), text, text);
     assert.equal(fs.existsSync(claimFor(p, 2)), true, text);
   }
 });
 
-test('a process that exits after Jev was called leaves its claim behind: the next filing files without asking Jev again', () => {
+test('two filings of one cause that interleave call the task runner once: the one that loses the claim reports busy', () => {
+  const p = project();
+  twoRuns(p);
+  const outer = runner();
+  const inner = runner();
+  // The inner filing runs between the outer one reading the newest claim and publishing its own.
+  const res = fileImprovements(p, { findings: [gateFinding], config: always, jev: true, runTask: outer,
+    beforeClaim: () => { assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, jev: true, runTask: inner }), filed('DH-101')); } });
+  assert.deepEqual(res.busy, ['final-gate-failed']);
+  assert.equal(outer.calls.length, 0);
+  assert.equal(inner.calls.length, 1);
+  assert.deepEqual(lines(p, 'friction.jsonl').filter((e) => e.kind === 'filed').map((e) => e.evidence), ['DH-101']);
+  assert.equal(JSON.parse(fs.readFileSync(claimFor(p, 1), 'utf8')).pid, process.pid);
+  assert.equal(fs.readdirSync(path.join(p, '.harness/retrospective')).some((f) => f.endsWith('.tmp')), false);
+});
+
+test('a process that exits after Jev was called leaves its claim behind: the next filing asks Jev again, since no judgement was recorded', () => {
   const p = project();
   twoRuns(p);
   // The child process stands in for hb: it reaches the task runner, then exits before the answer is recorded.
@@ -375,19 +391,33 @@ test('a process that exits after Jev was called leaves its claim behind: the nex
   const task = runner();
   assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, jev: true, runTask: task }), filed('DH-101'));
   assert.equal(task.calls.length, 1);
-  assert.ok(!task.calls[0].includes('--judge'));
+  assert.ok(task.calls[0].includes('--judge'));
 });
 
-test('a failure after the Jev call and before the ledger write is reported; the retry files without asking Jev again', () => {
+test('a failure before judgement is reported; the retry is judged, and a filed idea is not judged again', () => {
   const p = project();
   twoRuns(p);
-  const failing = runner(() => { throw new Error('ledger write failed'); });
+  const failing = runner(() => { throw new Error('task script crashed'); });
   const first = fileImprovements(p, { findings: [gateFinding], config: always, jev: true, runTask: failing });
-  assert.deepEqual(first.errors, ['final-gate-failed: ledger write failed']);
+  assert.deepEqual(first.errors, ['final-gate-failed: task script crashed']);
   assert.ok(failing.calls[0].includes('--judge'));
   const retry = runner();
   assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, jev: true, runTask: retry }), filed('DH-101'));
-  assert.ok(!retry.calls[0].includes('--judge'));
+  assert.ok(retry.calls[0].includes('--judge'));
+  // Once filed, the cause reports the open idea and calls nothing.
+  const after = runner();
+  assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, jev: true, runTask: after }).alreadyOpen, [{ cause: 'final-gate-failed', task: 'DH-101' }]);
+  assert.equal(after.calls.length, 0);
+});
+
+test('an interruption after the ledger write and before the filed event is repaired by the duplicate check: no second judgement', () => {
+  const p = project();
+  twoRuns(p);
+  // The first call filed the idea in the ledger but its answer was never recorded: the retry gets the duplicate answer.
+  const retry = runner(() => ({ filed: false, reason: 'duplicate', task: 'DH-101' }));
+  assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, jev: true, runTask: retry }), { filed: [], alreadyOpen: [{ cause: 'final-gate-failed', task: 'DH-101' }], upstream: [], busy: [], errors: [] });
+  assert.ok(retry.calls[0].includes('--judge'));
+  assert.deepEqual(lines(p, 'friction.jsonl').filter((e) => e.kind === 'filed').map((e) => e.evidence), ['DH-101']);
 });
 
 test('a cause already filed or judged is reported without taking a claim', () => {

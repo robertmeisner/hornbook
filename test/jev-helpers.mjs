@@ -12,10 +12,12 @@ export const GATE = path.join(repoRoot, 'components/workflows/.shared/gate.mjs')
 export const STUB = path.join(import.meta.dirname, 'fixtures/jev/stub.mjs');
 export const LAUNCHER = path.join(import.meta.dirname, 'fixtures/jev/launcher.mjs');
 
-// findings: [{ text, pad }]. Each finding has its own receipt: receipts/DH-1/g.json alone, else g-<n>.json.
-// pad adds that many characters to the receipt only, which makes the request large without changing the finding.
-export function gateRepoWith(findings, subject = 'task') {
-  const root = fs.mkdtempSync(path.join(TEST_TMP, 'jev-gate-'));
+// The repository every gate case starts from: the backlog component under .harness/bin and one committed source file.
+// It is built once per test file, the first time a case needs it; each case copies it and writes only its own findings.
+let base;
+function baseRepo() {
+  if (base) return base;
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'jev-base-'));
   fs.cpSync(path.join(repoRoot, 'components/backlog'), path.join(root, '.harness/bin'), { recursive: true });
   git(root, 'init', '-q', '-b', 'main');
   git(root, 'config', 'user.email', 't@t');
@@ -24,7 +26,17 @@ export function gateRepoWith(findings, subject = 'task') {
   fs.writeFileSync(path.join(root, 'src/a.txt'), 'a\n');
   git(root, 'add', '-A');
   git(root, 'commit', '-qm', 'repo');
-  const head = git(root, 'rev-parse', 'HEAD');
+  base = { root, head: git(root, 'rev-parse', 'HEAD') };
+  return base;
+}
+
+// findings: [{ text, pad }]. Each finding has its own receipt: receipts/DH-1/g.json alone, else g-<n>.json.
+// pad adds that many characters to the receipt only, which makes the request large without changing the finding.
+export function gateRepoWith(findings, subject = 'task') {
+  const origin = baseRepo();
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'jev-gate-'));
+  fs.cpSync(origin.root, root, { recursive: true });
+  const head = origin.head;
   const dir = path.join(root, 'artifacts');
   fs.mkdirSync(path.join(dir, 'evidence/receipts/DH-1'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'evidence/task.json'), JSON.stringify({ file: 'task.txt' }));

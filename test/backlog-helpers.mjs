@@ -5,6 +5,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runSync } from '../components/backlog/task.mjs';
+import { setField } from '../components/backlog/lib/format.mjs';
 
 const COMPONENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../components/backlog');
 
@@ -91,6 +92,19 @@ export function refine(project, id, as, fields = {}) {
   ].join('\n\n') + '\n';
   fs.writeFileSync(path.join(dir, file), text);
   return task(project, ['save', id, '--json'], { as });
+}
+
+export const taskPath = (project, id) => {
+  const dir = path.join(project, 'backlog/tasks');
+  return path.join(dir, fs.readdirSync(dir).find((f) => f.toLowerCase().startsWith(`${id.toLowerCase()} - `)));
+};
+
+// Sets a task's parent_task_id in backlog/ (removes it when parent is null) and saves the file.
+export function link(project, id, parent, as = 'claude:coord') {
+  const file = taskPath(project, id);
+  const text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+  fs.writeFileSync(file, parent ? setField(text, 'parent_task_id', parent) : text.replace(/^parent_task_id:.*\n/m, ''));
+  return run(project, ['save', id, '--json'], { as });
 }
 
 export const tmp = () => fs.mkdtempSync(path.join(TEST_TMP, 'hb-f-'));

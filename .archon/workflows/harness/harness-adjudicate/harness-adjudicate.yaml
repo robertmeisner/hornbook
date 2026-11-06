@@ -2,12 +2,12 @@ name: harness-adjudicate
 description: Propose dispositions for one task's open blocker and should findings. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
 provider: claude
 model: opus
-effort: high
+effort: max
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.22 e6961cf97752e3c9006ec191fb175191345427ccb12313dffe3d879fe42c71a3
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.25 0721c7c6d723e4bfd2a9022897b1e3b2228016116fd4d693838a4ee22b3b40f3
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-adjudicate "$ARGUMENTS"
 
   - id: load
@@ -24,8 +24,8 @@ nodes:
 
   - id: propose
     provider: codex
-    model: "gpt-6.1-sol"
-    effort: high
+    model: "gpt-6.1-terra"
+    effort: xhigh
     depends_on: [propose-jev]
     when: "$propose-jev.output == 'agent'"
     context: fresh
@@ -83,7 +83,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.22 e6961cf97752e3c9006ec191fb175191345427ccb12313dffe3d879fe42c71a3
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.25 0721c7c6d723e4bfd2a9022897b1e3b2228016116fd4d693838a4ee22b3b40f3
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs check-adjudication "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

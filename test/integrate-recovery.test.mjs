@@ -1,15 +1,24 @@
 // Interruptions, the lock and races around the update (fixture evidence only). hb is killed inside its locked
 // section through HB_TEST_INTEGRATE_CRASH, before or after the push; recovery runs in this process.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { git } from './backlog-helpers.mjs';
-import { check, COORD, fixture, hb, integrate, journal, journalDir, journalFiles, originMain, refusal, ROOT, useArchon, verifies } from './integrate-helpers.mjs';
+import { check, COORD, fixture, hb, integrate, journal, journalDir, journalFiles, moveTaskIn, originMain, otherClone, refusal, ROOT, useArchon, verifies } from './integrate-helpers.mjs';
 import { sha256 } from '../src/util.mjs';
 
 const lockFile = (p) => path.join(p.project, '.harness/integration/locks', `${sha256(`${git(p.project, 'remote', 'get-url', 'origin')}\0main`)}.lock`);
+
+// hb in a child process that runs alongside others: its exit status and stderr, without blocking the test's event loop.
+const cli = (p, args) => new Promise((resolve) => {
+  const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', p.project], { env: process.env });
+  let stderr = '';
+  child.stderr.on('data', (d) => { stderr += d; });
+  child.on('close', (status) => resolve({ status, stderr }));
+});
 
 // hb run in a child process, killed at `point`; returns the run and its journal.
 function killed(p, point) {
@@ -54,12 +63,58 @@ test('killed after the push: equality alone records nothing; --reconcile by the 
   assert.equal(verifies(p).length, 1);
 });
 
-test('a candidate someone else published after the intent is ambiguous, not proof', async () => {
+test('a candidate another clone published after the intent is ambiguous, and --reconcile does not turn it into proof', async () => {
   const p = fixture();
   const { run, j } = killed(p, 'before-push');
-  git(p.project, 'push', '-q', 'origin', `${j.candidate}:refs/heads/main`);
+  const other = otherClone(p);
+  git(other, 'fetch', '-q', p.project, `refs/hb/integrate/${run}`);
+  git(other, 'push', '-q', 'origin', `${j.candidate}:refs/heads/main`);
   assert.equal(await refusal(check(p, run)), 'ambiguous-update');
+  assert.equal(await refusal(check(p, run, COORD, { reconcile: true })), 'ambiguous-update');
+  assert.match(journal(p, run).refusal.message, /another clone may have published it/);
+  assert.equal(originMain(p), j.candidate);
   assert.equal(verifies(p).length, 0);
+});
+
+test('a fact another clone changes inside the fetch window is seen by the finish, not reused from the launch read', async () => {
+  const p = fixture();
+  useArchon(p);
+  process.env.FAKE_CHECK_FAIL = '1';
+  assert.equal(await refusal(integrate(p)), 'check-failed');
+  delete process.env.FAKE_CHECK_FAIL;
+  const run = journalFiles(p)[0].replace('.json', '');
+  const before = originMain(p);
+  // This clone fetched a moment ago, so a read that reuses that fetch would still see DH-1 as it was at launch.
+  assert.equal(moveTaskIn(otherClone(p)).status, 0);
+  assert.equal(await refusal(check(p, run)), 'task-changed');
+  assert.equal(originMain(p), before);
+  assert.equal(verifies(p).length, 0);
+});
+
+test('two hb run --check finishes started together: one updates and records once; the other refuses and leaves the journal alone', async () => {
+  const p = fixture();
+  useArchon(p);
+  process.env.FAKE_CHECK_FAIL = '1';
+  assert.equal(await refusal(integrate(p)), 'check-failed');
+  delete process.env.FAKE_CHECK_FAIL;
+  const run = journalFiles(p)[0].replace('.json', '');
+  const [a, b] = await Promise.all([cli(p, ['run', '--check', run, '--as', COORD]), cli(p, ['run', '--check', run, '--as', COORD])]);
+  // Each finish either holds the lock and refuses (lock-held), or runs after the other and re-verifies without a new receipt.
+  assert.ok(a.status === 0 || b.status === 0, `${a.stderr}\n${b.stderr}`);
+  for (const r of [a, b].filter((x) => x.status !== 0)) assert.match(r.stderr, /\[lock-held\]/);
+  assert.equal(journal(p, run).phase, 'done');
+  assert.equal(verifies(p).length, 1);
+  assert.equal(originMain(p), journal(p, run).candidate);
+});
+
+test('a launch killed before Archon named its run blocks the next launch, and the refusal says how to clear it', async () => {
+  const p = fixture();
+  useArchon(p);
+  fs.mkdirSync(journalDir(p), { recursive: true });
+  fs.writeFileSync(path.join(journalDir(p), 'stuck.json'), JSON.stringify({ v: 1, launch: 'stuck', run: null, task: 'DH-1', phase: 'launching', base: 'hb/integrate-base/stuck' }));
+  const err = await integrate(p).catch((e) => e);
+  assert.equal(err.code, 'run-unfinished');
+  assert.match(err.message, /cleared by hand.*hb\/integrate-base\/stuck/);
 });
 
 test('a held lock refuses without touching the journal; a second run that updates first moves the first one\'s target', async () => {
@@ -140,8 +195,15 @@ test('a task fact that moves after the last check refuses the receipt, not the u
   const j = journal(p, run);
   assert.deepEqual([j.phase, j.refusal.kind, j.refusal.from, j.candidate === originMain(p)], ['refused', 'hold', 'updated', true]);
   assert.equal(verifies(p).length, 0);
+  // While this journal is open no new launch starts, so the candidate on origin cannot be updated again.
+  assert.equal(await refusal(integrate(p)), 'run-unfinished');
   assert.equal(await refusal(check(p, run)), 'task-changed');
   assert.equal(journal(p, run).refusal.kind, 'final');
+  assert.equal(verifies(p).length, 0);
+  // Once final, a new launch may start. The hook moved the reviewed head, so its merge is new, and its range check refuses
+  // it (range-differs); the candidate already on origin gets no receipt from any launch, which the coordinator must handle.
+  assert.equal(await refusal(integrate(p)), 'range-differs');
+  assert.equal(originMain(p), journal(p, run).candidate);
   assert.equal(verifies(p).length, 0);
 });
 

@@ -23,6 +23,7 @@ const REFUSALS = {
   'candidate-changed': 'final', 'evidence-missing': 'final', 'checks-altered': 'final', 'check-failed': 'retry', 'release-changed': 'final',
   'task-changed': 'final', 'target-moved': 'final', 'range-differs': 'retry', permission: 'retry', 'lock-held': 'retry', 'push-failed': 'retry',
   'ambiguous-update': 'hold', 'not-contained': 'hold', 'receipt-refused': 'hold', 'reconciled-already': 'final', 'no-reconcile-window': 'retry',
+  'ledger-unreadable': 'retry',
 };
 // Refusals that leave the journal alone: no journal exists, another process owns it, or it is already final.
 const KEEP = new Set(['no-journal', 'lock-held', 'reconciled-already']);
@@ -132,6 +133,15 @@ function facts(show) {
   return { taskVersion: show.version, batchBaseline: d.batchBaseline, claimBaseline: (d.claim ?? d.released)?.baseline ?? null, reviewedHead: d.reviewedHead };
 }
 
+// A backlog read of origin's ledger and task branches that is never answered from an earlier fetch: HB_FETCH_WINDOW=0
+// makes the backlog fetch first. A read that fails is a named refusal, not a state the host may act on.
+const freshRead = (project, args, fail) => {
+  try { return taskScript(project, args, { env: { ...process.env, HB_FETCH_WINDOW: '0' } }); } catch (e) {
+    return fail('ledger-unreadable', `cannot read the ledger from origin (${args.slice(0, 2).join(' ')}): ${e.message}`);
+  }
+};
+const throwRefusal = (code, message) => { throw new Refusal(code, message); };
+
 const checksOf = (project, release) => readJson(path.join(releasePath(project, release), 'archon/harness/.shared/checks.json'), {});
 
 // The run message Archon records for a launch; gate.mjs parses the same shape. The launch actor is in it, so the run
@@ -147,7 +157,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
   if (!ACTOR.test(actor ?? '')) throw new Refusal('not-authorized', 'name the task coordinator or PO with --as <host>:<name>');
   if (noWorktree) throw new Refusal('no-worktree', `${INTEGRATE} runs only in an isolated worktree; drop --no-worktree`);
   return withLock(path.join(lockDir(project), `task-${sha256(task).slice(0, 16)}.lock`), () => {
-    const show = taskScript(project, ['show', task, '--json']);
+    const show = freshRead(project, ['show', task, '--json'], throwRefusal);
     const { meta, derived: d } = show;
     const roles = [meta.coordinator, meta.po].filter((r) => r && r !== 'pool:agents');
     if (actor === 'pool:agents' || !roles.includes(actor)) throw new Refusal('not-authorized', `${actor} is not the coordinator (${meta.coordinator || 'none'}) or PO (${meta.po || 'none'}) of ${task}`);
@@ -159,7 +169,9 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
     const fetched = fetchBranch(project, meta.integration);
     if (!fetched.ref) throw new Refusal('no-origin-target', `origin has no readable ${meta.integration}${fetched.error ? `: ${fetched.error}` : ''}`);
     const open = journals(project).find((x) => x.j.task === task && blocking(x.j));
-    if (open) throw new Refusal('run-unfinished', `${task} has an unfinished integration ${open.j.run ?? open.j.launch} at ${open.j.phase}${open.j.refusal ? ` (${open.j.refusal.code})` : ''}`, open.file);
+    // A launch killed before Archon named its run leaves its journal at launching; no command clears it, so the message says how.
+    const stuck = open?.j.phase === 'launching' ? `; a launch killed before Archon named its run is cleared by hand: find its run in Archon (none should exist), then delete ${open.file} and branch ${open.j.base}` : '';
+    if (open) throw new Refusal('run-unfinished', `${task} has an unfinished integration ${open.j.run ?? open.j.launch} at ${open.j.phase}${open.j.refusal ? ` (${open.j.refusal.code})` : ''}${stuck}`, open.file);
     const active = (listRuns().runs ?? []).filter((r) => r.workflow_name === INTEGRATE && UNFINISHED_RUN.includes(r.status) && String(r.user_message ?? '').trim().split(' ')[0] === task);
     if (active.length) throw new Refusal('run-unfinished', `Archon has an unfinished ${INTEGRATE} run for ${task}: ${active.map((r) => r.id).join(', ')}`);
     const target = rev(project, fetched.ref);
@@ -308,10 +320,15 @@ function push(project, j, candidate, runId) {
   return { error: (res.stderr || res.stdout).trim() || `git exited ${res.status}` };
 }
 
-// A phase after the push counts only with the intent this run recorded and its push proof (or the reconcile that stands
-// in for it). A phase written by hand, or equality of the target alone, is not evidence of an update.
+// A phase after the push counts only with the intent this run recorded and its push proof. A reconciled proof is one
+// written only after pushedByThisClone() saw this clone's own push; a phase written by hand, or equality alone, is not.
 const pushedHere = (j, runId, candidate) => j.intent?.from === j.target && j.intent?.to === candidate
-  && (j.pushProof?.reconciled === true || (j.pushProof?.run === runId && j.pushProof.from === j.target && j.pushProof.to === candidate));
+  && j.pushProof?.run === runId && j.pushProof.from === j.target && j.pushProof.to === candidate;
+
+// git records a push in this clone's remote-tracking ref as "update by push"; a fetch records only what origin already had.
+// So this is the evidence that this clone, and so this run's process, published the candidate, and not another clone.
+const pushedByThisClone = (project, integration, candidate) => git(project, 'reflog', 'show', '--format=%H|%gs', `refs/remotes/origin/${integration}`).stdout
+  .split('\n').includes(`${candidate}|update by push`);
 
 
 // Test hook: HB_TEST_INTEGRATE_CRASH kills this process at the named point, inside the locked section.
@@ -361,17 +378,19 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       if (tip !== candidate) fail('target-moved', `origin's ${j.integration} is at ${tip ?? 'none'}, not the pinned ${j.target}`);
       if (from !== 'intent') fail('ambiguous-update', `origin's ${j.integration} already equals the candidate, but this run recorded no intent; nothing in this run updated it`);
       if (!reconcile) fail('ambiguous-update', `origin's ${j.integration} already equals the candidate but this run has no proof it pushed it; check, then run hb run --check ${runId} --as ${j.actor} --reconcile`);
+      // Equality alone is not proof: only this clone's own recorded push of the candidate counts. Another clone's push refuses.
+      if (!pushedByThisClone(project, j.integration, candidate)) fail('ambiguous-update', `origin's ${j.integration} equals the candidate, but this clone's reflog shows no push of it, so another clone may have published it and this run cannot show it updated ${j.integration}; a person decides how to record it`);
       window = true;
     }
     if (reconcile && !window) stray('no-reconcile-window', '--reconcile applies only to a target that equals the candidate after a recorded intent without push proof');
-    const show = taskScript(project, ['show', j.task, '--json']);
+    const show = freshRead(project, ['show', j.task, '--json'], fail);
     // Authority is re-read from the ledger at every finish: the launch actor must still be the task's coordinator or PO.
     if (j.actor === 'pool:agents' || ![show.meta.coordinator, show.meta.po].includes(j.actor)) fail('not-authorized', `${j.actor} is no longer the coordinator or PO of ${j.task}`);
     if (show.meta.integration !== j.integration) fail('task-changed', `${j.task} integrates into ${show.meta.integration}, not the pinned ${j.integration}`);
     const changed = Object.entries(facts(show)).filter(([k, v]) => v !== j[k]).map(([k, v]) => `${k} ${v} (pinned ${j[k]})`);
     if (changed.length) fail('task-changed', `${j.task} changed since launch: ${changed.join(', ')}`);
     if (!pushedBefore && !window && show.derived.stage !== 'VERIFY') fail('task-changed', `${j.task} is at ${show.derived.stage}, not VERIFY`);
-    const range = taskScript(project, ['integration-check', j.task, '--base', j.target, '--head', candidate, '--json']);
+    const range = freshRead(project, ['integration-check', j.task, '--base', j.target, '--head', candidate, '--json'], fail);
     if (!range.ok) fail('range-differs', range.problems.join('; '));
     if (!pushedBefore && !window) {
       // The target is read again just before the intent, and the permission is read from that tip: a moved target refuses.
@@ -387,7 +406,12 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       if (pushed.error) fail(tipNow() === j.target ? 'push-failed' : 'target-moved', `the push of ${candidate.slice(0, 12)} to ${j.integration} failed: ${pushed.error}`);
       progress('pushed', { pushProof: pushed.proof });
     }
-    if (window) progress('pushed', { reconciled: true, pushProof: { run: runId, at: now(), from: j.target, to: candidate, reconciled: true } });
+    if (window) {
+      // The window closes under the permission the launch read at the pinned target: the tip is the candidate now.
+      const allowed = permission(project, j.target, j.integration, j.actor);
+      if (!allowed.ok) fail('permission', allowed.reason);
+      progress('pushed', { reconciled: true, pushProof: { run: runId, at: now(), from: j.target, to: candidate, reconciled: true } });
+    }
     // The ref the acceptance gate reads must contain the candidate before the receipt is written.
     const after = tipNow();
     if (!after || !isAncestor(project, candidate, after)) fail('not-contained', `refs/remotes/origin/${j.integration} at ${after ?? 'none'} does not contain ${candidate}`);

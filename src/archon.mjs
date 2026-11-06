@@ -412,7 +412,8 @@ async function startRun(project, workflow, message, { base, integration, launch,
   const dayBefore = daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
-  // Archon 0.13.2 fetches --base from origin, so the per-launch base, which exists only here, is the --from cut point.
+  // Archon 0.13.2 refuses a --base that origin does not have ("not found on remote 'origin'"; probed with the real binary),
+  // so the per-launch base, which exists only in this clone, is the --from cut point and --base names the integration branch.
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
     : noWorktree ? ['--no-worktree'] : ['--branch', branch ?? `hb/${workflow}-${Date.now()}`, '--base', base];
   const ledgerBefore = ledgerTip(project);

@@ -42,10 +42,12 @@ const USAGE = `hb <command> [--project dir]
                                         adjudication: print the proposal; with --digest, confirm it
   run harness-integrate --task ID --as host:name
                                         merge a VERIFY task in a worktree; the host checks it, updates
-                                        the integration branch and records the verify receipt
+                                        the integration branch and records the verify receipt. Only the
+                                        task's coordinator or PO may launch and finish it
   run --check <run-id> --as host:name [--reconcile]
-                                        integration: finish or retry; --reconcile settles an update
-                                        this run cannot prove it pushed, once
+                                        integration: finish or retry; --reconcile settles, once, an update
+                                        this clone pushed but the run cannot prove. The candidate is kept
+                                        at refs/hb/integrate/<run>; see docs/workflows.md for the recovery
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
   version`;

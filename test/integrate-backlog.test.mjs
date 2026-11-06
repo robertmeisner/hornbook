@@ -97,3 +97,34 @@ test('record-batch refuses a batch whose checked facts moved, in the same write,
   task(p.project, ['record-batch', '--file', batch({ version: status.version, reviewedHead: status.reviewedHead }), '--json'], { as: 'claude:coord' });
   assert.equal(task(p.project, ['history', '--task', ID, '--json']).history.filter((h) => h.type === 'verify').length, 1);
 });
+
+// A patch that git cannot compute is a named blocking reason, not a difference, and two failures are not "the same patch".
+test('integration-check blocks by name when the integrated patch cannot be computed', () => {
+  const p = fixtures.at('VERIFY');
+  const reviewedHead = git(p.project, 'rev-parse', 'origin/hb/task/DH-1');
+  const unknown = 'f'.repeat(40);
+  const res = check(p, unknown, reviewedHead);
+  assert.equal(res.ok, false);
+  assert.ok(res.problems.some((x) => /cannot compute the patch of the integrated range/.test(x)), res.problems.join('; '));
+  assert.equal(res.samePatch, false);
+});
+
+test('rangeReasons: an uncomputable patch blocks on each side and on both, and is never read as a matching or differing patch', async () => {
+  const { rangeReasons } = await import('../components/backlog/lib/state.mjs');
+  const ctx = (patches) => ({
+    ask: () => ({ isAncestor: () => true, patchId: (a, b) => (patches[`${a}..${b}`] === undefined ? 'x' : patches[`${a}..${b}`]) }),
+    batchBaseline: 'B', reviewedHead: 'R', codeRechecks: [], implementers: new Set(), codeAdjudications: [],
+  });
+  const range = { base: 'T', head: 'C' };
+  const reviewedFails = rangeReasons(ctx({ 'B..R': null }), { reviewedHead: 'R', range });
+  assert.ok(reviewedFails.reasons.some((x) => /cannot compute the patch of the reviewed range/.test(x)));
+  assert.equal(reviewedFails.samePatch, false);
+  const integratedFails = rangeReasons(ctx({ 'T..C': null }), { reviewedHead: 'R', range });
+  assert.ok(integratedFails.reasons.some((x) => /cannot compute the patch of the integrated range/.test(x)));
+  const both = rangeReasons(ctx({ 'B..R': null, 'T..C': null }), { reviewedHead: 'R', range });
+  assert.equal(both.reasons.filter((x) => /cannot compute the patch/.test(x)).length, 2);
+  assert.equal(both.reasons.some((x) => /differs/.test(x)), false);
+  assert.equal(both.samePatch, false);
+  assert.deepEqual(rangeReasons(ctx({ 'B..R': 'p', 'T..C': 'p' }), { reviewedHead: 'R', range }), { reasons: [], open: [], samePatch: true });
+  assert.ok(rangeReasons(ctx({ 'B..R': 'p', 'T..C': 'q' }), { reviewedHead: 'R', range }).reasons.some((x) => /differs from the reviewed one/.test(x)));
+});

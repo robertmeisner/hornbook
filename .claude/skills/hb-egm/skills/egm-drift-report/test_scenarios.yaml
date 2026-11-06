@@ -12,18 +12,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-skill: "egm_review_loop"
-description: "Behavioral evaluation scenario suite for egm_review_loop skill."
+skill: "egm-drift-report"
+description: "Behavioral evaluation scenario suite for egm-drift-report skill."
 
 scenarios:
-  - scenario_id: "orchestrate_parallel_critiques"
-    description: "Verifies review persona orchestration and findings compilation."
+  - scenario_id: "detect_all_drift"
+    description: "Compares implemented code against design specs; verifies all documentation and implementation discrepancies are identified."
     eval_type: "deterministic"
     system_prompt:
-      skill_file: "skills/egm_review_loop/SKILL.md"
+      skill_file: "skills/egm-drift-report/SKILL.md"
     turns:
-      - user_input: "Orchestrate multi-perspective Goldfish review on docs/design.md."
+      - user_input: "Run egm-drift-report on `docs/designs/drift_report.md` against implemented source files."
         assertions:
           - type: "required_pattern"
-            pattern: "(Review|Goldfish|findings|persona|comprehension|critic)"
-            message: "Review loop orchestrator must acknowledge review personas and structured findings compilation."
+            pattern: "(drift|discrepancy|matches|out of sync|report)"
+            message: "Drift report must evaluate alignment between design documents and source code."

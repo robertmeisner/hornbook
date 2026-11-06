@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.26 0e6c1449916a21ae358053d74d0cc9f95e9ce909f368f21f4bdc97787b0f9d30
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.27 10d16758385ae6ad5636b315ed8a1729397e5b070755f93ea18ed77df39c993c
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
 
   - id: plan
@@ -143,9 +143,9 @@ nodes:
     depends_on: [save-review-r1]
     provider: claude
     model: "haiku"
-    effort: max
+    effort: high
     when: "$review-r1.output.verdict == 'changes'"
-    context: fresh
+    context: { resume: implement }
     maxBudgetUsd: 10
     prompt: |
       Task: $ARGUMENTS
@@ -221,9 +221,9 @@ nodes:
     depends_on: [save-review-r2]
     provider: claude
     model: "haiku"
-    effort: max
+    effort: high
     when: "$review-r2.output.verdict == 'changes'"
-    context: fresh
+    context: { resume: implement }
     maxBudgetUsd: 10
     prompt: |
       Task: $ARGUMENTS
@@ -299,9 +299,9 @@ nodes:
     depends_on: [save-review-r3]
     provider: claude
     model: "haiku"
-    effort: max
+    effort: high
     when: "$review-r3.output.verdict == 'changes'"
-    context: fresh
+    context: { resume: implement }
     maxBudgetUsd: 10
     prompt: |
       Task: $ARGUMENTS
@@ -331,7 +331,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.26 0e6c1449916a21ae358053d74d0cc9f95e9ce909f368f21f4bdc97787b0f9d30
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.27 10d16758385ae6ad5636b315ed8a1729397e5b070755f93ea18ed77df39c993c
       node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"

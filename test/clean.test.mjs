@@ -4,6 +4,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { git, makeProject, task } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -220,6 +221,22 @@ describe('hb clean lists what is safe to remove', () => {
     }
     assert.ok(![...out.remove, ...out.keep].some((i) => i.kind === 'branch' && i.name === 'hb/harness-task-2001'));
     assert.ok(!byPath(out.keep, f, 'W0'));
+  });
+
+  // A detached run's launch line, a stop line and a paused verdict do not check it; only a passed or blocked verdict does.
+  const uncheckedFixture = () => {
+    const f = worktreesFixture();
+    const line = (o) => `${JSON.stringify(o)}\n`;
+    fs.appendFileSync(path.join(f.project, '.harness/runs.jsonl'), line({ launch: 'L1', run: runId(2), workflow: 'harness-task', host: os.hostname(), token: 't', log: 'x', ledger: null, at: '2026-11-06T00:00:00Z' })
+      + line({ run: runId(2), workflow: 'harness-task', stopped: 'run limit', at: '2026-11-06T00:01:00Z' })
+      + line({ run: runId(2), workflow: 'harness-task', verdict: 'paused' }));
+    return f;
+  };
+  test('(b2) a launch line, a stop line and a paused verdict do not check a run: its worktree stays', () => {
+    const { f, out } = listing(uncheckedFixture);
+    const w2 = byPath(out.keep.filter((i) => i.kind === 'worktree'), f, 'W2');
+    assert.match(w2.reason, new RegExp(`^hb has not checked run ${runId(2)}; run hb run --check ${runId(2)}$`));
+    assert.ok(!byPath(out.remove, f, 'W2'));
   });
 
   test('(c) without --yes nothing changes but the fetch; the listing has one line per item and a total', () => {

@@ -243,6 +243,27 @@ Reads such as `list`, `status` and `who` reuse a fetch of the backlog made in th
 
 A malformed argument, for example `--as` with no value, prints `task: <message>` on stderr (here `task: --as needs a value`) and exits 1.
 
+### Starting a run in the background, and waiting for it
+
+A command an assistant runs may end before a long run does. `hb run <workflow> ... --detach` starts the run under a supervisor process, waits until Archon has named the run and confirmed it, and prints a JSON summary with the run id, its status, the log path and the `hb run --wait` command, then exits 0. The run and its supervisor go on without the command. The supervisor appends one launch line to `.harness/runs.jsonl` once Archon names the run, writes a heartbeat to the launch's log every 30 seconds, and enforces the spend limits as a foreground run does, so a detached run that reaches a limit stops after the command has returned, with the reason in `runs.jsonl`.
+
+```bash
+hb run harness-task --task APP-1 --as codex:worker-1 --detach
+hb run --wait <run-id> --as claude:me
+hb run --check <run-id> --as claude:me
+```
+
+- **Waiting.** `hb run --wait <run-id> --as <you>` prints one progress line at least every 25 seconds while the run is pending, queued or running: its status and whether it is supervised. It ends when the run pauses, when it ends, or when it is stale. A pause ends the wait with status `paused` and records nothing; after the decision, wait or check again. A run that ends is verified and recorded as `--check` records it, and the wait exits 0 only for verdict `passed`. A waited `harness-adjudicate` run prints only its proposal on stdout, with its digest and the route on stderr, and records nothing; confirm it with `--digest` as the guide describes above.
+- **Checking.** `hb run --check <run-id> --as <you>` on a run still going prints verdict `running`, exits 0 and records nothing. It does not wait.
+- **Interrupting.** Ctrl+C or SIGTERM ends the wait within the time of one status read (at most 10 seconds) and prints that the run keeps going. It cancels nothing. Waiting or checking later picks the run up with the same result.
+- **Stale.** A run Archon still shows as running whose owner process on this machine has gone is reported as `stale`, with the `workflow abandon` command. The wait ends there, nothing is recorded, and nothing is abandoned for you.
+- **Unsupervised, or supervision unknown.** A progress line says so when the run's supervisor has stopped (its heartbeat is older than 90 seconds), when no detached supervisor started the run, or when the run was launched on another machine or its log cannot be read. Then the run's spend limit is not enforced here, and nothing is cancelled. A supervisor whose spend checks fail or go stale is reported the same way as "spend limit NOT enforced".
+- **Not confirmed.** A `--detach` launch that is not confirmed exits 1 with one message: the reason (Archon exited before it named a run; no confirmation within 60 seconds; or the run named is another workflow), the log path, and that the run may have started. When Archon has named the run, the message gives the `--wait` command. hb never retries a launch and never picks another run.
+- **Receipts.** Only a `--wait` or `--check` that finds the run ended records receipts, once, under the run's record lock. A detached run nobody waits for or checks is not recorded, and `hb clean` keeps its worktree until a check records it.
+- **Recovery.** The run id and the log are kept. If the command that waited is lost, `hb run --wait <run-id> --as <you>` (or `--check` once it has ended) picks the run up. Recovery after a machine shutdown is not promised: then `hb run --check <run-id>` says what Archon records, and `workflow abandon` releases a run Archon still shows as running.
+
+Two calls on one run record it once. Each takes the run's record lock, the git ref `refs/hb/record/<run-id>` in the project, which holds a small record of the holder's host, process id and time. The second call waits, prints that it is waiting, and then finds the batch already recorded (`already recorded`), pushing nothing. A lock whose holder on this machine has gone is reclaimed by a call that finds it; a lock held by a live process, by another machine or in an unreadable state is never removed, and its caller refuses after 60 seconds with nothing recorded.
+
 ### Splitting a task
 
 A task too big for one run is split into smaller ones. Each piece names the original in its front matter with the Backlog.md field `parent_task_id: <id>`: edit the piece's file in `backlog/tasks/` and `save` it. The field is not part of the task's version, so linking or unlinking never drops a grill or an approval. A task with at least one child is a *parent*:
@@ -427,6 +448,8 @@ When the setting is on, `harness-adjudicate` gets a `propose-jev` step before th
 - **Tamper-evident, not tamper-proof.** Agents can edit files, so the harness detects and reports changes to its records but cannot prevent them. Names such as `--as claude:me` are declared by whoever runs the command.
 - **Workflows never approve for you.** Archon cannot tell who clicked a button, so approvals come from you directly.
 - **Not tested on Linux and macOS.** It is developed and tested on Windows.
+- **Detached runs survive the command, not a machine restart.** A `--detach` run whose supervisor stopped is reported as unsupervised, and nothing cancels it. Recovery after a shutdown is not promised; `--wait` and `--check` report what Archon records. Interrupting a wait cancels nothing.
+- **Records are written once, under a lock, and a lock is reclaimed only from a dead local holder.** A record lock (`refs/hb/record/<run-id>`) left by a process that is gone is reclaimed by the next call that finds it, and the run is then recorded once. A lock held by a live process, by another machine, or unreadable is never removed; its caller refuses after 60 seconds, records nothing and says so. Nothing else is locked: a run that is not waited for or checked is not recorded at all.
 - **Same commands, not yet identical protections.** Some protections, such as the large-file read guard, run only in Claude Code today. `docs/capabilities.md` lists, per tool, what is enforced, what is only guidance, and what is unavailable.
 
 ## Where to read more

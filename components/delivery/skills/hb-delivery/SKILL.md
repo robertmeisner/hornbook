@@ -77,6 +77,18 @@ The following work needs no workflow: reading, answering questions, reporting st
 - If a command refuses, the gate is telling you what is missing. Supply it; do not work around it.
 - When you need a person's decision, assume they have no context. In about three plain sentences, say what is being done, why it needs them and what each answer would change. Then ask one question, with your recommendation.
 
+## Optimisation log
+
+The coordinator keeps the project's optimisation log on the backlog ledger, with `hb task optimise`. An entry names an option the work can take (a model, the number of builds at once, a test rule, how a failed run is handled), its measured effect, its evidence (task and run ids, numbers) and a status: `works`, `fails` or `unclear`. Its weight halves for each half-life since it was last confirmed (7 days unless the project sets `optimisation.halfLifeDays`), so an old result counts for less until it is measured again.
+
+- After each batch of acceptances, add each option the batch shows (`optimise add`, or `optimise confirm <id>` for an entry that exists), with its evidence from the batch: wall time, suite time, review rounds, pass rate and cost from `docs/costs.md`. Name the coordinator with `--as`.
+- Measure one or two unclear entries a day. Re-test or archive every entry that `optimise list` marks `re-test or archive`, which is a weight below 0.25; archive with a reason (`optimise archive <id> --reason`).
+- When an entry becomes a binding rule, move the rule into the project's instruction file or a backlog task, and archive the entry with that reason.
+- A measurement that needs a paid run beyond the accepted work is asked of the owner first, with its cost.
+- Private memory holds pointers to entries, not their evidence.
+
+The log only records. It never changes a rule, workflow or setting by itself.
+
 ## Without the script
 
 If `.harness/bin/task.mjs` is unavailable, follow the same stages in plain text in the task and say which receipts are missing. The gates will refuse such work until the receipts exist, which is intended.

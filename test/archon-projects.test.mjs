@@ -175,19 +175,36 @@ test('a project registered while the run went blocks it, in verifyRun and in a l
   assert.deepEqual(check.problems, [leakLine('p1', folder)]);
 });
 
-// Recheck after removal (review finding): the check reads Archon's list as it is then, so a leftover removed in the Web UI
-// lets a later check pass. The first blocked verdict is kept in .harness/runs.jsonl, with the leak named, and both lines stay.
-test('a later check passes once the leftover is removed, and runs.jsonl keeps the blocked verdict with the project named', async () => {
+// Recheck after removal (review finding): Archon's list no longer holds a leftover removed in the Web UI, so the later check
+// repeats the registered-project line that runs.jsonl recorded for the run; the verdict does not flip to passed.
+test('a later check after the leftover is removed stays blocked with the same line, from the line runs.jsonl recorded', async () => {
   const w = world();
   const folder = path.join(w.root, 'p1');
   answer({ 'detail.json': detailOf(w), 'project.json': { projects: [listed('p1', 'p1', folder, '10:02:00')] } });
   assert.equal(verifyRun(w.p, RUN, 'harness-selftest', { now: NOW }).verdict, 'blocked');
   answer({ 'detail.json': detailOf(w), 'project.json': { projects: [] } });
-  assert.equal((await checkRun(w.p, RUN, 'claude:test')).verdict, 'passed');
+  const again = await checkRun(w.p, RUN, 'claude:test');
+  assert.equal(again.verdict, 'blocked');
+  assert.deepEqual(again.problems, [leakLine('p1', folder)]);
+  const lines = fs.readFileSync(path.join(w.p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x)).filter((x) => x.run === RUN);
+  assert.deepEqual(lines.map((x) => x.verdict), ['blocked', 'blocked']);
+  assert.deepEqual(lines[0].leaks, [leakLine('p1', folder)]);
+  assert.deepEqual(lines[1].leaks, [leakLine('p1', folder)]);
+});
+
+// A listing failure is not a leftover: a later check whose listing works and finds nothing passes, and a failed listing is
+// never written to runs.jsonl as a leak.
+test('a listing failure is not carried into a later check: the next check with a working listing passes', async () => {
+  const w = world();
+  answer({ 'detail.json': detailOf(w), 'project.fail': '' });
+  assert.deepEqual(verifyRun(w.p, RUN, 'harness-selftest', { now: NOW }).problems, [LISTING_FAILED]);
+  answer({ 'detail.json': detailOf(w), 'project.json': { projects: [] } });
+  const next = await checkRun(w.p, RUN, 'claude:test');
+  assert.equal(next.verdict, 'passed');
+  assert.deepEqual(next.problems, []);
   const lines = fs.readFileSync(path.join(w.p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x)).filter((x) => x.run === RUN);
   assert.deepEqual(lines.map((x) => x.verdict), ['blocked', 'passed']);
-  assert.deepEqual(lines[0].leaks, [leakLine('p1', folder)]);
-  assert.equal(lines[1].leaks, undefined);
+  assert.equal(lines[0].leaks, undefined);
 });
 
 test('a run is blocked only by a project in its window: one from before or after, or its own project, leaves it passed', () => {
@@ -195,12 +212,14 @@ test('a run is blocked only by a project in its window: one from before or after
   const folder = path.join(w.root, 'p1');
   answer({ 'detail.json': detailOf(w), 'project.json': { projects: [listed('p1', 'p1', folder, '10:02:00')] } });
   assert.equal(verifyRun(w.p, RUN, 'harness-selftest', { now: NOW }).verdict, 'blocked');
-  answer({ 'detail.json': detailOf(w), 'project.json': { projects: [
-    listed('before', 'before', path.join(w.root, 'b'), '09:59:59'),
-    listed('after', 'after', path.join(w.root, 'a'), '10:05:01'),
-    listed(OWN, 'mine', w.p, '10:02:00'),
+  // Each passing scenario has a world of its own: a leak recorded for a run is kept for it, so the scenarios cannot share one.
+  const clean = world();
+  answer({ 'detail.json': detailOf(clean), 'project.json': { projects: [
+    listed('before', 'before', path.join(clean.root, 'b'), '09:59:59'),
+    listed('after', 'after', path.join(clean.root, 'a'), '10:05:01'),
+    listed(OWN, 'mine', clean.p, '10:02:00'),
   ] } });
-  const passed = verifyRun(w.p, RUN, 'harness-selftest', { now: NOW });
+  const passed = verifyRun(clean.p, RUN, 'harness-selftest', { now: NOW });
   assert.equal(passed.verdict, 'passed');
   assert.deepEqual(passed.problems, []);
 });
@@ -214,8 +233,9 @@ test('the run\'s own project is the folder hb runs in, whatever id Archon gives 
   assert.equal(conflicting.verdict, 'blocked');
   assert.deepEqual(conflicting.problems, [leakLine('main', ran)]);
   // No codebase_id in Archon's record: the folder hb runs in still makes the project the run's own.
-  answer({ 'detail.json': detailOf(w, { codebase_id: undefined }), 'project.json': { projects: [listed('scratch', 'scratch', w.p, '10:02:00')] } });
-  const noId = verifyRun(w.p, RUN, 'harness-selftest', { now: NOW });
+  const noIdWorld = world();
+  answer({ 'detail.json': detailOf(noIdWorld, { codebase_id: undefined }), 'project.json': { projects: [listed('scratch', 'scratch', noIdWorld.p, '10:02:00')] } });
+  const noId = verifyRun(noIdWorld.p, RUN, 'harness-selftest', { now: NOW });
   assert.equal(noId.verdict, 'passed');
   assert.deepEqual(noId.problems, []);
 });
@@ -236,15 +256,17 @@ test('a paused run is blocked by a leak or a failed listing, stays paused otherw
   const leaked = verifyRun(w.p, RUN, 'harness-selftest', { now: NOW });
   assert.equal(leaked.verdict, 'blocked');
   assert.deepEqual(leaked.problems, [leakLine('p1', folder)]);
-  answer({ 'detail.json': paused, 'project.fail': '' });
-  const failed = await checkRun(w.p, RUN, 'claude:test');
+  const broken = world();
+  answer({ 'detail.json': detailOf(broken, { status: 'paused', completed_at: null }), 'project.fail': '' });
+  const failed = await checkRun(broken.p, RUN, 'claude:test');
   assert.equal(failed.verdict, 'blocked');
   assert.deepEqual(failed.problems, [LISTING_FAILED]);
   assert.equal(failed.recorded, null);
-  answer({ 'detail.json': paused, 'project.json': { projects: [listed('early', 'early', path.join(w.root, 'e'), '09:00:00')] } });
-  const clean = verifyRun(w.p, RUN, 'harness-selftest', { now: NOW });
-  assert.equal(clean.verdict, 'paused');
-  assert.deepEqual(clean.problems, []);
+  const quiet = world();
+  answer({ 'detail.json': detailOf(quiet, { status: 'paused', completed_at: null }), 'project.json': { projects: [listed('early', 'early', path.join(quiet.root, 'e'), '09:00:00')] } });
+  const stays = verifyRun(quiet.p, RUN, 'harness-selftest', { now: NOW });
+  assert.equal(stays.verdict, 'paused');
+  assert.deepEqual(stays.problems, []);
 });
 
 test('hb run --check blocks a cancelled run that registered a project in its window', async () => {

@@ -471,10 +471,11 @@ async function jevAdjudicate(outDir) {
   }
 }
 
-// harness-integrate: the run message hb builds, "<task> target=<sha> reviewed=<sha> launch=<id>".
+// harness-integrate: the run message hb builds, "<task> target=<sha> reviewed=<sha> launch=<id> actor=<host>:<name>".
+// The actor is part of Archon's record of the run, so a finish can check the launch actor without trusting the journal.
 function integrateArgs(message) {
-  const m = String(message ?? '').trim().match(/^(\S+) target=([0-9a-f]{40}) reviewed=([0-9a-f]{40}) launch=([\w-]+)$/);
-  if (!m) die('the run message is not "<task> target=<sha> reviewed=<sha> launch=<id>"');
+  const m = String(message ?? '').trim().match(/^(\S+) target=([0-9a-f]{40}) reviewed=([0-9a-f]{40}) launch=([\w-]+) actor=(\S+)$/);
+  if (!m) die('the run message is not "<task> target=<sha> reviewed=<sha> launch=<id> actor=<host>:<name>"');
   return { task: m[1], target: m[2], reviewed: m[3] };
 }
 const gitOut = (...a) => { const r = git(...a); return r.status === 0 ? r.stdout.trim() : null; };

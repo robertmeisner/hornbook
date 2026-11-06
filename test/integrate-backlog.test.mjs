@@ -81,3 +81,19 @@ test('record-batch writes a verify receipt once per run and node, named by the r
   assert.equal(task(p.project, ['record-batch', '--file', file('claude:coord'), '--json'], { as: 'claude:coord' }).unchanged, true);
   assert.equal(task(p.project, ['history', '--task', ID, '--json']).history.filter((h) => h.type === 'verify').length, 1);
 });
+
+test('record-batch refuses a batch whose checked facts moved, in the same write, and records nothing', () => {
+  const p = fixtures.at('VERIFY');
+  const { base, head } = merge(p);
+  const status = task(p.project, ['status', ID, '--json']);
+  const receipt = {
+    task: ID, type: 'verify', node: 'host', run: 'run-1', role: 'coordinator', actor: { kind: 'agent', id: 'claude:coord', host: 'claude', model: 'unknown', session: 'run-1' },
+    integration: 'main', integrated: head, reviewedHead: status.reviewedHead, range: { base, head }, checks: [{ name: 'test', command: 'x', exitCode: 0, durationMs: 1, outputSha256: 'a'.repeat(64) }],
+  };
+  const t = tmp();
+  const batch = (expect) => writeJsonFile(t, `${expect.reviewedHead.slice(0, 8)}.json`, { message: 'Record integrate', expect: { [ID]: expect }, receipts: [receipt] });
+  assert.match(task(p.project, ['record-batch', '--file', batch({ version: status.version, reviewedHead: 'f'.repeat(40) }), '--as', 'claude:coord'], { as: 'claude:coord', fail: true }), /changed since it was checked: reviewedHead/);
+  assert.equal(task(p.project, ['history', '--task', ID, '--json']).history.filter((h) => h.type === 'verify').length, 0);
+  task(p.project, ['record-batch', '--file', batch({ version: status.version, reviewedHead: status.reviewedHead }), '--json'], { as: 'claude:coord' });
+  assert.equal(task(p.project, ['history', '--task', ID, '--json']).history.filter((h) => h.type === 'verify').length, 1);
+});

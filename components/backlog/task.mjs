@@ -356,6 +356,13 @@ const commands = {
           changes.push([t.file, content]);
         }
       }
+      // The facts a caller checked (batch.expect: task -> { version, batchBaseline, reviewedHead }) must still hold in this
+      // same compare-and-swap write, so a change after the check refuses the whole batch instead of recording over it.
+      for (const [id, want] of Object.entries(batch.expect ?? {})) {
+        const d = model.derived(id);
+        const moved = Object.entries(want).filter(([k, v]) => d[k] !== v).map(([k, v]) => `${k} ${d[k] ?? 'none'} (checked ${v ?? 'none'})`);
+        if (moved.length) throw new Error(`${id} changed since it was checked: ${moved.join(', ')}; nothing recorded`);
+      }
       for (const r of batch.receipts ?? []) {
         if (!BATCH_TYPES.has(r.type)) throw new Error(`record-batch does not write ${r.type} receipts`);
         // A run's receipts are bound to the node that produced them; the run and verify receipts to the recorder.
@@ -882,7 +889,7 @@ const HELP = `usage: task.mjs <command> [args]
   list | show <id> | status <id>       read; add --json for deterministic output, --now <iso>, --ref <ref>
   groom [<id>] | who | history [--actor A] [--task T] | verify
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
-  record-batch --file batch.json       several receipts in one commit, idempotent per run and node
+  record-batch --file batch.json       several receipts in one commit, idempotent per run and node; expect: {task: {version, batchBaseline, reviewedHead}} refuses the batch if those moved
   findings <id> [--subject task|code]  open material findings an adjudication weighs (read only)
   integration-check <id> --base SHA --head SHA [--json]
                                        would a verify of base..head pass the ACCEPTANCE range rules (read only)

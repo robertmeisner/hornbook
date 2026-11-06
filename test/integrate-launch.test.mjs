@@ -27,6 +27,8 @@ function project() {
   git(dir, 'push', '-q', 'origin', 'main');
   fs.mkdirSync(path.join(dir, '.harness/bin'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: 'rel' }));
+  fs.mkdirSync(path.join(dir, '.harness/releases/rel/archon/harness/.shared'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.harness/releases/rel/archon/harness/.shared/checks.json'), JSON.stringify({ test: 'node --version' }));
   fs.writeFileSync(path.join(dir, '.harness/bin/task.mjs'), `import fs from 'node:fs';
 process.stdout.write(JSON.stringify(JSON.parse(fs.readFileSync(new URL('../stub.json', import.meta.url), 'utf8'))[process.argv[2]]));
 `);
@@ -77,12 +79,12 @@ test('launch pins the task, target, release and checks in a journal and a base b
   assert.match(j.launch, /^[\w-]+$/);
   assert.equal(j.file, path.join(p.dir, '.harness/integration', `${j.launch}.json`));
   const saved = JSON.parse(fs.readFileSync(j.file, 'utf8'));
-  assert.equal(saved.message, `DH-9 target=${p.target} reviewed=${p.head} launch=${j.launch}`);
+  assert.equal(saved.message, `DH-9 target=${p.target} reviewed=${p.head} launch=${j.launch} actor=${saved.actor}`);
   assert.deepEqual(
     [saved.phase, saved.actor, saved.taskVersion, saved.batchBaseline, saved.claimBaseline, saved.reviewedHead, saved.ledger, saved.integration, saved.target, saved.release, saved.workflow, saved.base],
     ['launching', COORD, 'v1', p.target, p.target, p.head, 'c'.repeat(40), 'main', p.target, 'rel', 'harness-integrate', `hb/integrate-base/${j.launch}`],
   );
-  assert.deepEqual(saved.checks, {});
+  assert.deepEqual(saved.checks, { test: 'node --version' });
   assert.deepEqual(saved.permissionAtLaunch, { ok: true, reason: `integration.allow names ${COORD} for main` });
   assert.equal(git(p.dir, 'rev-parse', `hb/integrate-base/${j.launch}`), p.target);
   assert.equal(code(() => launch(p)), 'run-unfinished');

@@ -17,14 +17,15 @@ export const INTEGRATE = 'harness-integrate';
 // Codes in KEEP are refused without writing the journal: another process may own it, or nothing changed.
 const REFUSALS = {
   'no-task': 'final', 'not-authorized': 'final', 'wrong-stage': 'final', 'no-claim-baseline': 'final', 'reviewed-head-mismatch': 'final',
-  'no-integration': 'final', 'no-origin-target': 'final', 'no-worktree': 'final', 'run-unfinished': 'final', 'base-failed': 'final',
+  'no-integration': 'final', 'no-origin-target': 'final', 'no-worktree': 'final', 'no-checks': 'final', 'run-unfinished': 'final', 'base-failed': 'final',
   'no-run': 'final', 'ambiguous-launch': 'hold', 'no-journal': 'final', 'wrong-actor': 'retry', 'run-failed': 'final', 'run-mismatch': 'final',
   'fast-forward': 'final', 'already-integrated': 'final', 'candidate-parents': 'final', 'candidate-tree': 'final', 'candidate-dirty': 'final',
-  'candidate-changed': 'final', 'checks-altered': 'final', 'check-failed': 'retry', 'release-changed': 'final', 'task-changed': 'final',
-  'target-moved': 'final', 'range-differs': 'retry', permission: 'retry', 'lock-held': 'retry', 'push-failed': 'retry',
-  'ambiguous-update': 'hold', 'not-contained': 'hold', 'reconciled-already': 'final', 'no-reconcile-window': 'retry',
+  'candidate-changed': 'final', 'evidence-missing': 'final', 'checks-altered': 'final', 'check-failed': 'retry', 'release-changed': 'final',
+  'task-changed': 'final', 'target-moved': 'final', 'range-differs': 'retry', permission: 'retry', 'lock-held': 'retry', 'push-failed': 'retry',
+  'ambiguous-update': 'hold', 'not-contained': 'hold', 'receipt-refused': 'hold', 'reconciled-already': 'final', 'no-reconcile-window': 'retry',
 };
-const KEEP = new Set(['no-journal', 'wrong-actor', 'lock-held', 'reconciled-already', 'no-reconcile-window']);
+// Refusals that leave the journal alone: no journal exists, another process owns it, or it is already final.
+const KEEP = new Set(['no-journal', 'lock-held', 'reconciled-already']);
 const PHASES = ['launching', 'running', 'prepared', 'checked', 'intent', 'pushed', 'updated', 'recorded', 'done'];
 const PUSHED = PHASES.slice(PHASES.indexOf('pushed'));
 const UNFINISHED_RUN = ['running', 'pending', 'queued', 'paused'];
@@ -68,6 +69,7 @@ const blocking = (j) => {
 };
 
 // Records a refusal in the journal with the phase it was refused at, unless the code leaves the journal as it is.
+// Callers mark only a journal they have read under the lock, so no stale copy is written.
 function mark(code, message, { file, j }) {
   if (!KEEP.has(code)) save(file, { ...j, phase: 'refused', refusal: { code, message, kind: REFUSALS[code], from: j.phase === 'refused' ? j.refusal.from : j.phase, at: now() } });
 }
@@ -132,6 +134,11 @@ function facts(show) {
 
 const checksOf = (project, release) => readJson(path.join(releasePath(project, release), 'archon/harness/.shared/checks.json'), {});
 
+// The run message Archon records for a launch; gate.mjs parses the same shape. The launch actor is in it, so the run
+// itself says who launched it, whatever the journal holds.
+const runMessage = ({ task, target, reviewed, launch, actor }) => `${task} target=${target} reviewed=${reviewed} launch=${launch} actor=${actor}`;
+const messageActor = (message) => message.match(/ actor=(\S+)$/)?.[1] ?? null;
+
 // --- launch ---
 
 // Every launch check, then the journal, written before Archon starts; the per-task lock makes check and reservation one step.
@@ -157,12 +164,14 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
     if (active.length) throw new Refusal('run-unfinished', `Archon has an unfinished ${INTEGRATE} run for ${task}: ${active.map((r) => r.id).join(', ')}`);
     const target = rev(project, fetched.ref);
     const release = readActive(project).release;
+    const checks = checksOf(project, release);
+    if (!Object.keys(checks).length) throw new Refusal('no-checks', `release ${release} configures no checks; the host has nothing to re-run before it updates ${meta.integration}`);
     const launch = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const j = {
-      v: 1, launch, run: null, message: `${task} target=${target} reviewed=${d.reviewedHead} launch=${launch}`, actor, task, ...pinned,
-      ledger: show.ledger, integration: meta.integration, target, release, workflow: INTEGRATE, checks: checksOf(project, release),
+      v: 1, launch, run: null, message: runMessage({ task, target, reviewed: d.reviewedHead, launch, actor }), actor, task, ...pinned,
+      ledger: show.ledger, integration: meta.integration, target, release, workflow: INTEGRATE, checks,
       base: `hb/integrate-base/${launch}`, permissionAtLaunch: permission(project, target, meta.integration, actor),
-      phase: 'launching', refusal: null, candidate: null, hostChecks: [], intent: null, pushProof: null, reconciled: false, receipt: null, at: now(),
+      phase: 'launching', refusal: null, candidate: null, evidence: null, hostChecks: [], intent: null, pushProof: null, reconciled: false, receipt: null, at: now(),
     };
     const file = fileOf(project, launch);
     save(file, j);
@@ -220,10 +229,14 @@ function loadJournal(project, runId, message) {
 function acceptCandidate(project, at, wt) {
   const { j } = at;
   const fail = (code, message) => refuse(code, message, at);
-  if (!wt || !exists(wt)) fail('candidate-dirty', `the run's worktree ${wt} is gone`);
-  const head = rev(wt, 'HEAD');
-  if (j.candidate && (head !== j.candidate || rev(project, `refs/hb/integrate/${j.run}`) !== j.candidate)) fail('candidate-changed', `the candidate was ${j.candidate}; the worktree holds ${head} and refs/hb/integrate/${j.run} ${rev(project, `refs/hb/integrate/${j.run}`)}`);
-  if (git(wt, 'status', '--porcelain').stdout.trim()) fail('candidate-dirty', `the run's worktree ${wt} is not clean`);
+  // Before a candidate is pinned the run's worktree must hold it; once pinned, it is re-proven from git alone, so the
+  // worktree may be gone. Both the ref and the worktree must still hold the pinned candidate.
+  const live = !!wt && exists(wt);
+  if (!live && !j.candidate) fail('candidate-dirty', `the run's worktree ${wt} is gone and no candidate is pinned`);
+  const head = live ? rev(wt, 'HEAD') : j.candidate;
+  const ref = rev(project, `refs/hb/integrate/${j.run}`);
+  if (j.candidate && (head !== j.candidate || ref !== j.candidate)) fail('candidate-changed', `the candidate was ${j.candidate}; the worktree holds ${head ?? 'none'} and refs/hb/integrate/${j.run} ${ref ?? 'none'}`);
+  if (live && git(wt, 'status', '--porcelain').stdout.trim()) fail('candidate-dirty', `the run's worktree ${wt} is not clean`);
   if (head === j.target || isAncestor(project, j.reviewedHead, j.target)) fail('already-integrated', `${j.integration} at ${j.target.slice(0, 12)} already contains ${j.reviewedHead.slice(0, 12)}`);
   if (head === j.reviewedHead) fail('fast-forward', `the candidate is the reviewed head itself, not a merge`);
   const parents = git(project, 'rev-list', '--parents', '-n', '1', head).stdout.trim().split(' ').slice(1);
@@ -235,9 +248,39 @@ function acceptCandidate(project, at, wt) {
   return head;
 }
 
+// The host's record of the verification that accepted the candidate. It is written before the candidate is pinned; the
+// journal keeps its digest, and a later finish, possibly with the run's worktree gone, needs both to agree and to name
+// this run and candidate. Anyone who can write .harness can change both, so this guards against loss and accidents.
+const evidenceFile = (project, run) => path.join(dir(project), 'evidence', `${run}.json`);
+function writeEvidence(project, at, record, candidate) {
+  const { j } = at;
+  const text = `${JSON.stringify({ run: j.run, candidate, target: j.target, reviewedHead: j.reviewedHead, verdict: record.verdict, gates: record.gates, problems: record.problems, at: now() }, null, 2)}\n`;
+  const file = evidenceFile(project, j.run);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.tmp`, text);
+  fs.renameSync(`${file}.tmp`, file);
+  return sha256(text);
+}
+// The evidence the journal pins, or null when the file is missing, changed, or names another run or candidate.
+function evidenceOf(project, j) {
+  let text = null;
+  try { text = fs.readFileSync(evidenceFile(project, j.run), 'utf8'); } catch { /* missing: null below */ }
+  if (text === null || sha256(text) !== j.evidence) return null;
+  const ev = JSON.parse(text);
+  return ev.run === j.run && ev.candidate === j.candidate && ev.verdict === 'passed' ? ev : null;
+}
+
+// Test hook, like HB_TEST_INTEGRATE_CRASH: HB_TEST_INTEGRATE_HOOK_<POINT> runs a shell command at that step of a finish,
+// so a test can change a task fact at an exact point.
+const hook = (point, cwd) => {
+  const cmd = process.env[`HB_TEST_INTEGRATE_HOOK_${point.toUpperCase().replaceAll('-', '_')}`];
+  if (cmd) spawnSync(cmd, { shell: true, cwd, stdio: 'ignore' });
+};
+
 // The release's checks, run by the host in a fresh detached worktree at the candidate.
 function hostChecks(project, at, candidate) {
   const { j } = at;
+  if (!Object.keys(j.checks).length) refuse('no-checks', `release ${j.release} configures no checks`, at);
   if (JSON.stringify(checksOf(project, j.release)) !== JSON.stringify(j.checks)) refuse('checks-altered', `the checks of release ${j.release} differ from the ones pinned at launch`, at);
   const wt = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-')), 'wt');
   const added = git(project, 'worktree', 'add', '-q', '--detach', wt, candidate);
@@ -255,73 +298,96 @@ function hostChecks(project, at, candidate) {
 }
 
 // A push proves this run updated the ref only when git reports the exact pin..candidate update; "up to date" does not.
-function push(project, j, candidate) {
+function push(project, j, candidate, runId) {
   const dst = `refs/heads/${j.integration}`;
   const res = git(project, 'push', '--porcelain', 'origin', `--force-with-lease=${dst}:${j.target}`, `${candidate}:${dst}`);
   const line = res.stdout.split('\n').map((l) => l.split('\t')).find((f) => f[1]?.endsWith(`:${dst}`));
   const m = line?.[2]?.match(/^([0-9a-f]+)\.\.\.?([0-9a-f]+)/);
-  if (res.ok && [' ', '+'].includes(line?.[0]) && m && j.target.startsWith(m[1]) && candidate.startsWith(m[2])) return { proof: { at: now(), from: j.target, to: candidate, out: line.join('\t') } };
+  if (res.ok && [' ', '+'].includes(line?.[0]) && m && j.target.startsWith(m[1]) && candidate.startsWith(m[2])) return { proof: { run: runId, at: now(), from: j.target, to: candidate, out: line.join('\t') } };
   if (line?.[0] === '=') return { ambiguous: line.join('\t') };
   return { error: (res.stderr || res.stdout).trim() || `git exited ${res.status}` };
 }
 
+// A phase after the push counts only with the intent this run recorded and its push proof (or the reconcile that stands
+// in for it). A phase written by hand, or equality of the target alone, is not evidence of an update.
+const pushedHere = (j, runId, candidate) => j.intent?.from === j.target && j.intent?.to === candidate
+  && (j.pushProof?.reconciled === true || (j.pushProof?.run === runId && j.pushProof.from === j.target && j.pushProof.to === candidate));
+
+
+// Test hook: HB_TEST_INTEGRATE_CRASH kills this process at the named point, inside the locked section.
 const crash = (point) => { if (process.env.HB_TEST_INTEGRATE_CRASH === point) process.kill(process.pid, 'SIGKILL'); };
 
 // Finishes a run: every path re-checks the actor, the candidate, the checks and the pins before it pushes or records.
 export function finishIntegrate(project, runId, actor, { reconcile = false } = {}) {
   const detail = archonJson(project, ['workflow', 'get', runId]);
-  const first = loadJournal(project, runId, String(detail.user_message ?? '').trim());
-  if (actor !== first.j.actor) throw new Refusal('wrong-actor', `${actor ?? 'nobody'} did not launch this integration; ${first.j.actor} finishes it`, first.file);
+  const message = String(detail.user_message ?? '').trim();
+  const first = loadJournal(project, runId, message);
   return withLock(targetLock(project, first.j.integration), () => {
     const at = { file: first.file, j: readJson(first.file) };
     const { j } = at;
-    const fail = (code, message) => refuse(code, message, at);
+    const fail = (code, text) => refuse(code, text, at);
     if (j.phase === 'refused' && j.refusal.kind === 'final') throw new Refusal(j.refusal.code, j.refusal.message, at.file);
     const from = j.phase === 'refused' ? j.refusal.from : j.phase;
+    // The launch actor is in Archon's record of the run and in the journal; the finishing actor must be that one.
+    // A stranger finishing a final integration is refused without changing its journal.
+    const stray = (code, text) => { if (finished(j)) throw new Refusal(code, text, at.file); fail(code, text); };
+    if (actor !== j.actor) stray('wrong-actor', `${actor ?? 'nobody'} did not launch this integration; ${j.actor} finishes it`);
+    if (message !== j.message || messageActor(message) !== j.actor) fail('run-mismatch', `Archon's message for run ${runId} is not the one this launch pinned`);
     if (reconcile && j.reconciled) throw new Refusal('reconciled-already', 'this integration was already reconciled once', at.file);
-    if (String(detail.user_message ?? '').trim() !== j.message) fail('run-mismatch', `Archon's message for run ${runId} is not the one this launch pinned`);
     if (readActive(project).release !== j.release) fail('release-changed', `the active release is ${readActive(project).release}, not ${j.release}`);
-    const record = verifyRun(project, runId, INTEGRATE);
+    // Once a candidate is pinned, the run is verified again from its host evidence and git, since its worktree may be gone.
+    if (j.candidate && !evidenceOf(project, j)) fail('evidence-missing', `the host's verification evidence for ${runId} is missing or does not match the journal`);
+    const record = verifyRun(project, runId, INTEGRATE, { surfaces: !j.candidate });
     if (record.verdict !== 'passed') fail('run-failed', `run ${runId} is ${record.status}, verdict ${record.verdict}${record.problems.length ? `: ${record.problems.join('; ')}` : ''}`);
     const candidate = acceptCandidate(project, at, record.workingPath);
+    const evidence = j.candidate ? j.evidence : writeEvidence(project, at, record, candidate);
     // The phase never moves back, so a re-check keeps the evidence of an intent or a push.
     const progress = (phase, extra = {}) => { Object.assign(j, extra, { phase: PHASES.indexOf(phase) < PHASES.indexOf(from) ? from : phase, refusal: null, at: now() }); save(at.file, j); };
     const tipNow = () => (fetchBranch(project, j.integration).ref ? rev(project, `refs/remotes/origin/${j.integration}`) : null);
-    progress('prepared', { candidate });
+    progress('prepared', { candidate, evidence });
     const checks = hostChecks(project, at, candidate);
     progress('checked', { hostChecks: checks });
     const failed = checks.filter((c) => c.exitCode !== 0);
     if (failed.length) fail('check-failed', `check ${failed.map((c) => `${c.name} exited ${c.exitCode}`).join(', ')}`);
     // The pins, inside the lock, immediately before the update.
     if (readActive(project).release !== j.release) fail('release-changed', `the active release changed to ${readActive(project).release} during the checks`);
-    const tip = tipNow();
+    const pushedBefore = PUSHED.includes(from);
     let window = false;
-    if (PUSHED.includes(from)) {
+    const tip = tipNow();
+    if (pushedBefore) {
+      if (!pushedHere(j, runId, candidate)) fail('ambiguous-update', `${j.integration} is recorded at ${from} without this run's intent and push proof; check origin's ${j.integration} before any further step`);
       if (!tip || !(tip === candidate || isAncestor(project, candidate, tip))) fail('not-contained', `origin's ${j.integration} at ${tip ?? 'none'} does not contain the pushed candidate ${candidate}`);
     } else if (tip !== j.target) {
-      if (from !== 'intent' || tip !== candidate) fail('target-moved', `origin's ${j.integration} is at ${tip ?? 'none'}, not the pinned ${j.target}`);
+      if (tip !== candidate) fail('target-moved', `origin's ${j.integration} is at ${tip ?? 'none'}, not the pinned ${j.target}`);
+      if (from !== 'intent') fail('ambiguous-update', `origin's ${j.integration} already equals the candidate, but this run recorded no intent; nothing in this run updated it`);
       if (!reconcile) fail('ambiguous-update', `origin's ${j.integration} already equals the candidate but this run has no proof it pushed it; check, then run hb run --check ${runId} --as ${j.actor} --reconcile`);
       window = true;
     }
-    if (reconcile && !window) throw new Refusal('no-reconcile-window', '--reconcile applies only when the target equals the candidate after a recorded intent without push proof', at.file);
+    if (reconcile && !window) stray('no-reconcile-window', '--reconcile applies only to a target that equals the candidate after a recorded intent without push proof');
     const show = taskScript(project, ['show', j.task, '--json']);
+    // Authority is re-read from the ledger at every finish: the launch actor must still be the task's coordinator or PO.
+    if (j.actor === 'pool:agents' || ![show.meta.coordinator, show.meta.po].includes(j.actor)) fail('not-authorized', `${j.actor} is no longer the coordinator or PO of ${j.task}`);
+    if (show.meta.integration !== j.integration) fail('task-changed', `${j.task} integrates into ${show.meta.integration}, not the pinned ${j.integration}`);
     const changed = Object.entries(facts(show)).filter(([k, v]) => v !== j[k]).map(([k, v]) => `${k} ${v} (pinned ${j[k]})`);
     if (changed.length) fail('task-changed', `${j.task} changed since launch: ${changed.join(', ')}`);
-    if (!PUSHED.includes(from) && !window && show.derived.stage !== 'VERIFY') fail('task-changed', `${j.task} is at ${show.derived.stage}, not VERIFY`);
+    if (!pushedBefore && !window && show.derived.stage !== 'VERIFY') fail('task-changed', `${j.task} is at ${show.derived.stage}, not VERIFY`);
     const range = taskScript(project, ['integration-check', j.task, '--base', j.target, '--head', candidate, '--json']);
     if (!range.ok) fail('range-differs', range.problems.join('; '));
-    const allowed = permission(project, j.target, j.integration, j.actor);
-    if (!allowed.ok) fail('permission', allowed.reason);
-    if (!PUSHED.includes(from) && !window) {
+    if (!pushedBefore && !window) {
+      // The target is read again just before the intent, and the permission is read from that tip: a moved target refuses.
+      const before = tipNow();
+      if (before !== j.target) fail('target-moved', `origin's ${j.integration} is at ${before ?? 'none'}, not the pinned ${j.target}, before the update`);
+      const allowed = permission(project, before, j.integration, j.actor);
+      if (!allowed.ok) fail('permission', allowed.reason);
       progress('intent', { intent: { at: now(), from: j.target, to: candidate } });
       crash('before-push');
-      const pushed = push(project, j, candidate);
+      const pushed = push(project, j, candidate, runId);
       crash('after-push');
       if (pushed.ambiguous) fail('ambiguous-update', `git reports ${j.integration} already up to date (${pushed.ambiguous}); this run cannot prove it pushed it`);
       if (pushed.error) fail(tipNow() === j.target ? 'push-failed' : 'target-moved', `the push of ${candidate.slice(0, 12)} to ${j.integration} failed: ${pushed.error}`);
       progress('pushed', { pushProof: pushed.proof });
     }
-    if (window) progress('pushed', { reconciled: true, pushProof: { at: now(), from: j.target, to: candidate, reconciled: true } });
+    if (window) progress('pushed', { reconciled: true, pushProof: { run: runId, at: now(), from: j.target, to: candidate, reconciled: true } });
     // The ref the acceptance gate reads must contain the candidate before the receipt is written.
     const after = tipNow();
     if (!after || !isAncestor(project, candidate, after)) fail('not-contained', `refs/remotes/origin/${j.integration} at ${after ?? 'none'} does not contain ${candidate}`);
@@ -331,9 +397,16 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       integration: j.integration, integrated: candidate, reviewedHead: j.reviewedHead, range: { base: j.target, head: candidate },
       checks, launch: j.launch, ...(j.reconciled && { reconciled: true }),
     };
+    // The batch names the facts checked above; record-batch refuses it, inside the ledger's own write, if any has moved.
     const batch = path.join(dir(project), `${runId}.batch.json`);
-    fs.writeFileSync(batch, `${JSON.stringify({ message: `Record ${INTEGRATE} run ${runId.slice(0, 8)} for ${j.task}`, receipts: [receipt] }, null, 2)}\n`);
-    taskScript(project, ['record-batch', '--file', batch, '--as', j.actor, '--json']);
+    const expect = { version: show.version, batchBaseline: show.derived.batchBaseline, reviewedHead: show.derived.reviewedHead };
+    fs.writeFileSync(batch, `${JSON.stringify({ message: `Record ${INTEGRATE} run ${runId.slice(0, 8)} for ${j.task}`, expect: { [j.task]: expect }, receipts: [receipt] }, null, 2)}\n`);
+    hook('before-record', project);
+    try {
+      taskScript(project, ['record-batch', '--file', batch, '--as', j.actor, '--json']);
+    } catch (e) {
+      fail('receipt-refused', `no verify receipt was recorded (${e.message.trim()}); ${j.integration} already holds ${candidate.slice(0, 12)}`);
+    }
     progress('recorded', { receipt: batch });
     const stage = taskScript(project, ['status', j.task, '--json']).stage;
     progress('done', { stage });

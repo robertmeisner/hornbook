@@ -91,11 +91,13 @@ describe('the file parser reads a list priority as its items', () => {
 
 // A task with its priority and dependencies written into the file before refine saves it, so no extra save is needed.
 // A READY task is made READY after its dependencies are set, since they are normative.
-function add(project, title, { priority, deps } = {}) {
+function add(project, title, { priority, listPriority, deps } = {}) {
   const { id } = task(project, ['new', title, '--json'], { as: COORD });
   const file = taskPath(project, id);
   let text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
   if (priority !== undefined) text = setField(text, 'priority', priority);
+  // A priority written as a list, as a person may write it: it reads as its items.
+  if (listPriority) text = text.replace(/\n---\n/, `\npriority: [${listPriority}]\n---\n`);
   if (deps) text = text.replace('dependencies: []', `dependencies:\n${deps.map((d) => `  - ${d}`).join('\n')}`);
   fs.writeFileSync(file, text);
   refine(project, id, COORD);
@@ -105,34 +107,41 @@ function add(project, title, { priority, deps } = {}) {
 const proposal = (project, n = 50) => task(project, ['next', '--parallel', String(n), '--json', '--no-fetch'], { as: AGENT });
 
 describe('the proposal order through the task script', () => {
-  // Two READY tasks keep this test within the file budget: each write costs seconds here. The dependent is READY but is
-  // skipped until its dependency is overridden, so the override is what makes it proposable. Its id is higher than the
-  // blocker's, so only the priority key can put it first.
-  test('next --parallel gives the proposal line, the skip reason, the override and the same first task as next', () => {
+  // Four READY tasks, the fewest that show every key end to end: each write costs seconds here. Blocker (DH-1, low) unblocks
+  // Waiting (DH-2, high), which is READY but skipped until its dependency is overridden. Tiny (DH-4) and Long (DH-3) are
+  // both medium, the written list priority [urgent] being an unrecognised value that ranks as medium; Long has the lower id
+  // and the larger run text, so the size key puts Tiny first. Defaults: parallel.max 3, enough for the proposals below.
+  test('next --parallel orders by the four keys end to end, prints the line, gives the skip reason and the override, and next claims the same first task', () => {
     const { project } = setup(0);
-    const blocker = add(project, 'Blocker');                                        // DH-1, no priority, one dependent
-    const waiting = add(project, 'Waiting', { priority: 'high', deps: [blocker] }); // DH-2
-    makeReady(project, blocker);
-    makeReady(project, waiting);
-    // The default parallel.max (3) covers the two candidates, so no set write is needed.
+    const blocker = add(project, 'Blocker', { priority: 'low' });                       // DH-1
+    const waiting = add(project, 'Waiting', { priority: 'high', deps: [blocker] });     // DH-2
+    const long = add(project, 'Long title for the medium task', { listPriority: 'urgent' }); // DH-3
+    const tiny = add(project, 'Tiny');                                                  // DH-4, no priority
+    for (const id of [blocker, waiting, long, tiny]) makeReady(project, id);
 
-    // Before the override the dependent is skipped with the dependency reason, and the blocker unblocks it.
+    // Before the override: the blocker unblocks Waiting, so it comes first although it is low; Waiting is skipped with the
+    // dependency reason; Tiny comes before Long on size, and the written list priority reads as urgent.
     const before = proposal(project);
-    assert.deepEqual(before.tasks.map((x) => [x.id, x.unblocks, x.priority]), [[blocker, 1, null]]);
+    assert.deepEqual(before.tasks.map((x) => [x.id, x.unblocks, x.priority]), [[blocker, 1, 'low'], [tiny, 0, null], [long, 0, 'urgent']]);
     assert.match(before.skipped.find((s) => s.id === waiting).reason, new RegExp(`dependency ${blocker}`));
     for (const x of before.tasks) {
       assert.equal(x.chars, task(project, ['show', x.id, '--json', '--no-fetch']).size.chars, `${x.id} run-text size is the one show reports`);
     }
+    assert.ok(before.tasks.find((x) => x.id === tiny).chars < before.tasks.find((x) => x.id === long).chars, 'Tiny has the smaller run text');
     const k = (p, id) => (p.tasks.find((x) => x.id === id).chars / 1000).toFixed(1);
     assert.equal(task(project, ['next', '--parallel', '3', '--no-fetch'], { as: AGENT }), [
-      `${blocker} Blocker (unblocks 1, no priority, ${k(before, blocker)}k)`,
+      `${blocker} Blocker (unblocks 1, low, ${k(before, blocker)}k)`,
+      `${tiny} Tiny (unblocks 0, no priority, ${k(before, tiny)}k)`,
+      `${long} Long title for the medium task (unblocks 0, urgent, ${k(before, long)}k)`,
       'claim each task under its own --as name: hb task claim <id> --as <host>:<name>',
     ].join('\n') + '\n');
 
-    // A counting override on the dependent: the blocker unblocks nothing, and the high task comes first although its id is higher.
+    // A counting override on Waiting: the blocker unblocks nothing, so the high task comes first and the low one last.
+    // Four candidates against three free slots: the blocker passes every check and gets "no free slot".
     task(project, ['override', waiting, '--dependency', blocker, '--reason', 'the wait is accepted'], { as: COORD });
-    const after = proposal(project);
-    assert.deepEqual(after.tasks.map((x) => [x.id, x.unblocks, x.priority]), [[waiting, 0, 'high'], [blocker, 0, null]]);
+    const after = proposal(project, 4);
+    assert.deepEqual(after.tasks.map((x) => [x.id, x.unblocks, x.priority]), [[waiting, 0, 'high'], [tiny, 0, null], [long, 0, 'urgent']]);
+    assert.deepEqual(after.skipped, [{ id: blocker, reason: 'no free slot' }]);
     // next claims the first task of the same order for the same actor.
     assert.equal(task(project, ['next', '--json'], { as: AGENT }).id, waiting);
   });

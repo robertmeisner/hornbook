@@ -238,6 +238,9 @@ export function fileImprovements(project, { findings, config, jev = false, runTa
         if (out.jevFallback) appendFriction(project, [{ kind: 'judged', cause: f.cause, evidence: f.cause, at, detail: 'jev-fallback:retrospective' }]);
       } else if (out?.reason === 'judged-task') {
         appendFriction(project, [{ kind: 'judged', cause: f.cause, evidence: f.cause, at, detail: `task:${out.task ?? 'none'}` }]);
+      } else if (out?.reason === 'judging') {
+        // Another process is asking Jev about this cause: it records the answer, so nothing is recorded here.
+        res.busy.push(f.cause);
       } else throw new Error(`unexpected answer from task improvement: ${JSON.stringify(out)}`);
     } catch (e) {
       res.errors.push(`${f.cause}: ${oneLine(e.message)}`);

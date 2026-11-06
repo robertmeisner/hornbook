@@ -36,19 +36,10 @@ for (const v of ['test', repoArchon.version]) {
 
 // runs: listing.json. get <other>: details.json. get --verbose <run> while its process lives: polls.json, one per call.
 // Any other get <run>: the next of statuses.json as { status }, then final.json. cancel and abandon fail on their .fail flag.
-// run: prints its log path and waits run.ms; wait.json instead keeps it until hb ends it (hold) or until the poll that writes
-// its `answers`th answer lets it exit normally, with status 0. answered counts the poll answers written. A hold ends at LIMIT_MS, and limit.json then names it.
+// run: prints its log path and waits run.ms; wait.json instead keeps it until hb ends it (hold) or until it has answered
+// `answers` polls. answered counts the poll answers written. Either wait ends at LIMIT_MS, and limit.json then names it.
 // argv.jsonl logs every call.
 const LIMIT_MS = 120000;
-// Exits 0 once the answered log in the run's state folder holds the given number of answers, and 3 after LIMIT_MS. It waits on
-// file-system events only: the poll that appends an answer is what wakes it, so there is no timer loop to race.
-const WATCH = `const fs = require('fs'), path = require('path');
-const [dir, want] = process.argv.slice(2);
-const count = () => { try { return (fs.readFileSync(path.join(dir, 'answered'), 'utf8').match(/\\n/g) ?? []).length; } catch { return 0; } };
-setTimeout(() => process.exit(3), ${LIMIT_MS});
-fs.watch(dir, () => { if (count() >= Number(want)) process.exit(0); });
-if (count() >= Number(want)) process.exit(0);
-`;
 const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const fs = require('fs'), path = require('path');
   const f = (n) => path.join(${JSON.stringify(STATE)}, n), has = (n) => fs.existsSync(f(n));
@@ -56,8 +47,8 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const out = (o) => { fs.writeSync(1, JSON.stringify(o)); process.exit(0); };
   // answered is an append-only log, one line per answer: appending never truncates it, and a count of complete lines never reads a partial one.
   const answered = () => (has('answered') ? (fs.readFileSync(f('answered'), 'utf8').match(/\\n/g) ?? []).length : 0);
-  const alive = () => { try { process.kill(json('run.pid'), 0); return true; } catch { return false; } };
   const answer = (o) => { fs.writeSync(1, JSON.stringify(o)); fs.appendFileSync(f('answered'), '1\\n'); process.exit(0); };
+  const alive = () => { try { process.kill(json('run.pid'), 0); return true; } catch { return false; } };
   const args = process.argv.slice(2);
   const [sub, id] = args;
   fs.appendFileSync(f('argv.jsonl'), JSON.stringify(args) + '\\n');
@@ -81,23 +72,16 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     fs.writeFileSync(f('run.pid'), String(process.pid));
     fs.writeSync(1, 'run log logs/' + ${JSON.stringify(RUN)} + '.jsonl\\n');
     const wait = json('wait.json', null);
-    // A scripted run lasts run.ms. A run with answers waits in a watcher child, so the poll that writes its last answer lets it
-    // exit normally. A hold waits until hb ends it. LIMIT_MS is only the failure guard; when it passes, limit.json names the wait.
-    if (wait?.answers) {
-      const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'watch.cjs'), ${JSON.stringify(STATE)}, String(wait.answers)],
-        { stdio: 'ignore', env: { ...process.env, NODE_OPTIONS: '' }, timeout: ${LIMIT_MS} + 10000 });
-      if (r.status !== 0) fs.writeFileSync(f('limit.json'), JSON.stringify({ mode: 'answers', answered: answered(), expected: wait.answers }));
-    } else {
-      const timedOut = Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait ? ${LIMIT_MS} : json('run.ms', 0)) === 'timed-out';
-      if (wait && timedOut) fs.writeFileSync(f('limit.json'), JSON.stringify({ mode: 'hold', answered: answered(), expected: null }));
-    }
+    const end = Date.now() + json('run.ms', 0), limit = Date.now() + ${LIMIT_MS};
+    const ended = () => (wait?.answers ? answered() >= wait.answers : false);
+    while (wait ? !ended() && Date.now() < limit : Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    if (wait && !ended()) fs.writeFileSync(f('limit.json'), JSON.stringify({ mode: wait.answers ? 'answers' : 'hold', answered: answered(), expected: wait.answers ?? null }));
   }
   process.exit(0);
 }
 `;
 const shim = path.join(root, 'shim.cjs');
 fs.writeFileSync(shim, SHIM);
-fs.writeFileSync(path.join(root, 'watch.cjs'), WATCH);
 const env = { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
 const previous = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
 Object.assign(process.env, env);

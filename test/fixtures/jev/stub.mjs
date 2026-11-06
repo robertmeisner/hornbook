@@ -103,11 +103,6 @@ if (process.env.HB_JEV_STUB_KEEP) {
 
 const mode = process.env.HB_JEV_STUB_ANSWER ?? 'clean';
 if (mode === 'exit1') refuse();
-if (mode === 'interrupt') {
-  // Stands in for the calling process ending during the call: the task script that asked and this process are killed.
-  process.kill(process.ppid, 'SIGKILL');
-  process.kill(process.pid, 'SIGKILL');
-}
 if (mode === 'no-json') {
   process.stdout.write('not an answer\n');
   process.exit(0);

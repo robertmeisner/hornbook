@@ -89,6 +89,19 @@ test('a rebuild of the same version with another improvement setting is refused,
   assert.equal(kept.improvement.retrospective, 'always');
 });
 
+test('a release that differs only by its improvement setting has another content hash, so upgrade and recovery see the change', async () => {
+  const dir = fixture({ retrospective: 'always' });
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'harness.json'), 'utf8'));
+  const content = (r) => JSON.parse(fs.readFileSync(path.join(r.dir, 'release.json'), 'utf8')).content;
+  // Recovery builds with recovery: true, as upgrade's up-to-date probe and recoverRelease do; each compares content only.
+  const always = await buildRelease(dir, { outDir: path.join(dir, 'always'), recovery: true });
+  writeJson(path.join(dir, 'harness.json'), { ...manifest, improvement: { retrospective: 'off', file_to: 'project' } });
+  const off = await buildRelease(dir, { outDir: path.join(dir, 'off'), recovery: true });
+  assert.notEqual(content(off), content(always));
+  // The setting itself is in the release's hashed files, where the content hash reads it.
+  assert.equal(JSON.parse(fs.readFileSync(path.join(off.dir, 'harness-settings.json'), 'utf8')).improvement.retrospective, 'off');
+});
+
 test('causes are normalized and safe as file names', () => {
   assert.equal(normalizeCause('Request too large (2 MB)!'), 'request-too-large-n-mb');
   assert.equal(normalizeCause('review-r12'), 'review-rnn');

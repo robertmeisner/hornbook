@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test from 'node:test';
@@ -35,7 +36,10 @@ function mkRepo() {
   setConfig(config);
   write(`${SHARED}/identity.json`, { release: 'r1' });
   write(`.harness/releases/r1/${SHARED.replace('.archon/workflows/', 'archon/')}/checks.json`, config);
-  const gate = (...a) => spawnSync(process.execPath, [GATE, 'checks', out, ...a], { cwd: repo, encoding: 'utf8' });
+  // The count comes from this repo's checkout (none here), not from a build's HB_ACTIVE_BUILDS.
+  const env = { ...process.env };
+  delete env.HB_ACTIVE_BUILDS;
+  const gate = (...a) => spawnSync(process.execPath, [GATE, 'checks', out, ...a], { cwd: repo, encoding: 'utf8', env });
   const marks = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').length : 0);
   const entries = () => JSON.parse(fs.readFileSync(path.join(out, 'checks.json'), 'utf8'));
   return { repo, out, config, git, gate, marks, entries, setConfig, write };
@@ -48,7 +52,7 @@ test('checks: a passing result is reused only for the same tree, checks and rele
   const tree = r.git('rev-parse', 'HEAD^{tree}');
   const key = checksKey(tree, r.config, 'r1');
   let [e] = r.entries();
-  assert.deepEqual({ ...e, log: undefined, durationMs: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false, durationMs: undefined, slowCheck: false, slowFiles: [] });
+  assert.deepEqual({ ...e, log: undefined, durationMs: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false, durationMs: undefined, slowCheck: false, slowFiles: [], testConcurrency: { value: null, activeBuilds: 1, cores: os.availableParallelism() } });
   assert.ok(Number.isInteger(e.durationMs));
   assert.ok(fs.existsSync(e.log));
   assert.ok(res.stdout.startsWith(`checks key ${key}\n`), res.stdout);

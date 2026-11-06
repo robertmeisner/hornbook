@@ -5,6 +5,7 @@ import { checkRun, proposalRouteLine, runWorkflow, serve, installTools, updateCo
 import { stepTable } from '../src/costs.mjs';
 import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
+import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { spawnSync } from 'node:child_process';
@@ -29,6 +30,8 @@ const USAGE = `hb <command> [--project dir]
   rollback [--to <release-id>]          return to the previous release
   uninstall                             remove harness-owned content
   doctor [--json]                       report components, drift and blockers
+  clean [--yes] [--json]                list merged run and task branches and finished run worktrees;
+                                        --yes removes them; run records and logs are always kept
   tools                                 install pinned tools for the active release
   sync                                  tools plus machine-local entries, for a fresh clone
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
@@ -72,7 +75,7 @@ const { values: opts, positionals } = parseArgs({
   options: {
     project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     'no-activate': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
-    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' },
+    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, yes: { type: 'boolean' },
   },
 });
 const [cmd, ...args] = positionals;
@@ -129,6 +132,13 @@ const commands = {
     if (opts.json) show(r);
     else printDoctor(r);
     if (r.drift.length) process.exitCode = 1;
+  },
+  clean() {
+    const r = opts.yes ? cleanRemove(project, { print: opts.json ? undefined : (s) => console.log(s) })
+      : { ...cleanPlan(project), removed: [], failed: [] };
+    if (opts.json) show(r);
+    else if (!opts.yes) console.log(formatClean(r));
+    if (r.failed.length) process.exitCode = 1;
   },
   async tools() { await recoverRelease(project); show(await installTools(project)); },
   async sync() {

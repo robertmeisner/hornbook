@@ -176,13 +176,28 @@ test('the help lists both commands', () => {
   assert.match(help, /improvement --title T --body FILE --cause C/);
 });
 
+test('a pending attempt whose process is still running is in flight: the call reports judging, asks nothing and writes nothing', () => {
+  const { project } = base();
+  // The marker names this test process's parent, which is alive; a dead pid would read as an interrupted attempt.
+  fs.mkdirSync(path.dirname(judgementPath(project, 'live1')), { recursive: true });
+  fs.writeFileSync(judgementPath(project, 'live1'), JSON.stringify({ pending: true, pid: process.ppid, at: '2026-11-06T10:00:00.000Z' }));
+  const before = taskFiles(project);
+  const asked = path.join(tmp(), 'asked.json');
+  assert.deepEqual(improvement(project, { cause: 'live1', title: 'Live1', noFetch: true, env: jev('clean', asked) }), { filed: false, reason: 'judging' });
+  assert.equal(fs.existsSync(asked), false);
+  assert.equal(taskFiles(project), before);
+  assert.deepEqual(JSON.parse(fs.readFileSync(judgementPath(project, 'live1'), 'utf8')), { pending: true, pid: process.ppid, at: '2026-11-06T10:00:00.000Z' });
+});
+
 test('an attempt interrupted during the Jev call is not asked again: the next attempt files unclassified with the fallback marker', () => {
   const { project } = base();
   const asked = path.join(tmp(), 'asked.json');
-  // The stub kills the task script that asked it, so the attempt is saved as pending and no answer is recorded.
-  // A separate process, so the kill ends only the task script and the stub, not this test run.
+  // A launcher that stands in for Jev: it records the call and then kills the task script that asked it and itself, so the
+  // attempt is saved as pending and no answer is recorded. It is a separate process, so the kill ends only the task script.
+  const killer = path.join(tmp(), 'killer.cjs');
+  fs.writeFileSync(killer, `require('fs').writeFileSync(process.env.KILLER_ASKED, 'asked\\n');\nprocess.kill(process.ppid, 'SIGKILL');\nprocess.kill(process.pid, 'SIGKILL');\n`);
   const stderr = task(project, ['improvement', '--title', 'K1', '--body', body('Interrupted.'), '--cause', 'k1', '--run', 'r1,r2', '--json', '--judge'],
-    { as: AS, env: jev('interrupt', asked), fail: true, cli: true });
+    { as: AS, env: { HB_JEV_LAUNCHER: killer, KILLER_ASKED: asked }, fail: true, cli: true });
   assert.equal(typeof stderr, 'string');
   assert.equal(fs.existsSync(asked), true);
   assert.equal(JSON.parse(fs.readFileSync(judgementPath(project, 'k1'), 'utf8')).pending, true);

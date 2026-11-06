@@ -231,6 +231,15 @@ test('a task judgement suppresses the cause; a duplicate answer records the open
   assert.deepEqual(lines(q, 'friction.jsonl').filter((e) => e.kind === 'filed').map((e) => e.evidence), ['DH-9']);
 });
 
+test('a cause that another process is judging is busy: nothing is recorded and the task runner is called once', () => {
+  const p = project();
+  twoRuns(p);
+  const task = runner(() => ({ filed: false, reason: 'judging' }));
+  assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, jev: true, runTask: task }), { filed: [], alreadyOpen: [], upstream: [], busy: ['final-gate-failed'], errors: [] });
+  assert.equal(task.calls.length, 1);
+  assert.deepEqual(lines(p, 'friction.jsonl').filter((e) => e.kind !== 'run'), []);
+});
+
 test('the event store skips repeats and counts only run and refusal evidence', () => {
   const p = project();
   const e = { kind: 'run', cause: 'c', evidence: 'r1', at: 'x', detail: 'd' };

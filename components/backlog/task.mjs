@@ -279,6 +279,12 @@ function readJudgement(project, cause) {
   }
 }
 
+// Whether a process with this pid exists. A pid that is not a number is no process.
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid === process.pid) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
 // Saves a judgement by replacing the file whole, so a reader sees the old or the new judgement, never a partial one.
 function saveJudgement(project, cause, judged) {
   const file = judgementPath(project, cause);
@@ -361,18 +367,21 @@ const commands = {
     if (dup) return reply({ filed: false, reason: 'duplicate', task: dup.id });
     let jevFallback;
     if (opts.judge) {
-      // Jev is asked once per cause. The attempt is saved as pending before the call, and the answer, or a fallback, before
-      // the ledger write. A pending attempt with no saved answer may have been answered by Jev before it was interrupted, so
-      // it is not asked again: it is saved as a fallback and files unclassified. An attempt that failed before the call
-      // saved nothing, so the next attempt is judged.
+      // Jev is asked once per cause. The attempt is saved as pending, with its pid, before the call, and the answer, or a
+      // fallback, before the ledger write. A pending attempt whose process is still running is in flight: this call
+      // reports judging and changes nothing, so the answer is not taken for an interrupted one. A pending attempt whose
+      // process has ended may have been answered by Jev before it was interrupted, so it is not asked again: it is saved
+      // as a fallback and files unclassified. An attempt that failed before the call saved nothing, so the next attempt
+      // is judged.
       let judged = readJudgement(call.project, cause);
+      if (judged?.pending && pidAlive(judged.pid)) return reply({ filed: false, reason: 'judging' });
       if (judged?.pending) {
         judged = { fallback: true };
         saveJudgement(call.project, cause, judged);
       } else if (!judged) {
         const open = openTasks(model).slice(0, 40).map((t) => ({ id: t.id, title: oneLine(t.meta.title) }));
         const { request } = improvementRequest({ idea: { title, cause, text: description }, open });
-        saveJudgement(call.project, cause, { pending: true, at: new Date().toISOString() });
+        saveJudgement(call.project, cause, { pending: true, pid: process.pid, at: new Date().toISOString() });
         const res = askJev(request);
         const ans = res.ok ? improvementAnswers(res.decisions, request.questions) : null;
         judged = ans ? { verdict: ans.verdict, task: ans.task } : { fallback: true };

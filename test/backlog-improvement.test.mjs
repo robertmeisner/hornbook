@@ -1,6 +1,6 @@
 // DH-32: hb task improvement and hb task lesson, and the Jev request that classifies an improvement idea.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -10,6 +10,24 @@ import { STATUSES, renderTask, taskFileName } from '../components/backlog/lib/fo
 
 const STUB = path.join(import.meta.dirname, 'fixtures/jev/stub.mjs');
 const AS = 'hb:retrospective';
+
+// Ends one call's whole process tree, then waits a bounded time for the call to close. On Windows taskkill /T takes the
+// descendants (the Jev launcher, Git) down with the call; elsewhere the call is its own process group, which is signalled.
+// The wait is bounded so a stuck call cannot hang the test, and it returns at once when the call has already exited.
+const CLEANUP_MS = 20_000;
+function endTree(call) {
+  const { child } = call;
+  if (child.exitCode === null && child.signalCode === null) {
+    try {
+      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true });
+      else process.kill(-child.pid, 'SIGKILL');
+    } catch { /* the call or its group has already gone */ }
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, CLEANUP_MS);
+    call.exited.then(() => { clearTimeout(timer); resolve(); });
+  });
+}
 
 // A ledger with 41 open IDEA tasks, DH-1 to DH-41, pushed as one commit holding the files hb task init writes; init
 // then only checks it out. Ledger writes are the slow part of these tests, so the fixture makes none. Every idea filed
@@ -295,8 +313,9 @@ test('a Jev call that throws, or a lease that does not read, settles as a fallba
 // race DH-32-R1 describes. HB_JEV_HOLD makes each call wait on its stdin at that point. The test releases the first call to
 // link its lease and to stop before its Jev call; only then does it release the second, whose link must fail, so it reports
 // judging. The test waits on stderr events and process exits, never on time. Jev is asked once. If the link overwrote the
-// lease, the second call would reach its own Jev call, which the test reports as a failure at once.
-test('two direct improvement calls race at the lease link: the call that links first asks Jev once, the other reports judging', { timeout: 30_000 }, async () => {
+// lease, the second call would reach its own Jev call, which the test reports as a failure at once. The timeout allows for two
+// real task processes on a loaded machine (31-45 s seen); a failure still ends both calls' process trees in the cleanup below.
+test('two direct improvement calls race at the lease link: the call that links first asks Jev once, the other reports judging', { timeout: 300_000 }, async (t) => {
   const { project } = base();
   const dir = tmp();
   const asked = path.join(dir, 'asked.txt');
@@ -309,8 +328,14 @@ test('two direct improvement calls race at the lease link: the call that links f
   const env = { HB_JEV_LAUNCHER: launcher, RACE_ASKED: asked, HB_JEV_HOLD: 'lease,ask' };
   const args = ['improvement', '--title', 'Race', '--body', body(), '--cause', 'race1', '--run', 'r1,r2', '--json', '--judge'];
   const e = { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', ...env };
+  // Every call this test starts. The cleanup ends their process trees once, whether the test body finishes or the test times out.
+  const calls = [];
+  let cleaning;
+  const cleanup = () => (cleaning ??= Promise.all(calls.map(endTree)));
+  t.after(cleanup);
   const start = () => {
-    const child = spawn(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...args, '--as', AS], { cwd: project, env: e, windowsHide: true });
+    const child = spawn(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...args, '--as', AS],
+      { cwd: project, env: e, windowsHide: true, detached: process.platform !== 'win32' });
     // A call that has already exited ignores a release, so a write to its closed stdin is not an error.
     child.stdin.on('error', () => {});
     const call = { child, stdout: '', stderr: '' };
@@ -321,9 +346,11 @@ test('two direct improvement calls race at the lease link: the call that links f
     call.lease = reached('lease');
     call.ask = reached('ask');
     call.exited = new Promise((resolve) => child.on('close', (code) => resolve({ code, stdout: call.stdout, call })));
+    calls.push(call);
     return call;
   };
-  const calls = [start(), start()];
+  start();
+  start();
   try {
     // Both calls stop at the publication point before either publishes. A call that exits first failed before it got there.
     await Promise.race([
@@ -352,9 +379,8 @@ test('two direct improvement calls race at the lease link: the call that links f
     assert.deepEqual(JSON.parse(fs.readFileSync(judgementPath(project, 'race1'), 'utf8')), { verdict: 'harness', task: null });
     assert.deepEqual(read(project, ['show', filed.task]).meta.labels, ['improvement']);
   } finally {
-    // End every call's stdin, so a call still stopped at a point after a failed assertion finishes, and wait for both to exit
-    // before the test's folder is removed. On a passing run both have already exited, so this resolves at once.
-    for (const c of calls) c.child.stdin.end();
-    await Promise.all(calls.map((c) => c.exited));
+    // Ends both calls, and their children, before the test's folder is removed, even after a failed assertion left a call
+    // stopped at a point. On a passing run both have already exited, so this resolves at once.
+    await cleanup();
   }
 });

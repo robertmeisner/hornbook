@@ -21,9 +21,18 @@ function must(cwd, args, what) {
   return r.stdout;
 }
 
-function heads(project, prefix) {
-  const out = must(project, ['for-each-ref', '--format=%(refname) %(objectname)', prefix], 'git for-each-ref failed');
-  return new Map(out.split('\n').filter(Boolean).map((l) => l.split(' ')).map(([ref, sha]) => [ref.slice(prefix.length + 1), sha]).filter(([n]) => n !== 'HEAD'));
+// Local branches, origin's branches and origin's default branch (refs/remotes/origin/HEAD, else main), in one git call.
+function refs(project) {
+  const out = must(project, ['for-each-ref', '--format=%(refname) %(objectname) %(symref)', 'refs/heads', 'refs/remotes/origin'], 'git for-each-ref failed');
+  const local = new Map();
+  const origin = new Map();
+  let defaultBranch = 'main';
+  for (const [ref, sha, sym] of out.split('\n').filter(Boolean).map((l) => l.split(' '))) {
+    if (ref === 'refs/remotes/origin/HEAD') { if (sym?.startsWith('refs/remotes/origin/')) defaultBranch = sym.slice(20); }
+    else if (ref.startsWith('refs/heads/')) local.set(ref.slice(11), sha);
+    else origin.set(ref.slice(20), sha);
+  }
+  return { local, origin, defaultBranch };
 }
 
 function worktrees(project) {
@@ -50,11 +59,10 @@ function checkedRuns(project) {
 }
 
 // Stages and each task file's baseline and integration, all at one ledger commit; null when there is no backlog.
-function backlog(project) {
+// L is origin/hb/backlog's commit as the fetch left it, from the same ref listing as the branches.
+function backlog(project, L) {
   const script = path.join(project, '.harness/bin/task.mjs');
-  const at = git(project, 'rev-parse', '--verify', '-q', 'origin/hb/backlog^{commit}');
-  if (!exists(script) || !at.ok) return null;
-  const L = at.stdout.trim();
+  if (!exists(script) || !L) return null;
   // The task script keeps its disk cache in <project>/.git; pointing HB_PROJECT at a folder without .git (and git at
   // the repository through GIT_DIR) keeps that cache in memory, so this read writes no file.
   const gitDir = must(project, ['rev-parse', '--absolute-git-dir'], 'git rev-parse failed').trim();
@@ -93,15 +101,13 @@ const order = (items) => KINDS.flatMap((k) => items.filter((i) => i.kind === k))
 export function cleanPlan(project, { cwd = process.cwd() } = {}) {
   const url = git(project, 'remote', 'get-url', 'origin');
   if (!url.ok) throw new Error('no origin remote');
-  must(project, ['fetch', '-q', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*'], 'git fetch origin failed');
-  const local = heads(project, 'refs/heads');
-  const origin = heads(project, 'refs/remotes/origin');
-  const sym = git(project, 'symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD');
-  const defaultBranch = sym.ok ? sym.stdout.trim().replace(/^origin\//, '') : 'main';
-  const [main, ...others] = worktrees(project);
+  // The run list first: when it is unusable the plan fails before any git work.
   const runs = archonRuns(project);
+  must(project, ['fetch', '-q', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*'], 'git fetch origin failed');
+  const { local, origin, defaultBranch } = refs(project);
+  const [main, ...others] = worktrees(project);
   const checked = checkedRuns(project);
-  const tasks = backlog(project);
+  const tasks = backlog(project, origin.get('hb/backlog'));
 
   // Kept names of rule (iii) with their reasons; a task's own stage wins over a baseline or integration reason.
   const kept = new Map();
@@ -127,6 +133,9 @@ export function cleanPlan(project, { cwd = process.cwd() } = {}) {
     const out = must(project, ['for-each-ref', '--format=%(objectname)', '--merged', tip, 'refs/heads/hb', 'refs/remotes/origin/hb'], 'git for-each-ref failed');
     for (const sha of out.split('\n').filter(Boolean)) if (!merged.has(sha)) merged.set(sha, name);
   }
+  // Those listings cover every hb ref, so an hb tip none of them names is not merged; only a detached HEAD needs the
+  // merge-base below.
+  for (const [name, sha] of [...local, ...origin]) if (name.startsWith('hb/') && !merged.has(sha)) merged.set(sha, null);
   const mergedInto = (sha) => {
     if (!merged.has(sha)) {
       const t = targets.find(([, tip]) => tip === sha || git(project, 'merge-base', '--is-ancestor', sha, tip).ok);

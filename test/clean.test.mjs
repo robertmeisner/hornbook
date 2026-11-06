@@ -2,18 +2,21 @@
 // and never touches run records.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, makeProject, task } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { cleanRemove, formatClean } from '../src/clean.mjs';
+import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
 import { hashFile, walk } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const EXE = path.basename(process.execPath);
 const key = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
 const runId = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+// Creates or moves local branches in one git process: [[name, commit or revision], ...].
+const setBranches = (dir, list) => execFileSync('git', ['update-ref', '--stdin'], { cwd: dir, input: list.map(([b, c]) => `update refs/heads/${b} ${c}
+`).join('') });
 
 // One HB_HOME for every fixture: the fake Archon (a copy of node under tools/archon that loads SHIM) is copied once,
 // and each fixture's bare origin lives under its remotes/ folder.
@@ -39,14 +42,18 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
 }
 `);
 
+// The project and its bare remote are made once and copied for every fixture.
+let made;
 // A project whose origin is a bare repository under <HOME>/.dev-harness/remotes/, with an active release pinning the
 // fake Archon and run records. With `backlog`, a ledger made by one migrate: DH-1 DONE, DH-2 and DH-3 IDEA, all with
 // integration main and an empty baseline. Without it the project has no origin/hb/backlog.
 function project({ backlog = false } = {}) {
-  const { root, remote: made, project: p } = makeProject();
+  made ??= makeProject();
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'clean-'));
+  const p = path.join(root, 'p');
+  fs.cpSync(made.project, p, { recursive: true });
   const remote = path.join(HOME, '.dev-harness/remotes', `${path.basename(root)}.git`);
-  fs.mkdirSync(path.dirname(remote), { recursive: true });
-  fs.renameSync(made, remote);
+  fs.cpSync(made.remote, remote, { recursive: true });
   git(p, 'remote', 'set-url', 'origin', remote);
   if (backlog) {
     task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
@@ -70,8 +77,8 @@ function project({ backlog = false } = {}) {
 function branchesFixture() {
   const f = project({ backlog: true });
   const p = f.project;
-  git(p, 'branch', 'hb/harness-groom-1002', git(p, 'commit-tree', '-p', 'main', '-m', 'extra', 'main^{tree}'));
-  for (const b of ['hb/harness-task-1001', 'hb/task/DH-1', 'hb/task/DH-2', 'hb/keep/x', 'feature/x', 'hb/task/DH-3']) git(p, 'branch', b, 'main');
+  setBranches(p, [['hb/harness-groom-1002', git(p, 'commit-tree', '-p', 'main', '-m', 'extra', 'main^{tree}')],
+    ...['hb/harness-task-1001', 'hb/task/DH-1', 'hb/task/DH-2', 'hb/keep/x', 'feature/x', 'hb/task/DH-3'].map((b) => [b, 'main'])]);
   git(p, 'push', '-q', 'origin', 'hb/harness-task-1001', 'hb/harness-groom-1002', 'hb/task/DH-1', 'hb/task/DH-2', 'hb/keep/x', 'feature/x', 'main:refs/heads/hb/harness-task-1003');
   git(f.remote, 'update-ref', '-d', 'refs/heads/hb/harness-task-1003');
   return f;
@@ -82,6 +89,12 @@ const RUNS = [
   ['W1', 1, 'completed', true], ['W2', 2, 'completed', false], ['W3', 3, 'paused'], ['W4', 4, 'failed'], ['W5', 5, 'running'],
   ['W6', 6, 'completed', true], ['W7', 7, 'completed', true], ['W8', 8, 'completed', true], ['W8', 18, 'failed'], ['W9', 9, 'completed', true],
 ];
+// As Archon writes working paths on win32: backslashes and a lower-case drive letter.
+const archonPath = (p) => (process.platform === 'win32' ? p.replace(/^[A-Z]:/, (d) => d.toLowerCase()) : p);
+function writeRuns(f, runs) {
+  fs.writeFileSync(path.join(f.project, '.harness/runs.jsonl'), runs.filter((r) => r[3]).map((r) => `${JSON.stringify({ run: runId(r[1]), verdict: 'passed' })}\n`).join(''));
+  fs.writeFileSync(path.join(f.root, 'runs.json'), JSON.stringify({ runs: runs.map(([w, n, status]) => ({ id: runId(n), status, working_path: archonPath(f.wt(w)) })), total: runs.length, scopeFallback: false }));
+}
 function worktreesFixture() {
   const f = project();
   const p = f.project;
@@ -91,37 +104,21 @@ function worktreesFixture() {
   }
   git(f.wt('W6'), 'commit', '-q', '--allow-empty', '-m', 'extra');
   fs.writeFileSync(path.join(f.wt('W7'), 'untracked.txt'), 'new\n');
-  fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), RUNS.filter((r) => r[3]).map((r) => `${JSON.stringify({ run: runId(r[1]), verdict: 'passed' })}\n`).join(''));
-  // As Archon writes them on win32: backslashes and a lower-case drive letter.
-  const wp = (w) => (process.platform === 'win32' ? f.wt(w).replace(/^[A-Z]:/, (d) => d.toLowerCase()) : f.wt(w));
-  fs.writeFileSync(path.join(f.root, 'runs.json'), JSON.stringify({ runs: RUNS.map(([w, n, status]) => ({ id: runId(n), status, working_path: wp(w) })), total: RUNS.length, scopeFallback: false }));
+  writeRuns(f, RUNS);
   return f;
 }
 
-// A merged run branch, locally and on origin, and nothing else.
+// A merged run branch, locally and on origin. (f), the default-branch test, (i), (e) and (g) share it in that order;
+// each restores what it changes or adds only what the later ones expect.
+let merged;
 function mergedFixture() {
-  const f = project();
-  git(f.project, 'branch', 'hb/harness-task-1001', 'main');
-  git(f.project, 'push', '-q', 'origin', 'hb/harness-task-1001');
-  return f;
+  if (!merged) {
+    merged = project();
+    git(merged.project, 'branch', 'hb/harness-task-1001', 'main');
+    git(merged.project, 'push', '-q', 'origin', 'hb/harness-task-1001');
+  }
+  return merged;
 }
-
-// mergedFixture plus worktrees of completed runs that hb has checked: W1 on hb/harness-task-2001 and, with
-// `detached`, W9 detached at main's tip.
-function finishedRuns(detached) {
-  const f = mergedFixture();
-  const p = f.project;
-  git(p, 'worktree', 'add', '-q', '-b', 'hb/harness-task-2001', f.wt('W1'), 'main');
-  if (detached) git(p, 'worktree', 'add', '-q', '--detach', f.wt('W9'), 'main');
-  const runs = [[1, 'W1'], ...(detached ? [[9, 'W9']] : [])].map(([n, w]) => ({ id: runId(n), status: 'completed', working_path: f.wt(w) }));
-  fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), runs.map((r) => `${JSON.stringify({ run: r.id })}\n`).join(''));
-  fs.writeFileSync(path.join(f.root, 'runs.json'), JSON.stringify({ runs, total: runs.length, scopeFallback: false }));
-  return f;
-}
-
-// (i) and (g) change nothing (each test checks that), so they share one merged fixture.
-let unchanged;
-const unchangedFixture = () => (unchanged ??= mergedFixture());
 
 function testEnv(f, extra = {}) {
   const env = { ...process.env, HB_HOME: HOME, CLEAN_FIXTURE: f.root, NODE_OPTIONS: `--require="${SHIM.replaceAll('\\', '/')}"` };
@@ -130,6 +127,7 @@ function testEnv(f, extra = {}) {
   return { ...env, ...extra };
 }
 
+// The CLI, for the end-to-end cases: exit codes, the printed listing and --json.
 function hb(f, args, extra) {
   const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'clean', ...args, '--project', f.project], { encoding: 'utf8', env: testEnv(f, extra) });
   let out = null;
@@ -137,9 +135,22 @@ function hb(f, args, extra) {
   return { ...r, out };
 }
 
+// The module in this process, with the environment the CLI gets; results pass through JSON as --json prints them.
+function inProcess(f, fn) {
+  const saved = { ...process.env };
+  Object.assign(process.env, testEnv(f));
+  delete process.env.HB_READONLY;
+  delete process.env.HB_INTEGRATION_BRANCH;
+  try { return JSON.parse(JSON.stringify(fn())); } finally {
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+}
+const plan = (f) => inProcess(f, () => ({ ...cleanPlan(f.project), removed: [], failed: [] }));
+
 const pairs = (items) => items.map((i) => `${i.kind} ${i.name}`).sort();
 const byPath = (items, f, w) => items.find((i) => i.kind === 'worktree' && key(i.path) === key(f.wt(w)));
-const exists = (dir, ref) => git(dir, 'for-each-ref', '--format=%(objectname)', ref) !== '';
+const branchNames = (dir) => new Set(git(dir, 'for-each-ref', '--format=%(refname:strip=2)', 'refs/heads').split('\n'));
 const calls = (f) => (fs.existsSync(path.join(f.root, 'calls.jsonl')) ? fs.readFileSync(path.join(f.root, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
 
 // Everything hb clean may not change without --yes: local branches, origin's refs, worktrees, every fixture file
@@ -160,22 +171,21 @@ const records = (f) => [...walk(path.join(f.root, 'archon')).map((x) => `archon/
   ...fs.readdirSync(path.join(f.project, '.harness')).filter((x) => x === 'runs.jsonl' || x.startsWith('last-run-')).map((x) => `${x} ${hashFile(path.join(f.project, '.harness', x))}`)];
 
 // One listing per fixture, shared by (a), (b), (c), (h) and then (d), which removes on the same fixture: the state
-// before and after, and the --json result.
+// before and after, and the plan as --json prints it. (d) checks that the CLI prints exactly these listings.
 const listings = new Map();
 function listing(fixture) {
   if (!listings.has(fixture)) {
     const f = fixture();
     const before = state(f);
-    const r = hb(f, ['--json']);
-    listings.set(fixture, { f, before, after: state(f), ...r });
+    const out = plan(f);
+    listings.set(fixture, { f, before, after: state(f), out });
   }
   return listings.get(fixture);
 }
 
 describe('hb clean lists what is safe to remove', () => {
   test('(a) branches: merged run and task branches of DONE tasks; open tasks, unmerged and other names kept', () => {
-    const { status, out, stderr } = listing(branchesFixture);
-    assert.equal(status, 0, stderr);
+    const { out } = listing(branchesFixture);
     assert.deepEqual(pairs(out.remove), ['branch hb/harness-task-1001', 'branch hb/task/DH-1', 'origin-branch hb/harness-task-1001', 'origin-branch hb/task/DH-1']);
     assert.deepEqual(pairs(out.keep), ['branch hb/harness-groom-1002', 'branch hb/task/DH-2', 'branch hb/task/DH-3', 'origin-branch hb/harness-groom-1002', 'origin-branch hb/task/DH-2']);
     for (const i of out.keep) {
@@ -188,8 +198,7 @@ describe('hb clean lists what is safe to remove', () => {
   });
 
   test('(b) worktrees: only finished, checked, merged and clean ones; their branches are part of the item', () => {
-    const { f, status, out, stderr } = listing(worktreesFixture);
-    assert.equal(status, 0, stderr);
+    const { f, out } = listing(worktreesFixture);
     assert.equal(out.remove.length, 2);
     assert.equal(byPath(out.remove, f, 'W1').branch, 'hb/harness-task-2001');
     assert.equal(byPath(out.remove, f, 'W9').branch, null);
@@ -211,47 +220,51 @@ describe('hb clean lists what is safe to remove', () => {
     assert.ok(!byPath(out.keep, f, 'W0'));
   });
 
-  test('(c) without --yes nothing changes but the fetch; the listing prints one line per item and a total', () => {
+  test('(c) without --yes nothing changes but the fetch; the listing has one line per item and a total', () => {
     for (const fixture of [branchesFixture, worktreesFixture]) {
       const { before, after } = listing(fixture);
       assert.deepEqual(after, before);
     }
-    const { f, out } = listing(worktreesFixture);
-    const before = state(f);
-    const r = hb(f, []);
-    assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stdout.trim(), formatClean(out));
-    assert.match(r.stdout, /^total: remove 2 worktrees \([\d.]+ MB\), 0 branches, 0 origin branches; keep 15 items$/m);
-    assert.match(r.stdout, /^remove worktree \S+W1: runs \S+ completed; [\d.]+ MB$/m);
-    assert.deepEqual(state(f), before);
+    const text = formatClean(listing(worktreesFixture).out);
+    assert.equal(text.split('\n').length, 18);
+    assert.match(text, /^total: remove 2 worktrees \([\d.]+ MB\), 0 branches, 0 origin branches; keep 15 items$/m);
+    assert.match(text, /^remove worktree \S+W1: runs \S+ completed; [\d.]+ MB$/m);
+    assert.match(text, /^keep branch hb\/harness-task-2000: checked out by worktree \S+W0$/m);
   });
 
   test('(f) origin branches are removable only on the local remote, in either slash style or as a relative path', () => {
     const f = mergedFixture();
-    const origins = (r) => [r.out.remove, r.out.keep].map((l) => l.filter((i) => i.kind === 'origin-branch').map((i) => `${i.name}: ${i.reason}`));
+    const origins = (r) => [r.remove, r.keep].map((l) => l.filter((i) => i.kind === 'origin-branch').map((i) => `${i.name}: ${i.reason}`));
     const elsewhere = path.join(f.root, 'elsewhere.git');
     fs.cpSync(f.remote, elsewhere, { recursive: true });
     git(f.project, 'remote', 'set-url', 'origin', elsewhere);
-    assert.deepEqual(origins(hb(f, ['--json'])), [[], ['hb/harness-task-1001: origin is not the local remote']]);
+    assert.deepEqual(origins(plan(f)), [[], ['hb/harness-task-1001: origin is not the local remote']]);
     const other = process.platform === 'win32' ? f.remote.replaceAll('\\', '/').replace(/^[a-zA-Z]/, (d) => d.toLowerCase()) : f.remote.replace(/\/([^/]+)$/, '/./$1');
     for (const url of [other, path.relative(f.project, f.remote)]) {
       git(f.project, 'remote', 'set-url', 'origin', url);
-      assert.deepEqual(origins(hb(f, ['--json'])), [['hb/harness-task-1001: merged into main'], []], url);
+      assert.deepEqual(origins(plan(f)), [['hb/harness-task-1001: merged into main'], []], url);
     }
+    git(f.project, 'remote', 'set-url', 'origin', f.remote);
+    fs.rmSync(elsewhere, { recursive: true });
   });
 
   test("origin's default branch is kept even when it has a run branch name", () => {
     const f = mergedFixture();
     git(f.project, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/hb/harness-task-1001');
-    const { out, stderr } = hb(f, ['--json']);
-    assert.deepEqual(out.remove, [], stderr);
+    const out = plan(f);
+    git(f.project, 'symbolic-ref', '--delete', 'refs/remotes/origin/HEAD');
+    assert.deepEqual(out.remove, []);
     assert.deepEqual(out.keep.map((i) => `${i.kind} ${i.name}: ${i.reason}`), ["branch hb/harness-task-1001: origin's default branch", "origin-branch hb/harness-task-1001: origin's default branch"]);
   });
 
   test('(h) --json carries every field', () => {
     const shape = (i) => Object.keys(i).sort().join(',');
+    const a = listing(branchesFixture).out;
+    assert.deepEqual(Object.keys(a), ['remove', 'keep', 'removed', 'failed']);
+    for (const i of [...a.remove, ...a.keep]) assert.equal(shape(i), 'kind,name,reason,sha');
+    assert.deepEqual([...new Set(a.remove.map((i) => i.kind))], ['branch', 'origin-branch']);
+    // (d) checks that the CLI prints these lists unchanged, the worktrees one through --json.
     const b = listing(worktreesFixture).out;
-    assert.deepEqual(Object.keys(b), ['remove', 'keep', 'removed', 'failed']);
     for (const i of [...b.remove, ...b.keep]) {
       if (i.kind === 'worktree') {
         assert.equal(shape(i), 'branch,bytes,kind,name,path,reason,sha');
@@ -260,22 +273,19 @@ describe('hb clean lists what is safe to remove', () => {
         assert.ok(b.remove.includes(i) ? i.bytes > 0 : i.bytes === null, i.name);
       } else assert.equal(shape(i), 'kind,name,reason,sha');
     }
-    const a = listing(branchesFixture).out;
-    for (const i of [...a.remove, ...a.keep]) assert.equal(shape(i), 'kind,name,reason,sha');
-    assert.deepEqual([...new Set(a.remove.map((i) => i.kind))], ['branch', 'origin-branch']);
   });
 
   test('(i) an incomplete or unscoped Archon run list stops hb clean', () => {
-    const f = unchangedFixture();
+    const f = mergedFixture();
     const before = state(f);
     for (const [list, reason] of [[{ runs: [], total: 2, scopeFallback: false }, 'Archon returned 0 of 2 runs'], [{ runs: [], total: 0, scopeFallback: true }, 'Archon could not limit the run list to this project']]) {
       fs.writeFileSync(path.join(f.root, 'runs.json'), JSON.stringify(list));
       const r = hb(f, ['--yes']);
       assert.equal(r.status, 1);
       assert.match(r.stderr, new RegExp(reason));
-      assert.deepEqual({ ...state(f), files: null }, { ...before, files: null });
     }
     fs.writeFileSync(path.join(f.root, 'runs.json'), JSON.stringify({ runs: [], total: 0, scopeFallback: false }));
+    assert.deepEqual(state(f), before);
   });
 });
 
@@ -283,28 +293,27 @@ describe('hb clean --yes removes exactly what it listed', () => {
   test('(d) removes the listed items, keeps the rest and every run record', () => {
     const a = listing(branchesFixture);
     const b = listing(worktreesFixture);
-    for (const { f, out: listed } of [a, b]) {
-      const rec = records(f);
-      const r = hb(f, ['--yes', '--json']);
-      assert.equal(r.status, 0, r.stderr);
-      assert.deepEqual(pairs(r.out.remove), pairs(listed.remove));
-      assert.deepEqual(r.out.removed, r.out.remove);
-      assert.deepEqual(r.out.failed, []);
-      for (const i of r.out.keep) {
-        if (i.kind === 'worktree') assert.ok(fs.existsSync(i.path), i.name);
-        else assert.ok(exists(i.kind === 'branch' ? f.project : f.remote, `refs/heads/${i.name}`), `${i.kind} ${i.name}`);
-      }
-      assert.deepEqual(records(f), rec);
-    }
-    for (const n of ['hb/harness-task-1001', 'hb/task/DH-1']) {
-      assert.ok(!exists(a.f.project, `refs/heads/${n}`), n);
-      assert.ok(!exists(a.f.remote, `refs/heads/${n}`), n);
+    const recA = records(a.f);
+    const recB = records(b.f);
+    // The branches fixture prints the listing and each removal; the worktrees fixture gives --json.
+    const ra = hb(a.f, ['--yes']);
+    assert.equal(ra.status, 0, ra.stderr);
+    assert.equal(ra.stdout.trim(), formatClean({ ...a.out, removed: a.out.remove, failed: [] }));
+    const rb = hb(b.f, ['--yes', '--json']);
+    assert.equal(rb.status, 0, rb.stderr);
+    assert.deepEqual(rb.out, { ...b.out, removed: b.out.remove, failed: [] });
+    for (const { f, out } of [a, b]) {
+      const local = branchNames(f.project);
+      const origin = branchNames(f.remote);
+      for (const i of out.keep) assert.ok(i.kind === 'worktree' ? fs.existsSync(i.path) : (i.kind === 'branch' ? local : origin).has(i.name), `${i.kind} ${i.name}`);
+      for (const i of out.remove) assert.ok(i.kind === 'worktree' ? !fs.existsSync(i.path) : !(i.kind === 'branch' ? local : origin).has(i.name), `${i.kind} ${i.name}`);
     }
     assert.deepEqual(calls(a.f), []);
     assert.deepEqual(calls(b.f), [['complete', 'hb/harness-task-2001']]);
-    assert.ok(!fs.existsSync(b.f.wt('W1')) && !fs.existsSync(b.f.wt('W9')));
-    assert.ok(!exists(b.f.project, 'refs/heads/hb/harness-task-2001'));
-    assert.ok(fs.existsSync(b.f.wt('W0')) && exists(b.f.project, 'refs/heads/hb/harness-task-2000'));
+    assert.ok(!branchNames(b.f.project).has('hb/harness-task-2001'));
+    assert.ok(fs.existsSync(b.f.wt('W0')) && branchNames(b.f.project).has('hb/harness-task-2000'));
+    assert.deepEqual(records(a.f), recA);
+    assert.deepEqual(records(b.f), recB);
     // The code passes no force flag: the expected-commit lease of the origin delete is the only one.
     const src = fs.readFileSync(path.join(ROOT, 'src/clean.mjs'), 'utf8');
     for (const bad of ["'--force'", "'-f'", "'-D'", "'gc'", "'prune'", 'isolation', 'fs.rm', 'fs.unlink', 'fs.write', 'fs.append', 'fs.rename']) assert.ok(!src.includes(bad), bad);
@@ -312,14 +321,17 @@ describe('hb clean --yes removes exactly what it listed', () => {
   });
 
   test('(e) an item that moved or changed checkout after the listing is reported failed and kept', () => {
-    const f = finishedRuns(true);
+    const f = mergedFixture();
     const p = f.project;
-    for (const b of ['hb/harness-task-1004', 'hb/harness-task-1005']) git(p, 'branch', b, 'main');
+    setBranches(p, [['hb/harness-task-1004', 'main'], ['hb/harness-task-1005', 'main']]);
+    git(p, 'worktree', 'add', '-q', '-b', 'hb/harness-task-2001', f.wt('W1'), 'main');
+    git(p, 'worktree', 'add', '-q', '--detach', f.wt('W9'), 'main');
+    writeRuns(f, [['W1', 1, 'completed', true], ['W9', 9, 'completed', true]]);
     const commit = (msg) => git(p, 'commit-tree', '-p', 'main', '-m', msg, 'main^{tree}');
     const moved = {};
-    const beforeRemove = (plan) => {
-      assert.deepEqual(pairs(plan.remove), ['branch hb/harness-task-1001', 'branch hb/harness-task-1004', 'branch hb/harness-task-1005', 'origin-branch hb/harness-task-1001',
-        ...['W1', 'W9'].map((w) => `worktree ${byPath(plan.remove, f, w).name}`)].sort());
+    const beforeRemove = (planned) => {
+      assert.deepEqual(pairs(planned.remove), ['branch hb/harness-task-1001', 'branch hb/harness-task-1004', 'branch hb/harness-task-1005', 'origin-branch hb/harness-task-1001',
+        ...['W1', 'W9'].map((w) => `worktree ${byPath(planned.remove, f, w).name}`)].sort());
       moved.local = commit('local');
       git(p, 'update-ref', 'refs/heads/hb/harness-task-1001', moved.local);
       moved.origin = commit('origin');
@@ -330,38 +342,32 @@ describe('hb clean --yes removes exactly what it listed', () => {
       git(p, 'worktree', 'add', '-q', f.wt('X'), 'hb/harness-task-1004');
       git(f.wt('W9'), 'checkout', '-q', 'hb/harness-task-1005');
     };
-    const saved = { ...process.env };
-    Object.assign(process.env, testEnv(f));
-    delete process.env.HB_READONLY;
-    let r;
-    try { r = cleanRemove(p, { beforeRemove }); } finally {
-      for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
-      Object.assign(process.env, saved);
-    }
+    const r = inProcess(f, () => cleanRemove(p, { beforeRemove }));
     assert.deepEqual(r.removed, []);
     assert.deepEqual(pairs(r.failed), pairs(r.remove));
     assert.equal(git(p, 'rev-parse', 'refs/heads/hb/harness-task-1001'), moved.local);
     assert.equal(git(f.remote, 'rev-parse', 'refs/heads/hb/harness-task-1001'), moved.origin);
     assert.equal(git(p, 'rev-parse', 'refs/heads/hb/harness-task-2001'), moved.w1);
     assert.ok(fs.existsSync(f.wt('W1')) && fs.existsSync(f.wt('W9')));
-    for (const b of ['1004', '1005']) assert.ok(exists(p, `refs/heads/hb/harness-task-${b}`), b);
+    for (const b of ['1004', '1005']) assert.ok(branchNames(p).has(`hb/harness-task-${b}`), b);
     assert.match(r.failed.find((i) => i.name === 'hb/harness-task-1004').reason, /^checked out by worktree /);
     assert.deepEqual(calls(f), []);
 
-    // A refusal from Archon is a failed item and makes hb clean exit 1; the merged branch is still removed.
-    const g = finishedRuns(false);
-    fs.writeFileSync(path.join(g.root, 'complete-refuses'), '');
-    const c = hb(g, ['--yes']);
+    // A refusal from Archon is a failed item and makes hb clean exit 1; a merged branch is still removed. W9 is now
+    // on hb/harness-task-1005 at main's tip, so it is removable through archon complete.
+    git(p, 'branch', 'hb/harness-task-1006', 'main');
+    fs.writeFileSync(path.join(f.root, 'complete-refuses'), '');
+    const c = hb(f, ['--yes']);
     assert.equal(c.status, 1, c.stderr);
-    assert.match(c.stdout, /^total: remove 1 worktrees/m);
-    assert.match(c.stdout, /^failed worktree .*W1: refused by the fake$/m);
-    assert.match(c.stdout, /^removed branch hb\/harness-task-1001$/m);
-    assert.ok(fs.existsSync(g.wt('W1')));
-    assert.deepEqual(calls(g), [['complete', 'hb/harness-task-2001']]);
+    assert.match(c.stdout, /^total: remove 1 worktrees \([\d.]+ MB\), 1 branches, 0 origin branches; keep \d+ items$/m);
+    assert.match(c.stdout, /^failed worktree .*W9: refused by the fake$/m);
+    assert.match(c.stdout, /^removed branch hb\/harness-task-1006$/m);
+    assert.ok(fs.existsSync(f.wt('W9')));
+    assert.deepEqual(calls(f), [['complete', 'hb/harness-task-1005']]);
   });
 
   test('(g) --yes refuses to run inside a workflow run', () => {
-    const f = unchangedFixture();
+    const f = mergedFixture();
     const before = { ...state(f), refs: git(f.project, 'for-each-ref') };
     const r = hb(f, ['--yes'], { HB_READONLY: 'x' });
     assert.notEqual(r.status, 0);

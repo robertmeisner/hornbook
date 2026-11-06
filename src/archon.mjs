@@ -120,7 +120,9 @@ function runRelease(project, provenance, baseline) {
 }
 
 // The event log and a host-side hash check decide the verdict, not the agent-writable worktree.
-export function verifyRun(project, runId, workflow) {
+// surfaces: false skips the run worktree's surface checks; only harness-integrate uses it, once the host has pinned and
+// verified the candidate from git, so the worktree may be gone by then.
+export function verifyRun(project, runId, workflow, { surfaces = true } = {}) {
   const detail = archonJson(project, ['workflow', 'get', runId, '--verbose']);
   const logs = path.dirname(detail.transcript_path ?? '');
   const artifacts = path.join(path.dirname(logs), 'artifacts', 'runs', runId);
@@ -134,7 +136,7 @@ export function verifyRun(project, runId, workflow) {
   // An untrusted release skips every check that depends on it; started.problems already block the run.
   if (release) {
     if (!required.length) problems.push('workflow has no declared gates');
-    if (wt && exists(wt)) {
+    if (!surfaces) { /* checked by the caller from git */ } else if (wt && exists(wt)) {
       for (const [f, h] of Object.entries({ ...ledger.files, ...ledger.preexisting })) {
         const file = path.join(wt, f);
         if (!exists(file) || hashFile(file) !== h) problems.push(`surface changed in run: ${f}`);

@@ -45,7 +45,7 @@ function repo() {
   return { dir, base, target, reviewed, other, commit };
 }
 
-const msg = (target, reviewed) => `DH-9 target=${target} reviewed=${reviewed} launch=abc-1`;
+const msg = (target, reviewed) => `DH-9 target=${target} reviewed=${reviewed} launch=abc-1 actor=claude:coord`;
 
 test('the merge node makes a two-parent merge with a fixed identity and message; the candidate gate accepts it', () => {
   const { dir, target, reviewed } = repo();

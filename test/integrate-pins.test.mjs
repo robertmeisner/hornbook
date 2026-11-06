@@ -102,3 +102,27 @@ test('a DH-2-like batch whose merged patch differs needs a covering recheck and 
   assert.equal(st.checksRun(), 3);
   assert.equal(verifies(p).length, 1);
 });
+
+test('Archon\'s record names the launch actor: another authorized actor is refused, even after the journal is edited', async () => {
+  const p = fixture();
+  const run = await stopped(p);
+  const before = originMain(p);
+  assert.equal(await refusal(check(p, run, 'human:robert')), 'wrong-actor');
+  assert.deepEqual([journal(p, run).refusal.code, journal(p, run).refusal.kind], ['wrong-actor', 'retry']);
+  // The journal is an index: rewriting its actor does not change the message Archon recorded for the run.
+  const file = path.join(p.project, '.harness/integration', `${run}.json`);
+  fs.writeFileSync(file, JSON.stringify({ ...journal(p, run), actor: 'human:robert' }, null, 2));
+  assert.equal(await refusal(check(p, run, 'human:robert')), 'run-mismatch');
+  assert.equal(originMain(p), before);
+  assert.equal(verifies(p).length, 0);
+});
+
+test('a release that configures no checks refuses the launch before anything is pinned or updated', async () => {
+  const p = fixture();
+  useArchon(p);
+  fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/harness/.shared/checks.json'), '{}');
+  const before = originMain(p);
+  assert.equal(await refusal(integrate(p)), 'no-checks');
+  assert.deepEqual(journalFiles(p), []);
+  assert.equal(originMain(p), before);
+});

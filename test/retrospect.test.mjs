@@ -5,12 +5,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { tmp } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import {
-  DEFAULT_IMPROVEMENT, REVIEW_ROUNDS, afterRun, appendFriction, detect, fileImprovements, groups, history, improvementConfig, normalizeCause, readFriction, recordRefusal, safeCause,
+  DEFAULT_IMPROVEMENT, REVIEW_ROUNDS, afterRun, appendFriction, detect, fileImprovements, groups, history, improvementConfig, normalizeCause, processStart, readFriction,
+  recordRefusal, safeCause,
 } from '../src/retrospect.mjs';
-import { leasePath } from '../components/backlog/lib/jev.mjs';
+import { LEASE_MARGIN_MS, judgeCause, judgementPath, leasePath } from '../components/backlog/lib/jev.mjs';
 import { treeHash, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -196,6 +198,14 @@ test('history excludes the run itself and steps that started after it, whatever 
   assert.deepEqual(history(p, 'harness-task', 'implement', 'old').map((e) => e.run), ['a', 'b']);
   assert.deepEqual(history(p, 'harness-task', 'implement', 'newer').map((e) => e.run), ['a', 'b', 'old']);
   assert.ok(!history(p, 'harness-task', 'implement', 'unknown').some((e) => e.run === 'unknown'));
+});
+
+test('history is empty when the run has no start time of its own step, so no step counts as earlier', () => {
+  const p = project();
+  const row = (run, at) => ({ run, workflow: 'harness-task', node: 'implement', durationMs: 10 * MIN, inputTokens: 1, at });
+  fs.writeFileSync(path.join(p, '.harness/steps.jsonl'), [row('a', '2026-11-01T00:00:00.000Z'), row('own', null)].map((r) => `${JSON.stringify(r)}\n`).join(''));
+  assert.deepEqual(history(p, 'harness-task', 'implement', 'own'), []);
+  assert.deepEqual(history(p, 'harness-task', 'implement', 'unknown'), []);
 });
 
 test('a cause seen in two runs is filed once; a third run reports it already open', () => {
@@ -415,6 +425,33 @@ test('a claim whose owner has exited, or that cannot be read, is taken over; the
   }
 });
 
+test('a live holder keeps its claim however old the claim is: a holder still in a long Jev call is never taken over', () => {
+  const p = project();
+  twoRuns(p);
+  // This test's parent is alive with the start time the claim records; the claim's time is years old, and that alone decides nothing.
+  const start = processStart(process.ppid);
+  assert.ok(start, 'this platform reads process start times');
+  const text = JSON.stringify({ pid: process.ppid, start, at: '2020-01-01T00:00:00.000Z' });
+  const claim = holdClaim(p, 1, text);
+  const task = runner();
+  assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, runTask: task }).busy, ['final-gate-failed']);
+  assert.equal(task.calls.length, 0);
+  assert.equal(fs.readFileSync(claim, 'utf8'), text);
+  assert.equal(fs.existsSync(claimFor(p, 2)), false);
+});
+
+test('a claim whose pid now belongs to another process is taken over, and the new claim records this process start time', () => {
+  const p = project();
+  twoRuns(p);
+  // The parent is alive, but the claim says its holder started at another time: the pid was reused by a later process.
+  const old = holdClaim(p, 1, JSON.stringify({ pid: process.ppid, start: '2020-01-01T00:00:00.000Z', at: '2020-01-01T00:00:00.000Z' }));
+  const task = runner();
+  assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, runTask: task }), filed('DH-101'));
+  assert.equal(fs.existsSync(claimFor(p, 2)), true);
+  assert.equal(JSON.parse(fs.readFileSync(claimFor(p, 2), 'utf8')).start, processStart(process.pid));
+  assert.equal(fs.readFileSync(old, 'utf8').includes('2020-01-01'), true);
+});
+
 test('two filings of one cause that interleave call the task runner once: the one that loses the claim reports busy', () => {
   const p = project();
   twoRuns(p);
@@ -558,4 +595,74 @@ test('a refusal writes nothing when the setting is off, the error has no code, o
   writeJson(path.join(none, '.harness/active.json'), { release: 'gone', history: [] });
   assert.equal(recordRefusal(none, refusal('claim-missing'), { workflow: 'w' }).skipped, 'no-release');
   for (const p of [off, none]) assert.ok(!fs.existsSync(path.join(p, '.harness/friction.jsonl')));
+});
+// The in-process tests below call judgeCause directly: `now` and `beforePublish` place an attempt at an exact point.
+test('a lease is in flight until the deadline its owner set, whatever timeout the reader has, then settles as a fallback without a call', () => {
+  const project = tmp();
+  const t0 = Date.parse('2026-11-06T10:00:00.000Z');
+  // An owner with a 19-minute Jev timeout set this deadline; this test's parent is alive, so only the deadline decides.
+  const until = t0 + 20 * 60_000;
+  fs.mkdirSync(path.dirname(leasePath(project, 'b1')), { recursive: true });
+  fs.writeFileSync(leasePath(project, 'b1'), JSON.stringify({ pending: true, pid: process.ppid, at: new Date(t0).toISOString(), until: new Date(until).toISOString() }));
+  const ask = () => { throw new Error('asked'); };
+  // The reader's own timeout is one second; it does not shorten the owner's deadline.
+  assert.deepEqual(judgeCause(project, 'b1', { request: {}, ask, now: until - 1, timeoutMs: 1000 }), { inFlight: true });
+  assert.equal(fs.existsSync(judgementPath(project, 'b1')), false);
+  assert.deepEqual(judgeCause(project, 'b1', { request: {}, ask, now: until, timeoutMs: 1000 }), { judged: { fallback: true } });
+  assert.deepEqual(JSON.parse(fs.readFileSync(judgementPath(project, 'b1'), 'utf8')), { fallback: true });
+});
+
+test('a lease records its owner\'s own deadline: the Jev timeout plus the margin, not the default', () => {
+  const project = tmp();
+  const now = Date.parse('2026-11-06T10:00:00.000Z');
+  let written;
+  judgeCause(project, 'd1', {
+    request: {}, now, timeoutMs: 20 * 60_000,
+    ask: () => { written = JSON.parse(fs.readFileSync(leasePath(project, 'd1'), 'utf8')); return null; },
+  });
+  assert.equal(written.until, new Date(now + 20 * 60_000 + LEASE_MARGIN_MS).toISOString());
+});
+
+test('an attempt that loses the lease to a rival reports in flight and asks nothing; the rival lease is left as it was', () => {
+  const project = tmp();
+  const now = Date.parse('2026-11-06T10:00:00.000Z');
+  const rival = JSON.stringify({ pending: true, pid: process.ppid, at: new Date(now).toISOString(), until: new Date(now + 600_000).toISOString() });
+  const asked = [];
+  const result = judgeCause(project, 'r1', {
+    request: {}, now,
+    ask: () => { asked.push(1); return null; },
+    beforePublish: () => { fs.mkdirSync(path.dirname(leasePath(project, 'r1')), { recursive: true }); fs.writeFileSync(leasePath(project, 'r1'), rival); },
+  });
+  assert.deepEqual(result, { inFlight: true });
+  assert.deepEqual(asked, []);
+  assert.equal(fs.readFileSync(leasePath(project, 'r1'), 'utf8'), rival);
+  assert.equal(fs.existsSync(judgementPath(project, 'r1')), false);
+});
+
+test('an owner whose lease was settled while it asked Jev cannot overwrite that outcome: the filing decision stays the fallback', () => {
+  const project = tmp();
+  const now = Date.parse('2026-11-06T10:00:00.000Z');
+  const recovered = [];
+  const owner = judgeCause(project, 'o1', {
+    request: {}, now,
+    ask: () => {
+      // While the owner waits for Jev, another attempt finds the lease past its bound and settles the cause. (This test's
+      // own lease reads as not in flight, so the bound is not what settles it here: the order of the two publishes is.)
+      recovered.push(judgeCause(project, 'o1', { request: {}, now: now + 1000, ask: () => { throw new Error('asked again'); } }));
+      // The owner's answer arrives late and names a task, which must not replace the fallback.
+      return { verdict: 'task', task: 'DH-1' };
+    },
+  });
+  assert.deepEqual(recovered, [{ judged: { fallback: true } }]);
+  assert.deepEqual(owner, { judged: { fallback: true } });
+  assert.deepEqual(JSON.parse(fs.readFileSync(judgementPath(project, 'o1'), 'utf8')), { fallback: true });
+});
+
+test('a Jev call that throws, or a lease that does not read, settles as a fallback and asks nothing more', () => {
+  const project = tmp();
+  assert.deepEqual(judgeCause(project, 't1', { request: {}, ask: () => { throw new Error('launcher crashed'); } }), { judged: { fallback: true } });
+  assert.deepEqual(judgeCause(project, 't1', { request: {}, ask: () => { throw new Error('asked again'); } }), { judged: { fallback: true } });
+  fs.mkdirSync(path.dirname(leasePath(project, 't2')), { recursive: true });
+  fs.writeFileSync(leasePath(project, 't2'), '{"pending": tr');
+  assert.deepEqual(judgeCause(project, 't2', { request: {}, ask: () => { throw new Error('asked'); } }), { judged: { fallback: true } });
 });

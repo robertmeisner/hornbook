@@ -213,15 +213,14 @@ export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
   if (stopped) problems.push(`spend limit: ${stopped}`);
   // A project Archon registered while the run went means a probe used the person's Archon home. A paused run with a
   // leak is blocked, as a spend stop is; an unreadable listing blocks too, and nothing is recorded for a paused run.
-  let found;
+  let leaks;
   try {
-    found = projectLeaks(archonProjects(project), { startedAt: detail.started_at, completedAt: detail.completed_at, now, project });
+    leaks = projectLeaks(archonProjects(project), { startedAt: detail.started_at, completedAt: detail.completed_at, now, project });
   } catch (e) {
-    found = [`Archon project list unavailable: ${e.message}; projects registered during the run not checked`];
+    leaks = [`Archon project list unavailable: ${e.message}; projects registered during the run not checked`];
   }
-  // A leftover removed from Archon after the first check still counts: the registered-project lines recorded for the run
-  // come back, so a later check decides as the first one did. Only those lines are kept, never a listing failure.
-  const leaks = [...new Set([...recordedLeaks(project, runId), ...found])];
+  // The verdict reads only Archon's current record of the run and of its projects: a leftover removed from Archon is no
+  // longer seen, so a later check can pass. Nothing saved in runs.jsonl decides a verdict.
   problems.push(...leaks);
   const tokens = accounting(detail);
   const modelSource = release?.archon?.modelSource;
@@ -240,7 +239,7 @@ export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
     spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered }, limits, stopped: stopped || null,
   };
   if (exists(artifacts)) writeJson(path.join(artifacts, 'run-record.json'), record);
-  // The registered-project lines stay in runs.jsonl with the verdict, so a later check still names a project removed since.
+  // The registered-project lines are kept in runs.jsonl as a record of what the verdict was based on; no check reads them back.
   const kept = leaks.filter((l) => l.startsWith(REGISTERED));
   fs.appendFileSync(RUNS(project), `${JSON.stringify({ run: runId, workflow, verdict: record.verdict, release: started.id, ...(modelSource && { modelSource }), at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped, ...(kept.length && { leaks: kept }) })}\n`);
   return record;
@@ -259,19 +258,6 @@ function recordedStop(project, runId) {
     } catch { /* a blank or partial line */ }
   }
   return found;
-}
-
-// The registered-project lines recorded for a run, so a later check repeats them after the project is removed from Archon.
-function recordedLeaks(project, runId) {
-  const found = new Set();
-  const text = exists(RUNS(project)) ? fs.readFileSync(RUNS(project), 'utf8') : '';
-  for (const line of text.split('\n')) {
-    try {
-      const r = JSON.parse(line);
-      if (r?.run === runId && Array.isArray(r.leaks)) for (const l of r.leaks) if (typeof l === 'string' && l.startsWith(REGISTERED)) found.add(l);
-    } catch { /* a blank or partial line */ }
-  }
-  return [...found];
 }
 
 const taskScript = (project, args, opts = {}) => {

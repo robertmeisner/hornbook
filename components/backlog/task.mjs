@@ -269,6 +269,15 @@ function appendNote(raw, line) {
   return `${before}${before.endsWith('\n') ? '' : '\n'}${line}\n${text.slice(b)}`;
 }
 
+// Test seam, unset in every real run: with HB_JEV_LEASE_HOLD set to a file, an attempt about to publish its lease says so on
+// stderr and waits until that file exists. A test uses it to release two direct calls together at the publication point.
+const holdGate = new Int32Array(new SharedArrayBuffer(4));
+function holdAtLease(env) {
+  if (!env.HB_JEV_LEASE_HOLD) return;
+  process.stderr.write('lease: arrived\n');
+  while (!fs.existsSync(env.HB_JEV_LEASE_HOLD)) Atomics.wait(holdGate, 0, 0, 10);
+}
+
 // Calls Jev with one request; { ok, cause } or Jev's answer. Nothing is written but a temporary request file.
 function askJev(request, route = 'decide') {
   const size = requestSize(request);
@@ -347,11 +356,13 @@ const commands = {
       // or a fallback, is published once after it, before the ledger write. A cause whose lease is in flight reports judging
       // and changes nothing. A lease whose process has ended may have been answered before the interruption, so it settles
       // as a fallback and is not asked again. A call that fails before the lease leaves nothing, so the next attempt is judged.
-      timeoutFrom(call.env); // a bad timeout fails the call here, before any lease is written
+      const timeoutMs = timeoutFrom(call.env); // a bad timeout fails the call here, before any lease is written
       const open = openTasks(model).slice(0, 40).map((t) => ({ id: t.id, title: oneLine(t.meta.title) }));
       const { request } = improvementRequest({ idea: { title, cause, text: description }, open });
       const res = judgeCause(call.project, cause, {
         request,
+        timeoutMs,
+        beforePublish: () => holdAtLease(call.env),
         ask: () => {
           const r = askJev(request);
           const ans = r.ok ? improvementAnswers(r.decisions, request.questions) : null;

@@ -9,9 +9,8 @@ export const ALIAS = 'jev-latest';
 export const MAX_REQUEST_CHARS = 200_000;
 export const MAX_FILE_CHARS = 20_000;
 export const TIMEOUT_MS = 120_000;
-// The longest Jev wait a machine may configure. A lease stays in flight for IN_FLIGHT_MS, whatever timeout its owner had.
-export const MAX_TIMEOUT_MS = 600_000;
-export const IN_FLIGHT_MS = MAX_TIMEOUT_MS + 60_000;
+// A lease records its owner's own deadline: the owner's Jev timeout plus this margin for the work around the call.
+export const LEASE_MARGIN_MS = 60_000;
 
 const DISPOSITIONS = {
   accepted: 'the finding is right and needs a repair, which an independent recheck will confirm later',
@@ -31,7 +30,6 @@ export function timeoutFrom(env = process.env) {
   const raw = env.HB_JEV_TIMEOUT_MS;
   if (raw === undefined || raw === '') return TIMEOUT_MS;
   if (!/^[1-9]\d*$/.test(raw)) throw new Error(`HB_JEV_TIMEOUT_MS must be a positive whole number of milliseconds, not "${raw}"`);
-  if (Number(raw) > MAX_TIMEOUT_MS) throw new Error(`HB_JEV_TIMEOUT_MS must be at most ${MAX_TIMEOUT_MS} ms, not "${raw}"`);
   return Number(raw);
 }
 
@@ -213,9 +211,9 @@ export function improvementRequest({ idea, open }) {
 // With the request's questions, null unless every asked question has a selected answer among its own choices,
 // so a missing, unsettled or unknown answer never counts as a judgement.
 // One improvement cause is judged by two write-once files in .harness/retrospective, so no writer replaces another's record.
-// The lease, leasePath, is published before Jev is asked: { pending, pid, at }. It is in flight while its pid is alive and it
-// is younger than IN_FLIGHT_MS. That bound comes from the lease and from MAX_TIMEOUT_MS, not from the reader's environment, so
-// every reader judges the same lease. The outcome, judgementPath, is published once after the answer: { verdict, task } when
+// The lease, leasePath, is published before Jev is asked: { pending, pid, at, until }. It is in flight while its pid is alive
+// and now is before until, the deadline its owner set from its own Jev timeout plus LEASE_MARGIN_MS. A reader's timeout never
+// enters the test, so every reader judges the same lease. The outcome, judgementPath, is published once after the answer: { verdict, task } when
 // Jev answered, or { fallback: true }. A lease that is not in flight is settled by a fallback outcome, so Jev is never asked
 // twice for one cause. Whoever publishes the outcome first decides it; a later writer, even one that asked Jev, reads that
 // outcome and changes nothing.
@@ -255,7 +253,7 @@ function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
 
-const inFlight = (lease, now) => Number.isInteger(lease.pid) && pidAlive(lease.pid) && now - Date.parse(lease.at) < IN_FLIGHT_MS;
+const inFlight = (lease, now) => Number.isInteger(lease.pid) && pidAlive(lease.pid) && now < Date.parse(lease.until);
 
 // The published outcome of a cause, or null while none is published. A file that does not read as an outcome is a fallback.
 function outcomeOf(project, cause) {
@@ -266,9 +264,10 @@ function outcomeOf(project, cause) {
 }
 
 // { judged } with { verdict, task } or { fallback: true }, or { inFlight: true } while another attempt is asking Jev.
-// ask(request) returns { verdict, task } or null, and a throw counts as null. now is epoch milliseconds. beforePublish runs
-// just before this attempt takes the lease, so a test can interleave another attempt at that point.
-export function judgeCause(project, cause, { request, ask, now = Date.now(), beforePublish = () => {} }) {
+// ask(request) returns { verdict, task } or null, and a throw counts as null. now is epoch milliseconds; timeoutMs is the Jev
+// timeout this attempt's ask uses, which sets the lease's deadline. beforePublish runs just before this attempt takes the
+// lease, so a test can interleave another attempt at that point.
+export function judgeCause(project, cause, { request, ask, now = Date.now(), timeoutMs = TIMEOUT_MS, beforePublish = () => {} }) {
   const settle = (value) => (publishExclusive(judgementPath(project, cause), value)
     ? { judged: value } : { judged: outcomeOf(project, cause) });
   for (;;) {
@@ -280,7 +279,8 @@ export function judgeCause(project, cause, { request, ask, now = Date.now(), bef
       return l && inFlight(l, now) ? { inFlight: true } : settle({ fallback: true });
     }
     beforePublish();
-    if (publishExclusive(lease, { pending: true, pid: process.pid, at: new Date(now).toISOString() })) break;
+    const until = new Date(now + timeoutMs + LEASE_MARGIN_MS).toISOString();
+    if (publishExclusive(lease, { pending: true, pid: process.pid, at: new Date(now).toISOString(), until })) break;
   }
   let answer = null;
   try { answer = ask(request); } catch { answer = null; }

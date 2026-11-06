@@ -104,6 +104,9 @@ When a run ends, `hb run` prints a summary with these fields:
   - `passed`: Archon's status is `completed`, every gate completed, and `problems` is empty.
   - `blocked`: anything else. An Archon run whose status is `failed` is always reported as `blocked`.
   - `paused`: Archon reports the run as paused. `hb run` prints `paused: open the run in hb ui, then run hb run --check <run> --as <you>` and records nothing. A paused run is `blocked` instead when either Archon project problem below applies.
+- `running`: `hb run --check` or `--wait` found the run still going. Nothing is recorded and `hb run --check` exits 0; `--wait` keeps going until the run pauses or ends, and ends with `stale` if the run's owner process on this machine has gone.
+- `interrupted`: a `--wait` was stopped by a signal. The run is not cancelled and keeps going; the exit code is 128 plus the signal number, and nothing is recorded.
+- `stale`: a run Archon shows as running whose owner process on this machine has gone. The message gives the `workflow abandon` command; `--wait` exits 1.
 - `problems`: one line per thing that blocks the run, for example:
   - `gate verify is skipped` or `gate final-gate is failed`: a gate that did not complete, with its state;
   - `surface changed in run: <file>`: a harness file in the run's worktree no longer matches the release the run started on;
@@ -189,7 +192,11 @@ Before any Archon process starts, `hb run` refuses a run that would fail later, 
 
 ### Where runs are kept
 
-Each run has its own artifacts folder, `~/.archon/workspaces/<owner>/<repo>/artifacts/runs/<run-id>/`. A repository without a remote owner uses `_local` as the owner. The work happens on a new branch, `hb/<workflow>-<number>` unless you pass `--branch`, in a worktree under `~/.archon/workspaces/<owner>/<repo>/worktrees/`.
+Each run has its own artifacts folder, `~/.archon/workspaces/<owner>/<repo>/artifacts/runs/<run-id>/`. A repository without a remote owner uses `_local` as the owner. The work happens on a new branch, `hb/<workflow>-<number>` unless you pass `--branch`, in a worktree under `~/.archon/workspaces/<owner>/<repo>/worktrees/`. The number is the time in milliseconds followed by the process id, so two launches in the same millisecond get different branches, and it always ends in digits, which `hb clean` needs.
+
+A detached run (`--detach`) also leaves its supervisor's log, `.harness/last-run-<launch>.log` in the checkout (git-ignored, kept like other run logs). Its launch line is the first line of its run in `.harness/runs.jsonl`: `{launch, run, workflow, host, token, log, ledger, at}`. The supervisor writes `heartbeat <token> <time>` lines to the log while the run goes, and `spend <token> <time>` lines after each successful spend check; a wait reads the latest of each for its own token only, from the last 256 KB of the log. Neither a launch line nor a heartbeat is a verdict. The verdict lines that `hb run` and `--check` append have `verdict` `passed` or `blocked` (and `paused` for a paused run); `hb clean` counts a run as checked only from those.
+
+Every verdict is written to the run's `run-record.json` through a temporary file, so a reader never sees half of it. The batch of receipts for a recorded run is written the same way, to `receipts-batch.json` in the run's artifacts, each time it is recorded; the record lock (`refs/hb/record/<run-id>`) makes the write and the `record-batch` call one step per run. The guide's [Starting a run in the background](guide.md#starting-a-run-in-the-background-and-waiting-for-it) section says when a call reclaims a lock.
 
 To watch a run, start `hb ui` and open <http://localhost:3090>. Pick the run from the list of workflow runs; its id starts with the `run` value `hb run` printed. The run's graph shows every node, including each unrolled round, with its state, and each node's log and output.
 

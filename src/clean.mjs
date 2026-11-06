@@ -52,10 +52,13 @@ function archonRuns(project) {
   return out.runs;
 }
 
+// A run is checked only by a verification line, passed or blocked. Launch, stop and paused lines do not count, so an
+// unchecked detached run keeps its worktree.
 function checkedRuns(project) {
   const file = path.join(project, '.harness/runs.jsonl');
   if (!exists(file)) return new Set();
-  return new Set(fs.readFileSync(file, 'utf8').split('\n').map((l) => { try { return JSON.parse(l).run; } catch { return null; } }).filter(Boolean));
+  const lines = fs.readFileSync(file, 'utf8').split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } });
+  return new Set(lines.filter((r) => r?.run && (r.verdict === 'passed' || r.verdict === 'blocked')).map((r) => r.run));
 }
 
 // Stages and each task file's baseline and integration, all at one ledger commit; null when there is no backlog.

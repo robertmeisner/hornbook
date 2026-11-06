@@ -1,0 +1,161 @@
+// hb run --detach: starts a run under a supervisor process that outlives the command, confirms the run and prints its id.
+// The supervisor runs `archon workflow run`, appends one launch line to .harness/runs.jsonl once Archon names the run,
+// writes a heartbeat and a spend-check line to its log while the run goes, and enforces the spend limits. Nothing here
+// records receipts: a later hb run --wait or --check does that.
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ACTIVE, KILL_GRACE, RUN_ID, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, launchLine, prepareRun } from './archon.mjs';
+
+const HERE = fileURLToPath(import.meta.url);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const CONFIRM_MS = 60000;
+// The timing of the supervisor and the confirmation; the tests shorten them.
+const TIMING = { confirmMs: CONFIRM_MS, pollMs: 250, heartbeatMs: 30000, spendMs: 15000, readMs: 10000 };
+
+// Whether a status read names the task the launch asked for: the message begins with the task id, or with "Backlog task".
+function namesTask(detail, task) {
+  if (task === undefined) return true;
+  const words = String(detail.user_message ?? '').trim().split(/\s+/);
+  return (words[0] === 'Backlog' && words[1] === 'task' ? words[2] : words[0]) === task;
+}
+
+// The run id Archon printed into this launch's log, when the log has one; it is named in failure messages.
+function idInLog(log) {
+  try { return fs.readFileSync(log, 'utf8').match(RUN_ID)?.[1] ?? null; } catch { return null; }
+}
+
+// Starts the supervisor with the spec on its stdin and waits for the run to be confirmed, without retrying. Returns
+// { noWork } when nothing launches, { error } with one reason when the launch is not confirmed, or { started } with the
+// run's id. The spawn environment carries the provider token; the spec does not.
+export async function launchDetached(project, workflow, message, opts = {}) {
+  const timing = { ...TIMING, ...opts.timing };
+  const prep = prepareRun(project, workflow, message, opts);
+  if (prep.noWork) return { noWork: prep.noWork };
+  const launch = `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`;
+  const token = randomBytes(12).toString('hex');
+  const log = path.join(project, '.harness', `last-run-${launch}.log`);
+  const spec = {
+    launch, token, host: os.hostname(), project, bin: prep.bin, workflow, args: [...prep.where, prep.message],
+    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, timing,
+  };
+  const fd = fs.openSync(log, 'a');
+  const child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env: prep.env, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
+  fs.closeSync(fd);
+  let exit = null;
+  child.on('exit', (code, signal) => { exit = { code, signal }; });
+  child.on('error', (e) => { exit = { error: e.message }; });
+  child.stdin.on('error', () => {});
+  child.stdin.end(JSON.stringify(spec));
+  // The pipe must not keep this command alive once the run is confirmed.
+  child.stdin.unref();
+  child.unref();
+  const fail = (reason, id = idInLog(log)) => ({
+    error: `${reason}; the run may have started; log: ${log}${id ? `; once it is confirmed, wait for it with: hb run --wait ${id} --as ${opts.actor ?? '<you>'}` : ''}`,
+    supervisorPid: child.pid,
+  });
+  // The deadline bounds every wait and read: none starts after it, and none runs past it.
+  const deadline = Date.now() + timing.confirmMs;
+  let line;
+  for (;;) {
+    line = launchLine(project, (r) => r.launch === launch);
+    if (line) break;
+    if (exit) return fail('Archon exited before naming a run');
+    if (Date.now() >= deadline) return fail('no confirmation within 60 seconds');
+    await sleep(Math.min(timing.pollMs, Math.max(0, deadline - Date.now())));
+  }
+  for (;;) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return fail(`no confirmation within 60 seconds: run ${line.run} was named but its status was not read in time`, line.run);
+    const detail = archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], Math.min(timing.readMs, remaining), prep.plain);
+    if (detail) {
+      if (detail.workflow_name !== workflow) return fail(`the run named is a different workflow (${detail.workflow_name}, not ${workflow})`, line.run);
+      if (!namesTask(detail, opts.task)) return fail(`the run named does not carry task ${opts.task}`, line.run);
+      return { started: { run: line.run, workflow, status: detail.status, launch, log, wait: `hb run --wait ${line.run} --as ${opts.actor ?? '<you>'}` }, supervisorPid: child.pid };
+    }
+    await sleep(Math.min(1000, Math.max(0, deadline - Date.now())));
+  }
+}
+
+// An Archon read that does not block the supervisor, so its heartbeats go on while a read is slow. Killed after timeout;
+// null when it fails or its output is not JSON.
+function readAsync(bin, args, env, timeout) {
+  return new Promise((resolve) => {
+    let text = '';
+    const c = spawn(bin, args, { env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    const timer = setTimeout(() => c.kill('SIGKILL'), timeout);
+    c.stdout.on('data', (d) => { text += d; });
+    c.on('error', () => { clearTimeout(timer); resolve(null); });
+    c.on('close', (code) => {
+      clearTimeout(timer);
+      try { resolve(code === 0 ? JSON.parse(text) : null); } catch { resolve(null); }
+    });
+  });
+}
+
+const readStdin = () => new Promise((resolve, reject) => {
+  let text = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (d) => { text += d; });
+  process.stdin.on('end', () => resolve(text));
+  process.stdin.on('error', reject);
+});
+
+// The supervisor: runs the workflow, names it in the launch line, keeps its log alive and enforces the spend limits. It
+// exits when Archon exits. Its log is the only place the wait reads from; nothing here writes a verdict.
+export async function supervise() {
+  const spec = JSON.parse(await readStdin());
+  const { project, bin, token, launch, workflow, args, log, limits, dayBefore, ledgerBefore, timing } = spec;
+  const out = (text) => fs.writeSync(1, text);
+  const env = process.env;
+  const plain = archonEnv();
+  let runId = null;
+  let limited = null;
+  let carry = '';
+  const beat = () => out(`heartbeat ${token} ${new Date().toISOString()}\n`);
+  beat();
+  const beatTimer = setInterval(beat, timing.heartbeatMs);
+  const child = spawn(bin, ['workflow', 'run', workflow, ...args], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  const onData = (d) => {
+    out(d);
+    if (runId) return;
+    const seen = carry + d.toString();
+    carry = seen.slice(-120);
+    runId = seen.match(RUN_ID)?.[1] ?? null;
+    if (runId) appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore, at: new Date().toISOString() });
+  };
+  child.stdout.on('data', onData);
+  child.stderr.on('data', onData);
+  // A failed status read writes no spend line, so the wait sees the limit as not enforced.
+  let reading = false;
+  const spendTimer = setInterval(async () => {
+    if (!runId || limited || reading) return;
+    reading = true;
+    try {
+      const detail = await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs);
+      if (!detail) return;
+      out(`spend ${token} ${new Date().toISOString()}\n`);
+      if (!ACTIVE.includes(detail.status)) return;
+      limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore });
+      if (!limited) return;
+      out(`hb: stopped: ${limited}\n`);
+      child.kill();
+      setTimeout(() => child.kill('SIGKILL'), KILL_GRACE).unref();
+    } finally { reading = false; }
+  }, timing.spendMs);
+  const finish = (code) => {
+    clearInterval(beatTimer);
+    clearInterval(spendTimer);
+    if (limited && runId) out(`hb: run ${runId} cancelled after its spend stop; Archon reports it ${cancelRun(bin, project, runId, plain, timing.readMs) ?? 'without a status'}\n`);
+    process.exit(code ?? 1);
+  };
+  child.on('error', (e) => { out(`hb: cannot start Archon: ${e.message}\n`); finish(1); });
+  child.on('exit', (code) => setTimeout(() => finish(code), 200));
+}
+
+if (process.argv[2] === '--supervise' && path.resolve(process.argv[1] ?? '') === HERE) {
+  supervise();
+}

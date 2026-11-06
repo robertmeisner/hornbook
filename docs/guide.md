@@ -56,7 +56,7 @@ Every task names who does what. These are fields in the task file, filled in wit
 
 ### Where things run
 
-- **Claude Code and Codex:** the harness installs the same skills and policy into both. You use them as usual. Agents follow the hb-delivery skill for backlog work, the hb-archon skill when they create, change or validate harness workflows, and the hb-testing skill when they write or review tests.
+- **Claude Code and Codex:** the harness installs the same skills and policy into both. You use them as usual. Agents follow the hb-delivery skill for backlog work, the hb-archon skill when they create, change or validate harness workflows, and the hb-testing skill when they write or review tests. Every build also generates the `hb-guide` skill from the builder's guide, with a map of the installed release and the recovery steps. Agents load it before they work, and `hb guide` prints the same text for people.
 - **Archon:** runs each workflow in its own git worktree, a separate checkout on its own branch, so a run never disturbs your working copy. Its web page shows every run: run `hb ui`, then open <http://localhost:3090>.
 - **Your git remote:** shares the backlog and the task branches between people, machines and agents.
 
@@ -455,6 +455,7 @@ When the setting is on, `harness-adjudicate` gets a `propose-jev` step before th
 ## Where to read more
 
 - [README.md](../README.md): every command and option.
+- `hb guide` prints the agent guide of the active release, the same text as the generated `hb-guide` skill in `skills/hb-guide/` of that release: a map of the installation, the route for improving the harness, and the recovery steps for a refused gate, a blocked run or a stale branch.
 - [docs/workflows.md](workflows.md): each workflow step by step, every way it can end and what to do next.
 - [docs/capabilities.md](capabilities.md): what works where, and how it was checked.
 - [docs/decision-record.md](decision-record.md): why it is built this way.

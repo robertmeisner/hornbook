@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { GUIDE_DIR } from './guide.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
 
@@ -221,7 +222,8 @@ export function readRelease(project, id) {
   // The id can come from a run's own files, so it must name a folder directly under releases.
   if (!/^[\w+-][\w.+-]*$/.test(id) || !exists(path.join(dir, 'release.json'))) return { missing: true };
   const release = readJson(path.join(dir, 'release.json'));
-  if (treeHash(dir, walk(dir).filter((f) => f !== 'release.json' && f !== 'harness.lock.json')) !== release.content) return { mismatch: true };
+  // The built-in guide is left out, as in buildRelease, so a rebuilt guide keeps the same release content.
+  if (treeHash(dir, walk(dir).filter((f) => f !== 'release.json' && f !== 'harness.lock.json' && !f.startsWith(GUIDE_DIR))) !== release.content) return { mismatch: true };
   return { release, dir };
 }
 

@@ -6,6 +6,7 @@ import { LOCK, loadManifest, readProjectManifest, writeProjectManifest } from '.
 import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels } from './models.mjs';
+import { GUIDE_DIR, readGuideSources, renderGuide, usageBlock } from './guide.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
 export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -234,6 +235,26 @@ export function capSteps(text, provider, stepUsd) {
   return lines.join('\n');
 }
 
+// The description: value of a workflow file as one line: plain, quoted or folded. null when none is declared.
+export function workflowDescription(yaml) {
+  const lines = yaml.split('\n');
+  const at = lines.findIndex((l) => /^description:/.test(l));
+  if (at < 0) return null;
+  const raw = lines[at].slice('description:'.length).trim();
+  let text;
+  if (raw === '' || /^[>|][-+]?$/.test(raw)) {
+    const body = [];
+    for (const l of lines.slice(at + 1)) {
+      if (/^\s/.test(l)) body.push(l.trim());
+      else if (l.trim()) break;
+    }
+    text = body.filter(Boolean).join(' ');
+  } else if (raw.startsWith('"')) text = (raw.match(/^"((?:[^"\\]|\\.)*)"/)?.[1] ?? raw).replace(/\\(.)/g, '$1');
+  else if (raw.startsWith("'")) text = (raw.match(/^'((?:[^']|'')*)'/)?.[1] ?? raw).replace(/''/g, "'");
+  else text = raw.replace(/\s+#.*$/, '');
+  return text.trim() || null;
+}
+
 // With a workflow-models.yaml, node lines and per-node skill syntax go into the source before hb_rounds expansion,
 // so every round instance inherits its logical node's provider.
 function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd) {
@@ -241,6 +262,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
   const gates = {};
   const sessions = {};
   const sessionFallbacks = {};
+  const descriptions = {};
   const dir = path.join(releaseDir, 'archon/harness');
   const files = walk(dir).filter((x) => x.endsWith('.yaml'));
   const name = (f) => path.basename(f, '.yaml');
@@ -273,12 +295,14 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
     text = capSteps(text, provider, stepUsd);
     gates[name(f)] = checkGateRules(f, text);
     sessions[name(f)] = checkSessionRules(f, text);
+    descriptions[name(f)] = workflowDescription(text);
     writeFile(path.join(dir, f), text);
   }
-  return { gates, models, sessions, sessionFallbacks };
+  return { gates, models, sessions, sessionFallbacks, descriptions };
 }
 
-export async function buildRelease(dir, { bump, outDir, recovery = false } = {}) {
+// guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
+export async function buildRelease(dir, { bump, outDir, recovery = false, guideSources } = {}) {
   if (bump) bumpVersion(dir, bump);
   const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
   const limits = resolveLimits(manifest.limits);
@@ -355,6 +379,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
   let models;
   let modelSource = null;
   let modelSetIgnored;
+  let descriptions = {};
   if (workflows) {
     // A project's own workflow-models.yaml wins over harness.json modelSet.
     const file = readModels(dir);
@@ -379,13 +404,28 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
     });
     // The installed marker that tells `hb task jev-check` this project turned Jev on.
     if (manifest.jev === true) writeJson(path.join(tmp, 'archon/harness/.shared/jev.json'), { enabled: true });
-    ({ gates, models, sessions, sessionFallbacks } = renderWorkflows(manifest, tmp, {
+    ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, {
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
       releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
     }, mapping, agents, limits.stepUsd));
   }
 
-  const content = treeHash(tmp);
+  // The built-in hb-guide skill has no component: nothing enables, disables or versions it. Its files are left out of
+  // the content hash below, so rebuilding a release with newer guide documents keeps the same release content.
+  if (exists(path.join(tmp, 'skills/hb-guide')) || exists(path.join(tmp, 'claude/hb-guide'))) {
+    throw new Error(`a component already provides hb-guide, which the builder reserves for the agent guide; rename that component's skill or plugin`);
+  }
+  const guideDocs = guideSources ?? readGuideSources();
+  const guide = renderGuide({
+    id, lockFingerprint: lock.fingerprint, builder: { version: builder.version }, components, gates, descriptions,
+    checks: manifest.checks ?? {}, usage: usageBlock(fs.readFileSync(path.join(builderRoot, 'bin/hb.mjs'), 'utf8')),
+  }, guideDocs);
+  writeFile(path.join(tmp, GUIDE_DIR, 'SKILL.md'), guide.skill);
+  if (guideSources) writeFile(path.join(tmp, GUIDE_DIR, 'guide.md'), guide.guide);
+  else copyFile(path.join(builderRoot, 'docs/guide.md'), path.join(tmp, GUIDE_DIR, 'guide.md'));
+  skills['hb-guide'] = { surfaces: agents, reuse: false };
+
+  const content = treeHash(tmp, walk(tmp).filter((f) => !f.startsWith(GUIDE_DIR)));
   writeJson(path.join(tmp, LOCK), lock);
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,

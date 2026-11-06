@@ -10,7 +10,8 @@ import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { spawnSync } from 'node:child_process';
-import { activate, install, readActive, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
+import { activate, install, readActive, readRelease, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
+import { readGuide } from '../src/guide.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
 import { exists } from '../src/util.mjs';
 import { upgrade } from '../src/upgrade.mjs';
@@ -47,6 +48,7 @@ const USAGE = `hb <command> [--project dir]
                                         propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
                                         adjudication: print the proposal; with --digest, confirm it
+  guide                                 print the hb-guide skill for the active release
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
   version`;
@@ -225,6 +227,16 @@ const commands = {
     for (const w of r.ledgerWrites ?? []) console.log(`ledger written during the run: ${w}`);
     if (r.verdict === 'paused') console.log(`paused: open the run in hb ui, then run hb run --check ${r.run} --as <you>`);
     else if (r.verdict !== 'passed') process.exitCode = 1;
+  },
+  // Prints the agent guide the active release carries. The text is the release's copy, not the builder's.
+  async guide() {
+    await recoverRelease(project);
+    const id = readActive(project).release;
+    if (!id) throw new Error('no active release in this project; run hb apply first');
+    const found = readRelease(project, id);
+    if (found.missing) throw new Error(`release ${id} is not installed in ${project}; run hb apply`);
+    if (found.mismatch) throw new Error(`release ${id} fails its content hash; reinstall it with hb install <release-dir>`);
+    process.stdout.write(readGuide(found.dir));
   },
   async ui() { process.exitCode = await serve(project, opts.port); },
   version: () => show({ builder: builderIdentity(), activeHarness: readActive(project).release }),

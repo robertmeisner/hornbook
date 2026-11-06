@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { journals, launchIntegrate, settleLaunch } from '../src/integrate.mjs';
+import { settleFailedLaunch } from '../src/archon.mjs';
 import { sha256 } from '../src/util.mjs';
 
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -104,6 +105,15 @@ test('a launch that produced no run is removed; an ambiguous one is kept, report
   assert.throws(() => settleLaunch(p.dir, b, null, 2), (e) => e.code === 'ambiguous-launch' && e.message.includes(b.file));
   assert.deepEqual(journals(p.dir).map((x) => [x.j.phase, x.j.refusal.code, x.j.refusal.kind]), [['refused', 'ambiguous-launch', 'hold']]);
   assert.equal(code(() => launch(p)), 'run-unfinished');
+});
+
+test('a launch whose Archon child fails to start is removed with its base branch, so it blocks nothing', () => {
+  const p = project();
+  const a = launch(p);
+  settleFailedLaunch(p.dir, { ...a, started: true }, 'harness-integrate', Object.assign(new Error('spawn archon ENOENT'), { syscall: 'spawn archon' }));
+  assert.deepEqual(journals(p.dir), []);
+  assert.equal(bases(p), '');
+  assert.equal(code(() => launch(p)), 'launched');
 });
 
 test('only an unfinished run blocks a new launch; one refused before its intent does not', () => {

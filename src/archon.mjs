@@ -378,10 +378,22 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   try {
     return await startRun(project, workflow, message, { base, integration, launch, branch, noWorktree, task, actor, signals, queryTimeout, pollMs });
   } catch (e) {
-    // A launch whose Archon process never started leaves no run: its journal and base branch go.
-    if (launch?.started === false) try { settleLaunch(project, launch, null, 0); } catch { /* the original error is what matters */ }
+    if (launch) settleFailedLaunch(project, launch, workflow, e);
     throw e;
   }
+}
+
+// A launch that fails before Archon names its run. A child that never started (or failed to spawn) names no run, so its
+// journal and base branch go. Otherwise the runs Archon holds for this launch's message decide it: none removes the
+// record, one binds it so hb run --check can finish it, several keep it for a person. The original error is what matters,
+// so a settle that itself fails is ignored.
+export function settleFailedLaunch(project, launch, workflow, error) {
+  try {
+    if (launch.started === false || error?.syscall?.startsWith('spawn')) return settleLaunch(project, launch, null, 0);
+    const ids = archonJson(project, ['workflow', 'runs', '--limit', '1000']).runs
+      .filter((r) => r.workflow_name === workflow && String(r.user_message ?? '').trim() === launch.message).map((r) => r.id);
+    settleLaunch(project, launch, ids.length === 1 ? ids[0] : null, ids.length);
+  } catch { /* the original error is what matters */ }
 }
 
 async function startRun(project, workflow, message, { base, integration, launch, branch, noWorktree, task, actor, signals, queryTimeout, pollMs }) {

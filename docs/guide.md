@@ -217,6 +217,7 @@ hb task history --task APP-1
 hb task groom
 hb ui
 hb version
+hb clean
 ```
 
 - `list` shows each task and its stage, as a tree: top-level tasks by ordinal, each parent followed by its children, indented two spaces per level, and each parent row ends with `(parent, <done>/<n> children DONE)`. `list --status <stage>` lists only leaf tasks at that stage, flat. With `--json`, each row also has `parent` and `children` (ids).
@@ -225,6 +226,16 @@ hb version
 - `groom` reports tasks that are incomplete, stale, blocked, too big or overlapping. Two claims count as overlapping only while neither task is in VERIFY, ACCEPTANCE or DONE, and only when the overlap blocks; claims that share only exact files outside the exclusive list are not reported. The rule `coarse-paths` reports, for a task at READY or earlier with no active claim, each `paths` entry that covers the whole repository or a whole top-level folder: the root, an entry with `*`, a single folder written with a trailing `/` (`src/`, `.github/`), or a single lowercase name without a `.` (`test`, `components`). Root files such as `README.md`, `LICENSE` or `Makefile`, and deeper entries such as `src/a.mjs` or `components/new-thing/`, are fine. The rules about work (empty sections, open questions, staleness, size, overlap, findings, leases and claims) look at leaf tasks only; `parent-link` and `parent-coverage` look after split tasks (see "Splitting a task").
 - `hb ui` opens the workflow runs. Each loop round shows as its own branch, and rounds that were not needed are marked skipped.
 - `hb version` shows the builder version and the project's active release.
+- `hb clean` lists what old runs left behind and can safely go, and `hb clean --yes` removes exactly that.
+
+Every workflow run leaves a branch and a worktree (a full copy of the project) behind. `hb clean` fetches origin and then only lists: the merged run branches and the task branches of DONE tasks, locally and on origin, and the worktrees of finished runs, with their sizes. It also lists every run or task branch and run worktree it keeps, each with its reason. `hb clean --yes` removes exactly what that listing shows for removal, prints each removal, and reports anything that moved or changed since the listing as failed instead of removing it. It never uses a force option. These are always kept:
+
+- run records and logs: Archon's artifacts, logs and workflow sources, `.harness/runs.jsonl` and `.harness/last-run-*.log`; the backlog points to them as evidence and they are the data for cost studies;
+- the branches of open tasks, the default branch, `hb/backlog`, `hb/keep/*` and every task's baseline and integration branch;
+- any branch with a commit that no kept branch holds;
+- the worktree of a run that is unfinished (running, pending, queued, paused or failed) or that hb has not checked (`hb run --check <run-id>` checks it), a worktree with uncommitted changes, and the branch any remaining worktree has checked out.
+
+Origin branches are removed only when origin is the local remote that `hb init --local-remote` made; on any other remote they are kept. A failed run can still continue, so its worktree stays until `archon workflow abandon <run-id>` finishes the run. `hb run --check` of a run whose worktree was removed still works and reports the worktree as gone. `--json` gives the same result as JSON, and `hb clean --yes` refuses to run inside a workflow run.
 
 After every `hb run` and `hb run --check` that prints a summary, a table on stderr shows what each workflow step used: input (all), which already includes the cached input, cached, non-cached, output and USD. A value Archon did not report shows as `unknown`, never 0, and makes the total row partial. USD appears only where the provider reports it; token counts are not a price. `run-record.json` keeps the same numbers in `tokens`, and a `harness-task` run receipt keeps them as they were when it was first recorded, while a later `hb run --check` shows the current ones. If your `docs/costs.md` has the `<!-- hb:costs:begin -->` and `<!-- hb:costs:end -->` lines, hb then regenerates the per-task and per-run tables between them and leaves the file for you to commit. [What each step used](workflows.md#what-each-step-used) has the details.
 

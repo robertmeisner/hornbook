@@ -1,12 +1,16 @@
-// Jev decisions: one launcher call, request builders for adjudication and acceptance, and answer conversion.
-// Jev reads only what a request carries; nothing here reads or writes the service key.
+// Jev decisions: launcher calls, adjudication requests packed under the limit and merged back, acceptance
+// requests, and answer conversion. Jev reads only what a request carries; nothing here reads or writes the service key.
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
 export const ALIAS = 'jev-latest';
-export const MAX_REQUEST_CHARS = 200_000;
+// An estimate, not a token count. Jev documents a limit of 32,000 tokens for the shared state plus the longest
+// question. This value assumes three characters per token, which is not measured here. The whole request is
+// measured, which leaves some margin over that state and question, but that is not a token guarantee: dense or
+// non-English text can take more than three characters per token, so a request inside this limit can still be refused.
+export const MAX_REQUEST_CHARS = 96_000;
 export const MAX_FILE_CHARS = 20_000;
 export const TIMEOUT_MS = 120_000;
 // A lease records its owner's own deadline: the owner's Jev timeout plus this margin for the work around the call.
@@ -35,12 +39,17 @@ export function timeoutFrom(env = process.env) {
 
 // Calls `node <launcher> decide|decide-images <absolute request> --live`. Exit 2 is an answer whose
 // decisions need review; exit 1, no JSON, a timeout or a spawn failure is a cause the caller falls back on.
+// `started` is false only when no process was spawned, so a missing launcher is not a call.
 export function callJev(route, requestFile, env = process.env, { timeout = timeoutFrom(env), cwd } = {}) {
   const file = launcher(env);
-  if (!fs.existsSync(file)) return { ok: false, cause: `Jev launcher not found at ${file}` };
+  if (!fs.existsSync(file)) return { ok: false, started: false, cause: `Jev launcher not found at ${file}` };
   const res = spawnSync(process.execPath, [file, route, path.resolve(requestFile), '--live'], {
     cwd, env, encoding: 'utf8', timeout, maxBuffer: 1 << 28, windowsHide: true,
   });
+  return { ...answerOf(res, timeout), started: true };
+}
+
+function answerOf(res, timeout) {
   if (res.error?.code === 'ETIMEDOUT' || res.signal) return { ok: false, cause: `Jev did not answer within ${timeout} ms` };
   if (res.error) return { ok: false, cause: `cannot start Jev: ${res.error.message}` };
   let response;
@@ -77,35 +86,42 @@ export function requestSize(request) {
   return JSON.stringify({ ...request, ...(assets && { assets }) }).length;
 }
 
-// findings: [{ receipt, finding, severity, text, source: { ref, text }, candidates: [{ ref, text }] }].
-// The state carries every text Jev may cite, and each choice cites one of its own finding's candidates.
-export function adjudicationRequest({ goal, task, findings }) {
+export const ADJUDICATION_GOAL = 'Propose one disposition (accepted, rejected or deferred) for every open finding, citing the evidence that settles it.';
+
+// findings: [{ index, receipt, finding, severity, text, cites: [{ ref, text }] }]; cites[0] is the task. index is the
+// finding's position in the whole run, so its questions d<i> and c<i> keep their ids in every request and answers merge by id.
+// Each text is sent once: the task in task, every other cited text in evidence, however many findings cite it.
+export function adjudicationRequest({ task, findings }) {
+  const evidence = new Map();
+  for (const f of findings) {
+    for (const c of f.cites) if (c.ref !== task.ref && !evidence.has(c.ref)) evidence.set(c.ref, { ref: c.ref, text: c.text });
+  }
   const state = {
-    goal,
+    goal: ADJUDICATION_GOAL,
     task: { ref: task.ref, text: task.text },
+    evidence: [...evidence.values()],
     findings: findings.map((f) => ({
       receipt: f.receipt,
       finding: f.finding,
       severity: f.severity,
       text: f.text,
-      source: { ref: f.source.ref, text: f.source.text },
-      candidates: f.candidates.map((c) => ({ ref: c.ref, text: c.text })),
+      cites: f.cites.map((c) => c.ref),
     })),
   };
   const questions = {};
-  findings.forEach((f, i) => {
+  for (const f of findings) {
     const key = `${f.receipt}#${f.finding}`;
-    questions[`d${i}`] = {
+    questions[`d${f.index}`] = {
       type: 'choice',
       instructions: `Decide finding ${key}. Choose exactly one disposition: ${Object.entries(DISPOSITIONS).map(([k, v]) => `${k} means ${v}`).join('; ')}.`,
       criteria: { ...DISPOSITIONS },
     };
-    questions[`c${i}`] = {
+    questions[`c${f.index}`] = {
       type: 'choice',
       instructions: `Choose the single reference that best settles finding ${key}. Choose only one of the candidate labels; it is cited as the finding's evidence.`,
-      criteria: Object.fromEntries(f.candidates.map((c) => [c.ref, c.ref])),
+      criteria: Object.fromEntries(f.cites.map((c) => [c.ref, c.ref])),
     };
-  });
+  }
   return { request: { model: ALIAS, state, questions } };
 }
 
@@ -160,11 +176,57 @@ export function toProposalOutput(findings, decisions, { model }) {
   };
 }
 
-export const allSelected = (decisions, count) => Array.from({ length: count }, (_, i) => [`d${i}`, `c${i}`])
-  .flat().every((id) => decisions[id]?.status === 'selected');
+export const needsReview = (decisions, indices) => indices.flatMap((i) => [`d${i}`, `c${i}`])
+  .filter((id) => decisions[id]?.status !== 'selected');
 
-export const needsReview = (decisions, count) => Array.from({ length: count }, (_, i) => [`d${i}`, `c${i}`])
-  .flat().filter((id) => decisions[id]?.status !== 'selected');
+// Packs the findings, in order, into consecutive requests of at most MAX_REQUEST_CHARS. A finding that is over the
+// limit alone is returned instead, so the caller stops before any call. Adding a finding never makes a request
+// smaller, so filling each request in turn is enough.
+export function packFindings({ task, findings }) {
+  const sized = (group) => requestSize(adjudicationRequest({ task, findings: group }).request);
+  const groups = [];
+  for (const f of findings) {
+    const alone = sized([f]);
+    if (alone > MAX_REQUEST_CHARS) return { oversize: { finding: f, size: alone } };
+    const last = groups.at(-1);
+    if (last && sized([...last, f]) <= MAX_REQUEST_CHARS) last.push(f);
+    else groups.push([f]);
+  }
+  return { groups };
+}
+
+// Asks Jev about every finding, in as many consecutive requests as the limit needs, and merges the answers by their
+// own question ids. It stops at the first call that fails or names another model and, with stopOnReview, at the first
+// request that leaves a decision unselected. progress.requests counts the calls started, failed ones included; the caller
+// reads it even when a later step throws. Request and response files are written to dir.
+export function askAdjudication({ task, findings, dir, env = process.env, stopOnReview, progress }) {
+  if (!findings.length) return { ok: false, cause: 'there is no open finding to ask Jev about' };
+  const packed = packFindings({ task, findings: findings.map((f, index) => ({ ...f, index })) });
+  if (packed.oversize) {
+    const { finding: f, size } = packed.oversize;
+    return { ok: false, cause: `finding ${f.receipt}#${f.finding} alone needs ${size} characters, over the limit of ${MAX_REQUEST_CHARS}` };
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  const decisions = {};
+  let model;
+  for (const [k, group] of packed.groups.entries()) {
+    const suffix = k === 0 ? '' : `-${k + 1}`;
+    const indices = group.map((f) => f.index);
+    const requestFile = path.join(dir, `request${suffix}.json`);
+    fs.writeFileSync(requestFile, JSON.stringify(adjudicationRequest({ task, findings: group }).request));
+    const res = callJev('decide', requestFile, env);
+    if (res.started) progress.requests += 1;
+    if (!res.ok) return { ok: false, cause: res.cause };
+    if (typeof res.model !== 'string' || !res.model.trim()) return { ok: false, cause: 'Jev answered without naming its model' };
+    if (model !== undefined && res.model !== model) return { ok: false, cause: `Jev answered with ${res.model} after ${model}; a run uses one model` };
+    model = res.model;
+    fs.writeFileSync(path.join(dir, `response${suffix}.json`), `${JSON.stringify(res.response, null, 2)}\n`);
+    const open = needsReview(res.decisions, indices);
+    if (open.length && stopOnReview) return { ok: false, cause: `Jev needs review on ${open.join(', ')}` };
+    for (const i of indices) for (const id of [`d${i}`, `c${i}`]) decisions[id] = res.decisions[id];
+  }
+  return { ok: true, model, decisions };
+}
 
 export function adjudicationAnswers(findings, decisions) {
   return findings.map((f, i) => {

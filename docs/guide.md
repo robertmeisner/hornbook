@@ -298,6 +298,25 @@ Coordinators run unrelated or low-clash tasks at the same time wherever they can
 - **Running the set:** the coordinator claims the whole proposed set at once, each task under its own `--as` name, and runs each in its own worktree. Grooming and adjudication of tasks that are not yet READY hold no paths, so they run beside the builds.
 - **Integration order:** tasks are integrated one at a time, each straight from its reviewed head through the project's integration step, with no merges between task branches in advance. When a task's integration conflicts because an earlier task landed, its claimant merges the current integration head into the task branch, resolves only the conflicting files, reruns the checks and gets an independent code recheck of the new head; the task then needs the integration recheck the VERIFY gate asks for. A conflict that cannot be resolved without changing the other task's behaviour goes back to the coordinator. The hb-delivery skill's "Work in parallel" step has the full rule.
 
+### The optimisation log
+
+The coordinator chooses how the work runs: which model to use, how many builds run at once, which test rule to follow, how to handle a failed run. The optimisation log records each such option with its measured effect and its evidence, so a choice is checked against runs rather than memory. The log lives on the backlog ledger, so every agent and machine that reads the project sees the same entries.
+
+Each entry has an option, its effect, its evidence (task and run ids, numbers), a status (`works`, `fails` or `unclear`), the dates it was first seen and last confirmed, and, once it becomes one, the rule it became. The commands are:
+
+- `hb task optimise add --option <text> --effect <text> --evidence <text> --status works|fails|unclear --as <actor>`, with optional `--rule <ref>` and `--date YYYY-MM-DD`. It prints the new id, such as `O1`; ids are never reused. An option that matches an active entry's, ignoring case and extra spaces, is refused, and the refusal names that entry and says to confirm it instead. The date defaults to today's UTC date and may not be later than it. `--expect-next <id>` refuses the add unless that id is the next one; use it when a sequence of adds must keep its ids, such as an import of numbered entries.
+- `hb task optimise confirm <id> --evidence <text> --as <actor>`, with optional `--status`, `--effect`, `--rule` and `--date`. The evidence is always kept. A confirmation dated on or after the entry's last confirmation also sets the last-confirmed date and replaces the status, effect or rule it gives; an earlier-dated one changes nothing else. On the same day the later line wins.
+- `hb task optimise archive <id> --reason <text> --as <actor>`. The entry leaves `list`; its lines stay in the ledger with the reason.
+- `hb task optimise list [--json] [--now <iso>]`. It writes nothing. It lists the active entries, highest weight first.
+
+`--as` is required for the three writes; `HB_ACTOR` alone does not count. Each write is one ledger commit.
+
+**The weight** is `0.5` raised to the days since the last confirmation divided by the half-life, counted in whole UTC days and never below zero. An entry loses half its weight every half-life unless it is confirmed again. `list` marks an entry below 0.25 as `re-test or archive`. The log only records: it never archives, promotes or changes a rule, workflow or setting by itself.
+
+**The half-life** is 7 days. A project sets another value with `optimisation.halfLifeDays` in its `harness.json`, a positive number. A profile's value applies unless the project sets its own, and a value that is not a positive number is refused by name, by `hb build` and by `list`. `hb build` writes the value into the release as `bin/optimisation-setting.json`, beside the task script, so changing it changes the release content: rebuilding the same version with a different value is refused, as any content change is, and a new version carries the value. `hb upgrade` activates a new release after such a change and reports nothing newer without one. `list` shows the half-life it uses and where it came from: the active release, or the default when the release sets none.
+
+**Archived entries** stay in `optimisation.jsonl`, at the root of the ledger, with their reason. `list` does not show them, and their ids are not reused. The log does not share entries between projects: an entry from another project is copied, with its evidence, when it applies there.
+
 ### Keeping the harness up to date
 
 ```bash

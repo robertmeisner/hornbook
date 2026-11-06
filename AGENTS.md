@@ -4,7 +4,7 @@ These are the rules for the dev-harness repository. The shipped policy (`compone
 
 ## Workflows are mandatory
 
-Every task is refined with `hb run harness-groom --task <id>`, and every code change, including review repairs, goes through a claimed task and `hb run harness-task`. Outside workflows the coordinator only adjudicates findings, integrates branches, verifies results, builds and activates releases (see Release and use), pushes and publishes (see Publishing), records decisions (including task notes and new tasks for a new binding rule), and updates `docs/costs.md`. A broken workflow is reported and recorded in the task, never silently bypassed. Enforced or tracked by DH-18 and DH-19.
+Every task is refined with `hb run harness-groom --task <id>`, and every code change, including review repairs, goes through a claimed task and `hb run harness-task`. Outside workflows the coordinator only adjudicates findings, integrates branches, verifies results, builds and activates releases (see Release and use), pushes and publishes (see Publishing), records decisions (including task notes and new tasks for a new binding rule), updates `docs/costs.md`, and updates the optimisation log after each batch of acceptances (see Optimisation log). A broken workflow is reported and recorded in the task, never silently bypassed. Enforced or tracked by DH-18 and DH-19.
 
 ## Workflow nodes are bounded
 
@@ -29,6 +29,10 @@ For a task at READY or later, added context goes into Implementation Notes. Edit
 ## Costs
 
 After a batch of workflow runs the coordinator regenerates `docs/costs.md` (time; input split into all, cached and non-cached; output; cost) and commits it with the integration branch, until DH-23 automates it. Tracked by DH-23.
+
+## Optimisation log
+
+After each batch of acceptances the coordinator updates the optimisation log with `hb task optimise` and `--as claude:dh-coordinator`: each option the batch shows, with its evidence (wall time, suite time, review rounds, pass rate and cost from `docs/costs.md`); one or two unclear entries measured a day; entries below weight 0.25 re-tested or archived. An entry that becomes a binding rule moves into this file or a task, and is archived with that reason. A measurement that needs a paid run beyond the accepted work is asked of `human:robert` first. The rule is in the shipped hb-delivery skill's "Optimisation log" section, and the commands in docs/guide.md. Tracked by DH-145.
 
 ## Capturing a new rule
 

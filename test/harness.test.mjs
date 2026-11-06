@@ -528,7 +528,7 @@ test('host run verification blocks undeclared gates and nested stray files', () 
   fs.mkdirSync(path.dirname(tool), { recursive: true });
   fs.copyFileSync(process.execPath, tool);
   const shim = path.join(tmp, 'archon-fixture.cjs');
-  writeFile(shim, `process.stdout.write(${JSON.stringify(JSON.stringify({ working_path: wt, nodes: [{ nodeId: 'done', state: 'completed' }], status: 'completed' }))}); process.exit(0);`);
+  writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(${JSON.stringify(JSON.stringify({ working_path: wt, nodes: [{ nodeId: 'done', state: 'completed' }], status: 'completed' }))}); process.exit(0);`);
   const previous = process.env.NODE_OPTIONS;
   process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
   try {

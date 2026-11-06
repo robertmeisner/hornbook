@@ -44,6 +44,7 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const set = (id, status) => { const s = state(); const r = s.runs.find((x) => x.id === id); if (r) r.status = status; save(s); };
   const out = (o) => fs.writeSync(1, JSON.stringify(o));
   const [sub, id] = process.argv.slice(2);
+  if (path.basename(process.argv[1] ?? '') === 'project') { fs.writeSync(1, '{"projects":[]}'); process.exit(0); }
   fs.appendFileSync(f('argv.jsonl'), JSON.stringify(process.argv.slice(2)) + '\\n');
   if (sub === 'status') {
     if (has('status.fail')) process.exit(1);

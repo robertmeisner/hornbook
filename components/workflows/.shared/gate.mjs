@@ -125,6 +125,7 @@ function startCommit(outDir) {
 // run's own provenance.json, not from origin: an implementer's push moves origin's task branch, and must not fail
 // this check. hb run sets HB_INTEGRATION_BRANCH from the task's integration field (main when empty); a node never sets it.
 function commits(outDir) {
+  if (!outDir) die('usage: commits <run artifacts folder>');
   const start = startCommit(outDir);
   const short = start.slice(0, 7);
   const git = (...a) => spawnSync('git', ['rev-list', ...a], { encoding: 'utf8' });

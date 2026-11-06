@@ -222,6 +222,14 @@ test('a copy of an integration commit made before the run does not fail the chec
   assert.equal(res.stdout.trim(), `1 commit(s) since the run started at ${short(start)}`);
 });
 
+test('commits without a run folder prints its usage instead of throwing', () => {
+  const r = mkRepo();
+  const res = spawnSync(process.execPath, [GATE, 'commits'], { cwd: r.repo, encoding: 'utf8', env: env() });
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /usage: commits <run artifacts folder>/);
+  assert.doesNotMatch(res.stderr, /TypeError/);
+});
+
 test('the empty branch keeps its own message even with an integration branch set', () => {
   const r = mkRepo();
   r.git('checkout', '-q', 'empty');

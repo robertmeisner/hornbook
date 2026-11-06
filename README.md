@@ -125,6 +125,15 @@ hb uninstall
 
 `hb rollback` needs the earlier release in `.harness/releases`. In a fresh clone, go back through git history instead.
 
+Every workflow run leaves a branch and a worktree behind. To see what can go, and then remove it:
+
+```bash
+hb clean          # lists only; it fetches origin and changes nothing else
+hb clean --yes    # removes exactly what the listing shows for removal
+```
+
+`hb clean` lists, each with its reason, the merged run branches (`hb/<workflow>-<digits>`) and task branches of DONE tasks, and the worktrees of finished runs that hb has checked, with their sizes. It also lists every run or task branch and run worktree it keeps. It always keeps run records and logs (Archon's artifacts, logs and workflow sources, `.harness/runs.jsonl`, `.harness/last-run-*.log`), open tasks' branches, branches with commits no kept branch holds, and worktrees of unfinished or unchecked runs or with uncommitted changes. Origin branches are removed only when origin is the local remote that `hb init --local-remote` made. A failed run keeps its worktree until `archon workflow abandon <run-id>` finishes it. `--json` gives the same result as JSON, and `--yes` cannot run inside a workflow run. `hb run --check` of a run whose worktree was removed reports the worktree as gone.
+
 ## Backlog
 
 The backlog lives on its own branch, `hb/backlog`, shared through the project's remote, and is checked out at `backlog/` (excluded from your code branches). Each task is one Markdown file in the Backlog.md format, so you can also view it on a Backlog.md board. Every change is one pushed commit, so several agents can work at once without overwriting each other.

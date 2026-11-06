@@ -109,6 +109,7 @@ test('improvement files one IDEA with its evidence scrubbed, files unclassified 
   // Another filing with the same cause is a duplicate and adds no task.
   const before = taskFiles(project);
   assert.deepEqual(improvement(project, { cause: 'c1', title: 'Another title', noFetch: true }), { filed: false, reason: 'duplicate', task: filed.task });
+  assert.equal(taskFiles(project), before, 'a duplicate creates no task file');
   // A failed Jev call files the idea unclassified, with the fallback marker.
   const unclassified = improvement(project, { cause: 'c5', title: 'T5', env: jev('exit1') });
   assert.equal(unclassified.filed, true);

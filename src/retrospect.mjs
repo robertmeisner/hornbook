@@ -1,6 +1,7 @@
 // The retrospective: after a verified run or a refused one, hb looks for problems it already knows how to spot,
 // keeps a local record of them and files a problem seen twice as an improvement idea. It runs in the hb process,
 // never changes a run's verdict and never throws to its caller.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { oneLine } from '../components/backlog/lib/jev.mjs';
@@ -148,12 +149,14 @@ export function groups(events) {
 const readText = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 const holderOf = (text) => { try { const h = JSON.parse(text ?? ''); return Number.isInteger(h?.pid) ? h : null; } catch { return null; } };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-// hb is synchronous, so a claim this process wrote earlier was left by a call that did not finish: it is not live.
+// A claim whose holder is this process was left by a call that did not finish (hb is synchronous): it is not live.
 const liveHolder = (text) => { const h = holderOf(text); return h && h.pid !== process.pid && alive(h.pid) ? h : null; };
 
 // Claims are numbered files, <cause>.<n>.claim. They are never deleted or rewritten, so a live claim cannot be displaced.
-// A filing takes claim n+1 with an exclusive create: of two processes that want one cause, one wins and the other reports
-// it busy. A claim whose owner has exited without a filed or judged event was interrupted.
+// A filing takes claim n+1 by publishing it whole: the pid is written to a temporary file that is then hard-linked to the
+// claim name, and the link fails when that name exists. So a reader never sees an empty or partial claim, and of two
+// processes that want one cause, one takes the claim and the other reports it busy. A claim whose holder has exited
+// without a filed or judged event was interrupted, and the next filing takes the following number.
 const claimFile = (project, cause, n) => path.join(project, '.harness/retrospective', `${safeCause(cause)}.${n}.claim`);
 
 // The number of the newest claim of a cause; 0 when there is none.
@@ -163,13 +166,20 @@ function newestClaim(project, cause) {
   return n;
 }
 
-// Creates claim n exclusively: false when another process created it first.
+// Publishes claim n: false when claim n already exists.
 function takeClaim(project, cause, n) {
   const file = claimFile(project, cause, n);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  try { fs.writeFileSync(file, `${JSON.stringify({ pid: process.pid, at: new Date().toISOString() })}\n`, { flag: 'wx' }); return true; } catch (e) {
+  const tmp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify({ pid: process.pid, at: new Date().toISOString() })}\n`, { flag: 'wx' });
+  try {
+    fs.linkSync(tmp, file);
+    return true;
+  } catch (e) {
     if (e.code === 'EEXIST') return false;
     throw e;
+  } finally {
+    fs.rmSync(tmp, { force: true });
   }
 }
 
@@ -185,8 +195,10 @@ function draft(f, g) {
 }
 
 // Files each finding's cause that has two or more pieces of evidence. Never throws: a failure goes to errors, and a cause
-// another live process is filing goes to busy. Jev is asked at most once per cause: a claim that was interrupted files
-// without asking again, because its Jev call may already have been made. beforeClaim exists so a test can interleave.
+// another live process is filing goes to busy. Jev is asked until a judged or filed event records its answer, so an
+// attempt that failed before judgement is judged on the retry. The one call whose answer is lost in an interruption
+// may be repeated; the task script's duplicate check runs before Jev, so a filed idea is never asked about again.
+// beforeClaim exists so a test can interleave.
 export function fileImprovements(project, { findings, config, jev = false, runTask, beforeClaim = () => {} }) {
   const res = { filed: [], alreadyOpen: [], upstream: [], busy: [], errors: [] };
   const seen = new Set();
@@ -217,7 +229,7 @@ export function fileImprovements(project, { findings, config, jev = false, runTa
       const file = path.join(project, '.harness/retrospective', `${safeCause(f.cause)}.md`);
       writeFile(file, body(f, now));
       const out = runTask(['improvement', '--title', f.title, '--body', file, '--cause', f.cause, '--run', now.evidence.map((e) => e.evidence).join(','),
-        '--as', 'hb:retrospective', '--json', ...(jev && n === 0 ? ['--judge'] : [])]);
+        '--as', 'hb:retrospective', '--json', ...(jev ? ['--judge'] : [])]);
       const at = new Date().toISOString();
       if (out?.filed || out?.reason === 'duplicate') {
         appendFriction(project, [{ kind: 'filed', cause: f.cause, evidence: out.task, at, detail: out.filed ? 'filed' : 'duplicate' }]);

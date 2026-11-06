@@ -66,8 +66,7 @@ const REQUIRED = [
   ["the binding to Archon's checkout baseline", "Archon's checkout baseline"],
   ['the claimed-task publish rule', 'for a claimed task'],
   ['the no-task rule', 'never published'],
-  ['the retry after a refused publish', 'hb run --check <run-id>'],
-  ['the retry condition', 'once its cause is fixed'],
+  ['the retry after a refused publish', 'retried with `hb run --check <run-id>` once its cause is fixed'],
 ];
 for (const doc of DOCS) {
   test(`${doc} describes the start-commit rule, the claimed-task publish and the retry`, () => {

@@ -232,11 +232,12 @@ function readRecord(file) {
 }
 
 // Publishes a record as a whole file, failing when the name exists (the takeClaim pattern): false when it exists.
-function publishExclusive(file, record) {
+function publishExclusive(file, record, beforeLink = () => {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   fs.writeFileSync(tmp, `${JSON.stringify(record)}\n`, { flag: 'wx' });
   try {
+    beforeLink();
     fs.linkSync(tmp, file);
     return true;
   } catch (e) {
@@ -265,8 +266,9 @@ function outcomeOf(project, cause) {
 
 // { judged } with { verdict, task } or { fallback: true }, or { inFlight: true } while another attempt is asking Jev.
 // ask(request) returns { verdict, task } or null, and a throw counts as null. now is epoch milliseconds; timeoutMs is the Jev
-// timeout this attempt's ask uses, which sets the lease's deadline. beforePublish runs just before this attempt takes the
-// lease, so a test can interleave another attempt at that point.
+// timeout this attempt's ask uses, which sets the lease's deadline. beforePublish runs after this attempt has checked that no
+// lease exists and written its lease under a temporary name, just before the lease is linked in: the point where two
+// attempts race, so a test can interleave another attempt there.
 export function judgeCause(project, cause, { request, ask, now = Date.now(), timeoutMs = TIMEOUT_MS, beforePublish = () => {} }) {
   const settle = (value) => (publishExclusive(judgementPath(project, cause), value)
     ? { judged: value } : { judged: outcomeOf(project, cause) });
@@ -278,9 +280,8 @@ export function judgeCause(project, cause, { request, ask, now = Date.now(), tim
       const l = readRecord(lease);
       return l && inFlight(l, now) ? { inFlight: true } : settle({ fallback: true });
     }
-    beforePublish();
     const until = new Date(now + timeoutMs + LEASE_MARGIN_MS).toISOString();
-    if (publishExclusive(lease, { pending: true, pid: process.pid, at: new Date(now).toISOString(), until })) break;
+    if (publishExclusive(lease, { pending: true, pid: process.pid, at: new Date(now).toISOString(), until }, beforePublish)) break;
   }
   let answer = null;
   try { answer = ask(request); } catch { answer = null; }

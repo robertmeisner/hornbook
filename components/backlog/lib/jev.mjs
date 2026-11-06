@@ -213,3 +213,37 @@ export function improvementAnswers(decisions, questions) {
   const t = decisions.task;
   return { verdict: kind.value, task: t && t.value !== 'none' ? t.value : null, status: kind.status, probability: kind.probability };
 }
+
+// The evidence policy: text the harness records as evidence or sends to Jev passes through scrub or oneLine first, so
+// secrets, absolute paths and e-mail addresses are replaced by <secret>, <path> and <email> before anything is written.
+const SECRETS = [
+  [/\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}/g, '<secret>'],
+  [/\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{16,}/g, '<secret>'],
+  [/\bAKIA[0-9A-Z]{16}\b/g, '<secret>'],
+  [/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, '<secret>'],
+  [/\bAIza[0-9A-Za-z_-]{30,}/g, '<secret>'],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '<secret>'],
+  [/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer <secret>'],
+  [/\b((?:password|passwd|pwd|secret|token|api[_-]?key|credential)s?\s*[:=]\s*)\S+/gi, '$1<secret>'],
+  [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1<secret>@'],
+];
+const PATHS = [
+  [/(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s'"`<>|]*/g, '<path>'],
+  [/\\\\[^\s\\'"`]+\\[^\s'"`]*/g, '<path>'],
+  [/(?<![\w.:/~-])\/[\w.@-]+\/[^\s'"`]*/g, '<path>'],
+  [/~\/[^\s'"`]*/g, '<path>'],
+];
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+
+// Every line of text, with secrets, absolute paths and e-mail addresses replaced.
+export function scrub(text) {
+  let out = String(text ?? '');
+  for (const [re, to] of [...SECRETS, ...PATHS]) out = out.replace(re, to);
+  return out.replace(EMAIL, '<email>');
+}
+
+// The first line of scrubbed text, one line with single spaces and at most max characters: the form evidence takes.
+export function oneLine(text, max = 200) {
+  const first = scrub(text).split(/\r?\n/)[0].replace(/\s+/g, ' ').trim();
+  return first.length > max ? `${first.slice(0, max - 3)}...` : first;
+}

@@ -3,6 +3,8 @@
 // never changes a run's verdict and never throws to its caller.
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { oneLine } from '../components/backlog/lib/jev.mjs';
 import { readActive, readRelease } from './project.mjs';
 import { exists, readJson, writeFile, writeJson } from './util.mjs';
 
@@ -11,14 +13,15 @@ export const MODES = ['off', 'blocked-only', 'always'];
 export const TARGETS = ['project', 'upstream', 'both'];
 const ALLOWED = { retrospective: MODES, file_to: TARGETS };
 
+// The harness-task review cycle runs this many rounds: hb_rounds max in components/workflows/harness-task/harness-task.yaml.
+// A test reads that file and fails when the two differ.
+export const REVIEW_ROUNDS = 3;
 const FINISHED = ['completed', 'failed', 'cancelled'];
 const HISTORY = 20;
 const MIN_HISTORY = 3;
 const FACTOR = 3;
 const SLOW_MS = 15 * 60_000;
 const HEAVY_TOKENS = 1_000_000;
-// A lock older than this is left over from a process that died; Jev answers within 120 seconds.
-const LOCK_STALE_MS = 180_000;
 
 const FRICTION = (p) => path.join(p, '.harness/friction.jsonl');
 const STEPS = (p) => path.join(p, '.harness/steps.jsonl');
@@ -31,7 +34,6 @@ export function improvementConfig(release) {
 export const normalizeCause = (s) => String(s ?? '').toLowerCase().replace(/[0-9]/g, 'n').replace(/[^a-z]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 120).replace(/-+$/, '');
 export const safeCause = (c) => c.replaceAll(':', '-');
 
-const firstLine = (s) => String(s ?? '').trim().split(/\r?\n/)[0];
 const lines = (file) => (exists(file) ? fs.readFileSync(file, 'utf8').split('\n').flatMap((l) => { try { return l.trim() ? [JSON.parse(l)] : []; } catch { return []; } }) : []);
 const append = (file, rows) => {
   if (!rows.length) return;
@@ -54,7 +56,8 @@ const REPRO = {
   'slow-step': 'Run the workflow named in the cause several times, then compare this step\'s duration and input tokens with the median of the earlier runs.',
 };
 
-// [{ detector, cause, title, summary, detail, repro }] for one finished run.
+// [{ detector, cause, title, summary, detail, repro }] for one finished run. Every free-text value passes oneLine first,
+// so no finding, event, file or model request carries a secret, an absolute path or an e-mail address.
 // history(workflow, node) returns the earlier steps of that workflow and node, never the run itself.
 export function detect(record, { artifacts = record.artifacts, history = () => [] } = {}) {
   const found = [];
@@ -62,18 +65,21 @@ export function detect(record, { artifacts = record.artifacts, history = () => [
   const add = (detector, cause, title, summary, detail) => found.push({ detector, cause, title, summary, detail, repro: REPRO[detector] });
   if (nodes['final-gate'] === 'failed') {
     add('final-gate-failed', 'final-gate-failed', 'The final gate of a run failed', 'A run ended with its final gate failed, so its result was not delivered.',
-      firstLine(record.outputs?.['final-gate']) || 'final-gate failed');
+      oneLine(record.outputs?.['final-gate']) || 'final-gate failed');
   }
-  if (record.workflow === 'harness-task' && nodes['review-cycle'] === 'failed') {
-    const rounds = Object.keys(nodes).filter((n) => /^review-r\d+$/.test(n) && nodes[n] === 'completed').length;
-    add('review-cycle-limit', 'review-cycle-limit', 'A review cycle hit its round limit', 'A task run used every review round and the review still had findings.', `${rounds} review round(s) completed`);
+  // The limit is reached only when every configured round completed and the cycle then failed.
+  const roundsDone = Array.from({ length: REVIEW_ROUNDS }, (_, i) => nodes[`review-r${i + 1}`] === 'completed').every(Boolean);
+  if (record.workflow === 'harness-task' && nodes['review-cycle'] === 'failed' && roundsDone) {
+    add('review-cycle-limit', 'review-cycle-limit', 'A review cycle hit its round limit', 'A task run used every review round and the review still had findings.',
+      `${REVIEW_ROUNDS} review rounds completed without approval`);
   }
   if (artifacts) {
     let route = null;
     try { route = readJson(path.join(artifacts, 'jev/route.json'), null); } catch { /* unreadable: no finding */ }
     if (route?.route === 'agent') {
-      const why = normalizeCause(route.cause ?? 'unknown') || 'unknown';
-      add('jev-fallback', `jev-fallback:${why}`, `Jev fell back to the agent: ${why}`, 'A Jev decision could not be made, so the agent decided instead.', firstLine(route.cause ?? 'unknown'));
+      const raw = oneLine(route.cause ?? 'unknown') || 'unknown';
+      const why = normalizeCause(raw) || 'unknown';
+      add('jev-fallback', `jev-fallback:${why}`, `Jev fell back to the agent: ${why}`, 'A Jev decision could not be made, so the agent decided instead.', raw);
     }
   }
   for (const [node, s] of Object.entries(record.steps ?? {})) {
@@ -141,23 +147,44 @@ export function groups(events) {
 // --- filing ---
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// How long a filing waits for a live process that holds the cause's lock before it reports the cause as busy.
+const LOCK_WAIT_MS = 10 * 60_000;
+const readText = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
+const holderOf = (text) => { try { const h = JSON.parse(text); return Number.isInteger(h?.pid) && typeof h.token === 'string' ? h : null; } catch { return null; } };
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
-// One process at a time handles a cause, so Jev is asked at most once per cause. Returns the release function.
-function lockCause(project, cause) {
+// The lock is a file holding { pid, token }. It is linked into place whole, so no reader sees a partial lock.
+function acquire(file, token) {
+  const tmp = `${file}.${token}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, token }));
+  try { fs.linkSync(tmp, file); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; } finally { fs.rmSync(tmp, { force: true }); }
+}
+
+// Moves the lock aside before it is removed, so a lock that another process has just written is never deleted.
+function reclaim(file, text) {
+  const aside = `${file}.${randomUUID()}.gone`;
+  try { fs.renameSync(file, aside); } catch { return; }
+  if (readText(aside) === text) { fs.rmSync(aside, { force: true }); return; }
+  try { fs.linkSync(aside, file); } catch { /* the path was taken again by its new owner, which keeps it */ }
+  fs.rmSync(aside, { force: true });
+}
+
+// Returns the function that releases the lock, or null when a live process still holds it after waitMs. A live owner
+// keeps its lock however old it is; a lock whose owner has gone is reclaimed; a process releases only its own lock.
+function lockCause(project, cause, waitMs = LOCK_WAIT_MS) {
   const file = path.join(project, '.harness/retrospective', `${safeCause(cause)}.lock`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const end = Date.now() + LOCK_STALE_MS;
+  const token = `${process.pid}-${randomUUID()}`;
+  const end = Date.now() + waitMs;
+  let reclaims = 0;
   for (;;) {
-    try {
-      fs.writeFileSync(file, String(process.pid), { flag: 'wx' });
-      return () => fs.rmSync(file, { force: true });
-    } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      let age = 0;
-      try { age = Date.now() - fs.statSync(file).mtimeMs; } catch { continue; }
-      if (age > LOCK_STALE_MS || Date.now() > end) fs.rmSync(file, { force: true });
-      else sleep(100);
-    }
+    if (acquire(file, token)) return () => { if (holderOf(readText(file) ?? '')?.token === token) fs.rmSync(file, { force: true }); };
+    const text = readText(file);
+    const held = text === null ? null : holderOf(text);
+    // A reclaimed lock is retried at once, so a dead owner does not cost the wait; the count bounds a reclaim that keeps failing.
+    if (text !== null && !(held && alive(held.pid)) && reclaims < 5) { reclaims += 1; reclaim(file, text); continue; }
+    if (Date.now() >= end) return null;
+    sleep(100);
   }
 }
 
@@ -172,9 +199,10 @@ function draft(f, g) {
   return [`# ${f.title}`, '', '## Summary', '', f.summary, '', '## Evidence', '', ...evidenceLines(g), '', '## Minimal reproduction', '', f.repro ?? 'See the evidence above.', ''].join('\n');
 }
 
-// Files each finding's cause that has two or more pieces of evidence. Never throws: a failure goes to errors.
-export function fileImprovements(project, { findings, config, jev = false, runTask }) {
-  const res = { filed: [], alreadyOpen: [], upstream: [], errors: [] };
+// Files each finding's cause that has two or more pieces of evidence. Never throws: a failure goes to errors, and a cause
+// another live process is filing goes to busy.
+export function fileImprovements(project, { findings, config, jev = false, runTask, lockWaitMs }) {
+  const res = { filed: [], alreadyOpen: [], upstream: [], busy: [], errors: [] };
   const seen = new Set();
   for (const f of findings) {
     if (seen.has(f.cause)) continue;
@@ -182,7 +210,8 @@ export function fileImprovements(project, { findings, config, jev = false, runTa
     if ((groups(readFriction(project)).get(f.cause)?.evidence.length ?? 0) < 2) continue;
     let unlock = null;
     try {
-      unlock = lockCause(project, f.cause);
+      unlock = lockCause(project, f.cause, lockWaitMs);
+      if (!unlock) { res.busy.push(f.cause); continue; }
       // Read again under the lock: another process may have filed or judged this cause meanwhile.
       const g = groups(readFriction(project)).get(f.cause);
       if (g.filed) { res.alreadyOpen.push({ cause: f.cause, task: g.filed.evidence }); continue; }
@@ -207,7 +236,7 @@ export function fileImprovements(project, { findings, config, jev = false, runTa
         appendFriction(project, [{ kind: 'judged', cause: f.cause, evidence: f.cause, at, detail: `task:${out.task ?? 'none'}` }]);
       } else throw new Error(`unexpected answer from task improvement: ${JSON.stringify(out)}`);
     } catch (e) {
-      res.errors.push(`${f.cause}: ${firstLine(e.message)}`);
+      res.errors.push(`${f.cause}: ${oneLine(e.message)}`);
     } finally { unlock?.(); }
   }
   return res;
@@ -215,36 +244,40 @@ export function fileImprovements(project, { findings, config, jev = false, runTa
 
 // --- entry points ---
 
-const empty = { findings: [], filed: [], alreadyOpen: [], upstream: [] };
+const none = () => ({ findings: [], filed: [], alreadyOpen: [], upstream: [], busy: [] });
 
 function summaryLine(findings, res) {
-  if (res.errors.length) return `retrospective: failed: ${res.errors[0]}`;
-  return [`retrospective: ${findings.length} finding(s)${findings.length ? `: ${findings.map((f) => f.cause).join(', ')}` : ''}`,
+  const head = res.errors.length ? `retrospective: failed: ${res.errors[0]}`
+    : `retrospective: ${findings.length} finding(s)${findings.length ? `: ${findings.map((f) => f.cause).join(', ')}` : ''}`;
+  return [head,
     ...res.filed.map((x) => `filed ${x.task} for ${x.cause}`),
     ...res.alreadyOpen.map((x) => `already open as ${x.task} (${x.cause})`),
+    ...res.busy.map((c) => `${c} is being filed by another process`),
     ...res.upstream.map((p) => `upstream draft ${p}`)].join('; ');
 }
 
-// Runs after a run is verified. Returns { line, findings, filed, alreadyOpen, upstream } and, when nothing ran, skipped.
+// Runs after a run is verified. Returns { line, findings, filed, alreadyOpen, upstream, busy } and, when nothing ran, skipped.
+// A run whose starting release cannot be read has no setting, so nothing is written for it.
 export function afterRun(project, { record, runTask }) {
   try {
-    const config = improvementConfig({ improvement: record.settings?.improvement });
-    if (config.retrospective === 'off') return { line: 'retrospective: off', skipped: 'off', ...empty };
+    if (!record.settings?.improvement) return { line: 'retrospective: skipped; the starting release of this run is not readable', skipped: 'no-release', ...none() };
+    const config = improvementConfig({ improvement: record.settings.improvement });
+    if (config.retrospective === 'off') return { line: 'retrospective: off', skipped: 'off', ...none() };
     // A paused or still active run is looked at only when it has finished, so no partial step joins the history.
-    if (!FINISHED.includes(record.status)) return { line: `retrospective: skipped; run is ${record.status}`, skipped: record.status, ...empty };
+    if (!FINISHED.includes(record.status)) return { line: `retrospective: skipped; run is ${record.status}`, skipped: record.status, ...none() };
     appendSteps(project, record);
     if (config.retrospective === 'blocked-only' && record.verdict !== 'blocked') {
-      return { line: `retrospective: skipped for a ${record.verdict} run (blocked-only)`, skipped: record.verdict, ...empty };
+      return { line: `retrospective: skipped for a ${record.verdict} run (blocked-only)`, skipped: record.verdict, ...none() };
     }
     const findings = detect(record, { history: (wf, node) => history(project, wf, node, record.run) });
     const at = record.completedAt ?? new Date().toISOString();
     appendFriction(project, findings.map((f) => ({ kind: 'run', cause: f.cause, evidence: record.run, at, detail: f.detail })));
-    const res = fileImprovements(project, { findings, config, jev: record.settings?.jev === true, runTask });
-    const out = { line: summaryLine(findings, res), findings, filed: res.filed, alreadyOpen: res.alreadyOpen, upstream: res.upstream, ...(res.errors.length && { errors: res.errors }) };
+    const res = fileImprovements(project, { findings, config, jev: record.settings.jev === true, runTask });
+    const out = { line: summaryLine(findings, res), findings, filed: res.filed, alreadyOpen: res.alreadyOpen, upstream: res.upstream, busy: res.busy, ...(res.errors.length && { errors: res.errors }) };
     if (record.artifacts && exists(record.artifacts)) writeJson(path.join(record.artifacts, 'retrospective.json'), out);
     return out;
   } catch (e) {
-    return { line: `retrospective: failed: ${firstLine(e.message)}`, error: e.message, ...empty };
+    return { line: `retrospective: failed: ${oneLine(e.message)}`, error: oneLine(e.message), ...none() };
   }
 }
 
@@ -260,13 +293,13 @@ export function recordRefusal(project, err, { workflow, task, runTask, now = () 
     if (config.retrospective === 'off') return { skipped: 'off' };
     const at = now().toISOString();
     const cause = `refusal:${code}`;
-    const detail = firstLine(err.message);
-    appendFriction(project, [{ kind: 'refusal', cause, evidence: `${task ?? workflow}@${at}`, at, detail }]);
+    const detail = oneLine(err.message);
+    appendFriction(project, [{ kind: 'refusal', cause, evidence: `${oneLine(task ?? workflow)}@${at}`, at, detail }]);
     const finding = { detector: 'refusal', cause, title: `A run was refused before it started: ${code}`, summary: `hb run refused to start a run with ${code}.`, detail,
       repro: `Start a run in the state the evidence describes; the run is refused with: ${detail}` };
     const res = fileImprovements(project, { findings: [finding], config, jev: found.release.jev === true, runTask });
-    return { line: summaryLine([finding], res), findings: [finding], filed: res.filed, alreadyOpen: res.alreadyOpen, upstream: res.upstream, ...(res.errors.length && { errors: res.errors }) };
+    return { line: summaryLine([finding], res), findings: [finding], filed: res.filed, alreadyOpen: res.alreadyOpen, upstream: res.upstream, busy: res.busy, ...(res.errors.length && { errors: res.errors }) };
   } catch (e) {
-    return { line: `retrospective: failed: ${firstLine(e.message)}`, error: e.message, ...empty };
+    return { line: `retrospective: failed: ${oneLine(e.message)}`, error: oneLine(e.message), ...none() };
   }
 }

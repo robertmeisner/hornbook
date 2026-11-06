@@ -193,8 +193,10 @@ export function verifyRun(project, runId, workflow) {
     checks: readJson(path.join(artifacts, 'checks.json'), null),
     tokens, costUsd: tokens.run.costUsd, startedAt: detail.started_at, completedAt: detail.completed_at,
     spend: { usd: spend.usd, tokens: spend.tokens, nodes: spend.nodes, unmetered: spend.unmetered }, limits, stopped: stopped || null,
-    // The retrospective follows the setting of the release the run started on; an untrusted release gets the defaults.
-    settings: { improvement: improvementConfig(release), jev: release?.jev === true },
+    // The retrospective follows the setting of the release the run started on. Without a starting release that provenance
+    // names and the baseline confirms, the setting is null and the retrospective writes nothing for the run.
+    settings: release && typeof provenance?.release === 'string' && started.problems.length === 0
+      ? { improvement: improvementConfig(release), jev: release.jev === true } : null,
     steps: Object.fromEntries((detail.nodes ?? []).filter((n) => n.state === 'completed').map((n) => {
       const input = n.execution?.spend?.tokens?.value?.input;
       return [n.nodeId, { durationMs: Number.isFinite(n.durationMs) ? n.durationMs : null, inputTokens: Number.isFinite(input) ? input : null, at: n.startedAt ?? detail.started_at ?? null }];

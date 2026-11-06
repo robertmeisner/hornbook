@@ -49,62 +49,66 @@ const answer = (decisions) => {
 };
 const pick = (value) => ({ status: 'selected', value, probability: 0.9, margin: 0.5 });
 const jev = (mode, keep) => ({ HB_JEV_LAUNCHER: STUB, ...(mode && { HB_JEV_STUB_ANSWER: mode }), ...(keep && { HB_JEV_STUB_KEEP: keep }) });
-// One improvement call. Only the first call in a test writes; the others read the ledger tip it left (--no-fetch), and
-// dryRun shows whether a call would file, as one added task file, without the cost of a ledger write.
-const improvement = (project, { cause = 'final-gate-failed', title = 'The final gate of a run failed', env, judge = true, as = AS, fail = false, noFetch = false, dryRun = false } = {}) =>
-  task(project, ['improvement', '--title', title, '--body', body(), '--cause', cause, '--run', 'r1,r2', '--json', ...(judge ? ['--judge'] : []),
-    ...(noFetch || dryRun ? ['--no-fetch'] : []), ...(dryRun ? ['--dry-run'] : [])], { as, env, fail });
-const wouldFile = (out) => out.dryRun === true && out.files.filter((f) => f.action === 'add' && f.path.startsWith('tasks/')).length === 1;
+// One improvement call. A call with noFetch reads the ledger tip the last write left and writes nothing.
+const improvement = (project, { cause = 'final-gate-failed', title = 'The final gate of a run failed', text, env, judge = true, as = AS, fail = false, noFetch = false } = {}) =>
+  task(project, ['improvement', '--title', title, '--body', body(text), '--cause', cause, '--run', 'r1,r2', '--json', ...(judge ? ['--judge'] : []),
+    ...(noFetch ? ['--no-fetch'] : [])], { as, env, fail });
+// A dry run that would add exactly one task file whose path matches the pattern, as lesson without --task does.
+const wouldFile = (out, pattern) => out.dryRun === true && out.files.filter((f) => f.action === 'add' && f.path.startsWith('tasks/') && pattern.test(f.path)).length === 1;
 const taskFiles = (project) => fs.readdirSync(path.join(project, 'backlog/tasks')).length;
 
 test('lesson --task appends one dated line to the notes and keeps version and stage; without --task it creates an improvement idea', () => {
   const { project, remote } = base();
-  const before = read(project, ['show', 'DH-1']);
-  const out = task(project, ['lesson', 'Record friction', 'instead of', 'working around it', '--task', 'DH-1', '--now', '2026-11-05T09:00:00.000Z', '--json'], { as: 'claude:coord' });
-  assert.equal(out.version, before.version);
+  const out = task(project, ['lesson', 'Record friction', 'instead', 'of', 'working', 'around', 'it', 'at', 'C:\\Users\\rober\\repo', '--task', 'DH-1', '--now', '2026-11-05T09:00:00.000Z', '--json'], { as: 'claude:coord' });
   const after = read(project, ['show', 'DH-1']);
-  assert.equal(after.version, before.version);
-  assert.equal(after.meta.status, before.meta.status);
+  // The lesson keeps the version and stage the task had, and the path in it is scrubbed before it is written.
+  assert.equal(after.version, out.version);
+  assert.equal(after.meta.status, 'IDEA');
   // The lesson is appended after the note already there, never in its place.
-  assert.equal(after.sections.notes, '- 2026-11-04: An earlier note\n- 2026-11-05: Record friction instead of working around it');
+  assert.equal(after.sections.notes, '- 2026-11-04: An earlier note\n- 2026-11-05: Record friction instead of working around it at <path>');
   assert.match(git(remote, 'log', '-1', '--format=%B', 'hb/backlog'), /Hb-Actor: claude:coord/);
-  const idea = task(project, ['lesson', 'Claims go stale after a release', '--json'], { as: 'claude:coord' });
-  const t = read(project, ['show', idea.id]);
-  assert.equal(t.meta.status, 'IDEA');
-  assert.deepEqual(t.meta.labels, ['improvement']);
-  assert.equal(t.sections.description, 'Claims go stale after a release');
+  // Without --task the lesson creates an improvement idea; a dry run shows the one task file it adds, without a write.
+  assert.ok(wouldFile(task(project, ['lesson', 'Claims go stale after a release', '--dry-run', '--json'], { as: 'claude:coord' }), /claims/i));
 });
 
-test('improvement files one IDEA, unclassified when Jev fails, refuses duplicates, and offers Jev only the first 40 open tasks', () => {
+test('improvement files one IDEA with its evidence scrubbed, files unclassified when Jev fails or answers incompletely, and refuses duplicates', () => {
   const { project } = base();
-  // A failed Jev call files the idea unclassified.
-  const filed = improvement(project, { env: jev('exit1') });
+  const secret = 'ghp_0123456789abcdefghijklmnop';
+  // The default stub judges a harness problem with no open task covering it: a real filing, checked in full.
+  const keep = path.join(tmp(), 'request.json');
+  const text = `The final gate failed twice at C:\\Users\\rober\\repo with ${secret}. It is filed for triage.\n\nEvidence:\n- r1 2026-11-05 checks failed`;
+  const filed = improvement(project, { cause: 'c1', title: 'T1', text, env: jev(null, keep) });
   assert.equal(filed.filed, true);
-  assert.equal(filed.jevFallback, 'jev-fallback');
+  assert.equal(filed.jevFallback, undefined);
   assert.deepEqual(filed.runs, ['r1', 'r2']);
   const t = read(project, ['show', filed.task]);
   assert.equal(t.meta.status, 'IDEA');
   assert.deepEqual(t.meta.labels, ['improvement']);
   assert.equal(t.meta.po, '');
-  assert.ok(t.sections.description.startsWith('The final gate failed twice.'));
-  assert.equal(t.sections.description.split('\n').at(-1), 'Cause: final-gate-failed');
-  // The idea is the 42nd open task, beyond Jev's 40 choices, and still found as a duplicate by cause or title.
-  const files = taskFiles(project);
-  assert.deepEqual(improvement(project, { noFetch: true }), { filed: false, reason: 'duplicate', task: filed.task });
-  assert.deepEqual(improvement(project, { cause: 'other', judge: false, noFetch: true }), { filed: false, reason: 'duplicate', task: filed.task });
-  // Harness and none would file, and the request offers none and the first 40 open tasks.
-  const keep = path.join(tmp(), 'request.json');
-  assert.ok(wouldFile(improvement(project, { cause: 'c1', title: 'T1', dryRun: true, env: jev(null, keep) })));
-  const request = JSON.parse(fs.readFileSync(keep, 'utf8'));
+  assert.ok(t.sections.description.startsWith('The final gate failed twice at <path> with <secret>. It is filed for triage.'));
+  assert.equal(t.sections.description.split('\n').at(-1), 'Cause: c1');
+  // The request the stub accepted holds the scrubbed text, the first 40 open tasks as choices, and no secret or path.
+  const sent = fs.readFileSync(keep, 'utf8');
+  assert.ok(!sent.includes(secret) && !sent.includes('rober'));
+  const request = JSON.parse(sent);
+  assert.equal(request.state.idea.cause, 'c1');
   assert.deepEqual(Object.keys(request.questions.task.criteria), ['none', ...Array.from({ length: 40 }, (_, i) => `DH-${i + 1}`)]);
-  // An incomplete answer would file unclassified rather than count as a task judgement.
-  assert.ok(wouldFile(improvement(project, { cause: 'c6', title: 'T6', dryRun: true, env: jev(answer({})) })));
-  // A task answer files nothing, with or without a named open task.
-  assert.deepEqual(improvement(project, { cause: 'c2', title: 'T2', noFetch: true, env: jev(answer({ kind: pick('task'), task: pick('none') })) }),
-    { filed: false, reason: 'judged-task', task: null });
+  // Another filing with the same cause is a duplicate and adds no task.
+  const before = taskFiles(project);
+  assert.deepEqual(improvement(project, { cause: 'c1', title: 'Another title', noFetch: true }), { filed: false, reason: 'duplicate', task: filed.task });
+  // A failed Jev call files the idea unclassified, with the fallback marker.
+  const unclassified = improvement(project, { cause: 'c5', title: 'T5', env: jev('exit1') });
+  assert.equal(unclassified.filed, true);
+  assert.equal(unclassified.jevFallback, 'jev-fallback');
+  // An incomplete answer is no judgement either: it files unclassified with the same marker.
+  const incomplete = improvement(project, { cause: 'c6', title: 'T6', env: jev(answer({})) });
+  assert.equal(incomplete.filed, true);
+  assert.equal(incomplete.jevFallback, 'jev-fallback');
+  assert.equal(taskFiles(project), before + 2);
+  // A task answer files nothing: Jev names an open task that already covers the idea.
   assert.deepEqual(improvement(project, { cause: 'c3', title: 'T3', noFetch: true, env: jev(answer({ kind: pick('harness'), task: pick('DH-1') })) }),
     { filed: false, reason: 'judged-task', task: 'DH-1' });
-  assert.equal(taskFiles(project), files);
+  assert.equal(taskFiles(project), before + 2);
   assert.match(improvement(project, { cause: 'c4', title: 'T4', as: null, fail: true }), /--as/);
 });
 

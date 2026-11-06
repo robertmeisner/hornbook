@@ -88,11 +88,14 @@ function stage({ improvement, stub = { improvement: { filed: true, task: 'DH-9' 
   return { p, artifacts, detail };
 }
 
+// hb run --check of the staged run, as a separate process.
+const checkRun = ({ p, detail }) => spawnSync(process.execPath, [HB, 'run', '--check', RUN, '--as', 'claude:tester', '--project', p], {
+  cwd: p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: detail, HB_ACTOR: '' },
+});
+
 test('hb run --check writes retrospective.json and prints the summary field; a task script that exits 1 changes neither verdict nor exit code', () => {
   const { p, artifacts, detail } = stage({ improvement: { retrospective: 'always', file_to: 'project' }, stub: { improvement: 'exit1' } });
-  const res = spawnSync(process.execPath, [HB, 'run', '--check', RUN, '--as', 'claude:tester', '--project', p], {
-    cwd: p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: detail, HB_ACTOR: '' },
-  });
+  const res = checkRun({ p, detail });
   assert.equal(res.status, 0, res.stderr);
   const summary = JSON.parse(res.stdout);
   assert.equal(summary.verdict, 'passed');
@@ -106,6 +109,14 @@ test('hb run --check writes retrospective.json and prints the summary field; a t
   assert.equal(args[0], 'improvement');
   assert.equal(args[args.indexOf('--run') + 1], `old-2,${RUN}`);
   assert.equal(args[args.indexOf('--as') + 1], 'hb:retrospective');
+});
+
+test('a blocked run keeps verdict blocked and exit code 1 when the task script exits 1', () => {
+  const blocked = stage({ improvement: { retrospective: 'always', file_to: 'project' }, stub: { improvement: 'exit1' }, gate: 'failed' });
+  const res = checkRun(blocked);
+  assert.equal(res.status, 1, res.stderr);
+  assert.equal(JSON.parse(res.stdout).verdict, 'blocked');
+  assert.match(res.stderr, /retrospective: failed:/);
 });
 
 // verifyRun against the stand-in Archon, in this process, then the retrospective with a recording task runner.

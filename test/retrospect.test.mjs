@@ -311,21 +311,31 @@ test('a process waiting for a cause reads the record again once it holds the loc
 const { fileImprovements } = await import(${JSON.stringify(mod)});
 const runTask = () => { fs.appendFileSync(${JSON.stringify(calls)}, 'x'); return { filed: true, task: 'DH-6' }; };
 const f = { cause: 'final-gate-failed', title: 't', summary: 's.', repro: 'r' };
-fs.writeSync(1, 'ready\\n');
+// Says "blocked" once its own lock attempt is refused: by then its first read of the record is done.
+const write = fs.writeFileSync;
+let told = false;
+fs.writeFileSync = (file, data, opts) => {
+  try { return write(file, data, opts); } catch (e) {
+    if (e.code === 'EEXIST' && String(file).endsWith('.lock') && !told) { told = true; fs.writeSync(1, 'blocked\\n'); }
+    throw e;
+  }
+};
 fs.writeSync(1, JSON.stringify(fileImprovements(${JSON.stringify(p)}, { findings: [f], config: { retrospective: 'always', file_to: 'project' }, runTask })));`;
-  const result = await new Promise((resolve) => {
+  const out = await new Promise((resolve) => {
     const c = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
-    let out = '';
+    let text = '';
     c.stdout.on('data', (d) => {
-      out += d;
-      // The other process finishes: it records the filed idea, then lets the lock go.
-      if (out.startsWith('ready\n') && fs.existsSync(lock)) {
+      text += d;
+      // Only once the child waits on the lock does the other process finish: it records the filed idea, then lets the lock go.
+      if (text.startsWith('blocked\n') && fs.existsSync(lock)) {
         appendFriction(p, [{ kind: 'filed', cause: 'final-gate-failed', evidence: 'DH-5', at: 'z', detail: 'filed' }]);
         fs.rmSync(lock);
       }
     });
-    c.on('close', () => resolve(JSON.parse(out.slice('ready\n'.length))));
+    c.on('close', () => resolve(text));
   });
+  assert.ok(out.startsWith('blocked\n'), `the child never waited on the lock: ${out}`);
+  const result = JSON.parse(out.slice('blocked\n'.length));
   assert.ok(!fs.existsSync(calls), 'the waiting process called the task runner');
   assert.deepEqual(result, { filed: [], alreadyOpen: [{ cause: 'final-gate-failed', task: 'DH-5' }], upstream: [], errors: [] });
 });

@@ -51,10 +51,12 @@ test('lesson --task appends one dated line to the notes and keeps version and st
   const before = read(project, ['show', 'DH-1']);
   const out = task(project, ['lesson', 'Record friction', 'instead of', 'working around it', '--task', 'DH-1', '--now', '2026-11-05T09:00:00.000Z', '--json'], { as: 'claude:coord' });
   assert.equal(out.version, before.version);
+  // A second lesson is appended after the first, never in its place.
+  task(project, ['lesson', 'A second lesson', '--task', 'DH-1', '--now', '2026-11-06T09:00:00.000Z'], { as: 'claude:coord' });
   const after = read(project, ['show', 'DH-1']);
   assert.equal(after.version, before.version);
   assert.equal(after.meta.status, before.meta.status);
-  assert.equal(after.sections.notes, '- 2026-11-05: Record friction instead of working around it');
+  assert.equal(after.sections.notes, '- 2026-11-05: Record friction instead of working around it\n- 2026-11-06: A second lesson');
   assert.match(git(remote, 'log', '-1', '--format=%B', 'hb/backlog'), /Hb-Actor: claude:coord/);
   const idea = task(project, ['lesson', 'Claims go stale after a release', '--json'], { as: 'claude:coord' });
   const t = read(project, ['show', idea.id]);

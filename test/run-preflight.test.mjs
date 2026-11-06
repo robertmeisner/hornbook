@@ -115,7 +115,8 @@ test('a stale task branch with no own commits offers release-and-claim-again bef
   assert.match(msg, new RegExp(`origin's ${BRANCH} holds harness rel-A, but this project's active harness is rel-B`));
   assert.match(msg, /has no commits of its own, so release it and claim again/);
   assert.match(msg, /A released task needs the PO's approval again/);
-  assert.match(msg, /A merge keeps the old claim baseline, so the review would also cover commits from before this batch/);
+  assert.match(msg, /A merge keeps the old claim baseline; the commits which came in with the merge are left out of the review:/);
+  assert.doesNotMatch(msg, /would also cover commits from before/);
   assert.ok(msg.indexOf(`hb task ready ${ID}`) < msg.indexOf(`hb task release ${ID}`));
   assert.ok(msg.indexOf(`hb task release ${ID}`) < msg.indexOf(`hb task claim ${ID}`));
   assert.ok(msg.indexOf(`hb task claim ${ID}`) < msg.indexOf(`Or merge origin/main`));
@@ -177,10 +178,14 @@ test('matching releases pass with the task message, the task branch as base and 
   assert.equal(base, BRANCH);
   assert.equal(integration, 'main');
   assert.match(message, new RegExp(`^Backlog task ${ID} \\(version f{12}\\): Stub task`));
+  // The review range line follows the batch baseline line and names the integration branch.
+  assert.match(message, /\nBatch baseline: [0-9a-f]{40}\nReview range: origin\/main\.\.\.HEAD\n/);
   // A named integration branch is returned as it is, and an absent one is refused.
   fx = setup({ integration: 'release' });
   git(fx.project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`, 'main:refs/heads/release');
-  assert.equal(stale(fx.project).integration, 'release');
+  const named = stale(fx.project);
+  assert.equal(named.integration, 'release');
+  assert.match(named.message, /\nReview range: origin\/release\.\.\.HEAD\n/);
 });
 
 test('a --no-worktree run refreshes origin/<integration> before Archon starts', () => {

@@ -171,14 +171,16 @@ const records = (f) => [...walk(path.join(f.root, 'archon')).map((x) => `archon/
   ...fs.readdirSync(path.join(f.project, '.harness')).filter((x) => x === 'runs.jsonl' || x.startsWith('last-run-')).map((x) => `${x} ${hashFile(path.join(f.project, '.harness', x))}`)];
 
 // One listing per fixture, shared by (a), (b), (c), (h) and then (d), which removes on the same fixture: the state
-// before and after, and the plan as --json prints it. (d) checks that the CLI prints exactly these listings.
+// before and after `hb clean --json` without --yes, through the CLI, and the plan it printed. (d) checks that the
+// CLI's --yes run prints exactly these listings.
 const listings = new Map();
 function listing(fixture) {
   if (!listings.has(fixture)) {
     const f = fixture();
     const before = state(f);
-    const out = plan(f);
-    listings.set(fixture, { f, before, after: state(f), out });
+    const r = hb(f, ['--json']);
+    assert.equal(r.status, 0, r.stderr);
+    listings.set(fixture, { f, before, after: state(f), out: r.out });
   }
   return listings.get(fixture);
 }
@@ -221,9 +223,12 @@ describe('hb clean lists what is safe to remove', () => {
   });
 
   test('(c) without --yes nothing changes but the fetch; the listing has one line per item and a total', () => {
+    // listing() ran the CLI without --yes on both fixtures: branches, origin's refs, worktrees and files are unchanged.
     for (const fixture of [branchesFixture, worktreesFixture]) {
-      const { before, after } = listing(fixture);
+      const { before, after, out } = listing(fixture);
       assert.deepEqual(after, before);
+      assert.ok(out.remove.length > 0);
+      assert.deepEqual([out.removed, out.failed], [[], []]);
     }
     const text = formatClean(listing(worktreesFixture).out);
     assert.equal(text.split('\n').length, 18);

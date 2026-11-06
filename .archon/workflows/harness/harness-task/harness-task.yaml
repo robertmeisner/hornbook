@@ -2,12 +2,12 @@ name: harness-task
 description: Plan, design review, implement until checks pass, then review, fix and re-review in a bounded loop, final gate. Use for substantive repository changes; not for questions.
 provider: claude
 model: opus
-effort: max
+effort: high
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.24 2494722f030ed4c821694cb1a70ecf29749242a365cefa076cf0bd20e0b26f1e
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.26 0e6c1449916a21ae358053d74d0cc9f95e9ce909f368f21f4bdc97787b0f9d30
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
 
   - id: plan
@@ -145,7 +145,7 @@ nodes:
     model: "haiku"
     effort: max
     when: "$review-r1.output.verdict == 'changes'"
-    context: { resume: implement }
+    context: fresh
     maxBudgetUsd: 10
     prompt: |
       Task: $ARGUMENTS
@@ -223,7 +223,7 @@ nodes:
     model: "haiku"
     effort: max
     when: "$review-r2.output.verdict == 'changes'"
-    context: { resume: implement }
+    context: fresh
     maxBudgetUsd: 10
     prompt: |
       Task: $ARGUMENTS
@@ -301,7 +301,7 @@ nodes:
     model: "haiku"
     effort: max
     when: "$review-r3.output.verdict == 'changes'"
-    context: { resume: implement }
+    context: fresh
     maxBudgetUsd: 10
     prompt: |
       Task: $ARGUMENTS
@@ -331,7 +331,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.24 2494722f030ed4c821694cb1a70ecf29749242a365cefa076cf0bd20e0b26f1e
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.26 0e6c1449916a21ae358053d74d0cc9f95e9ce909f368f21f4bdc97787b0f9d30
       node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"

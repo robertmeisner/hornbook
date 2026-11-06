@@ -1,6 +1,6 @@
 {
   "name": "dev-harness",
-  "version": "0.12.22",
+  "version": "0.12.24",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -11,7 +11,7 @@
   "archon": {
     "provider": "claude",
     "model": "opus",
-    "effort": "high"
+    "effort": "max"
   },
   "components": {
     "ds": {
@@ -19,6 +19,6 @@
     }
   },
   "improvement": { "retrospective": "always", "file_to": "project" },
-  "modelSet": "mix",
+  "modelSet": null,
   "jev": true
 }

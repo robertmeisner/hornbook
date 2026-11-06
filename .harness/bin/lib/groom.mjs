@@ -1,4 +1,4 @@
-// Deterministic grooming rules. Each rule returns findings for one task.
+// Deterministic grooming rules. Each rule returns findings for one task; a leafOnly rule skips parent tasks.
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,7 +9,7 @@ const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY',
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
 
 export const BUILTIN = [
-  { id: 'missing-ready-items', check: (t, b) => {
+  { id: 'missing-ready-items', leafOnly: true, check: (t, b) => {
     if (STAGE[b.derived(t.id).stage] >= STAGE.READY) return [];
     const empty = NORMATIVE_SECTIONS.filter((k) => (SECTIONS[k].list ? !t.sections[k].length : !t.sections[k])).map((k) => SECTIONS[k].title);
     return empty.length ? [`empty sections: ${empty.join(', ')}`] : [];
@@ -24,18 +24,18 @@ export const BUILTIN = [
     if (sentences > 5 || first.length > 700) problems.push(`the opening summary is long (${sentences} sentences); keep it to two to four`);
     return problems;
   } },
-  { id: 'material-questions', check: (t) => {
+  { id: 'material-questions', leafOnly: true, check: (t) => {
     const n = openQuestions(t).filter((q) => q.material).length;
     return n ? [`${n} material question(s) open`] : [];
   } },
-  { id: 'stale', check: (t, b, c) => {
+  { id: 'stale', leafOnly: true, check: (t, b, c) => {
     const d = b.derived(t.id);
     if (!ACTIVE.has(d.stage) && d.stage !== 'REFINING') return [];
     const last = (b.receipts.get(t.id) ?? []).at(-1)?.at ?? t.meta.updated_date ?? t.meta.created_date;
     const limit = c.staleDays ?? 14;
     return last && days(last, b.now) > limit ? [`no activity for ${Math.floor(days(last, b.now))} days`] : [];
   } },
-  { id: 'blocked-without-next', check: (t) => (t.meta.condition === 'BLOCKED' && !t.meta.next ? ['BLOCKED without a next action'] : []) },
+  { id: 'blocked-without-next', leafOnly: true, check: (t) => (t.meta.condition === 'BLOCKED' && !t.meta.next ? ['BLOCKED without a next action'] : []) },
   { id: 'dependency-not-done-or-cycle', check: (t, b) => {
     const d = b.derived(t.id);
     if (d.cycle) return ['dependency cycle'];
@@ -46,7 +46,7 @@ export const BUILTIN = [
     const same = [...b.tasks.values()].filter((x) => x.id !== t.id && x.meta.ordinal === t.meta.ordinal).map((x) => x.id);
     return same.length ? [`ordinal ${t.meta.ordinal} also used by ${same.join(', ')}`] : [];
   } },
-  { id: 'oversized', check: (t, b, c) => {
+  { id: 'oversized', leafOnly: true, check: (t, b, c) => {
     const ac = t.sections.acceptance.length, steps = t.sections.plan.split('\n').filter((l) => /^\s*(\d+\.|-)\s/.test(l)).length;
     const maxAc = c.maxCriteria ?? 15, maxSteps = c.maxPlanSteps ?? 20;
     return ac > maxAc || steps > maxSteps ? [`${ac} criteria and ${steps} plan steps; consider splitting`] : [];
@@ -55,7 +55,7 @@ export const BUILTIN = [
     const { chars, budget, over } = taskSize({ ...t, title: t.meta.title }, hb);
     return over && b.derived(t.id).stage !== 'DONE' ? [`run text is ${chars} characters, over the budget of ${budget}; split or tighten it before its next run`] : [];
   } },
-  { id: 'overlap', check: (t, b, c) => {
+  { id: 'overlap', leafOnly: true, check: (t, b, c) => {
     const mine = pathClaim(b, t.id);
     if (!mine) return [];
     const { exclusive } = parallelSettings(c);
@@ -73,7 +73,7 @@ export const BUILTIN = [
       return key === '' || star || /^[^/]+\/+$/.test(s) || /^[a-z][^/.]*$/.test(key);
     }).map((raw) => `${raw} covers a whole folder; list the files the task changes and adds`);
   } },
-  { id: 'ready-invalidated', check: (t, b) => {
+  { id: 'ready-invalidated', leafOnly: true, check: (t, b) => {
     const { valid } = countedReceipts(b, t.id);
     const approved = valid.filter((r) => r.type === 'po-decision' && r.outcome === 'approve').at(-1);
     return approved && approved.taskVersion !== t.version ? ['changed since the PO approved it'] : [];
@@ -82,22 +82,41 @@ export const BUILTIN = [
     const d = b.derived(t.id);
     return t.meta.status !== d.stage ? [`status says ${t.meta.status}, receipts derive ${d.stage}`] : [];
   } },
-  { id: 'unadjudicated-findings', check: (t, b) => {
+  { id: 'unadjudicated-findings', leafOnly: true, check: (t, b) => {
     const g = b.derived(t.id).gates.flatMap((x) => x.reasons).filter((r) => r.startsWith('unadjudicated'));
     return g;
   } },
-  { id: 'expired-lease', check: (t, b, c) => {
+  { id: 'expired-lease', leafOnly: true, check: (t, b, c) => {
     const lease = b.lease(t.id);
     return lease?.expired ? [`lease of ${lease.actor} expired at ${lease.expires}`] : [];
   } },
-  { id: 'superseded-claim', check: (t, b) => b.derived(t.id).superseded.map((f) => `${f} lost to the first claim`) },
+  { id: 'superseded-claim', leafOnly: true, check: (t, b) => b.derived(t.id).superseded.map((f) => `${f} lost to the first claim`) },
   { id: 'ignored-receipts', check: (t, b) => b.derived(t.id).ignored.map((x) => `${x.receipt} ignored: ${x.reason}`) },
-  { id: 'claim-without-activity', check: (t, b, c) => {
+  { id: 'claim-without-activity', leafOnly: true, check: (t, b, c) => {
     const lease = b.lease(t.id);
     if (!lease) return [];
     const { valid } = countedReceipts(b, t.id);
     const claimAt = valid.filter((r) => r.type === 'claim').at(-1)?.order ?? -1;
     return valid.some((r) => r.order > claimAt && (r.actor?.id === lease.actor || r.claimant === lease.actor)) ? [] : [`${lease.actor} claimed it and has recorded nothing since`];
+  } },
+  { id: 'parent-link', check: (t, b) => {
+    const found = b.linkProblems.filter((p) => p.task === t.id).map((p) => p.message);
+    const deps = t.meta.dependencies ?? [];
+    if (b.children.has(t.id)) {
+      if (deps.length) found.push(`dependencies of a parent are ignored; move them to its children: ${deps.join(', ')}`);
+      const lease = b.lease(t.id);
+      if (lease) found.push(`claimed by ${lease.actor} before it became a parent; release the claim`);
+    }
+    const loop = b.parentLoops.get(t.id);
+    if (loop && !b.children.has(t.id)) for (const dep of deps) if (b.parentLoops.get(dep) === loop) found.push(`dependency ${dep} forms a loop with parent links (${loop.join(', ')}); it is treated as a cycle`);
+    return found;
+  } },
+  // A split loses nothing when every promise of the parent names the child that delivers it.
+  { id: 'parent-coverage', check: (t, b) => {
+    const kids = b.children.get(t.id);
+    if (!kids) return [];
+    if (!t.sections.acceptance.length) return ['no acceptance criteria: list each promise as a criterion naming the child that delivers it'];
+    return t.sections.acceptance.flatMap((c, i) => ((c.text.match(/\b[A-Z][A-Z0-9]*-\d+\b/g) ?? []).some((x) => kids.includes(x)) ? [] : [`criterion #${i + 1} names no child: ${c.text.slice(0, 80)}`]));
   } },
 ];
 
@@ -165,6 +184,8 @@ export const pathHolders = (model) => byOrdinal(model).flatMap((t) => {
 // A null actor is an agent from the pool. Returns the files shared with holders: [{ path, with }].
 export function claimChecks(model, t, actor, holders, exclusive) {
   const id = t.id;
+  const kids = model.children.get(id);
+  if (kids) throw refuse(`${id} is a parent task; claim one of its children: ${kids.join(', ')}`);
   const d = model.derived(id);
   if (!d.claim && STAGE[d.stage] >= STAGE.VERIFY) throw refuse(`${id} is ${d.stage}; finished work needs no claim`);
   const ready = d.gates.find((g) => g.into === 'READY');

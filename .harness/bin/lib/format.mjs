@@ -21,7 +21,7 @@ export const SECTIONS = {
 export const NORMATIVE_SECTIONS = ['description', 'scope', 'excluded', 'acceptance', 'dod', 'plan'];
 export const NORMATIVE_FIELDS = ['po', 'owner', 'coordinator', 'implementer', 'dependencies', 'baseline', 'integration', 'environment', 'paths', 'permissions'];
 const LIST_FIELDS = new Set(['dependencies', 'labels', 'references', 'paths']);
-const FIELD_ORDER = ['id', 'title', 'status', 'created_date', 'updated_date', 'labels', 'dependencies', 'references', 'ordinal',
+const FIELD_ORDER = ['id', 'parent_task_id', 'title', 'status', 'created_date', 'updated_date', 'labels', 'dependencies', 'references', 'ordinal',
   'po', 'owner', 'coordinator', 'implementer', 'condition', 'next', 'baseline', 'integration', 'environment', 'paths', 'permissions'];
 
 // --- YAML subset: scalars, quoted strings, flow and block lists ---

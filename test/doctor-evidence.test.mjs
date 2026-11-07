@@ -6,7 +6,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { verifyRun } from '../src/archon.mjs';
 import { doctor, printDoctor, rtkHookReport, rtkVersion } from '../src/doctor.mjs';
-import { pipedKind } from '../src/evidence.mjs';
+import { countStep, pipedKind } from '../src/evidence.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { treeHash, writeFile, writeJson } from '../src/util.mjs';
 
@@ -273,14 +273,21 @@ test('RTK is optional: a hook that names a missing RTK gives an unknown version 
   assert.doesNotThrow(() => text(report));
 });
 
-test('R1: a Skill call outside the release is named by its plain name; an unsafe Skill input is counted and never echoed', () => {
+test('R1: a Skill call outside the release is named as called, plain or namespaced; an unsafe Skill input is counted and never echoed', () => {
   const rows = [A('k1', [skill('k1', 'user-skill')]), A('k2', [skill('k2', 'ext:other.name')]), A('k3', [skill('k3', `bad ${MARKER}`)])];
   const w = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { plan: step('claude', ['sk-s']) }) }, sessions: { 'sk-s': rows } });
   const report = check(w);
   const line = report.evidence.find((e) => e.workflow === 'harness-task').steps[0].line;
-  assert.equal(line, 'plan (claude): shell 0, rewritten 0, piped 0 (rewritten part 0, of which partly 0; raw 0), unmatched hook 0, skills other.name, user-skill, other skill calls 1.');
+  assert.equal(line, 'plan (claude): shell 0, rewritten 0, piped 0 (rewritten part 0, of which partly 0; raw 0), unmatched hook 0, skills ext:other.name, user-skill, other skill calls 1.');
   assert.equal(text(report).includes(MARKER), false);
   assert.equal(JSON.stringify(report).includes(MARKER), false);
+});
+
+test('R1: two namespaces of the same plain name are told apart; a name with more than one namespace is counted, not shown', () => {
+  const rows = [A('n1', [skill('n1', 'plugin-one:review')]), A('n2', [skill('n2', 'plugin-two:review')]), A('n3', [skill('n3', 'a:b:c')])];
+  const counts = countStep(rows);
+  assert.deepEqual(counts.skills, ['plugin-one:review', 'plugin-two:review']);
+  assert.equal(counts.otherSkillCalls, 1);
 });
 
 test('R2: a resumed step whose source transcript has an unreadable line is boundary unknown, never counted from copies', () => {

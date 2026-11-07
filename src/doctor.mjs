@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { archonProjects, todaySpend } from './archon.mjs';
+import { personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
 import { spendLine } from './limits.mjs';
 import { readActive, readLedger, readLocal, releasePath, verify } from './project.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
@@ -134,6 +135,11 @@ export function projectWarnings(projects, { roots, exists: present }) {
   });
 }
 
+// One warning per file that lists Archon worktree entries whose folder is gone. hb reports them and never edits the file.
+export function gitConfigWarnings(counts) {
+  return counts.filter((c) => c.count > 0).map(({ origin, count }) => `${count} stale Archon worktree entr${count === 1 ? 'y' : 'ies'} in ${origin}; hb never edits this file, remove those lines yourself`);
+}
+
 export function doctor(project) {
   const active = readActive(project);
   const ledger = readLedger(project);
@@ -147,6 +153,8 @@ export function doctor(project) {
     const roots = [os.tmpdir(), process.env.HB_TEST_TMP, path.join(userHome(), '.dev-harness', 'test-tmp'), path.join(os.homedir(), '.dev-harness', 'test-tmp')];
     report.warnings.push(...projectWarnings(archonProjects(project), { roots: roots.filter(Boolean), exists }));
   } catch (e) { report.archonProjects = { unavailable: e.message.split('\n')[0].trim() }; }
+  try { report.warnings.push(...gitConfigWarnings(staleSafeDirectories(personalFiles(process.env)))); }
+  catch (e) { report.warnings.push(`the Git settings could not be read for Archon worktree entries: ${e.message.split('\n')[0].trim()}`); }
   if (!active.release) return report;
   if (!exists(path.join(releasePath(project, active.release), 'release.json'))) {
     report.warnings.push(`active release ${active.release} is missing; rebuild required`);

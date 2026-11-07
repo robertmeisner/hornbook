@@ -403,6 +403,19 @@ Archon lists every folder it has registered as a project in its Web UI, and each
 
 Archon 0.13.2 has no command to remove a project, so removal happens in the Web UI. A later `hb run --check` reads only Archon's current record, so once you remove a leftover, the run's verdict can change to `passed`. The verdict the run got first stays in `.harness/runs.jsonl` as a record. A run stopped by a signal records nothing until its first `hb run --check`, so a leftover removed before that check is never seen.
 
+### Archon worktree entries in your Git settings
+
+Archon registers each new worktree as a `safe.directory` entry. Without the harness it writes that entry into your own global Git config. On Windows those rewrites can make unrelated Git commands fail with a permission error, and the file fills with entries for folders that no longer exist. So a run that hb starts gives Archon a harness file instead:
+
+- The harness is `archon-<id>.gitconfig` in `.dev-harness/git` under your hb home, `~/.dev-harness/git` by default. It has one `[include]` section per personal file: the XDG `git/config` first, then `~/.gitconfig`, or the file `GIT_CONFIG_GLOBAL` names if you set one. Identity, credentials and settings therefore still come from your files. Archon's new entries go into the harness, and each set of personal files has a harness of its own, so runs with other settings never change each other's. A missing personal file gets no section.
+- hb never writes or removes a line in your files. A run refuses to start, before Archon does, when one of your files, or a file it includes, lists the same folder twice or has an empty `safe.directory` line. The message names the file and the value, and you remove that line yourself.
+- Writes to the harness take `<harness>.lock` and wait up to 10 seconds for another process to finish. A run that still finds the lock refuses and names it. hb deletes only a lock it created itself; when no run is going and a lock stays behind, delete it by hand.
+- The home folder is `HOME` when it is set, else `HOMEDRIVE` and `HOMEPATH`, else `USERPROFILE`, the order Git uses. A `/c/...` form of `HOME` (Git Bash) is read as `C:/...`.
+- Git 2.32 or later is needed, for `GIT_CONFIG_GLOBAL`. The version is an estimate from the Git release notes; it was tested with Git 2.56 only.
+- `git config --global --get` does not follow `[include]` sections, so a script that reads your identity or settings that way can miss values that come from an included file. `git config --global --includes --get` (or `--list`) follows them.
+- `hb doctor` prints one `warn` line for each personal file that lists Archon worktree entries whose folder is gone, with the count and the hint that hb never edits the file. It prints nothing when every count is zero.
+- The harness does not cover processes hb does not start: `hb ui` (which starts `archon serve`), runs started from its pages, and runs started by hand still write to your files, as before.
+
 ### Choosing the model for each step
 
 By default, every AI step of every workflow runs on the provider, model and effort set under `archon` in `harness.json`. An optional `workflow-models.yaml` in the project root, next to `harness.json`, picks them per step instead. You can then, for example, have a model from another vendor review the work, or give an easy step a cheaper model. Without the file, nothing changes. The file is not merged from `extends` profiles.

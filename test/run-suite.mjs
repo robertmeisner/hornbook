@@ -1,6 +1,9 @@
-// npm test for this repository: node --test on the test files, with the cap for the active builds (DH-143).
+// npm test for this repository: node --test on the test files, with the cap for the active builds (DH-143). Each test
+// process gets an isolated home, XDG and hb folders and an empty global Git config (DH-156), so no test reads the person's.
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { activeBuilds, testConcurrency } from '../components/workflows/.shared/test-concurrency.mjs';
 
@@ -13,6 +16,28 @@ export function suiteArgs({ cores, active }) {
 // A suite killed by a signal, or one that cannot start, fails the run.
 export const exitCodeOf = (result) => (result.error || result.status === null ? 1 : result.status);
 
+export const testRoot = (env, home) => (env.HB_TEST_TMP ? path.resolve(env.HB_TEST_TMP) : path.join(home, '.dev-harness', 'test-tmp'));
+
+// The environment of a test process: its own home, XDG and hb folders and an empty global Git config, all under dir.
+// HB_TEST_REAL_HOME is the account's profile: os.homedir() follows an overridden HOME, the account's home does not.
+export function isolatedEnv(env, dir) {
+  const home = path.join(dir, 'iso-home');
+  const xdg = path.join(dir, 'iso-xdg');
+  const hbHome = path.join(dir, 'iso-hb-home');
+  const gitConfig = path.join(dir, 'iso-gitconfig');
+  for (const d of [home, xdg, hbHome]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(gitConfig, '');
+  return {
+    ...env,
+    HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg, HB_HOME: hbHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1',
+    HB_TEST_TMP: path.dirname(dir), HB_TEST_REAL_HOME: env.HB_TEST_REAL_HOME || realHome(),
+  };
+}
+
+function realHome() {
+  try { return os.userInfo().homedir; } catch { return os.homedir(); }
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let active;
   try {
@@ -22,7 +47,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exitCode = 1;
   }
   if (active !== undefined) {
-    const res = spawnSync(process.execPath, suiteArgs({ cores: os.availableParallelism(), active }), { stdio: 'inherit' });
-    process.exitCode = exitCodeOf(res);
+    const root = testRoot(process.env, os.homedir());
+    fs.mkdirSync(root, { recursive: true });
+    const dir = fs.mkdtempSync(path.join(root, 'run-'));
+    try {
+      const res = spawnSync(process.execPath, suiteArgs({ cores: os.availableParallelism(), active }), { stdio: 'inherit', env: isolatedEnv(process.env, dir) });
+      process.exitCode = exitCodeOf(res);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
+    }
   }
 }

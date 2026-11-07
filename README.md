@@ -42,7 +42,7 @@ git push
 
 Teammates install `hb`, clone, and run `hb sync`. It rebuilds the release that matches the clone's commit, installs the tools and adds the machine-local entries. Plugins load after they accept the Claude Code workspace trust dialog, because Claude Code skips repository plugins in folders it does not trust. Codex needs the project trusted, and `/hooks` review for the RTK hook.
 
-On one machine, Archon registers one clone per remote. A second clone needs its own `ARCHON_HOME`. A probe, scratch or test run that starts Archon sets its own `ARCHON_HOME` too, because the project it registers would otherwise show in your Archon Web UI. `hb run` blocks a run that registers a project while it goes, and `hb doctor` lists the projects left behind; [Archon projects and probes](docs/guide.md#archon-projects-and-probes) has the details.
+On one machine, Archon registers one clone per remote, and a run hb starts keeps its worktree entries out of your own Git config: it reads a harness file that includes your files. A second clone needs its own `ARCHON_HOME`. A probe, scratch or test run that starts Archon sets its own `ARCHON_HOME` too, because the project it registers would otherwise show in your Archon Web UI. `hb run` blocks a run that registers a project while it goes, and `hb doctor` lists the projects left behind; [Archon projects and probes](docs/guide.md#archon-projects-and-probes) has the details.
 
 ## Extend it
 
@@ -123,7 +123,7 @@ hb uninstall
 
 `hb update` re-resolves remote versions and prints the lock diff. `hb uninstall` removes harness-owned content, keeps files you edited and reports them, and leaves `harness.json` and the lock.
 
-`hb doctor` also lists the Archon projects whose folder is missing or lies in a temporary folder, the leftovers of probe and scratch runs, with the action for each: remove it in the Archon Web UI, and give the run that registered it its own `ARCHON_HOME`.
+`hb doctor` also lists the Archon projects whose folder is missing or lies in a temporary folder, the leftovers of probe and scratch runs, with the action for each: remove it in the Archon Web UI, and give the run that registered it its own `ARCHON_HOME`. It also counts the Archon worktree entries in your Git settings whose folder is gone, per file; hb never edits those files. A run gives Archon a harness Git config that includes your own files and takes the new entries itself, so your files are not written by runs hb starts; see [Archon worktree entries](docs/guide.md#archon-worktree-entries-in-your-git-settings).
 
 `hb rollback` needs the earlier release in `.harness/releases`. In a fresh clone, go back through git history instead.
 

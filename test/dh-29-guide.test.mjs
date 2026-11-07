@@ -190,11 +190,14 @@ test('workflowDescription reads a plain, single-quoted or double-quoted value on
 
 test('workflowDescription reads the block, continued, escaped and anchored forms YAML allows, on one line', () => {
   assert.equal(workflowDescription('description: >-\n  line one\n  line two\nnext: x\n'), 'line one line two');
-  assert.equal(workflowDescription('description: |\n  line one\n  line two\nnext: x\n'), 'line one line two');
+  assert.equal(workflowDescription('description: |\n  line one\n  line two\nnext: x\n'), 'line one\nline two');
+  assert.equal(workflowDescription('description: |\n  first\n\n  second\nnext: x\n'), 'first\n\nsecond');
+  assert.equal(workflowDescription('description: first\n\n  second\nnext: x\n'), 'first\nsecond');
+  assert.equal(workflowDescription("description: 'one\n\n  two'\n"), 'one\ntwo');
   assert.equal(workflowDescription('description:\n  block text\nnext: x\n'), 'block text');
   assert.equal(workflowDescription('description: first\n  second\nnext: x\n'), 'first second');
   assert.equal(workflowDescription("description: 'one\n  two'\n"), 'one two');
-  assert.equal(workflowDescription('description: "a\\nb"\n'), 'a b');
+  assert.equal(workflowDescription('description: "a\\nb"\n'), 'a\nb');
   assert.equal(workflowDescription('description: "tab\\there"\n'), 'tab\there');
   assert.equal(workflowDescription('description: "\\x41\\u00e9\\\\\\""\n'), 'Aé\\"');
   assert.equal(workflowDescription('description: &a !!str text\n'), 'text');
@@ -469,6 +472,42 @@ test('DH29-01: a run whose baseline ledger recorded an older guide still passes 
   assert.deepEqual(ledgerProblems(found.release, found.dir, baseline), []);
   const changed = { ...baseline, files: { ...baseline.files, '.claude/skills/my-skill/SKILL.md': 'f'.repeat(64) } };
   assert.deepEqual(ledgerProblems(found.release, found.dir, changed), ['.claude/skills/my-skill/SKILL.md']);
+});
+
+test('DH29-01: a baseline ledger with no built-in guide copies is reported, and a component-provided hb-guide is compared in full', async () => {
+  const dir = copyOf(base.dir);
+  const release = buildOf(dir);
+  install(dir, release.dir);
+  const baseline = readLedger(dir);
+  const guideKeys = Object.keys(baseline.files).filter((k) => k.includes('/hb-guide/'));
+  const found = readRelease(dir, releaseOf(release).id);
+  const without = { ...baseline, files: Object.fromEntries(Object.entries(baseline.files).filter(([k]) => !guideKeys.includes(k))) };
+  assert.deepEqual(ledgerProblems(found.release, found.dir, without).sort(), [...guideKeys].sort());
+
+  const legacy = path.join(tmp, `legacy-ledger-${++n}`);
+  fs.cpSync(release.dir, legacy, { recursive: true });
+  const rel = releaseOf({ dir: legacy });
+  rel.skills['hb-guide'] = { surfaces: ['claude'], component: 'mine', reuse: false };
+  rel.content = treeHash(legacy, walk(legacy).filter((f) => f !== 'release.json' && f !== 'harness.lock.json'));
+  writeJson(path.join(legacy, 'release.json'), rel);
+  const other = copyOf(base.dir);
+  install(other, legacy);
+  const ledger = readLedger(other);
+  const legacyFound = readRelease(other, rel.id);
+  assert.deepEqual(ledgerProblems(legacyFound.release, legacyFound.dir, ledger), []);
+  const key = Object.keys(ledger.files).find((k) => k.startsWith('.claude/skills/hb-guide/'));
+  assert.ok(key, 'the legacy guide is in the ledger');
+  assert.deepEqual(ledgerProblems(legacyFound.release, legacyFound.dir, { ...ledger, files: { ...ledger.files, [key]: 'f'.repeat(64) } }), [key]);
+});
+
+test('DH29-04: a description keeps its paragraph break in its row, and the row stays one bullet', async () => {
+  const copy = path.join(tmp, `workflows-${++n}`);
+  fs.cpSync(components('workflows'), copy, { recursive: true });
+  const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description: .*\n/m, 'description: |\n  Proves the gates.\n\n  A second paragraph.\n'));
+  const skill = skillOf(await buildRelease(guideProject({ workflowsPath: copy })));
+  assert.ok(skill.includes('- `harness-selftest`: Proves the gates.\n  \n  A second paragraph. Gates: '), 'the paragraph break is kept');
+  assert.match(skill, /A second paragraph\. Gates: .*Run: `hb run harness-selftest`\./);
 });
 
 test('AC14: a release built before the built-in guide still hashes every file, including its guide folder', async () => {

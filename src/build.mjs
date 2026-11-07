@@ -250,6 +250,13 @@ function quoted(s) {
       if (q === "'" && s[i + 1] === "'") { out += "'"; i++; continue; }
       return { text: out, next: i + 1 };
     }
+    if (c === '\n') { // a raw line break folds as in plain text: a space, or a newline for each empty line
+      out = out.replace(/[ \t]+$/, '');
+      let breaks = 0;
+      while (/[ \t\n]/.test(s[i + 1] ?? '')) { i++; if (s[i] === '\n') breaks++; }
+      out += breaks ? '\n'.repeat(breaks) : ' ';
+      continue;
+    }
     if (q === "'" || c !== '\\') { out += c; continue; }
     const e = s[++i];
     if (e === '\n') { while (s[i + 1] === ' ' || s[i + 1] === '\t') i++; continue; }
@@ -267,9 +274,22 @@ function quoted(s) {
   return null;
 }
 
-// The description: value of a workflow file, as YAML reads it, on one line. Plain, quoted and block scalars are read,
-// and line breaks in them become spaces; a flow collection or an alias is refused, since it is not a string. null when
-// none is declared or the value is empty or null.
+// YAML folds one line break between two lines of text into a space; each empty line between them is a line break.
+function foldLines(lines) {
+  let out = '';
+  let breaks = 0;
+  for (const l of lines) {
+    if (l === '') { breaks++; continue; }
+    out += breaks ? '\n'.repeat(breaks) : out ? ' ' : '';
+    out += l;
+    breaks = 0;
+  }
+  return out;
+}
+
+// The description: value of a workflow file, as YAML reads it: plain, quoted and block scalars, with the line breaks
+// YAML keeps. A flow collection or an alias is refused, since it is not a string. null when none is declared or the
+// value is empty or null.
 // shortcut: no YAML parser in the builder, so only the description key is read; upgrade if a workflow needs more.
 export function workflowDescription(yaml, file = 'workflow') {
   const lines = yaml.split('\n');
@@ -290,7 +310,9 @@ export function workflowDescription(yaml, file = 'workflow') {
   if (/^[|>]/.test(text)) {
     const [header, ...body] = text.split('\n');
     if (!/^[|>][0-9+-]*\s*(#.*)?$/.test(header)) fail('unsupported block header');
-    value = body.map((l) => l.trim()).filter(Boolean).join(' ');
+    const indent = Math.min(...body.filter((l) => l.trim()).map((l) => l.match(/^ */)[0].length));
+    const lines = body.map((l) => (l.trim() ? l.slice(indent) : ''));
+    value = header[0] === '|' ? lines.join('\n') : foldLines(lines.map((l) => l.trim()));
   } else if (text[0] === '"' || text[0] === "'") {
     const got = quoted(text);
     if (!got) fail('unterminated quote or unsupported escape');
@@ -299,9 +321,9 @@ export function workflowDescription(yaml, file = 'workflow') {
   } else {
     if (/^[[{*]/.test(text)) fail('a flow collection or alias is not a string');
     plain = true;
-    value = text.split('\n').map((l) => l.replace(/(^|\s)#.*$/, '').trim()).filter(Boolean).join(' ');
+    value = foldLines(text.split('\n').map((l) => l.replace(/(^|\s)#.*$/, '').trim()));
   }
-  value = value.replace(/\s*\n\s*/g, ' ').trim();
+  value = value.trim();
   // Only an unquoted null is YAML's null; the quoted string "null" is text.
   return value === '' || (plain && /^(~|null|Null|NULL)$/.test(value)) ? null : value;
 }

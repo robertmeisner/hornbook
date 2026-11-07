@@ -3,6 +3,14 @@ import path from 'node:path';
 import { exists, git, run, sha256, storeDir, treeHash, walk } from './util.mjs';
 
 const repoUrl = (s) => s.url ?? `https://github.com/${s.repo}`;
+export const EXACT = /^\d+\.\d+\.\d+$/;
+export const COMMIT = /^[0-9a-f]{40}$/;
+// An exact pin names one release (x.y.z) or one full commit; anything else is a range or no pin.
+function exactPin(source) {
+  if (source.commit !== undefined) return { commit: source.commit };
+  return EXACT.test(source.constraint ?? '') ? { version: source.constraint } : null;
+}
+const sameRepo = (a, b) => ['repo', 'url', 'path'].every((k) => a[k] === b[k]);
 
 const compareVersions = (a, b) => {
   const [x, y] = [a, b].map((v) => v.split('.').map(Number));
@@ -23,12 +31,14 @@ export function latestStable(refs, constraint) {
   return best ? tags[best] : null;
 }
 
-export function pinRemote(source) {
+// A commit pin is taken as it is: no lookup, so a moving upstream branch changes nothing.
+export function pinRemote(id, source) {
+  if (source.commit !== undefined) return { tag: null, version: source.commit.slice(0, 12), commit: source.commit };
   const url = repoUrl(source);
   const refs = run('git', ['ls-remote', '--tags', url]).stdout;
   const stable = latestStable(refs, source.constraint);
   if (stable) return stable;
-  if (source.constraint) throw new Error(`${url}: no stable release matches ${source.constraint}`);
+  if (source.constraint) throw new Error(`${id}: ${url}: no stable release matches ${source.constraint}`);
   const commit = run('git', ['ls-remote', url, 'HEAD']).stdout.split(/\s/)[0];
   return { tag: null, version: commit.slice(0, 12), commit };
 }
@@ -86,16 +96,22 @@ async function fetchText(url) {
   return res.text();
 }
 
-async function resolveTool(c, pinned) {
+const moved = (id, locked, now) => `${id} ${locked.version}: tag ${locked.tag} moved from ${locked.commit} to ${now.commit}; refusing the moved release; to take another release, change source.constraint`;
+
+// `locked` is the lock entry of an exact pin: a refresh must reproduce its commit and asset hashes or refuse.
+async function resolveTool(id, c, pinned, locked) {
   if (pinned) return pinned;
   const url = repoUrl(c.source);
   const stable = latestStable(run('git', ['ls-remote', '--tags', url]).stdout, c.source.constraint);
-  if (!stable) throw new Error(`${url}: no stable release`);
+  if (!stable) throw new Error(`${id}: ${url}: no stable release`);
+  if (locked && stable.commit !== locked.commit) throw new Error(moved(id, locked, stable));
   const sums = await fetchText(`${url}/releases/download/${stable.tag}/${c.checksums ?? 'checksums.txt'}`);
   const assets = {};
   for (const [platform, name] of Object.entries(c.assets)) {
     const sum = sums.split('\n').map((l) => l.trim().split(/\s+\*?/)).find((p) => p[1] === name)?.[0];
     if (!sum) throw new Error(`${c.source.repo} ${stable.tag}: no checksum for ${name}`);
+    const lockedSum = locked?.assets?.[platform]?.sha256;
+    if (lockedSum !== undefined && lockedSum !== sum) throw new Error(`${id} ${stable.version}: ${name} sha256 is ${sum} in the release and ${lockedSum} in the lock; refusing the changed asset`);
     assets[platform] = { name, sha256: sum };
   }
   return {
@@ -109,23 +125,26 @@ async function resolveTool(c, pinned) {
 }
 
 // Returns the lock entry; a pinned remote entry is reused unless `refresh` is set.
-const sourceKey = (s) => Object.fromEntries(['type', 'repo', 'url', 'path', 'constraint'].filter((k) => s[k] !== undefined).map (k => [k, s[k]]));
+const sourceKey = (s) => Object.fromEntries(['type', 'repo', 'url', 'path', 'constraint', 'commit'].filter((k) => s[k] !== undefined).map((k) => [k, s[k]]));
 
 export async function resolveComponent(id, c, pinned, refresh = false) {
   const source = sourceKey(c.source);
   const keep = !refresh && pinned && JSON.stringify(pinned.source) === JSON.stringify(source) ? pinned : undefined;
-  if (c.kind === 'tool') return { kind: c.kind, ...(await resolveTool(c, keep)) };
+  const exact = exactPin(c.source);
+  const locked = pinned && exact && sameRepo(pinned.source, source) && (exact.version ? pinned.version === exact.version : pinned.commit === exact.commit) ? pinned : undefined;
+  if (c.kind === 'tool') return { kind: c.kind, ...(await resolveTool(id, c, keep, locked)) };
   if (c.source.type === 'local') return { kind: c.kind, ...resolveLocal(c) };
-  const pin = keep ?? pinRemote(c.source);
+  const pin = keep ?? pinRemote(id, c.source);
+  if (locked && pin.commit !== locked.commit) throw new Error(moved(id, locked, pin));
   const snapshot = snapshotGit(c.source, pin.commit);
   const root = c.source.path ? path.join(snapshot, c.source.path) : snapshot;
   const files = selectFiles(root, c.include);
   if (!files.length) throw new Error(`${id}: nothing selected from ${pin.commit}`);
   const hash = treeHash(root, files);
   // A constraint change can land on the same tree; a repo or path change selects a different one.
-  const sameTree = pinned && pinned.commit === pin.commit && ['repo', 'url', 'path'].every((k) => pinned.source[k] === source[k])
+  const sameTree = pinned && pinned.commit === pin.commit && sameRepo(pinned.source, source)
     && JSON.stringify(pinned.include ?? null) === JSON.stringify(c.include ?? null);
-  if (sameTree && pinned.treeSha256 !== hash) throw new Error(`${id}: pinned treeSha256 mismatch`);
+  if (sameTree && pinned.treeSha256 !== hash) throw new Error(`${id} ${pin.version}: pinned treeSha256 mismatch (${hash} found, ${pinned.treeSha256} locked)`);
   return {
     kind: c.kind,
     source,

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { resolveLimits } from './limits.mjs';
 import { modelSets } from './models.mjs';
-import { pinRemote, snapshotGit } from './resolve.mjs';
+import { COMMIT, EXACT, pinRemote, snapshotGit } from './resolve.mjs';
 import { exists, readJson, writeJson } from './util.mjs';
 
 export const MANIFEST = 'harness.json';
@@ -10,6 +10,8 @@ const KINDS = new Set(['plugin', 'skills', 'workflows', 'policy', 'tool', 'backl
 const GIT = 'git:';
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 const SHA = /^[0-9a-f]{40}$/;
+const builderRoot = path.resolve(import.meta.dirname, '..');
+const PROFILES = path.join(builderRoot, 'profiles');
 
 function absolutize(components, baseDir) {
   for (const c of Object.values(components)) {
@@ -27,7 +29,24 @@ function checkOptimisation(o) {
   }
 }
 
-const builderRoot = path.resolve(import.meta.dirname, '..');
+// The shipped profiles pin every outside component, so an update is an edit of its pin. Checked per file, before
+// the merge, so a project's own override cannot hide a range in the profile it extends.
+export function checkShippedPins(file, components) {
+  const where = path.relative(builderRoot, file).split(path.sep).join('/');
+  for (const [id, c] of Object.entries(components)) {
+    if (!c?.source || c.source.type === 'local') continue;
+    const s = c.source;
+    const fail = (msg) => { throw new Error(`${where}: ${id}: ${msg}`); };
+    if (s.type === 'github-release' && s.commit !== undefined) fail(`commit "${s.commit}" is for a git source; a release is pinned by source.constraint alone, so remove source.commit`);
+    if (s.commit !== undefined && s.constraint !== undefined) fail(`constraint "${s.constraint}" and commit "${s.commit}" both pin this source; keep the constraint for a release tag or the commit for a source without tags`);
+    if (s.commit !== undefined) {
+      if (!COMMIT.test(s.commit)) fail(`commit "${s.commit}" is not 40 lowercase hex characters; set source.commit to the full commit id`);
+    } else if (!EXACT.test(s.constraint ?? '')) {
+      const pin = s.constraint === undefined || s.constraint === null ? 'has no pin' : `constraint "${s.constraint}" is not one exact version`;
+      fail(`${pin}; set source.constraint to one exact version x.y.z${s.type === 'github-release' ? '' : ', or source.commit to a full commit id for a source without release tags'}`);
+    }
+  }
+}
 
 function resolveExtends(ref, baseDir) {
   const file = ref.startsWith('hb:') ? path.join(builderRoot, 'profiles', ref.slice(3)) : path.resolve(baseDir, ref);
@@ -76,7 +95,9 @@ export function parseGitRef(text) {
 // Merge order is base first, then the extending project; components merge by id.
 // A git base is used at the commit its lock entry pins. refresh re-resolves every git base; a reference with no pin is pinned.
 export function loadManifest(projectDir, { refresh = false } = {}) {
-  const pins = readJson(path.join(projectDir, LOCK), {}).bases ?? {};
+  // The lock is read only when a git base is loaded, so a build with no git base never parses it.
+  let pinsRead;
+  const pinsOf = () => (pinsRead ??= readJson(path.join(projectDir, LOCK), {}).bases ?? {});
   const bases = {};
   // A repeated link is named with the links from its first appearance, so the message reads A -> B -> A.
   const link = (chain, id, label) => {
@@ -89,7 +110,8 @@ export function loadManifest(projectDir, { refresh = false } = {}) {
     const next = link(chain, JSON.stringify([url, constraint, sub]), ref);
     let file;
     try {
-      const pin = refresh || !pins[ref] ? pinRemote({ url, constraint }) : pins[ref];
+      const pins = refresh ? {} : pinsOf();
+      const pin = !pins[ref] ? pinRemote(ref, { url, constraint }) : pins[ref];
       if (!SHA.test(pin.commit ?? '') || typeof pin.version !== 'string') throw new Error('the pinned commit is not a 40-character SHA; run hb update');
       bases[ref] = { version: pin.version, tag: pin.tag ?? null, commit: pin.commit };
       file = path.join(snapshotGit({ url }, pin.commit), sub ?? '', MANIFEST);
@@ -102,6 +124,8 @@ export function loadManifest(projectDir, { refresh = false } = {}) {
   const load = (file, chain, from) => {
     const raw = readJson(file);
     if ('bases' in raw) throw new Error(`${MANIFEST}: bases is written by hb into ${LOCK}; remove it`);
+    const rel = path.relative(PROFILES, file);
+    if (rel && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel)) checkShippedPins(file, raw.components ?? {});
     const tb = raw.testBudget;
     if ('testBudget' in raw && (tb === null || typeof tb !== 'object' || Array.isArray(tb))) throw new Error(`${MANIFEST}: testBudget must be an object`);
     if ('optimisation' in raw) checkOptimisation(raw.optimisation);
@@ -158,6 +182,11 @@ export function validate(m) {
     if (!['git', 'local', 'github-release'].includes(c.source?.type)) fail(`${id}: unknown source type`);
     if (c.kind === 'tool' && c.source.type !== 'github-release') fail(`${id}: tools need a github-release source`);
     if (c.source.type === 'github-release' && !c.assets) fail(`${id}: assets required`);
+    if (c.source.commit !== undefined) {
+      if (c.source.type !== 'git') fail(`${id}: commit is for a git source`);
+      if (c.source.constraint !== undefined) fail(`${id}: constraint and commit both pin one source; keep one`);
+      if (!COMMIT.test(c.source.commit)) fail(`${id}: commit "${c.source.commit}" is not 40 lowercase hex characters`);
+    }
   }
   if (m.modelSet != null) {
     if (typeof m.modelSet !== 'string') fail('modelSet must be a set name or null');

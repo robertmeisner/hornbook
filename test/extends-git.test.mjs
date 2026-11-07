@@ -18,11 +18,11 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const HB = path.join(repoRoot, 'bin', 'hb.mjs');
 const component = (name) => path.join(repoRoot, 'components', name);
 const json = (data) => `${JSON.stringify(data, null, 2)}\n`;
-const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' });
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
 const headOf = (repo, rev = 'HEAD') => git(repo, 'rev-parse', `${rev}^{commit}`).trim();
 const ref = (bare, constraint = '1.2') => `git:${bare}@${constraint}`;
 const lockOf = (dir) => fs.readFileSync(path.join(dir, LOCK), 'utf8');
-const hb = (cwd, ...args) => spawnSync(process.execPath, [HB, ...args], { cwd, encoding: 'utf8', env: process.env });
+const hb = (cwd, ...args) => spawnSync(process.execPath, [HB, ...args], { cwd, encoding: 'utf8', env: process.env, windowsHide: true });
 const pass = () => ({ ok: true, results: [] });
 let n = 0;
 let base;
@@ -45,7 +45,7 @@ function fastImport(bare, commits) {
     if (c.tag) s += `reset refs/tags/${c.tag}\nfrom :${i + 1}\n`;
     return `${s}\n`;
   }).join('');
-  execFileSync('git', ['fast-import', '--quiet'], { cwd: bare, input: stream, encoding: 'utf8', stdio: 'pipe' });
+  execFileSync('git', ['fast-import', '--quiet'], { cwd: bare, input: stream, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
 }
 
 // A remote is a bare repository; each commit goes on main unless it names another branch.

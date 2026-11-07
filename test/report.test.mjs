@@ -140,7 +140,7 @@ function buildReportFixture() {
     line('r-an1', 'passed', 'rel-an', AT(1)), line('r-an2', 'passed', 'rel-an', AT(2)), line('r-an3', 'blocked', 'rel-an', AT(3)),
     line('r-codex', 'passed', 'rel-codex', AT(4)), line('r-codex2', 'paused', 'rel-codex', AT(5)),
     line('r-ds', 'passed', 'rel-ds', AT(6)), line('r-unknown', 'passed', 'rel-unknown', AT(7)),
-    line('r-old', 'blocked', 'rel-an', AT(-2)), { run: 'r-noat', verdict: 'passed', release: 'rel-an' },
+    line('r-old', 'blocked', 'rel-an', AT(-2)), { run: 'r-noat', verdict: 'paused', release: 'rel-an' },
   ];
   fs.mkdirSync(path.join(project, '.harness'), { recursive: true });
   fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${lines.map((l) => JSON.stringify(l)).join('\n')}\nnot json at all\n`);
@@ -286,6 +286,13 @@ test('numbers: --since includes and excludes a Done item and window runs', async
   assert.deepEqual(excluded.numbers[0], { id: 'Runs', outcome: '0', result: '0 passed, 0 blocked, 0 paused' });
 });
 
+test('numbers: a paused run-log line with no at is outside every window', async () => {
+  const { project } = fixture();
+  // The fixture's r-noat line is paused without an at; even a window past every dated line leaves it out.
+  const { numbers } = await panel(project, { since: AT(-100) });
+  assert.deepEqual(numbers[0], { id: 'Runs', outcome: '8', result: '5 passed, 2 blocked, 1 paused' });
+});
+
 test('numbers: a run list that may be short marks the joined spend partial', async () => {
   const { project } = fixture();
   const list = archonRuns(project);
@@ -312,6 +319,12 @@ test('numbers: an unreadable run log and an absent active record are unavailable
   const { numbers } = await panel(project);
   assert.deepEqual(numbers[0], { id: 'unavailable', outcome: 'Runs', result: 'no run log in this project' });
   assert.deepEqual(numbers.at(-1), { id: 'unavailable', outcome: 'Releases', result: 'no active release record' });
+  // A malformed active record is unavailable too, not an exit.
+  fs.writeFileSync(path.join(project, '.harness/active.json'), '{not json');
+  const again = await panel(project);
+  assert.equal(again.numbers.at(-1).id, 'unavailable');
+  assert.equal(again.numbers.at(-1).outcome, 'Releases');
+  assert.ok(again.numbers.at(-1).result.length > 0);
 });
 
 test('deepseek: the balance, its change since the snapshot, and the snapshot written after the read', async () => {
@@ -337,6 +350,11 @@ test('deepseek: the balance, its change since the snapshot, and the snapshot wri
   fs.writeFileSync(file, JSON.stringify({ at: AT(1), total: '9.99', currency: 'EUR' }));
   data = await panel(project, { env: KEYED, balance });
   assert.equal(data.numbers.find((i) => i.id === 'DeepSeek').result, 'currency changed, 1 run(s)');
+  // A malformed previous snapshot is no previous snapshot.
+  fs.writeFileSync(file, '{not json');
+  data = await panel(project, { env: KEYED, balance });
+  assert.equal(data.numbers.find((i) => i.id === 'DeepSeek').result, 'first report, 1 run(s)');
+  assert.deepEqual(read(file), { at: NOW, total: '9.99', currency: 'USD' });
 });
 
 test('deepseek: a failed read leaves the snapshot and no key reaches the output', async () => {
@@ -460,6 +478,16 @@ test('cli: a script without an active release exits 0 and marks Releases unavail
   assert.equal(res.status, 0);
   const data = JSON.parse(res.stdout);
   assert.deepEqual(data.numbers.find((i) => i.outcome === 'Releases'), { id: 'unavailable', outcome: 'Releases', result: 'no active release record' });
+});
+
+test('policy: exactly one line is added and no other line changes', () => {
+  const baseline = git(ROOT, 'show', '2826a790bad20ea49f3b91b31b00e33394b74866:components/policy/policy.md');
+  const current = fs.readFileSync(path.join(ROOT, 'components/policy/policy.md'), 'utf8');
+  const before = baseline.split('\n');
+  const added = current.split('\n').filter((line) => !before.includes(line));
+  assert.deepEqual(added, ['- Reporting: a report to a person uses the hb-report skill and `hb report`, in the status-panel shape, not free chat.']);
+  // The helper trims the baseline, so compare both without their final newline.
+  assert.equal(current.trimEnd().split('\n').length, before.length + 1);
 });
 
 test('skill and manifest: hb-report defines the four reports and Codex installs it', () => {

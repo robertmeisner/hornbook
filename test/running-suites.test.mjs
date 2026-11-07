@@ -25,8 +25,45 @@ const names = (dir) => fs.readdirSync(dir).sort();
 
 const PASS = "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\ntest('passes', () => assert.equal(1, 1));\n";
 const FAIL = "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\ntest('fails', () => assert.equal(1, 2));\n";
-// Holds its test process open for about five seconds, so a run can be killed while its test process still runs.
-const HOLD = "import test from 'node:test';\n\ntest('holds', () => new Promise((resolve) => setTimeout(resolve, 5000)));\n";
+// Writes STARTED_FILE once it runs, then holds its test process until the test creates RELEASE_FILE. It waits on a file event, not on time.
+const HOLD = `import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+test('held until released', () => new Promise((resolve) => {
+  fs.writeFileSync(process.env.STARTED_FILE, '');
+  const release = process.env.RELEASE_FILE;
+  const check = () => { if (fs.existsSync(release)) { watcher.close(); resolve(); } };
+  const watcher = fs.watch(path.dirname(release), check);
+  check();
+}));
+`;
+
+// Counts the folder given as argv[2]. It reports 'ready' once it has listed the folder, then blocks until a line
+// arrives on stdin, so a test can hold several counts between the listing and the deletion of a dead entry.
+const COUNTER = `import fs from 'node:fs';
+const list = fs.readdirSync;
+fs.readdirSync = (p, ...a) => {
+  const out = list(p, ...a);
+  if (String(p) === process.argv[2]) { fs.writeSync(1, 'ready\\n'); fs.readSync(0, Buffer.alloc(8)); }
+  return out;
+};
+const { runningSuites } = await import(${JSON.stringify(RUN_SUITE)});
+console.log(runningSuites(process.argv[2]));
+`;
+
+// A preload for the wrapper process only: its test process is detached, so it outlives the wrapper's kill on Windows too.
+// On Windows a child that is not detached ends with its parent, which would leave nothing for the count to follow.
+function detachChildren() {
+  const file = path.join(tmp('preload-'), 'detach.mjs');
+  fs.writeFileSync(file, `import cp from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+const spawn = cp.spawn;
+cp.spawn = (command, args, options) => spawn(command, args, { ...options, detached: true });
+syncBuiltinESMExports();
+`);
+  return ['--import', pathToFileURL(file).href];
+}
 
 // A working folder holding the given files under test/. The wrapper runs test/**/*.test.mjs from here, never this repository's tests.
 function fixture(files) {
@@ -62,27 +99,30 @@ if (op === 'rm') { const real = fs.rmSync; fs.rmSync = (p, ...a) => (path.dirnam
   return { execArgv: ['--import', pathToFileURL(file).href], env: { BREAK_OP: op, BREAK_DIR: dir } };
 }
 
-// Resolves with the registry entries other than `not`, once there is one. It watches the folder, so it waits on events, not time.
-function entriesOtherThan(dir, not, proc) {
+// Resolves once the file exists, and rejects if proc exits first. It watches the folder, so it waits on events, not time.
+function whenExists(file, proc) {
   return new Promise((resolve, reject) => {
-    const check = () => {
-      const found = fs.existsSync(dir) ? names(dir).filter((n) => n !== not) : [];
-      if (found.length) { watcher.close(); resolve(found); }
-    };
-    const watcher = fs.watch(path.dirname(dir), { recursive: true }, check);
-    proc.once('exit', () => { watcher.close(); reject(new Error('the wrapper exited before its test process registered')); });
+    const check = () => { if (fs.existsSync(file)) { watcher.close(); resolve(); } };
+    const watcher = fs.watch(path.dirname(file), check);
+    proc.once('exit', () => { watcher.close(); reject(new Error(`the process exited before ${file} appeared`)); });
     check();
   });
 }
 
-// Runs a script that counts one folder; resolves with its exit status and the count it printed.
-const runCount = (script, dir) => new Promise((resolve) => {
-  const child = spawn(process.execPath, [script, dir]);
+// Starts a COUNTER on dir. `ready` resolves once it has listed the folder; `done` resolves with its status and stdout.
+function startCount(script, dir) {
+  const child = spawn(process.execPath, [script, dir], { stdio: ['pipe', 'pipe', 'ignore'] });
   let out = '';
+  let onReady, failReady;
+  const ready = new Promise((resolve, reject) => { onReady = resolve; failReady = reject; });
   child.stdout.setEncoding('utf8');
-  child.stdout.on('data', (d) => { out += d; });
-  child.on('close', (status) => resolve({ status, out: out.trim() }));
-});
+  child.stdout.on('data', (d) => { out += d; if (out.includes('ready\n')) onReady(); });
+  const done = new Promise((resolve) => child.once('close', (status) => {
+    failReady(new Error(`the counter exited ${status} before it listed the folder`));
+    resolve({ status, out });
+  }));
+  return { child, ready, done };
+}
 
 test('registerSuite writes an entry named by the pid; runningSuites counts the live ones, deletes a dead one, and does not count a folder in a dead entry\'s place', () => {
   const dir = registry(rootFor('count'));
@@ -103,9 +143,14 @@ test('two processes that count one folder at the same moment, with a dead entry 
   registerSuite(dir, LIVE);
   fs.writeFileSync(path.join(dir, String(deadPid())), '');
   const script = path.join(tmp('count-'), 'count.mjs');
-  fs.writeFileSync(script, `import { runningSuites } from ${JSON.stringify(RUN_SUITE)};\nconsole.log(runningSuites(process.argv[2]));\n`);
-  const outs = await Promise.all([runCount(script, dir), runCount(script, dir)]);
-  assert.deepEqual(outs, [{ status: 0, out: '1' }, { status: 0, out: '1' }]);
+  fs.writeFileSync(script, COUNTER);
+  const counters = [startCount(script, dir), startCount(script, dir)];
+  // Both have listed the folder, with the dead entry still in it, before either is released to delete it.
+  await Promise.all(counters.map((c) => c.ready));
+  assert.equal(names(dir).length, 2);
+  for (const c of counters) c.child.stdin.end('go\n');
+  const outs = await Promise.all(counters.map((c) => c.done));
+  assert.deepEqual(outs, [{ status: 0, out: 'ready\n1\n' }, { status: 0, out: 'ready\n1\n' }]);
   assert.deepEqual(names(dir), [String(LIVE)]);
 });
 
@@ -156,18 +201,33 @@ test('an entry counts while its process runs, and a count after that process has
   assert.deepEqual(names(dir), []);
 });
 
-test('a killed wrapper leaves its test process\'s entry; the count follows that process, and a later count removes the entry once it has ended', async () => {
+test('a killed wrapper leaves its test process counting until that process ends; a later count then removes its entry', async () => {
   const root = rootFor('killed');
   const dir = registry(root);
-  const wrapper = spawn(process.execPath, [WRAPPER], { cwd: fixture({ 'hold.test.mjs': HOLD }), env: wrapperEnv(root), stdio: 'ignore' });
+  const started = path.join(root, 'started');
+  const release = path.join(root, 'release');
+  const wrapper = spawn(process.execPath, [...detachChildren(), WRAPPER], { cwd: fixture({ 'hold.test.mjs': HOLD }), env: wrapperEnv(root, { STARTED_FILE: started, RELEASE_FILE: release }), stdio: ['ignore', 'pipe', 'pipe'] });
+  wrapper.stdout.resume();
+  wrapper.stderr.resume();
   const exited = new Promise((resolve) => wrapper.once('exit', resolve));
-  const entries = await entriesOtherThan(dir, String(wrapper.pid), wrapper);
-  assert.equal(entries.length, 1);
-  wrapper.kill();
-  await exited;
-  // On Windows the test process ends with its killed wrapper; elsewhere it runs on for about five seconds. Either way the
-  // count reaches 0 and the entry goes. The test process is not this test's child, so poll, bounded, until it has ended.
-  for (let i = 0; i < 600 && runningSuites(dir) !== 0; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+  // 'close' comes once every process still holding the wrapper's output has ended: here, the test process it started.
+  const closed = new Promise((resolve) => wrapper.once('close', resolve));
+  try {
+    // The test process writes its marker only once it runs, which is after the wrapper wrote the process's entry.
+    await whenExists(started, wrapper);
+    const [entry] = names(dir).filter((n) => n !== String(wrapper.pid));
+    assert.ok(entry, 'the test process has an entry while it runs');
+    wrapper.kill();
+    await exited;
+    // The test process is held until released: it is still running, so its entry is the only one and still counts.
+    assert.deepEqual(names(dir), [entry]);
+    assert.equal(runningSuites(dir), 1);
+  } finally {
+    // Released even when an assertion fails, so no held test process outlives the test.
+    fs.writeFileSync(release, '');
+  }
+  await closed;
+  assert.equal(runningSuites(dir), 0);
   assert.deepEqual(names(dir), []);
 });
 

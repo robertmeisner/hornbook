@@ -21,10 +21,12 @@ const INTEGRATION_REF = `origin/${INTEGRATION}`;
 const MERGE_INTEGRATION = 'hb/task/DH-3';
 const MERGE_INTEGRATION_REF = `origin/${MERGE_INTEGRATION}`;
 const PHRASE = 'do not merge, rebase, pull or cherry-pick another branch';
-const GIT = { cwd: null, encoding: 'utf8' };
+// The commits this file makes need an identity of their own: the runner gives no global one (DH-156).
+const IDENTITY = { GIT_AUTHOR_NAME: 'gate test', GIT_AUTHOR_EMAIL: 'gate@example.invalid', GIT_COMMITTER_NAME: 'gate test', GIT_COMMITTER_EMAIL: 'gate@example.invalid' };
+const GIT = { cwd: null, encoding: 'utf8', env: { ...process.env, ...IDENTITY } };
 // null leaves HB_INTEGRATION_BRANCH unset, as a run started outside hb run would.
 const env = (integration = INTEGRATION) => {
-  const out = { ...process.env };
+  const out = { ...process.env, ...IDENTITY };
   delete out.HB_INTEGRATION_BRANCH;
   if (integration !== null) out.HB_INTEGRATION_BRANCH = integration;
   return out;

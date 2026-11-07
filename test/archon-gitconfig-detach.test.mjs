@@ -18,7 +18,6 @@ const home = path.join(root, 'hb-home');
 const project = path.join(root, 'project');
 const STATE = path.join(root, 'state');
 const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
-const CALLS = path.join(STATE, 'calls.jsonl');
 // Short timings for the supervisor: it polls every 50 ms and writes every 100 ms.
 const FAST = { confirmMs: 20000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 5000 };
 
@@ -37,21 +36,24 @@ const shim = path.join(root, 'shim.cjs');
 fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const fs = require('fs'), path = require('path');
   const [sub] = process.argv.slice(2);
-  fs.appendFileSync(${JSON.stringify(CALLS)}, JSON.stringify({ sub, git: process.env.GIT_CONFIG_GLOBAL ?? null, helper: process.env.HB_RUN_GIT_CONFIG_GLOBAL ?? null }) + '\\n');
+  fs.appendFileSync(process.env.DH156_CALLS, JSON.stringify({ sub, git: process.env.GIT_CONFIG_GLOBAL ?? null, helper: process.env.HB_RUN_GIT_CONFIG_GLOBAL ?? null }) + '\\n');
   if (sub === 'runs') fs.writeSync(1, JSON.stringify({ runs: [] }));
   if (sub === 'get') fs.writeSync(1, JSON.stringify({ workflow_name: 'w', status: 'completed' }));
   if (sub === 'run' && process.env.DH156_RUN) fs.writeSync(1, 'run log logs/${UUID}.jsonl\\n');
   process.exit(0);
 }`);
 
-const saved = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS', 'GIT_CONFIG_GLOBAL', 'DH156_RUN'].map((k) => [k, process.env[k]]));
+const saved = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS', 'GIT_CONFIG_GLOBAL', 'DH156_RUN', 'DH156_CALLS'].map((k) => [k, process.env[k]]));
 const restore = () => { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; };
 after(restore);
 process.env.HB_HOME = home;
 process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
 
-const calls = () => (fs.existsSync(CALLS) ? fs.readFileSync(CALLS, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
-const reset = () => fs.rmSync(CALLS, { force: true });
+// Each test gets a calls file of its own: a supervisor that an earlier test left running writes to the file it started with.
+let generation = 0;
+const callsFile = () => path.join(STATE, `calls-${generation}.jsonl`);
+const calls = () => (fs.existsSync(callsFile()) ? fs.readFileSync(callsFile(), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+const reset = () => { generation += 1; process.env.DH156_CALLS = callsFile(); };
 
 test('a run gives its Archon child the harness; hb queries keep the person\'s setting', async () => {
   reset();

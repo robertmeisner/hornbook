@@ -114,6 +114,17 @@ describe('the harness file', () => {
     assert.equal(fs.existsSync(harness), false);
   });
 
+  test('a refused rewrite leaves another writer\'s lock and the entries already written in place', () => {
+    const c = setup({ 'home/.gitconfig': '[user]\n\tname = A\n' });
+    const harness = harnessGitConfig(c.env);
+    git(c.dir, { ...c.env, GIT_CONFIG_GLOBAL: harness }, 'config', '--file', harness, '--add', 'safe.directory', 'C:/written/by/other');
+    const lock = `${harness}.lock`;
+    fs.writeFileSync(lock, 'other writer');
+    assert.throws(() => harnessGitConfig(c.env, { waitMs: 0 }), (e) => e.message.includes(lock));
+    assert.equal(fs.readFileSync(lock, 'utf8'), 'other writer');
+    assert.ok(harnessValues(harness).includes('C:/written/by/other'));
+  });
+
   test('rewrites that run while other processes add entries keep every add that reported success', async () => {
     const c = setup({ 'home/.gitconfig': '[user]\n\tname = A\n' });
     const harness = harnessPath(personalFiles(c.env), c.env);
@@ -147,10 +158,14 @@ console.log('done');`;
     });
     await Promise.all(writers.map((w) => w.ready));
     const turn = () => new Promise((resolve) => setImmediate(resolve));
+    // A second personal configuration rewrites its own harness meanwhile; the first one's adds must not depend on it.
+    const other = setup({ 'home/.gitconfig': '[user]\n\tname = B\n' });
     await turn();
     harnessGitConfig(c.env);
+    harnessGitConfig(other.env);
     await turn();
     harnessGitConfig(c.env);
+    assert.notEqual(harnessPath(personalFiles(other.env), other.env), harness);
     assert.ok(writers.some((w) => !w.done), 'at least one writer was still adding when the rewrites ran');
     await Promise.all(writers.map((w) => w.exited));
     const kept = new Set(harnessValues(harness));
@@ -185,7 +200,8 @@ describe('precheck', () => {
 });
 
 describe('the personal files hb reads', () => {
-  test('HOME, HOMEDRIVE and HOMEPATH, then USERPROFILE: each names the file git config --global reads', () => {
+  // HOMEDRIVE and HOMEPATH exist on Windows only; the HOME case of this order is covered by the other tests.
+  test('HOME, HOMEDRIVE and HOMEPATH, then USERPROFILE: each names the file git config --global reads', { skip: process.platform !== 'win32' }, () => {
     const c = setup();
     const folders = ['home-a', 'home-b', 'home-c'].map((n) => path.join(c.dir, n));
     folders.forEach((f, i) => {

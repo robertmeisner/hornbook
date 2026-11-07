@@ -95,7 +95,7 @@ const calls = (sub) => {
   const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   return sub ? all.filter((a) => a[0] === sub) : all;
 };
-const hb = (args, cwd) => spawnSync(process.execPath, [HB, ...args], { cwd, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '' } });
+const hb = (args, cwd) => spawnSync(process.execPath, [HB, ...args], { cwd, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });
 
 // Archon 0.13.2's verbose node shape: execution.node.kind and execution.spend with a source per figure.
 const NA = { source: 'unavailable', reason: 'not_applicable' };
@@ -315,7 +315,7 @@ describe('builds beside runs', { concurrency: true }, () => {
       const archon = path.join(os.homedir(), '.dev-harness/tools/archon', repoArchon.version, repoArchon.assets[plat]?.name ?? '');
       if (!fs.existsSync(archon)) { t.skip(`the pinned Archon is not installed at ${archon}`); return; }
       const project = fs.mkdtempSync(path.join(root, 'validate-'));
-      spawnSync('git', ['init', '-q', project]);
+      spawnSync('git', ['init', '-q', project], { windowsHide: true });
       fs.cpSync(path.join(claude, 'archon/harness'), path.join(project, '.archon/workflows/harness'), { recursive: true });
       // The skills the nodes name, as project skills, so Archon has no host-directory warning to give.
       const named = new Set(WORKFLOWS.flatMap((w) => [...text(claude, w).matchAll(/^ +skills: \[(.*)\]$/gm)].flatMap((m) => m[1].split(',').map((x) => x.trim()))));
@@ -327,7 +327,7 @@ describe('builds beside runs', { concurrency: true }, () => {
       fs.mkdirSync(path.dirname(receipt), { recursive: true });
       fs.copyFileSync(path.join(ROOT, 'test/fixtures/archon/provider-claude/receipt.json'), receipt);
       const validate = (w) => new Promise((resolve) => {
-        const child = spawn(archon, ['validate', 'workflows', w, '--cwd', project], { env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' } });
+        const child = spawn(archon, ['validate', 'workflows', w, '--cwd', project], { env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, windowsHide: true });
         let output = '';
         child.stdout.on('data', (d) => { output += d; });
         child.stderr.on('data', (d) => { output += d; });
@@ -352,7 +352,7 @@ describe('builds beside runs', { concurrency: true }, () => {
     const REL = path.join(p, '.harness/releases/test');
     fs.mkdirSync(wt, { recursive: true });
     fs.mkdirSync(REL, { recursive: true });
-    spawnSync('git', ['init', '-q', '-b', 'main', p]);
+    spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
     writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
     writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
     writeJson(path.join(REL, 'release.json'), { id: 'test', gates: { w: ['gate'] }, tools: { archon: { version: 'test', bin: { [plat]: NODE } } } });
@@ -592,7 +592,7 @@ describe('builds beside runs', { concurrency: true }, () => {
     // hb apply is buildRelease then install; both run in this process.
     test('a changed limit needs a new release; the daily refusal follows the active release', async (t) => {
       const dir = tiny({ tool: true });
-      spawnSync('git', ['init', '-q', '-b', 'main', dir]);
+      spawnSync('git', ['init', '-q', '-b', 'main', dir], { windowsHide: true });
       const apply = async () => install(dir, (await buildRelease(dir)).dir);
       await apply();
       assert.deepEqual(readJson(path.join(dir, '.archon/workflows/harness/.shared/limits.json')), DEFAULT_LIMITS);

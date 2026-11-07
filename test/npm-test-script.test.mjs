@@ -25,7 +25,7 @@ test('npm test runs the project test script, so a fixture that exits 1 without a
   const env = { ...process.env, npm_config_update_notifier: 'false', HB_TEST_TMP: path.join(TEST_TMP, 'probe-root') };
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_OPTIONS;
-  const run = spawnSync('npm test', { cwd: project, encoding: 'utf8', shell: true, env, timeout: 120000 });
+  const run = spawnSync('npm test', { cwd: project, encoding: 'utf8', shell: true, env, timeout: 120000, windowsHide: true });
   const out = `${run.stdout}${run.stderr}`;
   assert.equal(run.status, 0, out);
   assert.match(out, /^# hb-test-concurrency \{"value":null,"runningSuites":1,/m);

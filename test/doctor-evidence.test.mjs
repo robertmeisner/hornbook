@@ -331,7 +331,7 @@ test('AC 8: a verified run records its artifacts folder, and each Claude node it
   const home = path.join(root, 'home');
   const runId = '51e898c4-0000-4000-8000-000000000001';
   fs.mkdirSync(wt, { recursive: true });
-  const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: p, encoding: 'utf8' });
+  const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: p, encoding: 'utf8', windowsHide: true });
   fs.mkdirSync(path.join(p, '.harness/releases'), { recursive: true });
   // The release is installed with no files, so its content hash is the empty tree; a baseline commit holds its ledger.
   const dir = path.join(p, '.harness/releases', RELEASE);

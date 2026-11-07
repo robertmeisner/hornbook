@@ -6,6 +6,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const SHARED = '.archon/workflows/harness/.shared';
+// Every process the gate starts hides its console window on Windows (DH-152); the caller's options pass through unchanged.
+const spawnHidden = (command, args, options) => spawnSync(command, args, { ...options, windowsHide: true });
 const sha256 = (d) => createHash('sha256').update(d).digest('hex');
 const hashFile = (f) => sha256(fs.readFileSync(f).toString('latin1').replace(/\r\n/g, '\n'));
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -97,7 +99,7 @@ function checks(outDir, step = null, flag) {
   const results = [];
   for (const [name, command] of list) {
     const t = performance.now();
-    const res = spawnSync(command, { shell: true, encoding: 'utf8', maxBuffer: 1 << 28, env });
+    const res = spawnHidden(command, [], { shell: true, encoding: 'utf8', maxBuffer: 1 << 28, env });
     const durationMs = Math.round(performance.now() - t);
     const log = path.join(outDir, `check-${name}.log`);
     const text = `${res.stdout ?? ''}${res.stderr ?? ''}`;
@@ -133,7 +135,7 @@ function startCommit(outDir) {
   try { baseline = readJson(file).baseline; } catch (e) { fail(`unreadable: ${e.message}`); }
   if (baseline === undefined || baseline === null) fail('missing');
   if (typeof baseline !== 'string' || !/^[0-9a-f]{40}$/.test(baseline)) fail('not a 40-character hex value');
-  const type = spawnSync('git', ['cat-file', '-t', baseline], { encoding: 'utf8' });
+  const type = spawnHidden('git', ['cat-file', '-t', baseline], { encoding: 'utf8' });
   if (type.status !== 0 || type.stdout.trim() !== 'commit') fail('not a commit in this repository');
   return baseline;
 }
@@ -145,8 +147,8 @@ function commits(outDir) {
   if (!outDir) die('usage: commits <run artifacts folder>');
   const start = startCommit(outDir);
   const short = start.slice(0, 7);
-  const git = (...a) => spawnSync('git', ['rev-list', ...a], { encoding: 'utf8' });
-  const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', start, 'HEAD'], { encoding: 'utf8' });
+  const git = (...a) => spawnHidden('git', ['rev-list', ...a], { encoding: 'utf8' });
+  const ancestor = spawnHidden('git', ['merge-base', '--is-ancestor', start, 'HEAD'], { encoding: 'utf8' });
   if (ancestor.status === 1) die(`the run's start commit ${short} is no longer on this branch: the branch was reset or rewritten during the run. Keep the run's commits on top of that commit. ${DURING}`);
   if (ancestor.status !== 0) die(`cannot compare this branch with ${short}: ${ancestor.stderr.trim()}`);
   const res = git('--count', `${start}..HEAD`);
@@ -156,7 +158,7 @@ function commits(outDir) {
   const integration = (process.env.HB_INTEGRATION_BRANCH ?? '').trim();
   if (!integration) die("HB_INTEGRATION_BRANCH is not set: start the run through hb run harness-task --task <ID> --as <actor>, or set it to the task's integration branch");
   const ref = `origin/${integration}`;
-  if (spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { encoding: 'utf8' }).status !== 0) {
+  if (spawnHidden('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { encoding: 'utf8' }).status !== 0) {
     die(`cannot resolve ${ref}: push that branch or correct the task's integration field, then run again`);
   }
   const list = (...a) => {
@@ -172,7 +174,7 @@ function commits(outDir) {
   if (shared) die(`this branch holds another branch's commit ${sha(shared)} from ${ref} beyond ${short}. ${DURING}`);
   // A cherry-picked commit has a new hash, so reachability misses it; git cherry finds the same patch. The start
   // commit limits the comparison to the run's own commits, so a commit made before the run is not compared.
-  const cherry = spawnSync('git', ['cherry', '-v', ref, 'HEAD', start], { encoding: 'utf8' });
+  const cherry = spawnHidden('git', ['cherry', '-v', ref, 'HEAD', start], { encoding: 'utf8' });
   if (cherry.status !== 0) die(`cannot compare this branch with ${ref}: ${cherry.stderr.trim()}`);
   const copied = cherry.stdout.split('\n').find((l) => l.startsWith('- '));
   if (copied) die(`this branch holds ${sha(copied.split(/\s+/)[1])}, whose patch is already on ${ref}. ${DURING}`);
@@ -180,7 +182,7 @@ function commits(outDir) {
 }
 
 function provenance(outDir, runId, workflow, task) {
-  const git = (...a) => spawnSync('git', a, { encoding: 'utf8' }).stdout.trim();
+  const git = (...a) => spawnHidden('git', a, { encoding: 'utf8' }).stdout.trim();
   const identity = readJson(`${SHARED}/identity.json`);
   const active = readJson('.harness/active.json');
   if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
@@ -195,7 +197,7 @@ function provenance(outDir, runId, workflow, task) {
   console.log(JSON.stringify({ release: record.release, baseline: record.baseline }));
 }
 
-const git = (...a) => spawnSync('git', a, { encoding: 'utf8' });
+const git = (...a) => spawnHidden('git', a, { encoding: 'utf8' });
 const stdin = () => fs.readFileSync(0, 'utf8');
 const writeJson = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`); };
 const MATERIAL = new Set(['blocker', 'should']);
@@ -272,7 +274,7 @@ async function loadTask(outDir, args) {
   const id = String(args).trim().split(/\s+/)[0];
   if (!id) die('message must start with the task id');
   await fetchRefs('cannot fetch the ledger', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
-  const res = spawnSync(process.execPath, ['.harness/bin/task.mjs', 'show', id, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
+  const res = spawnHidden(process.execPath, ['.harness/bin/task.mjs', 'show', id, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
   if (res.status !== 0) die(`cannot load ${id}: ${res.stderr.trim()}`);
   fs.writeFileSync(path.join(outDir, 'task.json'), res.stdout);
   const task = JSON.parse(res.stdout);
@@ -409,13 +411,13 @@ async function loadFindings(outDir, args) {
   const [id, subject] = String(args).trim().split(/\s+/);
   if (!id || !subject) die('message must be "<task id> <task|code>"');
   await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*');
-  const res = spawnSync(process.execPath, ['.harness/bin/task.mjs', 'findings', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
+  const res = spawnHidden(process.execPath, ['.harness/bin/task.mjs', 'findings', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
   if (res.status !== 0) die(`cannot load findings for ${id}: ${res.stderr.trim()}`);
   const selection = JSON.parse(res.stdout);
   if (selection.condition === 'PAUSED') die(`${id} is paused`);
   if (!selection.findings.length) die(`${id} has no open material ${subject} findings`);
   for (const receipt of new Set(selection.findings.map((f) => f.receipt))) {
-    const blob = spawnSync('git', ['cat-file', 'blob', `${selection.ledger}:${receipt}`], { maxBuffer: 1 << 28 });
+    const blob = spawnHidden('git', ['cat-file', 'blob', `${selection.ledger}:${receipt}`], { maxBuffer: 1 << 28 });
     if (blob.status !== 0) die(`source receipt ${receipt} is unavailable at ledger ${selection.ledger}`);
     if (sha256(blob.stdout) !== selection.findings.find((f) => f.receipt === receipt).hash) die(`source receipt ${receipt} does not match its hash`);
     fs.mkdirSync(path.dirname(path.join(outDir, 'evidence', receipt)), { recursive: true });
@@ -424,12 +426,12 @@ async function loadFindings(outDir, args) {
   // Code findings are judged at the head they describe, so each head must be readable here.
   for (const h of new Set(selection.findings.map((f) => f.head).filter(Boolean))) if (git('cat-file', '-e', `${h}^{commit}`).status !== 0) die(`reviewed head ${h} is not available`);
   writeJson(path.join(outDir, 'selection.json'), selection);
-  const show = spawnSync(process.execPath, ['.harness/bin/task.mjs', 'show', id, '--ref', selection.ledger, '--json'], { encoding: 'utf8' });
+  const show = spawnHidden(process.execPath, ['.harness/bin/task.mjs', 'show', id, '--ref', selection.ledger, '--json'], { encoding: 'utf8' });
   if (show.status !== 0) die(`cannot load ${id}: ${show.stderr.trim()}`);
   fs.writeFileSync(path.join(outDir, 'evidence', 'task.json'), show.stdout);
   // The task file itself, byte for byte, so the proposer can read and cite it as evidence/<file>.
   const { file } = JSON.parse(show.stdout);
-  const taskBlob = spawnSync('git', ['cat-file', 'blob', `${selection.ledger}:${file}`], { maxBuffer: 1 << 28 });
+  const taskBlob = spawnHidden('git', ['cat-file', 'blob', `${selection.ledger}:${file}`], { maxBuffer: 1 << 28 });
   if (taskBlob.status !== 0) die(`task file ${file} is unavailable at ledger ${selection.ledger}`);
   fs.mkdirSync(path.dirname(path.join(outDir, 'evidence', file)), { recursive: true });
   fs.writeFileSync(path.join(outDir, 'evidence', file), taskBlob.stdout);

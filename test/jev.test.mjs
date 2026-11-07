@@ -244,7 +244,7 @@ test('the stub refuses requests the installed launcher would refuse, one rule pe
     const dir = fs.mkdtempSync(path.join(TEST_TMP, 'jev-stub-'));
     const file = path.join(dir, 'request.json');
     fs.writeFileSync(file, typeof request === 'string' ? request : JSON.stringify(request));
-    return spawnSync(process.execPath, [STUB, route, file, ...args], { encoding: 'utf8' });
+    return spawnSync(process.execPath, [STUB, route, file, ...args], { encoding: 'utf8', windowsHide: true });
   };
   const refused = (name, request, options) => t.test(name, () => {
     const res = runStub(request, options);

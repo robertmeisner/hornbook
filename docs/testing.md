@@ -18,13 +18,16 @@ In this repository only files named `*.test.mjs` under `test/` are tests: `npm t
   - `snapshot(name, build)` runs `build()` once per name in the test-file process and returns a fresh copy for every call, with the remote URL and backlog worktrees moved into the copy.
   - `fixtures` names the common states, each a snapshot built from the one before: `tasks(n)`, `ready()`, `claimed()` and `at(stage)`.
 - **test/count-git.mjs** counts git processes: run the task script as `node --import <file URL of count-git.mjs> task.mjs ...` with `HB_TEST_GIT_LOG` naming a file, and it appends one JSON line per git process.
-- **test/fixtures/** holds fixed inputs, golden outputs and launcher scripts: `archon/`, `backlogmd/`, `groom-6ae7aef1/`, `jev/` and `models/`.
+- **test/dead-pid.mjs** gives a test a process that has ended. A test that needs a process which has ended uses `DEAD_PID` from `test/dead-pid.mjs`, never the number of a process it has ended, because another program can take a freed pid within seconds. `installDeadPid()`, called once per file, makes the liveness check that `gone()` in `src/archon.mjs` makes on `DEAD_PID` answer ESRCH; every other call reaches the real `process.kill`.
+- **test/fixtures/** holds fixed inputs, golden outputs and launcher scripts: `archon/`, `backlogmd/`, `groom-6ae7aef1/`, `jev/` and `models/`. `hung-test.mjs` is a test file that never settles, run only by `test/test-timeout.test.mjs`.
 
 The helpers assume the `node --test` runner. `process.argv[1]` names the test file, and its name prefixes the `TEST_TMP` folder; without it, for example under `node -e`, the folder is named `eval`.
 
 ## Budgets and measuring
 
 Each check should finish in under 240 s, and each test file in under 180 s. These goals are the `testBudget` setting in harness.json: `suiteSeconds` (240, from the default profile) and `fileSeconds` (180, set in this repository's harness.json; the default profile leaves the per-file report off). The gate's `checks` command reports them in the verify output, as `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s`, and in checks.json, as `durationMs`, `fileMs`, `slowCheck` and `slowFiles`. The report never fails a check.
+
+Every test may run for at most 40 minutes: `test/run-suite.mjs` passes `--test-timeout=2400000` to every build's `node --test`. A test that has not settled by then fails with `test timed out after 2400000ms`, and the rest of its file still runs. The limit does not end a process that a timed-out test started and left running: that process keeps its file open until it ends (DH-160). A loop that never yields is not stopped by it either, since the timer cannot fire; the check-level limit in DH-166 is the backstop for both.
 
 A file's time in `fileMs` comes from the gate's Node test reporter, `components/workflows/.shared/file-times.mjs`. It adds up the durations of the file's top-level tests, so:
 
@@ -52,7 +55,7 @@ It also removes `HB_ACTIVE_BUILDS` from the child's environment unless the test 
 
 ## Several builds at once
 
-Several builds on one computer share its cores. `npm test` gives each build's test run its share: `test/run-suite.mjs` starts `node --test` with `--test-concurrency=max(2, floor(cores / active))` when more than one build is active, where `cores` is `os.availableParallelism()` and `active` is the count below. With one active build the arguments are the ones Node has always had. The rule lives in `components/workflows/.shared/test-concurrency.mjs`, which the gate uses too.
+Several builds on one computer share its cores. `npm test` gives each build's test run its share: `test/run-suite.mjs` starts `node --test` with `--test-concurrency=max(2, floor(cores / active))` when more than one build is active, where `cores` is `os.availableParallelism()` and `active` is the count below. Every build's arguments start with `--test` and `--test-timeout=2400000`, then the cap when several builds are active, then the file pattern. The rule lives in `components/workflows/.shared/test-concurrency.mjs`, which the gate uses too.
 
 - **The count:** the tasks in flight on `origin/hb/backlog` as this checkout holds it. The read fetches nothing and writes no file or ref, so a claim made from this repository's worktrees counts at once, and a claim made from another clone counts after this checkout fetches the ledger. The preflight of `hb run` fetches when its last fetch is over 30 seconds old.
 - **The override:** `HB_ACTIVE_BUILDS` set to a positive whole number is the count. Any other non-empty value, such as `0`, `four` or `1.5`, stops `npm test` and the gate before any test runs, and the error names the variable. An empty value counts as unset.

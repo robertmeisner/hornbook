@@ -30,6 +30,10 @@ if (mode === 'tree') {
 } else if (mode === 'loop') {
   fs.writeSync(1, 'started\\n');
   for (;;) {}
+} else if (mode === 'stubborn') {
+  // Exits with 0 once the gate's stop has begun (Windows cannot catch the stop, so it ends by force with another status).
+  process.on('SIGTERM', () => setTimeout(() => process.exit(0), 500));
+  setTimeout(() => {}, 120000);
 } else if (mode === 'leak') {
   // Exits at once, but its grandchild holds the output open, so the gate waits for the close until the limit.
   const gc = spawn(process.execPath, ['-e', HOLD, token], { stdio: 'inherit', windowsHide: true });
@@ -38,6 +42,16 @@ if (mode === 'tree') {
 }
 `;
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Waits, bounded, for a process this file started to end. Right after a stop, a process can still be listed for a moment
+// under load, so the assertion is made only once it is gone or the bound has passed; the bound is the failure.
+async function ended(pid, what, ms = 15000) {
+  const end = Date.now() + ms;
+  while (alive(pid)) {
+    if (Date.now() > end) return assert.fail(`${what} still runs (pid ${pid})`);
+    await sleep(50);
+  }
+}
 // The command line of a process, or '' when none can be read; it is read only to confirm a pid still runs this test's token.
 function commandLine(pid) {
   if (!WINDOWS) {
@@ -84,8 +98,9 @@ describe('a check past its limit is ended and recorded as failed', () => {
   const entries = () => JSON.parse(fs.readFileSync(path.join(out, 'checks.json'), 'utf8'));
   const entry = (name) => entries().find((e) => e.name === name);
   const pidsOf = (name) => ({ own: lines(`${prefix(name)}.own`), grandchild: lines(`${prefix(name)}.grandchild`) });
+  const NAMES = ['tree', 'loop', 'leak', 'stubborn'];
   let first;
-  let ownAfterFirst = {};
+  const ownAfterFirst = {};
 
   before(() => {
     fs.mkdirSync(path.join(repo, SHARED), { recursive: true });
@@ -93,24 +108,24 @@ describe('a check past its limit is ended and recorded as failed', () => {
     fs.writeFileSync(script, CHECK);
     git('init', '-q');
     fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n.archon/\n.harness/\n');
-    fs.writeFileSync(path.join(repo, SHARED, 'checks.json'), JSON.stringify({ tree: command('tree', 'tree'), loop: command('loop', 'loop'), leak: command('leak', 'leak'), marker: command('pass', 'marker') }));
+    fs.writeFileSync(path.join(repo, SHARED, 'checks.json'), JSON.stringify({ tree: command('tree', 'tree'), loop: command('loop', 'loop'), leak: command('leak', 'leak'), stubborn: command('stubborn', 'stubborn'), marker: command('pass', 'marker') }));
     fs.writeFileSync(path.join(repo, SHARED, 'identity.json'), JSON.stringify({ release: 'r1' }));
     fs.writeFileSync(path.join(repo, SHARED, 'check-limit.json'), JSON.stringify({ seconds: LIMIT }));
     git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
     first = run('verify');
-    for (const n of ['tree', 'loop', 'leak']) ownAfterFirst[n] = lines(`${prefix(n)}.own`).at(-1);
+    for (const n of NAMES) ownAfterFirst[n] = lines(`${prefix(n)}.own`).at(-1);
     ownAfterFirst.grandchildTree = lines(`${prefix('tree')}.grandchild`).at(-1);
   });
 
   // Ends whatever this file started, by pid and token; a process that has already ended is skipped.
   after(() => {
-    for (const name of ['tree', 'loop', 'leak']) {
+    for (const name of NAMES) {
       const { own, grandchild } = pidsOf(name);
       for (const pid of [...own, ...grandchild]) endOwn(pid, token);
     }
   });
 
-  test('a1: a check past its limit is recorded as timed out, its own process ends, and the gate fails in time', () => {
+  test('a1: a check past its limit is recorded as timed out, its own process ends, and the gate fails in time', async () => {
     assert.equal(first.status, 1, first.stderr);
     assert.ok(first.ms < 30000, `the gate took ${first.ms} ms`);
     const tree = entry('tree');
@@ -120,7 +135,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     assert.match(first.stdout, /^FAIL tree /m);
     assert.match(first.stdout, new RegExp(LIMIT_TEXT));
     assert.match(fs.readFileSync(tree.log, 'utf8'), new RegExp(LIMIT_TEXT));
-    assert.equal(alive(ownAfterFirst.tree), false, 'the check process still runs');
+    await ended(ownAfterFirst.tree, 'the check process');
   });
 
   test('a1: the other checks still ran after the timed-out one', () => {
@@ -129,17 +144,27 @@ describe('a check past its limit is ended and recorded as failed', () => {
     assert.equal(lines(`${prefix('marker')}.runs`).length, 1);
   });
 
-  test('a2: on Windows, a grandchild of a timed-out check is gone too', { skip: !WINDOWS && 'Linux: a child of a timed-out check keeps running until it ends or the run stops (DH-166 Open Questions; DH-160)' }, () => {
-    assert.equal(alive(ownAfterFirst.grandchildTree), false, 'the grandchild still runs');
+  test('a2: on Windows, a grandchild of a timed-out check is gone too', { skip: !WINDOWS && 'Linux: a child of a timed-out check keeps running until it ends or the run stops (DH-166 Open Questions; DH-160)' }, async () => {
+    await ended(ownAfterFirst.grandchildTree, 'the grandchild');
   });
 
-  test('b: a check that loops is ended and recorded the same way; its log keeps the line it wrote before the loop', () => {
+  test('b: a check that loops is ended and recorded the same way; its log keeps the line it wrote before the loop', async () => {
     const loop = entry('loop');
     assert.equal(loop.exitCode, null);
     assert.equal(loop.timedOut, true);
     assert.equal(loop.reason, LIMIT_TEXT);
-    assert.equal(alive(ownAfterFirst.loop), false, 'the looping process still runs');
     assert.match(fs.readFileSync(loop.log, 'utf8'), /^started$/m);
+    await ended(ownAfterFirst.loop, 'the looping process');
+  });
+
+  // The gate records the result only once the check's own exit is seen. A check that exits 0 on the stop must still be
+  // recorded as timed out with exitCode null: a close that settled the result first would keep its 0 (or Windows' 1).
+  test('e: a check that exits with its own status when the stop reaches it is still recorded as timed out', async () => {
+    const stubborn = entry('stubborn');
+    assert.equal(stubborn.exitCode, null);
+    assert.equal(stubborn.timedOut, true);
+    assert.equal(stubborn.reason, LIMIT_TEXT);
+    await ended(ownAfterFirst.stubborn, 'the stubborn check process');
   });
 
   test('d: a check that exits on its own is not ended by the limit and keeps its own status', () => {

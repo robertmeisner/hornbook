@@ -44,8 +44,8 @@ const FILES = {
   'test/c.test.mjs': "import fs from 'node:fs';\nfs.readFileSync('src/data/x.txt');\n",
   'test/d.test.mjs': "import { a } from '../src/chain/a.mjs';\n",
   'test/e.test.mjs': "const folder = 'src/data';\n",
-  // A literal '.' names the working directory; it must not reach the whole test folder.
-  'test/f.test.mjs': "import { execFileSync } from 'node:child_process';\nexecFileSync('git', ['add', '.']);\n",
+  // A literal '.' is the root when read from the repository root, but the test's own folder when read from the file: it reaches test/.
+  'test/f.test.mjs': "import { execFileSync } from 'node:child_process';\nexecFileSync('git', ['add', '.'], { windowsHide: true });\n",
   'harness.json': '{}\n',
   'package.json': '{}\n',
 };
@@ -88,9 +88,14 @@ function makeRepo(affected = AFFECTED) {
   fs.cpSync(t.origin, origin, { recursive: true });
   fs.cpSync(t.seed, repo, { recursive: true });
   fs.mkdirSync(out);
-  // The copied clone names the template's origin; a rewrite of its config is cheaper than a git process.
+  // The copied clone names the template's origin; a rewrite of its config is cheaper than a git process. git writes the URL
+  // with backslashes doubled, or with forward slashes, so each spelling is replaced; a push that missed the copy would move
+  // the template's origin.
   const config = path.join(repo, '.git/config');
-  fs.writeFileSync(config, fs.readFileSync(config, 'utf8').replaceAll(t.origin, origin));
+  const spellings = (p) => [p, p.replaceAll('\\', '\\\\'), p.replaceAll('\\', '/')];
+  let text = fs.readFileSync(config, 'utf8');
+  spellings(t.origin).forEach((from, i) => { text = text.replaceAll(from, spellings(origin)[i]); });
+  fs.writeFileSync(config, text);
   fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n.archon/\n.harness/\n');
   const r = {
     repo,
@@ -193,17 +198,18 @@ test('an affected run runs the test files its changes reach by import, literal f
   assert.equal(res.status, 0, res.stderr);
   const [test, lint] = r.entries();
   assert.equal(test.tier, 'affected');
-  assert.deepEqual(test.tests, ['test/a.test.mjs', 'test/c.test.mjs', 'test/d.test.mjs', 'test/e.test.mjs']);
-  assert.equal(test.reason, 'affected: 4 test file(s) for 2 changed file(s)');
+  // test f names '.' from its own folder, so it reaches test/ and every test in it.
+  assert.deepEqual(test.tests, ['test/a.test.mjs', 'test/c.test.mjs', 'test/d.test.mjs', 'test/e.test.mjs', 'test/f.test.mjs']);
+  assert.equal(test.reason, 'affected: 5 test file(s) for 2 changed file(s)');
   assert.equal(test.base, r.base);
-  assert.equal(test.command, AFFECTED_TESTS.replace('{tests}', '"test/a.test.mjs" "test/c.test.mjs" "test/d.test.mjs" "test/e.test.mjs"'));
+  assert.equal(test.command, AFFECTED_TESTS.replace('{tests}', '"test/a.test.mjs" "test/c.test.mjs" "test/d.test.mjs" "test/e.test.mjs" "test/f.test.mjs"'));
   assert.ok(Number.isInteger(test.durationMs));
-  assert.match(fs.readFileSync(test.log, 'utf8'), /^RAN test\/a\.test\.mjs test\/c\.test\.mjs test\/d\.test\.mjs test\/e\.test\.mjs$/m);
+  assert.match(fs.readFileSync(test.log, 'utf8'), /^RAN test\/a\.test\.mjs test\/c\.test\.mjs test\/d\.test\.mjs test\/e\.test\.mjs test\/f\.test\.mjs$/m);
   assert.equal(lint.tier, 'full');
   assert.equal(lint.reason, 'full: no affected command for lint');
   assert.equal(lint.command, LINT);
   assert.equal(r.key(res.stdout), checksKey(r.git('rev-parse', 'HEAD^{tree}'), CHECKS, 'r1', AFFECTED));
-  assert.match(res.stdout, /^pass test \(.+\)\ntest: affected: 4 test file\(s\) for 2 changed file\(s\), \d+\.\ds$/m);
+  assert.match(res.stdout, /^pass test \(.+\)\ntest: affected: 5 test file\(s\) for 2 changed file\(s\), \d+\.\ds$/m);
 });
 
 test('the affected selection follows a chain of imports, a changed test file and a literal folder, and not the tests that reach nothing changed', () => {
@@ -212,7 +218,7 @@ test('the affected selection follows a chain of imports, a changed test file and
   task(r, { 'src/chain/b.mjs': 'export const b = 3;\n', 'test/b.test.mjs': "import { w } from '../src/other.mjs';\n// edited\n", 'src/data/y.txt': 'y\n' });
   const res = r.checks(['implement', '--affected']);
   assert.equal(res.status, 0, res.stderr);
-  assert.deepEqual(r.entries()[0].tests, ['test/b.test.mjs', 'test/d.test.mjs', 'test/e.test.mjs']);
+  assert.deepEqual(r.entries()[0].tests, ['test/b.test.mjs', 'test/d.test.mjs', 'test/e.test.mjs', 'test/f.test.mjs']);
 });
 
 test('an affected run that cannot narrow runs the full command, with its reason, also with an uncommitted or untracked change', () => {
@@ -245,6 +251,45 @@ test('an affected run that cannot narrow runs the full command, with its reason,
     // An untracked file leaves the tree unclean, so no key is recorded.
     if (c.dirty) assert.equal(r.entries()[0].key, null, `${c.why}: an untracked file leaves the key unset`);
   }
+});
+
+test('an affected command longer than 8000 characters runs the full command', () => {
+  const r = makeRepo({ ...AFFECTED, commands: { test: `${AFFECTED_TESTS} ${'x'.repeat(8000)}` } });
+  task(r, { 'src/lib.mjs': 'x\n' });
+  const res = r.checks(['implement', '--affected']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.entries()[0].tier, 'full');
+  assert.equal(r.entries()[0].reason, 'full: the affected command is longer than 8000 characters');
+  assert.equal(r.entries()[0].command, FULL);
+});
+
+// The fixtures below put their tests in the base, so they are not changed files; the change to what they reach selects them.
+test('a selected test whose path the shell would change runs the full command', () => {
+  const r = makeRepo();
+  r.write('test/g$h.test.mjs', "import { v } from '../src/lib.mjs';\n");
+  r.git('add', '-A');
+  r.git('commit', '-qm', 'baseline');
+  r.git('push', '-q', 'origin', 'main');
+  task(r, { 'src/lib.mjs': 'x\n' });
+  const res = r.checks(['implement', '--affected']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.entries()[0].tier, 'full');
+  assert.equal(r.entries()[0].reason, 'full: test/g$h.test.mjs has characters the shell would change');
+});
+
+test('a dynamic import written with a template literal that has no interpolation names its file', () => {
+  const r = makeRepo();
+  r.write('src/only.mjs', 'export const q = 1;\n');
+  r.write('test/h.test.mjs', 'const m = await import(`../src/only.mjs`);\n');
+  r.git('add', '-A');
+  r.git('commit', '-qm', 'baseline');
+  r.git('push', '-q', 'origin', 'main');
+  task(r, { 'src/only.mjs': 'export const q = 2;\n' });
+  const res = r.checks(['implement', '--affected']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.entries()[0].tier, 'affected');
+  // test f reaches every test file, so it reaches h and, through h, src/only.mjs.
+  assert.deepEqual(r.entries()[0].tests, ['test/f.test.mjs', 'test/h.test.mjs']);
 });
 
 test('{files} takes the quoted changed files and {base} the merge base, and a command without placeholders runs as written', () => {
@@ -328,7 +373,7 @@ test('a merge of a newer integration commit leaves its files out of the task’s
   assert.equal(res.status, 0, res.stderr);
   const [e] = r.entries();
   assert.equal(e.tier, 'affected');
-  assert.deepEqual(e.tests, ['test/a.test.mjs', 'test/d.test.mjs']);
+  assert.deepEqual(e.tests, ['test/a.test.mjs', 'test/d.test.mjs', 'test/f.test.mjs']);
   assert.equal(e.base, integration);
 });
 
@@ -340,7 +385,7 @@ test('gate.mjs affected previews the selection and runs no check; a flag without
   assert.equal(res.status, 0, res.stderr);
   const rows = JSON.parse(res.stdout);
   assert.deepEqual(rows.map((x) => [x.name, x.tier]), [['test', 'affected'], ['lint', 'full']]);
-  assert.deepEqual(rows[0].tests, ['test/a.test.mjs', 'test/d.test.mjs']);
+  assert.deepEqual(rows[0].tests, ['test/a.test.mjs', 'test/d.test.mjs', 'test/f.test.mjs']);
   assert.equal(rows[1].reason, 'full: no affected command for lint');
   assert.deepEqual(fs.readdirSync(r.out), []);
   for (const argv of [['checks', r.out, '--affected'], ['checks', r.out, 'verify', '--bogus']]) {

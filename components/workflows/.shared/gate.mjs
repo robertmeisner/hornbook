@@ -176,8 +176,7 @@ function resolveRel(from, spec) {
 // A literal's file, or every file under its folder, read from the repository root or from the file's own folder.
 // shortcut: a computed specifier (import(`./${x}`), require(p)) is not followed; a file only such a specifier reaches is missed.
 function literalTargets(from, value, files) {
-  // A literal that names the working directory ('.', as in git add .) is the root, not a folder to reach from the file.
-  if (path.posix.normalize(value || '.').replace(/\/$/, '') === '.') return [];
+  if (!value) return [];
   const out = [];
   for (const p of new Set([path.posix.normalize(value), path.posix.normalize(path.posix.join(path.posix.dirname(from), value))])) {
     if (p === '.' || p === '..' || p.startsWith('../') || path.posix.isAbsolute(p)) continue;
@@ -188,11 +187,14 @@ function literalTargets(from, value, files) {
 }
 
 // The files a JavaScript or TypeScript file names: relative specifiers in import, export and require, then string literals.
-const SPECIFIER = /\b(?:from|import|require)\s*\(?\s*(['"])(\.\.?\/[^'"\n]*)\1/g;
+const SPECIFIER = /\b(?:from|import|require)\s*\(?\s*(['"`])(\.\.?\/[^'"`\n]*)\1/g;
 const LITERAL = /'([^'\n]*)'|"([^"\n]*)"|`([^`\n]*)`/g;
 function namedBy(file, text, files) {
   const out = new Set();
-  for (const m of text.matchAll(SPECIFIER)) { const t = resolveRel(file, m[2]); if (t) out.add(t); }
+  for (const m of text.matchAll(SPECIFIER)) {
+    if (m[1] === '`' && m[2].includes('${')) continue;
+    const t = resolveRel(file, m[2]); if (t) out.add(t);
+  }
   for (const m of text.matchAll(LITERAL)) {
     if (m[3] !== undefined && m[3].includes('${')) continue;
     for (const t of literalTargets(file, (m[1] ?? m[2] ?? m[3]).replace(/\\/g, '/'), files)) out.add(t);
@@ -243,6 +245,9 @@ function selectCheck(name, fullCommand, affected, ctx) {
   const have = new Set(present);
   const tests = usesTests ? ctx.testFiles.filter((t) => [...ctx.reach.get(t)].some((f) => have.has(f))) : null;
   if (tests?.length === 0) return full('full: no tests selected');
+  // A selected test is interpolated into the command too, so one whose path the shell would change runs the full command.
+  const unsafe = tests?.find((t) => !SAFE_PATH.test(t));
+  if (unsafe) return full(`full: ${unsafe} has characters the shell would change`);
   if (cmd.includes('{files}') && !present.length) return full('full: no changed files');
   const quote = (list) => list.map((f) => `"${f}"`).join(' ');
   const command = cmd.replaceAll('{tests}', quote(tests ?? [])).replaceAll('{files}', quote(present)).replaceAll('{base}', ctx.base);

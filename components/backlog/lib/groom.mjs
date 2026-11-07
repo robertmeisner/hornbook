@@ -254,7 +254,8 @@ export function proposalOrder(model) {
   };
   const rank = (priority) => PRIORITY_RANK.get(priority) ?? 1;
   return [...model.tasks.values()].map((task) => ({
-    task, unblocks: unblocks(task.id), priority: priorityOf(task), chars: taskSize({ ...task, title: task.meta.title }, {}).chars,
+    // The order counts the run text without declared paths: they are listed for the run, and counting them would reorder tasks by their path lists.
+    task, unblocks: unblocks(task.id), priority: priorityOf(task), chars: taskSize({ ...task, title: task.meta.title, paths: [] }, {}).chars,
   })).sort((a, b) => b.unblocks - a.unblocks || rank(a.priority) - rank(b.priority) || a.chars - b.chars
     || a.task.id.localeCompare(b.task.id, 'en', { numeric: true }));
 }

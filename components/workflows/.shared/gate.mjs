@@ -1,9 +1,11 @@
 // Deterministic gate for Archon bash nodes. Runs inside the run's worktree; uses Node built-ins only.
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { STOP_SIGNALS, endTree } from './process-tree.mjs';
 
 const SHARED = '.archon/workflows/harness/.shared';
 // Every process the gate starts hides its console window on Windows (DH-152); the caller's options pass through unchanged.
@@ -65,8 +67,46 @@ function testConcurrencyOf(text) {
   return ok ? { value: r.value, runningSuites: r.runningSuites, cores: r.cores } : null;
 }
 
+// The check that runs now, and the signal that stopped the gate. The checks run in this process's group, not detached, so
+// a stop of the run's group ends them too (DH-154). A check whose output passes OUTPUT_CAP bytes on one stream is ended and fails.
+const OUTPUT_CAP = 1 << 28;
+let running = null;
+let stopped = null;
+function runCheck(command, env) {
+  return new Promise((resolve) => {
+    const child = spawn(command, [], { shell: true, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env });
+    running = child;
+    const parts = { stdout: [], stderr: [] };
+    const size = { stdout: 0, stderr: 0 };
+    let capped = null;
+    const take = (name) => (d) => {
+      parts[name].push(d);
+      size[name] += d.length;
+      if (size[name] > OUTPUT_CAP && !capped) { capped = name; endTree(child); }
+    };
+    child.stdout.on('data', take('stdout'));
+    child.stderr.on('data', take('stderr'));
+    const finish = (status, error) => {
+      running = null;
+      let stderr = Buffer.concat(parts.stderr).toString('utf8');
+      if (capped) stderr += `\nhb: ${capped} passed ${OUTPUT_CAP} bytes; the check was ended\n`;
+      if (error) stderr += `\n${error.message}\n`;
+      resolve({ status: capped || error ? null : status, stdout: Buffer.concat(parts.stdout).toString('utf8'), stderr });
+    };
+    child.on('error', (e) => finish(null, e));
+    child.on('close', (code) => finish(code));
+  });
+}
+
+// A stop ends the running check and its tree, records no results and exits with 128 plus the signal number (DH-154).
+function stopGate(signal) {
+  if (stopped) return;
+  stopped = signal;
+  (running ? endTree(running) : Promise.resolve()).then(() => process.exit(128 + os.constants.signals[signal]));
+}
+
 // A result is reusable only for the same committed tree, checks and release, on a clean worktree, after a pass.
-function checks(outDir, step = null, flag) {
+async function checks(outDir, step = null, flag) {
   if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
   const out = (...a) => { const r = git(...a); return r.status === 0 ? r.stdout.trim() || null : null; };
   const head = out('rev-parse', 'HEAD'), tree = out('rev-parse', 'HEAD^{tree}');
@@ -95,9 +135,12 @@ function checks(outDir, step = null, flag) {
   const flags = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=${reporter} --test-reporter-destination=stdout`;
   const env = { ...process.env, ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
   const results = [];
+  const handlers = Object.fromEntries(STOP_SIGNALS.map((s) => [s, () => stopGate(s)]));
+  for (const [s, h] of Object.entries(handlers)) process.on(s, h);
   for (const [name, command] of list) {
     const t = performance.now();
-    const res = spawnHidden(command, [], { shell: true, encoding: 'utf8', maxBuffer: 1 << 28, env });
+    const res = await runCheck(command, env);
+    if (stopped) return;
     const durationMs = Math.round(performance.now() - t);
     const log = path.join(outDir, `check-${name}.log`);
     const text = `${res.stdout ?? ''}${res.stderr ?? ''}`;
@@ -115,6 +158,7 @@ function checks(outDir, step = null, flag) {
     slow(r);
     if (res.status !== 0) console.log(text.replace(/^# hb-test-file .*\r?\n?/gm, '').slice(-2000));
   }
+  for (const [s, h] of Object.entries(handlers)) process.off(s, h);
   fs.writeFileSync(file, JSON.stringify(results, null, 2));
   if (!list.length) die('set checks in harness.json');
   if (results.some((r) => r.exitCode !== 0)) process.exit(1);
@@ -515,7 +559,7 @@ async function jevAdjudicate(outDir) {
 
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === 'verify') verify(...args);
-else if (cmd === 'checks') checks(...args);
+else if (cmd === 'checks') await checks(...args);
 else if (cmd === 'commits') commits(...args);
 else if (cmd === 'provenance') provenance(...args);
 else if (cmd === 'untouched') untouched(...args);

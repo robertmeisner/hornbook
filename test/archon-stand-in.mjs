@@ -20,15 +20,19 @@ export function standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD }) {
     out({ runs: state().runs.filter((r) => ['running', 'paused'].includes(r.status)) });
   }
   if (sub === 'runs') out({ runs: state().runs });
-  if (sub === 'get') { if (has('get.hang')) hang(); out(state().runs.find((r) => r.id === id) ?? {}); }
+  // get.grandchild: the read starts a descendant that inherits its output, so the output is open until the descendant ends.
+  if (sub === 'get') { if (has('get.grandchild')) require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(HELLO_GRANDCHILD)}], { stdio: 'inherit', cwd: os.tmpdir(), windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } }); if (has('get.hang')) hang(); out(state().runs.find((r) => r.id === id) ?? {}); }
   if (sub === 'cancel' && !has('cancel.keep')) { try { process.kill(Number(fs.readFileSync(f('run.pid'), 'utf8'))); } catch {} set(id, 'cancelled'); }
   if (sub === 'abandon' && !has('abandon.keep')) set(id, 'cancelled');
   if (sub === 'run') {
     if (has('ignore-term')) process.on('SIGTERM', () => {});
     // detached: on Windows libuv's job object would otherwise end the descendant with this process. It runs the real node
     // outside the temporary folder, so it locks nothing there.
-    if (has('grandchild')) {
-      require('child_process').spawn(${JSON.stringify(process.execPath)}, ['-e', ${JSON.stringify(HELLO_GRANDCHILD)}], { stdio: 'inherit', detached: true, cwd: os.tmpdir(), windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
+    // grandchild.tree: on Linux the descendant stays in this process's group, so a stop of the group reaches it; grandchild.resists
+    // makes it ignore SIGTERM. Windows reaches it only through the tree walk, so it is detached there as before.
+    if (has('grandchild') || has('grandchild.tree')) {
+      const resists = has('grandchild.resists') ? "process.on('SIGTERM', () => {}); " : '';
+      require('child_process').spawn(${JSON.stringify(process.execPath)}, ['-e', resists + ${JSON.stringify(HELLO_GRANDCHILD)}], { stdio: 'inherit', detached: !has('grandchild.tree') || process.platform === 'win32', cwd: os.tmpdir(), windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
     }
     const owner = has('owner.pid') ? Number(fs.readFileSync(f('owner.pid'), 'utf8')) : process.pid;
     if (!has('run.unlisted')) { const s = state(); s.runs.push({ id: ${JSON.stringify(UUID)}, workflow_name: has('name.other') ? 'harness-other' : process.argv[3], status: 'running', metadata: { execution_owner: { host: os.hostname(), pid: owner } }, nodes: has('spend.over') ? [{ nodeId: 'build', state: 'running', execution: { node: { kind: 'agent' }, spend: { costUsd: { source: 'provider', value: 40 } } } }] : [] }); save(s); }

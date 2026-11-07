@@ -1,0 +1,141 @@
+// DH-154: a stop of the gate ends its running check and what the check started, on Windows and Linux. The check is a
+// small script written into a temporary repository; each case ends what it started in its own cleanup.
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { TEST_TMP } from './temp-root.mjs';
+import { endTree } from '../components/backlog/lib/process-tree.mjs';
+
+const WINDOWS = process.platform === 'win32';
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
+const SHARED = '.archon/workflows/harness/.shared';
+const HOLD = "require('fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 120000);";
+// The check writes its own pid to <file>.check and, by mode, starts a grandchild that writes <file>.grandchild:
+// tree (the grandchild is in the check's group), resist (the check ignores SIGTERM) or orphan (the check exits at once,
+// and its grandchild ignores SIGTERM and keeps the output open, so the gate waits for it).
+const CHECK = `const [mode, file] = process.argv.slice(2);
+const { spawn } = require('child_process');
+const hold = ${JSON.stringify(HOLD)};
+require('fs').writeFileSync(file + '.check', String(process.pid));
+if (mode === 'resist') process.on('SIGTERM', () => {});
+if (mode === 'tree') spawn(process.execPath, ['-e', hold, file + '.grandchild'], { stdio: 'ignore', windowsHide: true });
+if (mode === 'orphan') { spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); " + hold, file + '.grandchild'], { stdio: 'inherit', windowsHide: true }).unref(); process.exit(0); }
+if (mode !== 'orphan') setTimeout(() => {}, 120000);
+`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Polls for a condition a started process reaches on its own; the limit only turns a missing event into a failure.
+async function until(check, what, ms = 15000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(50);
+  }
+}
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+const pidOf = async (file) => {
+  await until(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8').length > 0, `the pid in ${path.basename(file)}`);
+  return Number(fs.readFileSync(file, 'utf8'));
+};
+const gone = (pid) => until(() => !alive(pid), `process ${pid} to end`);
+const exited = (child) => new Promise((resolve) => child.on('exit', (code, signal) => resolve({ code, signal })));
+
+// A temporary repository with the check as its only configured check, and an output folder for the gate.
+function fixture(mode, name) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, `gate-stop-${name}-`));
+  const repo = path.join(dir, 'repo');
+  const out = path.join(dir, 'out');
+  fs.mkdirSync(path.join(repo, SHARED), { recursive: true });
+  fs.mkdirSync(out);
+  const check = path.join(dir, 'check.cjs');
+  fs.writeFileSync(check, CHECK);
+  const file = path.join(dir, 'pid');
+  const command = `"${process.execPath}" "${check}" ${mode} "${file}"`;
+  fs.writeFileSync(path.join(repo, SHARED, 'checks.json'), JSON.stringify({ test: command }));
+  return { repo, out, file, results: path.join(out, 'checks.json') };
+}
+const startGate = (f, { detached = !WINDOWS, cmd = process.execPath, args = [GATE, 'checks', f.out] } = {}) =>
+  spawn(cmd, args, { cwd: f.repo, stdio: ['pipe', 'ignore', 'ignore'], detached, windowsHide: true });
+
+describe('a stop of the gate ends its check', () => {
+  test('a stop of the gate group, as hb sends it, leaves neither the running check nor the grandchild it started', async (t) => {
+    const f = fixture('tree', 'a');
+    const gate = startGate(f);
+    t.after(() => endTree(gate));
+    const check = await pidOf(`${f.file}.check`);
+    const grandchild = await pidOf(`${f.file}.grandchild`);
+    t.after(() => endTree(grandchild));
+    await endTree(gate);
+    await gone(check);
+    await gone(grandchild);
+    assert.ok(!fs.existsSync(f.results), 'a stopped gate records no results');
+  });
+
+  test('on Linux, a check that ignores SIGTERM is gone by the end of the grace', { skip: WINDOWS && 'Linux only: Windows cannot ignore TerminateProcess' }, async (t) => {
+    const f = fixture('resist', 'b');
+    const gate = startGate(f);
+    t.after(() => endTree(gate));
+    const check = await pidOf(`${f.file}.check`);
+    t.after(() => endTree(check));
+    const began = Date.now();
+    await endTree(gate);
+    assert.ok(Date.now() - began < 10000, 'the stop ends in its grace, not after a hang');
+    await gone(check);
+    assert.ok(!fs.existsSync(f.results));
+  });
+
+  test('on Linux, a grandchild that ignores SIGTERM and outlives its check is ended by the group', { skip: WINDOWS && 'Linux only: the group is the reach; Windows ends the tree by its parent links' }, async (t) => {
+    const f = fixture('orphan', 'c');
+    const gate = startGate(f);
+    t.after(() => endTree(gate));
+    const grandchild = await pidOf(`${f.file}.grandchild`);
+    t.after(() => endTree(grandchild));
+    assert.ok(alive(grandchild), 'the grandchild outlives its check');
+    await endTree(gate);
+    await gone(grandchild);
+  });
+
+  test('a gate stopped by its own signal exits with 128 plus the signal number and ends its check', async (t) => {
+    const f = fixture('tree', 'd');
+    // Windows cannot send a catchable signal to a child, so the wrapper emits it when the test writes to its stdin.
+    const wrapper = path.join(f.repo, '..', 'wrapper.mjs');
+    fs.writeFileSync(wrapper, `import { pathToFileURL } from 'node:url';
+const [gate, ...rest] = process.argv.slice(2);
+process.argv = [process.argv[0], gate, ...rest];
+process.stdin.once('data', () => process.emit('SIGTERM'));
+await import(pathToFileURL(gate));
+`);
+    const gate = WINDOWS
+      ? startGate(f, { detached: false, cmd: process.execPath, args: [wrapper, GATE, 'checks', f.out] })
+      : startGate(f, { detached: false });
+    t.after(() => endTree(gate));
+    const check = await pidOf(`${f.file}.check`);
+    const grandchild = await pidOf(`${f.file}.grandchild`);
+    t.after(() => endTree(grandchild));
+    const done = exited(gate);
+    if (WINDOWS) gate.stdin.end('stop\n');
+    else process.kill(gate.pid, 'SIGTERM');
+    const { code, signal } = await done;
+    assert.equal(signal, null);
+    assert.equal(code, 128 + os.constants.signals.SIGTERM);
+    await gone(check);
+    // Windows ends the check's tree; Linux ends only the check's own process, because the grandchild shares the group
+    // that the run's stop ends (Excluded in DH-154).
+    if (WINDOWS) await gone(grandchild);
+    assert.ok(!fs.existsSync(f.results), 'a stopped gate records no results');
+  });
+});
+
+test('with no stop, the gate waits for its check and writes the result', async () => {
+  const f = fixture('none', 'e');
+  fs.writeFileSync(path.join(f.repo, SHARED, 'checks.json'), JSON.stringify({ test: `"${process.execPath}" -e "process.exit(0)"` }));
+  const gate = startGate(f, { detached: false });
+  const { code } = await exited(gate);
+  assert.equal(code, 0);
+  const [r] = JSON.parse(fs.readFileSync(f.results, 'utf8'));
+  assert.equal(r.exitCode, 0);
+});

@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { runWorkflow, staleRuns } from '../src/archon.mjs';
+import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -88,6 +89,8 @@ const peer = async (role) => {
 // Ends a leftover descendant and waits for its connection to close: Windows cannot remove the temporary folder while it runs.
 const end = async (x) => { try { process.kill(x.pid); } catch {} await within(x.closed, `process ${x.pid} to end`); };
 const deadPid = () => spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid;
+// Waits until a pid has ended; Windows reports a killed process as gone only once it has ended, Linux a zombie until it is reaped.
+const gone = (pid) => within(new Promise((resolve) => { const check = () => (alive(pid) ? setTimeout(check, 50) : resolve()); check(); }), `process ${pid} to end`);
 const owner = (pid, host = os.hostname()) => ({ execution_owner: { host, pid } });
 const message = (status) => `hb: run ${UUID} cancelled after SIGINT; Archon reports it ${status}; nothing recorded`;
 
@@ -213,6 +216,19 @@ describe('a signal while the Archon run is alive', () => {
     const r = await s.done();
     assert.equal(r.message, message('cancelled'));
     assert.ok(alive(grandchild.pid), 'the descendant still holds the pipe');
+  });
+
+  test('a SIGINT that stops the run leaves neither its stand-in Archon nor a grandchild running, even one that ignores SIGTERM', async (t) => {
+    flag('grandchild.tree', 'grandchild.resists');
+    const s = start(t);
+    const run = await peer('run');
+    const grandchild = await peer('grandchild');
+    t.after(() => endTree(grandchild.pid));
+    s.signals.emit('SIGINT');
+    const r = await s.done();
+    assert.equal(r.message, message('cancelled'));
+    assert.ok(!alive(run.pid), 'the stand-in Archon has ended');
+    await gone(grandchild.pid);
   });
 });
 

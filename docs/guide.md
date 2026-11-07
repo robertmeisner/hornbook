@@ -178,6 +178,8 @@ Every command that changes the backlog names who is making the change, with `--a
    hb task accept APP-1 --channel "<your words>" --as human:you
    ```
 
+   The accept names the task's current version. The task page then shows the acceptance: every acceptance criterion and Definition of Done item is ticked, and the Final Summary holds one `hb-acceptance` block with who accepted (and the delegation, when it was not the owner), the decision's channel, scope and residuals, the version, the verify receipt with its checks, and the reviews recorded before the decision. A rejection, a scope change, a new version or a reopened child clears the ticks and removes the block in the same commit. Editing the file and running `hb task save` keeps the ticks and block only as the receipts decide: if you save ticks by hand on a task that is not accepted, `save` clears them and prints `note: <id>: the ticks and Final Summary record were set from the owner's acceptance in the ledger, not as saved`. `hb task backfill-acceptance --as <actor>` applies the same rule to every task in one ledger commit; it prints the ids it changed and the DONE tasks it skipped because no owner decision binds them (`--json` gives the same), and a second run changes nothing.
+
    Or the owner rejects with `hb task reject`, naming the stage to go back to.
 
 `hb task status APP-1` shows every stage and what it still needs. Read it whenever a task is not moving.
@@ -302,7 +304,7 @@ A task too big for one run is split into smaller ones. Each piece names the orig
 - **Shared files:** a task's `paths` names the exact files it changes and the new files it adds, one per entry; a folder is named only when the task creates it, with a trailing `/`, and a new test file is better than an edit of a shared one. Two path lists are compared entry by entry, on the strings alone. These block: the root (`.`, `./` or an empty entry); a folder entry (written with a trailing `/`, or whose last part has no `.` after its first character, so `src`, `.github` and `Makefile` count as folders); an entry that is a folder of the other's entry; an entry with `*`, which stands for the folder that holds its first `*` (`src/*.mjs` is `src`, `*.md` is the root); and the same file when it is on the exclusive list. A task with a blocking overlap with a claim cannot be taken (`paths overlap <id>`), and `next` skips it. The same exact file anywhere else is shared: both tasks may run, `claim` and `next` print `note: <id> shares <files> with <other>` on stderr, and integration lands them one at a time, merges the file and reruns the checks. Different new files in one folder (`test/a.test.mjs` and `test/b.test.mjs`) do not overlap at all. A claim stops counting here once its task reaches VERIFY, ACCEPTANCE or DONE, because the work is implemented and reviewed. The claim itself stays: `who` and `history` still show it, and nobody else can take that task. If the task goes back to an earlier stage, for example after a new commit, its paths count again at once. Nothing is released automatically.
 - **Releasing finished work:** `hb task release` on a task that was at VERIFY, ACCEPTANCE or DONE, judged only by the receipts recorded before the release, is a *finished* release. The task keeps its stage, its PO approval, reviews, verify and acceptance. Only the claim ends: `who` no longer lists it, it holds no paths and has no lease. While the task stays at VERIFY, ACCEPTANCE or DONE, `claim` refuses with `DH-6 is DONE; finished work needs no claim`. The command says `released DH-6; it stays DONE and its finished work is kept`. Later pushes, deleted branches and other clones cannot change how a release counts. Only a new version of the task can, and that needs a new PO decision anyway. If a new commit lands on the task branch afterwards, the task goes back to REVIEW only, and a review, verify and acceptance bring it back to DONE without a new claim. After a finished release like this one, a task moved to REVIEW can also be claimed again with `hb task claim <ID>`, because it keeps its PO approval; `next` does not offer it, because `next` offers only tasks that are not past READY. The usual checks apply: the claimant must match `implementer`, and its paths must not overlap another active claim. The new claim holds paths and a lease again: a branch with commits of its own keeps the task branch and the first claim's baseline, while a branch with no commits outside `origin/<integration>` is moved to that head and its baseline starts there.
 - **Releasing unfinished work:** a release before VERIFY returns the task to the pool, as before. It drops the PO approval and everything after it, and the command says the task needs a new PO decision (`ready`) before it can be claimed again. The next claim restarts a stale task branch: when origin's `hb/task/<ID>` has no commits outside `origin/<integration>`, the claim moves it to that head, records that head as the claim baseline and prints a `note:` on stderr; a branch with commits of its own is left where it is and keeps the first claim's baseline.
-- **No silent steps back:** every write compares the stages before and after. A write that would move a task to an earlier stage is refused, and nothing is written, for example `refused: this write would move DH-6 from DONE to ACCEPTANCE (verify)`. Only an explicit reopen may move a task back: an owner `reject`, a PO `scope-change`, a saved change to the task's text (a new version), or a release of unfinished work. A task that depends on a reopened task may move back too (`dependency reopened`), and so may a parent whose children changed (`children changed`) or one of whose children was reopened (`child reopened`). Each of these prints a note such as `note: DH-1 moved from DONE to READY (owner reject)` on stderr; stdout and `--json` stay the same. So a late review with open blocker or should findings, a new verify, an acceptance by someone who is not the owner, a PO decline of an approved version, or a material open question on a finished task are refused on a task already past that point. To redo such work, the owner first rejects the task to the stage needed (`hb task reject <id> --to REVIEW ...`), or the PO records a `scope-change`.
+- **No silent steps back:** every write compares the stages before and after. A write that would move a task to an earlier stage is refused, and nothing is written, for example `refused: this write would move DH-6 from DONE to ACCEPTANCE (verify)`. Only an explicit reopen may move a task back: an owner `reject`, a PO `scope-change`, a saved change to the task's text (a new version), or a release of unfinished work. A task that depends on a reopened task may move back too (`dependency reopened`), and so may a parent whose children changed (`children changed`) or one of whose children was reopened (`child reopened`). Each of these prints a note such as `note: DH-1 moved from DONE to READY (owner reject)` on stderr; stdout and `--json` stay the same. So a late review with open blocker or should findings, a new verify, an acceptance by someone who is not the owner, a PO decline of an approved version, or a material open question on a finished task are refused on a task already past that point. To redo such work, the owner first rejects the task to the stage needed (`hb task reject <id> --to REVIEW ...`), or the PO records a `scope-change`. A write that moves a task back also clears its acceptance ticks and removes its `hb-acceptance` record, in the same commit; a parent's ticks follow its own decision, so they clear when a child is reopened and come back when the child is accepted again, if the parent's decision still binds its version.
 - **Previewing a write:** add `--dry-run` to any write command (`init`, `new`, `save`, `record`, `record-batch`, `adjudicate`, `ready`, `claim`, `next`, `set`, `heartbeat`, `release`, `pause`, `resume`, `accept`, `reject`, `scope-change`, `delegate`, `override`, `migrate`). It runs the same checks and prints what the write would do, one item per line: `add|change|delete <path>`, `receipt <type> <task> <path>`, `ref <refspec>` for refs it would also push (such as a new task branch) and `stage <task> <from> -> <to>`. It writes nothing to the ledger, pushes nothing, creates no branch and leaves `backlog/` alone. Unlike a real write, which always fetches, a dry run skips the fetch from origin when `--no-fetch` is given; without it, the dry run fetches the ledger and task branches. `claim` or `next` of a task with no active claim also fetches the task's integration branch, even with `--no-fetch`. So local remote-tracking refs under `refs/remotes/origin/` can move, and stale `hb/` ones can be pruned. With `--json`, it prints `{ "dryRun": true, "command", "ledger", "unchanged", "files": [{ "path", "action" }], "receipts": [{ "path", "receipt" }], "refs", "stages": [{ "task", "from", "to", "reason" }] }`. A dry run of a write that would be refused exits 1 with the same message and prints nothing on stdout.
 - **Your `backlog/` checkout:** after each write, `backlog/` moves to the ledger tip. Files the write committed take the ledger's content, including the refreshed `status` line, and every other unsaved edit stays as it was. If a file you have not saved also changed on the ledger, the checkout stays where it is and the write still succeeds, with a note naming the file. To update: copy your edit of the file aside, run `git -C backlog checkout -- <file>` and `git -C backlog merge --ff-only refs/remotes/origin/hb/backlog`, then reapply the edit and save.
 
@@ -513,6 +515,156 @@ When the setting is on, `harness-adjudicate` gets a `propose-jev` step before th
 - For an adjudication: the task file text, once in each request; the text of each open finding; the full text of the receipt each finding came from, and, for a code finding, the text of each repository file the finding names, read at the commit the finding was made against. Each receipt and each file is sent once in a request, however many of its findings are in it. Jev answers one disposition per finding and cites one of the references that finding may cite.
 - For an acceptance check: the task file text, including its Final Summary, the acceptance criteria, and the full text of the valid verify, review and recheck receipts. With `--image`, it also sends each PNG or JPEG file you name, through the launcher's image route. The limit applies to the text; image data is not counted.
 
+### Building a domain harness
+
+A domain harness is a repository of your own that builds on this builder for another field, such as 2D games, video or promotional material. Its `harness.json` extends the builder at a version, and it adds that field's skills, plugins, checks and policy text. It receives the builder's updates by moving its pin, and keeps no copy of the builder. Readers need read access to the builder repository; this guide grants none.
+
+**What a domain harness can change.** Through its `harness.json` it can add a component, or change one by id; remove one by id with `null`; add `checks`, `limits`, `testBudget` values, `archon` settings (provider, model, effort) and `policy.append` lines.
+
+**What it cannot change.** Workflows are replaced whole, not patched: to change one, override the `workflows` component by id with a folder that holds every workflow. Task types with their own checks, review mode and artifact storage are a separate planned change and are not covered here. Spend for image or video generation services is the owner's decision, not a setting of a domain harness. The program that builds, validates and activates a release is the hb installed on the reader's machine; each release records that version and revision as `builder` in `release.json`. A base tag supplies only its profile, components, workflows, checks and policy text.
+
+**Merge rules.** These are the rules `src/manifest.mjs` applies when a file extends a base:
+
+- A component merges by id, one level deep: a field you set replaces the base's field of the same name. `source` is one field, so a `source` you set replaces the base's whole source. `{ "enabled": false }` keeps everything else and disables the component; `null` removes it.
+- `checks`, `archon`, `limits`, `testBudget` and `optimisation` merge key by key.
+- `policy.append` lines are the base's lines followed by yours.
+- Other top-level keys, such as `name`, `version`, `modelSet`, `jev` and `agents`, take the value the extending file sets, and the base's value otherwise.
+
+**Layout.** The example below is a `2d-game` repository. Its files are:
+
+```text
+2d-game/
+  harness.json                                   name, version, extends, checks, components, policy
+  skills/sprite-naming/SKILL.md                  one folder per skill, with a SKILL.md
+  skills/sprite-naming/check-sprite-names.mjs    the check's script
+  plugin/.claude-plugin/plugin.json              {"name": "sprite-plugin"}
+```
+
+Its `harness.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `//profiles/default` reads the builder's profile:
+
+```json
+{
+  "name": "2d-game",
+  "version": "0.1.0",
+  "extends": "git:owner/repo@0.12//profiles/default"
+}
+```
+
+**Steps.** Each step below was run in the checked example.
+
+1. **Lay out the repository.** Create the folder, run `git init`, and write `harness.json` by hand as above, with `name`, `version` and `extends` set to the builder reference.
+
+2. **Add a skill, a plugin and a check.** Run these in the repository folder:
+
+   ```bash
+   hb component add sprites skills --local ./skills
+   hb component add sprite-plugin plugin --local ./plugin
+   ```
+
+   A skills folder holds one folder per skill, each with a `SKILL.md`; the skill is installed as `.claude/skills/<folder name>/`. A plugin is a folder with `.claude-plugin/plugin.json` that holds a `name`; `hb validate` checks it. Add the check by hand in `harness.json`, as a command that runs from the project root:
+
+   ```json
+   "checks": { "sprite-names": "node .claude/skills/sprite-naming/check-sprite-names.mjs" }
+   ```
+
+   The example's files, which you can copy as they are. `skills/sprite-naming/SKILL.md`:
+
+   ````markdown
+   ---
+   name: sprite-naming
+   description: Use when adding or renaming sprite image files under assets/sprites in a 2D game project.
+   ---
+
+   # Sprite naming
+
+   Sprite files under `assets/sprites` use lowercase kebab-case names with a `.png`, `.webp` or `.jpg` extension, such as `hero-idle-01.png`.
+
+   Run the check from the project root before committing sprite changes:
+
+   ```bash
+   node .claude/skills/sprite-naming/check-sprite-names.mjs
+   ```
+
+   It exits 0 when every name follows the rule, and 1 when it lists the names that do not. A missing `assets/sprites` folder passes.
+   ````
+
+   `skills/sprite-naming/check-sprite-names.mjs`:
+
+   ```js
+   import fs from 'node:fs';
+   import path from 'node:path';
+
+   // Reads the folder relative to the working directory, which is the project root when the check runs.
+   const dir = 'assets/sprites';
+   const RULE = /^[a-z0-9]+(-[a-z0-9]+)*\.(png|webp|jpg)$/;
+   if (!fs.existsSync(dir)) process.exit(0);
+   const bad = fs.readdirSync(dir).filter((name) => !RULE.test(name));
+   for (const name of bad) console.error(`not kebab-case: ${path.join(dir, name)}`);
+   process.exit(bad.length ? 1 : 0);
+   ```
+
+   The check exits 0 when the folder is missing or every name matches, and exits 1 and prints one `not kebab-case: <path>` line per bad name. The plugin is `plugin/.claude-plugin/plugin.json`, with this content:
+
+   ```json
+   {
+     "name": "sprite-plugin"
+   }
+   ```
+
+3. **Override and remove base components by id.** Run:
+
+   ```bash
+   hb component disable egm
+   hb component remove shunt
+   ```
+
+   `disable` writes only `"enabled": false` for `egm`; `remove` writes `null` for `shunt`. Disable a component that a workflow copies from, such as `egm`, rather than remove it: in the example, removing `egm` stopped `hb build`. These commands edit `harness.json` only; nothing is built in this repository. Add the policy line by hand, for example `"policy": { "append": ["Sprite files use lowercase kebab-case names, such as hero-idle-01.png."] }`.
+
+4. **Check the folder in a scratch project before tagging.** Make an empty project in a scratch folder, with its own Archon home set by `ARCHON_HOME`, and start it with `git init`, a first commit and `hb init --local-remote`. Then set its `extends` to the repository folder, `"../2d-game"`, and run:
+
+   ```bash
+   hb apply
+   hb sync
+   hb doctor
+   node .claude/skills/sprite-naming/check-sprite-names.mjs
+   hb validate .harness/releases/<release id>
+   ```
+
+   `hb apply` activates the release `<project name>-<version>`; the project name comes from its folder, so the domain's `name` does not become the release id. `hb sync` installs the pinned tools and adds the machine-local entries, such as the RTK hook; without it, `hb doctor` warns that the RTK hook is not added. `hb doctor` lists your skill and plugin rows with `drift none`. The check exits 0 when every name follows the rule and 1 when it lists the names that do not. `hb validate` starts one `claude -p` session when the release has plugins, and reports `"ok": true` when every check passes. It needs the release's Archon providers in the Archon home it uses: `hb sync` adds them there, and in a new Archon home `archon provider add codex` adds the codex provider by hand; without it validate fails with `Provider 'codex' is not installed`.
+
+5. **Commit, tag and push.** Create an empty repository on your git host, such as `owner/2d-game`, and add it as `origin`; the example used a local bare repository (`git init --bare`) for the same steps. The tag is `v` plus the `version` in `harness.json`, and it names the commit that consumers pin:
+
+   ```bash
+   git add -A && git commit -m "2d-game 0.1.0"
+   git remote add origin <URL of the empty repository>
+   git tag -a v0.1.0 -m "2d-game 0.1.0"
+   git push origin HEAD
+   git push origin v0.1.0
+   git ls-remote --tags origin
+   ```
+
+6. **Install it by its git reference.** In a project folder, set `extends` to the repository's reference, such as `"git:owner/2d-game@0.1"`, and run `hb apply`, `hb sync` and `hb validate .harness/releases/<release id>` as in step 4. `@0.1` takes the newest stable 0.1.x tag. `harness.lock.json` records both bases under `bases`, each with its `version`, `tag` and `commit`: the domain's tag and commit, and the builder's tag and commit. The example's lock pins `v0.1.0` and `v0.12.38`. Once the release validates, commit the project's `harness.json` and `harness.lock.json`: step 8 restores from that commit, so it must be made before `hb update`.
+
+7. **Take base updates on purpose.** Run:
+
+   ```bash
+   hb update
+   hb upgrade
+   ```
+
+   `hb update` re-resolves every base, including the builder that the domain extends, and writes the new pins into `harness.lock.json`. When a base moves it prints a line such as `~ git:<repository>@0.12//profiles/default 0.12.38 -> 0.12.39`; review that diff before the next step. `hb upgrade` builds the next minor release, validates it and activates it, and it bumps the project's own `version` in `harness.json` (0.1.0 to 0.2.0 in the example). Commit `harness.json` and `harness.lock.json` together.
+
+8. **Undo with `hb rollback`.** `hb rollback` makes the previous release active again (`2d-game-demo-0.2.0` back to `2d-game-demo-0.1.0` in the example). It rewrites the release's files in the project, but it changes no `harness.json` or `harness.lock.json`: those keep the new pins, so the lock names the newer builder until you restore them. To return to the earlier base as well, restore both files from the commit made in step 6, before `hb update`, then run `hb apply`:
+
+   ```bash
+   git checkout <commit from step 6> -- harness.json harness.lock.json
+   hb apply
+   ```
+
+   In the example that reactivated `2d-game-demo-0.1.0`, and the lock returned to the earlier pins.
+
+**The worked example.** The `2d-game` example was built outside this repository, in scratch folders with their own Archon homes, and checked with the builder tag `v0.12.38`, which is the `harness.json` version at the tested commit, and the domain release `2d-game-demo-0.1.0`. It ran a local check, then an install by git reference from a local bare repository, then an update to a second builder tag and a rollback. Its files are not part of this repository.
+
 ## What it does not promise
 
 - **Tamper-evident, not tamper-proof.** Agents can edit files, so the harness detects and reports changes to its records but cannot prevent them. Names such as `--as claude:me` are declared by whoever runs the command.
@@ -529,7 +681,7 @@ When the setting is on, `harness-adjudicate` gets a `propose-jev` step before th
 - [docs/capabilities.md](capabilities.md): what works where, and how it was checked.
 - [docs/decision-record.md](decision-record.md): why it is built this way.
 - [docs/designs/DH-2-backlog.md](designs/DH-2-backlog.md): how the backlog and its gates work in detail.
-- [docs/testing.md](testing.md): working on this repository's tests. Its `npm test` runs only the files named `*.test.mjs` under `test/`; helpers and fixtures may live there too.
+- [docs/testing.md](testing.md): working on this repository's tests. Its `npm test` runs only the files named `*.test.mjs` under `test/`; helpers and fixtures may live there too. Each test may run for at most 40 minutes; a test that does not settle by then fails, and its file's other tests still run.
 - The tool itself explains what is missing: run `hb task status <id>`, `hb doctor`, or `hb` with no arguments.
 
 ## For maintainers of this guide

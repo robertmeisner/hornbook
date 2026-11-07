@@ -56,7 +56,7 @@ Every task names who does what. These are fields in the task file, filled in wit
 
 ### Where things run
 
-- **Claude Code and Codex:** the harness installs the same skills and policy into both. You use them as usual. Agents follow the hb-delivery skill for backlog work, the hb-archon skill when they create, change or validate harness workflows, and the hb-testing skill when they write or review tests.
+- **Claude Code and Codex:** the harness installs the same skills and policy into both. You use them as usual. Agents follow the hb-delivery skill for backlog work, the hb-archon skill when they create, change or validate harness workflows, and the hb-testing skill when they write or review tests. Every build also generates the `hb-guide` skill from the builder's guide, with a map of the installed release and the recovery steps. Agents load it before they work, and `hb guide` prints the same text for people.
 - **Archon:** runs each workflow in its own git worktree, a separate checkout on its own branch, so a run never disturbs your working copy. Its web page shows every run: run `hb ui`, then open <http://localhost:3090>.
 - **Your git remote:** shares the backlog and the task branches between people, machines and agents.
 
@@ -677,6 +677,7 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 ## Where to read more
 
 - [README.md](../README.md): every command and option.
+- `hb guide` prints the agent guide of the active release, the same text as the generated `hb-guide` skill in `skills/hb-guide/` of that release: a map of the installation, the route for improving the harness, and the recovery steps for a refused gate, a blocked run or a stale branch. The guide files sit outside the release content hash, so `hb guide` prints the copy in the release folder without checking it; a stored release is never rewritten to change its guide, so to restore a changed copy, move its folder out of `.harness/releases` (keep it for review), then run `hb sync`, which rebuilds the release from the project's lock with the builder's current guide. The skill shows each workflow's `description:` verbatim, so `hb build` accepts it only as a one-line plain value, a one-line quoted value, or a literal block with no empty line in it, and names the workflow file when it refuses another form.
 - [docs/workflows.md](workflows.md): each workflow step by step, every way it can end and what to do next.
 - [docs/capabilities.md](capabilities.md): what works where, and how it was checked.
 - [docs/decision-record.md](decision-record.md): why it is built this way.

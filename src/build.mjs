@@ -6,6 +6,7 @@ import { LOCK, loadManifest, readProjectManifest, writeProjectManifest } from '.
 import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels } from './models.mjs';
+import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide, usageBlock } from './guide.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
 export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -278,6 +279,72 @@ export function capSteps(text, provider, stepUsd) {
   return lines.join('\n');
 }
 
+// The description: value of a workflow file, in the forms this reader carries byte for byte: a one-line plain value; a
+// one-line single- or double-quoted value whose only escapes are \" and \\ (and '' in single quotes); or a literal block
+// (| or |-) whose lines are all text. The text has no final line break. Any other form throws, naming the file, so the
+// skill never shows a value the builder has changed. No description: key, or an empty value, gives null.
+// shortcut: no YAML parser in the builder, so a form outside this list is refused rather than read; add a parser when a workflow needs another form.
+const KEY = /^(?:description|"description"|'description'):(?=\s|$)/;
+const BLANK = /^[ \t]*$/;
+// A plain value cannot start with a block, anchor, alias, tag or flow indicator.
+const INDICATOR = /^[|>&*!%@`[\]{},]/;
+
+export function workflowDescription(yaml, file) {
+  const lines = yaml.replace(/\r\n/g, '\n').split('\n');
+  const at = lines.findIndex((l) => KEY.test(l));
+  if (at < 0) return null;
+  const refuse = () => {
+    throw new Error(`${file}: the description: value is not a form the builder carries byte for byte; rewrite it as a one-line plain value, a one-line quoted value (escapes \\" and \\\\ only, or '' in single quotes), or a literal block (| or |-) with no empty line in it`);
+  };
+  // A value that goes on in a more-indented line below the key is not carried.
+  const continued = () => {
+    const next = lines.slice(at + 1).find((l) => !BLANK.test(l));
+    return next !== undefined && /^[ \t]/.test(next);
+  };
+  const rest = lines[at].replace(KEY, '').replace(/^[ \t]+/, '');
+  if (/^\|-?[ \t]*(#.*)?$/.test(rest)) {
+    const region = [];
+    for (const l of lines.slice(at + 1)) {
+      if (/^\S/.test(l)) break; // the next key, or a comment at the left margin
+      region.push(l);
+    }
+    // A line of spaces or tabs is content past the block's indentation, even at the end, so it is refused before the empty
+    // lines after the text are dropped, as YAML drops them.
+    if (region.some((l) => /^[ \t]+$/.test(l))) refuse();
+    while (region.length && region.at(-1) === '') region.pop();
+    if (!region.length) return null;
+    if (region.includes('')) refuse();
+    const ind = region[0].match(/^ */)[0].length;
+    if (region.some((l) => { const ws = l.match(/^[ \t]*/)[0]; return ws.includes('\t') || ws.length < ind; })) refuse();
+    return region.map((l) => l.slice(ind)).join('\n');
+  }
+  if (rest === '' || rest[0] === '#') {
+    if (continued()) refuse();
+    return null;
+  }
+  if (rest[0] === '"' || rest[0] === "'") {
+    const q = rest[0];
+    let out = '';
+    let i = 1;
+    for (; i < rest.length; i++) {
+      const c = rest[i];
+      if (c === q && (q === '"' || rest[i + 1] !== "'")) break;
+      if (c === q) { out += "'"; i++; continue; } // '' is one quote in a single-quoted value
+      if (c === '\\' && q === '"') {
+        if (rest[i + 1] !== '"' && rest[i + 1] !== '\\') refuse();
+        out += rest[++i];
+        continue;
+      }
+      out += c;
+    }
+    if (i >= rest.length || !/^[ \t]*(#.*)?$/.test(rest.slice(i + 1)) || continued()) refuse();
+    return out.trim() === '' ? null : out;
+  }
+  if (INDICATOR.test(rest) || continued()) refuse();
+  const value = rest.replace(/[ \t]+#.*$/, '').trimEnd();
+  return value === '' || /^(~|null|Null|NULL)$/.test(value) ? null : value;
+}
+
 // With a workflow-models.yaml, node lines and per-node skill syntax go into the source before hb_rounds expansion,
 // so every round instance inherits its logical node's provider.
 function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd) {
@@ -285,6 +352,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
   const gates = {};
   const sessions = {};
   const sessionFallbacks = {};
+  const descriptions = {};
   const dir = path.join(releaseDir, 'archon/harness');
   const files = walk(dir).filter((x) => x.endsWith('.yaml'));
   const name = (f) => path.basename(f, '.yaml');
@@ -317,12 +385,14 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
     text = capSteps(text, provider, stepUsd);
     gates[name(f)] = checkGateRules(f, text);
     sessions[name(f)] = checkSessionRules(f, text);
+    descriptions[name(f)] = workflowDescription(text, f);
     writeFile(path.join(dir, f), text);
   }
-  return { gates, models, sessions, sessionFallbacks };
+  return { gates, models, sessions, sessionFallbacks, descriptions };
 }
 
-export async function buildRelease(dir, { bump, outDir, recovery = false } = {}) {
+// guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
+export async function buildRelease(dir, { bump, outDir, recovery = false, guideSources } = {}) {
   // Validates first, so a refused build leaves harness.json as it was.
   if (bump) { loadManifest(dir); bumpVersion(dir, bump); }
   const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
@@ -405,6 +475,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
   let models;
   let modelSource = null;
   let modelSetIgnored;
+  let descriptions = {};
   if (workflows) {
     // A project's own workflow-models.yaml wins over harness.json modelSet.
     const file = readModels(dir);
@@ -429,13 +500,28 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
     });
     // The installed marker that tells `hb task jev-check` this project turned Jev on.
     if (manifest.jev === true) writeJson(path.join(tmp, 'archon/harness/.shared/jev.json'), { enabled: true });
-    ({ gates, models, sessions, sessionFallbacks } = renderWorkflows(manifest, tmp, {
+    ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, {
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
       releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
     }, mapping, agents, limits.stepUsd));
   }
 
-  const content = treeHash(tmp);
+  // The built-in hb-guide skill has no component: nothing enables, disables or versions it. Its files are left out of
+  // the content hash below, so rebuilding a release with newer guide documents keeps the same release content.
+  if (exists(path.join(tmp, 'skills/hb-guide')) || exists(path.join(tmp, 'claude/hb-guide'))) {
+    throw new Error(`a component already provides hb-guide, which the builder reserves for the agent guide; rename that component's skill or plugin`);
+  }
+  const guideDocs = guideSources ?? readGuideSources();
+  const guide = renderGuide({
+    id, lockFingerprint: lock.fingerprint, builder: { version: builder.version }, components, gates, descriptions,
+    checks: manifest.checks ?? {}, usage: usageBlock(fs.readFileSync(path.join(builderRoot, 'bin/hb.mjs'), 'utf8')),
+  }, guideDocs);
+  writeFile(path.join(tmp, GUIDE_DIR, 'SKILL.md'), guide.skill);
+  if (guideSources) writeFile(path.join(tmp, GUIDE_DIR, 'guide.md'), guide.guide);
+  else copyFile(path.join(builderRoot, 'docs/guide.md'), path.join(tmp, GUIDE_DIR, 'guide.md'));
+  skills['hb-guide'] = { surfaces: agents, reuse: false };
+
+  const content = treeHash(tmp, walk(tmp).filter((f) => !f.startsWith(GUIDE_DIR)));
   writeJson(path.join(tmp, LOCK), lock);
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
@@ -445,9 +531,11 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
   const source = { ...(modelSource && { modelSource }), ...(modelSetIgnored && { modelSetIgnored }) };
   if (exists(out)) {
     const existing = readJson(path.join(out, 'release.json'));
+    // The stored folder is never rewritten, because runs verify against it. Newer guide documents are reported, not copied in.
+    const guideDiffers = existing.content === content && !sameGuide(tmp, out);
     fs.rmSync(tmp, { recursive: true, force: true });
     if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
-    return { id, dir: out, diff, unchanged: true, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };
+    return { id, dir: out, diff, unchanged: true, guideDiffers, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };
   }
   if (!recovery) writeFile(path.join(dir, '.harness/.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);

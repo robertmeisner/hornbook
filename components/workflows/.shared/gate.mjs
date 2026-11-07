@@ -23,8 +23,10 @@ function walk(dir, prefix = '') {
   });
 }
 
+// The built-in hb-guide skill (skills/hb-guide in a release) is generated from the builder's documents, so the build
+// leaves it out of the digest too; it stays in the drift check below.
 function coreDigest() {
-  const plugins = (fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }) : []).filter((e) => e.isDirectory() && e.name.startsWith('hb-'));
+  const plugins = (fs.existsSync('.claude/skills') ? fs.readdirSync('.claude/skills', { withFileTypes: true }) : []).filter((e) => e.isDirectory() && e.name.startsWith('hb-') && e.name !== 'hb-guide');
   const paths = [
     ...plugins.flatMap((e) => walk(`.claude/skills/${e.name}`).map((f) => `.claude/skills/${e.name}/${f}`)),
     ...['.harness/bin', '.harness/rules'].flatMap((r) => walk(r).map((f) => `${r}/${f}`)),

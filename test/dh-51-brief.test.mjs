@@ -1,0 +1,578 @@
+// DH-51: hb brief, the read-only state and next steps a session reads first. The backlog part is the task script's;
+// src/brief.mjs adds release, Archon, git and cost facts. Each test works in its own disposable project (or a copy of a
+// named fixture), and the Archon client is a plain fixture object, so no Archon process runs.
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { STATUSES } from '../components/backlog/lib/format.mjs';
+import { briefOf } from '../components/backlog/task.mjs';
+import { brief, briefText } from '../src/brief.mjs';
+import {
+  advance, clone, commitOnTaskBranch, git, ledgerTip, link, makeProject, makeReady, refine, run, setup, snapshot,
+  task, taskPath, tmp, writeJsonFile,
+} from './backlog-helpers.mjs';
+
+// The task script reads the ledger on every call unless told otherwise; every backlog read here says --no-fetch, and the
+// fetch tests need a fetch to happen when one is asked for.
+process.env.HB_FETCH_WINDOW = '0';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const NOW = new Date().toISOString();
+const LATER = new Date(Date.parse(NOW) + 5 * 60000).toISOString();
+const KEYS = ['ledger', 'now', 'stages', 'claims', 'next', 'plan', 'decisions', 'delegations', 'runs', 'text', 'short'];
+const PART_KEYS = ['release', 'runs', 'staleBranches', 'backlog', 'changed', 'spend', 'rules'];
+const POINTER = 'task: hb brief shows the current claims, runs and next steps';
+const CAP = 'Backlog summary only; run hb brief for runs, releases and changes.';
+
+const briefJson = (project, { now = NOW, fetch = false } = {}) => task(project, ['brief', '--json', ...(fetch ? [] : ['--no-fetch']), '--now', now]);
+const archon = (rows) => ({ runs: () => (Array.isArray(rows) ? { runs: rows } : rows), get: () => ({}) });
+const emptyArchon = archon([]);
+const actions = (b) => new Map(b.next.map((n) => [n.id, n.action]));
+const runRow = (id, fields = {}) => ({ id, workflow_name: 'harness-task', user_message: '', status: 'completed', ...fields });
+
+// --- named fixtures: each returns a fresh copy, built once per file ---
+
+const fixtures = {
+  empty: () => snapshot('brief empty', () => setup(0)),
+  ready: () => snapshot('brief ready', () => {
+    const p = setup(1);
+    makeReady(p.project, 'DH-1');
+    return p;
+  }),
+  claimed: () => snapshot('brief claimed', () => {
+    const p = fixtures.ready();
+    task(p.project, ['claim', 'DH-1'], { as: 'codex:w1' });
+    return p;
+  }),
+  at: (stage) => snapshot(`brief at ${stage}`, () => {
+    const p = fixtures.claimed();
+    advance(p.project, 'DH-1', stage);
+    return p;
+  }),
+  refining: () => snapshot('brief refining', () => setup(6)),
+  plan: () => snapshot('brief plan', buildPlan),
+  parent: () => snapshot('brief parent', () => {
+    const p = setup(2);
+    link(p.project, 'DH-2', 'DH-1');
+    makeReady(p.project, 'DH-2');
+    return p;
+  }),
+  decisions: () => snapshot('brief decisions', buildDecisions),
+};
+
+// Ten tasks: ready 1-7, 9 and 10, with 2 paused, 4 waiting for the refining 8, 9 claimed, 5 on the path 9 holds and
+// 10 on the path of 1. It is one fixture for the plan, the next actions and the ordinal order.
+function buildPlan() {
+  const p = setup(0);
+  const { project } = p;
+  const paths = { 'DH-5': 'src/dh-9', 'DH-10': 'src/dh-1' };
+  for (let i = 1; i <= 10; i++) {
+    const id = `DH-${i}`;
+    task(project, ['new', `Task ${i}`], { as: 'claude:coord' });
+    refine(project, id, 'claude:coord', paths[id] ? { path: paths[id] } : {});
+  }
+  const file = taskPath(project, 'DH-4');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('dependencies: []', 'dependencies:\n  - DH-8'));
+  task(project, ['save', 'DH-4', '--json'], { as: 'claude:coord' });
+  for (const id of ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7', 'DH-9', 'DH-10']) makeReady(project, id);
+  task(project, ['pause', 'DH-2', '--reason', 'hold'], { as: 'claude:coord' });
+  task(project, ['claim', 'DH-9'], { as: 'codex:w1' });
+  return p;
+}
+
+// Three refining tasks: an unapproved one, one with an owner question, one IDEA task; plus a delegation and a run receipt.
+function buildDecisions() {
+  const p = setup(3);
+  const { project } = p;
+  task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+  const file = taskPath(project, 'DH-2');
+  fs.appendFileSync(file, '\n## Open Questions\n\n<!-- SECTION:HB_QUESTIONS:BEGIN -->\n- [ ] material: owner: pick the approach\n<!-- SECTION:HB_QUESTIONS:END -->\n');
+  task(project, ['save', 'DH-2', '--json'], { as: 'claude:coord' });
+  task(project, ['delegate', '*', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: you may approve'], { as: 'human:robert' });
+  const head = git(project, 'rev-parse', 'origin/main');
+  task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'run-1', head, verdict: 'passed' })], { as: 'codex:w1' });
+  return p;
+}
+
+// --- the backlog part (acceptance points 1-4, 10 and 12) ---
+
+describe('hb task brief: the backlog part', () => {
+  test('is read only, has the exact JSON keys, and prints every part in order with none where empty', () => {
+    const { project, remote } = fixtures.empty();
+    const tip = ledgerTip(remote);
+    const head = git(project, 'rev-parse', 'HEAD');
+    const b = briefJson(project);
+    assert.deepEqual(Object.keys(b), KEYS);
+    assert.equal(b.now, NOW);
+    assert.equal(b.ledger, tip);
+    assert.deepEqual(Object.keys(b.stages), STATUSES);
+    for (const stage of STATUSES) assert.equal(b.stages[stage], 0, stage);
+    for (const key of ['claims', 'next', 'decisions', 'delegations', 'runs']) assert.deepEqual(b[key], [], key);
+    const headings = b.text.split('\n').filter((line) => !line.startsWith(' '));
+    assert.deepEqual(headings, ['backlog', 'stages', 'claims', 'next', 'plan', 'decisions', 'delegations']);
+    for (const part of ['stages', 'claims', 'next', 'decisions', 'delegations']) {
+      assert.match(b.text, new RegExp(`(?:^|\\n)${part}\\n  none(?:\\n|$)`), part);
+    }
+    assert.match(b.text, /(?:^|\n)plan\n {2}claim none\n {2}parallel none\n {2}refine none(?:\n|$)/);
+    // --short is exactly the command's own output.
+    assert.equal(task(project, ['brief', '--short', '--no-fetch', '--now', NOW]), `${b.short}\n`);
+    assert.deepEqual(b.short.split('\n'), ['backlog', 'stages: 0', 'next: 0', 'plan: 0', 'decisions: 0', 'claims: 0', 'delegations: 0']);
+    // Nothing in the repository moved.
+    assert.equal(ledgerTip(remote), tip);
+    assert.equal(git(project, 'rev-parse', 'HEAD'), head);
+  });
+
+  test('counts every stage and gives each claim a who --json shaped entry', () => {
+    const { project } = fixtures.plan();
+    const b = briefJson(project);
+    const expected = Object.fromEntries(STATUSES.map((s) => [s, 0]));
+    for (const id of ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7', 'DH-10']) expected.READY += 1;
+    expected.REFINING = 1;
+    expected.IMPLEMENTING = 1;   // DH-9 is claimed
+    assert.deepEqual(b.stages, expected);
+    assert.equal(b.claims.length, 1);
+    const [claim] = b.claims;
+    assert.equal(claim.task, 'DH-9');
+    assert.equal(claim.actor.id, 'codex:w1');
+    assert.equal(claim.branch, 'hb/task/DH-9');
+    assert.deepEqual(claim.paths, ['src/dh-9']);
+    for (const key of ['task', 'actor', 'branch', 'paths', 'since', 'lastActivity', 'expires', 'expired', 'legacy']) assert.ok(key in claim, key);
+    assert.match(b.text, /(?:^|\n)claims\n {2}DH-9 codex:w1 since /);
+  });
+
+  test('next lists every unfinished task in ordinal order with its one action', () => {
+    const { project } = fixtures.plan();
+    const b = briefJson(project);
+    assert.deepEqual(b.next.map((n) => n.id), ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7', 'DH-9', 'DH-10']);
+    const a = actions(b);
+    assert.equal(a.get('DH-1'), 'claim: hb task claim DH-1 --as <you>');
+    assert.equal(a.get('DH-2'), 'paused: resume needs the PO, owner or a delegated human');
+    assert.equal(a.get('DH-4'), 'waits: dependency DH-8 is REFINING');
+    assert.equal(a.get('DH-9'), 'run: hb run harness-task --task DH-9 --as codex:w1');
+    assert.match(b.text, /(?:^|\n)next\n {2}DH-1 READY claim: hb task claim DH-1 --as <you>/);
+  });
+
+  test('the plan claims at most five, and walks the parallel picks past a held path and an earlier pick', () => {
+    const { project } = fixtures.plan();
+    const b = briefJson(project);
+    assert.deepEqual(b.plan, { claim: ['DH-1', 'DH-3', 'DH-5', 'DH-6', 'DH-7'], parallel: ['DH-1', 'DH-3', 'DH-6', 'DH-7'], refine: ['DH-8'] });
+    assert.match(b.text, /(?:^|\n)plan\n {2}claim DH-1, DH-3, DH-5, DH-6, DH-7\n {2}parallel DH-1, DH-3, DH-6, DH-7\n {2}refine DH-8/);
+  });
+
+  test('the plan refines the first five refining tasks and stops there', () => {
+    const { project } = fixtures.refining();
+    const b = briefJson(project);
+    assert.deepEqual(b.plan, { claim: [], parallel: [], refine: ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5'] });
+    assert.deepEqual(b.short.split('\n'), [
+      'backlog',
+      'stages: 1 — REFINING 6',
+      'next: 0',
+      'plan: 5 — claim none; parallel none; refine DH-1, DH-2, DH-3, DH-4, DH-5',
+      'decisions: 0',
+      'claims: 0',
+      'delegations: 0',
+    ]);
+  });
+
+  test('the short form of a ready task has one counted line per part', () => {
+    const { project } = fixtures.ready();
+    const b = briefJson(project);
+    assert.deepEqual(b.short.split('\n'), [
+      'backlog',
+      'stages: 1 — READY 1',
+      'next: 1 — DH-1 claim: hb task claim DH-1 --as <you>',
+      'plan: 2 — claim DH-1; parallel DH-1; refine none',
+      'decisions: 0',
+      'claims: 0',
+      'delegations: 0',
+    ]);
+    // Each further line is <part>: <count>, and a non-zero part shows at most three entries.
+    for (const line of b.short.split('\n').slice(1)) {
+      const [, count] = line.match(/^[a-z]+: (\d+)/) ?? [];
+      assert.ok(count !== undefined, line);
+      if (Number(count)) assert.ok(line.split(' — ')[1].split('; ').length <= 3, line);
+    }
+  });
+
+  test('an IMPLEMENTING task with no active claim is claimed again, keeping the finished work', () => {
+    // A finished release leaves the claim gone but the work held; that state cannot be built through claim and release,
+    // which reset an unfinished task to READY, so the derived model is given here.
+    const task1 = { id: 'DH-1', meta: { ordinal: 1, integration: 'main', owner: 'human:robert', paths: [] }, sections: { questions: '' } };
+    const model = {
+      now: NOW, commit: 'f'.repeat(40), hb: {}, receipts: new Map(), tasks: new Map([['DH-1', task1]]), children: new Map(),
+      derived: (id) => ({ id, stage: 'IMPLEMENTING', condition: null, claim: null, released: { actor: { id: 'codex:w1' } }, gates: [], open: { code: [], task: [] }, children: [] }),
+      lease: () => null,
+    };
+    assert.equal(actions(briefOf(model)).get('DH-1'), 'claim: hb task claim DH-1 --as <you> (finished work kept)');
+  });
+
+  test('a parent follows its children and is not in the plan', () => {
+    const { project } = fixtures.parent();
+    const b = briefJson(project);
+    assert.deepEqual(b.next.map((n) => n.id), ['DH-1', 'DH-2']);
+    assert.equal(actions(b).get('DH-1'), 'parent: follow DH-2');
+    assert.deepEqual(b.plan.claim, ['DH-2']);
+    assert.deepEqual(b.plan.parallel, ['DH-2']);
+  });
+
+  test('a REVIEW task asks for a review, or for adjudication when a review left a material finding', () => {
+    const p = fixtures.at('REVIEW');
+    const first = briefJson(p.project);
+    assert.match(actions(first).get('DH-1'), /^review: no review covering the batch from [0-9a-f]{40}$/);
+    const s = task(p.project, ['status', 'DH-1', '--json', '--no-fetch']);
+    task(p.project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r2.json', {
+      base: s.batchBaseline, head: s.inputs.taskBranch, findings: [{ id: 'F1', severity: 'should', text: 'fix it' }],
+    })], { as: 'claude:rev2' });
+    const second = briefJson(p.project);
+    assert.equal(actions(second).get('DH-1'), 'adjudicate: hb run harness-adjudicate --task DH-1 --subject code --as <coordinator>');
+  });
+
+  test('a VERIFY task names the integration and an ACCEPTANCE task its owner; finished work has no claim', () => {
+    const v = briefJson(fixtures.at('VERIFY').project);
+    assert.equal(actions(v).get('DH-1'), 'verify: integrate into main and record verify');
+    const p = fixtures.at('ACCEPTANCE');
+    const a = briefJson(p.project);
+    assert.equal(actions(a).get('DH-1'), 'accept: human:robert runs hb task accept DH-1 or reject');
+    assert.deepEqual(a.claims, []);
+    assert.deepEqual(a.decisions, [{ task: 'DH-1', kind: 'acceptance', text: 'human:robert accepts or rejects' }]);
+  });
+
+  test('decisions name an owner question, a missing PO approval and an acceptance; the delegations and runs receipts are listed', () => {
+    const { project } = fixtures.decisions();
+    const b = briefJson(project);
+    assert.deepEqual(b.decisions, [
+      { task: 'DH-1', kind: 'po-approval', text: 'no PO approval for the current version' },
+      { task: 'DH-2', kind: 'owner-question', text: 'material: owner: pick the approach' },
+    ]);
+    assert.equal(b.delegations.length, 1);
+    assert.deepEqual(Object.keys(b.delegations[0]), ['role', 'delegate', 'scope', 'actor', 'at']);
+    assert.equal(b.delegations[0].role, 'po');
+    assert.equal(b.delegations[0].delegate, 'claude:deputy');
+    assert.equal(b.delegations[0].scope, '*');
+    assert.equal(b.delegations[0].actor, 'human:robert');
+    assert.deepEqual(b.runs, [{ run: 'run-1', task: 'DH-1', type: 'run', verdict: 'passed', head: git(project, 'rev-parse', 'origin/main') }]);
+    assert.match(b.text, /(?:^|\n)decisions\n {2}DH-1 po-approval: no PO approval for the current version\n {2}DH-2 owner-question: material: owner: pick the approach/);
+  });
+
+  test('a DONE task has no decision and no next action', () => {
+    const { project } = setup(0);
+    const md = path.join(tmp(), 'b.md');
+    fs.writeFileSync(md, '# B\n\n## DH-1: Old\n\n- **Outcome:** x.\n');
+    task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+    const b = briefJson(project);
+    assert.equal(b.stages.DONE, 1);
+    assert.deepEqual(b.next, []);
+    assert.deepEqual(b.decisions, []);
+  });
+});
+
+// --- the whole project (acceptance points 5-9) ---
+
+describe('hb brief: the whole project', () => {
+  test('has its exact parts, says which are unavailable, and keeps the backlog text unchanged in its section order', () => {
+    const { project } = fixtures.ready();
+    const result = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+    assert.deepEqual(Object.keys(result), PART_KEYS);
+    assert.deepEqual(result.release, { unavailable: 'no active harness in this project' });
+    assert.deepEqual(result.runs, { active: [], toRecord: [] });
+    assert.deepEqual(result.staleBranches, []);
+    assert.equal(result.backlog.text, briefJson(project).text);
+    assert.deepEqual(result.changed, { first: true });
+    assert.deepEqual(result.spend, { unavailable: 'no docs/costs.md' });
+    assert.deepEqual(result.rules, { agents: false, claude: false, policyAppend: 0, delegations: 0, where: 'hb task history' });
+    const text = briefText(result);
+    const heads = ['release', 'runs in progress', 'runs to record', 'task branches on another release', 'backlog', 'changed', 'spend', 'rules'];
+    const positions = heads.map((h) => text.split('\n').indexOf(h));
+    for (const [i, at] of positions.entries()) {
+      assert.ok(at >= 0, heads[i]);
+      if (i) assert.ok(at > positions[i - 1], `${heads[i]} after ${heads[i - 1]}`);
+    }
+    assert.ok(text.includes(result.backlog.text));
+    assert.match(text, /^release\nunavailable: no active harness in this project\nruns in progress\nnone\nruns to record\nnone$/m);
+    assert.match(text, /changed\n {2}first brief in this checkout/);
+    assert.match(text, /spend\nunavailable: no docs\/costs\.md/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(project, '.git', 'hb', 'brief.json'), 'utf8')).at, NOW);
+  });
+
+  test('a project with no backlog reports that part unavailable and still reads the rest', () => {
+    const { project } = makeProject();
+    fs.rmSync(path.join(project, '.harness/bin'), { recursive: true, force: true });
+    const result = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+    assert.deepEqual(result.backlog, { unavailable: 'no backlog in this project' });
+    assert.deepEqual(result.staleBranches, { unavailable: 'no backlog in this project' });
+    assert.match(briefText(result), /unavailable: no backlog in this project/);
+  });
+
+  test('the next brief reports the ledger commits, new tasks, and the runs that started and ended since the last one', () => {
+    const { project } = fixtures.ready();
+    const first = brief(project, { fetch: false, now: NOW, archon: archon([
+      runRow('run-a1', { user_message: 'Backlog task DH-1', status: 'running', current_step_name: 'step', started_at: NOW }),
+    ]) });
+    assert.deepEqual(first.changed, { first: true });
+    task(project, ['new', 'Second task'], { as: 'claude:coord' });
+    const second = brief(project, { fetch: false, now: LATER, archon: archon([
+      runRow('run-a1', { user_message: 'Backlog task DH-1', status: 'completed' }),
+      runRow('run-b2', { user_message: 'Backlog task DH-2', status: 'pending', started_at: LATER }),
+    ]) });
+    assert.equal(second.changed.commits.length, 1);
+    assert.match(second.changed.commits[0], /^[0-9a-f]+ New DH-2$/);
+    assert.deepEqual(second.changed.stages, [{ task: 'DH-2', from: null, to: 'IDEA' }]);
+    assert.deepEqual(second.changed.started, [{ run: 'run-b2', status: 'pending' }]);
+    assert.deepEqual(second.changed.ended, [{ run: 'run-a1', status: 'completed' }]);
+    const text = briefText(second);
+    assert.match(text, /changed\n {2}ledger [0-9a-f]+ New DH-2\n {2}new DH-2 IDEA\n {2}run run-b2 started\n {2}run run-a1 ended completed/);
+  });
+
+  test('without fetching, the backlog part reads the ledger ref already known; fetching reads origin', () => {
+    const { project, root, remote } = fixtures.empty();
+    const writer = clone(root, remote, 'brief-writer');
+    const before = brief(project, { fetch: false, now: NOW, archon: emptyArchon }).backlog.ledger;
+    task(writer, ['new', 'Remote task'], { as: 'claude:coord' });
+    const after = ledgerTip(remote);
+    assert.notEqual(after, before);
+    assert.equal(brief(project, { fetch: false, now: NOW, archon: emptyArchon }).backlog.ledger, before);
+    assert.equal(brief(project, { fetch: true, now: NOW, archon: emptyArchon }).backlog.ledger, after);
+  });
+
+  test('the release part reads the id, the activation commit, the upstream and the drift count', () => {
+    const { project } = releaseProject();
+    setActive(project);
+    commitAll(project, 'activate rel-A');
+    git(project, 'push', '-q', 'origin', 'main');
+    assert.deepEqual(releaseOf(project), { id: 'rel-A', committed: true, pushed: 'pushed', drift: 0 });
+    fs.appendFileSync(activeFile(project), ' ');
+    assert.equal(releaseOf(project).committed, false);
+    commitAll(project, 'touch the activation');
+    assert.equal(releaseOf(project).pushed, 'not pushed');
+    git(project, 'branch', '--unset-upstream');
+    assert.equal(releaseOf(project).pushed, 'no upstream');
+    fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ files: { 'missing.txt': 'abc' }, preexisting: {}, reused: {} }));
+    assert.equal(releaseOf(project).drift, 1);
+    fs.rmSync(activeFile(project));
+    assert.deepEqual(releaseOf(project), { unavailable: 'no active harness in this project' });
+  });
+
+  test('runs in progress give the short id, workflow, task, status, step and elapsed time, and an unreadable list says so', () => {
+    const { project } = fixtures.empty();
+    const ago = (minutes) => new Date(Date.parse(NOW) - minutes * 60000).toISOString();
+    const result = brief(project, { fetch: false, now: NOW, archon: archon([
+      runRow('11111111-aaaa', { user_message: 'Backlog task DH-7 - do it', status: 'running', current_step_name: 'implement', started_at: ago(90) }),
+      { id: '22222222-bbbb', workflow_name: 'harness-adjudicate', user_message: 'Look at this', status: 'pending', current_step_name: null, started_at: ago(5) },
+      { id: '33333333-cccc', workflow_name: 'harness-task', user_message: '', status: 'paused', current_step_name: null, started_at: null },
+      runRow('44444444-dddd', { user_message: 'Backlog task DH-9', status: 'completed', started_at: ago(1) }),
+    ]) });
+    assert.deepEqual(result.runs.active, [
+      { id: '11111111', workflow: 'harness-task', task: 'DH-7', status: 'running', currentStep: 'implement', elapsed: '1h 30m' },
+      { id: '22222222', workflow: 'harness-adjudicate', task: 'Look', status: 'pending', currentStep: null, elapsed: '5m' },
+      { id: '33333333', workflow: 'harness-task', task: null, status: 'paused', currentStep: null, elapsed: null },
+    ]);
+    assert.match(briefText(result), /runs in progress\n {2}11111111 harness-task DH-7 running step implement elapsed 1h 30m/);
+    const broken = brief(project, { fetch: false, now: NOW, archon: { runs: () => { throw new Error('archon exploded'); }, get: () => ({}) } });
+    assert.equal(broken.runs.active.unavailable, 'archon exploded');
+    assert.match(briefText(broken), /runs in progress\nunavailable: archon exploded/);
+    const fallback = brief(project, { fetch: false, now: NOW, archon: archon({ runs: [], scopeFallback: true }) });
+    assert.equal(fallback.runs.active.unavailable, "Archon's run list fell back to another scope");
+  });
+
+  test('runs to record lists finished workflow runs, a checked adjudication, and ignores a paused or untimed check line', () => {
+    const { project } = fixtures.claimed();
+    task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'named.json', {
+      run: 'run-named', head: git(project, 'rev-parse', 'origin/main'), verdict: 'passed',
+    })], { as: 'codex:w1' });
+    fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), [
+      JSON.stringify({ run: 'run-checked', workflow: 'harness-task', verdict: 'pass', at: NOW }),
+      JSON.stringify({ run: 'run-null', workflow: 'harness-task', verdict: 'pass', at: null }),
+      JSON.stringify({ run: 'run-paused', workflow: 'harness-task', verdict: 'paused', at: NOW }),
+      JSON.stringify({ launch: 'x', run: 'run-launch', workflow: 'harness-task', at: NOW }),
+    ].join('\n') + '\n');
+    const t = tmp();
+    const log = path.join(t, 'logs', 'run.jsonl');
+    const proposal = path.join(t, 'artifacts', 'runs', 'run-adj', 'proposal.json');
+    fs.mkdirSync(path.dirname(proposal), { recursive: true });
+    fs.writeFileSync(proposal, '{}\n');
+    const bare = path.join(t, 'bare', 'logs', 'run.jsonl');
+    const client = { runs: () => ({ runs: [
+      runRow('run-checked', { user_message: 'Backlog task DH-1' }),
+      runRow('run-null'),
+      runRow('run-paused'),
+      runRow('run-named', { user_message: 'Backlog task DH-1' }),
+      runRow('run-launch'),
+      { ...runRow('run-groom', { user_message: 'Backlog task DH-1' }), workflow_name: 'harness-groom', status: 'failed' },
+      { ...runRow('run-cancelled'), status: 'cancelled' },
+      { ...runRow('run-blocked'), status: 'blocked' },
+      { ...runRow('run-adj', { user_message: 'Backlog task DH-1' }), workflow_name: 'harness-adjudicate' },
+      { ...runRow('run-adj-none'), workflow_name: 'harness-adjudicate' },
+      { ...runRow('run-adj-failed'), workflow_name: 'harness-adjudicate', status: 'failed' },
+    ] }), get: (id) => ({ transcript_path: id === 'run-adj' ? log : bare }) };
+    const result = brief(project, { fetch: false, now: NOW, archon: client });
+    assert.deepEqual(result.runs.toRecord, [
+      { kind: 'run', run: 'run-null', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-null --as <you>' },
+      { kind: 'run', run: 'run-paused', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-paused --as <you>' },
+      { kind: 'run', run: 'run-launch', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-launch --as <you>' },
+      { kind: 'run', run: 'run-groom', workflow: 'harness-groom', task: 'DH-1', status: 'failed', action: 'record: hb run --check run-groom --as <you>' },
+      { kind: 'run', run: 'run-cancelled', workflow: 'harness-task', task: null, status: 'cancelled', action: 'record: hb run --check run-cancelled --as <you>' },
+      { kind: 'adjudication', run: 'run-adj', workflow: 'harness-adjudicate', task: 'DH-1', status: 'completed', action: 'inspect: hb run --check run-adj --as <coordinator>' },
+    ]);
+    assert.ok(!briefText(result).includes('run-named'));
+    assert.ok(!briefText(result).includes('run-adj-none'));
+  });
+
+  test('a passing run whose head is missing from origin is named for its task branch', () => {
+    const { project } = fixtures.claimed();
+    const head = git(project, 'rev-parse', 'origin/main');
+    task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'run-missing', head, verdict: 'passed' })], { as: 'codex:w1' });
+    // Only the local remote-tracking ref goes; no branch on origin is touched.
+    git(project, 'update-ref', '-d', 'refs/remotes/origin/hb/task/DH-1');
+    const result = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+    assert.deepEqual(result.runs.toRecord, [{ kind: 'task-run', task: 'DH-1', run: 'run-missing', head, note: 'hb/task/DH-1 missing on origin' }]);
+    assert.match(briefText(result), /runs to record\n {2}DH-1 hb\/task\/DH-1 missing on origin/);
+  });
+
+  test('a passing run whose head is not an ancestor of the task branch is named, and one on the branch is not', () => {
+    const { project } = fixtures.claimed();
+    commitOnTaskBranch(project, 'DH-1');
+    git(project, 'checkout', '-q', '-b', 'side-work', 'origin/main');
+    fs.appendFileSync(path.join(project, 'side.txt'), 'side\n');
+    git(project, 'add', 'side.txt');
+    git(project, 'commit', '-qm', 'side work');
+    const side = git(project, 'rev-parse', 'HEAD');
+    git(project, 'checkout', '-q', 'main');
+    task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'side.json', { run: 'run-side', head: side, verdict: 'passed' })], { as: 'codex:w1' });
+    const off = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+    assert.deepEqual(off.runs.toRecord, [{ kind: 'task-run', task: 'DH-1', run: 'run-side', head: side, note: 'not on hb/task/DH-1' }]);
+    const branchHead = git(project, 'rev-parse', 'origin/hb/task/DH-1');
+    task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'on.json', { run: 'run-on', head: branchHead, verdict: 'passed' })], { as: 'codex:w1' });
+    assert.deepEqual(brief(project, { fetch: false, now: NOW, archon: emptyArchon }).runs.toRecord, []);
+  });
+
+  test('a task branch holding another release is listed with both releases, and a missing one is listed too', () => {
+    const missing = fixtures.claimed();
+    // Only the local remote-tracking ref goes; no branch on origin is touched.
+    git(missing.project, 'update-ref', '-d', 'refs/remotes/origin/hb/task/DH-1');
+    assert.deepEqual(brief(missing.project, { fetch: false, now: NOW, archon: emptyArchon }).staleBranches, [
+      { task: 'DH-1', branch: 'hb/task/DH-1', release: null, active: null, note: 'hb run harness-task prints the fix' },
+    ]);
+    const other = fixtures.claimed();
+    const { project } = other;
+    git(project, 'checkout', '-q', '-B', 'release-work', 'origin/hb/task/DH-1');
+    fs.mkdirSync(path.join(project, '.harness'), { recursive: true });
+    fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'rel-A', files: {} }));
+    git(project, 'add', '-A');
+    git(project, 'commit', '-qm', 'ledger rel-A');
+    git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+    git(project, 'fetch', '-q', 'origin');
+    git(project, 'checkout', '-q', 'main');
+    fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel-B', history: [] }));
+    const result = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+    assert.deepEqual(result.staleBranches, [{ task: 'DH-1', branch: 'hb/task/DH-1', release: 'rel-A', active: 'rel-B', note: 'hb run harness-task prints the fix' }]);
+    assert.match(briefText(result), /task branches on another release\n {2}DH-1 hb\/task\/DH-1 holds rel-A; active rel-B; hb run harness-task prints the fix/);
+  });
+
+  test('spend is read from the first Total row of docs/costs.md', () => {
+    const { project } = fixtures.empty();
+    fs.mkdirSync(path.join(project, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(project, 'docs/costs.md'), [
+      '| Task | Runs | Workflows | Time | Input all | Cached | Non-cached | Output | USD |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+      '| DH-1 | 2 | 2 | 5m | 100 | 50 | 50 | 10 | $0.50 |',
+      '| **Total** | 3 | 4 | 1h | 1000 | 400 | 600 | 20 | $1.23 |',
+      '',
+    ].join('\n'));
+    assert.deepEqual(brief(project, { fetch: false, now: NOW, archon: emptyArchon }).spend, { runs: '3', time: '1h', usd: '$1.23' });
+    assert.match(briefText(brief(project, { fetch: false, now: NOW, archon: emptyArchon })), /spend\n {2}runs 3; time 1h; usd \$1\.23/);
+  });
+});
+
+// --- the session hook and the rules a session reads (acceptance points 11-13, 15) ---
+
+describe('hb brief: the session start hook and the printed rules', () => {
+  const hookScript = () => {
+    const root = tmp();
+    fs.mkdirSync(path.join(root, 'hooks'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'components/core/hooks/session-start.mjs'), path.join(root, 'hooks/session-start.mjs'));
+    fs.writeFileSync(path.join(root, 'policy.md'), 'POLICY TEXT');
+    return path.join(root, 'hooks/session-start.mjs');
+  };
+  const runHook = (script, project, env = {}) => {
+    const res = spawnSync(process.execPath, [script], {
+      encoding: 'utf8', windowsHide: true, env: { ...process.env, CLAUDE_PROJECT_DIR: project, HB_READONLY: '', ...env },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    return JSON.parse(res.stdout).hookSpecificOutput.additionalContext;
+  };
+  const stubProject = (body) => {
+    const project = tmp();
+    fs.mkdirSync(path.join(project, '.harness/bin'), { recursive: true });
+    fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `${body}\n`);
+    return project;
+  };
+
+  test('a project with a backlog gets the policy followed by the capped short form and its pointer', () => {
+    const { project } = fixtures.ready();
+    const short = briefJson(project).short;
+    assert.equal(runHook(hookScript(), project), `POLICY TEXT\n${short}\n${CAP}`);
+  });
+
+  test('the short form is capped at 25 lines', () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
+    const project = stubProject(`process.stdout.write(${JSON.stringify(`${lines.join('\n')}\n`)});`);
+    assert.equal(runHook(hookScript(), project), `POLICY TEXT\n${lines.slice(0, 25).join('\n')}\n${CAP}`);
+  });
+
+  test('a failed summary is one line naming the reason, and the hook still exits 0', () => {
+    const project = stubProject("process.stderr.write('boom: no ledger\\n'); process.exit(1);");
+    assert.equal(runHook(hookScript(), project), 'POLICY TEXT\nhb brief: summary unavailable (boom: no ledger); run hb brief');
+  });
+
+  test('a read-only session and a project without the script get the policy alone', () => {
+    const { project } = fixtures.ready();
+    assert.equal(runHook(hookScript(), project, { HB_READONLY: '1' }), 'POLICY TEXT');
+    assert.equal(runHook(hookScript(), tmp()), 'POLICY TEXT');
+  });
+
+  test('claim and next refusals point at hb brief; other task errors do not', () => {
+    const { project } = fixtures.ready();
+    const refused = run(project, ['claim', 'DH-1'], { as: 'human:robert' });
+    assert.equal(refused.status, 1);
+    assert.ok(refused.stderr.endsWith(`${POINTER}\n`), refused.stderr);
+    const missing = run(project, ['show', 'DH-404']);
+    assert.equal(missing.status, 1);
+    assert.equal(missing.stderr, 'task: no task DH-404\n');
+  });
+
+  test('the policy, the delivery skill and AGENTS.md say to run hb brief first; the docs list it', () => {
+    const policy = fs.readFileSync(path.join(ROOT, 'components/policy/policy.md'), 'utf8').split('\n').map((l) => l.trimEnd());
+    const backlog = policy.findIndex((l) => l.startsWith('- Backlog:'));
+    assert.ok(backlog >= 0);
+    assert.equal(policy[backlog + 1], '- Session start: in a project with a harness backlog, an interactive or coordinating session runs `hb brief` first and acts on what it shows; a workflow node does not run it.');
+    assert.equal(policy.filter((l) => l.startsWith('- Session start:')).length, 1);
+    const skill = fs.readFileSync(path.join(ROOT, 'components/delivery/skills/hb-delivery/SKILL.md'), 'utf8');
+    assert.ok(skill.indexOf('## Start of a session') >= 0);
+    assert.ok(skill.indexOf('## Start of a session') < skill.indexOf('## The backlog'));
+    assert.match(fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8'), /hb brief/);
+    assert.match(fs.readFileSync(path.join(ROOT, 'docs/guide.md'), 'utf8'), /### Seeing what is going on[\s\S]*hb brief/);
+    assert.match(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8'), /## Everyday commands[\s\S]*hb brief/);
+    assert.match(fs.readFileSync(path.join(ROOT, 'bin/hb.mjs'), 'utf8'), /brief \[--json\]/);
+  });
+});
+
+// --- release helpers ---
+
+// A clone with its backlog removed, so the release part can be read without the backlog's files counting as drift.
+function releaseProject() {
+  const p = makeProject();
+  fs.rmSync(path.join(p.project, '.harness/bin'), { recursive: true, force: true });
+  fs.mkdirSync(path.join(p.project, '.harness'), { recursive: true });
+  return p;
+}
+const activeFile = (project) => path.join(project, '.harness/active.json');
+const setActive = (project, release = 'rel-A') => fs.writeFileSync(activeFile(project), `${JSON.stringify({ release, history: [] })}\n`);
+const commitAll = (project, message) => {
+  git(project, 'add', '-A');
+  git(project, 'commit', '-qm', message);
+  return git(project, 'rev-parse', 'HEAD');
+};
+const releaseOf = (project) => brief(project, { fetch: false, now: NOW, archon: emptyArchon }).release;

@@ -183,10 +183,15 @@ export function stepRecords(nodes, sessions = {}) {
   }]));
 }
 
+// The folder a run's artifacts live in: beside the log's parent folder, under artifacts/runs/<id>.
+export function runArtifacts(detail, runId) {
+  const logs = path.dirname(detail.transcript_path ?? '');
+  return path.join(path.dirname(logs), 'artifacts', 'runs', runId);
+}
+
 export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
   const detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
-  const logs = path.dirname(detail.transcript_path ?? '');
-  const artifacts = path.join(path.dirname(logs), 'artifacts', 'runs', runId);
+  const artifacts = runArtifacts(detail, runId);
   const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
   const started = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null);
   const { release, ledger } = started;
@@ -433,7 +438,7 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch
 // and, for a task run, the task's integration branch, which the run's gate checks against.
 // Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
-export function preflightRun(project, workflow, message, { noWorktree, task, actor } = {}) {
+function preflightRunBody(project, workflow, message, { noWorktree, task, actor } = {}) {
   if (task && workflow !== ADJUDICATE && !/^[a-z]+:\S+$/.test(actor ?? '')) {
     throw refused('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor', 'actor-missing');
   }
@@ -458,6 +463,19 @@ export function preflightRun(project, workflow, message, { noWorktree, task, act
   const length = (message ?? '').length;
   if (length > 24000) throw refused(`the run message is ${length} characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it`, 'message-too-long');
   return { message, base, integration };
+}
+
+// The line every preflight refusal ends with: where a session reads the state that explains the refusal.
+export const BRIEF_POINTER = 'Run hb brief to see the current claims, runs and next steps.';
+
+// Every refusal a preflight throws points at the state a new session reads; the error keeps its refusal code.
+export function preflightRun(project, workflow, message, options = {}) {
+  try {
+    return preflightRunBody(project, workflow, message, options);
+  } catch (e) {
+    if (!String(e.message).endsWith(`\n${BRIEF_POINTER}`)) e.message = `${e.message}\n${BRIEF_POINTER}`;
+    throw e;
+  }
 }
 
 // The environment of the Archon process a run starts. An inherited HB_INTEGRATION_BRANCH is kept when hb run

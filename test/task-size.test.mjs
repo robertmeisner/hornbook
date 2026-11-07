@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { preflightRun } from '../src/archon.mjs';
+import { BRIEF_POINTER, preflightRun } from '../src/archon.mjs';
 import { runMessage, taskSize } from '../components/backlog/lib/format.mjs';
 import { advance, commitOnTaskBranch, fixtures, git, link, makeProject, makeReady, refine, run, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { delivered, idOrder, numstatCounts } from '../components/backlog/task.mjs';
@@ -48,7 +48,7 @@ test('the harness-task run message is the removed taskMessage, byte for byte, wi
   }
 
   // Over 24000 characters is refused for any workflow before Archon runs; runWorkflow has no check of its own.
-  assert.throws(() => preflightRun(project, 'harness-groom', 'x'.repeat(24001), {}), { message: 'the run message is 24001 characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger\'s hb.json, 20000 by default) by tightening or splitting it' });
+  assert.throws(() => preflightRun(project, 'harness-groom', 'x'.repeat(24001), {}), { message: `the run message is 24001 characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it\n${BRIEF_POINTER}` });
   assert.equal(preflightRun(project, 'harness-groom', 'x'.repeat(24000), {}).message.length, 24000);
   const source = fs.readFileSync(path.join(import.meta.dirname, '../src/archon.mjs'), 'utf8');
   const runWorkflow = source.slice(source.indexOf('export async function runWorkflow'), source.indexOf('\n}\n', source.indexOf('export async function runWorkflow')));

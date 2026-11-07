@@ -233,6 +233,7 @@ Some work needs no workflow: reading, answering questions, reporting status, run
 ### Seeing what is going on
 
 ```bash
+hb brief
 hb task list
 hb task who
 hb task history --task APP-1
@@ -242,6 +243,7 @@ hb version
 hb clean
 ```
 
+- `brief` is the first command of a new session, and it only reads. It prints the active release and its drift; the runs in progress, with task, step and elapsed time; the finished runs not yet recorded and passing task runs whose head is not on the task branch; the task branches of unfinished tasks that hold another release; the backlog's stage counts, claims and expired leases, the next action of every task, what to claim, run in parallel and refine next, decisions waiting for people and delegations; what changed since the previous brief in this checkout; spend from `docs/costs.md`; and where the rules are recorded. A part that cannot be read says `unavailable: <reason>` and the rest still prints. `--json` gives the same parts as JSON, `--no-fetch` reads the local refs and ledger without touching the network, and `--now <iso>` sets the time leases and elapsed times are measured at. A workflow node does not run it, and its session-start summary is skipped inside workflow runs.
 - `list` shows each task and its stage, as a tree: top-level tasks by ordinal, each parent followed by its children, indented two spaces per level, and each parent row ends with `(parent, <done>/<n> children DONE)`. `list --status <stage>` lists only leaf tasks at that stage, flat. With `--json`, each row also has `parent` and `children` (ids).
 - `who` shows who has which task, and when their claim expires.
 - `history` shows every step, by whom and when.

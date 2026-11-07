@@ -91,6 +91,8 @@ Set `"jev": true` in `harness.json` to let Jev, a typed decision service install
 
 Instead of the file, `"modelSet": "<name>"` in `harness.json` picks one of four ready-made sets: `claude-only` (every AI step on `claude/opus`), `openai-only` (every AI step on `codex/gpt-6.1-sol`, so no step runs with the Claude plugins), `deepseek-only` (every AI step on `claude/deepseek-flash`, DeepSeek V4.1 Flash) or `mix` (Codex reviews and grills, Claude builds). `mix` names the default workflows. A set without an effort uses `archon.effort`. A project's workflow-models.yaml wins over `modelSet`, and `hb build` reports which one it used as `modelSource`. `deepseek-only` needs your DeepSeek key as `DEEPSEEK_API_KEY` in your environment, not in a file; `hb run` stops without it. `hb run` points the whole Archon process at `https://api.deepseek.com/anthropic`, so a release cannot mix DeepSeek with other steps, and runs started from `hb serve` are not covered. Claude plugins, hooks and skills still load. See [Choosing the model for each step](docs/guide.md#choosing-the-model-for-each-step).
 
+To build your own harness for another field, such as 2D games or video, keep a repository of your own whose `harness.json` extends this builder at a version, for example `"extends": "git:owner/repo@0.12//profiles/default"`, and add its skills, plugins, checks and policy text. Tag it, and others install it by that git reference and take builder updates with `hb update`. See [Building a domain harness](docs/guide.md#building-a-domain-harness).
+
 ## Everyday commands
 
 To re-resolve each component to its pin, build, validate and activate in one step (activation only if valid; a moved release is refused):
@@ -172,7 +174,10 @@ hb task optimise confirm O1 --evidence "APP-12 run r4: same" --as claude:me
 hb task optimise list
 hb task who
 hb task history --task APP-1
+hb task backfill-acceptance --as claude:me
 ```
+
+An accepted task's page shows its acceptance: its acceptance criteria and Definition of Done items are ticked, and its Final Summary holds one `hb-acceptance` record that names the accepting actor (and the delegation, when it was not the owner), the decision, the version, the verify receipt with its checks, and the reviews recorded before the decision. A reject, a scope change, a new version or a reopened child clears the ticks and removes the record in the same commit. `save` keeps the ticks and record only as the receipts decide, and says so when it changes them. `hb task backfill-acceptance --as <actor>` applies the rule to every task in one commit and prints the ids it changed and the DONE tasks no owner decision binds; a second run changes nothing.
 
 The optimisation log records the choices the coordinator makes about how the work runs (a model, how many builds run at once, a test rule), each with its measured effect, its evidence and a status (`works`, `fails` or `unclear`). `optimise list` shows the entries by weight: an entry's weight halves for every half-life since it was last confirmed (7 days, or `optimisation.halfLifeDays` in `harness.json`), and an entry below 0.25 is marked `re-test or archive`. `optimise archive` takes an entry out of the list and keeps its reason; archived entries stay in `optimisation.jsonl` at the root of the ledger. The half-life is release content: `hb build` writes the `optimisation.halfLifeDays` value from `harness.json` into the release, and `optimise list` reads the copy the active release installed. So an edit to `harness.json` changes the list only after a new version is built and activated with `hb upgrade`, and rebuilding the same version with a different value is refused. See [docs/guide.md](docs/guide.md#the-optimisation-log).
 

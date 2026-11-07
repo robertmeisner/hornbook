@@ -161,6 +161,21 @@ describe('acceptance on the task page', () => {
     }
   });
 
+  // The ticks and the record come from the receipts, not from the saved file: a save of a copy that lost them puts them back.
+  test('a save of an accepted task whose ticks and record were altered restores both, byte for byte', () => {
+    const p = leafDone();
+    const accepted = onLedger(p, 'DH-1');
+    const altered = fs.readFileSync(taskPath(p.project, 'DH-1'), 'utf8').replace(/^- \[x\]/gm, '- [ ]')
+      .replace(/(<!-- SECTION:FINAL_SUMMARY:BEGIN -->)[\s\S]*?(<!-- SECTION:FINAL_SUMMARY:END -->)/, '$1\nNone yet.\n$2');
+    assert.notEqual(altered, accepted);
+    fs.writeFileSync(taskPath(p.project, 'DH-1'), altered);
+    const res = run(p.project, ['save', 'DH-1', '--json'], { as: CO });
+    assert.equal(res.status, 0, res.stderr);
+    // The save says that it set the view from the ledger, as before; the ledger text is the accepted text.
+    assert.equal(res.stderr, "note: DH-1: the ticks and Final Summary record were set from the owner's acceptance in the ledger, not as saved\n");
+    assert.equal(onLedger(p, 'DH-1'), accepted);
+  });
+
   test('a reject, a scope change and a new version clear the ticks and remove the record, in the same commit', () => {
     const cases = {
       reject: [(p) => task(p.project, ['reject', 'DH-1', '--to', 'VERIFY', '--reason', 'not yet', '--channel', 'chat: no'], { as: ROBERT }), 'owner-decision'],

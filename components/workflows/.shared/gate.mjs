@@ -14,6 +14,7 @@ const sha256 = (d) => createHash('sha256').update(d).digest('hex');
 const hashFile = (f) => sha256(fs.readFileSync(f).toString('latin1').replace(/\r\n/g, '\n'));
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 const die = (msg) => { console.error(`GATE FAILED: ${msg}`); process.exit(1); };
+const on = (s) => typeof s === 'number' && s > 0;
 
 function walk(dir, prefix = '') {
   if (!fs.existsSync(dir)) return [];
@@ -80,7 +81,21 @@ let running = null;
 let runningGrace = {};
 const JEV_GRACE = { graceMs: 1000 };
 let stopped = null;
-function runCheck(command, env) {
+// setTimeout fires at once for a delay above this, so a longer limit is re-armed until its deadline (DH-166).
+const TIMER_MAX = 2 ** 31 - 1;
+const exited = (c) => c.exitCode !== null || c.signalCode !== null;
+// Resolves when the child has exited, or after ms, whichever comes first.
+const exitedWithin = (c, ms) => new Promise((resolve) => {
+  if (exited(c)) return resolve();
+  const t = setTimeout(resolve, ms);
+  c.once('exit', () => { clearTimeout(t); resolve(); });
+});
+
+// Runs one check, with its limit in seconds. At the limit a check whose own process is still running is ended with its
+// tree and recorded as timed out: its exit code is not kept, and the gate waits for the check's exit, not for its output to
+// close. A check whose own process has already exited keeps its status. The limit owns the end once it starts, so a close
+// during the stop does not record the result early.
+function runCheck(name, command, env, seconds) {
   return new Promise((resolve) => {
     const child = spawn(command, [], { shell: true, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env });
     running = child;
@@ -88,22 +103,42 @@ function runCheck(command, env) {
     const parts = { stdout: [], stderr: [] };
     const size = { stdout: 0, stderr: 0 };
     let capped = null;
-    const take = (name) => (d) => {
-      parts[name].push(d);
-      size[name] += d.length;
-      if (size[name] > OUTPUT_CAP && !capped) { capped = name; endTree(child); }
+    let limiting = false;
+    let timedOut = false;
+    let timer;
+    const deadline = Date.now() + seconds * 1000;
+    const take = (stream) => (d) => {
+      parts[stream].push(d);
+      size[stream] += d.length;
+      if (size[stream] > OUTPUT_CAP && !capped) { capped = stream; endTree(child); }
     };
     child.stdout.on('data', take('stdout'));
     child.stderr.on('data', take('stderr'));
-    const finish = (status, error) => {
-      running = null;
+    const settle = (status, error) => {
+      clearTimeout(timer);
+      if (running === child) running = null;
+      child.stdout.destroy();
+      child.stderr.destroy();
       let stderr = Buffer.concat(parts.stderr).toString('utf8');
       if (capped) stderr += `\nhb: ${capped} passed ${OUTPUT_CAP} bytes; the check was ended\n`;
+      if (timedOut) stderr += `\nhb: timed out after ${seconds} s; the check's process tree was ended\n`;
       if (error) stderr += `\n${error.message}\n`;
-      resolve({ status: capped || error ? null : status, stdout: Buffer.concat(parts.stdout).toString('utf8'), stderr });
+      resolve({ status: timedOut || capped || error ? null : status, timedOut, stdout: Buffer.concat(parts.stdout).toString('utf8'), stderr });
     };
-    child.on('error', (e) => finish(null, e));
-    child.on('close', (code) => finish(code));
+    const limit = async () => {
+      limiting = true;
+      if (!exited(child)) {
+        timedOut = true;
+        await endTree(child);
+        await exitedWithin(child, 5000);
+        if (!exited(child)) die(`check ${name} (pid ${child.pid}) did not exit after its tree was ended; no further check runs`);
+      }
+      settle(child.exitCode);
+    };
+    const arm = () => { timer = setTimeout(() => (Date.now() < deadline ? arm() : limit()), Math.min(Math.max(deadline - Date.now(), 0), TIMER_MAX)); };
+    arm();
+    child.on('error', (e) => { if (!limiting) settle(null, e); });
+    child.on('close', (code) => { if (!limiting) settle(code); });
   });
 }
 
@@ -119,6 +154,17 @@ function stoppable() {
   const hooks = Object.fromEntries(STOP_SIGNALS.map((s) => [s, () => stopGate(s)]));
   for (const [s, h] of Object.entries(hooks)) process.on(s, h);
   return () => { for (const [s, h] of Object.entries(hooks)) process.off(s, h); };
+}
+
+// The limit of each check in seconds (DH-166): check-limit.json, which build writes from checkLimitSeconds, or else the
+// same rule as src/manifest.mjs applied to suiteSeconds.
+// shortcut: the rule is written twice, here and in src/manifest.mjs; upgrade: one shared module when paths may change.
+function checkLimit(budget) {
+  const file = `${SHARED}/check-limit.json`;
+  if (!fs.existsSync(file)) return Math.max(3600, 15 * (on(budget.suiteSeconds) ? budget.suiteSeconds : 0));
+  const s = readJson(file).seconds;
+  if (!on(s)) die(`${file}: seconds must be a positive number`);
+  return s;
 }
 
 // A result is reusable only for the same committed tree, checks and release, on a clean worktree, after a pass.
@@ -145,7 +191,8 @@ async function checks(outDir, step = null, flag) {
   // Time budgets only report; they never change an exit code or the key. test-budget.json is not in the key.
   let budget = {};
   try { budget = readJson(`${SHARED}/test-budget.json`); } catch {}
-  const on = (s) => typeof s === 'number' && s > 0;
+  const seconds = checkLimit(budget);
+  console.log(`check limit ${seconds} s`);
   const timed = on(budget.fileSeconds);
   const reporter = pathToFileURL(path.join(import.meta.dirname, 'file-times.mjs')).href;
   const flags = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=${reporter} --test-reporter-destination=stdout`;
@@ -154,7 +201,7 @@ async function checks(outDir, step = null, flag) {
   const stopHandlers = stoppable();
   for (const [name, command] of list) {
     const t = performance.now();
-    const res = await runCheck(command, env);
+    const res = await runCheck(name, command, env, seconds);
     if (stopped) return;
     const durationMs = Math.round(performance.now() - t);
     const log = path.join(outDir, `check-${name}.log`);
@@ -168,6 +215,7 @@ async function checks(outDir, step = null, flag) {
     const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
+    if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
     results.push(r);
     console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${command})`);
     slow(r);

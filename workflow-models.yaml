@@ -1,10 +1,8 @@
-# opus-writes-terra-checks (Robert, 2026-11-07: "Yes, Opus for writers"): Claude Opus writes at harness.json
-# archon.effort (high), Codex gpt-6.1-terra checks at xhigh, its top level. This replaces haiku-writes-terra-checks
-# (2026-11-06), after task builds fell from 72% passed (11-05) to 33-47% (11-06, 11-07); only the writer changes, so the
-# next batch measures it (optimisation log). Project-level until DH-115 ships named sets; then "modelSet" replaces this file.
-default: claude/opus
-harness-task.design-review: codex/gpt-6.1-terra xhigh
-harness-task.review: codex/gpt-6.1-terra xhigh
-harness-groom.grill-risk: codex/gpt-6.1-terra xhigh
-harness-groom.grill-structure: codex/gpt-6.1-terra xhigh
-harness-adjudicate.propose: codex/gpt-6.1-terra xhigh
+# codex-only at medium (Robert, 2026-11-07: "can we switch to codex cli only?", "we are slowly running out of token for
+# claude", "dont do ultra just medium"): every AI step on OpenAI Codex gpt-6.1-sol, at medium effort where the builder
+# allows a node effort. implement is a loop node, which must use harness.json archon.effort (high), and fix continues its
+# session at the same effort; both drop to medium once a task lets this repository's tests follow archon.effort.
+# Codex steps get no Claude plugins (no session-start policy, no read guard); see the guide's "What guards a Codex step".
+default: codex/gpt-6.1-sol medium
+harness-task.implement: codex/gpt-6.1-sol
+harness-task.fix: codex/gpt-6.1-sol

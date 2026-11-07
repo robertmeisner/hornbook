@@ -700,3 +700,33 @@ test('a release whose release.json and hashed harness-settings.json disagree is 
   writeJson(path.join(dir, SETTINGS_FILE), { improvement: { retrospective: 'off', file_to: 'project' }, jev: true });
   assert.equal(verdict(), 'mismatch');
 });
+
+test('each cause gives its own reproduction: the trigger, then the state the record shows, in drafts and in detect', () => {
+  const p = project();
+  withRelease(p, { retrospective: 'always', file_to: 'upstream' });
+  const task = runner();
+  const drafts = path.join(p, '.harness/upstream');
+  const reproOf = (file) => fs.readFileSync(path.join(drafts, file), 'utf8').split('## Minimal reproduction\n\n')[1].trim();
+  for (const id of ['a', 'b']) afterRun(p, { record: gateFailed(p, id, { file_to: 'upstream' }), runTask: task });
+  assert.match(reproOf('final-gate-failed.md'), /^Run harness-task on a task whose final-gate command fails.*nodes\["final-gate"\] set to "failed"/);
+  for (const iso of ['2026-11-05T10:00:00.000Z', '2026-11-05T10:05:00.000Z']) {
+    recordRefusal(p, refusal('stale-task-branch'), { workflow: 'harness-task', task: 'DH-1', runTask: task, now: () => new Date(iso) });
+  }
+  assert.match(reproOf('refusal-stale-task-branch.md'), /^Claim a task whose hb\/task\/<id> branch on origin holds an older harness release/);
+  for (const run of ['j1', 'j2']) {
+    const r = record(p, run, { file_to: 'upstream' });
+    fs.mkdirSync(path.join(r.artifacts, 'jev'));
+    fs.writeFileSync(path.join(r.artifacts, 'jev/route.json'), JSON.stringify({ route: 'agent', cause: 'Jev step failed: launcher exited 1' }));
+    afterRun(p, { record: r, runTask: task });
+  }
+  const jev = reproOf(fs.readdirSync(drafts).find((f) => f.startsWith('jev-fallback-')));
+  assert.match(jev, /HB_JEV_LAUNCHER set to a launcher that exits 1 with that message\. jev\/route\.json then records route "agent"/);
+  assert.ok(jev.includes('"Jev step failed: launcher exited 1"'));
+  const review = detect({ workflow: 'harness-task', nodes: { 'review-r1': 'completed', 'review-r2': 'completed', 'review-r3': 'completed', 'review-cycle': 'failed' }, steps: {} });
+  assert.match(review[0].repro, /review-cycle set to "failed"/);
+  const slow = detect({ workflow: 'harness-task', nodes: {}, steps: { implement: { durationMs: 40 * MIN, inputTokens: 200_000 } } }, {
+    history: () => [0, 1, 2].map(() => ({ durationMs: 10 * MIN, inputTokens: 200_000 })),
+  });
+  assert.match(slow[0].repro, /three earlier rows.*takes 40 minutes/);
+  assert.equal(task.calls.length, 0, 'upstream drafts call no task runner');
+});

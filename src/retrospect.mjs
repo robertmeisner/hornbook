@@ -50,11 +50,17 @@ const median = (xs) => {
 
 // --- detectors ---
 
+// The reproduction a draft gives for each finding: the steps that make it appear again and what the record then shows.
 const REPRO = {
-  'final-gate-failed': 'Run a task workflow whose final gate fails, then read the run record: nodes["final-gate"] is "failed".',
-  'review-cycle-limit': 'Run a task workflow whose review keeps returning findings until the last review round, then read the run record: review-cycle is "failed".',
-  'jev-fallback': 'Turn on Jev, run an adjudication whose Jev call fails, then read jev/route.json in the run artifacts: route is "agent" with this cause.',
-  'slow-step': 'Run the workflow named in the cause several times, then compare this step\'s duration and input tokens with the median of the earlier runs.',
+  'final-gate-failed': 'Run harness-task on a task whose final-gate command fails, for example a task whose tests fail at the final gate. The run record then has nodes["final-gate"] set to "failed", and hb reports the verdict "blocked".',
+  'review-cycle-limit': 'Run harness-task on a task whose review-r1, review-r2 and review-r3 nodes all complete with findings. The run record then has review-cycle set to "failed".',
+  'slow-step': 'Add three earlier rows for the workflow and node named in the cause to .harness/steps.jsonl, each with a 10-minute duration, 200000 input tokens and an earlier start time. Then check a run of that workflow in which that node takes 40 minutes; retrospective.json then lists the cause.',
+};
+const REFUSAL_REPRO = {
+  'stale-task-branch': 'Claim a task whose hb/task/<id> branch on origin holds an older harness release than the active one, then start a run of that task with --task. hb refuses the run before any paid work.',
+  'actor-missing': 'Start a --task run without --as and without HB_ACTOR. hb refuses the run before any paid work.',
+  'claim-missing': 'Start a --task run of a task that has no claim, or whose claim another actor holds. hb refuses the run before any paid work.',
+  'message-too-long': 'Start a run whose message is longer than 24000 characters, for example with a 24001-character message argument. hb refuses the run before any paid work.',
 };
 
 // [{ detector, cause, title, summary, detail, repro }] for one finished run. Every free-text value passes oneLine first,
@@ -63,7 +69,7 @@ const REPRO = {
 export function detect(record, { artifacts = record.artifacts, history = () => [] } = {}) {
   const found = [];
   const nodes = record.nodes ?? {};
-  const add = (detector, cause, title, summary, detail) => found.push({ detector, cause, title, summary, detail, repro: REPRO[detector] });
+  const add = (detector, cause, title, summary, detail, repro = REPRO[detector]) => found.push({ detector, cause, title, summary, detail, repro });
   if (nodes['final-gate'] === 'failed') {
     add('final-gate-failed', 'final-gate-failed', 'The final gate of a run failed', 'A run ended with its final gate failed, so its result was not delivered.',
       oneLine(record.outputs?.['final-gate']) || 'final-gate failed');
@@ -80,7 +86,8 @@ export function detect(record, { artifacts = record.artifacts, history = () => [
     if (route?.route === 'agent') {
       const raw = oneLine(route.cause ?? 'unknown') || 'unknown';
       const why = normalizeCause(raw) || 'unknown';
-      add('jev-fallback', `jev-fallback:${why}`, `Jev fell back to the agent: ${why}`, 'A Jev decision could not be made, so the agent decided instead.', raw);
+      const repro = `Set "jev": true in harness.json and rebuild. Run an adjudication whose Jev call fails with the message "${raw}", for example with HB_JEV_LAUNCHER set to a launcher that exits 1 with that message. jev/route.json then records route "agent" and the same cause.`;
+      add('jev-fallback', `jev-fallback:${why}`, `Jev fell back to the agent: ${why}`, 'A Jev decision could not be made, so the agent decided instead.', raw, repro);
     }
   }
   for (const [node, s] of Object.entries(record.steps ?? {})) {
@@ -103,11 +110,26 @@ export function detect(record, { artifacts = record.artifacts, history = () => [
 
 // --- local stores ---
 
+// Test seam, unset in every real run: HB_RETRO_HOLD=steps stops this process after it has read the step rows and before it
+// appends its own, and says so on stderr. It then waits for a newline on stdin, so a test can start a second check that must
+// wait for the record lock. The process goes on when stdin ends.
+function holdAt(point) {
+  if (process.env.HB_RETRO_HOLD !== point) return;
+  fs.writeSync(2, `hold: ${point}\n`);
+  const one = Buffer.alloc(1);
+  for (;;) {
+    let n = 0;
+    try { n = fs.readSync(0, one, 0, 1, null); } catch { return; }
+    if (n === 0 || one[0] === 10) return;
+  }
+}
+
 // The one writer of step rows. A run and node already there are skipped. It refuses a run whose record lock this process
 // does not hold, so a row can only be written by a check inside that lock.
 export function appendSteps(project, record) {
   if (!recordLocks.has(record.run)) throw new Error('steps are written only under the record lock');
   const have = new Set(lines(STEPS(project)).map((e) => `${e.run}\0${e.node}`));
+  holdAt('steps');
   append(STEPS(project), Object.entries(record.steps ?? {}).filter(([node]) => !have.has(`${record.run}\0${node}`)).map(([node, s]) => ({
     run: record.run, workflow: record.workflow, node, durationMs: s.durationMs ?? null, inputTokens: s.inputTokens ?? null, at: s.at ?? record.startedAt ?? null,
   })));
@@ -351,7 +373,7 @@ export function recordRefusal(project, err, { workflow, task, runTask, now = () 
     const detail = oneLine(err.message);
     appendFriction(project, [{ kind: 'refusal', cause, evidence: `${oneLine(task ?? workflow)}@${at}`, at, detail }]);
     const finding = { detector: 'refusal', cause, title: `A run was refused before it started: ${code}`, summary: `hb run refused to start a run with ${code}.`, detail,
-      repro: `Start a run in the state the evidence describes; the run is refused with: ${detail}` };
+      repro: REFUSAL_REPRO[code] };
     const res = fileImprovements(project, { findings: [finding], config, jev: found.release.jev === true, runTask });
     return { line: summaryLine([finding], res), findings: [finding], filed: res.filed, alreadyOpen: res.alreadyOpen, upstream: res.upstream, busy: res.busy, ...(res.errors.length && { errors: res.errors }) };
   } catch (e) {

@@ -7,6 +7,10 @@ description: Deliver work in a project that uses the dev-harness backlog. Covers
 
 These are the managed-delivery rules: one authoritative backlog, a user-appointed PO and acceptance owner, actual independent review, verified integration, and explicit owner acceptance. They are implemented here with commands that record each step as a receipt on the project's `hb/backlog` branch. Nothing here grants spend, push to code branches, deployment, database or provider authority. The user's current scope and pauses always win.
 
+## Before you start
+
+Run `hb doctor` before work. When it ends with a `Next steps` list, do every step marked `agent` yourself. Each step marked `you` needs the person at the machine: pass it on with about three sentences saying what is missing, why this project needs it and what changes when they act, and never do it for them. When it prints the note that no provider CLI is installed, only the backlog commands, `hb build`, `hb install`, `hb activate` and the project's own checks work; the provider and agent steps in the list enable `hb run`.
+
 ## Who you are
 
 Every write names you: `--as <host>:<name>`, for example `--as claude:coordinator` or `--as codex:worker-2`. Add `--session <id>` and `--model <name>` when your host gives you them. When you start a subagent, give it its own `--as`; an inherited name makes its review count as yours, so the gates refuse it.

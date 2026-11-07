@@ -124,6 +124,25 @@ A teammate who clones the project runs `hb sync`, which sets up their machine to
 
 Every command that changes the backlog names who is making the change, with `--as`. A person uses `human:<name>`, and an agent uses `<tool>:<name>`, such as `claude:me` or `codex:worker-1`.
 
+### The fields of a task
+
+A task's file starts with front matter, the lines between the two `---` lines at its top. `hb task new` sets `id`, `title`, `status` (IDEA), `created_date` and `ordinal`, and leaves the other fields empty for you to fill in. Title and labels can change freely. A change to any other field makes a new task version, and a READY task that changes version goes back to REFINING.
+
+- **title:** a short name for the work, as a board shows it. Example: `title: Rate-limit the export endpoint`.
+- **labels:** free tags that help people find the task. Example: `labels: [export, api]`.
+- **dependencies:** the ids of tasks that must reach DONE before this task can be claimed. Example: `dependencies: [APP-3]`.
+- **po:** the product owner, whose approval with `hb task ready` makes the task READY. Example: `po: human:pat`.
+- **owner:** the person who accepts the finished work with `hb task accept`. Example: `owner: human:pat`.
+- **coordinator:** the agent that plans the work and integrates it. Example: `coordinator: claude:coord`.
+- **implementer:** the actor that may claim the task to build it; `pool:agents` lets any agent claim it. Example: `implementer: codex:worker-1`.
+- **baseline:** the branch or commit the implementation starts from; a branch name is enough. Example: `baseline: main`.
+- **integration:** the branch the finished work lands in. Example: `integration: main`.
+- **environment:** where the acceptance checks run. Example: `environment: local`.
+- **paths:** the exact files the task changes or adds, one per entry; name a folder only when the task creates it, with a trailing `/`. Example: `paths: [src/export.mjs, test/export.test.mjs]`.
+- **permissions:** what the implementer may do beyond editing `paths`, committing on the task branch and running the checks, such as network access or spend. Example: `permissions: network access to the staging API for the checks`.
+
+READY requires the nine fields `po`, `owner`, `coordinator`, `implementer`, `baseline`, `integration`, `environment`, `permissions` and `paths`, and the six sections Description, Scope, Excluded, Acceptance Criteria, Definition of Done and Implementation Plan with text in them. `title`, `labels` and `dependencies` are not required.
+
 ### A task from idea to done
 
 1. **Idea.** Create the task:
@@ -132,11 +151,25 @@ Every command that changes the backlog names who is making the change, with `--a
    hb task new "Title" --as claude:me
    ```
 
-2. **Name the people.** Open the new file in `backlog/tasks/`. Fill in at least `po` and `owner`, plus `coordinator` and `implementer`. Save it:
+   The file it writes is the full form: every section from Description to Implementation Notes, each with a one-line hint under its heading and the marker lines to type between. The hint lines are not read, so you may delete them.
+
+2. **Name the people and write the task.** Open the new file in `backlog/tasks/`. Fill in the fields as [The fields of a task](#the-fields-of-a-task) defines them: at least `po` and `owner`, plus `coordinator` and `implementer`. Type each section's text between its marker lines, below its hint, as this completed Scope section shows:
+
+   ```markdown
+   ## Scope
+
+   <!-- SECTION:HB_SCOPE:BEGIN -->
+   - The export endpoint returns at most 60 requests a minute for each API key.
+   <!-- SECTION:HB_SCOPE:END -->
+   ```
+
+   Save it:
 
    ```bash
    hb task save APP-1 --as claude:me
    ```
+
+   If a section's heading has no marker line, or only one of its two, `save` prints one `note:` line on stderr that names the section and the line it lacks, such as `note: section Scope lacks <!-- SECTION:HB_SCOPE:BEGIN --> under its heading, so its text may not be read`. Add that line and save again. A complete file prints no note.
 
    The task's description must open with two to four plain sentences saying what it achieves and why.
 

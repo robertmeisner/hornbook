@@ -709,7 +709,7 @@ test('the drafter and synthesis prompts list every defined section marker and no
   assert.equal(markersIn(node('draft')).join(' '), DEFINED.join(' '), 'the draft prompt lists them in SECTIONS order');
   const draftPrompt = node('draft').replace(/\s+/g, ' ');
   for (const s of [
-    'The raw field shows only the sections that already have text',
+    'The raw field may show a one-line hint under a section\'s heading, which is not part of the proposal: leave every hint line out',
     'No text sits outside the marker pairs other than the `## <Title>` headings.',
     'Acceptance Criteria and Definition of Done lines take the form `- [ ] #1 text`.',
     'mention a marker in prose by its name only, such as AC:BEGIN, without the comment brackets.',

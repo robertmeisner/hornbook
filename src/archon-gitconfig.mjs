@@ -116,19 +116,21 @@ function withoutIncludes(text) {
 }
 
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// The clock the waits read: tests pass one that moves only when the code sleeps, so the ten-second wait costs no time.
+const realClock = { now: () => Date.now(), sleep: pause };
 
 // The lock is `<file>.lock`, the name Git uses for config writes, so Git writers and hb exclude each other. It is taken with
 // O_EXCL and held by this process only once created; a lock held by another process is never removed here.
-function acquire(lock, waitMs) {
-  const until = Date.now() + waitMs;
+function acquire(lock, clock) {
+  const until = clock.now() + LOCK_MS;
   for (;;) {
     try {
       fs.closeSync(fs.openSync(lock, 'wx'));
       return;
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
-      if (Date.now() >= until) throw new Error(`hb: ${lock} is held by another process; wait for its run to finish, or delete the file if no run is going`);
-      pause(PAUSE_MS);
+      if (clock.now() >= until) throw new Error(`hb: ${lock} is held by another process; wait for its run to finish, or delete the file if no run is going`);
+      clock.sleep(PAUSE_MS);
     }
   }
 }
@@ -136,7 +138,7 @@ function acquire(lock, waitMs) {
 // Brings the harness up to date and returns its path. Writes nothing when the content is unchanged. Runs under the lock:
 // duplicates of the person's entries are removed from the harness copy, the include sections are rewritten, and the copy is
 // renamed over the harness. Include sections a run adds to the harness are lost on the next rewrite (a known limit).
-export function harnessGitConfig(env = process.env, { waitMs = LOCK_MS } = {}) {
+export function harnessGitConfig(env = process.env, clock = realClock) {
   const sources = personalSources(env);
   const files = sources.filter((f) => fs.existsSync(f));
   const file = harnessPath(sources, env);
@@ -144,7 +146,7 @@ export function harnessGitConfig(env = process.env, { waitMs = LOCK_MS } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let held = false;
   try {
-    acquire(lock, waitMs);
+    acquire(lock, clock);
     held = true;
     const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
     let text = old;
@@ -162,7 +164,7 @@ export function harnessGitConfig(env = process.env, { waitMs = LOCK_MS } = {}) {
     const next = `${SOURCES_LINE}${JSON.stringify(sources)}\n${sections}${withoutIncludes(text).replace(/^\n+/, '')}`;
     if (next === old) return file;
     fs.writeFileSync(lock, next);
-    const until = Date.now() + waitMs;
+    const until = clock.now() + LOCK_MS;
     for (;;) {
       try {
         fs.renameSync(lock, file);
@@ -170,8 +172,8 @@ export function harnessGitConfig(env = process.env, { waitMs = LOCK_MS } = {}) {
         return file;
       } catch (e) {
         if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
-        if (Date.now() >= until) throw new Error(`hb: cannot replace ${file} (${e.code}); close the program that has it open, then run again`);
-        pause(PAUSE_MS);
+        if (clock.now() >= until) throw new Error(`hb: cannot replace ${file} (${e.code}); close the program that has it open, then run again`);
+        clock.sleep(PAUSE_MS);
       }
     }
   } finally {

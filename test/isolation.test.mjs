@@ -37,10 +37,10 @@ test('npm test gives a test process that never imports temp-root an isolated env
   const probeRoot = fs.mkdtempSync(path.join(TEST_TMP, 'probe-root-'));
   const project = path.join(TEST_TMP, 'isolation-probe');
   fs.mkdirSync(path.join(project, 'test'), { recursive: true });
-  fs.mkdirSync(path.join(project, 'components', 'workflows', '.shared'), { recursive: true });
   fs.writeFileSync(path.join(project, 'package.json'), `${JSON.stringify({ name: 'isolation-probe', version: '0.0.0', type: 'module', scripts: { test: testScript } }, null, 2)}\n`);
+  // The runner and the module it imports, at the paths the repository uses (as npm-test-script.test.mjs copies them).
   fs.copyFileSync(path.join(repoRoot, 'test', 'run-suite.mjs'), path.join(project, 'test', 'run-suite.mjs'));
-  fs.copyFileSync(path.join(repoRoot, 'components', 'workflows', '.shared', 'test-concurrency.mjs'), path.join(project, 'components', 'workflows', '.shared', 'test-concurrency.mjs'));
+  fs.copyFileSync(path.join(repoRoot, 'test', 'test-root.mjs'), path.join(project, 'test', 'test-root.mjs'));
   // The probe imports only Node built-ins: it is isolated by the runner, not by temp-root.
   fs.writeFileSync(path.join(project, 'test', 'env.test.mjs'), `import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -51,7 +51,7 @@ import test from 'node:test';
 test('the process runs isolated', () => {
   assert.equal(process.env.GIT_CONFIG_NOSYSTEM, '1');
   assert.equal(fs.readFileSync(process.env.GIT_CONFIG_GLOBAL, 'utf8'), '');
-  const global = spawnSync('git', ['config', '--global', '--includes', '--list'], { encoding: 'utf8' });
+  const global = spawnSync('git', ['config', '--global', '--includes', '--list'], { encoding: 'utf8', windowsHide: true });
   assert.equal(global.stdout, '');
   for (const k of ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'HB_HOME']) assert.deepEqual(fs.readdirSync(process.env[k]), [], k);
   assert.equal(path.dirname(process.env.HOME), path.dirname(process.env.GIT_CONFIG_GLOBAL));
@@ -61,7 +61,7 @@ test('the process runs isolated', () => {
   const env = { ...process.env, npm_config_update_notifier: 'false', HB_TEST_TMP: probeRoot };
   for (const k of ['NODE_TEST_CONTEXT', 'NODE_OPTIONS', 'HB_ACTIVE_BUILDS', 'GIT_CONFIG_GLOBAL', 'HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'HB_HOME']) delete env[k];
   env.HB_TEST_REAL_HOME = process.env.HB_TEST_REAL_HOME;
-  const run = spawnSync('npm test', { cwd: project, encoding: 'utf8', shell: true, env, timeout: 120000 });
+  const run = spawnSync('npm test', { cwd: project, encoding: 'utf8', shell: true, env, timeout: 120000, windowsHide: true });
   const out = `${run.stdout}${run.stderr}`;
   assert.equal(run.status, 0, out);
   assert.match(out, /^(?:ℹ|#) pass 1\s*$/m);

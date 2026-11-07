@@ -25,7 +25,7 @@ fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.copyFileSync(process.execPath, bin);
 fs.mkdirSync(STATE, { recursive: true });
 fs.mkdirSync(path.join(project, '.harness/releases/test'), { recursive: true });
-spawnSync('git', ['init', '-q', '-b', 'main', project]);
+spawnSync('git', ['init', '-q', '-b', 'main', project], { windowsHide: true });
 fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test' }));
 fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
 fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-selftest': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));

@@ -111,12 +111,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
   }
   // The first event settles the run; a start error arrives as 'error' and may be followed by 'exit'.
-  new Promise((resolve) => {
+  const result = await new Promise((resolve) => {
     child.once('error', (error) => resolve({ error }));
     child.once('exit', (status) => resolve({ status }));
-  }).then((result) => {
-    if (held) removeSuite(held);
-    fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 10 });
-    process.exitCode = exitCodeOf(result);
   });
+  if (held) removeSuite(held);
+  // A folder that stays locked is named, and does not fail a run that passed (removeSuite does the same for an entry).
+  try { fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 10 }); } catch (e) { console.error(`cannot remove ${runDir}: ${e.message}`); }
+  process.exitCode = exitCodeOf(result);
 }

@@ -111,12 +111,26 @@ export function appendSteps(project, record) {
   })));
 }
 
-// hb calls this under the run's record lock, so two checks of one run cannot both see a step absent and add it. afterRun
-// calls appendSteps again after it, which then finds every row already there.
+// The runs whose record lock this process holds. recordSteps refuses a run that is not in it, so a write outside the lock fails
+// in any test instead of racing another check.
+const recordLocks = new Set();
+export async function underRecordLock(runId, fn) {
+  recordLocks.add(runId);
+  try { return await fn(); } finally { recordLocks.delete(runId); }
+}
+
+// hb calls this under the run's record lock, so two checks of one run cannot both see a step absent and add it. Without a
+// readable starting release the setting is unknown, so nothing is written. afterRun calls appendSteps again after it, which
+// then finds every row already there.
 export function recordSteps(project, record) {
-  if (record.settings?.improvement?.retrospective === 'off' || !FINISHED.includes(record.status)) return;
+  if (!recordLocks.has(record.run)) throw new Error('steps are written only under the record lock');
+  const setting = record.settings?.improvement?.retrospective;
+  if (!setting || setting === 'off' || !FINISHED.includes(record.status)) return;
   appendSteps(project, record);
 }
+
+// The result of a retrospective that could not run to its end: the run stands, and the line says why.
+export const failedRetrospective = (err) => ({ line: `retrospective: failed: ${oneLine(err.message)}`, error: oneLine(err.message), ...none() });
 
 // The last 20 steps of workflow and node that started before excludeRun's own step, by time, never excludeRun itself.
 // Without that step's start time nothing can be called earlier, so there is no history.
@@ -314,7 +328,7 @@ export function afterRun(project, { record, runTask }) {
     if (record.artifacts && exists(record.artifacts)) writeJson(path.join(record.artifacts, 'retrospective.json'), out);
     return out;
   } catch (e) {
-    return { line: `retrospective: failed: ${oneLine(e.message)}`, error: oneLine(e.message), ...none() };
+    return failedRetrospective(e);
   }
 }
 
@@ -337,6 +351,6 @@ export function recordRefusal(project, err, { workflow, task, runTask, now = () 
     const res = fileImprovements(project, { findings: [finding], config, jev: found.release.jev === true, runTask });
     return { line: summaryLine([finding], res), findings: [finding], filed: res.filed, alreadyOpen: res.alreadyOpen, upstream: res.upstream, busy: res.busy, ...(res.errors.length && { errors: res.errors }) };
   } catch (e) {
-    return { line: `retrospective: failed: ${oneLine(e.message)}`, error: oneLine(e.message), ...none() };
+    return failedRetrospective(e);
   }
 }

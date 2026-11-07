@@ -7,7 +7,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { checkRun as recheckRun, checkTaskBranch, filingTimeout, preflightRun, runWorkflow, verifyRun, withRecordLock } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
-import { afterRun } from '../src/retrospect.mjs';
+import { afterRun, recordSteps } from '../src/retrospect.mjs';
 import { SETTINGS_FILE } from '../src/project.mjs';
 import { treeHash, writeJson } from '../src/util.mjs';
 
@@ -381,22 +381,51 @@ test('hb run --wait prints the retrospective line, matching the summary field, a
   assert.deepEqual(lines, [summary.retrospective.line], res.stderr);
 });
 
-test('two checks of one run at once add its step rows once', async () => {
-  const s = stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' } });
+// The nodes of one run's step rows, sorted, so a duplicate row shows as a repeated node.
+const runRows = (p) => (fs.existsSync(path.join(p, '.harness/steps.jsonl')) ? fs.readFileSync(path.join(p, '.harness/steps.jsonl'), 'utf8').trim().split('\n')
+  .map((l) => JSON.parse(l)).filter((r) => r.run === RUN).map((r) => r.node).sort() : []);
+
+test('step rows are written only under the record lock: an unlocked write is refused and writes nothing, and checks in turn add each row once', async () => {
+  const s = stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' }, seed: false });
   const restore = useArchon(s.detail);
-  const lock = { waitMs: 20_000, pollMs: 20, say: () => {} };
-  let leave;
-  let outs;
+  const outs = [];
   try {
-    // The holder keeps the record lock until both checks are queued behind it, so they take the lock one after the other.
-    const holder = withRecordLock(s.p, RUN, () => new Promise((resolve) => { leave = resolve; }), { pollMs: 20, say: () => {} });
-    const first = recheckRun(s.p, RUN, 'claude:tester', { lock });
-    const second = recheckRun(s.p, RUN, 'claude:tester', { lock });
-    leave();
-    await holder;
-    outs = await Promise.all([first, second]);
+    const record = verifyRun(s.p, RUN, 'harness-check');
+    assert.throws(() => recordSteps(s.p, record), /steps are written only under the record lock/);
+    assert.deepEqual(runRows(s.p), []);
+    // Inside the lock the write goes through; a second write of the same record adds nothing.
+    await withRecordLock(s.p, RUN, () => recordSteps(s.p, record));
+    await withRecordLock(s.p, RUN, () => recordSteps(s.p, record));
+    assert.deepEqual(runRows(s.p), ['final-gate', 'implement']);
+    // Two checks in turn: the second finds the rows already there, and the verdict is the same.
+    outs.push(await recheckRun(s.p, RUN, 'claude:tester'));
+    outs.push(await recheckRun(s.p, RUN, 'claude:tester'));
   } finally { restore(); }
   assert.deepEqual(outs.map((o) => o.verdict), ['passed', 'passed']);
-  const rows = fs.readFileSync(path.join(s.p, '.harness/steps.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.run === RUN);
-  assert.deepEqual(rows.map((r) => r.node).sort(), ['final-gate', 'implement']);
+  for (const o of outs) assert.ok(!o.retrospective.line.startsWith('retrospective: failed:'), o.retrospective.line);
+  assert.deepEqual(runRows(s.p), ['final-gate', 'implement']);
+});
+
+test('a step row that cannot be written is reported as the retrospective failure; the run keeps its verdict and exit status', () => {
+  const s = stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' }, seed: false });
+  // steps.jsonl is a folder, so reading it fails: the write can neither be read back nor appended.
+  fs.mkdirSync(path.join(s.p, '.harness/steps.jsonl'));
+  const res = checkRun(s);
+  assert.equal(res.status, 0, res.stderr);
+  const summary = JSON.parse(res.stdout);
+  assert.equal(summary.verdict, 'passed');
+  assert.match(summary.retrospective.line, /^retrospective: failed: /);
+  assert.ok(res.stderr.includes(summary.retrospective.line));
+});
+
+test('a run whose starting release cannot be read writes no step rows, through a check as well', async () => {
+  for (const release of ['rel-missing', 'rel-tampered']) {
+    const s = stage({ workflow: 'harness-check', release, improvement: { retrospective: 'always', file_to: 'project' }, seed: false });
+    const restore = useArchon(s.detail);
+    let out;
+    try { out = await recheckRun(s.p, RUN, 'claude:tester'); } finally { restore(); }
+    assert.equal(out.retrospective.skipped, 'no-release', release);
+    assert.deepEqual(runRows(s.p), [], release);
+    assert.ok(!fs.existsSync(path.join(s.artifacts, 'retrospective.json')), release);
+  }
 });

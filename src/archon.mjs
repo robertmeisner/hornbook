@@ -9,7 +9,7 @@ import { capStop, dayRefusal, daySpend, overLimit, releaseLimits, runSpend } fro
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { DEEPSEEK, deepseekRelease } from './models.mjs';
 import { ledgerProblems, readActive, readLedger, readRelease, releasePath, surfaceFiles, verifyReused } from './project.mjs';
-import { afterRun, improvementConfig, recordRefusal, recordSteps } from './retrospect.mjs';
+import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
 
@@ -634,7 +634,7 @@ function holderOf(project, sha) {
 }
 export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollMs = 250, say = (m) => console.error(m) } = {}) {
   // A folder that is not a git repository has no backlog ledger to record into, so there is no record to lock.
-  if (!git(project, 'rev-parse', '--git-dir').ok) return fn();
+  if (!git(project, 'rev-parse', '--git-dir').ok) return underRecordLock(runId, fn);
   const ref = recordRef(runId);
   const mine = run('git', ['hash-object', '-w', '--stdin'], { cwd: project, input: `${JSON.stringify({ host: os.hostname(), pid: process.pid, token: randomBytes(8).toString('hex'), at: new Date().toISOString() })}\n` }).stdout.trim();
   const deadline = Date.now() + waitMs;
@@ -649,8 +649,11 @@ export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollM
     if (!said) { say(`hb: waiting for the record lock of run ${runId}, held by ${who}`); said = true; }
     await new Promise((r) => setTimeout(r, pollMs));
   }
-  try { return await fn(); } finally { git(project, 'update-ref', '-d', ref, mine); }
+  try { return await underRecordLock(runId, fn); } finally { git(project, 'update-ref', '-d', ref, mine); }
 }
+
+// Writes the run's step rows under the record lock; the error, if any, is returned for the retrospective to report.
+const stepRows = (project, record) => { try { recordSteps(project, record); return null; } catch (err) { return err; } };
 
 // The one path that verifies a finished run and records its receipts, for hb run, --check and --wait. It runs under the
 // run's record lock, so concurrent calls record once: the second one verifies and writes a batch that adds nothing.
@@ -658,19 +661,18 @@ async function verifyAndRecord(project, runId, workflow, { actor, trustedId, rec
   // The record lock covers the verdict, the receipts and the run's step rows. DH-32's retrospective runs after the lock is
   // released, so a slow filing never makes a concurrent check wait; it runs for a recording and a confirmed adjudication,
   // never on an adjudication inspection. afterRun itself skips a run that has not finished.
-  const { result, record, retro } = await withRecordLock(project, runId, () => {
+  const { result, record, retro, stepsError } = await withRecordLock(project, runId, () => {
     const record = verifyRun(project, runId, workflow);
     if (workflow === ADJUDICATE) {
       if (digest === undefined) return { result: { ...record, recorded: null, proposal: inspectProposal(record) }, record, retro: false };
       const recorded = confirmAdjudication(project, record, archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS), actor, digest);
-      recordSteps(project, record);
-      return { result: { ...record, recorded }, record, retro: true };
+      return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record) };
     }
     const recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId);
-    recordSteps(project, record);
-    return { result: { ...record, recorded }, record, retro: true };
+    return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record) };
   }, lock);
-  return retro ? { ...result, retrospective: afterRun(project, { record, runTask: filer(project, filingExec) }) } : result;
+  // A step row that could not be written is the retrospective's failure; the verdict and receipts above stand.
+  return retro ? { ...result, retrospective: stepsError ? failedRetrospective(stepsError) : afterRun(project, { record, runTask: filer(project, filingExec) }) } : result;
 }
 
 // Today's spend of this project against the active release's daily limits, for hb doctor.

@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
-import { readActive } from '../src/project.mjs';
+import { readActive, releasePath } from '../src/project.mjs';
 import { loadManifest, validate } from '../src/manifest.mjs';
 import { hashFile, writeJson } from '../src/util.mjs';
 import { upgrade } from '../src/upgrade.mjs';
@@ -340,12 +340,13 @@ test('8: an active release whose installed half-life is invalid makes hb task op
   const ok = hb(['--json', '--now', NOW]);
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(JSON.parse(ok.stdout).halfLifeDays, 10);
-  // Installed file and the ledger's recorded hash both hold 0, so the drift check passes and the script itself refuses.
+  // The installed file, the release copy and the ledger's recorded hash all hold 0, so the drift check passes and the script refuses.
   const key = '.harness/bin/optimisation-setting.json';
   const ledgerFile = path.join(p, '.harness/ledger.json');
   const ledger = JSON.parse(fs.readFileSync(ledgerFile, 'utf8'));
   assert.ok(ledger.files[key], `the active release does not record ${key}`);
   writeJson(path.join(p, key), { halfLifeDays: 0 });
+  writeJson(path.join(releasePath(p, readActive(p).release), 'bin/optimisation-setting.json'), { halfLifeDays: 0 });
   ledger.files[key] = hashFile(path.join(p, key));
   writeJson(ledgerFile, ledger);
   const bad = hb([]);

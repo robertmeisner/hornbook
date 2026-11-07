@@ -38,7 +38,12 @@ function setup(files = {}) {
 const withHarness = (env) => ({ ...env, GIT_CONFIG_GLOBAL: harnessGitConfig(env) });
 const includesOf = (file) => [...fs.readFileSync(file, 'utf8').matchAll(/^\s*path = (".*")$/gm)].map((m) => JSON.parse(m[1]));
 const harnessValues = (file) => valuesOf(file, { includes: false }).map((e) => e.value);
-const git = (cwd, env, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const git = (cwd, env, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
+// A clock that moves only when the code sleeps: a rewrite that waits for a lock waits in this clock, not in wall-clock time.
+function fakeClock() {
+  const clock = { t: 0, now: () => clock.t, sleep: (ms) => { clock.t += ms; } };
+  return clock;
+}
 
 describe('the harness file', () => {
   test('includes each existing personal file, XDG first, with forward slashes; a missing file gets no section', () => {
@@ -108,13 +113,15 @@ describe('the harness file', () => {
     assert.equal(hash(c.gitconfig), before);
   });
 
-  test('a lock held by another process is never removed, and a rewrite refuses with its name after the wait', () => {
+  test('a lock held by another process is never removed; a rewrite waits ten seconds of clock time, then refuses naming it', () => {
     const c = setup({ 'home/.gitconfig': '[user]\n\tname = A\n' });
     const harness = harnessPath(personalSources(c.env), c.env);
     const lock = `${harness}.lock`;
     fs.mkdirSync(path.dirname(lock), { recursive: true });
     fs.writeFileSync(lock, 'held by someone else');
-    assert.throws(() => harnessGitConfig(c.env, { waitMs: 0 }), (e) => e.message.includes(lock) && /held by another process/.test(e.message));
+    const clock = fakeClock();
+    assert.throws(() => harnessGitConfig(c.env, clock), (e) => e.message.includes(lock) && /held by another process/.test(e.message));
+    assert.equal(clock.t, 10000, 'the default wait is ten seconds');
     assert.equal(fs.readFileSync(lock, 'utf8'), 'held by someone else');
     assert.equal(fs.existsSync(harness), false);
   });
@@ -125,7 +132,9 @@ describe('the harness file', () => {
     git(c.dir, { ...c.env, GIT_CONFIG_GLOBAL: harness }, 'config', '--file', harness, '--add', 'safe.directory', 'C:/written/by/other');
     const lock = `${harness}.lock`;
     fs.writeFileSync(lock, 'other writer');
-    assert.throws(() => harnessGitConfig(c.env, { waitMs: 0 }), (e) => e.message.includes(lock));
+    const clock = fakeClock();
+    assert.throws(() => harnessGitConfig(c.env, clock), (e) => e.message.includes(lock));
+    assert.equal(clock.t, 10000);
     assert.equal(fs.readFileSync(lock, 'utf8'), 'other writer');
     assert.ok(harnessValues(harness).includes('C:/written/by/other'));
   });
@@ -141,7 +150,7 @@ const log = (line) => fs.appendFileSync(progress, line + '\\n');
 console.log('ready');
 for (let i = 0; i < 500 && !fs.existsSync(stop); i++) {
   const value = tag + '-' + i;
-  const r = spawnSync('git', ['config', '--file', file, '--add', 'safe.directory', value]);
+  const r = spawnSync('git', ['config', '--file', file, '--add', 'safe.directory', value], { windowsHide: true });
   log((r.status === 0 ? 'ok ' : 'fail ') + value);
 }
 log('done');`;
@@ -150,29 +159,40 @@ log('done');`;
     const stop = path.join(c.dir, 'stop');
     const writers = ['w0', 'w1', 'w2'].map((tag) => {
       const progress = path.join(c.dir, `progress-${tag}.log`);
-      const child = spawn(process.execPath, ['-e', WRITER, harness, tag, stop, progress], { env: c.env, stdio: ['ignore', 'pipe', 'inherit'] });
+      const child = spawn(process.execPath, ['-e', WRITER, harness, tag, stop, progress], { env: c.env, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
       return { progress, ready: new Promise((resolve) => child.stdout.once('data', resolve)), exited: new Promise((resolve) => child.on('close', resolve)) };
     });
     await Promise.all(writers.map((w) => w.ready));
     const attempts = () => writers.map((w) => progressLines(w.progress).filter((l) => /^(ok|fail) /.test(l)).length);
     const before = attempts();
+    // Each rewrite changes the include sections (the XDG file comes and goes), so each one is a real rewrite. The loop runs
+    // until every writer has added during the rewrites, with a cap that fails the test instead of looping on.
+    let rewrites = 0;
     try {
-      // Two rewrites that each change the harness: first the include of the personal file, then the XDG include as well.
-      harnessGitConfig(c.env);
-      fs.mkdirSync(path.dirname(c.xdgConfig), { recursive: true });
-      fs.writeFileSync(c.xdgConfig, '[core]\n\teditor = x\n');
-      harnessGitConfig(c.env);
+      for (; rewrites < 200 && (rewrites < 2 || attempts().some((n, i) => n === before[i])); rewrites++) {
+        if (rewrites % 2 === 0) {
+          fs.mkdirSync(path.dirname(c.xdgConfig), { recursive: true });
+          fs.writeFileSync(c.xdgConfig, '[core]\n\teditor = x\n');
+        } else {
+          fs.rmSync(c.xdgConfig, { force: true });
+        }
+        harnessGitConfig(c.env);
+      }
     } finally {
       fs.writeFileSync(stop, '');
     }
-    assert.deepEqual(includesOf(harness), [slash(c.xdgConfig), slash(c.gitconfig)]);
+    assert.ok(rewrites >= 2, 'two content-changing rewrites ran');
+    assert.deepEqual(includesOf(harness), [c.xdgConfig, c.gitconfig].filter((f) => fs.existsSync(f)).map(slash));
     // Every writer made adds while the rewrites ran.
     assert.ok(attempts().every((n, i) => n > before[i]), 'every writer was still adding during the rewrites');
     await Promise.all(writers.map((w) => w.exited));
     const kept = new Set(harnessValues(harness));
-    const reported = writers.flatMap((w) => progressLines(w.progress).filter((l) => l.startsWith('ok ')).map((l) => l.slice(3)));
+    const lines = writers.flatMap((w) => progressLines(w.progress).filter((l) => /^(ok|fail) /.test(l)));
+    const reported = lines.filter((l) => l.startsWith('ok ')).map((l) => l.slice(3));
     assert.ok(reported.length > 0);
     for (const value of reported) assert.ok(kept.has(value), `${value} reported success but is missing`);
+    // A refused add (its lock was held by hb) wrote nothing, so its value is not in the harness.
+    for (const value of lines.filter((l) => l.startsWith('fail ')).map((l) => l.slice(5))) assert.ok(!kept.has(value), `${value} failed but is in the harness`);
   });
 });
 
@@ -258,7 +278,7 @@ describe('the personal files hb reads', () => {
     const c = setup({ 'home/.gitconfig': '[safe]\n\tdirectory = C:/entry/bash\n' });
     const bashForm = `/${c.home.slice(0, 1).toLowerCase()}${slash(c.home).slice(2)}`;
     assert.deepEqual(personalFiles({ ...c.env, HOME: bashForm }), personalFiles(c.env));
-    const origin = execFileSync('bash', ['-c', 'git config --global --includes --show-origin --get-all safe.directory'], { env: { ...c.env, HOME: bashForm }, encoding: 'utf8' }).split('\t')[0];
+    const origin = execFileSync('bash', ['-c', 'git config --global --includes --show-origin --get-all safe.directory'], { env: { ...c.env, HOME: bashForm }, encoding: 'utf8', windowsHide: true }).split('\t')[0];
     assert.equal(slash(origin.replace(/^file:/, '')), slash(c.gitconfig));
   });
 });

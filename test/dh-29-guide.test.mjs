@@ -172,51 +172,78 @@ test('AC4: a release with no workflows component says so', async () => {
   assert.equal(skill.split('\n').some((l) => /^- `harness-/.test(l)), false);
 });
 
-test('workflowDescription reads a plain, single-quoted or double-quoted value on one line, and null when none is declared', () => {
-  assert.equal(workflowDescription('name: x\ndescription: Plain text here.\n'), 'Plain text here.');
-  assert.equal(workflowDescription('description: plain # a comment\n'), 'plain');
-  assert.equal(workflowDescription('description: "Quoted # kept \\"x\\" and \\\\ too"\n'), 'Quoted # kept "x" and \\ too');
-  assert.equal(workflowDescription("description: 'it''s here' # note\n"), "it's here");
-  assert.equal(workflowDescription('description: "DH-3 code" # the task\n'), 'DH-3 code');
-  assert.equal(workflowDescription('description: Plain text\n  # an indented comment\nnext: x\n'), 'Plain text');
-  assert.equal(workflowDescription('description: Plain text\n\n  # a comment after a blank line\n'), 'Plain text');
-  assert.equal(workflowDescription('description: "null"\n'), 'null');
-  assert.equal(workflowDescription('description: null\n'), null);
-  assert.equal(workflowDescription('description: ""\n'), null);
-  assert.equal(workflowDescription('description: ~\n'), null);
-  assert.equal(workflowDescription('description:\nnext: x\n'), null);
-  assert.equal(workflowDescription('name: x\n'), null);
+// The description's text, null when none is declared, or the unreadable result with its reason.
+const described = (yaml) => {
+  const d = workflowDescription(yaml);
+  if (d.kind === 'none') return null;
+  return d.kind === 'text' ? d.text : d;
+};
+
+test('workflowDescription reads a plain, single-quoted or double-quoted value on one line, and none when none is declared', () => {
+  assert.equal(described('name: x\ndescription: Plain text here.\n'), 'Plain text here.');
+  assert.equal(described('description: plain # a comment\n'), 'plain');
+  assert.equal(described('description: "Quoted # kept \\"x\\" and \\\\ too"\n'), 'Quoted # kept "x" and \\ too');
+  assert.equal(described("description: 'it''s here' # note\n"), "it's here");
+  assert.equal(described('description: "DH-3 code" # the task\n'), 'DH-3 code');
+  assert.equal(described('description: Plain text\n  # an indented comment\nnext: x\n'), 'Plain text');
+  assert.equal(described('description: Plain text\n\n  # a comment after a blank line\n'), 'Plain text');
+  assert.equal(described('description: "null"\n'), 'null');
+  assert.equal(described('description: null\n'), null);
+  assert.equal(described('description: ""\n'), null);
+  assert.equal(described('description: "  "\n'), null);
+  assert.equal(described('description: ~\n'), null);
+  assert.equal(described('description:\nnext: x\n'), null);
+  assert.equal(described('name: x\n'), null);
 });
 
-test('workflowDescription reads the block, continued, escaped and anchored forms YAML allows, on one line', () => {
-  assert.equal(workflowDescription('description: >-\n  line one\n  line two\nnext: x\n'), 'line one line two');
-  assert.equal(workflowDescription('description: |\n  line one\n  line two\nnext: x\n'), 'line one\nline two');
-  assert.equal(workflowDescription('description: |\n  first\n\n  second\nnext: x\n'), 'first\n\nsecond');
-  assert.equal(workflowDescription('description: first\n\n  second\nnext: x\n'), 'first\nsecond');
-  assert.equal(workflowDescription("description: 'one\n\n  two'\n"), 'one\ntwo');
-  assert.equal(workflowDescription('description:\n  block text\nnext: x\n'), 'block text');
-  assert.equal(workflowDescription('description: first\n  second\nnext: x\n'), 'first second');
-  assert.equal(workflowDescription("description: 'one\n  two'\n"), 'one two');
-  assert.equal(workflowDescription('description: "a\\nb"\n'), 'a\nb');
-  assert.equal(workflowDescription('description: "tab\\there"\n'), 'tab\there');
-  assert.equal(workflowDescription('description: "\\x41\\u00e9\\\\\\""\n'), 'Aé\\"');
-  assert.equal(workflowDescription('description: &a !!str text\n'), 'text');
-  assert.equal(workflowDescription('description: # note\n  text\nnext: x\n'), 'text');
+test('workflowDescription keeps the spaces a quoted value holds and the line breaks a block scalar keeps, as YAML does', () => {
+  assert.equal(described('description: " lead and trail "\n'), ' lead and trail ');
+  assert.equal(described('description: |\n  line one\n  line two\nnext: x\n'), 'line one\nline two\n');
+  assert.equal(described('description: |-\n  line one\n  line two\n\nnext: x\n'), 'line one\nline two');
+  assert.equal(described('description: |+\n  line one\n\nnext: x\n'), 'line one\n\n');
+  assert.equal(described('description: |\n  first\n\n  second\nnext: x\n'), 'first\n\nsecond\n');
+  assert.equal(described('description: >\n  first\n    indented\n  last\nnext: x\n'), 'first\n  indented\nlast\n');
+  assert.equal(described('description: >\n  first\n\n    indented\n  last\nnext: x\n'), 'first\n\n  indented\nlast\n');
+  assert.equal(described('description: >-\n  line one\n  line two\nnext: x\n'), 'line one line two');
 });
 
-test('workflowDescription refuses a value that is not a YAML string or is malformed, and names the file', () => {
-  const refused = [
-    'description: "a" trailing\n', // text after a closing quote
-    "description: 'a' 'b'\n", // two quoted values
-    'description: [a, b]\n', // flow collection
-    'description: *alias\n', // alias
-    'description: "bad \\q escape"\n', // escape YAML does not define
-    'description: "unterminated\n', // no closing quote
-  ];
-  for (const yaml of refused) assert.throws(() => workflowDescription(yaml, 'x.yaml'), /x\.yaml: cannot read the description/, yaml);
+test('workflowDescription reads the continued, escaped, anchored and aliased forms YAML allows', () => {
+  assert.equal(described('description: first\n\n  second\nnext: x\n'), 'first\nsecond');
+  assert.equal(described("description: 'one\n\n  two'\n"), 'one\ntwo');
+  assert.equal(described('description:\n  block text\nnext: x\n'), 'block text');
+  assert.equal(described('description: first\n  second\nnext: x\n'), 'first second');
+  assert.equal(described("description: 'one\n  two'\n"), 'one two');
+  assert.equal(described('description: "a\\nb"\n'), 'a\nb');
+  assert.equal(described('description: "tab\\there"\n'), 'tab\there');
+  assert.equal(described('description: "\\x41\\u00e9\\\\\\""\n'), 'Aé\\"');
+  assert.equal(described('description: &a !!str text\n'), 'text');
+  assert.equal(described('description: # note\n  text\nnext: x\n'), 'text');
+  assert.equal(described('x: &shared Shared text\ndescription: *shared\nnext: 1\n'), 'Shared text');
+  assert.equal(described('x: &shared "Quoted \\"text\\""\ndescription: *shared # the alias\n'), 'Quoted "text"');
+  assert.equal(described('x: &shared |\n  block\n  text\ndescription: *shared\n'), 'block\ntext\n');
 });
 
-test('AC4: a folded description is shown on one line, and a flow description fails the build naming the file', async () => {
+test('workflowDescription reports a value it does not model as unreadable with its reason, and never throws', () => {
+  const cases = {
+    'description: "a" trailing\n': 'text follows the closing quote',
+    "description: 'a' 'b'\n": 'text follows the closing quote',
+    'description: [a, b]\n': 'a flow collection is not a string',
+    'description: *alias\n': 'alias *alias has no anchor in this file',
+    'x: &a *b\ndescription: *a\n': 'an alias to an alias',
+    'description: "bad \\q escape"\n': 'unterminated quote or unsupported escape',
+    'description: "unterminated\n': 'unterminated quote or unsupported escape',
+    'description: |2x\n  text\n': 'unsupported block header',
+    'description: |2\n text\n': 'a block line is less indented than the block',
+  };
+  for (const [yaml, reason] of Object.entries(cases)) assert.deepEqual(workflowDescription(yaml), { kind: 'unreadable', reason }, yaml);
+});
+
+test('workflowDescription reads a file with Windows line endings as one with Unix line endings', () => {
+  assert.equal(described('description: "Quoted text"\r\nnext: x\r\n'), 'Quoted text');
+  assert.equal(described('description: |\r\n  first\r\n  second\r\nnext: x\r\n'), 'first\nsecond\n');
+});
+
+test('AC4: a folded description is shown on one line, and a flow description builds with its row saying it is unreadable', async () => {
   const copy = path.join(tmp, `workflows-${++n}`);
   fs.cpSync(components('workflows'), copy, { recursive: true });
   const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
@@ -224,7 +251,8 @@ test('AC4: a folded description is shown on one line, and a flow description fai
   fs.writeFileSync(file, original.replace(/^description: .*\n/m, 'description: >-\n  Proves the gates\n  without a model.\n'));
   assert.match(rowOf(skillOf(await buildRelease(guideProject({ workflowsPath: copy }))), 'harness-selftest'), /Proves the gates without a model\./);
   fs.writeFileSync(file, original.replace(/^description: .*\n/m, 'description: [Proves, the gates]\n'));
-  await assert.rejects(buildRelease(guideProject({ workflowsPath: copy })), /harness-selftest\.yaml: cannot read the description/);
+  const flow = skillOf(await buildRelease(guideProject({ workflowsPath: copy })));
+  assert.match(rowOf(flow, 'harness-selftest'), /^- `harness-selftest`: Its `description:` is not readable text \(a flow collection is not a string\); read it in the workflow file\. Gates: .*Run: `hb run harness-selftest`\.$/);
 });
 
 test('AC5: the map gives the task prefix location, how to read it, and the four roles', async () => {
@@ -464,6 +492,8 @@ test('DH29-01: a run whose baseline ledger recorded an older guide still passes 
   const baseline = readLedger(dir);
   const guideKeys = Object.keys(baseline.files).filter((k) => k.includes('/hb-guide/'));
   assert.equal(guideKeys.length, 4, 'the ledger holds both surfaces of the guide');
+  // A guide changed together with its own ledger is accepted as well: no release attests the guide's text, so the
+  // run's baseline and the gate's drift check are its evidence (see ledgerProblems).
   const older = { ...baseline, files: { ...baseline.files, ...Object.fromEntries(guideKeys.map((k) => [k, 'f'.repeat(64)])) } };
   fs.rmSync(path.join(projectArchive(dir), rel.id), { recursive: true, force: true });
   assert.equal(await recoverRelease(dir), true);

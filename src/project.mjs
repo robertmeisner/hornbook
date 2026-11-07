@@ -237,6 +237,9 @@ export function ledgerProblems(release, dir, ledger) {
   const want = desiredFiles(release, dir, { reuse: false }).files;
   // A built-in guide is generated, so a baseline may keep the hash of a guide the release no longer carries; its
   // copies must still be present. A component's own hb-guide is part of the content hash and is compared in full.
+  // shortcut: the content hash leaves the built-in guide out, so no release attests its text; a run's own baseline
+  // ledger keeps the hashes it installed and the gate's drift check holds the worktree to them. A guide changed together
+  // with its ledger therefore passes here, as documentation (no gate reads it), and is visible in review as a diff.
   const builtIn = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
   const generated = (rel) => builtIn && GUIDE_COPY.test(rel);
   const out = new Set();

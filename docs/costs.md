@@ -23,7 +23,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-8 | 4 | groom, adjudicate, task | 1h 58m | 23.73M | 22.73M | 1.00M | 234k | $14.89 |
 | DH-9 | 11 | groom, adjudicate, task | 2h 56m | 49.41M | 47.76M | 1.65M | 402k | $28.77 |
 | DH-10 | 1 | groom | 10m | 1.51M | 1.34M | 0.17M | 22k | – |
-| DH-11 | 1 | groom | 8m | 1.45M | 1.27M | 0.18M | 14k | – |
+| DH-11 | 2 | groom | 1h 04m | 18.13M | 16.81M | 1.33M | 749k | $2.34 |
 | DH-12 | 1 | groom | 7m | 1.01M | 0.85M | 0.16M | 12k | – |
 | DH-13 | 1 | groom | 8m | 1.05M | 0.92M | 0.13M | 12k | – |
 | DH-14 | 5 | groom, adjudicate, task | 5h 08m | 26.63M | 25.44M | 1.19M | 568k | $2.54 |
@@ -163,7 +163,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-192 | 1 | groom | 49m | 21.45M | 20.47M | 0.98M | 546k | $2.26 |
 | DH-197 | 1 | groom | 20m | 11.59M | 11.20M | 0.39M | 251k | $1.47 |
 | (no task) | 24 | selftest, task | 1h 57m | 16.10M | 14.92M | 1.18M | 98k | – |
-| **Total** | 600 | selftest, task, groom, adjudicate | 330h 13m | 3498.26M | 3334.53M | 163.73M | 63209k | $1425.94 |
+| **Total** | 601 | selftest, task, groom, adjudicate | 331h 08m | 3514.95M | 3350.07M | 164.88M | 63945k | $1428.28 |
 
 ## Size per task
 
@@ -851,6 +851,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | ecc9760e | 2026-11-07 18:44 | harness-groom | DH-28 | completed | 29m | 11.95M | 11.23M | 0.72M | 350k | $1.34 |
 | 72217b1e | 2026-11-07 18:44 | harness-groom | DH-24 | failed | 45m | 21.40M | 20.29M | 1.12M | 523k | $2.35 |
 | 58d0b28c | 2026-11-07 19:22 | harness-groom | DH-34 | completed | 35m | 20.28M | 19.46M | 0.82M | 427k | $2.04 |
+| 952c7e8e | 2026-11-07 19:22 | harness-groom | DH-11 | completed | 55m | 16.69M | 15.54M | 1.15M | 735k | $2.34 |
 | 38b90ba7 | 2026-11-07 19:22 | harness-groom | DH-197 | failed | 20m | 11.59M | 11.20M | 0.39M | 251k | $1.47 |
 | 92e07a57 | 2026-11-07 19:30 | harness-adjudicate | DH-24 | completed | 2m | 0.32M | 0.26M | 0.06M | 4k | – |
 | f5bc8235 | 2026-11-07 19:30 | harness-adjudicate | DH-28 | completed | 2m | 0.24M | 0.17M | 0.06M | 3k | – |

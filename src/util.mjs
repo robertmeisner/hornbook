@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 
-export const userHome = () => process.env.HB_HOME ?? os.homedir();
-export const storeDir = () => path.join(userHome(), '.dev-harness');
+export const userHome = (env = process.env) => env.HB_HOME ?? os.homedir();
+export const storeDir = (env = process.env) => path.join(userHome(env), '.dev-harness');
 
 export const HARNESS_GITIGNORE = 'build/\nreleases/\npending.json\nlocal.json\nruns.jsonl\nlast-run*.log\nfriction.jsonl\nsteps.jsonl\nretrospective/\nupstream/\n';
 

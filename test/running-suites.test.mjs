@@ -99,12 +99,12 @@ if (op === 'rm') { const real = fs.rmSync; fs.rmSync = (p, ...a) => (path.dirnam
   return { execArgv: ['--import', pathToFileURL(file).href], env: { BREAK_OP: op, BREAK_DIR: dir } };
 }
 
-// Resolves once the file exists, and rejects if proc exits first. It watches the folder, so it waits on events, not time.
-function whenExists(file, proc) {
+// Resolves once cond() holds, and rejects if proc exits first. It watches the folder recursively, so it waits on events, not time.
+function whenTrue(folder, cond, proc) {
   return new Promise((resolve, reject) => {
-    const check = () => { if (fs.existsSync(file)) { watcher.close(); resolve(); } };
-    const watcher = fs.watch(path.dirname(file), check);
-    proc.once('exit', () => { watcher.close(); reject(new Error(`the process exited before ${file} appeared`)); });
+    const check = () => { if (cond()) { watcher.close(); resolve(); } };
+    const watcher = fs.watch(folder, { recursive: true }, check);
+    proc.once('exit', () => { watcher.close(); reject(new Error('the process exited before its condition held')); });
     check();
   });
 }
@@ -213,8 +213,9 @@ test('a killed wrapper leaves its test process counting until that process ends;
   // 'close' comes once every process still holding the wrapper's output has ended: here, the test process it started.
   const closed = new Promise((resolve) => wrapper.once('close', resolve));
   try {
-    // The test process writes its marker only once it runs, which is after the wrapper wrote the process's entry.
-    await whenExists(started, wrapper);
+    // The marker shows the test process runs; the entry shows the wrapper has handed over. The wrapper may be descheduled
+    // after spawn, so the test process can run before the entry exists: wait for both, not for the marker alone.
+    await whenTrue(root, () => fs.existsSync(started) && fs.existsSync(dir) && names(dir).some((n) => n !== String(wrapper.pid)), wrapper);
     const [entry] = names(dir).filter((n) => n !== String(wrapper.pid));
     assert.ok(entry, 'the test process has an entry while it runs');
     wrapper.kill();

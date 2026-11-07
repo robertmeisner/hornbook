@@ -113,6 +113,8 @@ You need:
 
    Doctor prints counts, step names, tool names and skill names only. Session ids stay in the run record in the artifacts folder. No prompt, command or transcript text is shown. `hb doctor --json` carries the same lines in `evidence`.
 
+   Doctor ends with a `Next steps` list when the project is missing something it needs. Each item says what is missing and why this project needs it, who does it (`you` for a person at the machine, `agent` for an agent), the exact command or setting, and how to check that it worked. The list follows the active release: its providers and their sign-ins, the DeepSeek key when every AI step runs on DeepSeek, the shared Jev launcher when Jev is on, each pinned tool, and the Claude and Codex trust and RTK hook steps. `hb init` prints only the part that exists before a release: the provider CLI, its sign-in, the DeepSeek key and the Jev launcher. `hb apply` prints the full list, on stderr, so its stdout stays JSON. When no provider CLI is installed, a note says what still works (the backlog commands, `hb build`, `hb install`, `hb activate` and the project's own checks) and that `hb run` fails until one is. `hb doctor --json` carries the list as `nextSteps`, an array of `{id, what, why, actor, step, check}` with `actor` `person` or `agent` in the fixed order above, and the note as `nextStepsNote`, a string or `null`; `hb init` and `hb apply` add the same two fields to their JSON.
+
 Two one-time steps happen in the tools themselves:
 
 - Accept Claude Code's "trust this folder" prompt, so its plugins load.

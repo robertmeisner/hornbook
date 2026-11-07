@@ -479,9 +479,13 @@ const commands = {
       const seen = copy.replace(/\r\n/g, '\n');
       if (current && current.raw.replace(/\r\n/g, '\n').trim() !== seen.trim()) throw new Error(`${id} changed on the ledger since your checkout; to update: ${RECOVERY(rel)}`);
       if (current && current.raw.replace(/\r\n/g, '\n') === content && current.file === rel) {
-        // An unchanged file whose status copy is out of date gets only that copy, as an older release may have left it.
+        // An unchanged file gets only the copies the ledger does not hold yet: its status, and its ticks and record where
+        // the receipts differ (an older release may have left them). The view runs in write(), so a changed tick is noted.
         const stage = model.derived(id).stage;
-        return current.meta.status === stage ? null : { message: `Save the status of ${id}`, changes: [[rel, setField(current.raw, 'status', stage)]], result: null };
+        const text = current.meta.status === stage ? current.raw : setField(current.raw, 'status', stage);
+        const decision = decisionOf(model, id);
+        const shown = applyView(text, decision, decision && recordOf(model, decision));
+        return shown === current.raw ? null : { message: `Save the status and acceptance of ${id}`, changes: [[rel, text]], result: null };
       }
       const changes = [[rel, content]];
       if (current && current.file !== rel) { changes.push([current.file, null]); saved.set(current.file, null); }

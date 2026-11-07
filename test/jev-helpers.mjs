@@ -57,7 +57,7 @@ export const gateRepo = (subject = 'task', text = 'tighten the rule') => gateRep
 
 // Runs the gate step. The launcher defaults to the stub; env overrides it, e.g. with standIn().
 export function gateRun(root, dir, env = {}) {
-  const res = spawnSync(process.execPath, [GATE, 'jev-adjudicate', dir], { cwd: root, encoding: 'utf8', env: { ...process.env, HB_JEV_LAUNCHER: STUB, ...env } });
+  const res = spawnSync(process.execPath, [GATE, 'jev-adjudicate', dir], { cwd: root, encoding: 'utf8', env: { ...process.env, HB_JEV_LAUNCHER: STUB, ...env }, windowsHide: true });
   assert.equal(res.status, 0, res.stderr);
   return { stdout: res.stdout, stderr: res.stderr, route: JSON.parse(fs.readFileSync(path.join(dir, 'jev/route.json'), 'utf8')) };
 }

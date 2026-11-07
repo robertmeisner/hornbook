@@ -21,7 +21,7 @@ const OS_TMP = fs.mkdtempSync(path.join(TEST_TMP, 'os-tmp-'));
 for (const v of ['TMPDIR', 'TMP', 'TEMP']) process.env[v] = OS_TMP;
 const TMP = path.join(os.tmpdir(), `hb-fix-${ID}`);
 after(() => fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 10 }));
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const ledger = (dir, release) => fs.writeFileSync(path.join(dir, '.harness/ledger.json'), `${JSON.stringify({ release, files: {} })}\n`);
 
 // A copied node binary under tools/archon/ is the stand-in Archon; a --require shim records the child environment.
@@ -138,7 +138,7 @@ test('the printed merge route, run as printed, fixes origin and leaves this chec
   fs.appendFileSync(path.join(project, 'README.md'), 'uncommitted\n');
   const state = () => [git(project, 'branch', '--show-current'), git(project, 'status', '--porcelain'), git(project, 'worktree', 'list', '--porcelain')];
   const before = state();
-  for (const line of commands(refusal(() => stale(project)))) execSync(line, { cwd: project, stdio: 'pipe' });
+  for (const line of commands(refusal(() => stale(project)))) execSync(line, { cwd: project, stdio: 'pipe', windowsHide: true });
   assert.deepEqual(state(), before);
   assert.match(before[1], /README\.md/);
   assert.equal(fs.existsSync(TMP), false);

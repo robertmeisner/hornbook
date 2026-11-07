@@ -1,16 +1,12 @@
-// One root for every temporary folder the tests make: HB_TEST_TMP when it is set and not empty,
-// otherwise ~/.dev-harness/test-tmp. It is test scratch space, not harness store content, although it
-// sits in ~/.dev-harness; a person can exclude that one folder from antivirus scanning. A runner that
-// may not write to the home folder (for example a sandboxed agent) sets HB_TEST_TMP to a folder it may
-// write to. A relative HB_TEST_TMP is resolved against the runner's working folder, and the resolved root is
-// written back to HB_TEST_TMP so a child process started in another folder uses the same root. Each test-file
-// process works in a folder of its own under the root and removes it at the end. The process also gets an isolated
+// Every temporary folder the tests make lies under the test root (test/test-root.mjs). Each test-file process
+// works in a folder of its own under the root and removes it at the end. The process also gets an isolated
 // home and an empty global Git config (run-suite.mjs), so a test that does not import this file is isolated too.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after } from 'node:test';
-import { isolatedEnv, testRoot } from './run-suite.mjs';
+import { testRoot } from './test-root.mjs';
+import { isolatedEnv } from './run-suite.mjs';
 
 export { testRoot };
 

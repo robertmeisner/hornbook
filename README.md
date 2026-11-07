@@ -10,11 +10,11 @@ Three things are versioned separately:
 
 Building a candidate or editing a component never changes the active harness. Only `hb activate` and `hb rollback` do.
 
-New here? Start with the [guide](docs/guide.md). Design: [docs/decision-record.md](docs/decision-record.md). What works and what is blocked: [docs/capabilities.md](docs/capabilities.md). Working on this repository's tests: [docs/testing.md](docs/testing.md). Its `npm test` runs only the files named `*.test.mjs` under `test/`; helpers and fixtures may live there too. Its `npm test` also shares the cores among the active builds, as [docs/testing.md](docs/testing.md#several-builds-at-once) explains.
+New here? Start with the [guide](docs/guide.md). Design: [docs/decision-record.md](docs/decision-record.md). What works and what is blocked: [docs/capabilities.md](docs/capabilities.md). Working on this repository's tests: [docs/testing.md](docs/testing.md). Its `npm test` runs only the files named `*.test.mjs` under `test/`; helpers and fixtures may live there too. Its `npm test` also shares the cores among the test runs going at once: each run prints a `# hb-test-concurrency` record line with its cap and the number of runs going, and the gate records that line as `testConcurrency` in `checks.json`. [docs/testing.md](docs/testing.md#several-builds-at-once) explains the rule.
 
 ## Requirements
 
-Node 22+, Git and Git Bash on Windows. Agent CLIs are optional per surface: Claude Code, Codex. Archon and RTK are pinned downloads handled by `hb tools`.
+Node 22+, Git and Git Bash on Windows. The programs dev-harness starts run without a command window on Windows. Agent CLIs are optional per surface: Claude Code, Codex. Archon and RTK are pinned downloads handled by `hb tools`.
 
 Install `hb` once on a machine:
 
@@ -122,6 +122,8 @@ hb uninstall
 ```
 
 `hb update` re-resolves remote versions and prints the lock diff. `hb uninstall` removes harness-owned content, keeps files you edited and reports them, and leaves `harness.json` and the lock.
+
+`hb doctor` also reports, for the latest passed `harness-task` and `harness-groom` runs, one line per Claude step: its shell calls, the calls RTK rewrote, its piped calls with a rewritten part, and the skills it called. The RTK row names the version the user's Claude hook runs. The guide lists each count.
 
 `hb doctor` also lists the Archon projects whose folder is missing or lies in a temporary folder, the leftovers of probe and scratch runs, with the action for each: remove it in the Archon Web UI, and give the run that registered it its own `ARCHON_HOME`. It also counts the Archon worktree entries in your Git settings whose folder is gone, per file; hb never edits those files. A run gives Archon a harness Git config that includes your own files and takes the new entries itself, so your files are not written by runs hb starts; see [Archon worktree entries](docs/guide.md#archon-worktree-entries-in-your-git-settings).
 

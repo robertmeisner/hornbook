@@ -101,6 +101,18 @@ You need:
 
    Doctor lists each component, the backlog and anything that has drifted from the release. It also warns when the project has no committed `AGENTS.md` or `CLAUDE.md`, because workflow worktrees and other machines only see committed files.
 
+   For each Claude step of the latest passed `harness-task` and `harness-groom` run on the active release, doctor prints one line with counts from that step's own transcript records (in `~/.claude/projects` under the OS home, also when `HB_HOME` is set):
+
+   - `shell`: Bash calls. `rewritten`: calls whose command RTK's Claude hook changed.
+   - `piped`: calls with a `|` outside quotes. `rewritten part`: piped calls where RTK changed at least one pipeline command; `of which partly`: those where some pipeline commands stayed as written; RTK does not wrap every command (`ps`, `head`), so partly alone does not show a missed rewrite. `raw`: piped calls with no change. `alignment unknown`: RTK changed the shape of the pipeline, so its parts cannot be paired.
+   - `unmatched hook`: RTK hook output records whose call is not among the step's own tool calls. Hook output for the step's own calls, Monitor and other tools included, is matched and not counted. `skills`: the skills the step called, by the name it used: a plain name or one namespace (`plugin:name`) is shown; any other Skill input is counted as `other skill calls` and not shown.
+
+   A resumed step counts only the records it wrote itself: rows copied from its source are removed, and a call copied into one of its own rows is removed too, so a call of the source is never counted as the step's. Under the plain row rule (drop only rows whose uuid the source has) fix-r1 of run 51e898c4 would read 45 shell and 39 piped calls against the 43 and 37 counted here; the decision record has the figures. A missing or unreadable source transcript, or a missing or unreadable own transcript, gives `boundary unknown`; the reason is a warning, not an error. A Codex step reads `not measured`, because Codex steps run no Claude hook. A skipped step reads `not run`.
+
+   The `rtk` row names the version the user's Claude hook runs (a bare `rtk` is resolved on PATH) and warns when it differs from the pinned version. Its `exercised` value is `yes` only when a counted step had a rewrite; otherwise it gives the first reason that holds: `no run record` (a selected run whose record is missing or disagrees), `no transcript`, `boundary unknown` or `no rewrite` (a run with no Claude step counts no step, so it reads this too). RTK is optional: when the hook's RTK cannot be run, the row says its version is unknown and warns, and nothing else stops. A run verified before this change has no step records, and doctor says so. A malformed line in `runs.jsonl` stops the lookup for every workflow until it is repaired, because it could be a later verdict.
+
+   Doctor prints counts, step names, tool names and skill names only. Session ids stay in the run record in the artifacts folder. No prompt, command or transcript text is shown. `hb doctor --json` carries the same lines in `evidence`.
+
 Two one-time steps happen in the tools themselves:
 
 - Accept Claude Code's "trust this folder" prompt, so its plugins load.

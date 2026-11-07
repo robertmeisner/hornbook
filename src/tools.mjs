@@ -4,11 +4,11 @@ import { exists, run, sha256, storeDir } from './util.mjs';
 
 const platform = () => `${process.platform}-${process.arch}`;
 
-export function toolPath(name, tool) {
-  return path.join(storeDir(), 'tools', name, tool.version, tool.bin[platform()] ?? '');
+export function toolPath(name, tool, env = process.env) {
+  return path.join(storeDir(env), 'tools', name, tool.version, tool.bin[platform()] ?? '');
 }
 
-export const toolInstalled = (name, tool) => Boolean(tool.bin[platform()]) && exists(toolPath(name, tool));
+export const toolInstalled = (name, tool, env = process.env) => Boolean(tool.bin[platform()]) && exists(toolPath(name, tool, env));
 
 // Downloads go to a shared versioned store; PATH and global tools are left alone.
 export async function installTool(name, tool) {

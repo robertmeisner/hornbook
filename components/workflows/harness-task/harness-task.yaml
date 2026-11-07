@@ -51,7 +51,7 @@ nodes:
     loop:
       fresh_context: false
       max_iterations: 3
-      until_bash: node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" implement
+      until_bash: node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" implement
       prompt: |
         Read and follow .archon/workflows/harness/.shared/policy.md first.
 
@@ -61,19 +61,25 @@ nodes:
         Design review: $design-review.output.findings
         Previous iteration: $LOOP_PREV_OUTPUT
 
+        Failure evidence: if an earlier try's checks failed, `$ARTIFACTS_DIR/checks.json` lists each check's result. An entry failed when its exitCode is other than 0, null included. Its log is `$ARTIFACTS_DIR/check-<name>.log`, which holds that check's output; that output is not passed to you, so read each failing log in full. An entry is evidence about the current code only when its key is not null and its head is the current HEAD. Otherwise it describes uncommitted content or an earlier commit, so rerun that failing test file or focused check on its own and read its output.
+
         You are the bounded implementer for this stage. Design review findings are inputs: resolve each one in your implementation with the simplest correct choice, and record any choice in the commit message. They are not a reason to stop.
 
-        Use {{skill:ponytail}} and {{skill:ds-principles}}. When you write or change tests, follow {{skill:hb-testing}}, but run only the checks this step names. Implement the plan with tests. Run the checks closest to your change. Do not edit generated harness paths or the backlog/ folder.
+        Use {{skill:ponytail}} and {{skill:ds-principles}}. When you write or change tests, follow {{skill:hb-testing}}, and run only the checks closest to your change, one at a time: the test files that cover the files you changed, and any focused check given only those files, such as a lint or type check of those files. Never run the full project checks (npm test, a lint or build of the whole project, or node --test with no file argument), because the checks gate runs them after you and records the result. Implement the plan with tests. Run the checks closest to your change. Do not edit generated harness paths or the backlog/ folder.
+
+        Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases.
 
         While this run is going, work only from the claim baseline; do not merge, rebase, pull or cherry-pick another branch into the task branch, the coordinator integrates afterwards.
 
         The deliverable of this stage is a commit on this branch. Edit the files now and commit before you end your turn. A reply without a commit fails this stage. If a command fails, fix the command and continue.
 
+        Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes.
+
   - id: verify # hb:gate
     depends_on: [implement]
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
+      node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" verify --reuse
 
   # Review, fix and re-review until the reviewer approves; hb build unrolls the rounds and the limit fails the run.
@@ -87,7 +93,7 @@ nodes:
         - id: review-head
           bash: |
             set -euo pipefail
-            node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
+            node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
             node .archon/workflows/harness/.shared/gate.mjs head "$ARTIFACTS_DIR"
 
         - id: review
@@ -141,9 +147,13 @@ nodes:
 
             If this session continues the implementer's, .archon/workflows/harness/.shared/policy.md still applies; otherwise read and follow it first. Either way, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Content outside that review range is not to be repaired, even when a finding points at it, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
 
-            The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change, such as the test files that cover the files you changed. Do not run the full project checks, because the final gate covers the final commit. When you write or change tests, follow {{skill:hb-testing}}, but run only the checks this step names.
+            The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change. Do not run the full project checks, because the final gate covers the final commit. When you write or change tests, follow {{skill:hb-testing}}, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
+
+            Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read `$ARTIFACTS_DIR/plan.md` and the latest file in `$ARTIFACTS_DIR/reviews/`.
 
             While this run is going, work only from the claim baseline; do not merge, rebase, pull or cherry-pick another branch into the task branch, the coordinator integrates afterwards.
+
+            Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes.
 
             Fix these review findings and nothing else, run the checks closest to the change, then commit: $review.output.findings
 
@@ -153,7 +163,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
-      node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
+      node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs approved "$ARTIFACTS_DIR"

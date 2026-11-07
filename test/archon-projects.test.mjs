@@ -291,7 +291,7 @@ test('hb run blocks a run that registered a project while it went', async () => 
 test('temp-root sends ARCHON_HOME into this test folder, also over a value set before, and children inherit it', () => {
   const home = path.join(TEST_TMP, 'archon-home');
   assert.equal(process.env.ARCHON_HOME, home);
-  const inherited = spawnSync(process.execPath, ['-e', 'process.stdout.write(process.env.ARCHON_HOME)'], { encoding: 'utf8' });
+  const inherited = spawnSync(process.execPath, ['-e', 'process.stdout.write(process.env.ARCHON_HOME)'], { encoding: 'utf8', windowsHide: true });
   assert.equal(inherited.stdout, home);
   // A test file that starts with ARCHON_HOME set elsewhere: temp-root replaces it, and its folders go when its run ends.
   const probe = path.join(TEST_TMP, 'probe', 'home.test.mjs');
@@ -308,7 +308,7 @@ test('writes into ARCHON_HOME', () => {
 `);
   const env = { ...process.env, ARCHON_HOME: path.join(TEST_TMP, 'elsewhere'), PROBE_REPORT: report };
   delete env.NODE_TEST_CONTEXT;
-  const child = spawnSync(process.execPath, ['--test', probe], { encoding: 'utf8', env });
+  const child = spawnSync(process.execPath, ['--test', probe], { encoding: 'utf8', env, windowsHide: true });
   assert.equal(child.status, 0, child.stdout + child.stderr);
   const seen = JSON.parse(fs.readFileSync(report, 'utf8'));
   assert.equal(seen.home, path.join(seen.tmp, 'archon-home'));
@@ -373,7 +373,7 @@ test('hb doctor lists the leftover projects in its text and in --json warnings, 
   const env = { ...process.env, USERPROFILE: osHome, HOME: osHome, HB_TEST_TMP: envRoot, TMP: tmpDir, TEMP: tmpDir, TMPDIR: tmpDir };
   // One CLI run, to keep the file within its time budget: the text output is printDoctor's, printed from the same report
   // that --json prints, so the text lines are checked against that report.
-  const json = spawnSync(process.execPath, [CLI, 'doctor', '--project', w.p, '--json'], { encoding: 'utf8', env });
+  const json = spawnSync(process.execPath, [CLI, 'doctor', '--project', w.p, '--json'], { encoding: 'utf8', env, windowsHide: true });
   const report = JSON.parse(json.stdout);
   assert.deepEqual(report.warnings.filter((x) => x.startsWith('Archon project')), expected);
   const lines = captured(() => printDoctor(report));
@@ -388,7 +388,7 @@ test('hb doctor names a failed listing on its own line and otherwise reports as 
   assert.equal(report.warnings.some((x) => x.startsWith('Archon project')), false);
   assert.ok(captured(() => printDoctor(report)).includes('archon projects unavailable: exited 1: boom'));
   // The CLI exits as it always has: 1 when the report holds drift and 0 otherwise, so a failed listing adds a line and no failure.
-  const cli = spawnSync(process.execPath, [CLI, 'doctor', '--project', w.p, '--json'], { encoding: 'utf8' });
+  const cli = spawnSync(process.execPath, [CLI, 'doctor', '--project', w.p, '--json'], { encoding: 'utf8', windowsHide: true });
   const json = JSON.parse(cli.stdout);
   assert.deepEqual(json.archonProjects, { unavailable: 'exited 1: boom' });
   assert.equal(cli.status, json.drift.length ? 1 : 0);

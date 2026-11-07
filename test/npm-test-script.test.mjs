@@ -27,7 +27,7 @@ test('npm test runs the project test script, so a fixture that exits 1 without a
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_OPTIONS;
   delete env.HB_ACTIVE_BUILDS;
-  const run = spawnSync('npm test', { cwd: project, encoding: 'utf8', shell: true, env, timeout: 120000 });
+  const run = spawnSync('npm test', { cwd: project, encoding: 'utf8', shell: true, env, timeout: 120000, windowsHide: true });
   const out = `${run.stdout}${run.stderr}`;
   assert.equal(run.status, 0, out);
   assert.match(out, /^(?:ℹ|#) tests 1\s*$/m);

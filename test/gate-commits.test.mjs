@@ -29,7 +29,7 @@ const env = (integration = INTEGRATION) => {
 };
 
 function gitIn(dir, ...a) {
-  const r = spawnSync('git', a, { ...GIT, cwd: dir });
+  const r = spawnSync('git', a, { ...GIT, cwd: dir, windowsHide: true });
   assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 }
@@ -71,7 +71,7 @@ const mkRepo = () => {
   const git = (...a) => gitIn(repo, ...a);
   const write = (file, text) => fs.writeFileSync(path.join(repo, file), text);
   const commit = (msg) => { git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', msg); return git('rev-parse', 'HEAD'); };
-  const commits = (integration = INTEGRATION) => spawnSync(process.execPath, [GATE, 'commits', BASE], { cwd: repo, encoding: 'utf8', env: env(integration) });
+  const commits = (integration = INTEGRATION) => spawnSync(process.execPath, [GATE, 'commits', BASE], { cwd: repo, encoding: 'utf8', env: env(integration), windowsHide: true });
   const { base, integration, merge, task } = template;
   return { repo, git, write, commit, commits, base, integration, merge, task };
 };

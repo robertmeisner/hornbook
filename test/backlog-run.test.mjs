@@ -34,12 +34,12 @@ describe('runSync and run', () => {
     const empty = tmp();
     const trace = path.join(tmp(), 'trace.log');
     // Processes: an import into a fresh Node, and the program by absolute and by relative path.
-    const imported = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(SCRIPT).href)})`], { cwd: empty, encoding: 'utf8', env: { ...ENV, GIT_TRACE: trace } });
+    const imported = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(SCRIPT).href)})`], { cwd: empty, encoding: 'utf8', env: { ...ENV, GIT_TRACE: trace }, windowsHide: true });
     assert.deepEqual(result(imported), { stdout: '', stderr: '', status: 0 });
     assert.equal(fs.existsSync(trace), false, 'no git process started');
     assert.deepEqual(fs.readdirSync(empty), []);
     for (const [cwd, script] of [[empty, SCRIPT], [project, '.harness/bin/task.mjs']]) {
-      const res = spawnSync(process.execPath, [script], { cwd, encoding: 'utf8', env: ENV });
+      const res = spawnSync(process.execPath, [script], { cwd, encoding: 'utf8', env: ENV, windowsHide: true });
       assert.equal(res.status, 0, res.stderr);
       assert.match(res.stdout, /^usage: task\.mjs/);
     }
@@ -175,7 +175,7 @@ describe('runSync and run', () => {
     fs.mkdirSync(art, { recursive: true });
     fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: 'rel-run' }));
     // Processes: the workflow gate writes the proposal and its evidence, as in a run.
-    const gate = (args, input) => spawnSync(process.execPath, [GATE, ...args], { cwd: project, encoding: 'utf8', input });
+    const gate = (args, input) => spawnSync(process.execPath, [GATE, ...args], { cwd: project, encoding: 'utf8', input, windowsHide: true });
     assert.equal(gate(['load-findings', art, 'DH-1', 'task']).status, 0);
     const selection = JSON.parse(fs.readFileSync(path.join(art, 'selection.json'), 'utf8'));
     const findings = selection.findings.map((f) => ({ receipt: f.receipt, finding: f.finding, disposition: 'accepted', reason: 'right', evidence: [`evidence/${f.receipt}`] }));
@@ -210,7 +210,7 @@ describe('runSync and run', () => {
     const file = path.join(tmp(), 'both.txt');
     const fd = fs.openSync(file, 'w');
     // A process: the order of the two streams sent to one file is the program's.
-    try { spawnSync(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...args], { cwd: project, stdio: ['ignore', fd, fd], env: ENV }); } finally { fs.closeSync(fd); }
+    try { spawnSync(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...args], { cwd: project, stdio: ['ignore', fd, fd], env: ENV, windowsHide: true }); } finally { fs.closeSync(fd); }
     const text = fs.readFileSync(file, 'utf8');
     assert.ok(text.startsWith(note), text);
     assert.equal(JSON.parse(text.slice(note.length)).id, 'DH-1');

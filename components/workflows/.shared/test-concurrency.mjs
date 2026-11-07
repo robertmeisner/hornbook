@@ -18,9 +18,9 @@ export function activeBuilds(env, cwd) {
   }
   const script = path.join(cwd, '.harness/bin/task.mjs');
   if (!fs.existsSync(script)) return 1;
-  if (spawnSync('git', ['rev-parse', '--verify', '--quiet', 'origin/hb/backlog^{commit}'], { cwd, encoding: 'utf8' }).status !== 0) return 1;
+  if (spawnSync('git', ['rev-parse', '--verify', '--quiet', 'origin/hb/backlog^{commit}'], { cwd, encoding: 'utf8', windowsHide: true }).status !== 0) return 1;
   // HB_ACTOR is cleared so a malformed actor in the caller's environment cannot break a read that needs no actor.
-  const res = spawnSync(process.execPath, [script, 'next', '--parallel', '1', '--json', '--ref', 'origin/hb/backlog'], { cwd, encoding: 'utf8', env: { ...env, HB_ACTOR: '' } });
+  const res = spawnSync(process.execPath, [script, 'next', '--parallel', '1', '--json', '--ref', 'origin/hb/backlog'], { cwd, encoding: 'utf8', env: { ...env, HB_ACTOR: '' }, windowsHide: true });
   if (res.status !== 0) throw new Error(`cannot count the tasks in flight: ${res.stderr.trim()}`);
   const { inFlight } = JSON.parse(res.stdout);
   return Math.max(1, inFlight.length);

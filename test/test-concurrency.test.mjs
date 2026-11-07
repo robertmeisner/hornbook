@@ -48,7 +48,7 @@ test('exitCodeOf: the suite status; a signal, a missing status or a start error 
 test('the wrapper with an invalid override exits 1 before any test starts, and names the variable', () => {
   // An empty folder: the wrapper is run by its absolute path, so only the override decides what happens.
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'wrapper-'));
-  const run = spawnSync(process.execPath, [WRAPPER], { cwd: dir, encoding: 'utf8', env: { ...envWithout(), HB_ACTIVE_BUILDS: '0' } });
+  const run = spawnSync(process.execPath, [WRAPPER], { cwd: dir, encoding: 'utf8', env: { ...envWithout(), HB_ACTIVE_BUILDS: '0' }, windowsHide: true });
   assert.equal(run.status, 1, run.stderr);
   assert.match(run.stderr, /HB_ACTIVE_BUILDS/);
   assert.equal(run.stdout, '');

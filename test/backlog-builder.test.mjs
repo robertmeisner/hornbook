@@ -12,7 +12,7 @@ import { task } from './backlog-helpers.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
-const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 
 function builder(extra = {}, version = '1.0.0') {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-bb-'));

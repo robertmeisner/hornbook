@@ -6,7 +6,7 @@ import { LOCK, loadManifest, readProjectManifest, writeProjectManifest } from '.
 import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels } from './models.mjs';
-import { SETTINGS_FILE } from './project.mjs';
+import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
 export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -381,9 +381,13 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
 
   // In every release, before the hashes, so changing any limit changes the release.
   writeJson(path.join(tmp, LIMITS_FILE), limits);
-  // The retrospective setting and the Jev switch are part of the content: a release that differs only by one of them is another
-  // release, so upgrade and recovery see the change. Written only when one is set, so a release with neither keeps its content.
-  if (manifest.improvement !== undefined || manifest.jev === true) writeJson(path.join(tmp, SETTINGS_FILE), { improvement: manifest.improvement ?? null, jev: manifest.jev === true });
+  // The retrospective setting is part of the content: a release that differs only by it is another release, so upgrade and
+  // recovery see the change. Written only when it is set: a Jev-only release keeps the files it had before this file existed, so
+  // recovery rebuilds its content, and the Jev switch is hashed by its marker (project.mjs releaseJev).
+  if (manifest.improvement !== undefined) writeJson(path.join(tmp, SETTINGS_FILE), { improvement: manifest.improvement, jev: manifest.jev === true });
+  // The installed marker that tells `hb task jev-check` this project turned Jev on. It is written with or without workflows: the
+  // Jev switch of a release is read from it when release.json has no jev field (project.mjs releaseJev).
+  if (manifest.jev === true) writeJson(path.join(tmp, JEV_MARKER), { enabled: true });
   const builder = builderIdentity();
   let gates = {};
   let sessions = {};
@@ -413,8 +417,6 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
       release: id, lockFingerprint: lock.fingerprint, provider: manifest.archon.provider,
       model: manifest.archon.model, effort: manifest.archon.effort, ...(modelSource && { modelSource }),
     });
-    // The installed marker that tells `hb task jev-check` this project turned Jev on.
-    if (manifest.jev === true) writeJson(path.join(tmp, 'archon/harness/.shared/jev.json'), { enabled: true });
     ({ gates, models, sessions, sessionFallbacks } = renderWorkflows(manifest, tmp, {
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
       releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),

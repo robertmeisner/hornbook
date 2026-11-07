@@ -230,17 +230,18 @@ export function readRelease(project, id) {
   return { release, dir };
 }
 
-// The guide copies are left out, as the content hash leaves them out: a run is checked against what it runs, and a
-// same-id rebuild may refresh the guide. A baseline ledger keeps their hashes as the record of what was installed.
 const GUIDE_COPY = /^\.(claude|agents)\/skills\/hb-guide\//;
 
 // Paths and reused keys where a ledger does not match what activating the release would record.
 export function ledgerProblems(release, dir, ledger) {
   const want = desiredFiles(release, dir, { reuse: false }).files;
-  for (const rel of [...want.keys()]) if (GUIDE_COPY.test(rel)) want.delete(rel);
+  // A built-in guide is generated, so a baseline may keep the hash of a guide the release no longer carries; its
+  // copies must still be present. A component's own hb-guide is part of the content hash and is compared in full.
+  const builtIn = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
+  const generated = (rel) => builtIn && GUIDE_COPY.test(rel);
   const out = new Set();
   for (const map of [ledger.files ?? {}, ledger.preexisting ?? {}]) {
-    for (const [rel, h] of Object.entries(map)) if (!GUIDE_COPY.test(rel) && (!want.has(rel) || hashFile(want.get(rel)) !== h)) out.add(rel);
+    for (const [rel, h] of Object.entries(map)) if (!want.has(rel) || (!generated(rel) && hashFile(want.get(rel)) !== h)) out.add(rel);
   }
   const reused = ledger.reused ?? {};
   for (const [key, h] of Object.entries(reused)) {

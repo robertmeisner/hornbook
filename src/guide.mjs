@@ -66,7 +66,8 @@ function renderMap(facts) {
   const names = Object.keys(gates);
   if (!names.length) out.push('No workflows are installed in this release.');
   for (const name of names) {
-    const description = descriptions[name] ?? 'No description is declared in its workflow file.';
+    // A description keeps its line breaks as continuation lines of the bullet, so its text is the file's text.
+    const description = (descriptions[name] ?? 'No description is declared in its workflow file.').split('\n').join('\n  ');
     const gateIds = gates[name].map(code).join(', ');
     out.push(`- ${code(name)}: ${description} Gates: ${gateIds}. Run: ${code(`hb run ${name}`)}.`);
   }

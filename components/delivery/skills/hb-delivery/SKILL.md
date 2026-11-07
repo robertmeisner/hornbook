@@ -19,7 +19,7 @@ Run commands as `hb task <command>`, which first checks that the task script mat
 - Tasks live in `backlog/tasks/*.md`, a checkout of `hb/backlog`. Edit a task file there, then `save <id>`. Never commit to that folder with git yourself, and never add it to a code branch.
 - State is derived from receipts, never from the file's `status` field. `status <id>` lists every gate and what it still needs.
 - `new` writes the full form: every section from Description to Implementation Notes, each with a one-line hint under its heading and the marker lines to type the text between. Hint lines are not read. `save` prints one `note:` line for each section whose heading lacks a marker line, or has only one of its two, and names the line it lacks.
-- Fields, with one example each. Title and labels can change freely. A change to any other field makes a new task version, and a READY task that changes version goes back to REFINING.
+- Fields, with one example each. Changing `title` or `labels` does not make a new task version. A change to `po`, `owner`, `coordinator`, `implementer`, `dependencies`, `baseline`, `integration`, `environment`, `paths` or `permissions`, or to the text of a normative section (Description, Scope, Excluded, Acceptance Criteria, Definition of Done, Implementation Plan), makes a new one, and a READY task that changes version goes back to REFINING.
   - **title:** a short name for the work, as a board shows it. Example: `title: Rate-limit the export endpoint`.
   - **labels:** free tags that help people find the task. Example: `labels: [export, api]`.
   - **dependencies:** the ids of tasks that must reach DONE before this task can be claimed. Example: `dependencies: [APP-3]`.

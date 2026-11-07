@@ -126,7 +126,7 @@ Every command that changes the backlog names who is making the change, with `--a
 
 ### The fields of a task
 
-A task's file starts with front matter, the lines between the two `---` lines at its top. `hb task new` sets `id`, `title`, `status` (IDEA), `created_date` and `ordinal`, and leaves the other fields empty for you to fill in. Title and labels can change freely. A change to any other field makes a new task version, and a READY task that changes version goes back to REFINING.
+A task's file starts with front matter, the lines between the two `---` lines at its top. `hb task new` sets `id`, `title`, `status` (IDEA), `created_date` and `ordinal`, and leaves the other fields empty for you to fill in. Changing `title` or `labels` does not make a new task version. A change to `po`, `owner`, `coordinator`, `implementer`, `dependencies`, `baseline`, `integration`, `environment`, `paths` or `permissions`, or to the text of a normative section (Description, Scope, Excluded, Acceptance Criteria, Definition of Done, Implementation Plan), makes a new one, and a READY task that changes version goes back to REFINING.
 
 - **title:** a short name for the work, as a board shows it. Example: `title: Rate-limit the export endpoint`.
 - **labels:** free tags that help people find the task. Example: `labels: [export, api]`.

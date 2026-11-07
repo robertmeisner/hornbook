@@ -242,7 +242,7 @@ export function proposalProblems(raw) {
 
 // The marker lines each section lacks under its own heading (any case), read as whole lines up to the next region start.
 // A marker inside a prose line does not count. Sections whose heading is absent are not listed. A `## ` line inside a
-// complete span is section text, not a heading, so it starts no region, unless its section has no heading outside such a span.
+// complete span is section text, not a heading, unless the hint line under it follows (its markers were lost).
 // A marker is missing when any heading of its section lacks it.
 export function markerGaps(raw) {
   const lines = raw.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim());
@@ -257,12 +257,14 @@ export function markerGaps(raw) {
     const whole = !lines.slice(b + 1, e).some((l) => markers.has(l));
     for (let i = b; i <= e; i++) { held.add(i); if (whole) clean.add(i); }
   }
-  // A section's heading inside a complete span is text only when the section also has a heading outside every such span;
-  // otherwise it is that section's heading with its markers lost, and it starts the region.
+  // A section's heading inside a complete span is text, unless the hint line renderSkeleton puts under it follows: then it is
+  // that section's heading with its markers lost. Final Summary has no hint, so there the heading counts when no heading of
+  // its section sits outside such a span.
   const real = new Set(headings.filter((i) => headingOf(lines[i]) && !clean.has(i)).map((i) => headingOf(lines[i])));
+  const hintFollows = (i, s) => (s.hint ? lines.slice(i + 1).find((l) => l) === s.hint : !real.has(s));
   const starts = headings.filter((i) => {
     const s = headingOf(lines[i]);
-    return s ? !clean.has(i) || !real.has(s) : !held.has(i);
+    return s ? !clean.has(i) || hintFollows(i, s) : !held.has(i);
   });
   return Object.values(SECTIONS).flatMap((s) => {
     const own = starts.filter((i) => headingOf(lines[i]) === s);

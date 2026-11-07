@@ -173,6 +173,14 @@ describe('markerGaps', () => {
     assert.deepEqual(markerGaps(inner), []);
   });
 
+  // A task file with no Scope section (its heading, hint and markers absent), whose Description text has a Scope heading.
+  test('a Scope heading typed in Description, in a task with no Scope section, is text and has no gaps', () => {
+    const D = 'SECTION:DESCRIPTION';
+    const noScope = full.replace(/## Scope\n[\s\S]*?(?=## Excluded)/, '').replace(`${begin(D)}\n`, `${begin(D)}\n## Scope\n\nA heading in the text.\n`);
+    assert.equal(parseTask(noScope).sections.description, '## Scope\n\nA heading in the text.');
+    assert.deepEqual(markerGaps(noScope), []);
+  });
+
   test('an END moved beneath a later section does not hide the headings it crosses', () => {
     const D = 'SECTION:DESCRIPTION';
     const moved = without(full, begin(S)).replace(`${end(D)}\n`, '').replace('## Implementation Notes', `${end(D)}\n\n## Implementation Notes`);

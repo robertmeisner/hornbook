@@ -10,7 +10,7 @@ Three things are versioned separately:
 
 Building a candidate or editing a component never changes the active harness. Only `hb activate` and `hb rollback` do.
 
-New here? Start with the [guide](docs/guide.md). Design: [docs/decision-record.md](docs/decision-record.md). What works and what is blocked: [docs/capabilities.md](docs/capabilities.md). Working on this repository's tests: [docs/testing.md](docs/testing.md). Its `npm test` runs only the files named `*.test.mjs` under `test/`; helpers and fixtures may live there too. Its `npm test` also shares the cores among the test runs going at once: each run prints a `# hb-test-concurrency` record line with its cap and the number of runs going, and the gate records that line as `testConcurrency` in `checks.json`. [docs/testing.md](docs/testing.md#several-builds-at-once) explains the rule.
+New here? Start with the [guide](docs/guide.md). Design: [docs/decision-record.md](docs/decision-record.md). What works and what is blocked: [docs/capabilities.md](docs/capabilities.md). Working on this repository's tests: [docs/testing.md](docs/testing.md). Its `npm test` runs only the files named `*.test.mjs` under `test/`; helpers and fixtures may live there too, and each test may run for at most 40 minutes. Its `npm test` also shares the cores among the test runs going at once: each run prints a `# hb-test-concurrency` record line with its cap and the number of runs going, and the gate records that line as `testConcurrency` in `checks.json`. [docs/testing.md](docs/testing.md#several-builds-at-once) explains the rule.
 
 ## Requirements
 
@@ -174,7 +174,10 @@ hb task optimise confirm O1 --evidence "APP-12 run r4: same" --as claude:me
 hb task optimise list
 hb task who
 hb task history --task APP-1
+hb task backfill-acceptance --as claude:me
 ```
+
+An accepted task's page shows its acceptance: its acceptance criteria and Definition of Done items are ticked, and its Final Summary holds one `hb-acceptance` record that names the accepting actor (and the delegation, when it was not the owner), the decision, the version, the verify receipt with its checks, and the reviews recorded before the decision. A reject, a scope change, a new version or a reopened child clears the ticks and removes the record in the same commit. `save` keeps the ticks and record only as the receipts decide, and says so when it changes them. `hb task backfill-acceptance --as <actor>` applies the rule to every task in one commit and prints the ids it changed and the DONE tasks no owner decision binds; a second run changes nothing.
 
 The optimisation log records the choices the coordinator makes about how the work runs (a model, how many builds run at once, a test rule), each with its measured effect, its evidence and a status (`works`, `fails` or `unclear`). `optimise list` shows the entries by weight: an entry's weight halves for every half-life since it was last confirmed (7 days, or `optimisation.halfLifeDays` in `harness.json`), and an entry below 0.25 is marked `re-test or archive`. `optimise archive` takes an entry out of the list and keeps its reason; archived entries stay in `optimisation.jsonl` at the root of the ledger. The half-life is release content: `hb build` writes the `optimisation.halfLifeDays` value from `harness.json` into the release, and `optimise list` reads the copy the active release installed. So an edit to `harness.json` changes the list only after a new version is built and activated with `hb upgrade`, and rebuilding the same version with a different value is refused. See [docs/guide.md](docs/guide.md#the-optimisation-log).
 

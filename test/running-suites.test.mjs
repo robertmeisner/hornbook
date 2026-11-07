@@ -1,5 +1,6 @@
 // DH-155: the test runs going under the test root, counted by the wrapper that npm test runs (test/run-suite.mjs).
 import assert from 'node:assert/strict';
+import { DEAD_PID } from './dead-pid.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,7 +17,11 @@ const cores = os.availableParallelism();
 // This test process: alive for the whole file, so it stands for another live test run.
 const LIVE = process.pid;
 // The pid of a process that has exited; spawnSync returns once its process is gone.
-const deadPid = () => spawnSync(process.execPath, ['-e', ''], { encoding: 'utf8', windowsHide: true }).pid;
+// DH-169: a dead entry never uses a just-freed pid, which another program can take within seconds. Odd numbers counting
+// down from DEAD_PID are never a live pid (Windows pids are multiples of 4; Linux pids stay below pid_max), so the
+// operating system answers ESRCH for each in every process.
+let deadPids = 0;
+const deadPid = () => DEAD_PID - 2 * deadPids++;
 const tmp = (name) => fs.mkdtempSync(path.join(TEST_TMP, name));
 // One wrapper run's test root; its registry is <root>/running-suites, and no other run uses that root.
 const rootFor = (name) => tmp(`${name}-`);

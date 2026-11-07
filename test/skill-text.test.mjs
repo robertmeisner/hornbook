@@ -7,25 +7,31 @@ import { buildRelease, inlineSkillRules, skillBody } from '../src/build.mjs';
 import { parseNodes } from '../src/models.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
-// Builds the real harness-task and harness-groom workflows once, with the real hb-testing skill from the delivery component
-// and stand-in bodies for the four skills that come from git sources, which a test may not reach.
+// Builds the real harness-task, harness-groom, harness-adjudicate and harness-selftest workflows once. The skill bodies are the
+// pinned copies the repository tracks (the generated .claude/skills folders and the delivery component), read from disk, so
+// no network is needed and the checks see the text the agents get.
 const REPO = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(REPO, 'components', c);
 const SKILLS = ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'];
+const PINNED = {
+  'ds-blueprint': '.claude/skills/ds-blueprint/SKILL.md',
+  'ds-principles': '.claude/skills/ds-principles/SKILL.md',
+  'ds-blast-radius': '.claude/skills/ds-blast-radius/SKILL.md',
+  ponytail: '.claude/skills/hb-ponytail/skills/ponytail/SKILL.md',
+  'hb-testing': 'components/delivery/skills/hb-testing/SKILL.md',
+};
+const pinnedText = (name) => fs.readFileSync(path.join(REPO, PINNED[name]), 'utf8');
+const bodies = Object.fromEntries(SKILLS.map((n) => [n, skillBody(pinnedText(n))]));
 
-const fixtureBody = (name) => `Fixture rule of ${name}: the rules of ${name} apply only to this fixture skill text.\nSecond rule of ${name}, with a dash - and a colon: kept as written.\n`;
-const bodies = Object.fromEntries(SKILLS.map((n) => [n, n === 'hb-testing'
-  ? skillBody(fs.readFileSync(components('delivery') + '/skills/hb-testing/SKILL.md', 'utf8'))
-  : skillBody(`---\nname: ${n}\n---\n\n${fixtureBody(n)}`)]));
-
-// A project whose workflows are the given folder; the stand-in skills and ponytail plugin are written once for the file.
+// A project whose workflows are the given folder. The skills ship from local folders holding the pinned copies; the ponytail
+// plugin holds its pinned SKILL.md, so every build reads the same text.
 function project(workflows, models = fs.readFileSync(path.join(REPO, 'workflow-models.yaml'), 'utf8')) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'skill-text-'));
   const src = fs.mkdtempSync(path.join(TEST_TMP, 'skill-src-'));
   const ponytail = fs.mkdtempSync(path.join(TEST_TMP, 'skill-plugin-'));
   writeJson(path.join(ponytail, '.claude-plugin/plugin.json'), { name: 'ponytail', version: '0.0.1' });
-  writeFile(path.join(ponytail, 'skills/ponytail/SKILL.md'), `---\nname: ponytail\n---\n\n${fixtureBody('ponytail')}`);
-  for (const n of SKILLS.filter((x) => x !== 'hb-testing' && x !== 'ponytail')) writeFile(path.join(src, `${n}/SKILL.md`), `---\nname: ${n}\n---\n\n${fixtureBody(n)}`);
+  writeFile(path.join(ponytail, 'skills/ponytail/SKILL.md'), pinnedText('ponytail'));
+  for (const n of SKILLS.filter((x) => x !== 'hb-testing' && x !== 'ponytail')) writeFile(path.join(src, `${n}/SKILL.md`), pinnedText(n));
   const local = (p) => ({ type: 'local', path: p });
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],

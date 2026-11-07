@@ -31,7 +31,7 @@ const env = (integration = INTEGRATION) => {
 };
 
 function gitIn(dir, ...a) {
-  const r = spawnSync('git', a, { ...GIT, cwd: dir });
+  const r = spawnSync('git', a, { ...GIT, cwd: dir, windowsHide: true });
   assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 }
@@ -83,7 +83,7 @@ const mkRepo = () => {
   const write = (file, text) => fs.writeFileSync(path.join(repo, file), text);
   const commit = (msg) => { git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', msg); return git('rev-parse', 'HEAD'); };
   // gate runs the commits check on a run folder; commits names the run's start commit, the claim baseline by default.
-  const gate = (folder, integration = INTEGRATION) => spawnSync(process.execPath, [GATE, 'commits', folder], { cwd: repo, encoding: 'utf8', env: env(integration) });
+  const gate = (folder, integration = INTEGRATION) => spawnSync(process.execPath, [GATE, 'commits', folder], { cwd: repo, encoding: 'utf8', env: env(integration), windowsHide: true });
   const commits = (integration = INTEGRATION, start = template.base) => gate(runFolder(provenance(start)), integration);
   const { base, integration, merge, task } = template;
   return { repo, git, write, commit, gate, commits, base, integration, merge, task };
@@ -224,7 +224,7 @@ test('a copy of an integration commit made before the run does not fail the chec
 
 test('commits without a run folder prints its usage instead of throwing', () => {
   const r = mkRepo();
-  const res = spawnSync(process.execPath, [GATE, 'commits'], { cwd: r.repo, encoding: 'utf8', env: env() });
+  const res = spawnSync(process.execPath, [GATE, 'commits'], { cwd: r.repo, encoding: 'utf8', env: env(), windowsHide: true });
   assert.equal(res.status, 1);
   assert.match(res.stderr, /usage: commits <run artifacts folder>/);
   assert.doesNotMatch(res.stderr, /TypeError/);

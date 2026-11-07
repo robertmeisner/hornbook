@@ -7,6 +7,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { sessionProblems } from '../src/archon.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { skillsComponent } from './skill-fixtures.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 process.env.HB_HOME = fs.mkdtempSync(path.join(TEST_TMP, 'home-'));
@@ -48,6 +49,7 @@ function project(models) {
       core: { kind: 'plugin', source: { type: 'local', path: components('core') } },
       policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },
       backlog: { kind: 'backlog', source: { type: 'local', path: components('backlog') } },
+      skills: skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'skills-'))),
       workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-task'] },
     },
   });
@@ -81,7 +83,7 @@ test('hb build prints the session fallbacks, also when the build is unchanged', 
   const dir = project('default: claude/opus high\nharness-task.fix: codex/gpt-6.1-sol high\n');
   const env = { ...process.env, HB_HOME: process.env.HB_HOME };
   for (const unchanged of [false, true]) {
-    const r = spawnSync(process.execPath, [path.join(REPO, 'bin/hb.mjs'), 'build', '--project', dir], { encoding: 'utf8', env });
+    const r = spawnSync(process.execPath, [path.join(REPO, 'bin/hb.mjs'), 'build', '--project', dir], { encoding: 'utf8', env, windowsHide: true });
     assert.equal(r.status, 0, r.stderr);
     const out = JSON.parse(r.stdout);
     assert.equal(out.unchanged, unchanged);

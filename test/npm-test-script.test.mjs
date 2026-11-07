@@ -16,20 +16,19 @@ test('npm test runs the project test script, so a fixture that exits 1 without a
   fs.writeFileSync(path.join(project, 'test', 'ok.test.mjs'), "import assert from 'node:assert/strict';\nimport test from 'node:test';\n\ntest('passes', () => assert.equal(1, 1));\n");
   // Like a fixture that needs arguments: run with none, it exits 1.
   fs.writeFileSync(path.join(project, 'test', 'fixtures', 'fail.mjs'), 'process.exit(1);\n');
-  // DH-143: the wrapper and the module it imports, at the paths the repository uses.
-  fs.mkdirSync(path.join(project, 'components', 'workflows', '.shared'), { recursive: true });
+  // DH-155: the wrapper and the module it imports, at the paths the repository uses.
   fs.copyFileSync(path.join(repoRoot, 'test', 'run-suite.mjs'), path.join(project, 'test', 'run-suite.mjs'));
-  fs.copyFileSync(path.join(repoRoot, 'components', 'workflows', '.shared', 'test-concurrency.mjs'), path.join(project, 'components', 'workflows', '.shared', 'test-concurrency.mjs'));
+  fs.copyFileSync(path.join(repoRoot, 'test', 'test-root.mjs'), path.join(project, 'test', 'test-root.mjs'));
 
   // Nested runs: the child must not inherit the parent runner's context or options (docs/testing.md, Nested test runs).
-  // A build's HB_ACTIVE_BUILDS is not the probe's count (the probe has no checkout to count from).
-  const env = { ...process.env, npm_config_update_notifier: 'false' };
+  // The probe counts only its own runs: it takes a test root of its own, so the build's real registry is not touched.
+  const env = { ...process.env, npm_config_update_notifier: 'false', HB_TEST_TMP: path.join(TEST_TMP, 'probe-root') };
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_OPTIONS;
-  delete env.HB_ACTIVE_BUILDS;
-  const run = spawnSync('npm test', { cwd: project, encoding: 'utf8', shell: true, env, timeout: 120000 });
+  const run = spawnSync('npm test', { cwd: project, encoding: 'utf8', shell: true, env, timeout: 120000, windowsHide: true });
   const out = `${run.stdout}${run.stderr}`;
   assert.equal(run.status, 0, out);
+  assert.match(out, /^# hb-test-concurrency \{"value":null,"runningSuites":1,/m);
   assert.match(out, /^(?:ℹ|#) tests 1\s*$/m);
   assert.match(out, /^(?:ℹ|#) pass 1\s*$/m);
   assert.match(out, /^(?:ℹ|#) fail 0\s*$/m);

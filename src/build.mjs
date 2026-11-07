@@ -6,10 +6,8 @@ import { LOCK, loadManifest, readProjectManifest, writeProjectManifest } from '.
 import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels } from './models.mjs';
+import { SETTINGS_FILE } from './project.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
-
-// The release-level settings file: the retrospective setting and the Jev switch, hashed with the release's content.
-const SETTINGS_FILE = 'harness-settings.json';
 
 export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const builderVersion = () => readJson(path.join(builderRoot, 'package.json')).version;

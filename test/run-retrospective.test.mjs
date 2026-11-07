@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { checkRun as recheckRun, checkTaskBranch, preflightRun, runWorkflow, verifyRun } from '../src/archon.mjs';
+import { checkRun as recheckRun, checkTaskBranch, filingTimeout, preflightRun, runWorkflow, verifyRun } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { afterRun } from '../src/retrospect.mjs';
+import { SETTINGS_FILE } from '../src/project.mjs';
 import { treeHash, writeJson } from '../src/util.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
@@ -18,20 +19,12 @@ const exe = path.basename(process.execPath);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const commitAs = (cwd, message, file) => git(cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', 'commit', '-q', '-m', message, '--', file);
 
-// The stand-in task script: logs each call and answers from .harness/stub.json; exit 1 when it says so. 'stall' never answers,
-// and first writes whether the run's record lock is held (.harness/lock.txt), so a test sees the lock free during a filing.
+// The stand-in task script: logs each call and answers improvement from .harness/stub.json; exit 1 when it says so.
 const TASK_STUB = `import fs from 'node:fs';
-import { execFileSync } from 'node:child_process';
 const stub = JSON.parse(fs.readFileSync(new URL('../stub.json', import.meta.url), 'utf8'));
 fs.appendFileSync(new URL('../calls.jsonl', import.meta.url), JSON.stringify(process.argv.slice(2)) + '\\n');
 const answer = stub[process.argv[2]];
 if (answer === 'exit1') { process.stderr.write('task: refused by the stub\\n'); process.exit(1); }
-if (answer === 'stall') {
-  let lock = 'free';
-  try { execFileSync('git', ['rev-parse', '-q', '--verify', 'refs/hb/record/${RUN}'], { stdio: 'ignore' }); lock = 'held'; } catch { /* no record lock */ }
-  fs.writeFileSync(new URL('../lock.txt', import.meta.url), lock);
-  setInterval(() => {}, 1000);
-}
 process.stdout.write(JSON.stringify(answer ?? {}));
 `;
 
@@ -41,6 +34,8 @@ function project(root, improvement, stub) {
   const dir = path.join(p, '.harness/releases/rel-1');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'marker.txt'), 'x\n');
+  // As build writes them: the hashed settings file carries the setting that release.json repeats, and the hash covers it.
+  writeJson(path.join(dir, SETTINGS_FILE), { improvement, jev: false });
   writeJson(path.join(dir, 'release.json'), {
     id: 'rel-1', content: treeHash(dir), skills: {}, gates: { 'harness-task': ['final-gate'], 'harness-check': ['final-gate'] }, improvement, jev: false,
     tools: { archon: { version: 'test', bin: { [platform]: exe } } },
@@ -172,14 +167,27 @@ test('a passed run exits 0 whether or not its task script exits 1, and the failu
   assert.match(failing.stderr, /retrospective: failed: slow-step:harness-check:implement: task improvement: task: refused by the stub/);
 });
 
-test('a stalled task script ends its filing at the bound: the run keeps its verdict and exit code, and the record lock is free during the filing', () => {
-  const s = stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' }, stub: { improvement: 'stall' } });
-  const stalled = checkRun(s, { HB_RETRO_TIMEOUT_MS: '3000' });
-  assert.equal(JSON.parse(stalled.stdout).verdict, 'passed', stalled.stderr);
-  assert.equal(stalled.status, 0, stalled.stderr);
-  assert.match(stalled.stderr, /retrospective: failed: slow-step:harness-check:implement: task improvement: stopped before it finished/);
-  // No process held the record lock during the stalled filing, so a concurrent check would have acquired it at once.
-  assert.equal(fs.readFileSync(path.join(s.p, '.harness/lock.txt'), 'utf8'), 'free');
+test('a filing that is stopped leaves the verdict as it was, and the record lock is free while the filing runs', async () => {
+  const s = stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' } });
+  // The injected filing reads the record lock, then fails the way a stopped task call does: no process is waited for.
+  let lock = null;
+  const stopped = () => {
+    try { execFileSync('git', ['rev-parse', '-q', '--verify', `refs/hb/record/${RUN}`], { cwd: s.p, stdio: 'ignore' }); lock = 'held'; } catch { lock = 'free'; }
+    throw new Error('task improvement: stopped before it finished');
+  };
+  const restore = useArchon(s.detail);
+  let out;
+  try { out = await recheckRun(s.p, RUN, 'claude:tester', { filing: stopped }); } finally { restore(); }
+  assert.equal(out.verdict, 'passed');
+  assert.equal(out.retrospective.line, 'retrospective: failed: slow-step:harness-check:implement: task improvement: stopped before it finished');
+  assert.equal(lock, 'free');
+});
+
+test('the filing bound is the Jev timeout plus five minutes, or HB_RETRO_TIMEOUT_MS when it is set', () => {
+  assert.equal(filingTimeout({}), 120_000 + 5 * MIN);
+  assert.equal(filingTimeout({ HB_JEV_TIMEOUT_MS: '600000' }), 600_000 + 5 * MIN);
+  assert.equal(filingTimeout({ HB_RETRO_TIMEOUT_MS: '3000' }), 3000);
+  assert.throws(() => filingTimeout({ HB_RETRO_TIMEOUT_MS: '0' }), /HB_RETRO_TIMEOUT_MS must be a positive whole number/);
 });
 
 // Points this process at the stand-in Archon, as hb run would have it; the returned function restores the environment.

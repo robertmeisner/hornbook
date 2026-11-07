@@ -286,7 +286,7 @@ const taskScript = (project, args, opts = {}) => {
 // A filing's task-script call is bounded, so a stalled script ends that filing and never the run: its Jev call ends by the
 // Jev timeout, and the margin covers the ledger write around it. shortcut: HB_RETRO_TIMEOUT_MS replaces the bound for tests.
 const FILING_MARGIN_MS = 5 * 60_000;
-function filingTimeout(env = process.env) {
+export function filingTimeout(env = process.env) {
   const raw = env.HB_RETRO_TIMEOUT_MS;
   if (raw === undefined || raw === '') return timeoutFrom(env) + FILING_MARGIN_MS;
   if (!/^[1-9]\d*$/.test(raw)) throw new Error(`HB_RETRO_TIMEOUT_MS must be a positive whole number of milliseconds, not "${raw}"`);
@@ -635,7 +635,7 @@ export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollM
 
 // The one path that verifies a finished run and records its receipts, for hb run, --check and --wait. It runs under the
 // run's record lock, so concurrent calls record once: the second one verifies and writes a batch that adds nothing.
-async function verifyAndRecord(project, runId, workflow, { actor, trustedId, records = true, digest, lock } = {}) {
+async function verifyAndRecord(project, runId, workflow, { actor, trustedId, records = true, digest, lock, filing } = {}) {
   // The record lock covers the verdict and the receipts only. DH-32's retrospective runs after the lock is released, so a
   // slow filing never makes a concurrent check wait; it runs for a recording and a confirmed adjudication, never on an
   // adjudication inspection. afterRun itself skips a run that has not finished.
@@ -649,7 +649,7 @@ async function verifyAndRecord(project, runId, workflow, { actor, trustedId, rec
     const recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId);
     return { result: { ...record, recorded }, record, retro: true };
   }, lock);
-  return retro ? { ...result, retrospective: afterRun(project, { record, runTask: filer(project) }) } : result;
+  return retro ? { ...result, retrospective: afterRun(project, { record, runTask: filing ?? filer(project) }) } : result;
 }
 
 // Today's spend of this project against the active release's daily limits, for hb doctor.
@@ -671,13 +671,14 @@ async function settle(project, runId, ms = 60000) {
 
 // Re-checks a run and, once it has ended, records its receipts. A run still going is reported as running, and nothing is
 // recorded. An adjudication run is inspected without --digest and confirmed only with the digest read during inspection.
-export async function checkRun(project, runId, actor, { digest, lock } = {}) {
+// filing replaces the bounded task-script call a filing makes; a test passes one to observe the record lock during a filing.
+export async function checkRun(project, runId, actor, { digest, lock, filing } = {}) {
   const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
   if (digest !== undefined && detail.workflow_name !== ADJUDICATE) throw new Error(`--digest confirms only ${ADJUDICATE} runs; ${runId} is ${detail.workflow_name}`);
   if (ACTIVE.includes(detail.status)) return { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null };
   // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
   const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
-  return verifyAndRecord(project, runId, detail.workflow_name, { actor, trustedId, digest, lock });
+  return verifyAndRecord(project, runId, detail.workflow_name, { actor, trustedId, digest, lock, filing });
 }
 
 // The launch line hb run --detach wrote for a run (or for a launch), from .harness/runs.jsonl: the last one that matches.

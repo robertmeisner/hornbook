@@ -215,6 +215,11 @@ export function syncLocal(project) {
   return { id, ...applyLocal(project, readJson(path.join(dir, 'release.json')), dir) };
 }
 
+// The release-level settings file: the retrospective setting and the Jev switch, hashed with the release's content. release.json
+// repeats both for readers, so the two copies must agree.
+export const SETTINGS_FILE = 'harness-settings.json';
+const settingsKey = (improvement, jev) => JSON.stringify({ improvement: improvement ?? null, jev: jev === true });
+
 // An installed release whose folder passes the content hash: { release, dir }, or { missing } / { mismatch }.
 export function readRelease(project, id) {
   const dir = releasePath(project, id);
@@ -222,6 +227,9 @@ export function readRelease(project, id) {
   if (!/^[\w+-][\w.+-]*$/.test(id) || !exists(path.join(dir, 'release.json'))) return { missing: true };
   const release = readJson(path.join(dir, 'release.json'));
   if (treeHash(dir, walk(dir).filter((f) => f !== 'release.json' && f !== 'harness.lock.json')) !== release.content) return { mismatch: true };
+  // A run is judged by the hashed settings. A release.json whose copy differs from them is no release that was built.
+  const hashed = readJson(path.join(dir, SETTINGS_FILE), {});
+  if (settingsKey(release.improvement, release.jev) !== settingsKey(hashed.improvement, hashed.jev)) return { mismatch: true };
   return { release, dir };
 }
 

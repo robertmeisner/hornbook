@@ -74,7 +74,8 @@ const bytes = (dir) => ['harness.json', 'harness.lock.json'].map((f) => (fs.exis
 // A copy of the builder, so a test can edit its shipped profile without touching this checkout.
 function builderCopy(name, edit = () => {}) {
   const dir = path.join(tmp, 'builders', name);
-  for (const f of ['bin', 'src', 'profiles', 'components', 'model-sets', 'package.json']) {
+  // The built-in hb-guide skill reads these two documents from the builder root, so a build of the copy needs them.
+  for (const f of ['bin', 'src', 'profiles', 'components', 'model-sets', 'package.json', 'docs/agent-guide.md', 'docs/guide.md']) {
     fs.cpSync(path.join(repoRoot, f), path.join(dir, f), { recursive: true });
   }
   const file = path.join(dir, 'profiles/default/harness.json');

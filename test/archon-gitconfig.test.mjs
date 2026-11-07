@@ -290,6 +290,21 @@ describe('the personal files hb reads', () => {
     assert.equal(git(repo, inside, 'log', '-1', '--format=%an|%ae'), 'Chosen|chosen@example.invalid');
   });
 
+  test('a personal file kept under the harness folder is read as the person\'s file: it is included, and its identity and entries still count', () => {
+    const c = setup();
+    const personal = path.join(c.hb, '.dev-harness', 'git', 'personal.gitconfig');
+    fs.mkdirSync(path.dirname(personal), { recursive: true });
+    const gone = `${slash(ROOT_TMP)}/workspaces/_local/dev-harness/worktrees/hb/gone-kept`;
+    fs.writeFileSync(personal, `[user]\n\tname = Person\n[safe]\n\tdirectory = ${gone}\n`);
+    const env = { ...c.env, GIT_CONFIG_GLOBAL: personal };
+    assert.deepEqual(personalSources(env), [slash(personal)]);
+    assert.deepEqual(staleSafeDirectories(personalFiles(env)).map((r) => r.count), [1]);
+    const harness = harnessGitConfig(env);
+    assert.deepEqual(includesOf(harness), [slash(personal)]);
+    const inside = { ...c.env, GIT_CONFIG_GLOBAL: harness };
+    assert.equal(git(c.dir, inside, 'config', '--global', '--includes', '--get', 'user.name'), 'Person');
+  });
+
   test('a relative GIT_CONFIG_GLOBAL is resolved against the working folder: the harness includes the same file and identity still comes from it', () => {
     const c = setup({ 'chosen.gitconfig': '[user]\n\tname = Relative User\n' });
     const env = { ...c.env, GIT_CONFIG_GLOBAL: 'chosen.gitconfig' };

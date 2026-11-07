@@ -95,6 +95,13 @@ To build your own harness for another field, such as 2D games or video, keep a r
 
 ## Everyday commands
 
+Start a session with `hb brief`, which only reads. It prints the active release and its drift, the runs in progress and the finished runs not yet recorded, task branches of unfinished tasks that hold another release, the backlog's stage counts, claims, next actions, what to claim, run in parallel and refine next, decisions waiting for people and delegations, what changed since the previous brief, spend from `docs/costs.md`, and where the rules are recorded. A part it cannot read says `unavailable: <reason>` and the rest still prints. `--json` gives the parts as JSON, `--no-fetch` avoids the network, and `--now <iso>` sets the time leases are measured at.
+
+```bash
+hb brief
+hb brief --json
+```
+
 To re-resolve each component to its pin, build, validate and activate in one step (activation only if valid; a moved release is refused):
 
 ```bash

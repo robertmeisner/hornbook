@@ -2,6 +2,7 @@
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { checkRun, proposalRouteLine, runWorkflow, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { brief, briefText } from '../src/brief.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
@@ -51,6 +52,8 @@ const USAGE = `hb <command> [--project dir]
   guide                                 print the hb-guide skill for the active release
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
+  brief [--json] [--no-fetch] [--now <iso>]
+                                        the current state and next steps; read only
   version`;
 
 // hb task forwards to the project's pinned script, after checking it against the installed release.
@@ -80,7 +83,7 @@ const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
-    'no-activate': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
+    'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, now: { type: 'string' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
     detach: { type: 'boolean' }, wait: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, yes: { type: 'boolean' },
   },
@@ -244,6 +247,12 @@ const commands = {
     process.stdout.write(readGuide(found.dir));
   },
   async ui() { process.exitCode = await serve(project, opts.port); },
+  // Read only: the state a new session needs. Every part either answers or says why it could not.
+  brief() {
+    const result = brief(project, { fetch: !opts['no-fetch'], ...(opts.now && { now: opts.now }) });
+    if (opts.json) show(result);
+    else console.log(briefText(result));
+  },
   version: () => show({ builder: builderIdentity(), activeHarness: readActive(project).release }),
 };
 

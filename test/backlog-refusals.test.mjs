@@ -97,8 +97,11 @@ describe('backlog refusals', () => {
     const tip = ledgerTip(remote);
     const res = run(project, ['next'], { as: 'human:robert' });
     assert.equal(res.status, 1);
-    const [head, ...lines] = res.stderr.split('\n').filter(Boolean);
+    const [head, ...details] = res.stderr.split('\n').filter(Boolean);
     assert.equal(head, 'no task is available for this actor');
+    // The last line points at the state a session reads first; the reasons above it are the per-task lines.
+    assert.equal(details.pop(), 'task: hb brief shows the current claims, runs and next steps');
+    const lines = details;
     const byId = new Map(lines.map((l) => [l.split(/[ :]/)[0], l]));
     for (const l of lines) assert.match(l, /^DH-\d+[ :]/);
     const expected = {
@@ -128,7 +131,7 @@ describe('backlog refusals', () => {
     fs.writeFileSync(md, '# B\n\n## DH-1: Old\n\n- **Outcome:** x.\n');
     task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
     const res = run(project, ['next'], { as: 'human:robert' });
-    assert.equal(res.stderr, 'no task is available for this actor\nno unfinished task\n');
+    assert.equal(res.stderr, 'no task is available for this actor\nno unfinished task\ntask: hb brief shows the current claims, runs and next steps\n');
     const par = run(project, ['next', '--parallel', '1']);
     assert.deepEqual([par.status, par.stdout], [0, 'no task qualifies\n']);
   });
@@ -146,8 +149,8 @@ describe('backlog refusals', () => {
 
   test('a claim refused for the implementer or for agents names its task', () => {
     const { project } = ro;
-    assert.equal(refused(project, ['claim', 'DH-6'], { as: 'human:robert' }), 'task: DH-6: human:robert does not match implementer codex:w9\n');
-    assert.equal(refused(project, ['claim', 'DH-10'], { as: 'human:robert' }), 'task: DH-10: this task is for agents\n');
+    assert.equal(refused(project, ['claim', 'DH-6'], { as: 'human:robert' }), 'task: DH-6: human:robert does not match implementer codex:w9\ntask: hb brief shows the current claims, runs and next steps\n');
+    assert.equal(refused(project, ['claim', 'DH-10'], { as: 'human:robert' }), 'task: DH-10: this task is for agents\ntask: hb brief shows the current claims, runs and next steps\n');
   });
 
   test('a PO decline is recorded whatever the requirements state; a later approval, once they are met, makes the task READY', () => {

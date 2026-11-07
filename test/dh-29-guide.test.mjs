@@ -60,12 +60,14 @@ function guideProject({ include = ['.shared', 'harness-selftest'], workflowsPath
 
 const skillOf = (release) => fs.readFileSync(path.join(release.dir, GUIDE_DIR, 'SKILL.md'), 'utf8');
 const releaseOf = (release) => readJson(path.join(release.dir, 'release.json'));
-// The workflow's entry: from its level-3 heading through its Run line; undefined when the skill has none.
+// The workflow's bullet through its Gates and Run line; undefined when the skill has no bullet for it.
 const entryOf = (skill, name) => {
-  const start = skill.indexOf(`### \`${name}\`\n`);
+  const start = skill.indexOf(`- \`${name}\`: `);
   if (start < 0) return undefined;
-  const run = skill.indexOf('\nRun: ', start);
-  return skill.slice(start, run < 0 ? undefined : skill.indexOf('\n', run + 1));
+  const run = skill.indexOf(`Run: \`hb run ${name}\`.`, start);
+  if (run < 0) return undefined;
+  const end = skill.indexOf('\n', run);
+  return skill.slice(start, end < 0 ? undefined : end);
 };
 const workflowYaml = (name) => fs.readFileSync(path.join(components('workflows'), name, `${name}.yaml`), 'utf8');
 const yamlDescription = (name) => workflowYaml(name).match(/^description: (.*)$/m)[1];
@@ -80,7 +82,7 @@ const copyOf = (dir) => {
 const buildOf = (dir) => ({ dir: path.join(dir, '.harness/build', path.basename(base.release.dir)) });
 
 // The release's own skill folder, not the builder's documents, is what hb guide prints.
-const hb = (dir, ...args) => spawnSync(process.execPath, [hbBin, ...args, '--project', dir], { encoding: 'utf8' });
+const hb = (dir, ...args) => spawnSync(process.execPath, [hbBin, ...args, '--project', dir], { encoding: 'utf8', windowsHide: true });
 
 test('AC1: an offline build carries the guide, byte for byte, with the skill registered without a component', async () => {
   const dir = base.dir;
@@ -147,7 +149,7 @@ test('AC4: each release workflow has one entry with its description verbatim, ga
   assert.deepEqual(Object.keys(rel.gates), ['harness-selftest']);
   const entry = entryOf(skill, 'harness-selftest');
   assert.ok(entry, 'selftest entry');
-  assert.ok(skill.includes(`### \`harness-selftest\`\n\n${yamlDescription('harness-selftest')}\n\n`), 'selftest description verbatim, under its heading');
+  assert.ok(skill.includes(`- \`harness-selftest\`: ${yamlDescription('harness-selftest')}\n  Gates: `), 'selftest description verbatim, in its bullet');
   for (const g of rel.gates['harness-selftest']) assert.ok(entry.includes(`\`${g}\``), `gate ${g}`);
   assert.ok(entry.includes('`hb run harness-selftest`'));
   assert.equal(entryOf(skill, 'harness-groom'), undefined, 'no entry for a workflow the release does not hold');
@@ -159,7 +161,7 @@ test('AC4: a release holding harness-groom copies its description, DH-3 example 
   const rel = releaseOf(release);
   assert.deepEqual(Object.keys(rel.gates).sort(), ['harness-groom', 'harness-selftest']);
   const groom = entryOf(skill, 'harness-groom');
-  assert.ok(groom.includes(`\n\n${yamlDescription('harness-groom')}\n\n`), 'groom description verbatim');
+  assert.ok(groom.includes(`: ${yamlDescription('harness-groom')}\n  Gates: `), 'groom description verbatim');
   assert.ok(groom.includes('"DH-3"'), 'the task-id example is kept');
   assert.ok(groom.includes('`hb run harness-groom`'));
 });
@@ -178,112 +180,104 @@ test('AC4: a release with no workflows component says so', async () => {
   const skill = skillOf(release);
   assert.deepEqual(releaseOf(release).gates, {});
   assert.ok(skill.includes('No workflows are installed in this release.'));
-  assert.equal(skill.split('\n').some((l) => /^### `harness-/.test(l)), false);
+  assert.equal(skill.split('\n').some((l) => /^- `harness-/.test(l)), false);
 });
 
-// The description's text, null when none is declared, or the unreadable result with its reason.
-const described = (yaml) => {
-  const d = workflowDescription(yaml);
-  if (d.kind === 'none') return null;
-  return d.kind === 'text' ? d.text : d;
+// The value a workflow file's description: reads as, or null when none is declared.
+const described = (yaml) => workflowDescription(yaml, 'wf.yaml');
+const AGENT = '---\nname: hb-guide\ndescription: d\n---\n{{map}}\n';
+// The skill a one-workflow release builds from this description text.
+const shownBy = (yaml) => renderGuide({ ...facts(), gates: { wf: ['g1'] }, descriptions: { wf: described(yaml) } }, { agent: AGENT, guide: 'g' }).skill;
+
+// The forms the reader carries, each with the value it reads. The generated bullet must hold that value unchanged.
+const ACCEPTED = [
+  ['a one-line plain value', 'description: Plain text here.\n', 'Plain text here.'],
+  ['a plain value with a comment', 'description: plain # a comment\n', 'plain'],
+  ['a double-quoted value with its escapes and a comment', 'description: "Quoted # kept \\"x\\" and \\\\ too" # note\n', 'Quoted # kept "x" and \\ too'],
+  ['a single-quoted value with a doubled quote', "description: 'it''s here'\n", "it's here"],
+  ['a single-quoted value, where a backslash is text', "description: 'back\\slash'\n", 'back\\slash'],
+  ['a quoted value keeps its spaces', 'description: " lead and trail "\n', ' lead and trail '],
+  ['a quoted key', '"description": "Quoted key"\n', 'Quoted key'],
+  ['a single-quoted key', "'description': Valid workflow description\n", 'Valid workflow description'],
+  ['a literal block', 'description: |\n  line one\n  line two\nnext: x\n', 'line one\nline two'],
+  ['a stripped literal block', 'description: |-\n  line one\n  line two\nnext: x\n', 'line one\nline two'],
+  ['a literal block keeps the extra spaces of a deeper line', 'description: |\n  one\n    two\n', 'one\n  two'],
+  ['a literal block with Windows line endings', 'description: |\r\n  first\r\n  second\r\nnext: x\r\n', 'first\nsecond'],
+  ['an empty literal block is none', 'description: |\nnext: x\n', null],
+  ['a null value is none', 'description: ~\n', null],
+  ['an empty quoted value is none', 'description: ""\n', null],
+  ['a key with no value is none', 'description:\nnext: x\n', null],
+  ['no description key is none', 'name: x\n', null],
+];
+
+for (const [label, yaml, value] of ACCEPTED) {
+  test(`accepted form, carried verbatim: ${label}`, () => {
+    assert.equal(described(yaml), value);
+    const text = value ?? 'No description is declared in its workflow file.';
+    assert.ok(shownBy(yaml).includes(`- \`wf\`: ${text}\n  Gates: \`g1\`. Run: \`hb run wf\`.`), 'the skill holds the value unchanged');
+  });
+}
+
+// The forms the reader refuses. Each is also refused through hb build, below, which names the workflow file.
+const REFUSED = [
+  ['a folded block', 'description: >\n  one\n  two\n'],
+  ['a folded block, stripped', 'description: >-\n  one\n  two\n'],
+  ['a keep-chomping block', 'description: |+\n  one\n\n'],
+  ['an explicit indentation indicator', 'description: |2\n  one\n'],
+  ['text after a block header', 'description: |x\n  one\n'],
+  ['an empty line inside a literal block', 'description: |\n  one\n\n  two\n'],
+  ['a space-only line inside a literal block', 'description: |\n  one\n   \n  two\n'],
+  ['a tab-only line inside a literal block', 'description: |\n  one\n\t\n  two\n'],
+  ['a literal block line less indented than the first', 'description: |\n    one\n  two\n'],
+  ['a tab in a block indentation', 'description: |\n\tone\n'],
+  ['an anchor', 'description: &a text\n'],
+  ['an alias', 'description: *a\n'],
+  ['a tag', 'description: !!str text\n'],
+  ['a flow sequence', 'description: [a, b]\n'],
+  ['a flow mapping', 'description: {a: b}\n'],
+  ['a value on the line after the key', 'description:\n  text\n'],
+  ['a comment after the key, then a value below it', 'description: # note\n  text\n'],
+  ['a plain value continued on the next line', 'description: first\n  second\n'],
+  ['a plain value continued after an empty line', 'description: first\n\n  second\n'],
+  ['a double-quoted value that spans lines', 'description: "one\n  two"\n'],
+  ['a single-quoted value that spans lines', "description: 'one\n\n  two'\n"],
+  ['an escaped line break', 'description: "first\\\n  second"\n'],
+  ['an escape other than \\" and \\\\', 'description: "a\\nb"\n'],
+  ['a hex escape', 'description: "\\x41"\n'],
+  ['a unicode escape', 'description: "\\u00e9"\n'],
+  ['text after the closing quote', 'description: "a" trailing\n'],
+  ['two single-quoted values', "description: 'a' 'b'\n"],
+  ['an unterminated quote', 'description: "unterminated\n'],
+];
+
+for (const [label, yaml] of REFUSED) {
+  test(`refused form: ${label}`, () => {
+    assert.throws(() => described(yaml), /wf\.yaml: the description: value is not a form the builder carries byte for byte; rewrite it/, label);
+  });
+}
+
+// One copy of the workflows component serves every build below: each case rewrites its one file, builds and restores it.
+let refusedCopy;
+const refusedWorkflow = () => {
+  if (!refusedCopy) {
+    refusedCopy = path.join(tmp, `refused-workflows-${++n}`);
+    fs.cpSync(components('workflows'), refusedCopy, { recursive: true });
+  }
+  return path.join(refusedCopy, 'harness-selftest', 'harness-selftest.yaml');
 };
 
-test('workflowDescription reads a plain, single-quoted or double-quoted value on one line, and none when none is declared', () => {
-  assert.equal(described('name: x\ndescription: Plain text here.\n'), 'Plain text here.');
-  assert.equal(described('description: plain # a comment\n'), 'plain');
-  assert.equal(described('description: "Quoted # kept \\"x\\" and \\\\ too"\n'), 'Quoted # kept "x" and \\ too');
-  assert.equal(described("description: 'it''s here' # note\n"), "it's here");
-  assert.equal(described('description: "DH-3 code" # the task\n'), 'DH-3 code');
-  assert.equal(described('description: Plain text\n  # an indented comment\nnext: x\n'), 'Plain text');
-  assert.equal(described('description: Plain text\n\n  # a comment after a blank line\n'), 'Plain text');
-  assert.equal(described('description: "null"\n'), 'null');
-  assert.equal(described('description: null\n'), null);
-  assert.equal(described('description: ""\n'), null);
-  assert.equal(described('description: "  "\n'), null);
-  assert.equal(described('description: ~\n'), null);
-  assert.equal(described('description:\nnext: x\n'), null);
-  assert.equal(described('name: x\n'), null);
-});
-
-test('workflowDescription keeps the spaces a quoted value holds and the line breaks a block scalar keeps, as YAML does', () => {
-  assert.equal(described('description: " lead and trail "\n'), ' lead and trail ');
-  assert.equal(described('description: |\n  line one\n  line two\nnext: x\n'), 'line one\nline two\n');
-  assert.equal(described('description: |-\n  line one\n  line two\n\nnext: x\n'), 'line one\nline two');
-  assert.equal(described('description: |+\n  line one\n\nnext: x\n'), 'line one\n\n');
-  assert.equal(described('description: |\n  first\n\n  second\nnext: x\n'), 'first\n\nsecond\n');
-  assert.equal(described('description: >\n  first\n    indented\n  last\nnext: x\n'), 'first\n  indented\nlast\n');
-  assert.equal(described('description: >\n  first\n\n    indented\n  last\nnext: x\n'), 'first\n\n  indented\nlast\n');
-  assert.equal(described('description: >-\n  line one\n  line two\nnext: x\n'), 'line one line two');
-});
-
-test('workflowDescription keeps the spaces past a block indentation on a line of spaces, as YAML does (DH29-09)', () => {
-  // Expected values come from PyYAML's safe_load of the same text.
-  assert.equal(described('description: |\n  one\n    \n  two\n'), 'one\n  \ntwo\n');
-  assert.equal(described('description: >\n  one\n    \n  two\n'), 'one\n  \ntwo\n');
-  assert.equal(described('description: >-\n  one\n    \n  two\n'), 'one\n  \ntwo');
-  assert.equal(described('description: |+\n  one\n    \n\nnext: x\n'), 'one\n  \n\n');
-  assert.equal(described('description: |-\n  one\n  \n    \nnext: x\n'), 'one\n\n  ');
-  assert.equal(described('description: |\n  one\n    \nnext: x\n'), 'one\n  \n');
-});
-
-test('workflowDescription reads the continued, escaped, anchored and aliased forms YAML allows', () => {
-  assert.equal(described('description: first\n\n  second\nnext: x\n'), 'first\nsecond');
-  assert.equal(described("description: 'one\n\n  two'\n"), 'one\ntwo');
-  assert.equal(described('description:\n  block text\nnext: x\n'), 'block text');
-  assert.equal(described('description: first\n  second\nnext: x\n'), 'first second');
-  assert.equal(described("description: 'one\n  two'\n"), 'one two');
-  assert.equal(described('description: "a\\nb"\n'), 'a\nb');
-  assert.equal(described('description: "tab\\there"\n'), 'tab\there');
-  assert.equal(described('description: "\\x41\\u00e9\\\\\\""\n'), 'Aé\\"');
-  assert.equal(described('description: &a !!str text\n'), 'text');
-  assert.equal(described('description: # note\n  text\nnext: x\n'), 'text');
-  assert.equal(described('x: &shared Shared text\ndescription: *shared\nnext: 1\n'), 'Shared text');
-  assert.equal(described("'x': &shared Quoted key anchor\ndescription: *shared\n"), 'Quoted key anchor');
-  assert.equal(described("'description': Valid workflow description\nnext: x\n"), 'Valid workflow description');
-  assert.equal(described('"description": "Quoted key"\n'), 'Quoted key');
-  assert.equal(described('x: &shared "Quoted \\"text\\""\ndescription: *shared # the alias\n'), 'Quoted "text"');
-  assert.equal(described('x: &shared |\n  block\n  text\ndescription: *shared\n'), 'block\ntext\n');
-});
-
-test('workflowDescription keeps the line breaks an escaped line break and the empty lines after it leave (DH29-10)', () => {
-  assert.equal(described('description: "first\\\n\n  second"\n'), 'first\nsecond');
-  assert.equal(described('description: "first\\\n\n\n  second"\n'), 'first\n\nsecond');
-  assert.equal(described('description: "first\\\n   \n  second"\n'), 'first\nsecond');
-  assert.equal(described('description: "first\\\n  second"\n'), 'firstsecond');
-  assert.equal(described('description: "first\\\n\n  second\\\n\n  third"\n'), 'first\nsecond\nthird');
-});
-
-test('workflowDescription reports a value it does not model as unreadable with its reason, and never throws', () => {
-  const cases = {
-    'description: "a" trailing\n': 'text follows the closing quote',
-    "description: 'a' 'b'\n": 'text follows the closing quote',
-    'description: [a, b]\n': 'a flow collection is not a string',
-    'description: *alias\n': 'alias *alias has no anchor in this file',
-    'x: &a *b\ndescription: *a\n': 'an alias to an alias',
-    'description: "bad \\q escape"\n': 'unterminated quote or unsupported escape',
-    'description: "unterminated\n': 'unterminated quote or unsupported escape',
-    'description: |2x\n  text\n': 'unsupported block header',
-    'description: |2\n text\n': 'a block line is less indented than the block',
-  };
-  for (const [yaml, reason] of Object.entries(cases)) assert.deepEqual(workflowDescription(yaml), { kind: 'unreadable', reason }, yaml);
-});
-
-test('workflowDescription reads a file with Windows line endings as one with Unix line endings', () => {
-  assert.equal(described('description: "Quoted text"\r\nnext: x\r\n'), 'Quoted text');
-  assert.equal(described('description: |\r\n  first\r\n  second\r\nnext: x\r\n'), 'first\nsecond\n');
-});
-
-test('AC4: a folded description is shown on one line, and a flow description builds with its row saying it is unreadable', async () => {
-  const copy = path.join(tmp, `workflows-${++n}`);
-  fs.cpSync(components('workflows'), copy, { recursive: true });
-  const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
-  const original = fs.readFileSync(file, 'utf8');
-  fs.writeFileSync(file, original.replace(/^description: .*\n/m, 'description: >-\n  Proves the gates\n  without a model.\n'));
-  assert.match(entryOf(skillOf(await buildRelease(guideProject({ workflowsPath: copy }))), 'harness-selftest'), /\n\nProves the gates without a model\.\n\n/);
-  fs.writeFileSync(file, original.replace(/^description: .*\n/m, 'description: [Proves, the gates]\n'));
-  const flow = skillOf(await buildRelease(guideProject({ workflowsPath: copy })));
-  assert.match(entryOf(flow, 'harness-selftest'), /^### `harness-selftest`\n\nIts `description:` is not readable text \(a flow collection is not a string\); read it in the workflow file\.\n\nGates: .*\n\nRun: `hb run harness-selftest`\.$/);
-});
+for (const [label, yaml] of REFUSED) {
+  test(`refused form, the build names its workflow file: ${label}`, async () => {
+    const file = refusedWorkflow();
+    const original = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, original.replace(/^description: .*\n/m, () => yaml));
+    try {
+      await assert.rejects(buildRelease(guideProject({ workflowsPath: refusedCopy })), /harness-selftest\.yaml: the description: value is not a form the builder carries byte for byte; rewrite it as a one-line plain value, a one-line quoted value .*or a literal block \(\| or \|-\) with no empty line in it/);
+    } finally {
+      fs.writeFileSync(file, original);
+    }
+  });
+}
 
 test('AC5: the map gives the task prefix location, how to read it, and the four roles', async () => {
   const skill = skillOf(base.release);
@@ -366,7 +360,7 @@ test('AC9: the recovery section covers every case with its command or next actor
 test('AC10: the authored skill names no DH- or APP- task id and no concrete task branch, outside copied descriptions', async () => {
   const release = await groomRelease();
   // Each workflow entry is copied from the workflow file (its description may name a task), so the scan skips the entries.
-  const authored = skillOf(release).replace(/^### `harness-[^\n]*\n[\s\S]*?\nRun: [^\n]*$/gm, '');
+  const authored = skillOf(release).replace(/^- `harness-[\s\S]*?Run: `hb run [^`]*`\.$/gm, '');
   assert.equal(/\b(DH|APP)-\d+\b/.test(authored), false);
   assert.equal(/hb\/task\/(?!<id>)[\w.-]/.test(authored), false);
 });
@@ -429,14 +423,18 @@ test('AC12: a damaged stored release is named with the step that rebuilds it, an
   assert.equal(damaged.status, 1);
   assert.match(damaged.stderr, /fails its content hash/);
   assert.match(damaged.stderr, /Move that folder out of \.harness\/releases/);
+  assert.match(damaged.stderr, /then run hb sync/);
   assert.ok(fs.existsSync(path.join(stored, 'policy.md')), 'the damaged folder stays until someone moves it');
 
+  // hb sync installs the release's pinned tools; this fixture pins none, so the step runs offline.
   const kept = path.join(tmp, `damaged-${++n}`);
   fs.renameSync(stored, kept);
-  const repaired = hb(dir, 'guide');
+  const repaired = hb(dir, 'sync');
   assert.equal(repaired.status, 0, repaired.stderr);
-  assert.ok(repaired.stdout.includes('## When something refuses or blocks'));
   assert.ok(readRelease(dir, rel.id).release, 'the rebuilt release verifies');
+  const guide = hb(dir, 'guide');
+  assert.equal(guide.status, 0, guide.stderr);
+  assert.ok(guide.stdout.includes('## When something refuses or blocks'));
   assert.ok(fs.readFileSync(path.join(kept, 'policy.md'), 'utf8').endsWith('damaged\n'), 'the moved copy keeps its damage');
 });
 
@@ -484,7 +482,7 @@ test('D1: an installed workflow gate verifies its digest with the hb-guide skill
   const yaml = walk(path.join(dir, '.archon/workflows/harness')).find((f) => f.endsWith('harness-selftest.yaml'));
   const call = fs.readFileSync(path.join(dir, '.archon/workflows/harness', yaml), 'utf8').match(/gate\.mjs verify (\S+) ([0-9a-f]{64})/);
   assert.ok(call, 'the workflow embeds a verify call');
-  const gate = spawnSync(process.execPath, ['.archon/workflows/harness/.shared/gate.mjs', 'verify', call[1], call[2]], { cwd: dir, encoding: 'utf8' });
+  const gate = spawnSync(process.execPath, ['.archon/workflows/harness/.shared/gate.mjs', 'verify', call[1], call[2]], { cwd: dir, encoding: 'utf8', windowsHide: true });
   assert.equal(gate.status, 0, gate.stdout + gate.stderr);
   assert.match(gate.stdout, /verified/);
 });
@@ -584,31 +582,29 @@ test('DH29-01: a baseline ledger with no built-in guide copies is reported, and 
   assert.deepEqual(ledgerProblems(legacyFound.release, legacyFound.dir, { ...ledger, files: { ...ledger.files, [key]: 'f'.repeat(64) } }), [key]);
 });
 
-test('DH29-04: a multi-line description is carried verbatim under its own heading, outside any list item', async () => {
+test('DH29-04: a multi-line description is carried verbatim in its bullet, and the bullet appears once', async () => {
   const copy = path.join(tmp, `workflows-${++n}`);
   fs.cpSync(components('workflows'), copy, { recursive: true });
   const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
-  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description: .*\n/m, 'description: |\n  Proves the gates.\n\n  A second paragraph.\n'));
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description: .*\n/m, 'description: |\n  Proves the gates.\n  A second line.\n'));
   const skill = skillOf(await buildRelease(guideProject({ workflowsPath: copy })));
-  assert.ok(skill.includes('### `harness-selftest`\n\nProves the gates.\n\nA second paragraph.\n\nGates: `'), 'the value is in the generated skill, exactly');
-  assert.equal(skill.split('\n').filter((l) => l.startsWith('### `harness-selftest`')).length, 1, 'one entry');
-  assert.equal(skill.split('\n').some((l) => /^\s*[-*+] /.test(l) && l.includes('Proves the gates.')), false, 'no list item holds the value');
+  assert.ok(skill.includes('- `harness-selftest`: Proves the gates.\nA second line.\n  Gates: `'), 'the value is in the generated skill, exactly');
+  assert.equal(skill.split('\n').filter((l) => l.startsWith('- `harness-selftest`')).length, 1, 'one bullet');
 });
 
-test('DH29-04: a quoted description key builds, and its value is the entry text', async () => {
+test('DH29-04: a quoted description key builds, and its value is the bullet text', async () => {
   const copy = path.join(tmp, `workflows-${++n}`);
   fs.cpSync(components('workflows'), copy, { recursive: true });
   const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description: .*\n/m, "'description': Valid workflow description\n"));
-  assert.ok(entryOf(skillOf(await buildRelease(guideProject({ workflowsPath: copy }))), 'harness-selftest').includes('\n\nValid workflow description\n\nGates: '));
+  assert.ok(entryOf(skillOf(await buildRelease(guideProject({ workflowsPath: copy }))), 'harness-selftest').includes(': Valid workflow description\n  Gates: '));
 });
 
-test('DH29-04: renderGuide carries each description value verbatim under its heading, as the skill holds it', () => {
+test('DH29-04: renderGuide carries each description value verbatim in its bullet, as the skill holds it', () => {
   const agent = '---\nname: hb-guide\ndescription: d\n---\n{{map}}\n';
-  const render = (text) => renderGuide({ ...facts(), gates: { wf: ['g1'] }, descriptions: { wf: { kind: 'text', text } } }, { agent, guide: 'g' }).skill;
-  for (const text of ['Plain value, with `code`.', ' lead and trail ', 'first\nsecond\n', 'a ``` fence and\n\n  an indented line\n', 'x\n````\ny']) {
-    const value = text.replace(/\n$/, '');
-    assert.ok(render(text).includes(`### \`wf\`\n\n${value}\n\nGates: \`g1\`.\n\nRun: \`hb run wf\`.`), JSON.stringify(text));
+  const render = (text) => renderGuide({ ...facts(), gates: { wf: ['g1'] }, descriptions: { wf: text } }, { agent, guide: 'g' }).skill;
+  for (const text of ['Plain value, with `code`.', ' lead and trail ', 'first\nsecond', 'a ``` fence and\n  an indented line', 'x\n````\ny']) {
+    assert.ok(render(text).includes(`- \`wf\`: ${text}\n  Gates: \`g1\`. Run: \`hb run wf\`.`), JSON.stringify(text));
   }
 });
 

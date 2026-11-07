@@ -37,7 +37,7 @@ There are two routes. Use the local route first; use the upstream route when the
 
 ## When something refuses or blocks
 
-These steps follow the claim baseline: the harness behaviour of the release this guide was built from. Two of its behaviours matter here. A claim of a task branch that has no commit of its own moves the branch to the integration head, and a merge of the integration head into a task branch keeps the old claim baseline. A parent's stage is its earliest child's, and the parent's own dependencies do not move it. A later release may change a step. This text then keeps the baseline and says which change it follows. Each step names who acts next.
+These steps follow the claim baseline: the harness behaviour of the release this guide was built from. Two later changes are part of that baseline, and the steps below use them. The fresh claim: a claim of a task branch that has no commit of its own moves the branch to the integration head. The parent stage: a parent's stage is its earliest child's, and the parent's own dependencies do not move it. A merge of the integration head into a task branch keeps the old claim baseline. A later release may change a step. This text then keeps the baseline and says which change it follows. Each step names who acts next.
 
 - **A refused gate.** The message names the missing check. Supply it: run the check it names, record its result, or get the review it asks for, then run the command again. Do not work around it. Actor: whoever runs the command.
 - **A blocked run.** `hb run` prints the run's `problems` list and the verdict `blocked`, and exits 1. Fix the cause each problem names, in the task or the project, then run the workflow again. Actor: the run's owner.

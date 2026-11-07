@@ -62,17 +62,13 @@ function renderMap(facts) {
     const c = components[cid];
     out.push(`- ${code(cid)}: ${c.kind}, version ${c.version}, ${c.enabled ? 'enabled' : 'disabled'}.`);
   }
-  out.push('', '**Workflows in this release**');
+  out.push('', '### Workflows', '');
   const names = Object.keys(gates);
-  if (!names.length) out.push('', 'No workflows are installed in this release.');
+  if (!names.length) out.push('No workflows are installed in this release.');
+  // One bullet per workflow. A description is carried verbatim, so its own line breaks are not indented.
   for (const name of names) {
-    // Each entry sits outside any list item, so its value reads back exactly as the workflow file declares it, with
-    // its line breaks. A block scalar's final line break is dropped, because the entry supplies its own blank line.
-    const d = descriptions[name] ?? { kind: 'none' };
-    const value = d.kind === 'text' ? d.text
-      : d.kind === 'none' ? 'No description is declared in its workflow file.'
-        : `Its \`description:\` is not readable text (${d.reason}); read it in the workflow file.`;
-    out.push('', `### ${code(name)}`, '', value.replace(/\n$/, ''), '', `Gates: ${gates[name].map(code).join(', ')}.`, '', `Run: ${code(`hb run ${name}`)}.`);
+    const text = descriptions[name] ?? 'No description is declared in its workflow file.';
+    out.push(`- ${code(name)}: ${text}`, `  Gates: ${gates[name].map(code).join(', ')}. Run: ${code(`hb run ${name}`)}.`);
   }
   out.push('', '### Project checks', '');
   const checkNames = Object.keys(checks);

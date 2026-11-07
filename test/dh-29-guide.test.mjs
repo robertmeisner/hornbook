@@ -6,7 +6,7 @@ import test, { after, before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease, recoverRelease, workflowDescription } from '../src/build.mjs';
 import { GUIDE_DIR, guideBody, readGuideSources, renderGuide } from '../src/guide.mjs';
-import { install, readRelease, verify } from '../src/project.mjs';
+import { install, ledgerProblems, readLedger, readRelease, verify } from '../src/project.mjs';
 import { readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -15,6 +15,8 @@ const hbBin = path.join(repoRoot, 'bin/hb.mjs');
 let tmp;
 let n = 0;
 let base; // the default project and its build, made once; tests that install or recover copy it
+let groom; // the project with harness-groom and its build, made on first use and shared by the tests that read it
+const groomRelease = () => (groom ??= buildRelease(guideProject({ include: ['.shared', 'harness-selftest', 'harness-groom'] })));
 const savedTmp = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
 
 before(async () => {
@@ -143,7 +145,7 @@ test('AC4: each release workflow has one row with its description verbatim, gate
 });
 
 test('AC4: a release holding harness-groom copies its description, DH-3 example included', async () => {
-  const release = await buildRelease(guideProject({ include: ['.shared', 'harness-selftest', 'harness-groom'] }));
+  const release = await groomRelease();
   const skill = skillOf(release);
   const rel = releaseOf(release);
   assert.deepEqual(Object.keys(rel.gates).sort(), ['harness-groom', 'harness-selftest']);
@@ -186,26 +188,40 @@ test('workflowDescription reads a plain, single-quoted or double-quoted value on
   assert.equal(workflowDescription('name: x\n'), null);
 });
 
-test('workflowDescription refuses a value it cannot read as the file means it, and names the file', () => {
-  const refused = [
-    'description: >-\n  line one\n  line two\nnext: x\n', // folded block
-    'description: |\n  text\nnext: x\n', // literal block
-    'description:\n  block text\nnext: x\n', // value on the next line
-    'description: first\n  second\nnext: x\n', // plain value that goes on
-    'description: "tab\\there"\n', // escape other than \" and \\
-    'description: "a" trailing\n', // text after a closing quote
-    "description: 'a' 'b'\n", // two quoted values
-    'description: &anchor text\n', // anchor
-  ];
-  for (const yaml of refused) assert.throws(() => workflowDescription(yaml, 'x.yaml'), /x\.yaml: unsupported description/, yaml);
+test('workflowDescription reads the block, continued, escaped and anchored forms YAML allows, on one line', () => {
+  assert.equal(workflowDescription('description: >-\n  line one\n  line two\nnext: x\n'), 'line one line two');
+  assert.equal(workflowDescription('description: |\n  line one\n  line two\nnext: x\n'), 'line one line two');
+  assert.equal(workflowDescription('description:\n  block text\nnext: x\n'), 'block text');
+  assert.equal(workflowDescription('description: first\n  second\nnext: x\n'), 'first second');
+  assert.equal(workflowDescription("description: 'one\n  two'\n"), 'one two');
+  assert.equal(workflowDescription('description: "a\\nb"\n'), 'a b');
+  assert.equal(workflowDescription('description: "tab\\there"\n'), 'tab\there');
+  assert.equal(workflowDescription('description: "\\x41\\u00e9\\\\\\""\n'), 'Aé\\"');
+  assert.equal(workflowDescription('description: &a !!str text\n'), 'text');
+  assert.equal(workflowDescription('description: # note\n  text\nnext: x\n'), 'text');
 });
 
-test('AC4: a workflow whose description is not one line fails the build, naming the file', async () => {
+test('workflowDescription refuses a value that is not a YAML string or is malformed, and names the file', () => {
+  const refused = [
+    'description: "a" trailing\n', // text after a closing quote
+    "description: 'a' 'b'\n", // two quoted values
+    'description: [a, b]\n', // flow collection
+    'description: *alias\n', // alias
+    'description: "bad \\q escape"\n', // escape YAML does not define
+    'description: "unterminated\n', // no closing quote
+  ];
+  for (const yaml of refused) assert.throws(() => workflowDescription(yaml, 'x.yaml'), /x\.yaml: cannot read the description/, yaml);
+});
+
+test('AC4: a folded description is shown on one line, and a flow description fails the build naming the file', async () => {
   const copy = path.join(tmp, `workflows-${++n}`);
   fs.cpSync(components('workflows'), copy, { recursive: true });
   const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
-  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description: .*\n/m, 'description: >-\n  Proves the gates\n  without a model.\n'));
-  await assert.rejects(buildRelease(guideProject({ workflowsPath: copy })), /harness-selftest\.yaml: unsupported description/);
+  const original = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, original.replace(/^description: .*\n/m, 'description: >-\n  Proves the gates\n  without a model.\n'));
+  assert.match(rowOf(skillOf(await buildRelease(guideProject({ workflowsPath: copy }))), 'harness-selftest'), /Proves the gates without a model\./);
+  fs.writeFileSync(file, original.replace(/^description: .*\n/m, 'description: [Proves, the gates]\n'));
+  await assert.rejects(buildRelease(guideProject({ workflowsPath: copy })), /harness-selftest\.yaml: cannot read the description/);
 });
 
 test('AC5: the map gives the task prefix location, how to read it, and the four roles', async () => {
@@ -287,7 +303,7 @@ test('AC9: the recovery section covers every case with its command or next actor
 });
 
 test('AC10: the authored skill names no DH- or APP- task id and no concrete task branch, outside copied descriptions', async () => {
-  const release = await buildRelease(guideProject({ include: ['.shared', 'harness-selftest', 'harness-groom'] }));
+  const release = await groomRelease();
   const authored = skillOf(release).split('\n').filter((l) => !/^- `harness-/.test(l)).join('\n');
   assert.equal(/\b(DH|APP)-\d+\b/.test(authored), false);
   assert.equal(/hb\/task\/(?!<id>)[\w.-]/.test(authored), false);
@@ -434,6 +450,25 @@ test('AC14: recovery fails with a content mismatch when a component changed', as
   fs.rmSync(path.join(projectArchive(dir), rel.id), { recursive: true, force: true });
   writeFile(path.join(dir, 'mine/my-skill/SKILL.md'), '---\nname: my-skill\ndescription: x\n---\nchanged\n');
   await assert.rejects(recoverRelease(dir), /rebuilt release content or lock mismatch/);
+});
+
+test('DH29-01: a run whose baseline ledger recorded an older guide still passes after recovery rebuilds the guide', async () => {
+  const dir = copyOf(base.dir);
+  const release = buildOf(dir);
+  install(dir, release.dir);
+  const rel = releaseOf(release);
+  // The ledger a run's baseline commit holds: its guide copies as they were installed then.
+  const baseline = readLedger(dir);
+  const guideKeys = Object.keys(baseline.files).filter((k) => k.includes('/hb-guide/'));
+  assert.equal(guideKeys.length, 4, 'the ledger holds both surfaces of the guide');
+  const older = { ...baseline, files: { ...baseline.files, ...Object.fromEntries(guideKeys.map((k) => [k, 'f'.repeat(64)])) } };
+  fs.rmSync(path.join(projectArchive(dir), rel.id), { recursive: true, force: true });
+  assert.equal(await recoverRelease(dir), true);
+  const found = readRelease(dir, rel.id);
+  assert.deepEqual(ledgerProblems(found.release, found.dir, older), []);
+  assert.deepEqual(ledgerProblems(found.release, found.dir, baseline), []);
+  const changed = { ...baseline, files: { ...baseline.files, '.claude/skills/my-skill/SKILL.md': 'f'.repeat(64) } };
+  assert.deepEqual(ledgerProblems(found.release, found.dir, changed), ['.claude/skills/my-skill/SKILL.md']);
 });
 
 test('AC14: a release built before the built-in guide still hashes every file, including its guide folder', async () => {

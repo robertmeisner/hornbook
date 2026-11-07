@@ -8,13 +8,13 @@ import { pathToFileURL } from 'node:url';
 import { tmp } from './backlog-helpers.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { buildRelease } from '../src/build.mjs';
+import { buildRelease, recoverRelease } from '../src/build.mjs';
 import {
   DEFAULT_IMPROVEMENT, REVIEW_ROUNDS, afterRun as afterRunOnly, appendFriction, detect, fileImprovements, groups, history, improvementConfig, normalizeCause, processStart,
   readFriction, recordRefusal, recordSteps, safeCause, underRecordLockSync,
 } from '../src/retrospect.mjs';
 import { LEASE_MARGIN_MS, judgeCause, judgementPath, leasePath } from '../components/backlog/lib/jev.mjs';
-import { SETTINGS_FILE, readRelease, releaseJev } from '../src/project.mjs';
+import { JEV_MARKER, SETTINGS_FILE, readRelease, releaseJev } from '../src/project.mjs';
 import { treeHash, walk, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -758,16 +758,34 @@ test('a release built before the settings file reads as Jev-enabled from its mar
   assert.deepEqual(readRelease(p, 'rel-old'), { mismatch: true });
 });
 
-test('a Jev release without a workflows component keeps its marker, so it installs and is read as Jev-enabled', async () => {
-  const dir = fixture(undefined, true);
+// A fixture without its workflows component, where a Jev switch has nothing to act on.
+const withoutWorkflows = (dir) => {
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'harness.json'), 'utf8'));
   delete manifest.components.workflows;
   writeJson(path.join(dir, 'harness.json'), manifest);
-  const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
-  assert.equal(fs.existsSync(path.join(built.dir, 'archon/harness/.shared/jev.json')), true);
-  const p = project();
-  fs.cpSync(built.dir, path.join(p, '.harness/releases', built.id), { recursive: true });
-  const found = readRelease(p, built.id);
-  assert.equal(found.mismatch, undefined);
-  assert.equal(releaseJev(found.dir, found.release), true);
+  return dir;
+};
+const releaseOf = (r) => JSON.parse(fs.readFileSync(path.join(r.dir, 'release.json'), 'utf8'));
+
+test('a Jev switch without a workflows component changes nothing: no marker, Jev reads as off, and the content is the one without the switch', async () => {
+  const dirOn = withoutWorkflows(fixture(undefined, true));
+  const dirOff = withoutWorkflows(fixture(undefined));
+  const on = await buildRelease(dirOn, { outDir: path.join(dirOn, 'out'), recovery: true });
+  const off = await buildRelease(dirOff, { outDir: path.join(dirOff, 'out'), recovery: true });
+  assert.equal(fs.existsSync(path.join(on.dir, JEV_MARKER)), false);
+  assert.equal(releaseOf(on).jev, false);
+  assert.equal(releaseOf(on).content, releaseOf(off).content);
+});
+
+test('a Jev release without workflows recovers from the content hash its earlier build had, which has no marker', async () => {
+  // The same project, first without the switch as the earlier build was: its release is the legacy one. Then the switch is on.
+  const dir = withoutWorkflows(fixture(undefined));
+  const legacy = await buildRelease(dir, { outDir: path.join(dir, 'legacy'), recovery: true });
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'harness.json'), 'utf8'));
+  writeJson(path.join(dir, 'harness.json'), { ...manifest, jev: true });
+  // The project as the earlier build left it: its lock, and an active record of the legacy release, which is not installed.
+  fs.copyFileSync(path.join(legacy.dir, 'harness.lock.json'), path.join(dir, 'harness.lock.json'));
+  writeJson(path.join(dir, '.harness/active.json'), { release: legacy.id, content: releaseOf(legacy).content, history: [] });
+  assert.equal(await recoverRelease(dir), true);
+  assert.equal(releaseOf({ dir: path.join(dir, '.harness/releases', legacy.id) }).content, releaseOf(legacy).content);
 });

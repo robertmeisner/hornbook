@@ -356,7 +356,7 @@ test('the help text lists sizes', () => {
 
 test('delivered counts a rename once from its new path, and a binary file as a file with no lines', () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-numstat-'));
-  execFileSync('git', ['init', '-q', '-b', 'main', dir]);
+  execFileSync('git', ['init', '-q', '-b', 'main', dir], { windowsHide: true });
   const g = (...args) => git(dir, ...args);
   const commit = (msg) => { g('add', '-A'); g('-c', 'user.name=tester', '-c', 'user.email=tester@example.com', 'commit', '-qm', msg); return g('rev-parse', 'HEAD'); };
   fs.mkdirSync(path.join(dir, 'src'));

@@ -224,7 +224,7 @@ test('a copy of an integration commit made before the run does not fail the chec
 
 test('commits without a run folder prints its usage instead of throwing', () => {
   const r = mkRepo();
-  const res = spawnSync(process.execPath, [GATE, 'commits'], { cwd: r.repo, encoding: 'utf8', env: env() });
+  const res = spawnSync(process.execPath, [GATE, 'commits'], { cwd: r.repo, encoding: 'utf8', env: env(), windowsHide: true });
   assert.equal(res.status, 1);
   assert.match(res.stderr, /usage: commits <run artifacts folder>/);
   assert.doesNotMatch(res.stderr, /TypeError/);

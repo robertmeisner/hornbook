@@ -70,7 +70,7 @@ const opensBlock = (out) => {
   return prev.type === 'punct' && [';', '{', '}', '>'].includes(prev.text);
 };
 
-export function tokenize(src) {
+function tokenize(src) {
   let i = 0;
   let line = 1;
   if (src.startsWith('#!')) {
@@ -126,8 +126,6 @@ export function tokenize(src) {
     while (i < src.length) {
       const c = src[i];
       const d = src[i + 1];
-      const start = i;
-      const before = out.length;
       if (c === '\n') {
         line++;
         i++;
@@ -191,7 +189,6 @@ export function tokenize(src) {
         out.push(tok);
         i += text.length;
       }
-      for (let q = before; q < out.length; q++) out[q].pos = start;
     }
     if (inSub) throw new Error('unterminated template substitution');
     return out;
@@ -200,7 +197,7 @@ export function tokenize(src) {
   return block(false);
 }
 
-export const flatten = (tokens) => tokens.flatMap((t) => (t.type === 'tmpl' ? [t, ...t.subs.flatMap(flatten)] : [t]));
+const flatten = (tokens) => tokens.flatMap((t) => (t.type === 'tmpl' ? [t, ...t.subs.flatMap(flatten)] : [t]));
 const isP = (t, s) => t?.type === 'punct' && t.text === s;
 const isId = (t, s) => t?.type === 'id' && (s === undefined || t.text === s);
 const OPEN = ['(', '[', '{'];
@@ -439,7 +436,7 @@ function scanTokens(toks, file) {
     else if (isP(toks[after], '=') && !isP(toks[after + 1], '=')) return; // a patch of the member
     else if (!readsAllowed.has(i)) found.push({ line, what: name, reason: `${name} is read, not called directly`, start: false });
   };
-  const callFinding = (open, name, line) => ({ line, what: name, reason: optionsVerdict(toks, open), start: true, pos: toks[open].pos });
+  const callFinding = (open, name, line) => ({ line, what: name, reason: optionsVerdict(toks, open), start: true });
 
   for (let k = 0; k < toks.length; k++) {
     if (used.has(k)) continue;
@@ -451,7 +448,7 @@ function scanTokens(toks, file) {
     if (t.type === 'str' || t.type === 'tmpl') {
       if (t.value.includes('child_process')) {
         // A script written as text (a fixture that runs in another process) is code too.
-        for (const f of scanSource(t.value, file)) found.push({ ...f, line: t.line, pos: undefined, generated: true });
+        for (const f of scanSource(t.value, file)) found.push({ ...f, line: t.line });
       }
       if (t.type === 'str' && MODULES.has(t.value) && isId(prev, 'from')) {
         found.push({ line: t.line, what: 'child_process', reason: 'a re-export of child_process', start: false });
@@ -498,7 +495,7 @@ function scanTokens(toks, file) {
   return found;
 }
 
-export function scanSource(src, file) {
+function scanSource(src, file) {
   return scanTokens(flatten(tokenize(src)), file);
 }
 
@@ -595,6 +592,7 @@ const PASSES = [
   ['a regular expression after a class declaration', planted(IMPORT_SPAWN, 'class A {}', "/spawnSync('git')/.test('x');", "spawnSync('git', [], { windowsHide: true });")],
   ['a regular expression after a statement block', planted(IMPORT_SPAWN, 'if (true) {}', "/spawnSync('git')/.test('x');", "spawnSync('git', [], { windowsHide: true });")],
   ['a start after a function expression, divided, with the option', planted(IMPORT_SPAWN, "const value = function () {} / spawnSync('git', [], { windowsHide: true }).status;")],
+  ['a default value and a body call that both pass the option', planted("import { exec } from 'node:CHILD_PROCESS';", "function run(x = exec('git', [], { windowsHide: true })) {", "  return exec('git', [], { windowsHide: true });", '}')],
 ];
 
 for (const [name, src] of FAILS) {
@@ -607,6 +605,11 @@ for (const [name, src] of PASSES) {
     assert.deepEqual(scanSource(src, 'planted.mjs').filter((x) => x.reason), []);
   });
 }
+// A name in a default value must not shadow the import in the body: the body call is the one finding, on line 3.
+test('the scan reports a body call whose name a default value mentions', () => {
+  const src = planted("import { exec } from 'node:CHILD_PROCESS';", "function run(x = exec('git', [], { windowsHide: true })) {", "  return exec('git', []);", '}');
+  assert.deepEqual(scanSource(src, 'planted.mjs').filter((x) => x.reason).map((x) => [x.start, x.line]), [[true, 3]]);
+});
 
 // ---- Check 2 (AC 3): run() keeps windowsHide: true when a caller passes false. The recorder replaces spawnSync on the
 // module object; the original is put back before the test ends, so the probe below runs with the real one.

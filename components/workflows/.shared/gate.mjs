@@ -2,8 +2,10 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { activeBuilds, testConcurrency } from './test-concurrency.mjs';
 
 const SHARED = '.archon/workflows/harness/.shared';
 const sha256 = (d) => createHash('sha256').update(d).digest('hex');
@@ -71,14 +73,24 @@ function checks(outDir, step = null, flag) {
     for (const r of prev) { console.log(`reused ${r.name} (${r.command})`); slow(r); }
     return;
   }
+  // The builds sharing the cores (DH-143): read once per run, given to each check and recorded with its result.
+  let concurrency = null;
+  if (list.length) {
+    try {
+      const active = activeBuilds(process.env, '.');
+      const cores = os.availableParallelism();
+      concurrency = { value: testConcurrency({ cores, active }), activeBuilds: active, cores };
+    } catch (e) { die(e.message); }
+  }
   console.log(`checks key ${key ?? 'none'}`);
   // Time budgets only report; they never change an exit code or the key. test-budget.json is not in the key.
   let budget = {};
   try { budget = readJson(`${SHARED}/test-budget.json`); } catch {}
   const on = (s) => typeof s === 'number' && s > 0;
+  const timed = on(budget.fileSeconds);
   const reporter = pathToFileURL(path.join(import.meta.dirname, 'file-times.mjs')).href;
   const flags = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=${reporter} --test-reporter-destination=stdout`;
-  const env = on(budget.fileSeconds) ? { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') } : process.env;
+  const env = { ...process.env, ...(concurrency && { HB_ACTIVE_BUILDS: String(concurrency.activeBuilds) }), ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
   const results = [];
   for (const [name, command] of list) {
     const t = performance.now();
@@ -89,10 +101,10 @@ function checks(outDir, step = null, flag) {
     fs.writeFileSync(log, text);
     // Read only the lines of the reporter the gate added; the last line for a path is the gate's own.
     const fileMs = {};
-    if (env !== process.env) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);
+    if (timed) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);
     const slowCheck = on(budget.suiteSeconds) && durationMs > budget.suiteSeconds * 1000;
     const slowFiles = on(budget.fileSeconds) ? Object.entries(fileMs).filter(([, ms]) => ms > budget.fileSeconds * 1000).sort((a, b) => b[1] - a[1]).map(([file, ms]) => ({ file, ms })) : [];
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles };
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: concurrency };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
     results.push(r);
@@ -108,14 +120,36 @@ function checks(outDir, step = null, flag) {
 // The rule an honest build follows; the three violation messages below carry it.
 const DURING = 'While the run is going, work only from the claim baseline; do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.';
 
-// A build may only add its own work on the claim baseline. hb run sets HB_INTEGRATION_BRANCH from the
-// task's integration field (main when empty); a node never sets it.
-function commits(base) {
+// The run's start commit: the baseline in its provenance.json, which must name a commit of this repository. A run
+// that names none is refused, because nothing else says where its own work begins.
+function startCommit(outDir) {
+  const file = path.join(outDir, 'provenance.json');
+  const fail = (reason) => die(`cannot read the run's start commit from ${file}: ${reason}`);
+  if (!fs.existsSync(file)) fail('missing');
+  let baseline;
+  try { baseline = readJson(file).baseline; } catch (e) { fail(`unreadable: ${e.message}`); }
+  if (baseline === undefined || baseline === null) fail('missing');
+  if (typeof baseline !== 'string' || !/^[0-9a-f]{40}$/.test(baseline)) fail('not a 40-character hex value');
+  const type = spawnSync('git', ['cat-file', '-t', baseline], { encoding: 'utf8' });
+  if (type.status !== 0 || type.stdout.trim() !== 'commit') fail('not a commit in this repository');
+  return baseline;
+}
+
+// A build may only add its own work on the run's start commit, the claim baseline. The start commit comes from the
+// run's own provenance.json, not from origin: an implementer's push moves origin's task branch, and must not fail
+// this check. hb run sets HB_INTEGRATION_BRANCH from the task's integration field (main when empty); a node never sets it.
+function commits(outDir) {
+  if (!outDir) die('usage: commits <run artifacts folder>');
+  const start = startCommit(outDir);
+  const short = start.slice(0, 7);
   const git = (...a) => spawnSync('git', ['rev-list', ...a], { encoding: 'utf8' });
-  const res = git('--count', `${base}..HEAD`);
-  if (res.status !== 0) die(`cannot compare with ${base}: ${res.stderr.trim()}`);
+  const ancestor = spawnSync('git', ['merge-base', '--is-ancestor', start, 'HEAD'], { encoding: 'utf8' });
+  if (ancestor.status === 1) die(`the run's start commit ${short} is no longer on this branch: the branch was reset or rewritten during the run. Keep the run's commits on top of that commit. ${DURING}`);
+  if (ancestor.status !== 0) die(`cannot compare this branch with ${short}: ${ancestor.stderr.trim()}`);
+  const res = git('--count', `${start}..HEAD`);
+  if (res.status !== 0) die(`cannot compare with ${short}: ${res.stderr.trim()}`);
   const count = res.stdout.trim();
-  if (Number(count) === 0) die(`no commits on this branch since ${base}`);
+  if (Number(count) === 0) die(`no commits on this branch since the run started at ${short}`);
   const integration = (process.env.HB_INTEGRATION_BRANCH ?? '').trim();
   if (!integration) die("HB_INTEGRATION_BRANCH is not set: start the run through hb run harness-task --task <ID> --as <actor>, or set it to the task's integration branch");
   const ref = `origin/${integration}`;
@@ -124,21 +158,22 @@ function commits(base) {
   }
   const list = (...a) => {
     const r = git(...a);
-    if (r.status !== 0) die(`cannot read this branch against ${base}: ${r.stderr.trim()}`);
+    if (r.status !== 0) die(`cannot read this branch against ${short}: ${r.stderr.trim()}`);
     return r.stdout.trim().split('\n').filter(Boolean);
   };
   const sha = (c) => c.slice(0, 7);
-  const merges = list('--merges', `${base}..HEAD`);
-  if (merges.length) die(`this branch holds merge commit ${sha(merges[0])} since ${base}: another branch's commit came into this branch. ${DURING}`);
-  const theirs = new Set(list(ref, '--not', base));
-  const shared = list('HEAD', '--not', base).find((c) => theirs.has(c));
-  if (shared) die(`this branch holds another branch's commit ${sha(shared)} from ${ref} beyond ${base}. ${DURING}`);
-  // A cherry-picked commit has a new hash, so reachability misses it; git cherry finds the same patch.
-  const cherry = spawnSync('git', ['cherry', '-v', ref, 'HEAD'], { encoding: 'utf8' });
+  const merges = list('--merges', `${start}..HEAD`);
+  if (merges.length) die(`this branch holds merge commit ${sha(merges[0])} since ${short}: another branch's commit came into this branch. ${DURING}`);
+  const theirs = new Set(list(ref, '--not', start));
+  const shared = list('HEAD', '--not', start).find((c) => theirs.has(c));
+  if (shared) die(`this branch holds another branch's commit ${sha(shared)} from ${ref} beyond ${short}. ${DURING}`);
+  // A cherry-picked commit has a new hash, so reachability misses it; git cherry finds the same patch. The start
+  // commit limits the comparison to the run's own commits, so a commit made before the run is not compared.
+  const cherry = spawnSync('git', ['cherry', '-v', ref, 'HEAD', start], { encoding: 'utf8' });
   if (cherry.status !== 0) die(`cannot compare this branch with ${ref}: ${cherry.stderr.trim()}`);
   const copied = cherry.stdout.split('\n').find((l) => l.startsWith('- '));
   if (copied) die(`this branch holds ${sha(copied.split(/\s+/)[1])}, whose patch is already on ${ref}. ${DURING}`);
-  console.log(`${count} commit(s) since ${base}`);
+  console.log(`${count} commit(s) since the run started at ${short}`);
 }
 
 function provenance(outDir, runId, workflow, task) {
@@ -161,8 +196,9 @@ const git = (...a) => spawnSync('git', a, { encoding: 'utf8' });
 const stdin = () => fs.readFileSync(0, 'utf8');
 const writeJson = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`); };
 const MATERIAL = new Set(['blocker', 'should']);
-// SIZE is the gate's own finding; one a model writes is dropped.
-const notSize = (findings) => (findings ?? []).filter((f) => f.id !== 'SIZE');
+// SIZE, SPLIT and GROWTH are the gate's own findings; one a model writes with these ids is dropped.
+const GATE_FINDINGS = new Set(['SIZE', 'SPLIT', 'GROWTH']);
+const notGate = (findings) => (findings ?? []).filter((f) => !GATE_FINDINGS.has(f.id));
 // Raw bytes, no line-ending conversion: the host compares this with the hash it computes from the same file.
 const hash32 = (f) => sha256(fs.readFileSync(f)).slice(0, 32);
 
@@ -253,7 +289,7 @@ function budgetOf(outDir) {
   return budget;
 }
 
-// The run-text size of round n's proposal and of each of its split drafts.
+// The run-text size and size class of round n's proposal and of each of its split drafts.
 async function roundSizes(outDir, n) {
   const maxRunChars = budgetOf(outDir);
   const { parseTask, taskVersion, taskSize } = await format();
@@ -261,7 +297,7 @@ async function roundSizes(outDir, n) {
   const files = [['proposal.md', 'proposal'], ...draftNames(path.join(dir, 'split')).map((f) => [`split/${f}`, `split ${parseInt(f, 10)}`])];
   return files.map(([name, label]) => {
     const p = parseTask(fs.readFileSync(path.join(dir, name), 'utf8'));
-    return { name, label, size: taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, sections: p.sections, integration: p.meta.integration }, { maxRunChars }) };
+    return { name, label, size: taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, sections: p.sections, paths: p.meta.paths, integration: p.meta.integration }, { maxRunChars }) };
   });
 }
 
@@ -307,13 +343,13 @@ async function proposal(outDir, raw) {
   // The host reads the first two lines from Archon's 200-character output preview; the size lines may be cut off.
   console.log(`round ${n}: proposal version ${taskVersion(parsed)} sha256 ${hash32(path.join(dir, 'proposal.md'))}`);
   if (drafts.length) console.log(`round ${n}: split ${drafts.length} sha256 ${splitHash(path.join(dir, 'split'), drafts)}`);
-  for (const { label, size } of await roundSizes(outDir, n)) console.log(`round ${n}: ${label} size ${size.chars} of ${size.budget} characters`);
+  for (const { label, size } of await roundSizes(outDir, n)) console.log(`round ${n}: ${label} size ${size.chars} of ${size.budget} characters, class ${size.class}`);
 }
 
 function saveGrill(outDir, node, raw) {
   const round = currentRound(outDir, roundCall('save-grills', raw));
   const out = JSON.parse(stdin());
-  const data = { node, round: round.n, version: round.version, findings: notSize(out.findings) };
+  const data = { node, round: round.n, version: round.version, findings: notGate(out.findings) };
   const saved = path.join(outDir, 'rounds', String(round.n), `${node}.json`);
   writeJson(path.join(outDir, 'round', `${node}.json`), data);
   writeJson(saved, data);
@@ -323,11 +359,25 @@ function saveGrill(outDir, node, raw) {
 async function saveSynthesis(outDir, raw) {
   const round = currentRound(outDir, roundCall('save-synthesis', raw));
   const out = JSON.parse(stdin());
-  const data = { round: round.n, version: round.version, findings: notSize(out.findings) };
-  const over = (await roundSizes(outDir, round.n)).filter((x) => x.size.over);
+  const data = { round: round.n, version: round.version, findings: notGate(out.findings) };
+  const sizes = await roundSizes(outDir, round.n);
+  const over = sizes.filter((x) => x.size.over);
   if (over.length) {
     const files = over.map(({ name, size }) => `${name} is ${size.chars} characters, over the budget of ${size.budget}; largest sections: ${size.largest.map((s) => `${s.section} ${s.chars}`).join(', ')}`);
     data.findings.push({ id: 'SIZE', severity: 'blocker', text: `${files.join('. ')}. Tighten or replace text, or split the task.` });
+  }
+  // Nits: the proposal is XL by the size classes, or it grew past 1.5 times the size the task started from. Round 1
+  // of a stub has no growth, because its baseline is its own proposal.
+  const { size: proposal } = sizes[0];
+  if (proposal.class === 'XL') {
+    data.findings.push({ id: 'SPLIT', severity: 'nit', text: `proposal.md is XL: ${proposal.chars} characters, ${proposal.criteria} criteria, ${proposal.steps} plan steps, ${proposal.paths} paths; consider splitting` });
+  }
+  const task = readJson(path.join(outDir, 'task.json'));
+  const { NORMATIVE_SECTIONS, SECTIONS } = await format();
+  const complete = NORMATIVE_SECTIONS.every((k) => (SECTIONS[k].list ? task.sections[k].length > 0 : !!task.sections[k]));
+  const [base, from] = complete ? [task.size.chars, 'the task'] : [(await roundSizes(outDir, 1))[0].size.chars, 'the round 1 proposal'];
+  if (2 * proposal.chars > 3 * base) {
+    data.findings.push({ id: 'GROWTH', severity: 'nit', text: `proposal.md is ${proposal.chars} characters, ${(proposal.chars / base).toFixed(1)} times ${from} of ${base} characters; the grooming grew the task` });
   }
   writeJson(path.join(outDir, 'synthesis.json'), data);
   writeJson(path.join(outDir, 'rounds', String(round.n), 'synthesis.json'), data);
@@ -343,7 +393,7 @@ async function settled(outDir) {
   const s = readJson(file);
   const round = readJson(path.join(outDir, 'round/round.json'));
   const grills = ['grill-structure', 'grill-risk'].map((n) => readJson(path.join(outDir, 'round', `${n}.json`)));
-  const material = [s, ...grills].flatMap((x) => x.findings).filter((f) => MATERIAL.has(f.severity) && f.id !== 'SIZE');
+  const material = [s, ...grills].flatMap((x) => x.findings).filter((f) => MATERIAL.has(f.severity) && !GATE_FINDINGS.has(f.id));
   if (s.round !== round.n || material.length) process.exit(1);
   if ((await roundSizes(outDir, round.n)).some((x) => x.size.over)) process.exit(1);
   console.log(`round ${round.n} settled`);

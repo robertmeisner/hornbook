@@ -257,13 +257,28 @@ export function runBudget(hb = {}) {
   return budget;
 }
 
+// Size classes, smallest first. A task is in the first class whose four bounds all hold: run-text characters, acceptance
+// criteria, plan steps and paths. A task above L is XL. People revise these bounds from the size tables of the cost record.
+export const SIZE_CLASSES = [
+  { name: 'S', chars: 6000, criteria: 5, steps: 5, paths: 4 },
+  { name: 'M', chars: 12000, criteria: 10, steps: 10, paths: 8 },
+  { name: 'L', chars: 20000, criteria: 15, steps: 20, paths: 15 },
+];
+const PLAN_STEP = /^\s*(\d+\.|-)\s/;
+
 // A task's size is its run message with a 40-character baseline stand-in, its integration branch (main when empty, as
-// preflightRun sends it) and no notes. task: { id, version, title, sections, integration? or meta.integration }.
+// preflightRun sends it) and no notes. task: { id, version, title, sections, paths?, integration? }; without its own
+// paths or integration, the front matter in task.meta counts; paths count 0 when there are none.
 export function taskSize(task, hb = {}) {
   const budget = runBudget(hb);
   const integration = (task.integration ?? task.meta?.integration) || 'main';
   const chars = runMessage(task, { batchBaseline: '0'.repeat(40), integration }).length;
   const largest = runBlocks(task.sections).map((b) => ({ section: SECTIONS[b.key].title, chars: b.text.length }))
     .sort((a, b) => b.chars - a.chars).slice(0, 3);
-  return { chars, budget, over: chars > budget, largest };
+  const criteria = task.sections.acceptance.length;
+  const steps = task.sections.plan.split('\n').filter((l) => PLAN_STEP.test(l)).length;
+  const listed = task.paths ?? task.meta?.paths;
+  const paths = Array.isArray(listed) ? listed.length : 0;
+  const fits = (c) => chars <= c.chars && criteria <= c.criteria && steps <= c.steps && paths <= c.paths;
+  return { chars, budget, over: chars > budget, largest, criteria, steps, paths, class: SIZE_CLASSES.find(fits)?.name ?? 'XL' };
 }

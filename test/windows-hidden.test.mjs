@@ -18,7 +18,6 @@ const MODULES = new Set(['child_process', 'node:child_process']);
 // ---- Lexer: enough JavaScript to find calls, not to run code. Comments are skipped. Strings, templates and regular
 // expressions are single tokens, so their text never counts as code; the substitutions of a template are lexed as code.
 const KEYWORDS_BEFORE_REGEX = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await']);
-const KEYWORDS_BEFORE_PAREN = new Set(['if', 'while', 'for', 'with']);
 const ID_START = /[\p{ID_Start}$_]/u;
 const ID_PART = /[\p{ID_Continue}$\u200c\u200d]/u;
 const ESC = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0' };
@@ -34,11 +33,41 @@ function cook(raw) {
 }
 
 // A token is { type: 'id' | 'punct' | 'num' | 'str' | 'tmpl' | 'regex', text | value, line, subs }.
-// Whether a { after this token opens a statement or function body (true) rather than an object literal (false).
-const opensBlock = (prev) => {
+// Parentheses and braces: what each one opens decides whether a / after its closing token is a regular expression.
+const CONTROL = new Set(['if', 'while', 'for', 'with', 'catch']);
+// Whether the keyword at out[at] starts a declaration (a statement, or follows export, default or async there).
+const declarationAt = (out, at) => {
+  let p = at - 1;
+  if (isId(out[p], 'async')) p--;
+  const prev = out[p];
+  return !prev || (prev.type === 'punct' && [';', '{', '}'].includes(prev.text)) || isId(prev, 'export') || isId(prev, 'default');
+};
+// For a ( after out: a control condition, a function's parameter list (with whether the function is a declaration), or other.
+const parenInfo = (out) => {
+  const prev = out.at(-1);
+  if (isId(prev) && CONTROL.has(prev.text)) return { kind: 'ctrl' };
+  const fnAt = isId(prev, 'function') ? out.length - 1 : isId(prev) && isId(out.at(-2), 'function') ? out.length - 2 : -1;
+  if (fnAt >= 0) return { kind: 'fn', decl: declarationAt(out, fnAt) };
+  return { kind: 'other' };
+};
+// The nearest class keyword in the same header (before any { } or ;) decides a class body.
+const classHeader = (out) => {
+  for (let m = out.length - 1; m >= 0; m--) {
+    const t = out[m];
+    if (isId(t, 'class')) return t.decl === true;
+    if (t.type === 'punct' && ['{', '}', ';'].includes(t.text)) return null;
+  }
+  return null;
+};
+// Whether a { after out opens a statement, class or function body (true) rather than an object literal or a function expression (false).
+const opensBlock = (out) => {
+  const cls = classHeader(out);
+  if (cls !== null) return cls;
+  const prev = out.at(-1);
   if (!prev) return true;
   if (prev.type === 'id') return ['else', 'try', 'finally', 'do'].includes(prev.text);
-  return prev.type === 'punct' && [')', ';', '{', '}', '>'].includes(prev.text);
+  if (prev.type === 'punct' && prev.text === ')') return prev.blockAfter === true;
+  return prev.type === 'punct' && [';', '{', '}', '>'].includes(prev.text);
 };
 
 export function tokenize(src) {
@@ -135,7 +164,9 @@ export function tokenize(src) {
       } else if (ID_START.test(c)) {
         let j = i + 1;
         while (j < src.length && ID_PART.test(src[j])) j++;
-        out.push({ type: 'id', text: src.slice(i, j), line });
+        const id = { type: 'id', text: src.slice(i, j), line };
+        if (id.text === 'class') id.decl = declarationAt(out, out.length);
+        out.push(id);
         i = j;
       } else if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(d))) {
         let j = i + 1;
@@ -143,15 +174,19 @@ export function tokenize(src) {
         out.push({ type: 'num', line });
         i = j;
       } else {
-        if (c === '{') braces.push(opensBlock(out.at(-1)));
+        if (c === '{') braces.push(opensBlock(out));
         if (c === '}' && inSub && braces.length === 0) {
           i++;
           return out;
         }
         const text = src.startsWith('...', i) ? '...' : c === '?' && d === '.' && !/[0-9]/.test(src[i + 2] ?? '') ? '?.' : c;
         const tok = { type: 'punct', text, line };
-        if (text === '(') parens.push(isId(out.at(-1)) && KEYWORDS_BEFORE_PAREN.has(out.at(-1).text));
-        if (text === ')') tok.kwParen = parens.pop() === true;
+        if (text === '(') parens.push(parenInfo(out));
+        if (text === ')') {
+          const info = parens.pop() ?? { kind: 'other' };
+          tok.kwParen = info.kind === 'ctrl';
+          tok.blockAfter = info.kind !== 'fn' || info.decl === true;
+        }
         if (text === '}') tok.block = braces.pop() === true;
         out.push(tok);
         i += text.length;
@@ -377,6 +412,14 @@ function scanTokens(toks, file) {
     aliases.set(toks[k + 1].text, [...(aliases.get(toks[k + 1].text) ?? []), { ns: ns.text, member: member.text }]);
   });
 
+  // The function assigned to a patched member, `ns.start = function (...) {...}`: the only place an alias may forward.
+  const patchFns = [];
+  toks.forEach((t, a) => {
+    if (!(isId(t) && N.has(t.text) && isP(toks[a + 1], '.') && isId(toks[a + 2]) && START.has(toks[a + 2].text) && isP(toks[a + 3], '=') && !isP(toks[a + 4], '='))) return;
+    const r = shadows.find((x) => x.params && x.from >= a + 4 && x.from - (a + 4) <= 2);
+    if (r) patchFns.push({ member: toks[a + 2].text, ...r });
+  });
+
   const checkMember = (i, line) => {
     const t = toks[i];
     let name;
@@ -436,21 +479,16 @@ function scanTokens(toks, file) {
       if (!((isP(prev, '{') || isP(prev, ',')) && isP(next, ':'))) checkMember(k + 1, t.line);
     }
   }
-  // Each use of an alias restores the member (`ns.start = alias`) or forwards the wrapper's three parameters in order
-  // (`alias.call(this, command, args, options)`). shortcut: the forward is accepted for a wrapper with the child_process
-  // signature only; the wrapper's callers are checked where they call it.
-  const enclosingParams = (u) => {
-    let best = null;
-    for (const r of shadows) if (r.params && r.from <= u && u <= r.to && (!best || r.from > best.from)) best = r;
-    return best?.params ?? null;
-  };
+  // Each use of an alias restores the member (`ns.start = alias`) or forwards the three parameters of the function assigned to
+  // that member, in order (`alias.call(this, command, args, options)`). No other use of an alias is accepted.
+  const patchParams = (u, infos) => patchFns.find((p) => infos.some((x) => x.member === p.member) && p.from <= u && u <= p.to)?.params ?? null;
   toks.forEach((t, u) => {
     if (!isId(t) || !aliases.has(t.text) || aliasDecls.has(u) || isP(toks[u - 1], '.') || isP(toks[u - 1], '?.')) return;
     const infos = aliases.get(t.text);
     const restore = isP(toks[u - 1], '=') && !isP(toks[u + 1], '=') && isP(toks[u - 3], '.') && infos.some((x) => x.ns === toks[u - 4]?.text && x.member === toks[u - 2]?.text);
     let forward = false;
     const close = isP(toks[u + 1], '.') && isId(toks[u + 2], 'call') && isP(toks[u + 3], '(') ? closeOf(toks, u + 3) : -1;
-    const params = enclosingParams(u);
+    const params = patchParams(u, infos);
     if (close >= 0 && params?.length === 3) {
       const args = splitTop(toks, u + 4, close);
       forward = args.length === 4 && args.every(([a, b]) => b - a === 1 && isId(toks[a])) && args.slice(1).every(([a], j) => toks[a].text === params[j]);
@@ -529,6 +567,9 @@ const FAILS = [
   ['a start read into a call argument', planted("import cp from 'node:CHILD_PROCESS';", 'cp.spawnSync = () => {};', '[1].map(cp.spawnSync);')],
   ['a bare reference to the module in a patching file', planted("import cp from 'node:CHILD_PROCESS';", 'cp.spawnSync = () => {};', 'const m = cp;')],
   ['a start in a parameter default', planted(IMPORT_SPAWN, "function f(x = spawnSync('git', [])) {}")],
+  ['an alias forwarded from a function that is not the patch', planted("import cp from 'node:CHILD_PROCESS';", 'const original = cp.spawnSync;', 'cp.spawnSync = () => ({});', 'function launch(c, a, o) { return original.call(this, c, a, o); }', "launch('git', [], { windowsHide: true });")],
+  ['an alias forwarded with literal options from the patch', planted("import cp from 'node:CHILD_PROCESS';", 'const original = cp.spawnSync;', "cp.spawnSync = function spawnSync(c, a, o) { return original.call(this, c, a, {}); };")],
+  ['a start after a function expression divided', planted(IMPORT_SPAWN, "const value = function () {} / spawnSync('git', []).status;")],
 ];
 const PASSES = [
   ['a multi-line call with the option last', planted(IMPORT_SPAWN, "spawnSync(\n  'git',\n  ['status'],\n  {\n    cwd: '.',\n    windowsHide: true,\n  },\n);")],
@@ -551,6 +592,9 @@ const PASSES = [
   ['a getter named windowsHide before the option', planted(IMPORT_SPAWN, "spawnSync('git', [], { get cwd() { return '.'; }, windowsHide: true });")],
   ['a parameter named like an import', planted("import { exec } from 'node:CHILD_PROCESS';", "function run(exec) { return exec('x'); }")],
   ['an arrow parameter named like an import', planted("import { exec } from 'node:CHILD_PROCESS';", "const run = (exec) => exec('x');")],
+  ['a regular expression after a class declaration', planted(IMPORT_SPAWN, 'class A {}', "/spawnSync('git')/.test('x');", "spawnSync('git', [], { windowsHide: true });")],
+  ['a regular expression after a statement block', planted(IMPORT_SPAWN, 'if (true) {}', "/spawnSync('git')/.test('x');", "spawnSync('git', [], { windowsHide: true });")],
+  ['a start after a function expression, divided, with the option', planted(IMPORT_SPAWN, "const value = function () {} / spawnSync('git', [], { windowsHide: true }).status;")],
 ];
 
 for (const [name, src] of FAILS) {

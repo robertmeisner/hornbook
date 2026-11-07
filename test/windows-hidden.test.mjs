@@ -34,6 +34,13 @@ function cook(raw) {
 }
 
 // A token is { type: 'id' | 'punct' | 'num' | 'str' | 'tmpl' | 'regex', text | value, line, subs }.
+// Whether a { after this token opens a statement or function body (true) rather than an object literal (false).
+const opensBlock = (prev) => {
+  if (!prev) return true;
+  if (prev.type === 'id') return ['else', 'try', 'finally', 'do'].includes(prev.text);
+  return prev.type === 'punct' && [')', ';', '{', '}', '>'].includes(prev.text);
+};
+
 export function tokenize(src) {
   let i = 0;
   let line = 1;
@@ -49,7 +56,8 @@ export function tokenize(src) {
     if (t.type === 'id') return KEYWORDS_BEFORE_REGEX.has(t.text);
     // A slash after the ) of an if, while, for or with condition starts a regular expression; after any other ) it divides.
     if (t.type === 'punct' && t.text === ')') return t.kwParen === true;
-    if (t.type === 'punct') return ![']', '}'].includes(t.text);
+    if (t.type === 'punct' && t.text === '}') return t.block === true; // a regular expression can follow a block, not an object literal
+    if (t.type === 'punct') return t.text !== ']';
     return false;
   };
 
@@ -85,7 +93,7 @@ export function tokenize(src) {
   const block = (inSub) => {
     const out = [];
     const parens = []; // for each open ( in this block: whether it opens an if, while, for or with condition
-    let depth = 0;
+    const braces = []; // for each open { in this block: whether it opens a statement block rather than an object literal
     while (i < src.length) {
       const c = src[i];
       const d = src[i + 1];
@@ -135,18 +143,16 @@ export function tokenize(src) {
         out.push({ type: 'num', line });
         i = j;
       } else {
-        if (c === '{') depth++;
-        if (c === '}') {
-          if (inSub && depth === 0) {
-            i++;
-            return out;
-          }
-          depth--;
+        if (c === '{') braces.push(opensBlock(out.at(-1)));
+        if (c === '}' && inSub && braces.length === 0) {
+          i++;
+          return out;
         }
         const text = src.startsWith('...', i) ? '...' : c === '?' && d === '.' && !/[0-9]/.test(src[i + 2] ?? '') ? '?.' : c;
         const tok = { type: 'punct', text, line };
         if (text === '(') parens.push(isId(out.at(-1)) && KEYWORDS_BEFORE_PAREN.has(out.at(-1).text));
         if (text === ')') tok.kwParen = parens.pop() === true;
+        if (text === '}') tok.block = braces.pop() === true;
         out.push(tok);
         i += text.length;
       }
@@ -228,11 +234,25 @@ function shadowRanges(toks) {
   const ranges = [];
   const namesIn = (open, close) => {
     const names = new Set();
+    let depth = 0;
+    let inDefault = -1; // the depth at which a default value started, or -1
     for (let m = open + 1; m < close; m++) {
       const t = toks[m];
-      if (isId(t) && !isP(toks[m - 1], '=') && !isP(toks[m - 1], '.') && !isP(toks[m + 1], ':')) names.add(t.text);
+      if (t.type === 'punct') {
+        if (t.text === '(' || t.text === '[' || t.text === '{') depth++;
+        else if (t.text === ')' || t.text === ']' || t.text === '}') {
+          depth--;
+          if (inDefault > depth) inDefault = -1;
+        } else if (t.text === ',' && depth === inDefault) inDefault = -1;
+        else if (t.text === '=' && inDefault === -1) inDefault = depth;
+      } else if (isId(t) && inDefault === -1 && !isP(toks[m - 1], '.') && !isP(toks[m + 1], ':')) names.add(t.text);
     }
     return names;
+  };
+  // The parameter names in order when the list is plain identifiers (no defaults or patterns); otherwise null.
+  const paramList = (open, close) => {
+    const parts = splitTop(toks, open + 1, close);
+    return parts.every(([a, b]) => b - a === 1 && isId(toks[a])) ? parts.map(([a]) => toks[a].text) : null;
   };
   const arrowBody = (from) => {
     if (isP(toks[from], '{')) return { from, to: closeOf(toks, from) };
@@ -250,24 +270,24 @@ function shadowRanges(toks) {
     return { from, to: m - 1 };
   };
   // The range starts at the parameter list, so the parameter names themselves are not uses of the import.
-  const add = (names, from, to) => {
-    if (names.size && to >= from) ranges.push({ from, to, names });
+  const add = (names, from, to, params = null) => {
+    if (names.size && to >= from) ranges.push({ from, to, names, params });
   };
   for (let k = 0; k < toks.length; k++) {
     const t = toks[k];
     if (isId(t, 'function')) {
       const open = isId(toks[k + 1]) ? k + 2 : k + 1;
       const close = isP(toks[open], '(') ? closeOf(toks, open) : -1;
-      if (close >= 0 && isP(toks[close + 1], '{')) add(namesIn(open, close), open, closeOf(toks, close + 1));
+      if (close >= 0 && isP(toks[close + 1], '{')) add(namesIn(open, close), open, closeOf(toks, close + 1), paramList(open, close));
     } else if (isP(t, '(')) {
       const close = closeOf(toks, k);
       if (close < 0) continue;
-      if (isP(toks[close + 1], '=') && isP(toks[close + 2], '>')) add(namesIn(k, close), k, arrowBody(close + 3).to);
+      if (isP(toks[close + 1], '=') && isP(toks[close + 2], '>')) add(namesIn(k, close), k, arrowBody(close + 3).to, paramList(k, close));
       else if (isP(toks[close + 1], '{') && isId(toks[k - 1]) && !NOT_A_METHOD.has(toks[k - 1].text) && !isP(toks[k - 2], '.')) {
-        add(namesIn(k, close), k, closeOf(toks, close + 1)); // a method
+        add(namesIn(k, close), k, closeOf(toks, close + 1), paramList(k, close)); // a method
       }
     } else if (isId(t) && isP(toks[k + 1], '=') && isP(toks[k + 2], '>') && !isP(toks[k - 1], '.')) {
-      add(new Set([t.text]), k, arrowBody(k + 3).to);
+      add(new Set([t.text]), k, arrowBody(k + 3).to, [t.text]);
     }
   }
   return ranges;
@@ -336,15 +356,26 @@ function scanTokens(toks, file) {
       }
     }
   }
-  // A start function may be read only where the file replaces that same member of the module (a patch that restores or
-  // forwards to the original). shortcut: such a file may alias the original and call the alias; the patch is the review
-  // point for that, since the scan does not follow values.
+  // A start function may be read only where the file replaces that same member of the module, and then only into an alias
+  // (checked below). A bare reference to a module object is always a violation.
   const patched = new Set();
   toks.forEach((t, k) => {
     if (isId(t) && N.has(t.text) && isP(toks[k + 1], '.') && isId(toks[k + 2]) && isP(toks[k + 3], '=') && !isP(toks[k + 4], '=')) patched.add(toks[k + 2].text);
   });
   const shadows = shadowRanges(toks);
   const shadowed = (k, name) => shadows.some((r) => r.from <= k && k <= r.to && r.names.has(name));
+  // An alias declared as `const a = ns.start;` for a patched member and not called there: the read is allowed here.
+  const readsAllowed = new Set(); // indexes of the dot in such declarations
+  const aliasDecls = new Set(); // indexes of the alias names
+  const aliases = new Map(); // alias name -> [{ ns, member }]
+  toks.forEach((t, k) => {
+    if (!(isId(t, 'const') || isId(t, 'let') || isId(t, 'var')) || !isId(toks[k + 1]) || !isP(toks[k + 2], '=')) return;
+    const [ns, dot, member] = [toks[k + 3], toks[k + 4], toks[k + 5]];
+    if (!isId(ns) || !N.has(ns.text) || !isP(dot, '.') || !isId(member) || !START.has(member.text) || !patched.has(member.text) || isP(toks[k + 6], '(')) return;
+    readsAllowed.add(k + 4);
+    aliasDecls.add(k + 1);
+    aliases.set(toks[k + 1].text, [...(aliases.get(toks[k + 1].text) ?? []), { ns: ns.text, member: member.text }]);
+  });
 
   const checkMember = (i, line) => {
     const t = toks[i];
@@ -363,7 +394,7 @@ function scanTokens(toks, file) {
     if (!START.has(name)) return;
     if (isP(toks[after], '(')) found.push(callFinding(after, name, line));
     else if (isP(toks[after], '=') && !isP(toks[after + 1], '=')) return; // a patch of the member
-    else if (!patched.has(name)) found.push({ line, what: name, reason: `${name} is read, not called directly`, start: false });
+    else if (!readsAllowed.has(i)) found.push({ line, what: name, reason: `${name} is read, not called directly`, start: false });
   };
   const callFinding = (open, name, line) => ({ line, what: name, reason: optionsVerdict(toks, open), start: true, pos: toks[open].pos });
 
@@ -405,6 +436,27 @@ function scanTokens(toks, file) {
       if (!((isP(prev, '{') || isP(prev, ',')) && isP(next, ':'))) checkMember(k + 1, t.line);
     }
   }
+  // Each use of an alias restores the member (`ns.start = alias`) or forwards the wrapper's three parameters in order
+  // (`alias.call(this, command, args, options)`). shortcut: the forward is accepted for a wrapper with the child_process
+  // signature only; the wrapper's callers are checked where they call it.
+  const enclosingParams = (u) => {
+    let best = null;
+    for (const r of shadows) if (r.params && r.from <= u && u <= r.to && (!best || r.from > best.from)) best = r;
+    return best?.params ?? null;
+  };
+  toks.forEach((t, u) => {
+    if (!isId(t) || !aliases.has(t.text) || aliasDecls.has(u) || isP(toks[u - 1], '.') || isP(toks[u - 1], '?.')) return;
+    const infos = aliases.get(t.text);
+    const restore = isP(toks[u - 1], '=') && !isP(toks[u + 1], '=') && isP(toks[u - 3], '.') && infos.some((x) => x.ns === toks[u - 4]?.text && x.member === toks[u - 2]?.text);
+    let forward = false;
+    const close = isP(toks[u + 1], '.') && isId(toks[u + 2], 'call') && isP(toks[u + 3], '(') ? closeOf(toks, u + 3) : -1;
+    const params = enclosingParams(u);
+    if (close >= 0 && params?.length === 3) {
+      const args = splitTop(toks, u + 4, close);
+      forward = args.length === 4 && args.every(([a, b]) => b - a === 1 && isId(toks[a])) && args.slice(1).every(([a], j) => toks[a].text === params[j]);
+    }
+    if (!restore && !forward) found.push({ line: t.line, what: t.text, reason: `${t.text} is an alias of a child_process start, used other than to restore the member or to forward its options`, start: false });
+  });
   return found;
 }
 
@@ -472,6 +524,11 @@ const FAILS = [
   ['a method named windowsHide after the option', planted(IMPORT_SPAWN, "spawnSync('git', [], { windowsHide: true, windowsHide() {} });")],
   ['a read of a member the file does not patch', planted("import cp from 'node:CHILD_PROCESS';", 'cp.spawn = () => {};', 'const start = cp.spawnSync;', "start('git', []);")],
   ['an outer call of a name a parameter shadows', planted("import { exec } from 'node:CHILD_PROCESS';", "function run(exec) { return exec('x'); }", "exec('git', []);")],
+  ['an alias of a patched start called directly', planted("import cp from 'node:CHILD_PROCESS';", 'const start = cp.spawnSync;', 'cp.spawnSync = () => {};', "start('git', []);")],
+  ['an alias forwarding fewer parameters', planted("import cp from 'node:CHILD_PROCESS';", 'const original = cp.spawnSync;', 'cp.spawnSync = function spawnSync(c, a) { return original.call(this, c, a); };')],
+  ['a start read into a call argument', planted("import cp from 'node:CHILD_PROCESS';", 'cp.spawnSync = () => {};', '[1].map(cp.spawnSync);')],
+  ['a bare reference to the module in a patching file', planted("import cp from 'node:CHILD_PROCESS';", 'cp.spawnSync = () => {};', 'const m = cp;')],
+  ['a start in a parameter default', planted(IMPORT_SPAWN, "function f(x = spawnSync('git', [])) {}")],
 ];
 const PASSES = [
   ['a multi-line call with the option last', planted(IMPORT_SPAWN, "spawnSync(\n  'git',\n  ['status'],\n  {\n    cwd: '.',\n    windowsHide: true,\n  },\n);")],
@@ -487,6 +544,8 @@ const PASSES = [
   ['a start inside a substitution with the option', planted(IMPORT_SPAWN, "const t = `${spawnSync('git', [], { windowsHide: true }).status}`;")],
   ['a patch of the namespace', planted("import cp from 'node:CHILD_PROCESS';", 'cp.spawnSync = () => ({});')],
   ['a patch that forwards the original', planted("import cp from 'node:CHILD_PROCESS';", 'const original = cp.spawnSync;', 'cp.spawnSync = function spawnSync(c, a, o) { return original.call(this, c, a, o); };')],
+  ['a regular expression after a block', planted(IMPORT_SPAWN, "if (true) {} /spawnSync('git', [])/.test('');")],
+  ['a parameter default that starts a call with the option', planted(IMPORT_SPAWN, "function f(x = true ? spawnSync('git', [], { windowsHide: true }) : null) {}")],
   ['a non-start member read', planted("import cp from 'node:CHILD_PROCESS';", 'const c = cp.ChildProcess;')],
   ['a regular expression after an if condition', planted(IMPORT_SPAWN, "if (true) /spawnSync('git', [])/ .test('');")],
   ['a getter named windowsHide before the option', planted(IMPORT_SPAWN, "spawnSync('git', [], { get cwd() { return '.'; }, windowsHide: true });")],

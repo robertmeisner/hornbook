@@ -208,7 +208,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 export function processStart(pid) {
   const r = process.platform === 'win32'
     ? spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`], { encoding: 'utf8', timeout: 30_000, windowsHide: true })
-    : spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 30_000 });
+    : spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
   return (r.status === 0 && r.stdout.trim()) || null;
 }
 let own; // this process's start time, read once: the claims it writes carry it

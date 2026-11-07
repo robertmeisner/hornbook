@@ -384,7 +384,7 @@ const claimFor = (p, n) => path.join(p, '.harness/retrospective', `final-gate-fa
 const claimOf = (pid) => JSON.stringify({ pid, at: '2026-11-05T10:00:00.000Z' });
 const gateFinding = { cause: 'final-gate-failed', title: 'The final gate of a run failed', summary: 'A run ended with its final gate failed.', repro: 'Run a final gate that fails.' };
 const always = { retrospective: 'always', file_to: 'project' };
-const DEAD = spawnSync(process.execPath, ['-e', '0']).pid;
+const DEAD = spawnSync(process.execPath, ['-e', '0'], { windowsHide: true }).pid;
 // Two runs with the cause: the evidence that makes it file.
 function twoRuns(p) {
   appendFriction(p, [{ kind: 'run', cause: 'final-gate-failed', evidence: 'a', at: 'x', detail: 'd' }, { kind: 'run', cause: 'final-gate-failed', evidence: 'b', at: 'y', detail: 'd' }]);
@@ -486,7 +486,7 @@ test('an interrupted attempt leaves its claim and its pending judgement: the ret
       require('fs').writeFileSync(f, JSON.stringify({ pending: true, pid: process.pid, at: new Date().toISOString(), until: '2099-01-01T00:00:00.000Z' }));
       process.exit(3);
     } }))`;
-  assert.equal(spawnSync(process.execPath, ['-e', script]).status, 3);
+  assert.equal(spawnSync(process.execPath, ['-e', script], { windowsHide: true }).status, 3);
   assert.equal(JSON.parse(fs.readFileSync(claimFor(p, 1), 'utf8')).pid !== process.pid, true);
   const task = runner();
   assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, jev: true, runTask: task }), filed('DH-101'));
@@ -767,14 +767,28 @@ const withoutWorkflows = (dir) => {
 };
 const releaseOf = (r) => JSON.parse(fs.readFileSync(path.join(r.dir, 'release.json'), 'utf8'));
 
-test('a Jev switch without a workflows component keeps the legacy content (no marker, same content) and release.json carries the configured switch', async () => {
+test('a new Jev release without a workflows component writes the marker and records jev true; the legacy layout keeps the earlier content', async () => {
   const dirOn = withoutWorkflows(fixture(undefined, true));
   const dirOff = withoutWorkflows(fixture(undefined));
   const on = await buildRelease(dirOn, { outDir: path.join(dirOn, 'out'), recovery: true });
   const off = await buildRelease(dirOff, { outDir: path.join(dirOff, 'out'), recovery: true });
-  assert.equal(fs.existsSync(path.join(on.dir, JEV_MARKER)), false);
+  assert.equal(fs.existsSync(path.join(on.dir, JEV_MARKER)), true);
   assert.equal(releaseOf(on).jev, true);
-  assert.equal(releaseOf(on).content, releaseOf(off).content);
+  assert.notEqual(releaseOf(on).content, releaseOf(off).content);
+  // recoverRelease's second try: the legacy layout writes no marker here, so its content is the one the earlier build recorded.
+  const legacy = await buildRelease(dirOn, { outDir: path.join(dirOn, 'legacy'), recovery: true, legacy: true });
+  assert.equal(fs.existsSync(path.join(legacy.dir, JEV_MARKER)), false);
+  assert.equal(releaseOf(legacy).content, releaseOf(off).content);
+});
+
+test('a release installed without a jev field, whose marker is hashed, records Jev on', async () => {
+  const found = await installed(fixture(undefined, true));
+  const release = releaseOf(found);
+  delete release.jev;
+  writeJson(path.join(found.dir, 'release.json'), release);
+  const read = readRelease(found.p, found.id);
+  assert.equal(read.mismatch, undefined);
+  assert.equal(releaseJev(read.dir, read.release), true);
 });
 
 // Builds the fixture's manifest and installs the release in a new project, as hb does after a build.

@@ -72,16 +72,12 @@ export function valuesOf(file, { includes = true } = {}) {
   return out;
 }
 
-// The values of each file they are written in: a file that is read through another one's includes is counted once.
+// The values each file holds itself. Git reads a file included twice once per include, so the files are found through the
+// includes read, and each is read again without them: one set of lines per file, and a repeat is not a duplicate line.
 export function valuesByOrigin(files) {
-  const byOrigin = new Map();
-  for (const file of files) {
-    const entries = valuesOf(file);
-    const fresh = new Set(entries.map((e) => e.origin).filter((o) => !byOrigin.has(o)));
-    for (const o of fresh) byOrigin.set(o, []);
-    for (const e of entries) if (fresh.has(e.origin)) byOrigin.get(e.origin).push(e.value);
-  }
-  return byOrigin;
+  const origins = new Map();
+  for (const file of files) for (const e of valuesOf(file)) origins.set(folderKey(e.origin), e.origin);
+  return new Map([...origins.values()].map((o) => [o, valuesOf(o, { includes: false }).map((e) => e.value)]));
 }
 
 // Refuses, before Archon starts, a folder listed twice across the personal files and the files they include, or an empty

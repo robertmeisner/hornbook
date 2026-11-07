@@ -12,6 +12,7 @@ import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { DEEPSEEK, deepseekRelease } from './models.mjs';
 import { ledgerProblems, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceFiles, verifyReused } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
+import { fileSuggestions } from './suggestions.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
 
@@ -669,6 +670,9 @@ export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollM
 // Writes the run's step rows under the record lock; the error, if any, is returned for the retrospective to report.
 const stepRows = (project, record) => { try { recordSteps(project, record); return null; } catch (err) { return err; } };
 
+// A run whose record is final: suggestions are collected only then, never for a paused, cancelled or running run.
+export const finalRun = (record) => record.status === 'completed' || record.status === 'failed';
+
 // The one path that verifies a finished run and records its receipts, for hb run, --check and --wait. It runs under the
 // run's record lock, so concurrent calls record once: the second one verifies and writes a batch that adds nothing.
 async function verifyAndRecord(project, runId, workflow, { actor, trustedId, records = true, digest, lock, filingExec } = {}) {
@@ -686,7 +690,12 @@ async function verifyAndRecord(project, runId, workflow, { actor, trustedId, rec
     return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record) };
   }, lock);
   // A step row that could not be written is the retrospective's failure; the verdict and receipts above stand.
-  return retro ? { ...result, retrospective: stepsError ? failedRetrospective(stepsError) : afterRun(project, { record, runTask: filer(project, filingExec) }) } : result;
+  // Suggestions follow the same rule: only a final run is read, and their failure never changes the verdict.
+  return retro ? {
+    ...result,
+    retrospective: stepsError ? failedRetrospective(stepsError) : afterRun(project, { record, runTask: filer(project, filingExec) }),
+    suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null,
+  } : result;
 }
 
 // Today's spend of this project against the active release's daily limits, for hb doctor.

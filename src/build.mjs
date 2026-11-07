@@ -401,10 +401,9 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
   // for every Jev release; the legacy layout (recoverRelease's second try) writes it only with a workflows component, as releases
   // built before this did, so their content hashes the same.
   const jev = manifest.jev === true;
-  // The retrospective setting is part of the content: a release that differs only by it is another release, so upgrade and
-  // recovery see the change. Written only when it is set: a Jev-only release keeps the files it had before this file existed, so
-  // recovery rebuilds its content, and the Jev switch is hashed by its marker (project.mjs releaseJev).
-  if (manifest.improvement !== undefined) writeJson(path.join(tmp, SETTINGS_FILE), { improvement: manifest.improvement, jev });
+  // The settings file hashes the retrospective setting and the Jev switch, Jev off included, so release.json cannot change either
+  // unseen. The legacy layout (recoverRelease's second try) writes it only when the manifest sets an improvement, as before.
+  if (!legacy || manifest.improvement !== undefined) writeJson(path.join(tmp, SETTINGS_FILE), { improvement: manifest.improvement ?? null, jev });
   if (jev && (workflows || !legacy)) writeJson(path.join(tmp, JEV_MARKER), { enabled: true });
   // Only with pins: a base that moves changes this file, so it changes the release, even when no installed file does.
   if (lock.bases) writeJson(path.join(tmp, BASES_FILE), lock.bases);

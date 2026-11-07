@@ -73,6 +73,8 @@ By default the policy tells every agent to write task text, reviews, records, co
 
 Short rules that every agent and workflow step must receive go in `policy.append` in `harness.json`. The project's own working instructions go in a committed `AGENTS.md`, with a `CLAUDE.md` that imports it (`@AGENTS.md`); `hb doctor` warns when no `AGENTS.md` or `CLAUDE.md` is committed, because workflow worktrees and other machines only see committed files. `hb` never writes either file.
 
+To build on a shared harness kept in git, name it in `extends` as `git:owner/repo@1.2` (or `git:<URL>@1.2`, or `git:<absolute path>@1.2` for a local repository). `@1.2` is the newest stable 1.2.x tag, as git components read a version; with no version it is the newest stable tag, or HEAD when there is none. A `//<folder>` after the version reads that folder's harness.json, as in `git:owner/repo@0.12//profiles/default`. Each pin is written under `bases` in `harness.lock.json` at its exact commit, so every machine gets the same version. A relative path, a range such as `^1.2`, and a URL with a token, password, query string or fragment are refused; sign in through git's credential helper or an SSH key. See [Making it yours](docs/guide.md#making-it-yours).
+
 `testBudget` sets time budgets that are only reported, never enforced: `suiteSeconds` for each check (240 by default) and `fileSeconds` for each Node test file (off by default, `null`; for Node's built-in test runner without its own `--test-reporter`). The verify step prints `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s` for each one over its budget.
 
 To run some workflow steps on another provider, model or effort, add an optional `workflow-models.yaml` next to `harness.json`, with one `key: value` per line:
@@ -121,7 +123,7 @@ hb doctor
 hb uninstall
 ```
 
-`hb update` re-resolves remote versions and prints the lock diff. `hb uninstall` removes harness-owned content, keeps files you edited and reports them, and leaves `harness.json` and the lock.
+`hb update` re-resolves remote versions and the pins of any `git:` bases, and prints the lock diff, with `~ <reference> <old> -> <new>` for a base that moved; `hb update <component>` leaves the bases at their pins. `hb uninstall` removes harness-owned content, keeps files you edited and reports them, and leaves `harness.json` and the lock.
 
 `hb doctor` also lists the Archon projects whose folder is missing or lies in a temporary folder, the leftovers of probe and scratch runs, with the action for each: remove it in the Archon Web UI, and give the run that registered it its own `ARCHON_HOME`.
 

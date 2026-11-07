@@ -1,5 +1,5 @@
 // Evidence for hb doctor: what each Claude step of a run did with its shell calls, counted from the step's own transcript
-// records. Only counts, node, tool and skill names and session ids leave this module; no prompt, command or output text does.
+// records. Only counts, node, tool and skill names leave this module; no prompt, command, output text or session id does.
 import fs from 'node:fs';
 import path from 'node:path';
 import { exists, readJson, userHome } from './util.mjs';
@@ -134,17 +134,18 @@ export function countStep(rows, skills = []) {
   return counts;
 }
 
-// Reads every session of a node; a missing or unreadable one makes the whole node unreadable, and its lines become warnings.
-function readSessions(ids, folder, warnings) {
+// Reads every session of a node, labelled for its warnings; a missing or unreadable one makes the whole node unreadable.
+// The first problem is returned. Warnings name the transcript by its label, never by session id.
+function readSessions(ids, folder, warnings, label) {
   let rows = [];
-  let missing = false;
+  let problem = null;
   for (const id of ids) {
     const t = readTranscript(folder, id);
-    if (t.problem) { warnings.push(`transcript of session ${id} is ${t.problem}`); missing = true; continue; }
-    if (t.skipped) warnings.push(`${t.skipped} unreadable line(s) skipped in the transcript of session ${id}`);
+    if (t.problem) { warnings.push(`${label} is ${t.problem}`); problem ??= t.problem; continue; }
+    if (t.skipped) warnings.push(`${t.skipped} unreadable line(s) skipped in the ${label}`);
     rows = rows.concat(t.rows);
   }
-  return missing ? null : rows;
+  return problem ? { problem } : { rows };
 }
 
 // One Claude step. Its boundary is known only when its own records can be told apart: a fresh session's are all its own, and
@@ -160,13 +161,13 @@ export function stepRead(nodeId, steps, folder, skills) {
   if (step.origin === 'resumed') {
     const from = step.resumeFrom ? steps[step.resumeFrom] : null;
     if (!from?.sessionIds?.length) return unknown('source-unrecorded', 'source node not recorded');
-    const srcRows = readSessions(from.sessionIds, folder, warnings);
-    if (!srcRows) return unknown('source-missing', `source transcript of ${step.resumeFrom} is missing`);
-    source = { uuids: new Set(srcRows.map((r) => r.uuid).filter(Boolean)), toolIds: new Set(srcRows.flatMap(toolIdsOf)) };
+    const src = readSessions(from.sessionIds, folder, warnings, `source transcript of ${step.resumeFrom}`);
+    if (src.problem) return unknown('source-missing', `source transcript of ${step.resumeFrom} is ${src.problem}`);
+    source = { uuids: new Set(src.rows.map((r) => r.uuid).filter(Boolean)), toolIds: new Set(src.rows.flatMap(toolIdsOf)) };
   } else if (step.origin !== 'fresh') return unknown('origin-unrecorded', `session origin is ${step.origin}`);
-  const rows = readSessions(step.sessionIds, folder, warnings);
-  if (!rows) return unknown('transcript-missing', 'transcript missing');
-  return { ...base, boundary: 'known', counts: countStep(ownRows(rows, source), skills) };
+  const own = readSessions(step.sessionIds, folder, warnings, 'transcript');
+  if (own.problem) return unknown('transcript-missing', `transcript ${own.problem}`);
+  return { ...base, boundary: 'known', counts: countStep(ownRows(own.rows, source), skills) };
 }
 
 // The current verdict of a run is the verdict of its last line in file order that carries one.
@@ -205,11 +206,13 @@ export function readRunRecord(artifacts) {
   try { return readJson(path.join(artifacts, 'run-record.json'), null); } catch { return null; }
 }
 
+export const NO_PASSED = 'no passed run on this release';
+
 // One workflow's evidence: a problem with no step lines, or the run and its step reads. Never falls back to an older run.
 export function workflowEvidence({ workflow, release, lines, malformed, home, skills }) {
   if (malformed) return { workflow, problem: `runs.jsonl has ${malformed} unreadable line(s); the latest passed run cannot be told` };
   const line = latestPassed(lines, release, workflow);
-  if (!line) return { workflow, problem: 'no passed run on this release' };
+  if (!line) return { workflow, problem: NO_PASSED };
   const record = readRunRecord(line.artifacts);
   if (!record) return { workflow, run: line.run, problem: 'run record missing' };
   if (record.run !== line.run || record.verdict !== 'passed') return { workflow, run: line.run, problem: 'run record disagrees' };
@@ -219,13 +222,13 @@ export function workflowEvidence({ workflow, release, lines, malformed, home, sk
 }
 
 // RTK counts as exercised only when a counted step has a rewrite; otherwise the first reason that holds, in this order.
+// A selected run whose record is missing or disagrees is a missing record; a workflow with no passed run is not.
+// A run with no Claude step counts no step, so it falls to "no rewrite".
 export function rtkExercised(evidence) {
   const reads = evidence.flatMap((e) => e.steps ?? []);
   if (reads.some((r) => r.boundary === 'known' && r.counts.rewritten > 0)) return { value: 'yes' };
-  // A run without a usable record has no steps, so it does not count as a record read.
-  if (!evidence.some((e) => e.steps)) return { value: 'no', reason: 'no run record' };
+  if (evidence.some((e) => !e.steps && e.problem !== NO_PASSED) || !evidence.some((e) => e.steps)) return { value: 'no', reason: 'no run record' };
   if (reads.some((r) => r.code === 'transcript-missing')) return { value: 'no', reason: 'no transcript' };
   if (reads.some((r) => r.boundary === 'unknown')) return { value: 'no', reason: 'boundary unknown' };
-  if (!reads.some((r) => r.boundary === 'known')) return { value: 'no', reason: 'no Claude step' };
   return { value: 'no', reason: 'no rewrite' };
 }

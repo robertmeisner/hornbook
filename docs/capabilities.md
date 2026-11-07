@@ -1,6 +1,6 @@
 # Capabilities
 
-Environment tested: Windows 11, Node 24, Claude Code 2.1.312, Codex CLI 0.165.0, Archon 0.13.2, RTK 1.1.0 (`rtk-oss`) and 0.48.0 (user install).
+Environment tested: Windows 11, Node 24, Claude Code 2.1.312, Codex CLI 0.165.0, Archon 0.13.2, RTK 1.1.0 (`rtk-oss`, pinned download, and a WinGet build of 1.1.0 on PATH, which the user's Claude hook runs).
 
 ## Support matrix
 
@@ -44,7 +44,7 @@ Environment tested: Windows 11, Node 24, Claude Code 2.1.312, Codex CLI 0.165.0,
 | Lean code | Guided | Ponytail skill and hooks; review node | Review findings |
 | Quiet tools | Guided, partly Enforced | Policy; `read-guard` on Claude; gate logs to artifacts | `read-guard` test |
 | RTK command rewriting, Claude | Enforced | User-level `rtk hook claude`, fails open | Existing hook; `rtk gain` |
-| RTK rewrites of piped shell calls, Claude steps | Measured, not enforced | `hb doctor` step lines count rewritten calls and piped calls with a rewritten part from each step's own transcript. Run 51e898c4 (DH-14 implement): 21 of 80 piped calls had a rewritten part, all partly, none fully. The RTK row names the version the user's hook runs, 0.48.0 on PATH here | `hb doctor` step lines and RTK row; `doctor-evidence` tests |
+| RTK rewrites of piped shell calls, Claude steps | Measured, not enforced | `hb doctor` step lines count rewritten calls and piped calls with a rewritten part from each step's own transcript. Run 51e898c4 (DH-14), recounted 2026-11-07: implement had 80 piped calls, 1 with a rewritten part (partly); fix-r1 had 37, 1 with a rewritten part (partly). The RTK row names the version the user's hook runs, 1.1.0 on PATH here; the builds differ (decision record) | `hb doctor` step lines and RTK row; `doctor-evidence` tests |
 | Skill rules in prompts | Enforced for inlined steps | `{{skill-rules:NAME}}` inlines the rules of implement, fix and review; plan and groom draft keep their `skills` lists | `skill-text` tests; release build fails on a missing or unlisted skill |
 | RTK command rewriting, Codex through Archon | Unavailable | Hooks need per-hash trust that Archon cannot grant | Decision record |
 | Design review, fresh context | Enforced | `context: fresh`, `mutates_checkout: false` | Run transcripts |

@@ -105,7 +105,7 @@ You need:
 
    - `shell`: Bash calls. `rewritten`: calls whose command RTK's Claude hook changed.
    - `piped`: calls with a `|` outside quotes. `rewritten part`: piped calls where RTK changed at least one pipeline command; `of which partly`: those where some pipeline commands stayed as written. `raw`: piped calls with no change. `alignment unknown`: RTK changed the shape of the pipeline, so its parts cannot be paired.
-   - `unmatched hook`: hook records that belong to no call of the step. `skills`: the names of the skills the step called; a Skill input that is not a plain name is counted as `other skill calls` and not shown.
+   - `unmatched hook`: hook records that belong to no call of the step. `skills`: the skills the step called, by the name it used: a plain name or one namespace (`plugin:name`) is shown; any other Skill input is counted as `other skill calls` and not shown.
 
    A resumed step counts only the records it wrote itself. A missing or unreadable source transcript, or a missing or unreadable own transcript, gives `boundary unknown`; the reason is a warning, not an error. A Codex step reads `not measured`, because Codex steps run no Claude hook. A skipped step reads `not run`.
 

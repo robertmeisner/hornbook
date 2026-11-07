@@ -83,7 +83,8 @@ export function pipedKind(original, updated) {
   return changed === pairs.length ? 'fully' : 'partly';
 }
 
-const SAFE_SKILL = /^[A-Za-z0-9._-]{1,64}$/;
+// A plain name or one namespace (plugin:name); a name with more parts, spaces or other text is not shown.
+const SAFE_SKILL = /^[A-Za-z0-9._-]{1,64}(:[A-Za-z0-9._-]{1,64})?$/;
 
 // Counts over one node's own records. Each tool call counts once by its id, however many later records repeat it.
 export function countStep(rows) {
@@ -96,7 +97,7 @@ export function countStep(rows) {
       if (b.type !== 'tool_use' || !b.id) continue;
       owned.add(b.id);
       if (b.name === 'Bash') bash.set(b.id, String(b.input?.command ?? ''));
-      if (b.name === 'Skill') skillCalls.set(b.id, String(b.input?.skill ?? '').replace(/^.*:/, ''));
+      if (b.name === 'Skill') skillCalls.set(b.id, String(b.input?.skill ?? ''));
     }
   }
   // Only RTK's own rewrites count; other PreToolUse hooks on a shell call are matched and ignored.
@@ -128,7 +129,7 @@ export function countStep(rows) {
       else counts.fully++;
     }
   }
-  // A name is shown only in its plain form; any other Skill input is counted, never echoed.
+  // A name is shown as the call made it, plain or namespaced; any other Skill input is counted, never echoed.
   for (const name of skillCalls.values()) {
     if (!SAFE_SKILL.test(name)) counts.otherSkillCalls++;
     else if (!counts.skills.includes(name)) counts.skills.push(name);

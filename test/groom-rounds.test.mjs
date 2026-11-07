@@ -26,7 +26,7 @@ function gate(cwd, args, caller = {}, input = '') {
   delete env.WORKFLOW_ID;
   delete env.ARCHON_NODE_EXECUTION;
   Object.assign(env, caller);
-  return spawnSync(process.execPath, [GATE, ...args], { cwd, env, input, encoding: 'utf8' });
+  return spawnSync(process.execPath, [GATE, ...args], { cwd, env, input, encoding: 'utf8', windowsHide: true });
 }
 const as = (node, run = 'run1') => ({ WORKFLOW_ID: run, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: run, path: node }) });
 
@@ -141,7 +141,7 @@ test('gate save-review numbers the file by its round and refuses repeats, gaps a
 
 test('the gate tests pass inside a node that already has caller variables set', { skip: process.env.HB_NESTED === '1' }, () => {
   const env = { ...process.env, HB_NESTED: '1', WORKFLOW_ID: 'x', ARCHON_NODE_EXECUTION: '{"runId":"x","path":"verify"}' };
-  const res = spawnSync(process.execPath, ['--test', path.join(import.meta.dirname, 'groom-rounds.test.mjs')], { cwd: repoRoot, env, encoding: 'utf8' });
+  const res = spawnSync(process.execPath, ['--test', path.join(import.meta.dirname, 'groom-rounds.test.mjs')], { cwd: repoRoot, env, encoding: 'utf8', windowsHide: true });
   assert.equal(res.status, 0, res.stdout.slice(-3000));
 });
 
@@ -275,7 +275,7 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
     return verifyRun(p, runId, 'harness-groom');
   };
   const sh = (...a) => {
-    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: p, encoding: 'utf8' });
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: p, encoding: 'utf8', windowsHide: true });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim();
   };

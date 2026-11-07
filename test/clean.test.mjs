@@ -17,7 +17,7 @@ const key = (p) => { const r = path.resolve(p); return process.platform === 'win
 const runId = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 // Creates or moves local branches in one git process: [[name, commit or revision], ...].
 const setBranches = (dir, list) => execFileSync('git', ['update-ref', '--stdin'], { cwd: dir, input: list.map(([b, c]) => `update refs/heads/${b} ${c}
-`).join('') });
+`).join(''), windowsHide: true });
 
 // One HB_HOME for every fixture: the fake Archon (a copy of node under tools/archon that loads SHIM) is copied once,
 // and each fixture's bare origin lives under its remotes/ folder.
@@ -36,9 +36,9 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
   if (args[0] !== 'complete') process.exit(2);
   fs.appendFileSync(path.join(root, 'calls.jsonl'), JSON.stringify(args) + '\\n');
   if (fs.existsSync(path.join(root, 'complete-refuses'))) { process.stderr.write('refused by the fake\\n'); process.exit(1); }
-  const block = execFileSync('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8' }).split(/\\n\\n/).find((b) => b.includes('\\nbranch refs/heads/' + args[1]));
-  execFileSync('git', ['worktree', 'remove', block.split('\\n')[0].slice(9)]);
-  execFileSync('git', ['update-ref', '-d', 'refs/heads/' + args[1]]);
+  const block = execFileSync('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8', windowsHide: true }).split(/\\n\\n/).find((b) => b.includes('\\nbranch refs/heads/' + args[1]));
+  execFileSync('git', ['worktree', 'remove', block.split('\\n')[0].slice(9)], { windowsHide: true });
+  execFileSync('git', ['update-ref', '-d', 'refs/heads/' + args[1]], { windowsHide: true });
   process.exit(0);
 }
 `);
@@ -130,7 +130,7 @@ function testEnv(f, extra = {}) {
 
 // The CLI, for the end-to-end cases: exit codes, the printed listing and --json.
 function hb(f, args, extra) {
-  const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'clean', ...args, '--project', f.project], { encoding: 'utf8', env: testEnv(f, extra) });
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'clean', ...args, '--project', f.project], { encoding: 'utf8', env: testEnv(f, extra), windowsHide: true });
   let out = null;
   try { out = JSON.parse(r.stdout); } catch { /* not JSON */ }
   return { ...r, out };

@@ -22,7 +22,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exitCode = 1;
   }
   if (active !== undefined) {
-    const res = spawnSync(process.execPath, suiteArgs({ cores: os.availableParallelism(), active }), { stdio: 'inherit' });
+    const res = spawnSync(process.execPath, suiteArgs({ cores: os.availableParallelism(), active }), { stdio: 'inherit', windowsHide: true });
     process.exitCode = exitCodeOf(res);
   }
 }

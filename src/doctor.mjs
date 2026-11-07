@@ -16,7 +16,7 @@ function backlogReport(project) {
   const calls = [['list', '--json'], ['who', '--json', '--no-fetch'], ['verify', '--ref', 'origin/hb/backlog', '--json']];
   const results = [];
   for (const args of calls) {
-    const result = spawnSync(process.execPath, [script, ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: path.resolve(project) } });
+    const result = spawnSync(process.execPath, [script, ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: path.resolve(project) }, windowsHide: true });
     const error = (result.stderr || result.error?.message || '').trim().split(/\r?\n/)[0];
     if (args[0] === 'list' && result.status !== 0 && /no ledger:/i.test(error)) return { state: 'no ledger' };
     if (result.error || (result.status !== 0 && args[0] !== 'verify')) return { state: 'unavailable', reason: error || `process failed: ${args[0]}` };

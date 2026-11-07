@@ -21,7 +21,7 @@ function mkRepo() {
   fs.mkdirSync(out);
   const marker = path.join(side, 'marker').replace(/\\/g, '/');
   const git = (...a) => {
-    const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8' });
+    const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8', windowsHide: true });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim();
   };
@@ -37,7 +37,7 @@ function mkRepo() {
   // Without an override in the caller's environment, the gate reads the count from this checkout.
   const env = { ...process.env };
   delete env.HB_ACTIVE_BUILDS;
-  const gate = (override, ...a) => spawnSync(process.execPath, [GATE, 'checks', out, ...a], { cwd: repo, encoding: 'utf8', env: { ...env, ...(override !== undefined && { HB_ACTIVE_BUILDS: override }) } });
+  const gate = (override, ...a) => spawnSync(process.execPath, [GATE, 'checks', out, ...a], { cwd: repo, encoding: 'utf8', env: { ...env, ...(override !== undefined && { HB_ACTIVE_BUILDS: override }) }, windowsHide: true });
   const marked = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : null);
   const entries = () => JSON.parse(fs.readFileSync(path.join(out, 'checks.json'), 'utf8'));
   return { repo, out, setConfig, gate, marked, entries };

@@ -78,7 +78,7 @@ test('the fix reads the task\'s range, repairs only a defect a merge resolution 
 
 // --- ranges and merge walk on git ---
 
-const git = (repo, ...a) => execFileSync('git', [...CONFIG, ...a], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const git = (repo, ...a) => execFileSync('git', [...CONFIG, ...a], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const writer = (repo) => (file, text) => fs.writeFileSync(path.join(repo, file), text);
 const committer = (repo) => (msg) => { git(repo, 'add', '-A'); git(repo, 'commit', '-qm', msg); return git(repo, 'rev-parse', 'HEAD'); };
 
@@ -123,7 +123,7 @@ function scenario() {
   const commit = committer(repo);
   // A merge of the integration branch; `resolved` is what the conflicted file holds after the resolution.
   const mergeIntegration = (resolved) => {
-    spawnSync('git', [...CONFIG, 'merge', '--no-ff', '--no-commit', `origin/${INTEGRATION}`], { cwd: repo, encoding: 'utf8' });
+    spawnSync('git', [...CONFIG, 'merge', '--no-ff', '--no-commit', `origin/${INTEGRATION}`], { cwd: repo, encoding: 'utf8', windowsHide: true });
     if (resolved !== undefined) write('shared.txt', resolved);
     return commit('merge the integration branch');
   };

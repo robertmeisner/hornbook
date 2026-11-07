@@ -81,7 +81,7 @@ test('hb build prints the session fallbacks, also when the build is unchanged', 
   const dir = project('default: claude/opus high\nharness-task.fix: codex/gpt-6.1-sol high\n');
   const env = { ...process.env, HB_HOME: process.env.HB_HOME };
   for (const unchanged of [false, true]) {
-    const r = spawnSync(process.execPath, [path.join(REPO, 'bin/hb.mjs'), 'build', '--project', dir], { encoding: 'utf8', env });
+    const r = spawnSync(process.execPath, [path.join(REPO, 'bin/hb.mjs'), 'build', '--project', dir], { encoding: 'utf8', env, windowsHide: true });
     assert.equal(r.status, 0, r.stderr);
     const out = JSON.parse(r.stdout);
     assert.equal(out.unchanged, unchanged);

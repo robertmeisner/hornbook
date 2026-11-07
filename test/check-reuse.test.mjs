@@ -23,7 +23,7 @@ function mkRepo() {
   // Forward slashes and plain quotes behave the same under cmd.exe and sh.
   const marker = path.join(side, 'marker').replace(/\\/g, '/');
   const git = (...a) => {
-    const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8' });
+    const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8', windowsHide: true });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim();
   };
@@ -39,7 +39,7 @@ function mkRepo() {
   // The count comes from this repo's checkout (none here), not from a build's HB_ACTIVE_BUILDS.
   const env = { ...process.env };
   delete env.HB_ACTIVE_BUILDS;
-  const gate = (...a) => spawnSync(process.execPath, [GATE, 'checks', out, ...a], { cwd: repo, encoding: 'utf8', env });
+  const gate = (...a) => spawnSync(process.execPath, [GATE, 'checks', out, ...a], { cwd: repo, encoding: 'utf8', env, windowsHide: true });
   const marks = () => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').length : 0);
   const entries = () => JSON.parse(fs.readFileSync(path.join(out, 'checks.json'), 'utf8'));
   return { repo, out, config, git, gate, marks, entries, setConfig, write };

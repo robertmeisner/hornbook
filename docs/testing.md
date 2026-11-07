@@ -17,6 +17,7 @@ In this repository only files named `*.test.mjs` under `test/` are tests: `npm t
   - `setup(n)` is `makeProject()` plus `init` and `n` refined tasks `DH-1` to `DH-n`.
   - `snapshot(name, build)` runs `build()` once per name in the test-file process and returns a fresh copy for every call, with the remote URL and backlog worktrees moved into the copy.
   - `fixtures` names the common states, each a snapshot built from the one before: `tasks(n)`, `ready()`, `claimed()` and `at(stage)`.
+- **Process starts** in a test pass `windowsHide: true`, so no console window opens on Windows; `test/windows-hidden.test.mjs` checks every start in the code and fails one that does not.
 - **test/count-git.mjs** counts git processes: run the task script as `node --import <file URL of count-git.mjs> task.mjs ...` with `HB_TEST_GIT_LOG` naming a file, and it appends one JSON line per git process.
 - **test/fixtures/** holds fixed inputs, golden outputs and launcher scripts: `archon/`, `backlogmd/`, `groom-6ae7aef1/`, `jev/` and `models/`.
 

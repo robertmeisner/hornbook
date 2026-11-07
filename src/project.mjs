@@ -19,8 +19,11 @@ const BLOCK_START = '# >>> dev-harness (managed, regenerated on activation)';
 const BLOCK_END = '# <<< dev-harness';
 const OWN_ROOTS = (rel) => rel.match(/^(\.claude\/skills\/[^/]+|\.agents\/skills\/[^/]+|\.archon\/workflows\/harness|\.harness\/bin|\.harness\/rules\/[^/]+)\//)?.[1];
 
+// The project folder a surface's skills live in: claude's own, and .agents/skills for every other surface (codex, agents).
+const skillFolder = (surface) => (surface === 'claude' ? '.claude/skills' : '.agents/skills');
+
 function userSkillHash(surface, name) {
-  const dir = path.join(userHome(), surface === 'claude' ? '.claude/skills' : '.agents/skills', name);
+  const dir = path.join(userHome(), skillFolder(surface), name);
   return exists(dir) ? treeHash(fs.realpathSync(dir)) : null;
 }
 
@@ -40,12 +43,11 @@ function desiredFiles(release, dir, { reuse = true } = {}) {
     const src = path.join(dir, 'skills', name);
     const hash = treeHash(src);
     for (const surface of s.surfaces) {
-      const base = surface === 'claude' ? '.claude/skills' : '.agents/skills';
       if (reuse && s.reuse && userSkillHash(surface, name) === hash) {
         reused[`${surface}:${name}`] = hash;
         continue;
       }
-      add(`${base}/${name}`, `skills/${name}`);
+      add(`${skillFolder(surface)}/${name}`, `skills/${name}`);
     }
   }
   return { files, reused };
@@ -255,8 +257,11 @@ export function ledgerProblems(release, dir, ledger) {
   }
   for (const rel of want.keys()) {
     if (Object.hasOwn(ledger.files ?? {}, rel) || Object.hasOwn(ledger.preexisting ?? {}, rel)) continue;
-    const m = rel.match(/^\.(claude|agents)\/skills\/([^/]+)\//);
-    if (!m || !Object.hasOwn(reused, `${m[1]}:${m[2]}`)) out.add(rel);
+    // A copy is reused under the surface that owns its folder, so a codex copy in .agents/skills is codex:<name>.
+    const m = rel.match(/^(\.(?:claude|agents)\/skills)\/([^/]+)\//);
+    const s = m && Object.hasOwn(release.skills ?? {}, m[2]) ? release.skills[m[2]] : null;
+    const surface = s?.surfaces.find((x) => skillFolder(x) === m[1]);
+    if (!surface || !Object.hasOwn(reused, `${surface}:${m[2]}`)) out.add(rel);
   }
   // The built-in guide's files are required whatever the release folder holds: its folder is outside the content hash,
   // so a folder that lost them would otherwise pass, and so would a ledger that omits them.
@@ -383,10 +388,12 @@ export function surfaceFiles(project, ledger = readLedger(project)) {
   return [...new Set(['.archon/workflows/harness', '.harness/bin', ...rules, ...skills, ...owned])].flatMap((r) => walk(path.join(project, r), new Set()).map((f) => `${r}/${f}`));
 }
 
+// One line per reused copy that changed or went missing; hb apply writes the release's own copy into the project.
 export function verifyReused(ledger) {
   return Object.entries(ledger.reused).flatMap(([key, hash]) => {
     const [surface, name] = key.split(':');
-    return userSkillHash(surface, name) !== hash ? [`reused skill changed: ${key}`] : [];
+    return userSkillHash(surface, name) !== hash
+      ? [`reused skill ${skillFolder(surface)}/${name}: your own copy changed or is missing; run hb apply`] : [];
   });
 }
 

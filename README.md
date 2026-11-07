@@ -144,6 +144,8 @@ hb uninstall
 
 `hb doctor` also lists the Archon projects whose folder is missing or lies in a temporary folder, the leftovers of probe and scratch runs, with the action for each: remove it in the Archon Web UI, and give the run that registered it its own `ARCHON_HOME`.
 
+`hb doctor` also reports a skill the release reuses from your own folder (`~/.agents/skills` or `~/.claude/skills`) whose copy changed or went missing, with the line `reused skill <folder>: your own copy changed or is missing; run hb apply`, one for each copy. A workflow run is blocked with the same line. Run `hb apply`, commit what it writes and run again.
+
 `hb rollback` needs the earlier release in `.harness/releases`. In a fresh clone, go back through git history instead.
 
 `hb guide` prints the agent guide of the active release: its map of this installation (release, components, workflows, checks, commands and roles), the route for improving the harness, and the recovery steps for a refused gate or a blocked run. Every build also ships that guide as the generated `hb-guide` skill for Claude Code and Codex, so agents load it before they work. `hb guide` exits 1 and names the missing step when no release is active or the release has no guide.

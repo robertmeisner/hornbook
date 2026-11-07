@@ -146,6 +146,8 @@ hb uninstall
 
 `hb rollback` needs the earlier release in `.harness/releases`. In a fresh clone, go back through git history instead.
 
+`hb guide` prints the agent guide of the active release: its map of this installation (release, components, workflows, checks, commands and roles), the route for improving the harness, and the recovery steps for a refused gate or a blocked run. Every build also ships that guide as the generated `hb-guide` skill for Claude Code and Codex, so agents load it before they work. `hb guide` exits 1 and names the missing step when no release is active or the release has no guide.
+
 Every workflow run leaves a branch and a worktree behind. To see what can go, and then remove it:
 
 ```bash
@@ -193,7 +195,7 @@ A task whose front matter has `parent_task_id: <id>` is a child of that task, an
 
 Reads reuse a fetch of the backlog made in the last 30 seconds: set `HB_FETCH_WINDOW` to change that (`0` fetches every time), or add `--no-fetch` to skip the fetch. Writes always fetch. A backlog fetch or ref update that collides with another git process in the same repository is tried again, up to five times within about two seconds; a workflow gate's fetch of the backlog or of origin's branches is retried the same way. The cache under `.git/hb/cache` may be deleted at any time, for example after a git upgrade.
 
-Agents follow the `hb-delivery` skill, which ships to Claude Code and Codex, the `hb-archon` skill, which ships the same way, when they create, change or validate the project's Archon workflows, and the `hb-testing` skill when they write or review tests. Without `hb` installed, run `node .harness/bin/task.mjs <command>`.
+Agents load the generated `hb-guide` skill before they work, follow the `hb-delivery` skill, which ships to Claude Code and Codex, the `hb-archon` skill, which ships the same way, when they create, change or validate the project's Archon workflows, and the `hb-testing` skill when they write or review tests. Without `hb` installed, run `node .harness/bin/task.mjs <command>`.
 
 ## Run workflows
 

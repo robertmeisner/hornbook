@@ -308,9 +308,12 @@ export function workflowDescription(yaml, file) {
       if (/^\S/.test(l)) break; // the next key, or a comment at the left margin
       region.push(l);
     }
-    while (region.length && BLANK.test(region.at(-1))) region.pop();
+    // A line of spaces or tabs is content past the block's indentation, even at the end, so it is refused before the empty
+    // lines after the text are dropped, as YAML drops them.
+    if (region.some((l) => /^[ \t]+$/.test(l))) refuse();
+    while (region.length && region.at(-1) === '') region.pop();
     if (!region.length) return null;
-    if (region.some((l) => BLANK.test(l))) refuse();
+    if (region.includes('')) refuse();
     const ind = region[0].match(/^ */)[0].length;
     if (region.some((l) => { const ws = l.match(/^[ \t]*/)[0]; return ws.includes('\t') || ws.length < ind; })) refuse();
     return region.map((l) => l.slice(ind)).join('\n');

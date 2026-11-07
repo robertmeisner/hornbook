@@ -2,7 +2,7 @@
 
 This folder holds a draft issue for coleam00/Archon about the global Git config that Archon's worktree setup rewrites on Windows. The draft was written from the v0.13.2 source, with read-only upstream searches.
 
-Status: drafted. Not filed, not pushed, not committed. The reproduction is not yet replayed, and the publication gate is in `review.md`.
+Status: drafted. Not filed, not pushed, not committed. The reproduction was replayed as written on 2026-11-07 (with its stated prerequisite); the publication gate is in `review.md`.
 
 - Target: `coleam00/Archon` (issue, MIT). Release checked: v0.13.2, commit `b8d01782fac602231a95685dabf42cc0edb0f1c1`. `dev` not checked.
 - Proposed title: `Windows: worktree setup rewrites the global Git config and can fail with "Permission denied"`

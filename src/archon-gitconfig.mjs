@@ -83,14 +83,16 @@ export function valuesByOrigin(files) {
   return byOrigin;
 }
 
-// Refuses, before Archon starts, a file that lists one folder twice or has an empty safe.directory line.
+// Refuses, before Archon starts, a folder listed twice across the personal files and the files they include, or an empty
+// safe.directory line. Git accepts a repeat; hb refuses it so that each folder is listed once.
 export function precheck(files) {
+  const listed = new Map();
   for (const [origin, values] of valuesByOrigin(files)) {
-    const seen = new Set();
     for (const value of values) {
       if (!value.trim()) throw new Error(`hb: ${origin} has an empty safe.directory line; remove that line, then run again`);
-      if (seen.has(folderKey(value))) throw new Error(`hb: ${origin} lists safe.directory ${value} twice; remove one of the lines, then run again`);
-      seen.add(folderKey(value));
+      const key = folderKey(value);
+      if (listed.has(key)) throw new Error(`hb: safe.directory ${value} is listed twice, in ${[...new Set([listed.get(key), origin])].join(' and ')}; remove one of the lines, then run again`);
+      listed.set(key, origin);
     }
   }
 }

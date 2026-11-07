@@ -214,8 +214,20 @@ describe('precheck', () => {
     assert.throws(() => precheck(personalFiles(c.env)), (e) => e.message.includes(slash(c.gitconfig)) && /empty safe\.directory line/.test(e.message));
   });
 
-  test('accepts one listing in each of two files, which Git reads without complaint', () => {
+  test('refuses a folder listed in two personal files, naming both files and the value', () => {
     const c = setup({ 'xdg/git/config': '[safe]\n\tdirectory = C:/x/one\n', 'home/.gitconfig': '[safe]\n\tdirectory = C:/x/one\n' });
+    assert.throws(() => precheck(personalFiles(c.env)), (e) => e.message.includes(slash(c.xdgConfig)) && e.message.includes(slash(c.gitconfig)) && e.message.includes('C:/x/one'));
+  });
+
+  test('refuses a folder that a personal file and a file it includes both list, naming both files', () => {
+    const c = setup({ 'inc.gitconfig': '[safe]\n\tdirectory = C:/x/one\n' });
+    const inc = path.join(c.dir, 'inc.gitconfig');
+    fs.writeFileSync(c.gitconfig, `[safe]\n\tdirectory = C:/x/one\n[include]\n\tpath = "${slash(inc)}"\n`);
+    assert.throws(() => precheck(personalFiles(c.env)), (e) => e.message.includes(slash(c.gitconfig)) && e.message.includes(slash(inc)) && e.message.includes('C:/x/one'));
+  });
+
+  test('accepts distinct folders listed in two personal files', () => {
+    const c = setup({ 'xdg/git/config': '[safe]\n\tdirectory = C:/x/one\n', 'home/.gitconfig': '[safe]\n\tdirectory = C:/x/two\n' });
     assert.doesNotThrow(() => precheck(personalFiles(c.env)));
   });
 });

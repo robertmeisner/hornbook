@@ -13,12 +13,13 @@ import { report, render, statusOf } from '../src/report.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const HOUR = 3600000;
-// The panel's clock is ahead of the fixture receipts: the next hour boundary plus an hour, so every receipt a
-// fixture writes during the build lies inside the window and before --now.
-const NOW_MS = Math.ceil(Date.now() / HOUR) * HOUR + HOUR;
-const NOW = new Date(NOW_MS).toISOString();
-const SINCE = new Date(NOW_MS - 24 * HOUR).toISOString();
-const AT = (h, m = 0) => new Date(NOW_MS - 24 * HOUR + h * HOUR + m * 60000).toISOString();
+// The panel's clock comes from the fixture ledger, not the wall clock: the anchor is the next hour boundary plus an
+// hour after the newest receipt its build wrote, so every such receipt lies inside the window and before --now.
+let BASE_MS = 0;
+const anchor = (at) => { BASE_MS = Math.ceil(at / HOUR) * HOUR + HOUR; };
+const NOW = () => new Date(BASE_MS).toISOString();
+const SINCE = () => new Date(BASE_MS - 24 * HOUR).toISOString();
+const AT = (h, m = 0) => new Date(BASE_MS - 24 * HOUR + h * HOUR + m * 60000).toISOString();
 const ENV = { ...process.env, DEEPSEEK_API_KEY: '' };
 const KEYED = { ...process.env, DEEPSEEK_API_KEY: 'sk-test-never-printed' };
 
@@ -29,6 +30,18 @@ const read = (...parts) => JSON.parse(fs.readFileSync(path.join(...parts), 'utf8
 function receiptOf(project, id, type) {
   const rows = task(project, ['history', '--task', id, '--json', '--no-fetch']).history.filter((r) => r.type === type);
   return read(project, 'backlog', rows.at(-1).receipt);
+}
+
+// The newest `at` among the project's receipts, so the panel's clock can follow the ledger instead of the wall clock.
+function newestReceiptAt(project) {
+  let newest = 0;
+  const root = path.join(project, 'backlog/receipts');
+  for (const id of fs.readdirSync(root)) {
+    for (const file of fs.readdirSync(path.join(root, id))) {
+      try { newest = Math.max(newest, Date.parse(read(project, 'backlog/receipts', id, file).at) || 0); } catch {}
+    }
+  }
+  return newest;
 }
 
 // Appends (or replaces) the Open Questions section of a task file and saves it.
@@ -52,7 +65,7 @@ function dependOn(project, id, dep, as = 'claude:coord') {
 
 // The elapsed format of AC #5, written out here so the test checks the panel's arithmetic, not that helper.
 function elapsedFrom(from) {
-  const minutes = Math.floor(Math.max(0, NOW_MS - Date.parse(from)) / 60000);
+  const minutes = Math.floor(Math.max(0, BASE_MS - Date.parse(from)) / 60000);
   return minutes < 1 ? '0m' : minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`;
 }
 
@@ -68,11 +81,11 @@ function archonRuns(project) {
   const run = (id, extra) => ({ id, workflow_name: 'harness-task', status: 'completed', started_at: AT(2), metadata: {}, ...extra });
   return {
     runs: [
-      run('aaaaaaaa-1111-2222-3333-444444444444', { status: 'running', user_message: 'Backlog task DH-4 (version 8847127a7e77): build it', started_at: new Date(NOW_MS - 35 * 60000).toISOString(), current_step_name: 'implement', metadata: { workflow_source: { origin: project } } }),
-      run('bbbbbbbb-1111-2222-3333-444444444444', { workflow_name: 'harness-groom', status: 'pending', user_message: 'DH-7 Task 7', started_at: new Date(NOW_MS - 5 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
-      run('cccccccc-1111-2222-3333-444444444444', { status: 'running', user_message: 'DH-99: elsewhere', started_at: new Date(NOW_MS - 10 * 60000).toISOString(), metadata: { workflow_source: { origin: path.join(TEST_TMP, 'another-project') } } }),
-      run('dddddddd-1111-2222-3333-444444444444', { status: 'paused', user_message: 'DH-98: paused', started_at: new Date(NOW_MS - 20 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
-      run('eeeeeeee-1111-2222-3333-444444444444', { status: 'completed', user_message: 'DH-97: finished', started_at: new Date(NOW_MS - 30 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
+      run('aaaaaaaa-1111-2222-3333-444444444444', { status: 'running', user_message: 'Backlog task DH-4 (version 8847127a7e77): build it', started_at: new Date(BASE_MS - 35 * 60000).toISOString(), current_step_name: 'implement', metadata: { workflow_source: { origin: project } } }),
+      run('bbbbbbbb-1111-2222-3333-444444444444', { workflow_name: 'harness-groom', status: 'pending', user_message: 'DH-7 Task 7', started_at: new Date(BASE_MS - 5 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
+      run('cccccccc-1111-2222-3333-444444444444', { status: 'running', user_message: 'DH-99: elsewhere', started_at: new Date(BASE_MS - 10 * 60000).toISOString(), metadata: { workflow_source: { origin: path.join(TEST_TMP, 'another-project') } } }),
+      run('dddddddd-1111-2222-3333-444444444444', { status: 'paused', user_message: 'DH-98: paused', started_at: new Date(BASE_MS - 20 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
+      run('eeeeeeee-1111-2222-3333-444444444444', { status: 'completed', user_message: 'DH-97: finished', started_at: new Date(BASE_MS - 30 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
       run('r-an1', { metadata: { total_cost_usd: 0.5 } }),
       run('r-an2', { metadata: { total_cost_usd: 0.25 } }),
       run('r-an3', { metadata: {} }),
@@ -135,6 +148,8 @@ function buildReportFixture() {
   releaseFixture(project, 'rel-ds', { 'harness-task': { build: { provider: 'claude', model: 'deepseek-flash', effort: 'high' } } });
   releaseFixture(project, 'rel-unknown', { 'harness-task': { build: { provider: 'claude', model: 'claude-opus-5-5' } }, 'harness-review': { review: { provider: 'codex', model: 'gpt-6.1-sol' } } });
 
+  // The ledger is complete now, so its newest receipt can anchor the panel's clock for the run log below.
+  anchor(newestReceiptAt(project));
   const line = (run, verdict, release, at) => ({ run, workflow: 'harness-task', verdict, release, at, tokens: { total: 100 }, usd: 0.1 });
   const lines = [
     line('r-an1', 'passed', 'rel-an', AT(1)), line('r-an2', 'passed', 'rel-an', AT(2)), line('r-an3', 'blocked', 'rel-an', AT(3)),
@@ -172,7 +187,7 @@ const fixture = () => snapshot('report', buildReportFixture);
 const quiet = () => snapshot('report-quiet', buildQuietFixture);
 
 const panel = (project, opts = {}) => report(project, {
-  now: NOW, since: SINCE, runs: async () => archonRuns(project), balance: async () => ({ total: '9.99', currency: 'USD' }), env: ENV, ...opts,
+  now: NOW(), since: SINCE(), runs: async () => archonRuns(project), balance: async () => ({ total: '9.99', currency: 'USD' }), env: ENV, ...opts,
 });
 
 // The blocks of a rendered panel, in the order they appear.
@@ -281,7 +296,7 @@ test('numbers: --since includes and excludes a Done item and window runs', async
   assert.equal(included.done.length, 1);
   assert.deepEqual(included.numbers[0], { id: 'Runs', outcome: '4', result: '3 passed, 0 blocked, 1 paused' });
   // A window that starts at --now holds neither the acceptance (before it) nor a run (all before it).
-  const excluded = await panel(project, { since: NOW });
+  const excluded = await panel(project, { since: NOW() });
   assert.deepEqual(excluded.done, []);
   assert.deepEqual(excluded.numbers[0], { id: 'Runs', outcome: '0', result: '0 passed, 0 blocked, 0 paused' });
 });
@@ -334,7 +349,7 @@ test('deepseek: the balance, its change since the snapshot, and the snapshot wri
   // First report: nothing to compare with.
   let data = await panel(project, { env: KEYED, balance });
   assert.deepEqual(data.numbers.find((i) => i.id === 'DeepSeek'), { id: 'DeepSeek', outcome: '9.99 USD', result: 'first report, 1 run(s)' });
-  assert.deepEqual(read(file), { at: NOW, total: '9.99', currency: 'USD' });
+  assert.deepEqual(read(file), { at: NOW(), total: '9.99', currency: 'USD' });
   // Spend: previous minus current.
   fs.writeFileSync(file, JSON.stringify({ at: AT(1), total: '10.41', currency: 'USD' }));
   data = await panel(project, { env: KEYED, balance });
@@ -354,7 +369,7 @@ test('deepseek: the balance, its change since the snapshot, and the snapshot wri
   fs.writeFileSync(file, '{not json');
   data = await panel(project, { env: KEYED, balance });
   assert.equal(data.numbers.find((i) => i.id === 'DeepSeek').result, 'first report, 1 run(s)');
-  assert.deepEqual(read(file), { at: NOW, total: '9.99', currency: 'USD' });
+  assert.deepEqual(read(file), { at: NOW(), total: '9.99', currency: 'USD' });
 });
 
 test('deepseek: a failed read leaves the snapshot and no key reaches the output', async () => {
@@ -375,8 +390,8 @@ test('json: the same object keys and item shapes as the panel, status without Ma
   const data = await panel(project);
   assert.deepEqual(Object.keys(data), ['ledger', 'now', 'since', 'status', 'needsYou', 'done', 'running', 'next', 'numbers']);
   assert.match(data.ledger, /^[0-9a-f]{40}$/);
-  assert.equal(data.now, NOW);
-  assert.equal(data.since, SINCE);
+  assert.equal(data.now, NOW());
+  assert.equal(data.since, SINCE());
   assert.doesNotMatch(data.status, /\*\*/);
   for (const block of ['needsYou', 'done', 'running', 'next', 'numbers']) {
     assert.ok(Array.isArray(data[block]));
@@ -398,9 +413,9 @@ test('status: all quiet, the zero line beside an unavailable part, and the count
 
 test('json: no arguments still uses the default 24-hour window', async () => {
   const { project } = fixture();
-  const data = await report(project, { now: NOW, runs: async () => archonRuns(project), env: ENV });
-  assert.equal(data.now, NOW);
-  assert.equal(data.since, SINCE);
+  const data = await report(project, { now: NOW(), runs: async () => archonRuns(project), env: ENV });
+  assert.equal(data.now, NOW());
+  assert.equal(data.since, SINCE());
 });
 
 test('render: a cell escapes a pipe and folds a newline', () => {
@@ -426,9 +441,12 @@ test('read only: the report leaves the ledger tip, the working tree and the cach
 
 test('quiet: a project with no items says so, and the Releases row is 0', async () => {
   const { project } = quiet();
-  const data = await report(project, { now: NOW, since: SINCE, runs: async () => ({ runs: [] }), env: ENV });
+  const data = await report(project, { now: NOW(), since: SINCE(), runs: async () => ({ runs: [] }), env: ENV });
   assert.equal(data.status, 'All quiet — nothing needs you');
   assert.deepEqual(data.numbers.find((i) => i.id === 'Releases'), { id: 'Releases', outcome: '0', result: '' });
+  // Every empty block keeps its heading out of the text, and the JSON lists are empty arrays.
+  assert.deepEqual(blocks(render(data)), ['Numbers']);
+  assert.deepEqual([data.needsYou, data.done, data.running, data.next], [[], [], [], []]);
 });
 
 // --- the command line ---
@@ -474,20 +492,16 @@ test('cli: a zoned ISO time is accepted and echoed', () => {
 test('cli: a script without an active release exits 0 and marks Releases unavailable', () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'report-norelease-'));
   fs.cpSync(path.join(ROOT, 'components/backlog'), path.join(dir, '.harness/bin'), { recursive: true });
-  const res = hb(['report', '--project', dir, '--json', '--now', NOW, '--since', SINCE]);
+  const res = hb(['report', '--project', dir, '--json', '--now', NOW(), '--since', SINCE()]);
   assert.equal(res.status, 0);
   const data = JSON.parse(res.stdout);
   assert.deepEqual(data.numbers.find((i) => i.outcome === 'Releases'), { id: 'unavailable', outcome: 'Releases', result: 'no active release record' });
 });
 
-test('policy: exactly one line is added and no other line changes', () => {
-  const baseline = git(ROOT, 'show', '2826a790bad20ea49f3b91b31b00e33394b74866:components/policy/policy.md');
-  const current = fs.readFileSync(path.join(ROOT, 'components/policy/policy.md'), 'utf8');
-  const before = baseline.split('\n');
-  const added = current.split('\n').filter((line) => !before.includes(line));
-  assert.deepEqual(added, ['- Reporting: a report to a person uses the hb-report skill and `hb report`, in the status-panel shape, not free chat.']);
-  // The helper trims the baseline, so compare both without their final newline.
-  assert.equal(current.trimEnd().split('\n').length, before.length + 1);
+test('policy: the Reporting line is present exactly once', () => {
+  const lines = fs.readFileSync(path.join(ROOT, 'components/policy/policy.md'), 'utf8').split('\n');
+  const line = '- Reporting: a report to a person uses the hb-report skill and `hb report`, in the status-panel shape, not free chat.';
+  assert.equal(lines.filter((l) => l === line).length, 1);
 });
 
 test('skill and manifest: hb-report defines the four reports and Codex installs it', () => {

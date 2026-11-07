@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { resolveLimits } from './limits.mjs';
 import { modelSets } from './models.mjs';
+import { ALLOWED } from './retrospect.mjs';
 import { COMMIT, EXACT, pinRemote, snapshotGit } from './resolve.mjs';
 import { exists, readJson, writeJson } from './util.mjs';
 
@@ -131,6 +132,8 @@ export function loadManifest(projectDir, { refresh = false } = {}) {
     if ('optimisation' in raw) checkOptimisation(raw.optimisation);
     const lim = raw.limits;
     if ('limits' in raw && (lim === null || typeof lim !== 'object' || Array.isArray(lim))) throw new Error(`${MANIFEST}: limits must be an object`);
+    const imp = raw.improvement;
+    if ('improvement' in raw && (imp === null || typeof imp !== 'object' || Array.isArray(imp))) throw new Error(`${MANIFEST}: improvement must be an object`);
     const dir = path.dirname(file);
     const own = { ...raw, components: absolutize(structuredClone(raw.components ?? {}), dir) };
     if (!raw.extends) {
@@ -161,6 +164,7 @@ export function loadManifest(projectDir, { refresh = false } = {}) {
       testBudget: { ...base.testBudget, ...own.testBudget },
       optimisation: { ...base.optimisation, ...own.optimisation },
       limits: { ...base.limits, ...own.limits },
+      ...((base.improvement || own.improvement) && { improvement: { ...base.improvement, ...own.improvement } }),
       policy: { append: [...(base.policy?.append ?? []), ...(own.policy?.append ?? [])] },
     };
   };
@@ -193,6 +197,10 @@ export function validate(m) {
     if (!modelSets().includes(m.modelSet)) fail(`modelSet ${m.modelSet} is not a model set; use one of ${modelSets().join(', ')}`);
   }
   resolveLimits(m.limits);
+  for (const [k, v] of Object.entries(m.improvement ?? {})) {
+    if (!Object.hasOwn(ALLOWED, k)) fail(`improvement.${k} is not a setting`);
+    if (!ALLOWED[k].includes(v)) fail(`improvement.${k} must be ${ALLOWED[k].slice(0, -1).join(', ')} or ${ALLOWED[k].at(-1)}`);
+  }
   if (m.optimisation !== undefined) checkOptimisation(m.optimisation);
   for (const [k, v] of Object.entries(m.testBudget ?? {})) {
     if (!['suiteSeconds', 'fileSeconds'].includes(k)) fail(`testBudget.${k} is not a setting`);

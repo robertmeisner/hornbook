@@ -1,6 +1,6 @@
 ## Problem
 
-On Windows, creating a worktree adds a `safe.directory` entry for its path to the user's global Git config. Archon does not remove the entry when the worktree is deleted. In one Windows setup the file reached hundreds of entries, most of them for deleted worktree folders. Rewriting that file can also make unrelated Git commands fail with "Permission denied" while they read it.
+On Windows, creating a worktree adds a `safe.directory` entry for its path to the user's global Git config. Archon does not remove the entry when the worktree is deleted. In one Windows setup the file reached hundreds of entries, most of them for deleted worktree folders. We suspect that rewriting the file can also make unrelated Git commands fail with "Permission denied"; that failure has not been reproduced.
 
 ## Why
 
@@ -20,7 +20,7 @@ Creating and deleting worktrees on Windows leaves the global Git config readable
 
 ### Reproduction
 
-1. In Git Bash on Windows 11, with the Archon v0.13.2 binary:
+1. In Git Bash on Windows 11, with the Archon v0.13.2 binary on the PATH as `archon`. Prerequisite, made with Git right after the first line of the block: a Git repository at `$SCRATCH/repo` with one commit on `main` and a remote named `origin` (for example a bare repository in the scratch folder). The rest of the block runs Archon and plain shell commands only.
 
 ```bash
 SCRATCH="$(mktemp -d)"
@@ -28,26 +28,25 @@ export ARCHON_HOME="$SCRATCH/archon-home"
 export GIT_CONFIG_GLOBAL="$SCRATCH/gitconfig"
 touch "$GIT_CONFIG_GLOBAL"
 
-git init -q -b main "$SCRATCH/repo"
-git -C "$SCRATCH/repo" -c user.name=repro -c user.email=repro@example.invalid commit -q --allow-empty -m init
 mkdir -p "$SCRATCH/repo/.archon/workflows"
 printf 'name: noop\ndescription: One bash node, no model call.\nnodes:\n  - id: say\n    bash: "echo hello"\n' > "$SCRATCH/repo/.archon/workflows/noop.yaml"
 
-count() { git config --global --get-all safe.directory | wc -l; }
+cd "$SCRATCH/repo"
+count() { grep -c directory "$GIT_CONFIG_GLOBAL"; }
 echo "before: $(count) entries, $(wc -l < "$GIT_CONFIG_GLOBAL") lines"
-archon workflow run noop --cwd "$SCRATCH/repo" --branch repro-1 "first"
+archon workflow run noop --branch repro-1 --base main "first"
 echo "after repro-1: $(count) entries, $(wc -l < "$GIT_CONFIG_GLOBAL") lines"
-REPRO1="$(git -C "$SCRATCH/repo" worktree list --porcelain | awk '/^worktree /{p=substr($0,10)} /^branch refs\/heads\/repro-1$/{print p}')"
-git -C "$SCRATCH/repo" worktree remove --force "$REPRO1"
+REPRO1="$(find "$ARCHON_HOME" -type d -path '*/worktrees/repro-1' | head -n 1)"
+rm -rf "$REPRO1"
 echo "after the repro-1 folder is removed: $(count) entries"
-archon workflow run noop --cwd "$SCRATCH/repo" --branch repro-2 "second"
+archon workflow run noop --branch repro-2 --base main "second"
 echo "after repro-2: $(count) entries"
 printf '[safe]\n\tdirectory =\n' >> "$GIT_CONFIG_GLOBAL"
-archon workflow run noop --cwd "$SCRATCH/repo" --branch repro-3 "third"
-git config --global --list > /dev/null && echo "global config still readable"
+archon workflow run noop --branch repro-3 --base main "third"
+echo "after repro-3: $(count) entries, $(wc -l < "$GIT_CONFIG_GLOBAL") lines"
 ```
 
-2. Each new worktree path adds one `safe.directory` line, and the line stays after its folder is removed. With the empty reset line added in the last step, the same run rewrites the whole global file.
+2. Each new worktree path adds one `safe.directory` line, and the line stays after its folder is removed. With the empty reset line added in the last step, the next run adds its entry in a new `[safe]` section, and the empty line stays in the file.
 
 ### Environment
 
@@ -58,7 +57,7 @@ git config --global --list > /dev/null && echo "global config still readable"
 
 ### Logs or screenshots
 
-None attached. The "Permission denied" error comes from a Windows run and is not reproduced above.
+None attached. The "Permission denied" failure has not been reproduced.
 
 ## Constraints and related work
 

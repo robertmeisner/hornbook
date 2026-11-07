@@ -59,12 +59,11 @@ Searches 8 to 14 found no report of the "Permission denied" rewrite failure. The
 
 ## Reproduction status
 
-The reproduction in `texts/issue.md` uses `git` commands as well as Archon commands, and it has not been run as written. Its core claim was replayed on 2026-11-07 with the pinned Archon 0.13.2 Windows binary, in scratch folders, with no model call: the harness gains the worktree entry and the person's file keeps its hash, and the control without the harness writes the entry to the scratch copy. The steps and hashes are in `review.md`. The publication gate in `review.md` still requires a replay of the body as written on Windows before the body can be filed.
+The reproduction in `texts/issue.md` was rewritten to use Archon commands and plain shell only; a Git repository is a prerequisite stated in the body. On 2026-11-07 the block was replayed as written (with the prerequisite inserted after its first line) with the pinned Archon 0.13.2 Windows binary, in a new scratch folder, with no model call. Results: the global file goes from 0 to 1 entry after the first run, the entry stays after the worktree folder is removed, a second run adds a second entry, and after the empty `safe.directory` reset line is appended, the third run adds its entry in a new `[safe]` section and the empty line stays. The replay output and the block are in the run's artifacts; the steps are in `review.md`.
 
-Points the replay must confirm before filing (checked on 2026-11-07: the first, for a workflow with no `provider:` line, and the `--branch` worktree under `ARCHON_HOME`; the second and third were not checked):
-- `archon workflow run` with a bash-only workflow starts without a provider configured, and the `--branch` run creates the worktree under `ARCHON_HOME`;
-- the global count rises by one per new path, and the line stays after `git worktree remove --force`;
-- the empty `safe.directory` reset line takes the rewrite path in the same run.
+The replay did not show a rewrite that removes the empty reset line, so the issue body states only what it saw. The "Permission denied" failure has not been reproduced.
+
+Also checked on 2026-11-07: a bash-only workflow with no `provider:` line starts without a provider configured, and a `--branch` run creates its worktree under `ARCHON_HOME`.
 
 ## Open points for the coordinator
 

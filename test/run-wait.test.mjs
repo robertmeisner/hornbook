@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { standInSource } from './archon-stand-in.mjs';
+import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { checkRun, waitRun, withRecordLock } from '../src/archon.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -21,13 +22,13 @@ const p = path.join(root, 'project');
 const STATE = path.join(root, 'state');
 const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
 const plat = `${process.platform}-${process.arch}`;
-const RECORD_REFS = () => spawnSync('git', ['for-each-ref', '--format=%(refname)', 'refs/hb/record'], { cwd: p, encoding: 'utf8' }).stdout.trim();
+const RECORD_REFS = () => spawnSync('git', ['for-each-ref', '--format=%(refname)', 'refs/hb/record'], { cwd: p, encoding: 'utf8', windowsHide: true }).stdout.trim();
 
 fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.copyFileSync(process.execPath, bin);
 fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
 fs.mkdirSync(STATE, { recursive: true });
-spawnSync('git', ['init', '-q', '-b', 'main', p]);
+spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
 fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
 fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
 fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-selftest': ['x'], 'harness-adjudicate': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
@@ -46,7 +47,9 @@ const calls = (sub) => {
   const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   return sub ? all.filter((a) => a[0] === sub) : all;
 };
-const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid;
+// DH-169: a freed pid can be taken by another program within seconds, so the dead owner is DEAD_PID, which installDeadPid() answers as gone.
+after(installDeadPid());
+const deadPid = () => DEAD_PID;
 const runsLines = () => (fs.existsSync(path.join(p, '.harness/runs.jsonl')) ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
 const FAST = { readMs: 3000, sleepMs: 50 };
 const quiet = { say: () => {} };
@@ -69,7 +72,7 @@ beforeEach(() => {
   fs.mkdirSync(STATE, { recursive: true });
   runs([run('running')]);
   fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
-  for (const ref of RECORD_REFS().split('\n').filter(Boolean)) spawnSync('git', ['update-ref', '-d', ref], { cwd: p });
+  for (const ref of RECORD_REFS().split('\n').filter(Boolean)) spawnSync('git', ['update-ref', '-d', ref], { cwd: p, windowsHide: true });
 });
 
 describe('hb run --wait reports progress and ends when the run pauses or ends', () => {
@@ -156,7 +159,7 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     runs([{ id: UUID, workflow_name: 'harness-adjudicate', status: 'completed', metadata: {}, user_message: 'DH-1 task', working_path: p,
       transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), nodes: [{ nodeId: 'x', state: 'completed' }] }]);
     const digest = createHash('sha256').update(proposal).digest('hex');
-    const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--wait', UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8' });
+    const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--wait', UUID, '--as', 'claude:wait', '--project', p], { encoding: 'utf8', windowsHide: true });
     assert.equal(cli.status, 0, cli.stderr);
     assert.equal(cli.stdout, proposal.toString(), 'stdout is exactly the proposal bytes');
     assert.match(cli.stderr, new RegExp(`sha256 ${digest}`));
@@ -168,8 +171,8 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
 
 describe('one record lock per run', () => {
   const holder = (pid, host = os.hostname()) => {
-    const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: p, input: JSON.stringify({ host, pid, token: 'x', at: new Date().toISOString() }) + '\n', encoding: 'utf8' }).stdout.trim();
-    const ok = spawnSync('git', ['update-ref', `refs/hb/record/${UUID}`, blob, '0'.repeat(40)], { cwd: p }).status === 0;
+    const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: p, input: JSON.stringify({ host, pid, token: 'x', at: new Date().toISOString() }) + '\n', encoding: 'utf8', windowsHide: true }).stdout.trim();
+    const ok = spawnSync('git', ['update-ref', `refs/hb/record/${UUID}`, blob, '0'.repeat(40)], { cwd: p, windowsHide: true }).status === 0;
     assert.ok(ok, 'the test made its holder');
     return blob;
   };
@@ -189,7 +192,7 @@ describe('one record lock per run', () => {
     finished();
     await assert.rejects(checkRun(p, UUID, 'claude:check', { lock: { waitMs: 200, pollMs: 20, say: () => {} } }), /is being recorded by process \d+ on .*; waited 60 seconds; nothing recorded/);
     assert.ok(RECORD_REFS().includes(`refs/hb/record/${UUID}`), 'the lock is still there');
-    assert.equal(spawnSync('git', ['cat-file', '-t', blob], { cwd: p, encoding: 'utf8' }).stdout.trim(), 'blob');
+    assert.equal(spawnSync('git', ['cat-file', '-t', blob], { cwd: p, encoding: 'utf8', windowsHide: true }).stdout.trim(), 'blob');
     assert.ok(!fs.existsSync(path.join(p, '.harness/runs.jsonl')), 'nothing recorded');
   });
 
@@ -198,10 +201,10 @@ describe('one record lock per run', () => {
     finished();
     await assert.rejects(checkRun(p, UUID, 'claude:check', { lock: { waitMs: 150, pollMs: 20, say: () => {} } }), /nothing recorded/);
     assert.ok(RECORD_REFS().includes(`refs/hb/record/${UUID}`));
-    spawnSync('git', ['update-ref', '-d', `refs/hb/record/${UUID}`], { cwd: p });
+    spawnSync('git', ['update-ref', '-d', `refs/hb/record/${UUID}`], { cwd: p, windowsHide: true });
     // A blob that is not JSON: the ref holds it, and no holder can be read from it.
-    const junk = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: p, input: 'not json\n', encoding: 'utf8' }).stdout.trim();
-    spawnSync('git', ['update-ref', `refs/hb/record/${UUID}`, junk, '0'.repeat(40)], { cwd: p });
+    const junk = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: p, input: 'not json\n', encoding: 'utf8', windowsHide: true }).stdout.trim();
+    spawnSync('git', ['update-ref', `refs/hb/record/${UUID}`, junk, '0'.repeat(40)], { cwd: p, windowsHide: true });
     await assert.rejects(checkRun(p, UUID, 'claude:check', { lock: { waitMs: 150, pollMs: 20, say: () => {} } }), /nothing recorded/);
     assert.ok(RECORD_REFS().includes(`refs/hb/record/${UUID}`));
   });

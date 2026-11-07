@@ -108,7 +108,7 @@ test('8: an active release whose installed half-life is invalid makes hb task op
   writeJson(path.join(p, 'harness.json'), base({ optimisation: { halfLifeDays: 10 } }));
   assert.equal((await upgrade(p, { validate: () => ({ ok: true, results: [] }) })).activated, true);
   task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
-  const hb = (args) => spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), '--project', p, 'task', 'optimise', 'list', ...args], { encoding: 'utf8', env: { ...process.env, HB_FETCH_WINDOW: '0' } });
+  const hb = (args) => spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), '--project', p, 'task', 'optimise', 'list', ...args], { encoding: 'utf8', env: { ...process.env, HB_FETCH_WINDOW: '0' }, windowsHide: true });
   const ok = hb(['--json', '--now', NOW]);
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(JSON.parse(ok.stdout).halfLifeDays, 10);

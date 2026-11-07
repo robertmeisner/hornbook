@@ -1,11 +1,17 @@
 import path from 'node:path';
 import { resolveLimits } from './limits.mjs';
 import { modelSets } from './models.mjs';
+import { COMMIT, EXACT, pinRemote, snapshotGit } from './resolve.mjs';
 import { exists, readJson, writeJson } from './util.mjs';
 
 export const MANIFEST = 'harness.json';
 export const LOCK = 'harness.lock.json';
 const KINDS = new Set(['plugin', 'skills', 'workflows', 'policy', 'tool', 'backlog', 'backlog-rules']);
+const GIT = 'git:';
+const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+const SHA = /^[0-9a-f]{40}$/;
+const builderRoot = path.resolve(import.meta.dirname, '..');
+const PROFILES = path.join(builderRoot, 'profiles');
 
 function absolutize(components, baseDir) {
   for (const c of Object.values(components)) {
@@ -23,17 +29,103 @@ function checkOptimisation(o) {
   }
 }
 
-const builderRoot = path.resolve(import.meta.dirname, '..');
+// The shipped profiles pin every outside component, so an update is an edit of its pin. Checked per file, before
+// the merge, so a project's own override cannot hide a range in the profile it extends.
+export function checkShippedPins(file, components) {
+  const where = path.relative(builderRoot, file).split(path.sep).join('/');
+  for (const [id, c] of Object.entries(components)) {
+    if (!c?.source || c.source.type === 'local') continue;
+    const s = c.source;
+    const fail = (msg) => { throw new Error(`${where}: ${id}: ${msg}`); };
+    if (s.type === 'github-release' && s.commit !== undefined) fail(`commit "${s.commit}" is for a git source; a release is pinned by source.constraint alone, so remove source.commit`);
+    if (s.commit !== undefined && s.constraint !== undefined) fail(`constraint "${s.constraint}" and commit "${s.commit}" both pin this source; keep the constraint for a release tag or the commit for a source without tags`);
+    if (s.commit !== undefined) {
+      if (!COMMIT.test(s.commit)) fail(`commit "${s.commit}" is not 40 lowercase hex characters; set source.commit to the full commit id`);
+    } else if (!EXACT.test(s.constraint ?? '')) {
+      const pin = s.constraint === undefined || s.constraint === null ? 'has no pin' : `constraint "${s.constraint}" is not one exact version`;
+      fail(`${pin}; set source.constraint to one exact version x.y.z${s.type === 'github-release' ? '' : ', or source.commit to a full commit id for a source without release tags'}`);
+    }
+  }
+}
 
 function resolveExtends(ref, baseDir) {
   const file = ref.startsWith('hb:') ? path.join(builderRoot, 'profiles', ref.slice(3)) : path.resolve(baseDir, ref);
   return exists(path.join(file, MANIFEST)) ? path.join(file, MANIFEST) : file;
 }
 
+// Refusals say what is wrong and never repeat the text: a reference can carry a credential.
+// A `//` after the scheme needs a version part, so an unversioned subpath is refused rather than read as URL text.
+export function parseGitRef(text) {
+  const refuse = (why) => {
+    throw new Error(`${MANIFEST}: git reference ${why}`);
+  };
+  if (SCHEME.test(text)) {
+    if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/]*@/.test(text)) refuse('has user information; sign in with git\'s credential helper or SSH key instead');
+    if (/[?#]/.test(text)) refuse('has a query string or fragment');
+  }
+  let repo = text;
+  let constraint = null;
+  let subpath = null;
+  const at = text.lastIndexOf('@');
+  if (at >= 0) {
+    const tail = text.slice(at + 1);
+    const cut = tail.indexOf('//');
+    if (cut >= 0) [constraint, subpath] = [tail.slice(0, cut), tail.slice(cut + 2)];
+    else if (!/[/:]/.test(tail)) constraint = tail;
+    if (constraint !== null) repo = text.slice(0, at);
+  }
+  if (constraint === '') refuse('has an empty version after @');
+  if (subpath !== null && (!subpath || /^([/\\]|[A-Za-z]:)/.test(subpath) || subpath.split(/[/\\]/).includes('..'))) {
+    refuse('has a path after // that is empty, absolute or contains ..');
+  }
+  let url;
+  if (/^[^@/:]+@[^/:]+:/.test(repo)) {
+    if (repo.split('@')[0] !== 'git') refuse('names a user other than git');
+    url = repo;
+  } else if (SCHEME.test(repo) || /^(?:[A-Za-z]:[\\/]|[\\/])/.test(repo)) url = repo;
+  else if (/^[A-Za-z0-9][^/:@\s]*\/[^/:@\s]+$/.test(repo)) url = `https://github.com/${repo}`;
+  else if (repo.startsWith('.')) refuse('is a relative path; use an absolute path, a URL or owner/repo');
+  else refuse('is not owner/repo, a URL or an absolute path');
+  // A UNC prefix (\\server or //server) opens the path and is not a subpath separator.
+  const rest = SCHEME.test(url) ? url.replace(SCHEME, '') : url.replace(/^(?:\\\\|\/\/)/, '');
+  if (constraint === null && rest.includes('//')) refuse('has a // path with no version part; write git:<repo>@<version>//<path>');
+  return { url, constraint, path: subpath };
+}
+
 // Merge order is base first, then the extending project; components merge by id.
-export function loadManifest(projectDir) {
-  const load = (file) => {
+// A git base is used at the commit its lock entry pins. refresh re-resolves every git base; a reference with no pin is pinned.
+export function loadManifest(projectDir, { refresh = false } = {}) {
+  // The lock is read only when a git base is loaded, so a build with no git base never parses it.
+  let pinsRead;
+  const pinsOf = () => (pinsRead ??= readJson(path.join(projectDir, LOCK), {}).bases ?? {});
+  const bases = {};
+  // A repeated link is named with the links from its first appearance, so the message reads A -> B -> A.
+  const link = (chain, id, label) => {
+    const at = chain.findIndex((l) => l.id === id);
+    if (at >= 0) throw new Error(`${MANIFEST}: extends cycle: ${[...chain.slice(at), { label }].map((l) => l.label).join(' -> ')}`);
+    return [...chain, { id, label }];
+  };
+  const loadGit = (ref, chain) => {
+    const { url, constraint, path: sub } = parseGitRef(ref.slice(GIT.length));
+    const next = link(chain, JSON.stringify([url, constraint, sub]), ref);
+    let file;
+    try {
+      const pins = refresh ? {} : pinsOf();
+      const pin = !pins[ref] ? pinRemote(ref, { url, constraint }) : pins[ref];
+      if (!SHA.test(pin.commit ?? '') || typeof pin.version !== 'string') throw new Error('the pinned commit is not a 40-character SHA; run hb update');
+      bases[ref] = { version: pin.version, tag: pin.tag ?? null, commit: pin.commit };
+      file = path.join(snapshotGit({ url }, pin.commit), sub ?? '', MANIFEST);
+      if (!exists(file)) throw new Error(`no ${MANIFEST} at ${sub ?? 'the repository root'}`);
+    } catch (err) {
+      throw new Error(`${MANIFEST}: ${ref}: ${err.message}`);
+    }
+    return load(file, next, ref);
+  };
+  const load = (file, chain, from) => {
     const raw = readJson(file);
+    if ('bases' in raw) throw new Error(`${MANIFEST}: bases is written by hb into ${LOCK}; remove it`);
+    const rel = path.relative(PROFILES, file);
+    if (rel && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel)) checkShippedPins(file, raw.components ?? {});
     const tb = raw.testBudget;
     if ('testBudget' in raw && (tb === null || typeof tb !== 'object' || Array.isArray(tb))) throw new Error(`${MANIFEST}: testBudget must be an object`);
     if ('optimisation' in raw) checkOptimisation(raw.optimisation);
@@ -45,7 +137,16 @@ export function loadManifest(projectDir) {
       own.components = Object.fromEntries(Object.entries(own.components).filter(([, c]) => c));
       return own;
     }
-    const base = load(resolveExtends(raw.extends, dir));
+    if (from && !raw.extends.startsWith('hb:') && !raw.extends.startsWith(GIT)) {
+      throw new Error(`${MANIFEST}: ${from}: a git base may extend only hb:<name> or a git: reference`);
+    }
+    // A git base's relative paths would resolve inside the cache, so only the two forms above are allowed under it.
+    let base;
+    if (raw.extends.startsWith(GIT)) base = loadGit(raw.extends, chain);
+    else {
+      const target = resolveExtends(raw.extends, dir);
+      base = load(target, link(chain, target, target), from);
+    }
     const components = { ...base.components };
     for (const [id, c] of Object.entries(own.components)) {
       if (c === null) delete components[id];
@@ -63,9 +164,10 @@ export function loadManifest(projectDir) {
       policy: { append: [...(base.policy?.append ?? []), ...(own.policy?.append ?? [])] },
     };
   };
-  const manifest = load(path.join(projectDir, MANIFEST));
+  const root = path.resolve(projectDir, MANIFEST);
+  const manifest = load(root, [{ id: root, label: root }], null);
   validate(manifest);
-  return manifest;
+  return { ...manifest, bases };
 }
 
 export function validate(m) {
@@ -80,6 +182,11 @@ export function validate(m) {
     if (!['git', 'local', 'github-release'].includes(c.source?.type)) fail(`${id}: unknown source type`);
     if (c.kind === 'tool' && c.source.type !== 'github-release') fail(`${id}: tools need a github-release source`);
     if (c.source.type === 'github-release' && !c.assets) fail(`${id}: assets required`);
+    if (c.source.commit !== undefined) {
+      if (c.source.type !== 'git') fail(`${id}: commit is for a git source`);
+      if (c.source.constraint !== undefined) fail(`${id}: constraint and commit both pin one source; keep one`);
+      if (!COMMIT.test(c.source.commit)) fail(`${id}: commit "${c.source.commit}" is not 40 lowercase hex characters`);
+    }
   }
   if (m.modelSet != null) {
     if (typeof m.modelSet !== 'string') fail('modelSet must be a set name or null');

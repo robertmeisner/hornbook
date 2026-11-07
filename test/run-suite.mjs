@@ -6,6 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { testRoot } from './test-root.mjs';
 
+// Every test may run for TEST_TIMEOUT_MS (DH-169): one that does not settle fails, and its file's other tests still run.
+const TEST_TIMEOUT_MS = 2400000;
+
 // The line the gate reads from this run's output; test/running-suites.test.mjs and the gate read it too.
 const RECORD = '# hb-test-concurrency ';
 
@@ -14,10 +17,10 @@ export function testConcurrency({ cores, active }) {
   return active <= 1 ? null : Math.max(2, Math.floor(cores / active));
 }
 
-// One run keeps the arguments Node has always had; several add the cap before the file pattern.
+// Every run gets the limit right after --test; several runs add the cap before the file pattern.
 export function suiteArgs({ cores, active }) {
   const cap = testConcurrency({ cores, active });
-  return ['--test', ...(cap === null ? [] : [`--test-concurrency=${cap}`]), 'test/**/*.test.mjs'];
+  return ['--test', `--test-timeout=${TEST_TIMEOUT_MS}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), 'test/**/*.test.mjs'];
 }
 
 // A suite killed by a signal, or one that cannot start, fails the run.
@@ -69,7 +72,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error(`cannot count the test runs in ${dir}: ${e.message}`);
   }
   console.log(`${RECORD}${JSON.stringify({ value: testConcurrency({ cores, active }), runningSuites: active, cores })}`);
-  const child = spawn(process.execPath, suiteArgs({ cores, active }), { stdio: 'inherit' });
+  const child = spawn(process.execPath, suiteArgs({ cores, active }), { stdio: 'inherit', windowsHide: true });
   if (held && child.pid !== undefined) {
     try {
       const entry = registerSuite(dir, child.pid);

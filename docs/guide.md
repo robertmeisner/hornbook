@@ -64,7 +64,7 @@ Every task names who does what. These are fields in the task file, filled in wit
 
 You need:
 
-- Node 22 or later, Git, and Git Bash on Windows.
+- Node 22 or later, Git, and Git Bash on Windows. The programs dev-harness starts run without a command window on Windows.
 - Codex, installed and signed in. By default the workflows run their AI steps on Codex.
 - Claude Code. Checking a new release uses its `claude` command.
 - A git repository with at least one commit.
@@ -338,26 +338,57 @@ Each entry has an option, its effect, its evidence (task and run ids, numbers), 
 
 ### Keeping the harness up to date
 
+The shipped profile pins every outside component to one exact release: Archon `0.13.2`, RTK `1.1.0`, Ponytail `5.3.3` and egm `0.1.1` by `constraint`, and ds and shunt, which publish no release tags, by a full `commit`. A source takes either a `constraint` or a `commit`, never both. `hb build`, `hb update` and `hb upgrade` refuse a shipped profile whose pin is a range, missing, or malformed, such as a commit that is not 40 lowercase hex characters, and name the component, the value and the fix. They stop before any file changes.
+
+`hb upgrade` re-resolves each component to its pin and moves a component only when its pin changed. For an exact pin, it refuses a moved release: a tag that now points at another commit, or an asset whose sha256 changed. The refusal names the component, the version and both values, and changes no file. A source without release tags takes an exact `commit`, records its first 12 characters as the version, and stays on that commit when the upstream default branch moves. A range in a project's own `harness.json`, such as `"constraint": "1"`, still moves within that range; that choice belongs to the project.
+
+Each upgrade of an outside component is a backlog task that records the old and new version or commit, the release notes read, and the check and run results. The change itself is one edit to the pin in `harness.json`; `hb update` then writes the new release into `harness.lock.json`.
+
 ```bash
 hb upgrade
 ```
 
-`hb upgrade` updates everything in one step:
+`hb upgrade` re-resolves every component to its pin, builds a new release, and checks it:
 
-1. It checks for newer versions of every component, within their pinned limits.
+1. It re-resolves each component to its pin and refuses a moved release, as above.
 2. It builds a new release.
 3. It checks the release in a throwaway project, with real Claude Code and Archon validation. A release that pins no Archon tool fails this check with "the release pins no Archon tool".
 4. Only if the check passes, it makes the new release active.
 
 Review the changes, then commit and push.
 
-You can activate a release while runs are in flight. Each run is checked against the release it started on, named in its `provenance.json`, with the ledger committed at its start commit, so it is not failed by the switch. A run that changed harness files is still caught.
+**Upgrading one outside component on purpose** runs in this order:
+
+1. **Change the pin.** Edit `profiles/default/harness.json` in the dev-harness repository, the shipped profile that every project inherits through `hb:default`; for example, set Ponytail's `constraint` to `"5.3.4"`. Only a project that needs its own pin uses `hb component set <id> source '<json>'`, which writes an override to that project's `harness.json` and changes no other project.
+2. **Read the new release's notes** against the workflows that use the component.
+3. **Check and activate.**
+   - For a plugin or skills component (Ponytail, egm, ds, shunt): `hb upgrade ponytail` checks and activates it.
+   - For a tool (Archon or RTK), `hb upgrade` cannot check the new binary before it is installed, so the check comes after activation:
+
+     ```bash
+     hb build --bump patch
+     hb install .harness/build/<release> --no-activate
+     hb activate <release>
+     hb sync
+     hb doctor
+     hb validate .harness/build/<release>
+     ```
+
+4. **Run the project's checks**, then one short run of a workflow that uses the component. The person who releases the harness does this on the activated release, with its own `ARCHON_HOME`, within the spend limits in `harness.json`. On a failed check or run, `hb rollback` returns to the previous release and the change is recorded in a task.
+
+Notes:
+
+- **Why `hb sync` and not `hb tools`:** `hb tools` only installs the pinned tools. `hb sync` also writes the machine-local entries, such as the Codex RTK hook. Activation skips that hook while RTK is not installed, so the hook is written only by `hb sync` after the tools are in place.
+- **What `hb doctor` shows after `hb sync`:** each tool as installed at its pinned version. A run refuses to start while the active Archon binary is missing.
+- **What the order does not check:** whether workflow steps run their commands through RTK. The DH-147 doctor check measures that, and it is not part of this order.
 
 - **Undo:** if something is wrong, `hb rollback` returns to the previous release, as long as that release is still installed in `.harness/releases`. In a fresh clone, go back through git history instead.
-- **One component:** `hb upgrade archon` updates only that component.
+- **One component:** `hb upgrade <component>` re-resolves only that component. For Archon and RTK, use the order above.
 - **Build without switching:** `hb upgrade --no-activate` builds and checks the new release, but leaves the current one active.
 
-A move to a new major or minor version of an outside tool, such as Archon 0.13 to 0.14, never happens automatically. You raise the component's version limit yourself, for example with `hb component set archon source '<new source with "constraint": "0.14">'`, then run `hb upgrade`.
+A `git:` base (see [Making it yours](#making-it-yours)) follows the same steps: `hb update` re-resolves it and prints `~ <reference> <old> -> <new>` when it moves, `hb update <component>` leaves it at its pin, and `hb upgrade` moves it into a new release, even when no installed file changes, because the pin is written into the release as `bases.json`.
+
+A move to another version of an outside component, even within the same minor line, is an edit to its pin, as above. No outside component moves on its own.
 
 ### Removing it
 
@@ -367,6 +398,7 @@ A move to a new major or minor version of an outside tool, such as Archon 0.13 t
 
 - **Your own skills, plugins or workflows:** add them as components, for example `hb component add my-skills skills --local ./harness/my-skills`, then run `hb upgrade`. To build or change a workflow, follow the hb-archon skill.
 - **Project rules:** short rules every agent and workflow step must receive go in the policy in `harness.json`, for example `"policy": { "append": ["Database migrations need a rollback script."] }`. The project's own working instructions go in a committed `AGENTS.md`, with a `CLAUDE.md` that imports it (`@AGENTS.md`), which hb never writes.
+- **A shared harness for your field:** `"extends": "git:owner/repo@1.2"` builds on a harness kept in a git repository (or `git:<URL>@1.2`, or `git:<absolute path>@1.2` for a local repository). The version is a prefix, as in git components: `@1.2` takes the newest stable 1.2.x tag and ignores pre-release tags; no version takes the newest stable tag, or HEAD when there is none; a range such as `^1.2` is refused. An optional `//<folder>` after the version reads that folder's harness.json instead of the root's, as in `git:owner/repo@0.12//profiles/default`. The pin is recorded under `bases` in `harness.lock.json` with its `version`, `tag` and `commit`, and the base is fetched into the builder cache at that commit, so every machine builds the same harness. Rules: a local path must be absolute, since a relative path is refused; a URL with user information (a token or password), a query string or a fragment is refused, so sign in through git's own credential helper or SSH key; a base may extend only `hb:<name>` or another `git:` reference; a cycle or an unreachable base fails and leaves the lock unchanged.
 - **Grooming rules:** add your own as a `backlog-rules` component.
 - **Your checks:** set them in `harness.json` under `checks`.
 - **Time budgets for checks and test files:** set `testBudget: { "suiteSeconds": <n>, "fileSeconds": <n> }` in `harness.json`. The default profile sets 240 s for each check and leaves the per-file report off (`null`); this repository sets `"fileSeconds": 180`. `null` switches a report off. The verify output then prints `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s`, and `checks.json` records `durationMs`, `fileMs`, `slowCheck` and `slowFiles`. The report never fails a check. The per-file report works for Node's built-in test runner only, and adds its own `--test-reporter` options: a project whose check sets its own `--test-reporter`, or uses another runner, keeps `fileSeconds` at `null`.
@@ -497,7 +529,7 @@ When the setting is on, `harness-adjudicate` gets a `propose-jev` step before th
 - [docs/capabilities.md](capabilities.md): what works where, and how it was checked.
 - [docs/decision-record.md](decision-record.md): why it is built this way.
 - [docs/designs/DH-2-backlog.md](designs/DH-2-backlog.md): how the backlog and its gates work in detail.
-- [docs/testing.md](testing.md): working on this repository's tests. Its `npm test` runs only the files named `*.test.mjs` under `test/`; helpers and fixtures may live there too.
+- [docs/testing.md](testing.md): working on this repository's tests. Its `npm test` runs only the files named `*.test.mjs` under `test/`; helpers and fixtures may live there too. Each test may run for at most 40 minutes; a test that does not settle by then fails, and its file's other tests still run.
 - The tool itself explains what is missing: run `hb task status <id>`, `hb doctor`, or `hb` with no arguments.
 
 ## For maintainers of this guide

@@ -28,7 +28,7 @@ const HELLO_GRANDCHILD = `require('net').connect(${JSON.stringify(PIPE)}).write(
 fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.copyFileSync(process.execPath, bin);
 fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
-spawnSync('git', ['init', '-q', '-b', 'main', p]);
+spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
 fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
 fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
 fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-selftest': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
@@ -87,7 +87,7 @@ const peer = async (role) => {
 };
 // Ends a leftover descendant and waits for its connection to close: Windows cannot remove the temporary folder while it runs.
 const end = async (x) => { try { process.kill(x.pid); } catch {} await within(x.closed, `process ${x.pid} to end`); };
-const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid;
+const deadPid = () => spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid;
 const owner = (pid, host = os.hostname()) => ({ execution_owner: { host, pid } });
 const message = (status) => `hb: run ${UUID} cancelled after SIGINT; Archon reports it ${status}; nothing recorded`;
 
@@ -302,7 +302,7 @@ process.argv = [process.argv[0], hb, ...rest];
 process.stdin.once('data', () => process.emit('SIGTERM'));
 await import(pathToFileURL(hb));
 `);
-  const child = spawn(process.execPath, [wrapper, path.join(ROOT, 'bin/hb.mjs'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' } });
+  const child = spawn(process.execPath, [wrapper, path.join(ROOT, 'bin/hb.mjs'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });
   t.after(async () => end(await peer('grandchild')));
   let stdout = '', stderr = '';
   const named = new Promise((resolve) => child.stderr.on('data', (d) => { stderr += d; if (stderr.includes(`hb: run ${UUID} started`)) resolve(); }));

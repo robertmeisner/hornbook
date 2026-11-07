@@ -1,13 +1,23 @@
-// npm test for this repository: node --test on the test files, with the cap for the active builds (DH-143). Each test
+// npm test for this repository: node --test on the test files, with the cap for the test runs going at once (DH-155). The test
 // process gets an isolated home, XDG and hb folders and an empty global Git config (DH-156), so no test reads the person's.
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { activeBuilds, testConcurrency } from '../components/workflows/.shared/test-concurrency.mjs';
+import { testRoot } from './test-root.mjs';
 
-// One build keeps the arguments Node has always had; several builds add the cap before the file pattern.
+export { testRoot };
+
+// The line the gate reads from this run's output; test/running-suites.test.mjs and the gate read it too.
+const RECORD = '# hb-test-concurrency ';
+
+// null: no cap, Node's default. Otherwise the cores shared out among the test runs going, and never below 2.
+export function testConcurrency({ cores, active }) {
+  return active <= 1 ? null : Math.max(2, Math.floor(cores / active));
+}
+
+// One run keeps the arguments Node has always had; several add the cap before the file pattern.
 export function suiteArgs({ cores, active }) {
   const cap = testConcurrency({ cores, active });
   return ['--test', ...(cap === null ? [] : [`--test-concurrency=${cap}`]), 'test/**/*.test.mjs'];
@@ -16,7 +26,38 @@ export function suiteArgs({ cores, active }) {
 // A suite killed by a signal, or one that cannot start, fails the run.
 export const exitCodeOf = (result) => (result.error || result.status === null ? 1 : result.status);
 
-export const testRoot = (env, home) => (env.HB_TEST_TMP ? path.resolve(env.HB_TEST_TMP) : path.join(home, '.dev-harness', 'test-tmp'));
+// An entry is an empty file named by the pid of the process it stands for, and counts while that process exists.
+// shortcut: a reused pid keeps a dead entry counted until the pid is free; that lowers a cap and never raises it.
+const alive = (pid) => {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+};
+
+// Writes the entry for process pid under dir, which it creates; throws when it cannot.
+export function registerSuite(dir, pid) {
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, String(pid));
+  fs.writeFileSync(file, '');
+  return file;
+}
+
+// The live entries in dir: a dead one is deleted and not counted, and a folder that cannot be deleted is not counted either.
+// 0 when dir does not exist; any other failure to list it throws.
+export function runningSuites(dir) {
+  let names;
+  try { names = fs.readdirSync(dir); } catch (e) { if (e.code === 'ENOENT') return 0; throw e; }
+  let live = 0;
+  for (const name of names) {
+    const pid = Number(name);
+    if (Number.isInteger(pid) && pid > 0 && alive(pid)) live++;
+    else try { fs.rmSync(path.join(dir, name), { force: true }); } catch {}
+  }
+  return live;
+}
+
+// Removes one entry. A failure is ignored: a leftover entry stops counting when its process ends.
+export function removeSuite(file) {
+  try { fs.rmSync(file, { force: true }); } catch {}
+}
 
 const IDENTITY = { GIT_AUTHOR_NAME: 'hb tests', GIT_AUTHOR_EMAIL: 'tests@example.invalid', GIT_COMMITTER_NAME: 'hb tests', GIT_COMMITTER_EMAIL: 'tests@example.invalid' };
 
@@ -43,22 +84,39 @@ function realHome() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  let active;
+  const cores = os.availableParallelism();
+  const dir = path.join(testRoot(process.env, os.homedir()), 'running-suites');
+  // This run's entry: its own reservation until the test process is started, then that process's entry.
+  let held = null;
+  let active = 1;
   try {
-    active = activeBuilds(process.env, '.');
+    held = registerSuite(dir, process.pid);
+    active = runningSuites(dir);
   } catch (e) {
-    console.error(e.message);
-    process.exitCode = 1;
+    console.error(`cannot count the test runs in ${dir}: ${e.message}`);
   }
-  if (active !== undefined) {
-    const root = testRoot(process.env, os.homedir());
-    fs.mkdirSync(root, { recursive: true });
-    const dir = fs.mkdtempSync(path.join(root, 'run-'));
+  console.log(`${RECORD}${JSON.stringify({ value: testConcurrency({ cores, active }), runningSuites: active, cores })}`);
+  // The test process runs in an isolated environment of its own, in a folder removed when it ends.
+  const root = testRoot(process.env, os.homedir());
+  fs.mkdirSync(root, { recursive: true });
+  const runDir = fs.mkdtempSync(path.join(root, 'run-'));
+  const child = spawn(process.execPath, suiteArgs({ cores, active }), { stdio: 'inherit', env: isolatedEnv(process.env, runDir), windowsHide: true });
+  if (held && child.pid !== undefined) {
     try {
-      const res = spawnSync(process.execPath, suiteArgs({ cores: os.availableParallelism(), active }), { stdio: 'inherit', env: isolatedEnv(process.env, dir) });
-      process.exitCode = exitCodeOf(res);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
+      const entry = registerSuite(dir, child.pid);
+      removeSuite(held);
+      held = entry;
+    } catch (e) {
+      console.error(`cannot register the test process in ${dir}: ${e.message}`);
     }
   }
+  // The first event settles the run; a start error arrives as 'error' and may be followed by 'exit'.
+  new Promise((resolve) => {
+    child.once('error', (error) => resolve({ error }));
+    child.once('exit', (status) => resolve({ status }));
+  }).then((result) => {
+    if (held) removeSuite(held);
+    fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 10 });
+    process.exitCode = exitCodeOf(result);
+  });
 }

@@ -17,7 +17,7 @@ const components = (c) => path.join(repoRoot, 'components', c);
 let tmp;
 let n = 0;
 
-const sh = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe' });
+const sh = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
 
 function upstream(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -147,13 +147,13 @@ test('diff compares built releases in text and JSON', async () => {
   writeJson(path.join(dir, 'harness.json'), manifest);
   const second = await buildRelease(dir);
   const cli = path.join(repoRoot, 'bin/hb.mjs');
-  const json = JSON.parse(execFileSync(process.execPath, [cli, 'diff', first.dir, second.dir, '--json'], { encoding: 'utf8' }));
+  const json = JSON.parse(execFileSync(process.execPath, [cli, 'diff', first.dir, second.dir, '--json'], { encoding: 'utf8', windowsHide: true }));
   assert.ok(json.components.some((line) => line.startsWith('- mine ')));
   assert.equal(json.policy, 'changed');
   assert.ok(Object.values(json.workflows).includes('changed'));
   assert.deepEqual(json.checks.ok, { from: 'node -e 0', to: 'new check' });
   assert.deepEqual(json.archon.model, { from: 'm', to: 'new-model' });
-  const output = execFileSync(process.execPath, [cli, 'diff', first.dir, second.dir], { encoding: 'utf8' });
+  const output = execFileSync(process.execPath, [cli, 'diff', first.dir, second.dir], { encoding: 'utf8', windowsHide: true });
   assert.match(output, /Policy: changed/);
   assert.match(output, /- mine /);
 });
@@ -344,7 +344,7 @@ test('in-run gate passes on an activated project, including CRLF checkouts, and 
   install(p, rel);
   const yaml = fs.readFileSync(path.join(p, '.archon/workflows/harness/harness-selftest/harness-selftest.yaml'), 'utf8');
   const digest = yaml.match(/verify \S+ ([0-9a-f]{64})/)[1];
-  const gate = (...a) => spawnSync(process.execPath, ['.archon/workflows/harness/.shared/gate.mjs', ...a], { cwd: p, encoding: 'utf8' });
+  const gate = (...a) => spawnSync(process.execPath, ['.archon/workflows/harness/.shared/gate.mjs', ...a], { cwd: p, encoding: 'utf8', windowsHide: true });
   assert.equal(gate('verify', id, digest).status, 0);
   const hooks = path.join(p, '.claude/skills/hb-core/hooks/hooks.json');
   fs.writeFileSync(hooks, fs.readFileSync(hooks, 'utf8').replace(/\r?\n/g, '\r\n'));
@@ -361,7 +361,7 @@ test('read-guard denies unbounded reads of large files only', () => {
   fs.writeFileSync(big, 'x\n'.repeat(600));
   const small = path.join(tmp, 'small.txt');
   fs.writeFileSync(small, 'x\n');
-  const hook = (input) => spawnSync(process.execPath, [path.join(components('read-guard'), 'hooks/guard.mjs')], { input: JSON.stringify({ tool_input: input }), encoding: 'utf8' });
+  const hook = (input) => spawnSync(process.execPath, [path.join(components('read-guard'), 'hooks/guard.mjs')], { input: JSON.stringify({ tool_input: input }), encoding: 'utf8', windowsHide: true });
   assert.match(hook({ file_path: big }).stdout, /"deny"/);
   assert.equal(hook({ file_path: big, offset: 1, limit: 10 }).stdout, '');
   assert.equal(hook({ file_path: small }).stdout, '');
@@ -396,7 +396,7 @@ test('clone sync preserves tracked state and local ownership', async () => {
       if (mode === 'conflict') assert.match(result.skipped.join(), /tracked/);
       assert.deepEqual(snapshot(p, Object.keys(state)), state);
       assert.equal(sh(p, 'status', '--porcelain'), '');
-      const cli = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'sync', '--project', p], { encoding: 'utf8' });
+      const cli = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'sync', '--project', p], { encoding: 'utf8', windowsHide: true });
       assert.equal(cli.status, 0, cli.stderr);
       assert.equal(sh(p, 'status', '--porcelain'), '');
     }
@@ -497,14 +497,14 @@ test('each CLI entry recovers a missing release and doctor reports failure', asy
   const cli = path.join(repoRoot, 'bin/hb.mjs');
   for (const cmd of ['sync', 'tools', 'doctor', 'run']) {
     fs.rmSync(dest, { recursive: true, force: true });
-    const result = spawnSync(process.execPath, [cli, cmd, '--project', b], { encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [cli, cmd, '--project', b], { encoding: 'utf8', windowsHide: true });
     assert.doesNotMatch(result.stdout + result.stderr, /ENOENT/);
     assert.ok(fs.existsSync(dest), cmd);
     if (cmd === 'doctor') assert.match(result.stdout, /rebuilt successfully/);
   }
   fs.rmSync(dest, { recursive: true });
   writeFile(path.join(b, 'mine/my-skill/SKILL.md'), 'changed');
-  const failed = spawnSync(process.execPath, [cli, 'doctor', '--project', b], { encoding: 'utf8' });
+  const failed = spawnSync(process.execPath, [cli, 'doctor', '--project', b], { encoding: 'utf8', windowsHide: true });
   assert.match(failed.stdout, /rebuild failed/);
   assert.doesNotMatch(failed.stderr, /ENOENT/);
 });
@@ -556,7 +556,7 @@ test('workflow gate detects unledgered nested files and tolerates absent Claude 
   writeJson(path.join(p, '.harness/ledger.json'), { release: 'test', files: {}, preexisting: {} });
   const gate = components('workflows/.shared/gate.mjs');
   const emptyDigest = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
-  const invoke = () => spawnSync(process.execPath, [gate, 'verify', 'test', emptyDigest], { cwd: p, encoding: 'utf8' });
+  const invoke = () => spawnSync(process.execPath, [gate, 'verify', 'test', emptyDigest], { cwd: p, encoding: 'utf8', windowsHide: true });
   assert.equal(invoke().status, 0);
   const skill = '.agents/skills/owned/SKILL.md';
   writeFile(path.join(p, skill), 'owned');
@@ -626,7 +626,7 @@ test('pending writes survive repeated interrupted retries and uninstall', async 
 test('empty gate checks fail with configuration guidance', () => {
   const p = userProject();
   writeJson(path.join(p, '.archon/workflows/harness/.shared/checks.json'), {});
-  const result = spawnSync(process.execPath, [components('workflows/.shared/gate.mjs'), 'checks', p], { cwd: p, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [components('workflows/.shared/gate.mjs'), 'checks', p], { cwd: p, encoding: 'utf8', windowsHide: true });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /set checks in harness.json/);
 });

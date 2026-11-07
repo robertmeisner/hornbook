@@ -527,7 +527,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   let code;
   try {
     code = await new Promise((resolve, reject) => {
-      const child = spawn(bin, ['workflow', 'run', workflow, ...where, prep.message], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(bin, ['workflow', 'run', workflow, ...where, prep.message], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       const out = fs.createWriteStream(log);
       const carry = { stdout: '', stderr: '' };
       const tail = (name) => (d) => {
@@ -1099,7 +1099,7 @@ export function updateCostRecord(project, listRuns = () => archonJson(project, [
 
 export function serve(project, port) {
   return new Promise((resolve) => {
-    const child = spawn(archonBin(project), ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: archonEnv(), stdio: 'inherit' });
+    const child = spawn(archonBin(project), ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: archonEnv(), stdio: 'inherit', windowsHide: true });
     child.on('close', resolve);
   });
 }

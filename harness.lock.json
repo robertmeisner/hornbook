@@ -1,14 +1,14 @@
 {
   "lockVersion": 1,
   "name": "dev-harness",
-  "fingerprint": "6f3a58200aef3b11273aabc5ac4ffb8c0ed6fe5150679fe821a2bb37d6343784",
+  "fingerprint": "437f67f56d80ae5b8f14d7579e9e9c6eafd70f9b1ed1b1d1b58a2f11fdcda295",
   "components": {
     "archon": {
       "kind": "tool",
       "source": {
         "type": "github-release",
         "repo": "coleam00/Archon",
-        "constraint": "0.13"
+        "constraint": "0.13.2"
       },
       "version": "0.13.2",
       "tag": "v0.13.2",
@@ -34,7 +34,7 @@
       "source": {
         "type": "github-release",
         "repo": "rtk-ai/rtk",
-        "constraint": "1"
+        "constraint": "1.1.0"
       },
       "version": "1.1.0",
       "tag": "v1.1.0",
@@ -60,7 +60,7 @@
       "source": {
         "type": "git",
         "repo": "DietrichGebert/ponytail",
-        "constraint": "5"
+        "constraint": "5.3.3"
       },
       "include": [
         ".claude-plugin/plugin.json",
@@ -86,7 +86,8 @@
       "kind": "plugin",
       "source": {
         "type": "git",
-        "repo": "google/elephant-goldfish-model"
+        "repo": "google/elephant-goldfish-model",
+        "constraint": "0.1.1"
       },
       "include": [
         ".claude-plugin/plugin.json",
@@ -109,7 +110,8 @@
       "source": {
         "type": "git",
         "repo": "aicodeking/deepseek-stack",
-        "path": "skills"
+        "path": "skills",
+        "commit": "d4f1ebe72e8314c3a0c6135bb82f623c650f7218"
       },
       "include": [
         "ds-principles",
@@ -136,7 +138,8 @@
       "source": {
         "type": "git",
         "repo": "spotify/portal-ai-plugins",
-        "path": "plugins/shunt"
+        "path": "plugins/shunt",
+        "commit": "aa252eb21df5bbf32b0beb45f84a2c03341ccad8"
       },
       "include": null,
       "version": "aa252eb21df5",
@@ -184,9 +187,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-6a51827a80b6",
+      "version": "local-a11a87a0d14a",
       "snapshot": "content",
-      "treeSha256": "6a51827a80b68a30da8a6809b4ce6f85da841b141e5512768ed55af58e46b8ef",
+      "treeSha256": "a11a87a0d14a0b888e429dd637c66cfcc179195b549fc415b213cd1a6bf85be3",
       "license": "project"
     },
     "delivery": {
@@ -206,9 +209,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-8d70823ee933",
+      "version": "local-6b1b4f8dfd4e",
       "snapshot": "content",
-      "treeSha256": "8d70823ee9334274c7b105bd973a058dbcf5a5fbde9c213cc0158d04f4ff960a",
+      "treeSha256": "6b1b4f8dfd4e53f870b9ff1fb73aa332264be30b2d0763c35fcccdbac0b9b423",
       "license": "project"
     }
   }

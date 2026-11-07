@@ -91,10 +91,24 @@ const exitedWithin = (c, ms) => new Promise((resolve) => {
   c.once('exit', () => { clearTimeout(t); resolve(); });
 });
 
+// The output a check wrote is kept as far as the gate has read it. After the check's own exit the gate reads what is
+// already in its pipes for at most DRAIN_MS, because a process the check started can hold a pipe open.
+// shortcut: 500 ms of reading after the exit, upgrade if a check's output still arrives after that.
+const DRAIN_MS = 500;
+// Resolves once both streams have ended, or after ms.
+const drained = (streams, ms) => new Promise((resolve) => {
+  const pending = streams.filter((s) => !s.readableEnded);
+  const t = setTimeout(resolve, ms);
+  let open = pending.length;
+  const done = () => { clearTimeout(t); resolve(); };
+  if (!open) return done();
+  for (const s of pending) s.once('end', () => { if (--open === 0) done(); });
+});
+
 // Runs one check, with its limit in seconds. At the limit a check whose own process is still running is ended with its
-// tree and recorded as timed out: its exit code is not kept, and the gate waits for the check's exit, not for its output to
-// close. A check whose own process has already exited keeps its status. The limit owns the end once it starts, so a close
-// during the stop does not record the result early.
+// tree and recorded as timed out, with exit code null whatever the process reported. The gate waits for the check's own
+// exit, not for its output to close. A check whose own process has already exited keeps its status, and the first exit
+// (or failure to start) settles the result; the limit owns the end once it starts.
 function runCheck(name, command, env, seconds) {
   return new Promise((resolve) => {
     const child = spawn(command, [], { shell: true, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env });
@@ -103,8 +117,8 @@ function runCheck(name, command, env, seconds) {
     const parts = { stdout: [], stderr: [] };
     const size = { stdout: 0, stderr: 0 };
     let capped = null;
-    let limiting = false;
     let timedOut = false;
+    let ended = false;
     let timer;
     const deadline = Date.now() + seconds * 1000;
     const take = (stream) => (d) => {
@@ -114,9 +128,12 @@ function runCheck(name, command, env, seconds) {
     };
     child.stdout.on('data', take('stdout'));
     child.stderr.on('data', take('stderr'));
-    const settle = (status, error) => {
+    const settle = async (status, error) => {
+      if (ended) return;
+      ended = true;
       clearTimeout(timer);
       if (running === child) running = null;
+      await drained([child.stdout, child.stderr], DRAIN_MS);
       child.stdout.destroy();
       child.stderr.destroy();
       let stderr = Buffer.concat(parts.stderr).toString('utf8');
@@ -125,20 +142,18 @@ function runCheck(name, command, env, seconds) {
       if (error) stderr += `\n${error.message}\n`;
       resolve({ status: timedOut || capped || error ? null : status, timedOut, stdout: Buffer.concat(parts.stdout).toString('utf8'), stderr });
     };
+    // A check that has exited on its own is not ended; the exit event that follows the tree's end settles the result.
     const limit = async () => {
-      limiting = true;
-      if (!exited(child)) {
-        timedOut = true;
-        await endTree(child);
-        await exitedWithin(child, 5000);
-        if (!exited(child)) die(`check ${name} (pid ${child.pid}) did not exit after its tree was ended; no further check runs`);
-      }
-      settle(child.exitCode);
+      if (exited(child)) return;
+      timedOut = true;
+      await endTree(child);
+      await exitedWithin(child, 5000);
+      if (!exited(child)) die(`check ${name} (pid ${child.pid}) did not exit after its tree was ended; no further check runs`);
     };
     const arm = () => { timer = setTimeout(() => (Date.now() < deadline ? arm() : limit()), Math.min(Math.max(deadline - Date.now(), 0), TIMER_MAX)); };
     arm();
-    child.on('error', (e) => { if (!limiting) settle(null, e); });
-    child.on('close', (code) => { if (!limiting) settle(code); });
+    child.on('error', (e) => settle(null, e));
+    child.on('exit', (code) => settle(code));
   });
 }
 

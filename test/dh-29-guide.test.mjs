@@ -245,6 +245,14 @@ test('workflowDescription reads the continued, escaped, anchored and aliased for
   assert.equal(described('x: &shared |\n  block\n  text\ndescription: *shared\n'), 'block\ntext\n');
 });
 
+test('workflowDescription keeps the line breaks an escaped line break and the empty lines after it leave (DH29-10)', () => {
+  assert.equal(described('description: "first\\\n\n  second"\n'), 'first\nsecond');
+  assert.equal(described('description: "first\\\n\n\n  second"\n'), 'first\n\nsecond');
+  assert.equal(described('description: "first\\\n   \n  second"\n'), 'first\nsecond');
+  assert.equal(described('description: "first\\\n  second"\n'), 'firstsecond');
+  assert.equal(described('description: "first\\\n\n  second\\\n\n  third"\n'), 'first\nsecond\nthird');
+});
+
 test('workflowDescription reports a value it does not model as unreadable with its reason, and never throws', () => {
   const cases = {
     'description: "a" trailing\n': 'text follows the closing quote',

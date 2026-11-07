@@ -8,7 +8,7 @@
       "source": {
         "type": "github-release",
         "repo": "coleam00/Archon",
-        "constraint": "0.13"
+        "constraint": "0.13.2"
       },
       "version": "0.13.2",
       "tag": "v0.13.2",
@@ -34,7 +34,7 @@
       "source": {
         "type": "github-release",
         "repo": "rtk-ai/rtk",
-        "constraint": "1"
+        "constraint": "1.1.0"
       },
       "version": "1.1.0",
       "tag": "v1.1.0",
@@ -60,7 +60,7 @@
       "source": {
         "type": "git",
         "repo": "DietrichGebert/ponytail",
-        "constraint": "5"
+        "constraint": "5.3.3"
       },
       "include": [
         ".claude-plugin/plugin.json",
@@ -86,7 +86,8 @@
       "kind": "plugin",
       "source": {
         "type": "git",
-        "repo": "google/elephant-goldfish-model"
+        "repo": "google/elephant-goldfish-model",
+        "constraint": "0.1.1"
       },
       "include": [
         ".claude-plugin/plugin.json",
@@ -109,7 +110,8 @@
       "source": {
         "type": "git",
         "repo": "aicodeking/deepseek-stack",
-        "path": "skills"
+        "path": "skills",
+        "commit": "d4f1ebe72e8314c3a0c6135bb82f623c650f7218"
       },
       "include": [
         "ds-principles",
@@ -136,7 +138,8 @@
       "source": {
         "type": "git",
         "repo": "spotify/portal-ai-plugins",
-        "path": "plugins/shunt"
+        "path": "plugins/shunt",
+        "commit": "aa252eb21df5bbf32b0beb45f84a2c03341ccad8"
       },
       "include": null,
       "version": "aa252eb21df5",

@@ -12,6 +12,7 @@ import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, pathHolders, proposalOrder, proposeSet, refuse } from './lib/groom.mjs';
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
+import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, requestSize } from './lib/jev.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 
@@ -92,6 +93,8 @@ function wrap(model, commit, opts) {
   // A read-only load keeps no cache file: its answers live in memory for this call only.
   model.ask = asker(call.project, opts.readOnly ? undefined : cache());
   model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
+  // A ledger commit's files, through the snapshot cache: the acceptance record reads a task's text at its decision.
+  model.history = (at) => readLedger(call.project, at, opts.readOnly ? null : cache());
   model.lease = (id) => {
     const { valid, legacy } = countedReceipts(model, id);
     return leaseOf(model.receipts.get(id) ?? [], valid, legacy, model.hb, now);
@@ -216,23 +219,33 @@ function write(opts, actor, prepare, saved) {
       }
     }
     for (const [f, c] of changes) if (f.startsWith('tasks/') && c) touched.add(parseTask(c).meta.id);
+    // A delegation under scope "*" can make an owner decision count for someone new, so every task holding one is viewed.
+    if ([...changes].some(([f, c]) => f.startsWith('receipts/_global/') && c && JSON.parse(c).type === 'delegation')) {
+      for (const t of after.tasks.values()) if ((after.receipts.get(t.id) ?? []).some((r) => r.type === 'owner-decision')) touched.add(t.id);
+    }
     // A parent's stage follows its children, so the ancestors' copies, before and after the write, are kept current too.
     for (const id of [...touched]) for (const m of [model, after]) for (let p = m.parents.get(id); p; p = m.parents.get(p)) touched.add(p);
     // The guard compares dependents and their ancestors too; each of those whose stage moves gets its copy as well.
     // The status field is not part of a task's version, so the copies written below do not change what it compares.
     const input = guardInput(model, after, changes);
     for (const id of input.ids) if (input.before.get(id) !== input.after.get(id)) touched.add(id);
+    // Each touched file gets its derived status, then its ticks and Final Summary record from its owner decision.
+    const viewed = new Set();
     for (const id of touched) {
       const t = after.tasks.get(id);
       if (!t) continue;
       const stage = after.derived(id).stage;
-      if (t.meta.status !== stage) changes.set(t.file, setField(next.get(t.file), 'status', stage));
+      const status = t.meta.status !== stage ? setField(next.get(t.file), 'status', stage) : next.get(t.file);
+      const decision = decisionOf(after, id);
+      const text = applyView(status, decision, decision && recordOf(after, decision));
+      if (text !== status) viewed.add(id);
+      if (text !== next.get(t.file)) changes.set(t.file, text);
     }
     const guard = stageGuard(input);
     if (guard.refused.length) {
       throw new Error(`refused: ${guard.refused.map((r) => `this write would move ${r.task} from ${r.from} to ${r.to}${r.types.length ? ` (${r.types.join(', ')})` : ''}`).join('; ')}; reopen it with reject or scope-change, or change the task`);
     }
-    last = { files, changes, after, plan, stages: guard.changes };
+    last = { files, changes, after, plan, stages: guard.changes, viewed };
     return { ...plan, changes };
   };
   const notes = () => { for (const c of last?.stages ?? []) if (c.reason) out('stderr', `note: ${c.task} moved from ${c.from} to ${c.to} (${c.reason})\n`); };
@@ -255,6 +268,7 @@ function write(opts, actor, prepare, saved) {
   }
   res.checkout = sync.state;
   res.after = last?.after ?? null;
+  res.viewed = last?.viewed ?? new Set();
   return res;
 }
 
@@ -465,9 +479,13 @@ const commands = {
       const seen = copy.replace(/\r\n/g, '\n');
       if (current && current.raw.replace(/\r\n/g, '\n').trim() !== seen.trim()) throw new Error(`${id} changed on the ledger since your checkout; to update: ${RECOVERY(rel)}`);
       if (current && current.raw.replace(/\r\n/g, '\n') === content && current.file === rel) {
-        // An unchanged file whose status copy is out of date gets only that copy, as an older release may have left it.
+        // An unchanged file gets only the copies the ledger does not hold yet: its status, and its ticks and record where
+        // the receipts differ (an older release may have left them). The view runs in write(), so a changed tick is noted.
         const stage = model.derived(id).stage;
-        return current.meta.status === stage ? null : { message: `Save the status of ${id}`, changes: [[rel, setField(current.raw, 'status', stage)]], result: null };
+        const text = current.meta.status === stage ? current.raw : setField(current.raw, 'status', stage);
+        const decision = decisionOf(model, id);
+        const shown = applyView(text, decision, decision && recordOf(model, decision));
+        return shown === current.raw ? null : { message: `Save the status and acceptance of ${id}`, changes: [[rel, text]], result: null };
       }
       const changes = [[rel, content]];
       if (current && current.file !== rel) { changes.push([current.file, null]); saved.set(current.file, null); }
@@ -477,6 +495,7 @@ const commands = {
       if (changed) changes.push(newReceipt('draft', id, { taskVersion: version }, actor, 'drafter'));
       return { message: `Save ${id}`, changes, result: changed ? version : null };
     }, saved);
+    if (res.viewed.has(id)) out('stderr', `note: ${id}: the ticks and Final Summary record were set from the owner's acceptance in the ledger, not as saved\n`);
     print(opts, { id, version: res.result ?? null, ledger: res.commit, unchanged: !!res.unchanged }, res.unchanged ? `${id} unchanged` : `saved ${id}`);
   },
 
@@ -783,9 +802,31 @@ const commands = {
       const { valid } = countedReceipts(model, id);
       const verify = valid.filter((r) => r.type === 'verify').at(-1);
       if (!verify) throw new Error(`${id} has no verify receipt to accept`);
-      return { message: `Owner accepts ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, channel: opts.channel, scope: opts.scope ?? 'as reviewed', residuals: opts.residuals ?? 'none' }, actor, 'owner')] };
+      return { message: `Owner accepts ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, taskVersion: model.tasks.get(id).version, channel: opts.channel, scope: opts.scope ?? 'as reviewed', residuals: opts.residuals ?? 'none' }, actor, 'owner')] };
     });
     commands.status({ ...opts, _: [id], noFetch: true });
+  },
+
+  // Sets every task's ticks and Final Summary record from its owner decision, in one ledger commit. It writes no receipt,
+  // version or snapshot: a task whose decision is missing or stale is reported as skipped, not inferred.
+  'backfill-acceptance'(opts) {
+    const actor = makeActor(opts, call.env);
+    let report = null;
+    const res = write(opts, actor, (model) => {
+      const changed = [], skipped = [], changes = [];
+      for (const id of [...model.tasks.keys()].sort(idOrder)) {
+        const t = model.tasks.get(id);
+        const decision = decisionOf(model, id);
+        if (!decision && model.derived(id).stage === 'DONE') skipped.push(id);
+        const text = applyView(t.raw, decision, decision && recordOf(model, decision));
+        if (text !== t.raw) { changes.push([t.file, text]); changed.push(id); }
+      }
+      report = { changed, skipped };
+      return changes.length ? { message: 'Set acceptance ticks and records', changes, result: changed } : null;
+    });
+    const data = { ledger: res.commit, unchanged: !!res.unchanged, ...report };
+    print(opts, data, (x) => [x.unchanged ? 'nothing changed: every ticked criterion and record already follows its owner decision'
+      : `changed ${x.changed.length}: ${x.changed.join(' ')}`, x.skipped.length ? `skipped, DONE without a bound acceptance: ${x.skipped.join(' ')}` : ''].filter(Boolean).join('\n'));
   },
 
   reject(opts) {
@@ -1084,6 +1125,7 @@ const HELP = `usage: task.mjs <command> [args]
   set parallel.max|parallel.exclusive <json>
                                        backlog-wide settings in the ledger's hb.json (a person only)
   accept <id> --channel C | reject <id> --to STAGE --reason R --channel C
+  backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit
   pause <id> --reason R | resume <id> --channel C | scope-change <id> --reason R [--regrill]
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R
   migrate <file.md> --stage ID=STATUS ... [--claim ID=actor,branch,baseline] --po A --coordinator A

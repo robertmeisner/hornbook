@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { standInSource } from './archon-stand-in.mjs';
+import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { checkRun, waitRun, withRecordLock } from '../src/archon.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -46,7 +47,9 @@ const calls = (sub) => {
   const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   return sub ? all.filter((a) => a[0] === sub) : all;
 };
-const deadPid = () => spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid;
+// DH-169: a freed pid can be taken by another program within seconds, so the dead owner is DEAD_PID, which installDeadPid() answers as gone.
+after(installDeadPid());
+const deadPid = () => DEAD_PID;
 const runsLines = () => (fs.existsSync(path.join(p, '.harness/runs.jsonl')) ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
 const FAST = { readMs: 3000, sleepMs: 50 };
 const quiet = { say: () => {} };

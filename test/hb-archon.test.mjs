@@ -5,6 +5,7 @@ import test from 'node:test';
 import { buildRelease } from '../src/build.mjs';
 import { readJson, walk, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { skillsComponent } from './skill-fixtures.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const source = path.join(repoRoot, 'components/delivery/skills/hb-archon');
@@ -16,7 +17,11 @@ test.before(async () => {
   assert.ok(path.relative(repoRoot, dir).startsWith('..'), `${dir} is outside the repository`);
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version: '1.0.0', extends: 'hb:default',
-    components: { archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, workflows: { shared: {} } },
+    // The skills the removed ponytail and ds components would ship, as local stand-ins, for the rules the workflow inlines.
+    components: {
+      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, workflows: { shared: {} },
+      'skill-stand-ins': skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'hb-archon-skills-')), ['ponytail', 'ds-principles', 'ds-blueprint', 'ds-blast-radius']),
+    },
   });
   built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
 });

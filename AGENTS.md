@@ -12,6 +12,8 @@ Inside a workflow node an agent performs only that node's assignment, once. It d
 
 ## Release and use
 
+A change to an outside component's pin (Archon, RTK, Ponytail, egm, ds or shunt, in `profiles/default/harness.json`) goes through a task, tracked by DH-151. The task records the old and new version or commit, the release notes read, and the check and run results. A pin is exact, and an exact pin whose release has moved is refused rather than taken; the upgrade order is in the guide's "Keeping the harness up to date" section.
+
 After a builder change is integrated into the task's integration branch, the coordinator builds and activates a new release here before starting any new workflow run (`hb upgrade --bump patch`, until a harness-release workflow exists), commits and pushes the activation, checks `hb doctor` and a short workflow run, and rolls back and files a task if it breaks. Never activate a release while a workflow run is in progress. Task branches cut before a release are brought up to date before their next run. Tracked by DH-27, DH-53, DH-55 and DH-56.
 
 ## Publishing

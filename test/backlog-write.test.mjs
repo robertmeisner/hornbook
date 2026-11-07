@@ -23,7 +23,7 @@ const BUILD = ['read-tree', 'hash-object', 'update-index', 'write-tree', 'commit
 function oldBuild(repo, base, changes, message, { author, committer }) {
   const dir = tmp();
   const env = { ...process.env, ...HB_ENV, GIT_INDEX_FILE: path.join(dir, 'index'), GIT_AUTHOR_DATE: author, GIT_COMMITTER_DATE: committer };
-  const g = (args, input) => execFileSync('git', ['-c', 'commit.gpgSign=false', '-c', 'i18n.commitEncoding=UTF-8', ...args], { cwd: repo, env, input, encoding: 'utf8' }).trim();
+  const g = (args, input) => execFileSync('git', ['-c', 'commit.gpgSign=false', '-c', 'i18n.commitEncoding=UTF-8', ...args], { cwd: repo, env, input, encoding: 'utf8', windowsHide: true }).trim();
   g(base ? ['read-tree', base] : ['read-tree', '--empty']);
   const stored = [...changes].filter(([, c]) => c !== null);
   const inputs = stored.map(([, c], n) => { const f = path.join(dir, String(n)); fs.writeFileSync(f, c); return f; });
@@ -80,8 +80,8 @@ describe('ledger commit builder', () => {
     const env = { ...process.env, ...HB_ENV };
     delete env.GIT_AUTHOR_DATE;
     delete env.GIT_COMMITTER_DATE;
-    const empty = execFileSync('git', ['mktree'], { cwd: reference, input: '', encoding: 'utf8' }).trim();
-    const zone = execFileSync('git', ['cat-file', 'commit', execFileSync('git', ['commit-tree', empty, '-m', 'zone'], { cwd: reference, env, encoding: 'utf8' }).trim()], { cwd: reference, encoding: 'utf8' })
+    const empty = execFileSync('git', ['mktree'], { cwd: reference, input: '', encoding: 'utf8', windowsHide: true }).trim();
+    const zone = execFileSync('git', ['cat-file', 'commit', execFileSync('git', ['commit-tree', empty, '-m', 'zone'], { cwd: reference, env, encoding: 'utf8', windowsHide: true }).trim()], { cwd: reference, encoding: 'utf8', windowsHide: true })
       .match(/^committer .* ([+-]\d{4})$/m)[1];
     const cases = [
       ['init', [['config.yml', 'task_prefix: DH\n'], ['tasks/.keep', '']]],

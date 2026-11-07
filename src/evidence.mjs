@@ -72,11 +72,12 @@ export const pipelineShape = (command) => splitOutside(command, ['&&', '||', ';'
 export const isPiped = (command) => pipelineShape(command).some((seg) => seg.length > 1);
 
 // raw: no pipeline command changed; fully: all changed; partly: some changed; alignment-unknown: the shapes differ.
+// Only commands of pipelines count: a standalone command before or after a pipe is not part of the piped call.
 export function pipedKind(original, updated) {
   const a = pipelineShape(original);
   const b = pipelineShape(updated);
   if (a.length !== b.length || a.some((seg, i) => seg.length !== b[i].length)) return 'alignment-unknown';
-  const pairs = a.flatMap((seg, i) => seg.map((p, j) => [p, b[i][j]]));
+  const pairs = a.flatMap((seg, i) => (seg.length > 1 ? seg.map((p, j) => [p, b[i][j]]) : []));
   const changed = pairs.filter(([p, q]) => p !== q).length;
   if (!changed) return 'raw';
   return changed === pairs.length ? 'fully' : 'partly';
@@ -221,7 +222,8 @@ export function workflowEvidence({ workflow, release, lines, malformed, home, sk
 export function rtkExercised(evidence) {
   const reads = evidence.flatMap((e) => e.steps ?? []);
   if (reads.some((r) => r.boundary === 'known' && r.counts.rewritten > 0)) return { value: 'yes' };
-  if (!evidence.some((e) => e.run)) return { value: 'no', reason: 'no run record' };
+  // A run without a usable record has no steps, so it does not count as a record read.
+  if (!evidence.some((e) => e.steps)) return { value: 'no', reason: 'no run record' };
   if (reads.some((r) => r.code === 'transcript-missing')) return { value: 'no', reason: 'no transcript' };
   if (reads.some((r) => r.boundary === 'unknown')) return { value: 'no', reason: 'boundary unknown' };
   if (!reads.some((r) => r.boundary === 'known')) return { value: 'no', reason: 'no Claude step' };

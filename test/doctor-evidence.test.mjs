@@ -174,6 +174,11 @@ test('T3, T4, T5, T6: repeated calls count once; unmatched hooks and Monitor hoo
   assert.equal(pipedKind('cmd-d | cmd-e', 'rtk-d | rtk-e'), 'fully');
   assert.equal(pipedKind('cmd-p | cmd-q', 'cmd-p | cmd-q'), 'raw');
   assert.equal(pipedKind('a | b', 'x'), 'alignment-unknown');
+  // Standalone commands are not pipeline commands: only the pipeline's own commands decide the kind.
+  assert.equal(pipedKind('ls; cat a | head', 'rtk ls; cat a | head'), 'raw', 'a rewritten standalone command alone');
+  assert.equal(pipedKind('ls; cat a | head', 'ls; rtk cat a | head'), 'partly', 'one pipeline command rewritten');
+  assert.equal(pipedKind('ls; cat a | head', 'rtk ls; rtk cat a | rtk head'), 'fully', 'every pipeline command rewritten, standalone too');
+  assert.equal(pipedKind('ls; cat a | head', 'ls; cat a | rtk head'), 'partly', 'last pipeline command rewritten');
 });
 
 test('T7: a superseded passed line is not chosen; the run whose last verdict is blocked gives way to an older passed run', () => {
@@ -205,6 +210,8 @@ test('T8: a passed-then-blocked recheck is not chosen even when its at is older;
 test('T9: a missing or disagreeing run record gives no step lines and no older run', () => {
   const missing = world({ runs: [run('run-old', 'harness-task', '2026-11-05T10:00:00Z', 'rec-old'), run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-gone')], records: { 'rec-old': record('run-old') } });
   assert.deepEqual(check(missing).evidence.find((x) => x.workflow === 'harness-task'), { workflow: 'harness-task', run: 'run-r1', problem: 'run record missing' });
+  // No usable record is read, so RTK's reason is the missing record, not the absence of a Claude step.
+  assert.equal(rtkRow(check(missing)).exercised, 'no (no run record)');
   const disagree = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-other') } });
   assert.equal(check(disagree).evidence.find((x) => x.workflow === 'harness-task').problem, 'run record disagrees');
   const older = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': { run: 'run-r1', verdict: 'passed', workingPath: WT } } });

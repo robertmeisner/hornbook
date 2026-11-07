@@ -3,6 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { runTimed } from './process-tree.mjs';
 
 export const ALIAS = 'jev-latest';
 // An estimate, not a token count. Jev documents a limit of 32,000 tokens for the shared state plus the longest
@@ -40,8 +41,10 @@ export function timeoutFrom(env = process.env) {
 export function callJev(route, requestFile, env = process.env, { timeout = timeoutFrom(env), cwd } = {}) {
   const file = launcher(env);
   if (!fs.existsSync(file)) return { ok: false, started: false, cause: `Jev launcher not found at ${file}` };
-  const res = spawnSync(process.execPath, [file, route, path.resolve(requestFile), '--live'], {
-    cwd, env, encoding: 'utf8', timeout, maxBuffer: 1 << 28, windowsHide: true,
+  // Not detached: on Linux the launcher stays in the caller's process group, so a stop of the run's group ends it too,
+  // because a gate stop cannot run while this call blocks (DH-154). The timeout ends the launcher, not what it started.
+  const res = runTimed(process.execPath, [file, route, path.resolve(requestFile), '--live'], {
+    cwd, env, encoding: 'utf8', timeout, maxBuffer: 1 << 28, windowsHide: true, detached: false,
   });
   return { ...answerOf(res, timeout), started: true };
 }

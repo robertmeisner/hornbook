@@ -11,6 +11,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { branchName, supervisionOf } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
+import { endTree } from '../components/backlog/lib/process-tree.mjs';
 
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-detach-'));
@@ -20,7 +21,7 @@ const STATE = path.join(root, 'state');
 const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
 const plat = `${process.platform}-${process.arch}`;
 const PIPE = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(root)}-${process.pid}` : path.join(root, 'ipc');
-const HELLO_GRANDCHILD = '';
+const HELLO_GRANDCHILD = `require('net').connect(${JSON.stringify(PIPE)}).write(JSON.stringify({ role: 'grandchild', pid: process.pid }) + '\\n'); setTimeout(() => process.exit(), 120000);`;
 // Short timings: the supervisor writes every 100 ms and the confirmation polls every 50 ms.
 const FAST = { confirmMs: 20000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 5000 };
 
@@ -78,7 +79,7 @@ const peer = (role) => until(() => peers.find((x) => x.role === role && !x.taken
 // Everything a test starts is ended at its end, so no process or folder is left behind.
 const started = [];
 const cleanup = async () => {
-  for (const pid of started.splice(0)) { try { process.kill(pid); } catch { /* already gone */ } }
+  for (const pid of started.splice(0)) await endTree(pid);
   for (const x of peers) x.sock.destroy();
   peers.length = 0;
   await sleep(100);
@@ -168,6 +169,33 @@ ${fs.readFileSync(log, 'utf8')}`);
     await sleep(400);
     assert.equal(fs.statSync(r.started.log).size, size, 'the supervisor has exited: no heartbeat follows the cancel');
   });
+});
+
+test('the spend stop of a detached run leaves neither its stand-in Archon nor a grandchild running', async () => {
+  flag('spend.over', 'grandchild.tree', 'grandchild.resists');
+  const r = await launch();
+  started.push(r.supervisorPid);
+  const { pid } = await peer('run');
+  started.push(pid);
+  const grandchild = await peer('grandchild');
+  started.push(grandchild.pid);
+  await until(() => runsLines().find((l) => l.stopped), 'the spend stop line');
+  await until(() => !alive(pid), 'the stand-in Archon to end');
+  await until(() => !alive(grandchild.pid), 'the grandchild to end');
+});
+
+test('a spend read that a descendant keeps open ends at its timeout, so a later read still enforces the limit', async () => {
+  flag('spend.over', 'get.hang', 'get.grandchild');
+  const r = await launch();
+  started.push(r.supervisorPid);
+  const { pid } = await peer('run');
+  started.push(pid);
+  // The grandchild comes from the first read, which hangs; once it has started, the later reads answer.
+  const grandchild = await peer('grandchild');
+  started.push(grandchild.pid);
+  fs.rmSync(path.join(STATE, 'get.hang'));
+  fs.rmSync(path.join(STATE, 'get.grandchild'));
+  await until(() => runsLines().find((l) => l.stopped), 'the spend stop line after the hung read ends');
 });
 
 describe('branch names and supervision', () => {

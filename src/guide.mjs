@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { copyTree, exists, treeHash } from './util.mjs';
+import { exists, treeHash } from './util.mjs';
 
 // The agent guide ships as one built-in skill in every release. Its files sit under this folder, which the
 // release content hash leaves out, so a rebuilt guide does not change what a release is. That also means the
@@ -11,16 +11,10 @@ export const GUIDE_DIR = 'skills/hb-guide/';
 const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCES = { agent: 'docs/agent-guide.md', guide: 'docs/guide.md' };
 
-// Copies the guide of release folder `from` over the one in `to` when they differ; returns whether it copied.
-// Keeps a same-id release's identity while its guide follows the builder's current documents.
-export function syncGuide(from, to) {
-  const source = path.join(from, GUIDE_DIR);
-  if (!exists(source)) return false;
-  const target = path.join(to, GUIDE_DIR);
-  if (exists(target) && treeHash(source) === treeHash(target)) return false;
-  fs.rmSync(target, { recursive: true, force: true });
-  copyTree(source, target);
-  return true;
+// Whether two release folders hold the same guide documents. A stored release is never rewritten, because runs verify against it.
+export function sameGuide(a, b) {
+  const [x, y] = [path.join(a, GUIDE_DIR), path.join(b, GUIDE_DIR)];
+  return exists(x) && exists(y) && treeHash(x) === treeHash(y);
 }
 
 // The two builder documents the skill is generated from. Throws naming the file that is missing.

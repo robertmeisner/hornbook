@@ -6,7 +6,7 @@ import { LOCK, loadManifest, readProjectManifest, writeProjectManifest } from '.
 import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels } from './models.mjs';
-import { GUIDE_DIR, readGuideSources, renderGuide, syncGuide, usageBlock } from './guide.mjs';
+import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide, usageBlock } from './guide.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
 export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -246,9 +246,12 @@ export function workflowDescription(yaml, file = 'workflow') {
   const refuse = (why) => {
     throw new Error(`${file}: unsupported description (${why}); put it on one line, plain or in quotes, with no escapes except \\" and \\\\`);
   };
-  if (/^\s+\S/.test(lines[at + 1] ?? '')) refuse('it continues on the next line');
+  // An indented comment does not continue the value; any other indented line does.
+  const next = lines.slice(at + 1).find((l) => l.trim() !== '');
+  if (next && /^\s+[^\s#]/.test(next)) refuse('it continues on the next line');
   const raw = lines[at].slice('description:'.length).trim();
   let text;
+  let plain = false;
   if (raw.startsWith('"')) {
     const m = raw.match(/^"((?:[^"\\]|\\["\\])*)"\s*(#.*)?$/);
     if (!m) refuse('the double-quoted value has another escape or text after the closing quote');
@@ -257,9 +260,13 @@ export function workflowDescription(yaml, file = 'workflow') {
     const m = raw.match(/^'((?:[^']|'')*)'\s*(#.*)?$/);
     if (!m) refuse('the single-quoted value has text after the closing quote');
     text = m[1].replace(/''/g, "'");
-  } else if (/^[|>&*!%@`[{]/.test(raw)) refuse('it is a block scalar, anchor, tag or flow value');
-  else text = raw.replace(/(^|\s)#.*$/, '').trim();
-  if (/^(~|null|Null|NULL)$/.test(text)) return null;
+  } else {
+    if (/^[|>&*!%@`[{]/.test(raw)) refuse('it is a block scalar, anchor, tag or flow value');
+    plain = true;
+    text = raw.replace(/(^|\s)#.*$/, '').trim();
+  }
+  // Only an unquoted null is YAML's null; the quoted string "null" is text.
+  if (plain && /^(~|null|Null|NULL)$/.test(text)) return null;
   return text.trim() || null;
 }
 
@@ -443,11 +450,11 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, guideS
   const source = { ...(modelSource && { modelSource }), ...(modelSetIgnored && { modelSetIgnored }) };
   if (exists(out)) {
     const existing = readJson(path.join(out, 'release.json'));
-    // Same content: the guide documents are outside the content hash, so the folder takes the builder's current guide.
-    const guideRefreshed = existing.content === content && syncGuide(tmp, out);
+    // The stored folder is never rewritten, because runs verify against it. Newer guide documents are reported, not copied in.
+    const guideDiffers = existing.content === content && !sameGuide(tmp, out);
     fs.rmSync(tmp, { recursive: true, force: true });
     if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
-    return { id, dir: out, diff, unchanged: true, guideRefreshed, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };
+    return { id, dir: out, diff, unchanged: true, guideDiffers, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };
   }
   if (!recovery) writeFile(path.join(dir, '.harness/.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);

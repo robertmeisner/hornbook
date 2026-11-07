@@ -21,3 +21,4 @@ This is the one policy for this harness. Project instruction files (AGENTS.md, C
 - Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. Change the component source and build a new release instead.
 - Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.
 - Secrets stay out of run records, logs and commits.
+- Reporting: a report to a person uses the hb-report skill and `hb report`, in the status-panel shape, not free chat.

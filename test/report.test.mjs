@@ -1,0 +1,475 @@
+// hb report: the status panel from a fixture ledger with fixed times, a fixture run log, fixture Archon runs and a
+// fixture DeepSeek balance. No test reaches the network; the Archon list and the balance are injected functions.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { TEST_TMP } from './temp-root.mjs';
+import { advance, git, ledgerTip, makeReady, refine, snapshot, setup, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
+import { report, render, statusOf } from '../src/report.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '..');
+const HOUR = 3600000;
+// The panel's clock is ahead of the fixture receipts: the next hour boundary plus an hour, so every receipt a
+// fixture writes during the build lies inside the window and before --now.
+const NOW_MS = Math.ceil(Date.now() / HOUR) * HOUR + HOUR;
+const NOW = new Date(NOW_MS).toISOString();
+const SINCE = new Date(NOW_MS - 24 * HOUR).toISOString();
+const AT = (h, m = 0) => new Date(NOW_MS - 24 * HOUR + h * HOUR + m * 60000).toISOString();
+const ENV = { ...process.env, DEEPSEEK_API_KEY: '' };
+const KEYED = { ...process.env, DEEPSEEK_API_KEY: 'sk-test-never-printed' };
+
+const writeJson = (dir, name, data) => writeJsonFile(dir, name, data);
+const read = (...parts) => JSON.parse(fs.readFileSync(path.join(...parts), 'utf8'));
+
+// The fields of a task's latest receipt of one type, as the receipt file holds them.
+function receiptOf(project, id, type) {
+  const rows = task(project, ['history', '--task', id, '--json', '--no-fetch']).history.filter((r) => r.type === type);
+  return read(project, 'backlog', rows.at(-1).receipt);
+}
+
+// Appends (or replaces) the Open Questions section of a task file and saves it.
+function ask(project, id, text, as = 'claude:coord') {
+  const file = taskPath(project, id);
+  const marker = '<!-- SECTION:HB_QUESTIONS:BEGIN -->';
+  const raw = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+  const body = `${marker}\n- [ ] ${text}\n<!-- SECTION:HB_QUESTIONS:END -->`;
+  fs.writeFileSync(file, raw.includes(marker) ? raw.replace(/<!-- SECTION:HB_QUESTIONS:BEGIN -->[\s\S]*?<!-- SECTION:HB_QUESTIONS:END -->/, body)
+    : `${raw.trimEnd()}\n\n## Open Questions\n\n${body}\n`);
+  return task(project, ['save', id, '--json'], { as });
+}
+
+// Sets a block-list dependency on a task file and saves it.
+function dependOn(project, id, dep, as = 'claude:coord') {
+  const file = taskPath(project, id);
+  const raw = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+  fs.writeFileSync(file, raw.replace(/^dependencies:.*$/m, `dependencies:\n  - ${dep}`));
+  return task(project, ['save', id, '--json'], { as });
+}
+
+// The elapsed format of AC #5, written out here so the test checks the panel's arithmetic, not that helper.
+function elapsedFrom(from) {
+  const minutes = Math.floor(Math.max(0, NOW_MS - Date.parse(from)) / 60000);
+  return minutes < 1 ? '0m' : minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`;
+}
+
+function releaseFixture(project, id, models) {
+  const dir = path.join(project, '.harness/releases', id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify({ id, archon: { models } }));
+}
+
+// Archon's run list for the fixture: two runs in flight for this checkout, one of them named by a task id; runs
+// for another checkout, paused and completed ones; and the completed runs the run log joins for spend.
+function archonRuns(project) {
+  const run = (id, extra) => ({ id, workflow_name: 'harness-task', status: 'completed', started_at: AT(2), metadata: {}, ...extra });
+  return {
+    runs: [
+      run('aaaaaaaa-1111-2222-3333-444444444444', { status: 'running', user_message: 'Backlog task DH-4 (version 8847127a7e77): build it', started_at: new Date(NOW_MS - 35 * 60000).toISOString(), current_step_name: 'implement', metadata: { workflow_source: { origin: project } } }),
+      run('bbbbbbbb-1111-2222-3333-444444444444', { workflow_name: 'harness-groom', status: 'pending', user_message: 'DH-7 Task 7', started_at: new Date(NOW_MS - 5 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
+      run('cccccccc-1111-2222-3333-444444444444', { status: 'running', user_message: 'DH-99: elsewhere', started_at: new Date(NOW_MS - 10 * 60000).toISOString(), metadata: { workflow_source: { origin: path.join(TEST_TMP, 'another-project') } } }),
+      run('dddddddd-1111-2222-3333-444444444444', { status: 'paused', user_message: 'DH-98: paused', started_at: new Date(NOW_MS - 20 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
+      run('eeeeeeee-1111-2222-3333-444444444444', { status: 'completed', user_message: 'DH-97: finished', started_at: new Date(NOW_MS - 30 * 60000).toISOString(), metadata: { workflow_source: { origin: project } } }),
+      run('r-an1', { metadata: { total_cost_usd: 0.5 } }),
+      run('r-an2', { metadata: { total_cost_usd: 0.25 } }),
+      run('r-an3', { metadata: {} }),
+      run('r-codex', { metadata: { total_tokens_in: 1000000, total_tokens_out: 400000 } }),
+      run('r-codex2', { metadata: { total_tokens_in: 500000, total_tokens_out: 100000 } }),
+      run('r-ds', { metadata: { total_tokens_in: 10, total_tokens_out: 5 } }),
+      run('r-unknown', { metadata: { total_tokens_in: 100, total_tokens_out: 20 } }),
+      // Keeps the list older than the window, so the joined totals are complete and carry no ', partial'.
+      run('r-old', { started_at: AT(-3) }),
+    ],
+  };
+}
+
+function buildReportFixture() {
+  const p = setup(10);
+  const { project } = p;
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'report-json-'));
+
+  // DH-1, DONE: the verify it is accepted on names 123 tests, 120 passing, and the release.
+  makeReady(project, 'DH-1');
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  advance(project, 'DH-1', 'ACCEPTANCE');
+  const v1 = receiptOf(project, 'DH-1', 'verify');
+  task(project, ['record', 'DH-1', 'verify', '--file', writeJson(dir, 'v1.json', {
+    integrated: v1.integrated, integration: v1.integration, range: v1.range, reviewedHead: v1.reviewedHead,
+    checks: [{ name: 'test', exitCode: 0, source: '123 tests, 120 pass' }], harness: { release: 'rel-ds' },
+  })], { as: 'claude:coord' });
+  task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  task(project, ['release', 'DH-1', '--reason', 'accepted'], { as: 'codex:w1' });
+
+  // DH-2, ACCEPTANCE, with a verify that names no test count.
+  makeReady(project, 'DH-2');
+  task(project, ['claim', 'DH-2'], { as: 'codex:w2' });
+  advance(project, 'DH-2', 'ACCEPTANCE');
+  task(project, ['release', 'DH-2', '--reason', 'delivered'], { as: 'codex:w2' });
+
+  // DH-3, REFINING and ready except for the PO's approval: an independent grill, no ready command.
+  task(project, ['record', 'DH-3', 'grill', '--file', writeJson(dir, 'g3.json', { findings: [] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev-3' } });
+
+  // DH-4, REFINING with a material question naming an owner.
+  ask(project, 'DH-4', 'material: owner: Which path should ship first?');
+
+  // DH-5 is claimed and holds src/dh-5; DH-6 wants the same path and cannot be picked beside it.
+  refine(project, 'DH-6', 'claude:coord', { path: 'src/dh-5' });
+  makeReady(project, 'DH-5');
+  task(project, ['claim', 'DH-5'], { as: 'claude:w5' });
+  makeReady(project, 'DH-6');
+  makeReady(project, 'DH-7');
+  makeReady(project, 'DH-8');
+  // DH-9 is paused, DH-10 waits on DH-7.
+  makeReady(project, 'DH-9');
+  task(project, ['pause', 'DH-9', '--reason', 'owner asked'], { as: 'claude:coord' });
+  makeReady(project, 'DH-10');
+  dependOn(project, 'DH-10', 'DH-7');
+
+  // The release each run log line names, so its provider group can be read from release.json.
+  // release.json holds archon.models as { workflow: { node: pick } }; one pick per release unless it is mixed.
+  releaseFixture(project, 'rel-an', { 'harness-task': { build: { provider: 'claude', model: 'claude-opus-5-5', effort: 'high' } } });
+  releaseFixture(project, 'rel-codex', { 'harness-task': { build: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' } } });
+  releaseFixture(project, 'rel-ds', { 'harness-task': { build: { provider: 'claude', model: 'deepseek-flash', effort: 'high' } } });
+  releaseFixture(project, 'rel-unknown', { 'harness-task': { build: { provider: 'claude', model: 'claude-opus-5-5' } }, 'harness-review': { review: { provider: 'codex', model: 'gpt-6.1-sol' } } });
+
+  const line = (run, verdict, release, at) => ({ run, workflow: 'harness-task', verdict, release, at, tokens: { total: 100 }, usd: 0.1 });
+  const lines = [
+    line('r-an1', 'passed', 'rel-an', AT(1)), line('r-an2', 'passed', 'rel-an', AT(2)), line('r-an3', 'blocked', 'rel-an', AT(3)),
+    line('r-codex', 'passed', 'rel-codex', AT(4)), line('r-codex2', 'paused', 'rel-codex', AT(5)),
+    line('r-ds', 'passed', 'rel-ds', AT(6)), line('r-unknown', 'passed', 'rel-unknown', AT(7)),
+    line('r-old', 'blocked', 'rel-an', AT(-2)), { run: 'r-noat', verdict: 'passed', release: 'rel-an' },
+  ];
+  fs.mkdirSync(path.join(project, '.harness'), { recursive: true });
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${lines.map((l) => JSON.stringify(l)).join('\n')}\nnot json at all\n`);
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({
+    release: 'rel-6',
+    history: [
+      { release: 'rel-3', action: 'activate', at: AT(8) },
+      { release: 'rel-4', action: 'activate', at: AT(10) },
+      { release: 'rel-5', action: 'rollback', at: AT(12) },
+      { release: 'rel-6', action: 'activate', at: AT(11) },
+      { release: 'rel-4', action: 'activate', at: AT(9) },
+      { release: 'rel-2', action: 'sync', at: AT(13) },
+      { release: 'rel-old', action: 'activate', at: AT(-3) },
+    ],
+  }));
+  return p;
+}
+
+// A project with a ledger and nothing else: the panel has every block but no item.
+function buildQuietFixture() {
+  const p = setup(0);
+  fs.mkdirSync(path.join(p.project, '.harness'), { recursive: true });
+  fs.writeFileSync(path.join(p.project, '.harness/runs.jsonl'), '');
+  fs.writeFileSync(path.join(p.project, '.harness/active.json'), JSON.stringify({ release: 'rel-1', history: [] }));
+  return p;
+}
+
+const fixture = () => snapshot('report', buildReportFixture);
+const quiet = () => snapshot('report-quiet', buildQuietFixture);
+
+const panel = (project, opts = {}) => report(project, {
+  now: NOW, since: SINCE, runs: async () => archonRuns(project), balance: async () => ({ total: '9.99', currency: 'USD' }), env: ENV, ...opts,
+});
+
+// The blocks of a rendered panel, in the order they appear.
+const blocks = (text) => text.split('\n').filter((l) => l.startsWith('### ')).map((l) => l.slice(4));
+
+test('panel: status line, blocks in order, empty blocks out, table and line forms', async () => {
+  const { project } = fixture();
+  const data = await panel(project);
+  const text = render(data);
+  assert.match(text, /^\*\*\d+ running · 3 need you · 2 ready\*\*\n/);
+  assert.deepEqual(blocks(text), ['Needs you', 'Done', 'Running', 'Next', 'Numbers']);
+  assert.ok(text.endsWith('\n'));
+  // Three Needs you items are a table; the two Next items are lines.
+  assert.match(text, /### Needs you\n\| ID \| Outcome \| Result \|\n\|---\|---\|---\|\n/);
+  assert.match(text, /### Next\n- DH-7 — /);
+  assert.doesNotMatch(text, /### Next\n\| ID/);
+  // Done has one item and is a line.
+  assert.match(text, /### Done\n- DH-1 — accepted: 120\/123 tests, rel-ds\n/);
+});
+
+test('needs you: a material question and a PO approval, in ordinal order', async () => {
+  const { project } = fixture();
+  const { needsYou } = await panel(project);
+  assert.deepEqual(needsYou, [
+    { id: 'DH-2', outcome: 'Acceptance', result: 'Task 2' },
+    { id: 'DH-3', outcome: 'PO approval', result: 'Task 3' },
+    { id: 'DH-4', outcome: 'Decision', result: 'Which path should ship first?' },
+  ]);
+});
+
+test('done: the verify receipt the acceptance binds supplies the count and the release', async () => {
+  const { project } = fixture();
+  const { done } = await panel(project);
+  assert.equal(done.length, 1);
+  assert.deepEqual(done[0], { id: 'DH-1', outcome: 'accepted', result: '120/123 tests, rel-ds' });
+});
+
+test('done: an acceptance whose verify names no count, newest acceptance first', async () => {
+  const { project } = fixture();
+  task(project, ['accept', 'DH-2', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  const { done } = await panel(project);
+  assert.deepEqual(done.map((d) => d.id), ['DH-2', 'DH-1']);
+  // The verify was recorded before this project had an active release, so its harness says unknown.
+  assert.deepEqual(done[0], { id: 'DH-2', outcome: 'accepted', result: 'tests not recorded, unknown' });
+});
+
+test('done: a parsed count with no release names the release as not recorded', async () => {
+  const { project } = fixture();
+  const v2 = receiptOf(project, 'DH-2', 'verify');
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'report-v2-'));
+  task(project, ['record', 'DH-2', 'verify', '--file', writeJson(dir, 'v2.json', {
+    integrated: v2.integrated, integration: v2.integration, range: v2.range, reviewedHead: v2.reviewedHead,
+    // A ledger receipt from before the harness field existed: the release is not recorded.
+    checks: [{ name: 'test', exitCode: 0, source: '9 tests, 8 pass' }], harness: null,
+  })], { as: 'claude:coord' });
+  task(project, ['accept', 'DH-2', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  const { done } = await panel(project);
+  assert.deepEqual(done[0], { id: 'DH-2', outcome: 'accepted', result: '8/9 tests, release not recorded' });
+});
+
+test('running: runs in flight for this checkout newest first, then claims with elapsed time', async () => {
+  const { project } = fixture();
+  const { running } = await panel(project);
+  const claim = task(project, ['status', 'DH-5', '--json', '--no-fetch']).claim;
+  assert.deepEqual(running, [
+    { id: 'DH-7', outcome: 'groom', result: 'pending, 5m' },
+    { id: 'aaaaaaaa', outcome: 'task', result: 'implement, 35m' },
+    { id: 'DH-5', outcome: 'claim claude:w5', result: `${elapsedFrom(claim.at)} since ${new Date(claim.at).toISOString().slice(11, 16)}` },
+  ]);
+});
+
+test('running: an unreadable run list is an unavailable item and the claims still print', async () => {
+  const { project } = fixture();
+  const { running } = await panel(project, { runs: async () => ({ error: 'archon unreachable' }) });
+  assert.deepEqual(running[0], { id: 'unavailable', outcome: 'Runs', result: 'archon unreachable' });
+  assert.ok(running.some((i) => i.id === 'DH-5'));
+});
+
+test('next: every ready task in ordinal order, a claim and an earlier pick blocking their path', async () => {
+  const { project } = fixture();
+  const { next } = await panel(project);
+  assert.deepEqual(next, [
+    { id: 'DH-7', outcome: 'Task 7', result: 'ordinal 7' },
+    { id: 'DH-8', outcome: 'Task 8', result: 'ordinal 8' },
+  ]);
+});
+
+test('numbers: the windowed runs and provider-native spend', async () => {
+  const { project } = fixture();
+  const { numbers } = await panel(project);
+  assert.deepEqual(numbers, [
+    { id: 'Runs', outcome: '7', result: '5 passed, 1 blocked, 1 paused' },
+    // DeepSeek runs happened but the key is not set: said as unavailable, with no request made.
+    { id: 'unavailable', outcome: 'DeepSeek', result: 'DEEPSEEK_API_KEY is not set' },
+    { id: 'Anthropic', outcome: '$0.75 partial', result: '3' },
+    { id: 'Codex', outcome: '1.50M in / 500k out', result: '2' },
+    { id: 'Unknown', outcome: '100 in / 20 out', result: '1' },
+    { id: 'Tests', outcome: '120/123', result: 'DH-1, rel-ds' },
+    { id: 'Releases', outcome: '4', result: 'rel-5, rel-6, rel-4, +1 more' },
+  ]);
+});
+
+test('numbers: --since includes and excludes a Done item and window runs', async () => {
+  const { project } = fixture();
+  const included = await panel(project, { since: AT(4) });
+  assert.equal(included.done.length, 1);
+  assert.deepEqual(included.numbers[0], { id: 'Runs', outcome: '4', result: '3 passed, 0 blocked, 1 paused' });
+  // A window that starts at --now holds neither the acceptance (before it) nor a run (all before it).
+  const excluded = await panel(project, { since: NOW });
+  assert.deepEqual(excluded.done, []);
+  assert.deepEqual(excluded.numbers[0], { id: 'Runs', outcome: '0', result: '0 passed, 0 blocked, 0 paused' });
+});
+
+test('numbers: a run list that may be short marks the joined spend partial', async () => {
+  const { project } = fixture();
+  const list = archonRuns(project);
+  // The oldest listed run is inside the window, so nothing older is on the list.
+  const { numbers } = await panel(project, { runs: async () => ({ runs: list.runs.filter((r) => Date.parse(r.started_at) >= Date.parse(AT(1))) }) });
+  const row = numbers.find((i) => i.id === 'Anthropic');
+  assert.equal(row.result, '3, partial');
+});
+
+test('numbers: a window run absent from the run list adds no cost and marks its group', async () => {
+  const { project } = fixture();
+  const list = archonRuns(project);
+  const without = (ids) => async () => ({ runs: list.runs.filter((r) => !ids.includes(r.id)) });
+  let { numbers } = await panel(project, { runs: without(['r-codex', 'r-codex2']) });
+  assert.deepEqual(numbers.find((i) => i.id === 'Codex'), { id: 'Codex', outcome: '0 in / 0 out', result: '2' });
+  ({ numbers } = await panel(project, { runs: without(['r-an2']) }));
+  assert.deepEqual(numbers.find((i) => i.id === 'Anthropic'), { id: 'Anthropic', outcome: '$0.50 partial', result: '3' });
+});
+
+test('numbers: an unreadable run log and an absent active record are unavailable items', async () => {
+  const { project } = fixture();
+  fs.rmSync(path.join(project, '.harness/runs.jsonl'));
+  fs.rmSync(path.join(project, '.harness/active.json'));
+  const { numbers } = await panel(project);
+  assert.deepEqual(numbers[0], { id: 'unavailable', outcome: 'Runs', result: 'no run log in this project' });
+  assert.deepEqual(numbers.at(-1), { id: 'unavailable', outcome: 'Releases', result: 'no active release record' });
+});
+
+test('deepseek: the balance, its change since the snapshot, and the snapshot written after the read', async () => {
+  const { project } = fixture();
+  const file = path.join(project, '.git/hb/report-balance.json');
+  const balance = async () => ({ total: '9.99', currency: 'USD' });
+  // First report: nothing to compare with.
+  let data = await panel(project, { env: KEYED, balance });
+  assert.deepEqual(data.numbers.find((i) => i.id === 'DeepSeek'), { id: 'DeepSeek', outcome: '9.99 USD', result: 'first report, 1 run(s)' });
+  assert.deepEqual(read(file), { at: NOW, total: '9.99', currency: 'USD' });
+  // Spend: previous minus current.
+  fs.writeFileSync(file, JSON.stringify({ at: AT(1), total: '10.41', currency: 'USD' }));
+  data = await panel(project, { env: KEYED, balance });
+  assert.equal(data.numbers.find((i) => i.id === 'DeepSeek').result, '+0.42 USD, 1 run(s)');
+  // A top-up is negative, and an unchanged balance is 0.00.
+  fs.writeFileSync(file, JSON.stringify({ at: AT(1), total: '9.00', currency: 'USD' }));
+  data = await panel(project, { env: KEYED, balance });
+  assert.equal(data.numbers.find((i) => i.id === 'DeepSeek').result, '-0.99 USD, 1 run(s)');
+  fs.writeFileSync(file, JSON.stringify({ at: AT(1), total: '9.99', currency: 'USD' }));
+  data = await panel(project, { env: KEYED, balance });
+  assert.equal(data.numbers.find((i) => i.id === 'DeepSeek').result, '0.00 USD, 1 run(s)');
+  // A different currency says so instead of subtracting.
+  fs.writeFileSync(file, JSON.stringify({ at: AT(1), total: '9.99', currency: 'EUR' }));
+  data = await panel(project, { env: KEYED, balance });
+  assert.equal(data.numbers.find((i) => i.id === 'DeepSeek').result, 'currency changed, 1 run(s)');
+});
+
+test('deepseek: a failed read leaves the snapshot and no key reaches the output', async () => {
+  const { project } = fixture();
+  const file = path.join(project, '.git/hb/report-balance.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ at: AT(1), total: '10.41', currency: 'USD' }));
+  const before = fs.readFileSync(file, 'utf8');
+  const data = await panel(project, { env: KEYED, balance: async () => ({ error: 'balance answered HTTP 500' }) });
+  assert.deepEqual(data.numbers.find((i) => i.id === 'unavailable' && i.outcome === 'DeepSeek'), { id: 'unavailable', outcome: 'DeepSeek', result: 'balance answered HTTP 500' });
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.ok(!JSON.stringify(data).includes('sk-test-never-printed'));
+  assert.ok(!render(data).includes('sk-test-never-printed'));
+});
+
+test('json: the same object keys and item shapes as the panel, status without Markdown', async () => {
+  const { project } = fixture();
+  const data = await panel(project);
+  assert.deepEqual(Object.keys(data), ['ledger', 'now', 'since', 'status', 'needsYou', 'done', 'running', 'next', 'numbers']);
+  assert.match(data.ledger, /^[0-9a-f]{40}$/);
+  assert.equal(data.now, NOW);
+  assert.equal(data.since, SINCE);
+  assert.doesNotMatch(data.status, /\*\*/);
+  for (const block of ['needsYou', 'done', 'running', 'next', 'numbers']) {
+    assert.ok(Array.isArray(data[block]));
+    for (const item of data[block]) assert.deepEqual(Object.keys(item).sort(), ['id', 'outcome', 'result']);
+  }
+  // The text form is the same items in the same order, wrapped in the panel's Markdown.
+  const text = render(data);
+  assert.ok(text.startsWith(`**${data.status}**\n`));
+  for (const id of data.next.map((i) => i.id)) assert.ok(text.includes(id));
+});
+
+test('status: all quiet, the zero line beside an unavailable part, and the counts', () => {
+  assert.equal(statusOf({}), 'All quiet — nothing needs you');
+  // At most twelve words between the markers.
+  assert.ok(statusOf({ running: [{ id: 'DH-1', outcome: 'task', result: 'x' }], needsYou: [{ id: 'DH-2', outcome: 'Acceptance', result: 'y' }], next: [{ id: 'DH-3', outcome: 'Task 3', result: 'ordinal 3' }] }).split(/\s+/).length <= 12);
+  assert.equal(statusOf({ numbers: [{ id: 'unavailable', outcome: 'Runs', result: 'x' }] }), '0 running · 0 need you · 0 ready');
+  assert.equal(statusOf({ running: [{ id: 'DH-1', outcome: 'task', result: 'x' }], needsYou: [{ id: 'DH-2', outcome: 'Acceptance', result: 'y' }], next: [] }), '1 running · 1 need you · 0 ready');
+});
+
+test('json: no arguments still uses the default 24-hour window', async () => {
+  const { project } = fixture();
+  const data = await report(project, { now: NOW, runs: async () => archonRuns(project), env: ENV });
+  assert.equal(data.now, NOW);
+  assert.equal(data.since, SINCE);
+});
+
+test('render: a cell escapes a pipe and folds a newline', () => {
+  const text = render({ status: 'x', needsYou: [
+    { id: 'A-1', outcome: 'a|b', result: 'one\ntwo' }, { id: 'A-2', outcome: 'c', result: 'two' }, { id: 'A-3', outcome: 'd', result: 'three' },
+  ], done: [], running: [], next: [], numbers: [] });
+  assert.ok(text.includes('| A-1 | a\\|b | one two |'));
+});
+
+test('read only: the report leaves the ledger tip, the working tree and the cache alone', async () => {
+  const p = fixture();
+  const cache = path.join(p.project, '.git/hb/cache');
+  const snapshots = () => (fs.existsSync(cache) ? fs.readdirSync(cache, { recursive: true }).sort() : null);
+  const lastFetch = path.join(p.project, '.git/hb/last-fetch');
+  const fetched = fs.existsSync(lastFetch) ? fs.readFileSync(lastFetch, 'utf8') : null;
+  const before = { tip: ledgerTip(p.remote), status: git(p.project, 'status', '--porcelain'), cache: snapshots() };
+  await panel(p.project);
+  assert.equal(ledgerTip(p.remote), before.tip);
+  assert.equal(git(p.project, 'status', '--porcelain'), before.status);
+  assert.deepEqual(snapshots(), before.cache);
+  assert.equal(fs.existsSync(lastFetch) ? fs.readFileSync(lastFetch, 'utf8') : null, fetched);
+});
+
+test('quiet: a project with no items says so, and the Releases row is 0', async () => {
+  const { project } = quiet();
+  const data = await report(project, { now: NOW, since: SINCE, runs: async () => ({ runs: [] }), env: ENV });
+  assert.equal(data.status, 'All quiet — nothing needs you');
+  assert.deepEqual(data.numbers.find((i) => i.id === 'Releases'), { id: 'Releases', outcome: '0', result: '' });
+});
+
+// --- the command line ---
+
+const hb = (args, env = ENV) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args], { encoding: 'utf8', env, windowsHide: true });
+
+test('cli: no command lists report', () => {
+  const res = hb([]);
+  assert.equal(res.status, 0);
+  assert.match(res.stdout, /\n  report \[--since/);
+});
+
+test('cli: no backlog and no active harness exits 1 with the exact message', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'report-bare-'));
+  const res = hb(['report', '--project', dir, '--json']);
+  assert.equal(res.status, 1);
+  assert.equal(res.stderr.trim(), 'hb: no backlog and no active harness in this project');
+});
+
+for (const flag of ['--since', '--now']) {
+  test(`cli: an invalid ${flag} exits 1 with the exact message`, () => {
+    const dir = fs.mkdtempSync(path.join(TEST_TMP, 'report-time-'));
+    for (const bad of ['yesterday', '2026-02-30T00:00:00Z', '2026-11-08T25:00:00Z']) {
+      const res = hb(['report', '--project', dir, flag, bad, '--json']);
+      assert.equal(res.status, 1, `${flag} ${bad}`);
+      assert.equal(res.stderr.trim(), `hb: ${flag} must be an ISO 8601 time`);
+    }
+  });
+}
+
+test('cli: a zoned ISO time is accepted and echoed', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'report-zone-'));
+  fs.cpSync(path.join(ROOT, 'components/backlog'), path.join(dir, '.harness/bin'), { recursive: true });
+  const now = '2026-11-08T12:00:00+02:00';
+  const since = '2026-11-07T12:00:00Z';
+  const res = hb(['report', '--project', dir, '--json', '--now', now, '--since', since]);
+  assert.equal(res.status, 0);
+  const data = JSON.parse(res.stdout);
+  assert.equal(data.now, now);
+  assert.equal(data.since, since);
+});
+
+test('cli: a script without an active release exits 0 and marks Releases unavailable', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'report-norelease-'));
+  fs.cpSync(path.join(ROOT, 'components/backlog'), path.join(dir, '.harness/bin'), { recursive: true });
+  const res = hb(['report', '--project', dir, '--json', '--now', NOW, '--since', SINCE]);
+  assert.equal(res.status, 0);
+  const data = JSON.parse(res.stdout);
+  assert.deepEqual(data.numbers.find((i) => i.outcome === 'Releases'), { id: 'unavailable', outcome: 'Releases', result: 'no active release record' });
+});
+
+test('skill and manifest: hb-report defines the four reports and Codex installs it', () => {
+  const skill = fs.readFileSync(path.join(ROOT, 'components/delivery/skills/hb-report/SKILL.md'), 'utf8');
+  assert.match(skill, /^---\nname: hb-report\ndescription: .*\n---/);
+  for (const type of ['Progress update', 'Session summary', 'Decision request', 'Failure report']) assert.ok(skill.includes(type), type);
+  // A decision request carries the decision, about three lines of context, the options and a recommendation.
+  assert.match(skill, /Decision request.*decision alone.*three lines of context.*options.*recommendation/s);
+  for (const rule of ['Essence first', 'units', 'ids where the host supports links', 'No narration of tools or steps', 'No hedging', 'Do not repeat']) assert.ok(skill.includes(rule), rule);
+  assert.ok(skill.includes('hb report'));
+  const profile = JSON.parse(fs.readFileSync(path.join(ROOT, 'profiles/default/harness.json'), 'utf8'));
+  assert.ok(profile.components.delivery.codexSkills.includes('hb-report'));
+});

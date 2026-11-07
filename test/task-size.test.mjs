@@ -22,7 +22,7 @@ function oldTaskMessage(show, status, extra, integration = 'main') {
   const s = show.sections;
   const list = (items) => items.map((i, n) => `${n + 1}. ${i.text}`).join('\n');
   return [`Backlog task ${show.id} (version ${show.version.slice(0, 12)}): ${show.meta.title}`,
-    `Batch baseline: ${status.batchBaseline}\nReview range: origin/${integration}...HEAD`, `Outcome:\n${s.description}`, `Scope:\n${s.scope}`, `Excluded:\n${s.excluded}`,
+    `Batch baseline: ${status.batchBaseline}\nIntegration: ${integration}\nReview range: origin/${integration}...HEAD`, `Outcome:\n${s.description}`, `Scope:\n${s.scope}`, `Excluded:\n${s.excluded}`, 'Paths:\n(none)',
     `Acceptance criteria:\n${list(s.acceptance)}`, `Definition of done:\n${list(s.dod)}`, `Plan:\n${s.plan}`, extra ? `Coordinator notes: ${extra}` : ''].filter(Boolean).join('\n\n');
 }
 
@@ -74,8 +74,8 @@ test('taskSize measures the integration branch the message names: the flat field
   const chars = (task) => taskSize(task, {}).chars;
   const main = chars(STUB);
   const branch = chars({ ...STUB, integration: 'hb/task/DH-2' });
-  // The range line names the branch, so a longer branch name adds exactly its extra characters.
-  assert.equal(branch - main, 'hb/task/DH-2'.length - 'main'.length);
+  // The integration and range lines both name the branch, so a longer branch name adds its extra characters twice.
+  assert.equal(branch - main, 2 * ('hb/task/DH-2'.length - 'main'.length));
   assert.equal(branch, runMessage(STUB, { batchBaseline: '0'.repeat(40), integration: 'hb/task/DH-2' }).length);
   assert.equal(chars({ ...STUB, meta: { title: 'Stub task', integration: 'hb/task/DH-2' } }), branch);
   // New tasks are written with an empty integration; that is sized as main, which preflightRun sends.

@@ -49,7 +49,7 @@ test('checks: a passing result is reused only for the same tree, checks and rele
   const tree = r.git('rev-parse', 'HEAD^{tree}');
   const key = checksKey(tree, r.config, 'r1');
   let [e] = r.entries();
-  assert.deepEqual({ ...e, log: undefined, durationMs: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false, durationMs: undefined, slowCheck: false, slowFiles: [], testConcurrency: null });
+  assert.deepEqual({ ...e, log: undefined, durationMs: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false, durationMs: undefined, slowCheck: false, slowFiles: [], testConcurrency: null, tier: 'full', reason: 'full: not an affected run', tests: null, base: null });
   assert.ok(Number.isInteger(e.durationMs));
   assert.ok(fs.existsSync(e.log));
   assert.ok(res.stdout.startsWith(`checks key ${key}\n`), res.stdout);
@@ -94,7 +94,7 @@ test('checks: a passing result is reused only for the same tree, checks and rele
 
   res = r.gate('--reuse');
   assert.notEqual(res.status, 0);
-  assert.match(res.stderr, /GATE FAILED: usage: checks <outDir> \[<step>\] \[--reuse\]/);
+  assert.match(res.stderr, /GATE FAILED: usage: checks <outDir> \[<step>\] \[--reuse\] \[--affected\]/);
   assert.equal(r.marks(), marks);
 
   r.setConfig({ test: 'node -e "process.exit(3)"' });

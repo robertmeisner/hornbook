@@ -30,6 +30,21 @@ function checkOptimisation(o) {
   }
 }
 
+// The affected settings (DH-55), checked per layer: a layer's own object replaces the base's, so each must be complete.
+// Its command names are checked against checks after the merge, in validate.
+const isGlobs = (v) => Array.isArray(v) && v.every((g) => typeof g === 'string' && g.trim() !== '');
+function checkAffected(a) {
+  const fail = (msg) => { throw new Error(`${MANIFEST}: ${msg}`); };
+  if (a === null || typeof a !== 'object' || Array.isArray(a)) fail('affected must be an object');
+  for (const k of Object.keys(a)) if (!['commands', 'tests', 'full'].includes(k)) fail(`affected.${k} is not a setting`);
+  const commands = a.commands;
+  if (commands === null || typeof commands !== 'object' || Array.isArray(commands)) fail('affected.commands must be an object from check names to commands');
+  for (const [name, cmd] of Object.entries(commands)) if (typeof cmd !== 'string' || !cmd.trim()) fail(`affected.commands.${name} must be a non-empty command string`);
+  if ('tests' in a && !isGlobs(a.tests)) fail('affected.tests must be an array of non-empty glob strings');
+  if ('full' in a && !isGlobs(a.full)) fail('affected.full must be an array of non-empty glob strings');
+  if (Object.values(commands).some((c) => c.includes('{tests}')) && !('tests' in a)) fail('affected.tests is required because a command uses {tests}');
+}
+
 // The shipped profiles pin every outside component, so an update is an edit of its pin. Checked per file, before
 // the merge, so a project's own override cannot hide a range in the profile it extends.
 export function checkShippedPins(file, components) {
@@ -130,6 +145,7 @@ export function loadManifest(projectDir, { refresh = false } = {}) {
     const tb = raw.testBudget;
     if ('testBudget' in raw && (tb === null || typeof tb !== 'object' || Array.isArray(tb))) throw new Error(`${MANIFEST}: testBudget must be an object`);
     if ('optimisation' in raw) checkOptimisation(raw.optimisation);
+    if ('affected' in raw) checkAffected(raw.affected);
     const lim = raw.limits;
     if ('limits' in raw && (lim === null || typeof lim !== 'object' || Array.isArray(lim))) throw new Error(`${MANIFEST}: limits must be an object`);
     const imp = raw.improvement;
@@ -202,6 +218,9 @@ export function validate(m) {
     if (!ALLOWED[k].includes(v)) fail(`improvement.${k} must be ${ALLOWED[k].slice(0, -1).join(', ')} or ${ALLOWED[k].at(-1)}`);
   }
   if (m.optimisation !== undefined) checkOptimisation(m.optimisation);
+  if (m.affected !== undefined) {
+    for (const name of Object.keys(m.affected.commands)) if (!(name in (m.checks ?? {}))) fail(`affected.commands.${name} names no check in checks`);
+  }
   for (const [k, v] of Object.entries(m.testBudget ?? {})) {
     if (!['suiteSeconds', 'fileSeconds'].includes(k)) fail(`testBudget.${k} is not a setting`);
     if (v !== null && !(typeof v === 'number' && v > 0)) fail(`testBudget.${k} must be a positive number or null`);

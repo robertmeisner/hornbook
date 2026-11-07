@@ -8,6 +8,10 @@
   "testBudget": {
     "fileSeconds": 180
   },
+  "affected": {
+    "commands": { "test": "node --test {tests}" },
+    "tests": ["test/**/*.test.mjs"]
+  },
   "archon": {
     "provider": "claude",
     "model": "opus",

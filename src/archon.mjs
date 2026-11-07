@@ -216,7 +216,7 @@ export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
   problems.push(...start);
   let checks = null;
   try { checks = JSON.parse(fs.readFileSync(path.join(artifacts, 'checks.json'), 'utf8')); } catch { /* no or unreadable checks.json */ }
-  problems.push(...checksProblems(detail.nodes ?? [], checks, release ? checksExpected(project, started.id, wt) : null));
+  problems.push(...checksProblems(detail.nodes ?? [], checks, release ? checksExpected(project, started.id, wt, workflow === 'harness-task') : null));
   // Sessions are checked against what the run's own release declared, so a run on an earlier release keeps its rules.
   problems.push(...sessionProblems(detail.nodes ?? [], release?.sessions?.[workflow] ?? {}));
   // A release built with workflow-models.yaml records what Archon bound to each node and checks it against the mapping.
@@ -451,7 +451,7 @@ export function preflightRun(project, workflow, message, { noWorktree, task, act
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
     if (fetchBranch(project, integration).missing) throw new Error(`origin has no ${integration}; push that branch or correct the task's integration field, then run again`);
     if (!noWorktree) checkTaskBranch(project, task, { integration, actor });
-    message = runMessage({ id: show.id, version: show.version, title: show.meta.title, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: message });
+    message = runMessage({ id: show.id, version: show.version, title: show.meta.title, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, paths: show.meta.paths, notes: message });
     base = `hb/task/${task}`;
   } else if (task && workflow !== ADJUDICATE) message = `${task} ${message ?? ''}`.trim();
   // The message is one command-line argument; Windows caps a command line near 32K characters.
@@ -856,18 +856,22 @@ const actorOf = (id, session) => ({ kind: id.startsWith('human:') ? 'human' : 'a
 
 const readDir = (dir) => (exists(dir) ? fs.readdirSync(dir).sort((a, b) => Number(a.replace(/\D/g, '')) - Number(b.replace(/\D/g, '')) || (a < b ? -1 : 1)) : []);
 
-// The gate's key for reusable checks: the committed tree, the checks configuration and the release.
-export const checksKey = (tree, config, release) => sha256(JSON.stringify([tree, config, release])).slice(0, 32);
+// The gate's key for reusable checks: the committed tree, the checks configuration, the release and, for an affected run,
+// the affected object (checks.json and affected.json are read by the gate, which computes the same value in gate.mjs).
+export const checksKey = (tree, config, release, affected = null) => sha256(JSON.stringify(affected === null ? [tree, config, release] : [tree, config, release, affected])).slice(0, 32);
 
 // The final commit's key, from the release copy of checks.json (a run step can edit the worktree copy); null when not keyable.
-export function checksExpected(project, releaseId, wt) {
+// affected: the key of an affected run, which takes the release copy of affected.json when the release has one.
+export function checksExpected(project, releaseId, wt, affected = false) {
   if (!wt || !exists(wt)) return null;
   const t = git(wt, 'rev-parse', 'HEAD^{tree}');
   const tree = t.ok ? t.stdout.trim() : '';
   const st = git(wt, 'status', '--porcelain');
-  const config = path.join(releasePath(project, releaseId), 'archon/harness/.shared/checks.json');
+  const shared = path.join(releasePath(project, releaseId), 'archon/harness/.shared');
+  const config = path.join(shared, 'checks.json');
   if (!tree || !st.ok || st.stdout.trim() || !exists(config)) return null;
-  return checksKey(tree, readJson(config), releaseId);
+  const object = affected && exists(path.join(shared, 'affected.json')) ? readJson(path.join(shared, 'affected.json')) : null;
+  return checksKey(tree, readJson(config), releaseId, object);
 }
 
 // Any step can write checks.json, so a reused result counts only for the final commit's key, printed by a completed verify.
@@ -982,6 +986,13 @@ export function roundProblems(nodes, artifacts, status) {
 
 // One batch of receipts from a finished run's artifacts. Pure, so it can be tested without Archon.
 // PO decisions are never taken from a run: Archon cannot tell who approved, and adjudication comes first.
+// Each check's tier, reason, selected test count and time, from the run's checks.json; null when the run wrote none (DH-55).
+function checkSummary(artifacts) {
+  const list = readJson(path.join(artifacts, 'checks.json'), null);
+  if (!Array.isArray(list)) return null;
+  return list.map((c) => ({ name: c.name, tier: c.tier, reason: c.reason, tests: Array.isArray(c.tests) ? c.tests.length : null, durationMs: c.durationMs, reused: c.reused, step: c.step }));
+}
+
 export function buildBatch(record, { actor, artifacts, status, head, tree, delivery }) {
   const provenance = record.provenance;
   const message = provenance.task ?? '';
@@ -992,7 +1003,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
     batch.receipts.push({ ...base, type: 'run', node: 'run', actor: actorOf(actor, record.run), role: 'coordinator',
       release: provenance.release, checkout_baseline: record.baseline, head, tree, verdict: record.verdict,
       claimant: status.claim?.actor.id ?? null, implementers: ['implement', 'fix'].map((n) => `archon:${record.run}:${n}`).concat(Object.keys(record.nodes ?? {}).filter((n) => /^fix-r\d+$/.test(n)).map((n) => `archon:${record.run}:${n}`)),
-      ...(delivery ? { delivery } : {}), tokens: record.tokens,
+      ...(delivery ? { delivery } : {}), tokens: record.tokens, checks: checkSummary(artifacts),
       ...(record.spend && { spend: { usd: record.spend.usd, tokens: record.spend.tokens } }), stopped: record.stopped ?? null });
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
     reviews.forEach((r, i) => {

@@ -121,24 +121,191 @@ function stoppable() {
   return () => { for (const [s, h] of Object.entries(hooks)) process.off(s, h); };
 }
 
-// A result is reusable only for the same committed tree, checks and release, on a clean worktree, after a pass.
-async function checks(outDir, step = null, flag) {
-  if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
-  const out = (...a) => { const r = git(...a); return r.status === 0 ? r.stdout.trim() || null : null; };
-  const head = out('rev-parse', 'HEAD'), tree = out('rev-parse', 'HEAD^{tree}');
-  const st = git('status', '--porcelain');
+// Affected runs (DH-55). A check runs only the tests its own changes reach, or its full command with the reason it cannot
+// narrow. The files that differ from the merge base with the integration branch are the task's own changes.
+const BUILTIN_FULL = ['**/package.json', '**/package-lock.json', '**/npm-shrinkwrap.json', '**/yarn.lock', '**/pnpm-lock.yaml', '**/pyproject.toml', '**/poetry.lock', '**/requirements*.txt', '**/Cargo.toml', '**/Cargo.lock', '**/go.mod', '**/go.sum', 'harness.json'];
+const EXTS = ['.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx'];
+const SOURCE = /\.(?:js|mjs|cjs|jsx|ts|mts|cts|tsx)$/;
+const SAFE_PATH = /^[A-Za-z0-9._@+/ -]+$/;
+const USAGE_CHECKS = 'usage: checks <outDir> [<step>] [--reuse] [--affected]';
+// The key src/archon.mjs computes too (checksKey): affected null keeps DH-69's value.
+const checksKeyOf = (tree, config, release, affected = null) => sha256(JSON.stringify(affected === null ? [tree, config, release] : [tree, config, release, affected])).slice(0, 32);
+
+// A glob over repository paths: `**/` is zero or more folders, `*` and `?` stay within one, and an entry ending in `/` is a folder.
+function globRe(glob) {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    if (glob.startsWith('**/', i)) { re += '(?:.*/)?'; i += 2; }
+    else if (glob.startsWith('**', i)) { re += '.*'; i += 1; }
+    else if (glob[i] === '*') re += '[^/]*';
+    else if (glob[i] === '?') re += '[^/]';
+    else re += glob[i].replace(/[\\^$.|+()[\]{}]/g, '\\$&');
+  }
+  return new RegExp(`^${re}${glob.endsWith('/') ? '' : '$'}`);
+}
+
+const isFile = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } };
+const isDir = (f) => { try { return fs.statSync(f).isDirectory(); } catch { return false; } };
+const outLines = (r) => (r.stdout ?? '').split('\n').filter(Boolean);
+
+// The existing repository files, tracked or untracked and not ignored, sorted (one git call: each call is a process start).
+function repoFiles() {
+  return [...new Set(outLines(git('ls-files', '-co', '--exclude-standard')))].filter(isFile).sort();
+}
+
+// The untracked files of a porcelain status that lists every file (--untracked-files=all).
+const untrackedOf = (st) => st.stdout.split('\n').filter((l) => l.startsWith('?? ')).map((l) => l.slice(3));
+
+// The files that differ from base, the working tree included; an untracked file counts as added. null when git cannot diff.
+function changesFrom(base, untracked) {
+  const diff = git('diff', '--name-status', '--no-renames', base);
+  if (diff.status !== 0) return null;
+  const changed = new Map();
+  for (const line of outLines(diff)) { const [status, ...p] = line.split('\t'); changed.set(p.join('\t'), status[0]); }
+  for (const file of untracked) changed.set(file, 'A');
+  return [...changed].map(([file, status]) => ({ file, status })).sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+}
+
+// A relative specifier's file: the exact path, then with each extension, then its index file; null when none exists.
+function resolveRel(from, spec) {
+  const base = path.posix.normalize(path.posix.join(path.posix.dirname(from), spec));
+  if (base === '..' || base.startsWith('../')) return null;
+  return [base, ...EXTS.map((e) => base + e), ...EXTS.map((e) => `${base}/index${e}`)].map((c) => path.posix.normalize(c)).find(isFile) ?? null;
+}
+
+// A literal's file, or every file under its folder, read from the repository root or from the file's own folder.
+// shortcut: a computed specifier (import(`./${x}`), require(p)) is not followed; a file only such a specifier reaches is missed.
+function literalTargets(from, value, files) {
+  const out = [];
+  for (const p of new Set([path.posix.normalize(value), path.posix.normalize(path.posix.join(path.posix.dirname(from), value))])) {
+    if (p === '.' || p === '..' || p.startsWith('../') || path.posix.isAbsolute(p)) continue;
+    if (isFile(p)) out.push(p);
+    else if (isDir(p)) out.push(...files.filter((f) => f.startsWith(`${p}/`)));
+  }
+  return out;
+}
+
+// The files a JavaScript or TypeScript file names: relative specifiers in import, export and require, then string literals.
+const SPECIFIER = /\b(?:from|import|require)\s*\(?\s*(['"])(\.\.?\/[^'"\n]*)\1/g;
+const LITERAL = /'([^'\n]*)'|"([^"\n]*)"|`([^`\n]*)`/g;
+function namedBy(file, text, files) {
+  const out = new Set();
+  for (const m of text.matchAll(SPECIFIER)) { const t = resolveRel(file, m[2]); if (t) out.add(t); }
+  for (const m of text.matchAll(LITERAL)) {
+    if (m[3] !== undefined && m[3].includes('${')) continue;
+    for (const t of literalTargets(file, (m[1] ?? m[2] ?? m[3]).replace(/\\/g, '/'), files)) out.add(t);
+  }
+  return [...out];
+}
+
+// The selection's inputs for one base: the changed files, the test files and what each test reaches (itself included).
+function contextFor(base, affected, untracked) {
+  const changed = changesFrom(base, untracked) ?? [];
+  const files = repoFiles();
+  const testRes = (affected?.tests ?? []).map(globRe);
+  const isTest = (f) => testRes.some((re) => re.test(f));
+  const testFiles = files.filter(isTest);
+  const memo = new Map();
+  const named = (f) => {
+    if (!memo.has(f)) memo.set(f, SOURCE.test(f) && isFile(f) ? namedBy(f, fs.readFileSync(f, 'utf8'), files) : []);
+    return memo.get(f);
+  };
+  const reach = new Map(testFiles.map((t) => {
+    const seen = new Set([t]);
+    const stack = [t];
+    while (stack.length) for (const g of named(stack.pop())) if (!seen.has(g)) { seen.add(g); stack.push(g); }
+    return [t, seen];
+  }));
+  const reached = new Set([...reach.values()].flatMap((s) => [...s]));
+  return { base, blocked: null, changed, existing: changed.filter((c) => fs.existsSync(c.file)), isTest, testFiles, reach, reached };
+}
+
+// The tier and reason of one check (DH-55 Scope 2). ctx.blocked is the reason an affected run cannot start narrowing.
+function selectCheck(name, fullCommand, affected, ctx) {
+  const full = (reason) => ({ tier: 'full', reason, tests: null, base: ctx.base, command: fullCommand });
+  if (ctx.blocked) return full(ctx.blocked);
+  const cmd = affected?.commands?.[name];
+  if (!cmd) return full(`full: no affected command for ${name}`);
+  if (!ctx.changed.length) return full('full: no changed files');
+  const globs = [...BUILTIN_FULL, ...(affected.full ?? [])];
+  const usesTests = cmd.includes('{tests}');
+  for (const { file, status } of ctx.changed) {
+    const test = ctx.isTest(file);
+    if (status === 'D' && !test) return full(`full: ${file} was deleted`);
+    const glob = globs.find((g) => globRe(g).test(file));
+    if (glob) return full(`full: ${file} matches ${glob}`);
+    if (!SAFE_PATH.test(file)) return full(`full: ${file} has characters the shell would change`);
+    if (usesTests && !test && !ctx.reached.has(file)) return full(`full: no test reaches ${file}`);
+  }
+  const present = ctx.existing.map((c) => c.file);
+  const have = new Set(present);
+  const tests = usesTests ? ctx.testFiles.filter((t) => [...ctx.reach.get(t)].some((f) => have.has(f))) : null;
+  if (tests?.length === 0) return full('full: no tests selected');
+  if (cmd.includes('{files}') && !present.length) return full('full: no changed files');
+  const quote = (list) => list.map((f) => `"${f}"`).join(' ');
+  const command = cmd.replaceAll('{tests}', quote(tests ?? [])).replaceAll('{files}', quote(present)).replaceAll('{base}', ctx.base);
+  if (command.length > 8000) return full('full: the affected command is longer than 8000 characters');
+  const n = ctx.changed.length;
+  return { tier: 'affected', reason: usesTests ? `affected: ${tests.length} test file(s) for ${n} changed file(s)` : `affected: ${n} changed file(s)`, tests, base: ctx.base, command };
+}
+
+// The affected object the run's release copy holds, or null when the file is missing or holds null.
+const readAffected = () => { try { return readJson(`${SHARED}/affected.json`) ?? null; } catch { return null; } };
+
+// The run's merge base with its integration branch, or the reason an affected run cannot narrow any check. The branch
+// is the Integration line of the run message, which Archon exposes to a bash node as ARGUMENTS.
+function mergeBase() {
+  const branch = process.env.ARGUMENTS?.match(/^Integration: ([^\r\n]*)$/m)?.[1].trim() ?? '';
+  if (!/^[A-Za-z0-9._/-]+$/.test(branch)) return { reason: 'full: no integration branch in the run message' };
+  const r = git('merge-base', 'HEAD', `refs/remotes/origin/${branch}`);
+  const base = r.status === 0 ? r.stdout.trim() : '';
+  return base ? { base } : { reason: `full: no merge base with origin/${branch}` };
+}
+
+// The selection of every check from <base> to the working tree. It runs nothing (gate.mjs affected <base>).
+function affectedPreview(base) {
+  const sha = base ? git('rev-parse', '--verify', '--quiet', `${base}^{commit}`) : { status: 1 };
+  if (sha.status !== 0) die('usage: affected <base>, a commit to compare the working tree with');
+  const affected = readAffected();
+  const ctx = contextFor(sha.stdout.trim(), affected, untrackedOf(git('status', '--porcelain', '--untracked-files=all')));
+  const rows = Object.entries(readJson(`${SHARED}/checks.json`)).map(([name, command]) => {
+    const s = selectCheck(name, command, affected, ctx);
+    return { name, tier: s.tier, reason: s.reason, tests: s.tests, command: s.command };
+  });
+  console.log(JSON.stringify(rows, null, 2));
+}
+
+// A result is reusable only for the same committed tree, checks, release and affected object, on a clean worktree, after a
+// pass. An affected result is reused only for the same command; a full result covers any selection of the same tree.
+async function checks(outDir, ...rest) {
+  const switches = rest.filter((a) => a.startsWith('--'));
+  const named = rest.filter((a) => !a.startsWith('--'));
+  const step = named[0] ?? null;
+  if (named.length > 1 || switches.some((f) => f !== '--reuse' && f !== '--affected') || (switches.length && !step)) die(USAGE_CHECKS);
+  const revs = git('rev-parse', 'HEAD', 'HEAD^{tree}');
+  const [head, tree] = revs.status === 0 ? revs.stdout.trim().split('\n') : [null, null];
+  const st = git('status', '--porcelain', '--untracked-files=all');
   const clean = st.status === 0 && !st.stdout.trim();
   const release = fs.existsSync(`${SHARED}/identity.json`) ? readJson(`${SHARED}/identity.json`).release ?? null : null;
   const config = readJson(`${SHARED}/checks.json`);
   const list = Object.entries(config);
-  const key = tree && clean && release ? sha256(JSON.stringify([tree, config, release])).slice(0, 32) : null;
+  const affectedRun = switches.includes('--affected');
+  const affected = affectedRun ? readAffected() : null;
+  const key = tree && clean && release ? checksKeyOf(tree, config, release, affected) : null;
   const file = path.join(outDir, 'checks.json');
   let prev = null;
   try { prev = readJson(file); } catch {}
-  if (flag === '--reuse' && key && list.length && Array.isArray(prev) && prev.length === list.length && prev.every((r) => r?.exitCode === 0 && r.key === key)) {
+  const found = affectedRun ? mergeBase() : { reason: 'full: not an affected run' };
+  const ctx = found.reason ? { base: null, blocked: found.reason } : { base: found.base, blocked: null, ...(affected && contextFor(found.base, affected, untrackedOf(st))) };
+  const sel = new Map(list.map(([name, command]) => [name, selectCheck(name, command, affected, ctx)]));
+  const reusable = (r) => {
+    const s = sel.get(r?.name);
+    return r?.exitCode === 0 && !!key && r.key === key && !!s && (r.tier === 'full' || r.command === s.command);
+  };
+  if (switches.includes('--reuse') && key && list.length && Array.isArray(prev) && prev.length === list.length && prev.every(reusable)) {
     fs.writeFileSync(file, JSON.stringify(prev.map((r) => ({ ...r, reused: true })), null, 2));
     console.log(`checks key ${key} reused from ${prev[0].step}`);
-    for (const r of prev) { console.log(`reused ${r.name} (${r.command})`); slow(r); }
+    for (const r of prev) { console.log(`reused ${r.name} (${r.command})`); console.log(`${r.name}: ${r.reason}, ${(r.durationMs / 1000).toFixed(1)}s`); slow(r); }
     return;
   }
   console.log(`checks key ${key ?? 'none'}`);
@@ -152,9 +319,10 @@ async function checks(outDir, step = null, flag) {
   const env = { ...process.env, ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
   const results = [];
   const stopHandlers = stoppable();
-  for (const [name, command] of list) {
+  for (const [name] of list) {
+    const s = sel.get(name);
     const t = performance.now();
-    const res = await runCheck(command, env);
+    const res = await runCheck(s.command, env);
     if (stopped) return;
     const durationMs = Math.round(performance.now() - t);
     const log = path.join(outDir, `check-${name}.log`);
@@ -165,11 +333,12 @@ async function checks(outDir, step = null, flag) {
     if (timed) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);
     const slowCheck = on(budget.suiteSeconds) && durationMs > budget.suiteSeconds * 1000;
     const slowFiles = on(budget.fileSeconds) ? Object.entries(fileMs).filter(([, ms]) => ms > budget.fileSeconds * 1000).sort((a, b) => b[1] - a[1]).map(([file, ms]) => ({ file, ms })) : [];
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
+    const r = { name, command: s.command, exitCode: res.status, log, head, tree, key, step, reused: false, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text), tier: s.tier, reason: s.reason, tests: s.tests, base: s.base };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
     results.push(r);
-    console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${command})`);
+    console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${s.command})`);
+    console.log(`${name}: ${s.reason}, ${(durationMs / 1000).toFixed(1)}s`);
     slow(r);
     if (res.status !== 0) console.log(text.replace(/^# hb-test-file .*\r?\n?/gm, '').slice(-2000));
   }
@@ -598,4 +767,5 @@ else if (cmd === 'load-findings') await loadFindings(args[0], args.slice(1).join
 else if (cmd === 'save-adjudication') await saveAdjudication(...args);
 else if (cmd === 'check-adjudication') await finalAdjudication(...args);
 else if (cmd === 'jev-adjudicate') await jevAdjudicate(...args);
+else if (cmd === 'affected') affectedPreview(args[0]);
 else die(`unknown command ${cmd}`);

@@ -14,7 +14,7 @@
   "components": {
     "archon": {
       "kind": "tool",
-      "source": { "type": "github-release", "repo": "coleam00/Archon", "constraint": "0.13" },
+      "source": { "type": "github-release", "repo": "coleam00/Archon", "constraint": "0.13.2" },
       "license": "MIT",
       "assets": {
         "win32-x64": "archon-windows-x64.exe",
@@ -29,7 +29,7 @@
     },
     "rtk": {
       "kind": "tool",
-      "source": { "type": "github-release", "repo": "rtk-ai/rtk", "constraint": "1" },
+      "source": { "type": "github-release", "repo": "rtk-ai/rtk", "constraint": "1.1.0" },
       "license": "Apache-2.0",
       "assets": {
         "win32-x64": "rtk-oss-x86_64-pc-windows-msvc.zip",
@@ -40,19 +40,19 @@
     },
     "ponytail": {
       "kind": "plugin",
-      "source": { "type": "git", "repo": "DietrichGebert/ponytail", "constraint": "5" },
+      "source": { "type": "git", "repo": "DietrichGebert/ponytail", "constraint": "5.3.3" },
       "include": [".claude-plugin/plugin.json", "LICENSE", "package.json", "hooks/claude-codex-hooks.json", "hooks/ponytail-activate.js", "hooks/ponytail-config.js", "hooks/ponytail-instructions.js", "hooks/ponytail-mode-tracker.js", "hooks/ponytail-runtime.js", "hooks/ponytail-subagent.js", "skills/ponytail", "skills/ponytail-review"],
       "overlay": { ".claude-plugin/plugin.json": { "hooks": ["./hooks/claude-codex-hooks.json"], "types": null, "userConfig": null } },
       "codexSkills": ["ponytail"]
     },
     "egm": {
       "kind": "plugin",
-      "source": { "type": "git", "repo": "google/elephant-goldfish-model" },
+      "source": { "type": "git", "repo": "google/elephant-goldfish-model", "constraint": "0.1.1" },
       "include": [".claude-plugin/plugin.json", ".claude-plugin/agents", "LICENSE", "agents", "docs/claude.md", "docs/harnesses.md", "resources", "skills"]
     },
     "ds": {
       "kind": "skills",
-      "source": { "type": "git", "repo": "aicodeking/deepseek-stack", "path": "skills" },
+      "source": { "type": "git", "repo": "aicodeking/deepseek-stack", "path": "skills", "commit": "d4f1ebe72e8314c3a0c6135bb82f623c650f7218" },
       "license": "MIT",
       "reuse": "user-if-identical",
       "include": ["ds-principles", "ds-blueprint", "ds-blast-radius", "ds-explain", "ds-plan-loop", "ds-verify-loop", "ds-tdd", "ds-unstick", "ds-sharpen", "ds-ledger", "ds-lessons", "ds-unslop"]
@@ -61,7 +61,7 @@
       "kind": "plugin",
       "enabled": false,
       "blockedBy": ["portal-cli", "jq"],
-      "source": { "type": "git", "repo": "spotify/portal-ai-plugins", "path": "plugins/shunt" },
+      "source": { "type": "git", "repo": "spotify/portal-ai-plugins", "path": "plugins/shunt", "commit": "aa252eb21df5bbf32b0beb45f84a2c03341ccad8" },
       "license": "Apache-2.0"
     },
     "core": { "kind": "plugin", "source": { "type": "local", "path": "../../components/core" } },

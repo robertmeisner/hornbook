@@ -12,7 +12,7 @@ import { readJson, treeHash, writeFile, writeJson } from '../src/util.mjs';
 const A = 'rel-a-1.0.0';
 const B = 'rel-b-1.0.0';
 const tool = { version: 'test', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } };
-const sh = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+const sh = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 let base;
 let baseline;
 let n = 0;

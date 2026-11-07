@@ -64,7 +64,7 @@ Every task names who does what. These are fields in the task file, filled in wit
 
 You need:
 
-- Node 22 or later, Git, and Git Bash on Windows.
+- Node 22 or later, Git, and Git Bash on Windows. The programs dev-harness starts run without a command window on Windows.
 - Codex, installed and signed in. By default the workflows run their AI steps on Codex.
 - Claude Code. Checking a new release uses its `claude` command.
 - A git repository with at least one commit.
@@ -177,6 +177,8 @@ Every command that changes the backlog names who is making the change, with `--a
    ```bash
    hb task accept APP-1 --channel "<your words>" --as human:you
    ```
+
+   The accept names the task's current version. The task page then shows the acceptance: every acceptance criterion and Definition of Done item is ticked, and the Final Summary holds one `hb-acceptance` block with who accepted (and the delegation, when it was not the owner), the decision's channel, scope and residuals, the version, the verify receipt with its checks, and the reviews recorded before the decision. A rejection, a scope change, a new version or a reopened child clears the ticks and removes the block in the same commit. Editing the file and running `hb task save` keeps the ticks and block only as the receipts decide: if you save ticks by hand on a task that is not accepted, `save` clears them and prints `note: <id>: the ticks and Final Summary record were set from the owner's acceptance in the ledger, not as saved`. `hb task backfill-acceptance --as <actor>` applies the same rule to every task in one ledger commit; it prints the ids it changed and the DONE tasks it skipped because no owner decision binds them (`--json` gives the same), and a second run changes nothing.
 
    Or the owner rejects with `hb task reject`, naming the stage to go back to.
 
@@ -300,7 +302,7 @@ A task too big for one run is split into smaller ones. Each piece names the orig
 - **Shared files:** a task's `paths` names the exact files it changes and the new files it adds, one per entry; a folder is named only when the task creates it, with a trailing `/`, and a new test file is better than an edit of a shared one. Two path lists are compared entry by entry, on the strings alone. These block: the root (`.`, `./` or an empty entry); a folder entry (written with a trailing `/`, or whose last part has no `.` after its first character, so `src`, `.github` and `Makefile` count as folders); an entry that is a folder of the other's entry; an entry with `*`, which stands for the folder that holds its first `*` (`src/*.mjs` is `src`, `*.md` is the root); and the same file when it is on the exclusive list. A task with a blocking overlap with a claim cannot be taken (`paths overlap <id>`), and `next` skips it. The same exact file anywhere else is shared: both tasks may run, `claim` and `next` print `note: <id> shares <files> with <other>` on stderr, and integration lands them one at a time, merges the file and reruns the checks. Different new files in one folder (`test/a.test.mjs` and `test/b.test.mjs`) do not overlap at all. A claim stops counting here once its task reaches VERIFY, ACCEPTANCE or DONE, because the work is implemented and reviewed. The claim itself stays: `who` and `history` still show it, and nobody else can take that task. If the task goes back to an earlier stage, for example after a new commit, its paths count again at once. Nothing is released automatically.
 - **Releasing finished work:** `hb task release` on a task that was at VERIFY, ACCEPTANCE or DONE, judged only by the receipts recorded before the release, is a *finished* release. The task keeps its stage, its PO approval, reviews, verify and acceptance. Only the claim ends: `who` no longer lists it, it holds no paths and has no lease. While the task stays at VERIFY, ACCEPTANCE or DONE, `claim` refuses with `DH-6 is DONE; finished work needs no claim`. The command says `released DH-6; it stays DONE and its finished work is kept`. Later pushes, deleted branches and other clones cannot change how a release counts. Only a new version of the task can, and that needs a new PO decision anyway. If a new commit lands on the task branch afterwards, the task goes back to REVIEW only, and a review, verify and acceptance bring it back to DONE without a new claim. After a finished release like this one, a task moved to REVIEW can also be claimed again with `hb task claim <ID>`, because it keeps its PO approval; `next` does not offer it, because `next` offers only tasks that are not past READY. The usual checks apply: the claimant must match `implementer`, and its paths must not overlap another active claim. The new claim holds paths and a lease again: a branch with commits of its own keeps the task branch and the first claim's baseline, while a branch with no commits outside `origin/<integration>` is moved to that head and its baseline starts there.
 - **Releasing unfinished work:** a release before VERIFY returns the task to the pool, as before. It drops the PO approval and everything after it, and the command says the task needs a new PO decision (`ready`) before it can be claimed again. The next claim restarts a stale task branch: when origin's `hb/task/<ID>` has no commits outside `origin/<integration>`, the claim moves it to that head, records that head as the claim baseline and prints a `note:` on stderr; a branch with commits of its own is left where it is and keeps the first claim's baseline.
-- **No silent steps back:** every write compares the stages before and after. A write that would move a task to an earlier stage is refused, and nothing is written, for example `refused: this write would move DH-6 from DONE to ACCEPTANCE (verify)`. Only an explicit reopen may move a task back: an owner `reject`, a PO `scope-change`, a saved change to the task's text (a new version), or a release of unfinished work. A task that depends on a reopened task may move back too (`dependency reopened`), and so may a parent whose children changed (`children changed`) or one of whose children was reopened (`child reopened`). Each of these prints a note such as `note: DH-1 moved from DONE to READY (owner reject)` on stderr; stdout and `--json` stay the same. So a late review with open blocker or should findings, a new verify, an acceptance by someone who is not the owner, a PO decline of an approved version, or a material open question on a finished task are refused on a task already past that point. To redo such work, the owner first rejects the task to the stage needed (`hb task reject <id> --to REVIEW ...`), or the PO records a `scope-change`.
+- **No silent steps back:** every write compares the stages before and after. A write that would move a task to an earlier stage is refused, and nothing is written, for example `refused: this write would move DH-6 from DONE to ACCEPTANCE (verify)`. Only an explicit reopen may move a task back: an owner `reject`, a PO `scope-change`, a saved change to the task's text (a new version), or a release of unfinished work. A task that depends on a reopened task may move back too (`dependency reopened`), and so may a parent whose children changed (`children changed`) or one of whose children was reopened (`child reopened`). Each of these prints a note such as `note: DH-1 moved from DONE to READY (owner reject)` on stderr; stdout and `--json` stay the same. So a late review with open blocker or should findings, a new verify, an acceptance by someone who is not the owner, a PO decline of an approved version, or a material open question on a finished task are refused on a task already past that point. To redo such work, the owner first rejects the task to the stage needed (`hb task reject <id> --to REVIEW ...`), or the PO records a `scope-change`. A write that moves a task back also clears its acceptance ticks and removes its `hb-acceptance` record, in the same commit; a parent's ticks follow its own decision, so they clear when a child is reopened and come back when the child is accepted again, if the parent's decision still binds its version.
 - **Previewing a write:** add `--dry-run` to any write command (`init`, `new`, `save`, `record`, `record-batch`, `adjudicate`, `ready`, `claim`, `next`, `set`, `heartbeat`, `release`, `pause`, `resume`, `accept`, `reject`, `scope-change`, `delegate`, `override`, `migrate`). It runs the same checks and prints what the write would do, one item per line: `add|change|delete <path>`, `receipt <type> <task> <path>`, `ref <refspec>` for refs it would also push (such as a new task branch) and `stage <task> <from> -> <to>`. It writes nothing to the ledger, pushes nothing, creates no branch and leaves `backlog/` alone. Unlike a real write, which always fetches, a dry run skips the fetch from origin when `--no-fetch` is given; without it, the dry run fetches the ledger and task branches. `claim` or `next` of a task with no active claim also fetches the task's integration branch, even with `--no-fetch`. So local remote-tracking refs under `refs/remotes/origin/` can move, and stale `hb/` ones can be pruned. With `--json`, it prints `{ "dryRun": true, "command", "ledger", "unchanged", "files": [{ "path", "action" }], "receipts": [{ "path", "receipt" }], "refs", "stages": [{ "task", "from", "to", "reason" }] }`. A dry run of a write that would be refused exits 1 with the same message and prints nothing on stdout.
 - **Your `backlog/` checkout:** after each write, `backlog/` moves to the ledger tip. Files the write committed take the ledger's content, including the refreshed `status` line, and every other unsaved edit stays as it was. If a file you have not saved also changed on the ledger, the checkout stays where it is and the write still succeeds, with a note naming the file. To update: copy your edit of the file aside, run `git -C backlog checkout -- <file>` and `git -C backlog merge --ff-only refs/remotes/origin/hb/backlog`, then reapply the edit and save.
 
@@ -336,26 +338,57 @@ Each entry has an option, its effect, its evidence (task and run ids, numbers), 
 
 ### Keeping the harness up to date
 
+The shipped profile pins every outside component to one exact release: Archon `0.13.2`, RTK `1.1.0`, Ponytail `5.3.3` and egm `0.1.1` by `constraint`, and ds and shunt, which publish no release tags, by a full `commit`. A source takes either a `constraint` or a `commit`, never both. `hb build`, `hb update` and `hb upgrade` refuse a shipped profile whose pin is a range, missing, or malformed, such as a commit that is not 40 lowercase hex characters, and name the component, the value and the fix. They stop before any file changes.
+
+`hb upgrade` re-resolves each component to its pin and moves a component only when its pin changed. For an exact pin, it refuses a moved release: a tag that now points at another commit, or an asset whose sha256 changed. The refusal names the component, the version and both values, and changes no file. A source without release tags takes an exact `commit`, records its first 12 characters as the version, and stays on that commit when the upstream default branch moves. A range in a project's own `harness.json`, such as `"constraint": "1"`, still moves within that range; that choice belongs to the project.
+
+Each upgrade of an outside component is a backlog task that records the old and new version or commit, the release notes read, and the check and run results. The change itself is one edit to the pin in `harness.json`; `hb update` then writes the new release into `harness.lock.json`.
+
 ```bash
 hb upgrade
 ```
 
-`hb upgrade` updates everything in one step:
+`hb upgrade` re-resolves every component to its pin, builds a new release, and checks it:
 
-1. It checks for newer versions of every component, within their pinned limits.
+1. It re-resolves each component to its pin and refuses a moved release, as above.
 2. It builds a new release.
 3. It checks the release in a throwaway project, with real Claude Code and Archon validation. A release that pins no Archon tool fails this check with "the release pins no Archon tool".
 4. Only if the check passes, it makes the new release active.
 
 Review the changes, then commit and push.
 
-You can activate a release while runs are in flight. Each run is checked against the release it started on, named in its `provenance.json`, with the ledger committed at its start commit, so it is not failed by the switch. A run that changed harness files is still caught.
+**Upgrading one outside component on purpose** runs in this order:
+
+1. **Change the pin.** Edit `profiles/default/harness.json` in the dev-harness repository, the shipped profile that every project inherits through `hb:default`; for example, set Ponytail's `constraint` to `"5.3.4"`. Only a project that needs its own pin uses `hb component set <id> source '<json>'`, which writes an override to that project's `harness.json` and changes no other project.
+2. **Read the new release's notes** against the workflows that use the component.
+3. **Check and activate.**
+   - For a plugin or skills component (Ponytail, egm, ds, shunt): `hb upgrade ponytail` checks and activates it.
+   - For a tool (Archon or RTK), `hb upgrade` cannot check the new binary before it is installed, so the check comes after activation:
+
+     ```bash
+     hb build --bump patch
+     hb install .harness/build/<release> --no-activate
+     hb activate <release>
+     hb sync
+     hb doctor
+     hb validate .harness/build/<release>
+     ```
+
+4. **Run the project's checks**, then one short run of a workflow that uses the component. The person who releases the harness does this on the activated release, with its own `ARCHON_HOME`, within the spend limits in `harness.json`. On a failed check or run, `hb rollback` returns to the previous release and the change is recorded in a task.
+
+Notes:
+
+- **Why `hb sync` and not `hb tools`:** `hb tools` only installs the pinned tools. `hb sync` also writes the machine-local entries, such as the Codex RTK hook. Activation skips that hook while RTK is not installed, so the hook is written only by `hb sync` after the tools are in place.
+- **What `hb doctor` shows after `hb sync`:** each tool as installed at its pinned version. A run refuses to start while the active Archon binary is missing.
+- **What the order does not check:** whether workflow steps run their commands through RTK. The DH-147 doctor check measures that, and it is not part of this order.
 
 - **Undo:** if something is wrong, `hb rollback` returns to the previous release, as long as that release is still installed in `.harness/releases`. In a fresh clone, go back through git history instead.
-- **One component:** `hb upgrade archon` updates only that component.
+- **One component:** `hb upgrade <component>` re-resolves only that component. For Archon and RTK, use the order above.
 - **Build without switching:** `hb upgrade --no-activate` builds and checks the new release, but leaves the current one active.
 
-A move to a new major or minor version of an outside tool, such as Archon 0.13 to 0.14, never happens automatically. You raise the component's version limit yourself, for example with `hb component set archon source '<new source with "constraint": "0.14">'`, then run `hb upgrade`.
+A `git:` base (see [Making it yours](#making-it-yours)) follows the same steps: `hb update` re-resolves it and prints `~ <reference> <old> -> <new>` when it moves, `hb update <component>` leaves it at its pin, and `hb upgrade` moves it into a new release, even when no installed file changes, because the pin is written into the release as `bases.json`.
+
+A move to another version of an outside component, even within the same minor line, is an edit to its pin, as above. No outside component moves on its own.
 
 ### Removing it
 
@@ -365,6 +398,7 @@ A move to a new major or minor version of an outside tool, such as Archon 0.13 t
 
 - **Your own skills, plugins or workflows:** add them as components, for example `hb component add my-skills skills --local ./harness/my-skills`, then run `hb upgrade`. To build or change a workflow, follow the hb-archon skill.
 - **Project rules:** short rules every agent and workflow step must receive go in the policy in `harness.json`, for example `"policy": { "append": ["Database migrations need a rollback script."] }`. The project's own working instructions go in a committed `AGENTS.md`, with a `CLAUDE.md` that imports it (`@AGENTS.md`), which hb never writes.
+- **A shared harness for your field:** `"extends": "git:owner/repo@1.2"` builds on a harness kept in a git repository (or `git:<URL>@1.2`, or `git:<absolute path>@1.2` for a local repository). The version is a prefix, as in git components: `@1.2` takes the newest stable 1.2.x tag and ignores pre-release tags; no version takes the newest stable tag, or HEAD when there is none; a range such as `^1.2` is refused. An optional `//<folder>` after the version reads that folder's harness.json instead of the root's, as in `git:owner/repo@0.12//profiles/default`. The pin is recorded under `bases` in `harness.lock.json` with its `version`, `tag` and `commit`, and the base is fetched into the builder cache at that commit, so every machine builds the same harness. Rules: a local path must be absolute, since a relative path is refused; a URL with user information (a token or password), a query string or a fragment is refused, so sign in through git's own credential helper or SSH key; a base may extend only `hb:<name>` or another `git:` reference; a cycle or an unreachable base fails and leaves the lock unchanged.
 - **Grooming rules:** add your own as a `backlog-rules` component.
 - **Your checks:** set them in `harness.json` under `checks`.
 - **Time budgets for checks and test files:** set `testBudget: { "suiteSeconds": <n>, "fileSeconds": <n> }` in `harness.json`. The default profile sets 240 s for each check and leaves the per-file report off (`null`); this repository sets `"fileSeconds": 180`. `null` switches a report off. The verify output then prints `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s`, and `checks.json` records `durationMs`, `fileMs`, `slowCheck` and `slowFiles`. The report never fails a check. The per-file report works for Node's built-in test runner only, and adds its own `--test-reporter` options: a project whose check sets its own `--test-reporter`, or uses another runner, keeps `fileSeconds` at `null`.
@@ -522,7 +556,7 @@ Every title, cause and open-task title that hb records, files or sends to Jev is
 - [docs/capabilities.md](capabilities.md): what works where, and how it was checked.
 - [docs/decision-record.md](decision-record.md): why it is built this way.
 - [docs/designs/DH-2-backlog.md](designs/DH-2-backlog.md): how the backlog and its gates work in detail.
-- [docs/testing.md](testing.md): working on this repository's tests. Its `npm test` runs only the files named `*.test.mjs` under `test/`; helpers and fixtures may live there too.
+- [docs/testing.md](testing.md): working on this repository's tests. Its `npm test` runs only the files named `*.test.mjs` under `test/`; helpers and fixtures may live there too. Each test may run for at most 40 minutes; a test that does not settle by then fails, and its file's other tests still run.
 - The tool itself explains what is missing: run `hb task status <id>`, `hb doctor`, or `hb` with no arguments.
 
 ## For maintainers of this guide

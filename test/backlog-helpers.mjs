@@ -9,7 +9,7 @@ import { setField } from '../components/backlog/lib/format.mjs';
 
 const COMPONENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../components/backlog');
 
-export const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+export const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
 
 export function makeProject() {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-backlog-'));
@@ -48,7 +48,7 @@ export function run(project, args, { as, env = {}, nodeArgs = [], cli = false } 
   const full = [...args, ...(as ? ['--as', as] : [])];
   const e = { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', ...env };
   if (!nodeArgs.length && args[0] !== 'groom' && !cli && !program) return runSync(full, { project, cwd: project, env: e });
-  return spawnSync(process.execPath, [...nodeArgs, path.join(project, '.harness/bin/task.mjs'), ...full], { cwd: project, encoding: 'utf8', env: e });
+  return spawnSync(process.execPath, [...nodeArgs, path.join(project, '.harness/bin/task.mjs'), ...full], { cwd: project, encoding: 'utf8', env: e, windowsHide: true });
 }
 
 // Runs the task script; returns parsed JSON for --json calls.
@@ -215,7 +215,7 @@ export function snapshot(name, build) {
     for (const w of fs.existsSync(admin) ? fs.readdirSync(admin) : []) {
       const wt = move(path.dirname(fs.readFileSync(path.join(admin, w, 'gitdir'), 'utf8').trim()), from.root, to);
       // Piped: git prints "repair: gitdir incorrect" on stderr for every moved worktree.
-      execFileSync('git', ['worktree', 'repair', wt], { cwd: c, stdio: 'pipe' });
+      execFileSync('git', ['worktree', 'repair', wt], { cwd: c, stdio: 'pipe', windowsHide: true });
       const dir = git(wt, 'rev-parse', '--absolute-git-dir');
       if (!under(dir, to)) throw new Error(`worktree ${wt} still uses ${dir}, outside the copy ${to}`);
     }

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { checkRun as recheckRun, checkTaskBranch, filingTimeout, preflightRun, runWorkflow, verifyRun } from '../src/archon.mjs';
+import { checkRun as recheckRun, checkTaskBranch, filingTimeout, preflightRun, runWorkflow, verifyRun, withRecordLock } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { afterRun } from '../src/retrospect.mjs';
 import { SETTINGS_FILE } from '../src/project.mjs';
@@ -379,4 +379,24 @@ test('hb run --wait prints the retrospective line, matching the summary field, a
   // Waiting may print other lines first, so the check is for a line of its own that matches the summary.
   const lines = res.stderr.split('\n').filter((l) => l.startsWith('retrospective:'));
   assert.deepEqual(lines, [summary.retrospective.line], res.stderr);
+});
+
+test('two checks of one run at once add its step rows once', async () => {
+  const s = stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' } });
+  const restore = useArchon(s.detail);
+  const lock = { waitMs: 20_000, pollMs: 20, say: () => {} };
+  let leave;
+  let outs;
+  try {
+    // The holder keeps the record lock until both checks are queued behind it, so they take the lock one after the other.
+    const holder = withRecordLock(s.p, RUN, () => new Promise((resolve) => { leave = resolve; }), { pollMs: 20, say: () => {} });
+    const first = recheckRun(s.p, RUN, 'claude:tester', { lock });
+    const second = recheckRun(s.p, RUN, 'claude:tester', { lock });
+    leave();
+    await holder;
+    outs = await Promise.all([first, second]);
+  } finally { restore(); }
+  assert.deepEqual(outs.map((o) => o.verdict), ['passed', 'passed']);
+  const rows = fs.readFileSync(path.join(s.p, '.harness/steps.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.run === RUN);
+  assert.deepEqual(rows.map((r) => r.node).sort(), ['final-gate', 'implement']);
 });

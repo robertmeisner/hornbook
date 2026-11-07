@@ -1,0 +1,28 @@
+---
+name: hb-report
+description: Report to a person in the status-panel shape. Use for every progress update, session summary, decision request and failure report, instead of free chat, in any project that uses this harness.
+---
+
+# Reporting to a person
+
+A report is a status panel, not a conversation: the person reads it to see state and decide, and it says the essence first. Build it from `hb report` and never by assembling the facts by hand: the command reads the ledger, the run log, the active release history and Archon's runs, and the panel stays right when the project moves. In a project without a backlog or active harness, `hb report` still prints what it can and marks the parts it cannot read as unavailable; keep the shape and say which part is missing rather than inventing a number.
+
+## The four report types
+
+- **Progress update**: after an event such as a finished run, an accepted task or a release activation. The panel as `hb report` prints it, followed only by what changed and what is next.
+- **Session summary**: at the end of a working session. The panel, then the acceptances, the cost, what was learned and what remains, each on one line where it fits.
+- **Decision request**: when a decision is someone else's to make. The decision alone as the first line, about three lines of context, the options with their consequences and one recommendation saying what you would choose and why. Nothing else: no panel, no narration.
+- **Failure report**: when something failed. What failed, the cause as far as it is known, what was done about it, and what is next. Say plainly which claim is verified and which is a guess.
+
+## Rules
+
+- Essence first: the first line carries the most important fact, and every later line adds state, not story.
+- Numbers carry units: minutes or hours, dollars with the provider that reports them, tokens with `in` and `out`, tests as passed out of total.
+- Give ids where the host supports links, and the task id, run id or release id where it does not.
+- No narration of tools or steps: say what is true, not what command produced it.
+- No hedging and no adjectives in place of a fact: either you checked, or you say you did not.
+- Do not repeat what the last report said: report the change, and let the panel carry the current state.
+
+## Building it
+
+Run `hb report` for the panel, with `--since <ISO time>` to widen or narrow the window and `--now <ISO time>` to report a past moment. Run `hb report --json` when you need exact values or will carry the data into another tool; it holds the same items in the same order, without Markdown. Write the report from that output: keep the block order and the block shape (one or two items as lines, three or more as a table), include the blocks that have items, and never restate an `unavailable` item as a fact.

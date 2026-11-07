@@ -1,0 +1,236 @@
+// `hb report`: the status panel. The ledger command supplies the backlog facts; this file adds the run log, Archon's
+// runs, the active release history and the DeepSeek balance, then renders Markdown or returns the JSON object.
+// Provider spend stays provider-native: Anthropic's reported USD, DeepSeek's balance, Codex as tokens only.
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { archonBin, archonEnv } from './archon.mjs';
+import { onDeepseek } from './models.mjs';
+import { run, writeJsonAtomic } from './util.mjs';
+
+const IN_FLIGHT = new Set(['running', 'pending', 'queued']);
+const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
+const WINDOW_MS = 24 * 60 * 60 * 1000;
+
+// Archon's run list, or { error }. Never throws: a report marks what it cannot read.
+async function defaultRuns(project) {
+  try {
+    const res = run(archonBin(project), ['workflow', 'runs', '--json', '--limit', '1000'], { cwd: project, env: archonEnv(), allowFail: true, timeout: 60000 });
+    if (!res.ok) return { error: `archon workflow runs failed: ${(res.stderr ?? '').trim().slice(-300) || `exit ${res.status}`}` };
+    const list = JSON.parse(res.stdout);
+    return Array.isArray(list?.runs) ? { runs: list.runs } : { error: "Archon's run list is unreadable" };
+  } catch (e) {
+    return { error: e.message };
+  }
+}
+
+// The DeepSeek balance: one read-only GET, 3 seconds. Never prints or records the key.
+async function defaultBalance(env = process.env) {
+  const key = String(env.DEEPSEEK_API_KEY ?? '').trim();
+  if (!key) return { error: 'DEEPSEEK_API_KEY is not set' };
+  try {
+    const res = await fetch('https://api.deepseek.com/user/balance', { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(3000) });
+    if (!res.ok) return { error: `DeepSeek balance answered HTTP ${res.status}` };
+    const body = await res.json();
+    const first = Array.isArray(body?.balance_infos) ? body.balance_infos[0] : null;
+    if (first?.total_balance === undefined || typeof first.currency !== 'string') return { error: 'DeepSeek balance is unreadable' };
+    return { total: first.total_balance, currency: first.currency };
+  } catch (e) {
+    return { error: `DeepSeek balance failed: ${e.message}` };
+  }
+}
+
+const normPath = (p) => {
+  const s = path.resolve(String(p)).replaceAll('\\', '/');
+  return process.platform === 'win32' ? s.toLowerCase() : s;
+};
+
+// `<m>m` under an hour, `<h>h <mm>m` from an hour on, 0m under a minute; an unknown start is said as such.
+function elapsed(from, now) {
+  const start = Date.parse(from);
+  if (!Number.isFinite(start) || !Number.isFinite(now)) return 'elapsed unknown';
+  const minutes = Math.floor(Math.max(0, now - start) / 60000);
+  if (minutes < 1) return '0m';
+  if (minutes < 60) return `${minutes}m`;
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`;
+}
+
+const tokenCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+const whole = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+const time = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : -Infinity);
+
+// The provider group a release ran on, from release.json's archon.models. Anything mixed or unreadable is Unknown.
+function providerOf(project, release) {
+  if (!/^[\w.+-]+$/.test(String(release ?? ''))) return 'Unknown';
+  let models;
+  try { models = JSON.parse(fs.readFileSync(path.join(project, '.harness/releases', String(release), 'release.json'), 'utf8'))?.archon?.models; } catch { return 'Unknown'; }
+  const picks = Object.values(models ?? {}).flatMap((w) => Object.values(w ?? {}));
+  if (!picks.length) return 'Unknown';
+  if (picks.every((p) => p && onDeepseek(p))) return 'DeepSeek';
+  if (picks.every((p) => p?.provider === 'codex')) return 'Codex';
+  if (picks.every((p) => p?.provider === 'claude')) return 'Anthropic';
+  return 'Unknown';
+}
+
+const unavailable = (part, result) => ({ id: 'unavailable', outcome: part, result });
+
+const live = (items) => (items ?? []).filter((i) => i.id !== 'unavailable').length;
+
+// AC #2: the counts of Running, Needs you and Next; unavailable items are never counted, but any of them
+// (in any block) keeps the line from claiming the project is quiet.
+export function statusOf({ needsYou = [], done = [], running = [], next = [], numbers = [] } = {}) {
+  const [runningCount, needsCount, readyCount] = [live(running), live(needsYou), live(next)];
+  if (runningCount || needsCount || readyCount) return `${runningCount} running · ${needsCount} need you · ${readyCount} ready`;
+  return [needsYou, done, running, next, numbers].flat().some((i) => i.id === 'unavailable') ? '0 running · 0 need you · 0 ready' : 'All quiet — nothing needs you';
+}
+
+export async function report(project, { since, now, runs = defaultRuns, balance = defaultBalance, env = process.env } = {}) {
+  now ??= new Date().toISOString();
+  since ??= new Date(Date.parse(now) - WINDOW_MS).toISOString();
+  const nowMs = Date.parse(now), sinceMs = Date.parse(since);
+
+  // The ledger command runs read-only; a failure makes only the ledger part unavailable.
+  const script = path.join(project, '.harness/bin/task.mjs');
+  let data = null, ledgerError = null;
+  if (!fs.existsSync(script)) ledgerError = 'no backlog in this project';
+  else {
+    const res = spawnSync(process.execPath, [script, 'report', '--json', '--no-fetch', '--now', now, '--since', since], {
+      cwd: project, encoding: 'utf8', env: { ...env, HB_ACTOR: '', HB_SESSION: '' }, windowsHide: true,
+    });
+    if (res.status !== 0) ledgerError = (res.stderr ?? '').trim() || `the task script exited ${res.status}`;
+    else {
+      try { data = JSON.parse(res.stdout); } catch { ledgerError = "the task script's report is unreadable"; }
+    }
+  }
+  const ledger = ledgerError ? null : (data?.ledger ?? null);
+  const fromLedger = (items) => (ledgerError ? [unavailable('Ledger', ledgerError)] : (items ?? []).map(({ id, outcome, result }) => ({ id, outcome, result })));
+  const needsYou = fromLedger(data?.needsYou);
+  const done = fromLedger(data?.done);
+  const next = fromLedger(data?.next);
+
+  // Running: Archon's in-flight runs for this checkout first, newest start first, then the active claims.
+  const running = [];
+  const listed = await runs(project, env);
+  if (listed?.error) running.push(unavailable('Runs', listed.error));
+  else {
+    const checkout = normPath(path.dirname(commonDir(project) ?? path.join(project, '.git')));
+    const inFlight = (listed.runs ?? [])
+      .filter((x) => IN_FLIGHT.has(x?.status) && x?.metadata?.workflow_source?.origin && normPath(x.metadata.workflow_source.origin) === checkout)
+      .sort((a, b) => time(b.started_at) - time(a.started_at));
+    for (const x of inFlight) {
+      const first = String(x.user_message ?? '').trim().split(/\s+/)[0];
+      running.push({
+        id: TASK_ID.test(first) ? first : String(x.id ?? '').slice(0, 8),
+        outcome: String(x.workflow_name ?? '').replace(/^harness-/, ''),
+        result: `${x.current_step_name ?? x.status}, ${elapsed(x.started_at, nowMs)}`,
+      });
+    }
+  }
+  if (ledgerError) running.push(unavailable('Ledger', ledgerError));
+  else for (const c of data?.claims ?? []) {
+    const at = Date.parse(c.at);
+    running.push({ id: c.id, outcome: `claim ${c.actor}`, result: `${elapsed(c.at, nowMs)} since ${Number.isFinite(at) ? new Date(at).toISOString().slice(11, 16) : c.at}` });
+  }
+
+  // Numbers: the windowed run log, then provider spend, the newest test count and the release activations.
+  const numbers = [];
+  let lines = [], logError = null;
+  try {
+    lines = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').split('\n').filter((l) => l.trim())
+      .flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+  } catch (e) { logError = e.code === 'ENOENT' ? 'no run log in this project' : e.message; }
+  const windowRuns = lines.filter((l) => Date.parse(l.at) >= sinceMs);
+  const verdict = (v) => windowRuns.filter((l) => l.verdict === v).length;
+  numbers.push(logError ? unavailable('Runs', logError)
+    : { id: 'Runs', outcome: String(windowRuns.length), result: `${verdict('passed')} passed, ${verdict('blocked')} blocked, ${verdict('paused')} paused` });
+
+  const list = listed?.error ? [] : (listed?.runs ?? []);
+  const byId = new Map(list.map((x) => [x.id, x]));
+  const groups = windowRuns.map((l) => providerOf(project, l.release));
+  const ofGroup = (g) => groups.filter((x) => x === g).length;
+  // The list may be short when its oldest run is still inside the window; then the joined totals may miss runs.
+  const oldest = list.reduce((min, x) => Math.min(min, time(x.started_at)), Infinity);
+  const short = !list.length || oldest >= sinceMs;
+  const suffix = short ? ', partial' : '';
+
+  const key = String(env.DEEPSEEK_API_KEY ?? '').trim();
+  const common = commonDir(project);
+  const balanceFile = common ? path.join(common, 'hb/report-balance.json') : null;
+  const deepseekRuns = ofGroup('DeepSeek');
+  const spend = [];
+  if (key) {
+    const read = await balance(env);
+    if (read?.error) spend.push(unavailable('DeepSeek', read.error));
+    else {
+      let previous = null;
+      if (balanceFile) { try { previous = JSON.parse(fs.readFileSync(balanceFile, 'utf8')); } catch {} }
+      if (balanceFile) { try { writeJsonAtomic(balanceFile, { at: now, total: read.total, currency: read.currency }); } catch {} }
+      let result;
+      if (!previous || !Number.isFinite(Number(previous.total)) || typeof previous.currency !== 'string') result = `first report, ${deepseekRuns} run(s)`;
+      else if (previous.currency !== read.currency) result = `currency changed, ${deepseekRuns} run(s)`;
+      else {
+        const change = Number(previous.total) - Number(read.total);
+        const shown = change === 0 ? '0.00' : `${change > 0 ? '+' : ''}${change.toFixed(2)}`;
+        result = `${shown} ${read.currency}, ${deepseekRuns} run(s)`;
+      }
+      spend.push({ id: 'DeepSeek', outcome: `${read.total} ${read.currency}`, result });
+    }
+  } else if (deepseekRuns) spend.push(unavailable('DeepSeek', 'DEEPSEEK_API_KEY is not set'));
+
+  if (ofGroup('Anthropic')) {
+    let sum = 0, partial = false, joined = 0;
+    for (let i = 0; i < windowRuns.length; i++) {
+      if (groups[i] !== 'Anthropic') continue;
+      const x = byId.get(windowRuns[i].run);
+      if (!x) { partial = true; continue; }
+      joined += 1;
+      const cost = x.metadata?.total_cost_usd;
+      if (Number.isFinite(cost) && cost >= 0) sum += cost; else partial = true;
+    }
+    spend.push({ id: 'Anthropic', outcome: `$${sum.toFixed(2)}${partial ? ' partial' : ''}`, result: `${ofGroup('Anthropic')}${suffix}` });
+  }
+  for (const group of ['Codex', 'Unknown']) {
+    if (!ofGroup(group)) continue;
+    let input = 0, output = 0;
+    for (let i = 0; i < windowRuns.length; i++) {
+      if (groups[i] !== group) continue;
+      const x = byId.get(windowRuns[i].run);
+      input += whole(x?.metadata?.total_tokens_in);
+      output += whole(x?.metadata?.total_tokens_out);
+    }
+    spend.push({ id: group, outcome: `${tokenCount(input)} in / ${tokenCount(output)} out`, result: `${ofGroup(group)}${suffix}` });
+  }
+  numbers.push(...spend);
+
+  if (!ledgerError && data?.tests) numbers.push({ id: 'Tests', outcome: `${data.tests.pass}/${data.tests.total}`, result: `${data.tests.task}, ${data.tests.release || 'release not recorded'}` });
+
+  let active = null, releasesError = null;
+  try { active = JSON.parse(fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8')); } catch (e) { releasesError = e.code === 'ENOENT' ? 'no active release record' : e.message; }
+  if (!releasesError && !active?.release) releasesError = 'no active release record';
+  if (releasesError) numbers.push(unavailable('Releases', releasesError));
+  else {
+    const history = (Array.isArray(active.history) ? active.history : [])
+      .filter((h) => (h.action === 'activate' || h.action === 'rollback') && Date.parse(h.at) >= sinceMs)
+      .sort((a, b) => time(b.at) - time(a.at));
+    const ids = [...new Set(history.map((h) => h.release))];
+    numbers.push({ id: 'Releases', outcome: String(ids.length), result: [...ids.slice(0, 3), ...(ids.length > 3 ? [`+${ids.length - 3} more`] : [])].join(', ') });
+  }
+
+  const status = statusOf({ needsYou, done, running, next, numbers });
+  return { ledger, now, since, status, needsYou, done, running, next, numbers };
+}
+
+const cell = (v) => String(v ?? '').replaceAll('|', '\\|').replace(/\r?\n/g, ' ');
+
+// AC #8: the status line, then the blocks in order. One or two items are lines, three or more a table, empty blocks are left out.
+export function render(data) {
+  const lines = [`**${data.status}**`];
+  for (const [title, items] of [['Needs you', data.needsYou], ['Done', data.done], ['Running', data.running], ['Next', data.next], ['Numbers', data.numbers]]) {
+    if (!items?.length) continue;
+    lines.push(`### ${title}`);
+    if (items.length < 3) for (const i of items) lines.push(`- ${cell(i.id)} — ${cell(i.outcome)}: ${cell(i.result)}`);
+    else lines.push('| ID | Outcome | Result |', '|---|---|---|', ...items.map((i) => `| ${cell(i.id)} | ${cell(i.outcome)} | ${cell(i.result)} |`));
+  }
+  return `${lines.join('\n')}\n`;
+}

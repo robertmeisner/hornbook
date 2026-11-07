@@ -245,17 +245,16 @@ export function proposalProblems(raw) {
 export function markerGaps(raw) {
   const lines = raw.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim());
   const headingOf = (line) => Object.values(SECTIONS).find((s) => line.toLowerCase() === `## ${s.title.toLowerCase()}`);
-  // A line from a section's BEGIN to its END is that section's text, so a heading there is text too, unless it owns
-  // marker lines of its own: then an END moved beneath it must not hide it.
+  // A line from a section's BEGIN to its END is that section's text, so a heading there is text too, unless the section
+  // has no heading outside every span: then it is that section's own heading, and an END moved beneath it hides nothing.
   const headings = lines.flatMap((line, i) => (headingOf(line) ? [i] : []));
-  const next = (i) => headings.find((j) => j > i) ?? lines.length;
-  const owns = (i) => markersOf(headingOf(lines[i])).some((m) => lines.slice(i + 1, next(i)).includes(m));
   const held = new Set();
   for (const s of Object.values(SECTIONS)) {
     const [b, e] = markersOf(s).map((m) => lines.indexOf(m));
     if (b >= 0 && e > b) for (let i = b; i <= e; i++) held.add(i);
   }
-  const starts = headings.filter((i) => !held.has(i) || owns(i));
+  const open = new Set(headings.filter((i) => !held.has(i)).map((i) => headingOf(lines[i])));
+  const starts = headings.filter((i) => !held.has(i) || !open.has(headingOf(lines[i])));
   return Object.values(SECTIONS).flatMap((s) => {
     const at = starts.find((i) => headingOf(lines[i]) === s);
     if (at === undefined) return [];

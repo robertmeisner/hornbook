@@ -90,7 +90,7 @@ export function detect(record, { artifacts = record.artifacts, history = () => [
       add('jev-fallback', `jev-fallback:${why}`, `Jev fell back to the agent: ${why}`, 'A Jev decision could not be made, so the agent decided instead.', raw, repro);
     }
   }
-  for (const [node, s] of Object.entries(record.steps ?? {})) {
+  for (const [node, s] of Object.entries(record.stepUsage ?? {})) {
     // Each median needs MIN_HISTORY finite measurements of its own kind; a row missing one measure does not count for the other.
     const past = history(record.workflow, node);
     const durations = past.map((e) => e.durationMs).filter(Number.isFinite);
@@ -130,7 +130,7 @@ export function appendSteps(project, record) {
   if (!recordLocks.has(record.run)) throw new Error('steps are written only under the record lock');
   const have = new Set(lines(STEPS(project)).map((e) => `${e.run}\0${e.node}`));
   holdAt('steps');
-  append(STEPS(project), Object.entries(record.steps ?? {}).filter(([node]) => !have.has(`${record.run}\0${node}`)).map(([node, s]) => ({
+  append(STEPS(project), Object.entries(record.stepUsage ?? {}).filter(([node]) => !have.has(`${record.run}\0${node}`)).map(([node, s]) => ({
     run: record.run, workflow: record.workflow, node, durationMs: s.durationMs ?? null, inputTokens: s.inputTokens ?? null, at: s.at ?? record.startedAt ?? null,
   })));
 }

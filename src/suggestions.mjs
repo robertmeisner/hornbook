@@ -92,21 +92,25 @@ const summaryLine = (count, steps, filed, alreadyOpen, notes, failed) => (count
   ? `${count} suggestion(s) from ${steps} step(s): ${filed} filed, ${alreadyOpen} already open, ${notes} noted, ${failed} failed`
   : 'no suggestions');
 
+// The documented result, and only that: items stay out of the run's JSON summary.
+const result = (collected, count, filed = 0, alreadyOpen = [], notes = [], failed = 0) => ({
+  line: summaryLine(count, collected.steps, filed, alreadyOpen.length, notes.length, failed),
+  found: collected.found, steps: collected.steps, ignored: collected.ignored, filed, alreadyOpen, notes, failed,
+});
+
 // Files each item once, writes <artifacts>/suggestions.json, and retries only what is still incomplete.
 // runTask is the task-script runner the caller supplies (src/archon.mjs passes its bounded one); there is no default.
 export function fileSuggestions(project, record, { runTask }) {
   try {
     const collected = collectSuggestions(record);
-    if (!record.artifacts) return { line: summaryLine(0, 0, 0, 0, 0, 0), ...collected, filed: 0, alreadyOpen: [], notes: [], failed: 0 };
+    if (!record.artifacts) return result(collected, 0);
     const stateFile = path.join(record.artifacts, 'suggestions.json');
     let state = {};
     try {
       const saved = readJson(stateFile, null);
       if (saved && typeof saved === 'object' && !Array.isArray(saved)) state = saved;
     } catch { /* an unreadable or corrupt state starts over; filing and noting are idempotent enough to retry */ }
-    if (!collected.items.length && !exists(stateFile)) {
-      return { line: summaryLine(0, 0, 0, 0, 0, 0), ...collected, filed: 0, alreadyOpen: [], notes: [], failed: 0 };
-    }
+    if (!collected.items.length && !exists(stateFile)) return result(collected, 0);
     for (const item of collected.items) {
       const key = `${item.kind}|${item.change}`;
       if (!(key in state)) state[key] = { step: item.step, status: null, task: null, note: null };
@@ -139,7 +143,8 @@ export function fileSuggestions(project, record, { runTask }) {
         writeJsonAtomic(stateFile, state);
       }
     });
-    const complete = ({ kind, entry }) => done(entry.status) && (kind !== 'task' || entry.note === 'done');
+    // A task item can be noted only on a run that has a task; without one, filing it is all it can do.
+    const complete = ({ kind, entry }) => done(entry.status) && (kind !== 'task' || !taskId || entry.note === 'done');
     if (record.status === 'completed' && rows.length && rows.every(complete)) state.completed = true;
     else delete state.completed;
     writeJsonAtomic(stateFile, state);
@@ -147,8 +152,7 @@ export function fileSuggestions(project, record, { runTask }) {
     const alreadyOpen = rows.filter(({ entry }) => entry.status === 'alreadyOpen' && entry.task).map(({ entry }) => entry.task);
     const notes = taskId && rows.some(({ kind, entry }) => kind === 'task' && entry.note === 'done') ? [taskId] : [];
     const failed = rows.filter((row) => !complete(row)).length;
-    return { line: summaryLine(rows.length, collected.steps, filed, alreadyOpen.length, notes.length, failed),
-      ...collected, filed, alreadyOpen, notes, failed };
+    return result(collected, rows.length, filed, alreadyOpen, notes, failed);
   } catch (e) {
     return { error: oneLine(e.message) };
   }

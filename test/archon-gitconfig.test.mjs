@@ -285,6 +285,24 @@ describe('the personal files hb reads', () => {
     assert.equal(git(repo, inside, 'log', '-1', '--format=%an|%ae'), 'Chosen|chosen@example.invalid');
   });
 
+  test('a relative GIT_CONFIG_GLOBAL is resolved against the working folder: the harness includes the same file and identity still comes from it', () => {
+    const c = setup({ 'chosen.gitconfig': '[user]\n\tname = Relative User\n' });
+    const env = { ...c.env, GIT_CONFIG_GLOBAL: 'chosen.gitconfig' };
+    const cwd = process.cwd();
+    process.chdir(c.dir);
+    try {
+      const chosen = slash(path.join(c.dir, 'chosen.gitconfig'));
+      assert.deepEqual(personalFiles(env), [chosen]);
+      const harness = harnessGitConfig(env);
+      assert.deepEqual(includesOf(harness), [chosen]);
+      // Git reads the harness from any folder: the include must resolve to the file the person named.
+      const inside = { ...c.env, GIT_CONFIG_GLOBAL: harness };
+      assert.equal(git(c.dir, inside, 'config', '--global', '--includes', '--get', 'user.name'), 'Relative User');
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+
   // Git reads HOME in /c/ form only from a Git Bash process (Node passes it through unconverted), so Git runs in bash here.
   test('HOME in Git Bash /c/ form names the same file as the drive-letter form', { skip: process.platform !== 'win32' || !process.env.MSYSTEM }, () => {
     const c = setup({ 'home/.gitconfig': '[safe]\n\tdirectory = C:/entry/bash\n' });

@@ -20,7 +20,7 @@ let base;
 
 // Git spawns cost most of the file's time, so one base upstream is built once and each test that moves a tag
 // works on a copy of its folder. Releases: v1.0.0 and v1.1.0 are tags; the first commit carries no tag.
-const sh = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+const sh = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 
 function commit(dir, body, tag) {
   writeFile(path.join(dir, 'skills/up-skill/SKILL.md'), `---\nname: up-skill\ndescription: x\n---\n${body}\n`);
@@ -99,7 +99,7 @@ const r = await upgrade(project, { bump: 'minor', activateNow: false, validate: 
 console.log(JSON.stringify(r));
 `;
 
-const run = (copy, project, args) => spawnSync(process.execPath, [path.join(copy, 'bin/hb.mjs'), ...args, '--project', project], { encoding: 'utf8' });
+const run = (copy, project, args) => spawnSync(process.execPath, [path.join(copy, 'bin/hb.mjs'), ...args, '--project', project], { encoding: 'utf8', windowsHide: true });
 
 before(() => {
   tmp = fs.mkdtempSync(path.join(TEST_TMP, 'pins-'));
@@ -272,7 +272,7 @@ test('an exact pin stays at its version under update and upgrade when a newer re
   assert.equal(update.status, 0, update.stderr);
   assert.deepEqual(JSON.parse(update.stdout).changes, []);
   // The real validator needs an installed Archon, which this fixture lacks, so the copy's upgrade runs with a passing validator.
-  const up = spawnSync(process.execPath, ['--input-type=module', '-e', UPGRADE_SCRIPT, pathToFileURL(path.join(copy, 'src/upgrade.mjs')).href, dir], { encoding: 'utf8' });
+  const up = spawnSync(process.execPath, ['--input-type=module', '-e', UPGRADE_SCRIPT, pathToFileURL(path.join(copy, 'src/upgrade.mjs')).href, dir], { encoding: 'utf8', windowsHide: true });
   assert.equal(up.status, 0, up.stderr);
   const result = JSON.parse(up.stdout);
   assert.match(result.release, /-1\.1\.0$/);

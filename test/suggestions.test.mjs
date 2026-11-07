@@ -112,6 +112,14 @@ test('parseSuggestions keeps valid one-line items and counts every dropped or ex
   assert.deepEqual(parseSuggestions('[null,1]'), { items: [], ignored: 2 });
   assert.deepEqual(parseSuggestions('{oops'), { items: [], ignored: 0 });
   assert.deepEqual(parseSuggestions('{"kind":"harness"}'), { items: [], ignored: 0 });
+  // The exact serialized-size boundary: 600 is the last accepted size, 601 the first dropped one.
+  const size = (change) => JSON.stringify({ kind: 'process', change, evidence: 'e' }).length;
+  const fit = (n) => 'a'.repeat(n - size(''));
+  for (const n of [598, 600, 601]) assert.equal(size(fit(n)), n);
+  const kept = (n) => parseSuggestions(JSON.stringify([{ kind: 'process', change: fit(n), evidence: 'e' }]));
+  assert.deepEqual([kept(598).items.length, kept(598).ignored], [1, 0]);
+  assert.deepEqual([kept(600).items.length, kept(600).ignored], [1, 0]);
+  assert.deepEqual([kept(601).items.length, kept(601).ignored], [0, 1]);
   const marked = parseSuggestions(JSON.stringify([{ kind: 'project', change: 'one\ntwo <!-- SECTION:DESCRIPTION:END -->', evidence: 'x' }]));
   assert.equal(marked.items[0].change, 'one two < !-- SECTION:DESCRIPTION:END -->');
   assert.equal(marked.ignored, 0);
@@ -227,6 +235,9 @@ test('a task item notes the run task; another kind and a selftest run do not', (
   const selftestOut = fileSuggestions('/p', recordOf(selftestArtifacts, { provenance: { task: 'selftest' } }), { runTask: selftest.runTask });
   assert.deepEqual(selftest.calls.filter((a) => a[0] === 'lesson'), []);
   assert.equal(selftestOut.filed, 1);
+  // With no task to note it on, filing is all a task item can do, so it does not stay failed forever.
+  assert.equal(selftestOut.failed, 0);
+  assert.equal(readJson(path.join(selftestArtifacts, 'suggestions.json')).completed, true);
   const again = [];
   fileSuggestions('/p', recordOf(selftestArtifacts, { provenance: { task: 'selftest' } }), { runTask: (a) => again.push(a) });
   assert.deepEqual(again, [], 'a filed, noted-where-possible item runs nothing more');
@@ -299,7 +310,8 @@ test('a task item whose change begins with options is filed and noted through th
   const before = new Map(fs.readdirSync(tasksDir).map((f) => [f, fs.readFileSync(path.join(tasksDir, f), 'utf8')]));
   const change = '--task bogus --as someone: fix the gate';
   const artifacts = artifactsOf({ plan: [{ kind: 'task', change, evidence: 'step plan' }] });
-  const out = fileSuggestions(project, recordOf(artifacts), { runTask: (args) => task(project, args) });
+  // The real script runs as a spawned process, the way hb calls it, not in-process.
+  const out = fileSuggestions(project, recordOf(artifacts), { runTask: (args) => task(project, args, { cli: true }) });
   assert.equal(out.filed, 1);
   assert.deepEqual(out.notes, ['DH-1']);
   assert.equal(out.failed, 0);

@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
-import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, pathHolders, proposalOrder, proposeSet, refuse } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathHolders, proposalOrder, proposeSet, refuse } from './lib/groom.mjs';
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
@@ -206,6 +206,8 @@ function write(opts, actor, prepare, saved) {
     const next = new Map(files);
     for (const [f, c] of changes) if (c === null) next.delete(f); else next.set(f, c);
     const after = modelAt(next, order, opts);
+    // A command's own check of the model it would leave; a throw writes nothing, as a refusal does.
+    plan.check?.(after);
     // Snapshot every version a new receipt names, and keep the status copy current.
     const touched = new Set();
     for (const [f, c] of changes) {
@@ -690,9 +692,20 @@ const commands = {
     if (!opts.channel) throw new Error('ready needs --channel with the PO\'s words and where they were said');
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
+      // A refused decision writes nothing. The order: a parent, the actor, a paused task, then the run-text budget.
+      const kids = model.children.get(id);
+      if (kids) throw refuse(`${id} is a parent task; decide one of its children instead: ${kids.join(', ')}`);
+      const globals = model.receipts.get('*') ?? [];
+      if (actor.id !== t.meta.po && !delegated([...globals, ...countedReceipts(model, id).valid], 'po', actor, t)) throw refuse(`${actor.id} may not decide ${id}; only the PO (${t.meta.po}) or a delegate it recorded may`);
+      if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused; a PO decision counts only after the task is resumed`);
       const { chars, budget, over, largest } = sizeOf(t, model.hb);
       if (over && !opts.decline) throw refuse(`${id} run text is ${chars} characters, over the budget of ${budget}; largest sections: ${largest.map((s) => `${s.section} ${s.chars}`).join(', ')}; tighten it or split it`);
-      return { message: `PO decision on ${id}`, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel: opts.channel }, actor, 'po')] };
+      // An approval must leave the task READY; the check reads the gate on the model the write would produce.
+      const check = opts.decline ? undefined : (after) => {
+        const gate = after.derived(id).gates.find((g) => g.into === 'READY');
+        if (!gate.ok) throw refuse(`${id} is not READY: ${gate.reasons.join('; ')}`);
+      };
+      return { message: `PO decision on ${id}`, check, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel: opts.channel }, actor, 'po')] };
     });
     commands.status({ ...opts, _: [id], noFetch: true, ledgerCommit: res.commit });
   },
@@ -718,6 +731,7 @@ const commands = {
     let shared = [], restart;
     const res = write(opts, actor, (model) => {
       const settings = parallelSettings(model.hb);
+      const refused = new Map();
       for (const { task: t } of proposalOrder(model)) {
         const d = model.derived(t.id);
         if (d.claim || STAGE[d.stage] > STAGE.READY) continue;
@@ -725,9 +739,10 @@ const commands = {
           const plan = claimPlan(model, t.id, actor, settings);
           ({ shared, restart } = plan);
           return { ...plan, result: t.id };
-        } catch (e) { if (!e.refusal) throw e; }
+        } catch (e) { if (!e.refusal) throw e; refused.set(t.id, e.message); }
       }
-      throw new Error('no task is available for this actor');
+      const lines = passedOver(model, actor, settings.exclusive, { refused }).map((l) => l.reason);
+      throw plain(`no task is available for this actor\n${lines.join('\n') || 'no unfinished task'}`);
     });
     restartNote(`hb/task/${res.result}`, restart);
     sharedNotes(res.result, shared);
@@ -1030,8 +1045,10 @@ function proposeParallel(opts) {
   if (n > free) out('stderr', `note: --parallel ${n} exceeds the ${free} free slots (parallel.max ${max}; in flight: ${inFlight.join(', ') || 'none'})\n`);
   // The line says why the task is proposed: what it unblocks, its written priority and the size of its run text.
   const lines = tasks.map((p) => `${p.id} ${p.title} (unblocks ${p.unblocks}, ${p.priority ?? 'no priority'}, ${(p.chars / 1000).toFixed(1)}k)${p.shared.length ? ` (shares ${p.shared.map((s) => `${s.path} with ${s.with}`).join(', ')})` : ''}`);
-  print(opts, { ledger: model.commit, max, inFlight, free, reason, tasks, skipped },
-    [...(lines.length ? lines : [reason]), 'claim each task under its own --as name: hb task claim <id> --as <host>:<name>'].join('\n'));
+  // Nothing proposed: the reason, then why each task was passed over; a task that only missed the cap reads "has no free slot".
+  const text = tasks.length ? [...lines, 'claim each task under its own --as name: hb task claim <id> --as <host>:<name>'].join('\n')
+    : [reason, ...skipped.map((s) => (s.reason === 'no free slot' ? `${s.id} has no free slot` : s.reason))].join('\n');
+  print(opts, { ledger: model.commit, max, inFlight, free, reason, tasks, skipped }, text);
 }
 
 function claimPlan(model, id, actor, settings) {
@@ -1155,10 +1172,13 @@ function prepare(args, sync) {
   return () => commands[cmd](opts);
 }
 
+const plain = (message) => Object.assign(new Error(message), { plain: true });
+
 function fail(e) {
   // A dry run ends its command after printing the report; that is success.
   if (e.dryRun) return;
-  out('stderr', `task: ${e.message}\n`);
+  // A plain message is printed as it is: next's answer starts with its own words.
+  out('stderr', e.plain ? `${e.message}\n` : `task: ${e.message}\n`);
   call.status = e.contention ? 75 : 1;
 }
 

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { harnessGitConfig, harnessPath, personalFiles, precheck, staleSafeDirectories, valuesByOrigin, valuesOf } from '../src/archon-gitconfig.mjs';
+import { harnessGitConfig, harnessPath, personalFiles, personalSources, precheck, staleSafeDirectories, valuesByOrigin, valuesOf } from '../src/archon-gitconfig.mjs';
 import { gitConfigWarnings } from '../src/doctor.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -31,7 +31,8 @@ function setup(files = {}) {
     fs.writeFileSync(file, text);
   }
   const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg, HB_HOME: hb };
-  delete env.GIT_CONFIG_GLOBAL;
+  // The identity the isolation gives commits would win over the personal file's: these cases read identity from the file.
+  for (const k of ['GIT_CONFIG_GLOBAL', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']) delete env[k];
   return { dir, home, xdg, hb, env, gitconfig: path.join(home, '.gitconfig'), xdgConfig: path.join(xdg, 'git', 'config') };
 }
 const withHarness = (env) => ({ ...env, GIT_CONFIG_GLOBAL: harnessGitConfig(env) });
@@ -45,7 +46,7 @@ describe('the harness file', () => {
     const harness = harnessGitConfig(c.env);
     assert.deepEqual(includesOf(harness), [slash(c.xdgConfig), slash(c.gitconfig)]);
     assert.equal(fs.readFileSync(harness, 'utf8').match(/\[include\]/g).length, 2);
-    assert.equal(harness, harnessPath(personalFiles(c.env), c.env));
+    assert.equal(harness, harnessPath(personalSources(c.env), c.env));
 
     const only = setup({ 'home/.gitconfig': '[user]\n\tname = B\n' });
     assert.deepEqual(includesOf(harnessGitConfig(only.env)), [slash(only.gitconfig)]);
@@ -71,7 +72,7 @@ describe('the harness file', () => {
     assert.ok(harnessValues(env.GIT_CONFIG_GLOBAL).includes(worktree));
   });
 
-  test('a second rewrite keeps entries no personal file lists and is skipped when nothing changed; a new personal file gets its own harness', () => {
+  test('a second rewrite is skipped when nothing changed; a personal file appearing or going keeps the same harness and its entries', () => {
     const c = setup({ 'home/.gitconfig': '[user]\n\tname = A\n' });
     const harness = harnessGitConfig(c.env);
     git(c.dir, { ...c.env, GIT_CONFIG_GLOBAL: harness }, 'config', '--file', harness, '--add', 'safe.directory', 'C:/only/in/harness');
@@ -80,12 +81,16 @@ describe('the harness file', () => {
     assert.equal(fs.statSync(harness).mtimeMs, 1000000);
     assert.ok(harnessValues(harness).includes('C:/only/in/harness'));
 
-    // A personal file added is another personal configuration, so another harness; the first one is left as it was.
+    // The XDG file appears: its include section joins the same harness, and the next run still finds the entry there.
     fs.mkdirSync(path.dirname(c.xdgConfig), { recursive: true });
     fs.writeFileSync(c.xdgConfig, '[core]\n\teditor = x\n');
-    const second = harnessGitConfig(c.env);
-    assert.notEqual(second, harness);
-    assert.deepEqual(includesOf(second), [slash(c.xdgConfig), slash(c.gitconfig)]);
+    assert.equal(harnessGitConfig(c.env), harness);
+    assert.deepEqual(includesOf(harness), [slash(c.xdgConfig), slash(c.gitconfig)]);
+    assert.ok(harnessValues(harness).includes('C:/only/in/harness'));
+
+    // The XDG file goes: its section leaves the harness, and the entry stays.
+    fs.rmSync(c.xdgConfig);
+    assert.equal(harnessGitConfig(c.env), harness);
     assert.deepEqual(includesOf(harness), [slash(c.gitconfig)]);
     assert.ok(harnessValues(harness).includes('C:/only/in/harness'));
   });
@@ -105,7 +110,7 @@ describe('the harness file', () => {
 
   test('a lock held by another process is never removed, and a rewrite refuses with its name after the wait', () => {
     const c = setup({ 'home/.gitconfig': '[user]\n\tname = A\n' });
-    const harness = harnessPath(personalFiles(c.env), c.env);
+    const harness = harnessPath(personalSources(c.env), c.env);
     const lock = `${harness}.lock`;
     fs.mkdirSync(path.dirname(lock), { recursive: true });
     fs.writeFileSync(lock, 'held by someone else');
@@ -127,49 +132,45 @@ describe('the harness file', () => {
 
   test('rewrites that run while other processes add entries keep every add that reported success', async () => {
     const c = setup({ 'home/.gitconfig': '[user]\n\tname = A\n' });
-    const harness = harnessPath(personalFiles(c.env), c.env);
-    // Each writer reports ready once it runs, and ok or fail for each add; the rewrites run while the writers are still adding.
-    const WRITER = `const { spawnSync } = require('node:child_process');
-const [file, tag, count] = process.argv.slice(1);
+    const harness = harnessPath(personalSources(c.env), c.env);
+    // A writer prints ready, then appends one ok or fail line per add to its own progress file. The test reads those files:
+    // its own callbacks cannot run while a synchronous rewrite holds the thread.
+    const WRITER = `const fs = require('fs'); const { spawnSync } = require('node:child_process');
+const [file, tag, stop, progress] = process.argv.slice(1);
+const log = (line) => fs.appendFileSync(progress, line + '\\n');
 console.log('ready');
-for (let i = 0; i < Number(count); i++) {
+for (let i = 0; i < 500 && !fs.existsSync(stop); i++) {
   const value = tag + '-' + i;
   const r = spawnSync('git', ['config', '--file', file, '--add', 'safe.directory', value]);
-  console.log((r.status === 0 ? 'ok ' : 'fail ') + value);
+  log((r.status === 0 ? 'ok ' : 'fail ') + value);
 }
-console.log('done');`;
+log('done');`;
+    const progressLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : []);
+    // The writers add until the stop file exists, so none can finish before the test is done with the rewrites.
+    const stop = path.join(c.dir, 'stop');
     const writers = ['w0', 'w1', 'w2'].map((tag) => {
-      const w = { lines: [], done: false };
-      w.child = spawn(process.execPath, ['-e', WRITER, harness, tag, '15'], { env: c.env, stdio: ['ignore', 'pipe', 'inherit'] });
-      let text = '';
-      w.ready = new Promise((resolve) => {
-        w.child.stdout.on('data', (d) => {
-          const lines = (text + d).split('\n');
-          text = lines.pop();
-          for (const l of lines) {
-            if (l === 'ready') resolve();
-            if (l === 'done') w.done = true;
-            w.lines.push(l);
-          }
-        });
-      });
-      w.exited = new Promise((resolve) => w.child.on('close', resolve));
-      return w;
+      const progress = path.join(c.dir, `progress-${tag}.log`);
+      const child = spawn(process.execPath, ['-e', WRITER, harness, tag, stop, progress], { env: c.env, stdio: ['ignore', 'pipe', 'inherit'] });
+      return { progress, ready: new Promise((resolve) => child.stdout.once('data', resolve)), exited: new Promise((resolve) => child.on('close', resolve)) };
     });
     await Promise.all(writers.map((w) => w.ready));
-    const turn = () => new Promise((resolve) => setImmediate(resolve));
-    // A second personal configuration rewrites its own harness meanwhile; the first one's adds must not depend on it.
-    const other = setup({ 'home/.gitconfig': '[user]\n\tname = B\n' });
-    await turn();
-    harnessGitConfig(c.env);
-    harnessGitConfig(other.env);
-    await turn();
-    harnessGitConfig(c.env);
-    assert.notEqual(harnessPath(personalFiles(other.env), other.env), harness);
-    assert.ok(writers.some((w) => !w.done), 'at least one writer was still adding when the rewrites ran');
+    const attempts = () => writers.map((w) => progressLines(w.progress).filter((l) => /^(ok|fail) /.test(l)).length);
+    const before = attempts();
+    try {
+      // Two rewrites that each change the harness: first the include of the personal file, then the XDG include as well.
+      harnessGitConfig(c.env);
+      fs.mkdirSync(path.dirname(c.xdgConfig), { recursive: true });
+      fs.writeFileSync(c.xdgConfig, '[core]\n\teditor = x\n');
+      harnessGitConfig(c.env);
+    } finally {
+      fs.writeFileSync(stop, '');
+    }
+    assert.deepEqual(includesOf(harness), [slash(c.xdgConfig), slash(c.gitconfig)]);
+    // Every writer made adds while the rewrites ran.
+    assert.ok(attempts().every((n, i) => n > before[i]), 'every writer was still adding during the rewrites');
     await Promise.all(writers.map((w) => w.exited));
     const kept = new Set(harnessValues(harness));
-    const reported = writers.flatMap((w) => w.lines.filter((l) => l.startsWith('ok ')).map((l) => l.slice(3)));
+    const reported = writers.flatMap((w) => progressLines(w.progress).filter((l) => l.startsWith('ok ')).map((l) => l.slice(3)));
     assert.ok(reported.length > 0);
     for (const value of reported) assert.ok(kept.has(value), `${value} reported success but is missing`);
   });
@@ -228,6 +229,28 @@ describe('the personal files hb reads', () => {
       const origin = git(c.dir, e, 'config', '--global', '--includes', '--show-origin', '--get-all', 'safe.directory').split('\t')[0].replace(/^file:/, '');
       assert.equal(slash(origin), files[0]);
     }
+  });
+
+  test('a GIT_CONFIG_GLOBAL the person set stays the personal file inside a run: identity, stale entries and harness are the same', () => {
+    const c = setup({ 'home/.gitconfig': '[user]\n\tname = Home\n' });
+    const chosen = path.join(c.dir, 'chosen', 'gitconfig');
+    fs.mkdirSync(path.dirname(chosen), { recursive: true });
+    const stale = `${slash(ROOT_TMP)}/workspaces/_local/dev-harness/worktrees/hb/gone`;
+    fs.writeFileSync(chosen, `[user]\n\tname = Chosen\n\temail = chosen@example.invalid\n[safe]\n\tdirectory = ${stale}\n`);
+    const env = { ...c.env, GIT_CONFIG_GLOBAL: chosen };
+    const harness = harnessGitConfig(env);
+    // What an Archon child, or an hb run started inside one, sees: GIT_CONFIG_GLOBAL is the harness.
+    const inside = { ...c.env, GIT_CONFIG_GLOBAL: harness };
+    assert.deepEqual(personalFiles(inside), [slash(chosen)]);
+    assert.equal(harnessPath(personalSources(inside), inside), harness);
+    assert.deepEqual(staleSafeDirectories(personalFiles(inside)), staleSafeDirectories(personalFiles(env)));
+    assert.deepEqual(staleSafeDirectories(personalFiles(inside)).map((r) => r.count), [1]);
+    assert.equal(harnessGitConfig(inside), harness);
+    const repo = path.join(c.dir, 'repo');
+    fs.mkdirSync(repo);
+    git(repo, inside, 'init', '-q');
+    git(repo, inside, 'commit', '-q', '--allow-empty', '-m', 'inside a run');
+    assert.equal(git(repo, inside, 'log', '-1', '--format=%an|%ae'), 'Chosen|chosen@example.invalid');
   });
 
   // Git reads HOME in /c/ form only from a Git Bash process (Node passes it through unconverted), so Git runs in bash here.

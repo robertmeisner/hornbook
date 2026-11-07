@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { runWorkflow } from '../src/archon.mjs';
 import { launchDetached, runEnvOf } from '../src/detach.mjs';
-import { harnessPath, personalFiles } from '../src/archon-gitconfig.mjs';
+import { harnessPath, personalSources } from '../src/archon-gitconfig.mjs';
 
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
 const plat = `${process.platform}-${process.arch}`;
@@ -57,7 +57,7 @@ const reset = () => { generation += 1; process.env.DH156_CALLS = callsFile(); };
 
 test('a run gives its Archon child the harness; hb queries keep the person\'s setting', async () => {
   reset();
-  const harness = harnessPath(personalFiles(process.env), process.env);
+  const harness = harnessPath(personalSources(process.env), process.env);
   const person = process.env.GIT_CONFIG_GLOBAL;
   // No run is listed, so runWorkflow ends by refusing to name it: the child has run and recorded its environment.
   await assert.rejects(runWorkflow(project, 'w', 'x', { noWorktree: true, queryTimeout: 20000 }), /cannot tell which run this was/);
@@ -69,7 +69,7 @@ test('a run gives its Archon child the harness; hb queries keep the person\'s se
 test('a detached run gives the harness to its run child only; the supervisor and hb keep the person\'s setting', async () => {
   reset();
   process.env.DH156_RUN = '1';
-  const harness = harnessPath(personalFiles(process.env), process.env);
+  const harness = harnessPath(personalSources(process.env), process.env);
   const person = process.env.GIT_CONFIG_GLOBAL;
   const result = await launchDetached(project, 'w', 'x', { noWorktree: true, timing: FAST });
   assert.ok(result.started, JSON.stringify(result));

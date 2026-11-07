@@ -18,8 +18,9 @@ test('testRoot uses HB_TEST_TMP when it is set, otherwise the test-tmp folder of
 
 test('isolatedEnv puts the home, XDG and hb folders and an empty global Git config under the folder it is given', () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-'));
-  const env = isolatedEnv({ PATH: 'kept', HB_TEST_REAL_HOME: 'C:/account' }, dir);
+  const env = isolatedEnv({ PATH: 'kept', HB_TEST_REAL_HOME: 'C:/account', GIT_AUTHOR_NAME: 'person' }, dir);
   assert.equal(env.PATH, 'kept');
+  assert.equal(env.GIT_AUTHOR_NAME, 'hb tests', 'commits take the test identity, not the person\'s');
   assert.equal(env.HOME, path.join(dir, 'iso-home'));
   assert.equal(env.USERPROFILE, env.HOME);
   assert.equal(env.XDG_CONFIG_HOME, path.join(dir, 'iso-xdg'));

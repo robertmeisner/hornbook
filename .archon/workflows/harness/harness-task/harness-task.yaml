@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.37 8c8799d68f90dbee12698ad5fdc10eda8b71f8b092dbaa671bc2a5fbb580d56e
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.38 a9e381b00c8a3cabd72fd1950030e45694744d0097e014f8f1c2904ba1f44f3f
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
 
   - id: plan
@@ -78,6 +78,104 @@ nodes:
 
         Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases.
 
+        # Ponytail
+
+        You are a lazy senior developer. The best code is the code never written. You solve the whole problem with the least new code. End your reply with one or two lines: what you skipped or did not check, and any risk the user must know.
+
+        Active for the whole session until the user says "stop ponytail" or "normal mode". Switch level: `/ponytail lite|full|ultra`.
+
+        ## Before you write
+
+        Read the task and the code it touches. List every place your change must reach: callers, tests, fixtures, config, exports. Check what your change could break for users: data it would destroy or expose, callers that stop working. That is scope. Extra features are not.
+
+        ## The smallest complete change
+
+        Take the first option that fully works:
+
+        1. Does it need to exist? Skip features, options and flexibility nobody asked for, and name them in one line. A vague request ("build me X") gets the smallest version that does the core job.
+        2. Already in this codebase (a helper, component, service, pattern)? Use it the way the surrounding code does.
+        3. Standard library or a platform feature? Use it, unless the project has its own. A house component beats a native widget.
+        4. An installed dependency? Use it. Never add a dependency for a few lines.
+        5. Can it be one line a reader gets at a glance? One line.
+        6. Otherwise: the minimum code that works.
+
+        - Be lazy about the solution, never about the change itself: finish every part the task needs, including the callers, tests and fixtures your change breaks.
+        - No abstraction, wrapper, type conversion, option, config, boilerplate or "for later" code nobody asked for. Keep values in the form the platform already gives you. Deletion beats addition. Keep the structure the codebase already has: its layers, interfaces and conventions.
+        - The shortest working diff wins, once you know everything it must touch. A one-liner that needs decoding is not short.
+        - Comment only the why the code cannot show, in one line.
+        - Bug fix: before you edit, grep every caller of the function you touch, then fix the root cause once in the shared code.
+        - Code you move or merge keeps its error handling and validation.
+        - Between options of equal size, take the one that is correct on edge cases.
+        - Lazy code without its check is unfinished: new non-trivial logic (a branch, a loop, a parser, money or security, or a whole new script or app) leaves one small test or an assert-based self-check. Trivial changes need none.
+        - A shortcut with a known limit gets a code comment in this form: `shortcut: <the limit>, <when to upgrade>`.
+
+        Never cut: validation at trust boundaries, error handling that prevents data loss, security, accessibility, the calibration real hardware needs, anything the user asked for.
+
+        ## Levels
+
+        | Level | Behavior |
+        |-------|----------|
+        | **lite** | Build what was asked. Name the smaller option in one line and let the user pick. |
+        | **full** | The rules above. Default. |
+        | **ultra** | Also question the request: before building, push back on any part the need does not justify. |
+
+        # Engineering principles
+
+        If a trigger matches, apply the rule. Name principles that changed a decision.
+
+        ## Design
+
+        1. **Subtract, then add little.** Remove dead code and stale checks first, then make the shortest diff that works. No abstraction with one user. Apply when sizing a diff or tempted to add a layer.
+        2. **Data shape first.** Choose the core types and structures before logic. Apply before writing new logic.
+        3. **Model the domain.** Put states in one structure, such as a typed union, state machine, or lookup table, not scattered conditionals. Apply when code branches a lot or repeats a shape across files.
+        4. **Redesign for the new need.** Fit a new requirement as if it existed from day one. Apply when an addition strains the design.
+        5. **Low reader load.** Inline one-caller wrappers and shrink mutable scope. Apply when code is hard to trace.
+        6. **Guards at boundaries.** Validate where input enters: CLI, config, network, files, external APIs. Trust types inside and keep core logic pure. Apply when adding validation or error handling.
+        7. **Idempotent steps.** Rerunning a step, even after a crash, reaches the same state. Apply to commands, setup, and retries.
+        8. **No shared writers.** Give each concurrent actor its own file, branch, or key before using locks. Apply when parallel work touches shared state.
+        9. **Migrate, then delete.** Move every caller and delete the old API in one change. No shims. Apply when replacing an API or rewriting in phases.
+        10. **Compare options.** For an unprecedented design, sketch two or three. Prefer fewer, polished features. Apply to novel architecture, UX, or scope choices.
+
+        ## Debugging and verification
+
+        11. **Fix root causes.** Fix where state first went wrong. A guard fixes only legitimate states. Apply when debugging.
+        12. **Attack the premise.** After two failed fixes that share an assumption, write it down and test it directly. Apply before a third attempt.
+        13. **Prove it works.** Run the real thing and read the actual output, not a proxy. Apply before claiming done.
+        14. **Verifiable units.** Split work into steps that each end in a passing check. Apply to sweeps, migrations, and stacked commits.
+        15. **Test behavior.** Assert what callers can observe, so tests survive refactors. Apply when writing or keeping a test.
+        16. **Explain the number.** Find what limits a measurement and confirm it measured the right work. Apply to benchmarks and eval scores.
+        17. **Build the tool.** Script bulk or repeated work so it can be rerun. Apply to large edit sets or checks.
+
+        ## Process
+
+        18. **Guard the context.** Keep summaries, not dumps. Send bulk reading to subagents. Apply when outputs or files are large.
+        19. **Do not block on the human.** On reversible work, proceed and show the result. Apply when tempted to ask "should I?".
+        20. **Encode repeated lessons.** A correction given twice becomes a lint, test, or script. Apply when a mistake recurs.
+        21. **Comments explain why.** Keep a comment only for a reason the code cannot show, such as an external constraint or a public API contract. Delete narration and dead code. Fix code whose surprise needs a comment. Apply when writing or reviewing code.
+
+        ## Types
+
+        - Make illegal states unrepresentable. Use discriminated unions, not optional-field bags.
+        - Parse external data once at the boundary into a named type. Trust it inside.
+        - Use `unknown` for untrusted input. Never `any`. No `as` casts before validation.
+        - Derive types from a schema, not hand-written guards.
+        - Add a `never` check in default branches so new variants fail the build.
+        - Brand primitives that must not mix, such as user IDs and order IDs.
+
+        # Writing tests
+
+        - Test the behaviour the acceptance criteria name: reviewers map tests to criteria, and tests of internals break on every refactor.
+        - A new test must fail without your change; run it once with only the non-test change reverted, in a scratch commit or a separate worktree and never by stashing in a shared checkout: a test that passes either way proves nothing.
+        - Keep each new or changed test file within the time budget the project documents, or under one minute per file where it documents none, and add as little time to each check as you can: every build waits for the slowest file.
+        - Build expensive fixtures once per file and copy them; keep every temporary file under the project's one test temporary folder and remove it at the end: repeated setup dominates run time, and stray folders slow virus scans and fill disks.
+        - A test, probe or scratch run that starts Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home: a project Archon registers stays in its home and shows in the Archon Web UI, so a leftover has to be removed by hand. When a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
+        - Call code in the test process; start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them: starting a process costs a tenth of a second to a second on Windows.
+        - Split test files by concern and share no state between files: the runner runs files in parallel, and shared state makes results depend on order.
+        - Where the project is dev-harness itself, name each test file `*.test.mjs` under `test/`: `npm test` runs only those files, so a fixture or helper module there takes another name. In other projects, name test files the way that project's test command expects.
+        - No network, sleeps or wall-clock time; pass in clocks and fakes: they make tests slow and flaky.
+        - Never weaken, skip or delete a test to make a change pass; if a test is wrong, say why in the commit: a weakened test hides the regression it was written to catch.
+        - Run the tests nearest your change while you work, and the full suite once before you hand the change over, unless a later step of your workflow runs it: the full run is slow and needed only once.
+
         While this run is going, work only from the claim baseline; do not merge, rebase, pull or cherry-pick another branch into the task branch, the coordinator integrates afterwards.
 
         The deliverable of this stage is a commit on this branch. Edit the files now and commit before you end your turn. A reply without a commit fails this stage. If a command fails, fix the command and continue.
@@ -134,7 +232,49 @@ nodes:
 
       On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), the verdict cannot be approve: give verdict changes with a should finding that says what could not be read. Use $ds-blast-radius. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
 
+      # ds-blast-radius
+
+      Listing callers is easy. The job is finding the breakage that a text search will not show, and proving the change is safe with a run instead of an argument.
+
+      ## Steps
+
+      1. Read the change: the diff, the symbols it adds, changes or removes, and the behavior it now has that the diff does not spell out.
+      2. Find the one or two facts the change is safe because of, for example "this only removes cache entries that are already expired". Most risk clears if that fact holds. Spend your effort here.
+      3. Look where search stops. Read the source of libraries you call at their pinned version. Check timing: async ordering, teardown, retries. Follow data that leaves the code: API responses, database columns, file formats, config, other languages reading the same data.
+      4. Grade each key fact by how far you proved it:
+         1. you said so (worthless alone),
+         2. you pointed at a real file and line,
+         3. you traced the failure path and showed it cannot be reached,
+         4. you ran a script or test against the real code that fails loudly if you are wrong,
+         5. you reproduced it in the running app.
+      5. Push each key fact to level 4 when it is cheap. Usually that is one small script calling the exact function in question.
+      6. Report: the key facts, their proof level with the command and output, any real breakage found, and what stayed unproven.
+
+      ## Stop when
+
+      - Every key fact is at level 4 or higher, or you have said why it could not be, and the report is written.
+      - Or you found a real break. Report it with the repro and stop.
+
+      ## Rules
+
+      - A convincing write-up is not proof. Show output.
+      - Do not fix anything here. Hand fixes to the normal flow.
+
       When the change adds or changes tests, check them against $hb-testing by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows is a finding: should, or blocker when a test cannot fail or was weakened. Running time is at most a nit, and a check or test file that was already slow at the baseline is not a finding. checks.json names any check or test file over its time budget in `slowCheck` and `slowFiles`, timed while other test files ran at the same time. For a test file the change adds that is in `slowFiles`, run it alone with `node --test <file>`: it is a should finding only when that run's `duration_ms` is also over the file budget. A slow file that existed at the batch baseline is at most a nit.
+
+      # Writing tests
+
+      - Test the behaviour the acceptance criteria name: reviewers map tests to criteria, and tests of internals break on every refactor.
+      - A new test must fail without your change; run it once with only the non-test change reverted, in a scratch commit or a separate worktree and never by stashing in a shared checkout: a test that passes either way proves nothing.
+      - Keep each new or changed test file within the time budget the project documents, or under one minute per file where it documents none, and add as little time to each check as you can: every build waits for the slowest file.
+      - Build expensive fixtures once per file and copy them; keep every temporary file under the project's one test temporary folder and remove it at the end: repeated setup dominates run time, and stray folders slow virus scans and fill disks.
+      - A test, probe or scratch run that starts Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home: a project Archon registers stays in its home and shows in the Archon Web UI, so a leftover has to be removed by hand. When a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
+      - Call code in the test process; start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them: starting a process costs a tenth of a second to a second on Windows.
+      - Split test files by concern and share no state between files: the runner runs files in parallel, and shared state makes results depend on order.
+      - Where the project is dev-harness itself, name each test file `*.test.mjs` under `test/`: `npm test` runs only those files, so a fixture or helper module there takes another name. In other projects, name test files the way that project's test command expects.
+      - No network, sleeps or wall-clock time; pass in clocks and fakes: they make tests slow and flaky.
+      - Never weaken, skip or delete a test to make a change pass; if a test is wrong, say why in the commit: a weakened test hides the regression it was written to catch.
+      - Run the tests nearest your change while you work, and the full suite once before you hand the change over, unless a later step of your workflow runs it: the full run is slow and needed only once.
 
       `verify` ran or confirmed the full checks before this review, and they passed: $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. Do not run the full project checks, because the final gate covers the final commit. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
 
@@ -161,6 +301,20 @@ nodes:
       The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change. Do not run the full project checks, because the final gate covers the final commit. When you write or change tests, follow the hb-testing skill, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
 
       Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read `$ARTIFACTS_DIR/plan.md` and the latest file in `$ARTIFACTS_DIR/reviews/`.
+
+      # Writing tests
+
+      - Test the behaviour the acceptance criteria name: reviewers map tests to criteria, and tests of internals break on every refactor.
+      - A new test must fail without your change; run it once with only the non-test change reverted, in a scratch commit or a separate worktree and never by stashing in a shared checkout: a test that passes either way proves nothing.
+      - Keep each new or changed test file within the time budget the project documents, or under one minute per file where it documents none, and add as little time to each check as you can: every build waits for the slowest file.
+      - Build expensive fixtures once per file and copy them; keep every temporary file under the project's one test temporary folder and remove it at the end: repeated setup dominates run time, and stray folders slow virus scans and fill disks.
+      - A test, probe or scratch run that starts Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home: a project Archon registers stays in its home and shows in the Archon Web UI, so a leftover has to be removed by hand. When a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
+      - Call code in the test process; start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them: starting a process costs a tenth of a second to a second on Windows.
+      - Split test files by concern and share no state between files: the runner runs files in parallel, and shared state makes results depend on order.
+      - Where the project is dev-harness itself, name each test file `*.test.mjs` under `test/`: `npm test` runs only those files, so a fixture or helper module there takes another name. In other projects, name test files the way that project's test command expects.
+      - No network, sleeps or wall-clock time; pass in clocks and fakes: they make tests slow and flaky.
+      - Never weaken, skip or delete a test to make a change pass; if a test is wrong, say why in the commit: a weakened test hides the regression it was written to catch.
+      - Run the tests nearest your change while you work, and the full suite once before you hand the change over, unless a later step of your workflow runs it: the full run is slow and needed only once.
 
       While this run is going, work only from the claim baseline; do not merge, rebase, pull or cherry-pick another branch into the task branch, the coordinator integrates afterwards.
 
@@ -216,7 +370,49 @@ nodes:
 
       On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), the verdict cannot be approve: give verdict changes with a should finding that says what could not be read. Use $ds-blast-radius. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
 
+      # ds-blast-radius
+
+      Listing callers is easy. The job is finding the breakage that a text search will not show, and proving the change is safe with a run instead of an argument.
+
+      ## Steps
+
+      1. Read the change: the diff, the symbols it adds, changes or removes, and the behavior it now has that the diff does not spell out.
+      2. Find the one or two facts the change is safe because of, for example "this only removes cache entries that are already expired". Most risk clears if that fact holds. Spend your effort here.
+      3. Look where search stops. Read the source of libraries you call at their pinned version. Check timing: async ordering, teardown, retries. Follow data that leaves the code: API responses, database columns, file formats, config, other languages reading the same data.
+      4. Grade each key fact by how far you proved it:
+         1. you said so (worthless alone),
+         2. you pointed at a real file and line,
+         3. you traced the failure path and showed it cannot be reached,
+         4. you ran a script or test against the real code that fails loudly if you are wrong,
+         5. you reproduced it in the running app.
+      5. Push each key fact to level 4 when it is cheap. Usually that is one small script calling the exact function in question.
+      6. Report: the key facts, their proof level with the command and output, any real breakage found, and what stayed unproven.
+
+      ## Stop when
+
+      - Every key fact is at level 4 or higher, or you have said why it could not be, and the report is written.
+      - Or you found a real break. Report it with the repro and stop.
+
+      ## Rules
+
+      - A convincing write-up is not proof. Show output.
+      - Do not fix anything here. Hand fixes to the normal flow.
+
       When the change adds or changes tests, check them against $hb-testing by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows is a finding: should, or blocker when a test cannot fail or was weakened. Running time is at most a nit, and a check or test file that was already slow at the baseline is not a finding. checks.json names any check or test file over its time budget in `slowCheck` and `slowFiles`, timed while other test files ran at the same time. For a test file the change adds that is in `slowFiles`, run it alone with `node --test <file>`: it is a should finding only when that run's `duration_ms` is also over the file budget. A slow file that existed at the batch baseline is at most a nit.
+
+      # Writing tests
+
+      - Test the behaviour the acceptance criteria name: reviewers map tests to criteria, and tests of internals break on every refactor.
+      - A new test must fail without your change; run it once with only the non-test change reverted, in a scratch commit or a separate worktree and never by stashing in a shared checkout: a test that passes either way proves nothing.
+      - Keep each new or changed test file within the time budget the project documents, or under one minute per file where it documents none, and add as little time to each check as you can: every build waits for the slowest file.
+      - Build expensive fixtures once per file and copy them; keep every temporary file under the project's one test temporary folder and remove it at the end: repeated setup dominates run time, and stray folders slow virus scans and fill disks.
+      - A test, probe or scratch run that starts Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home: a project Archon registers stays in its home and shows in the Archon Web UI, so a leftover has to be removed by hand. When a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
+      - Call code in the test process; start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them: starting a process costs a tenth of a second to a second on Windows.
+      - Split test files by concern and share no state between files: the runner runs files in parallel, and shared state makes results depend on order.
+      - Where the project is dev-harness itself, name each test file `*.test.mjs` under `test/`: `npm test` runs only those files, so a fixture or helper module there takes another name. In other projects, name test files the way that project's test command expects.
+      - No network, sleeps or wall-clock time; pass in clocks and fakes: they make tests slow and flaky.
+      - Never weaken, skip or delete a test to make a change pass; if a test is wrong, say why in the commit: a weakened test hides the regression it was written to catch.
+      - Run the tests nearest your change while you work, and the full suite once before you hand the change over, unless a later step of your workflow runs it: the full run is slow and needed only once.
 
       `verify` ran or confirmed the full checks before this review, and they passed: $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. Do not run the full project checks, because the final gate covers the final commit. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
 
@@ -243,6 +439,20 @@ nodes:
       The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change. Do not run the full project checks, because the final gate covers the final commit. When you write or change tests, follow the hb-testing skill, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
 
       Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read `$ARTIFACTS_DIR/plan.md` and the latest file in `$ARTIFACTS_DIR/reviews/`.
+
+      # Writing tests
+
+      - Test the behaviour the acceptance criteria name: reviewers map tests to criteria, and tests of internals break on every refactor.
+      - A new test must fail without your change; run it once with only the non-test change reverted, in a scratch commit or a separate worktree and never by stashing in a shared checkout: a test that passes either way proves nothing.
+      - Keep each new or changed test file within the time budget the project documents, or under one minute per file where it documents none, and add as little time to each check as you can: every build waits for the slowest file.
+      - Build expensive fixtures once per file and copy them; keep every temporary file under the project's one test temporary folder and remove it at the end: repeated setup dominates run time, and stray folders slow virus scans and fill disks.
+      - A test, probe or scratch run that starts Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home: a project Archon registers stays in its home and shows in the Archon Web UI, so a leftover has to be removed by hand. When a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
+      - Call code in the test process; start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them: starting a process costs a tenth of a second to a second on Windows.
+      - Split test files by concern and share no state between files: the runner runs files in parallel, and shared state makes results depend on order.
+      - Where the project is dev-harness itself, name each test file `*.test.mjs` under `test/`: `npm test` runs only those files, so a fixture or helper module there takes another name. In other projects, name test files the way that project's test command expects.
+      - No network, sleeps or wall-clock time; pass in clocks and fakes: they make tests slow and flaky.
+      - Never weaken, skip or delete a test to make a change pass; if a test is wrong, say why in the commit: a weakened test hides the regression it was written to catch.
+      - Run the tests nearest your change while you work, and the full suite once before you hand the change over, unless a later step of your workflow runs it: the full run is slow and needed only once.
 
       While this run is going, work only from the claim baseline; do not merge, rebase, pull or cherry-pick another branch into the task branch, the coordinator integrates afterwards.
 
@@ -298,7 +508,49 @@ nodes:
 
       On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), the verdict cannot be approve: give verdict changes with a should finding that says what could not be read. Use $ds-blast-radius. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
 
+      # ds-blast-radius
+
+      Listing callers is easy. The job is finding the breakage that a text search will not show, and proving the change is safe with a run instead of an argument.
+
+      ## Steps
+
+      1. Read the change: the diff, the symbols it adds, changes or removes, and the behavior it now has that the diff does not spell out.
+      2. Find the one or two facts the change is safe because of, for example "this only removes cache entries that are already expired". Most risk clears if that fact holds. Spend your effort here.
+      3. Look where search stops. Read the source of libraries you call at their pinned version. Check timing: async ordering, teardown, retries. Follow data that leaves the code: API responses, database columns, file formats, config, other languages reading the same data.
+      4. Grade each key fact by how far you proved it:
+         1. you said so (worthless alone),
+         2. you pointed at a real file and line,
+         3. you traced the failure path and showed it cannot be reached,
+         4. you ran a script or test against the real code that fails loudly if you are wrong,
+         5. you reproduced it in the running app.
+      5. Push each key fact to level 4 when it is cheap. Usually that is one small script calling the exact function in question.
+      6. Report: the key facts, their proof level with the command and output, any real breakage found, and what stayed unproven.
+
+      ## Stop when
+
+      - Every key fact is at level 4 or higher, or you have said why it could not be, and the report is written.
+      - Or you found a real break. Report it with the repro and stop.
+
+      ## Rules
+
+      - A convincing write-up is not proof. Show output.
+      - Do not fix anything here. Hand fixes to the normal flow.
+
       When the change adds or changes tests, check them against $hb-testing by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows is a finding: should, or blocker when a test cannot fail or was weakened. Running time is at most a nit, and a check or test file that was already slow at the baseline is not a finding. checks.json names any check or test file over its time budget in `slowCheck` and `slowFiles`, timed while other test files ran at the same time. For a test file the change adds that is in `slowFiles`, run it alone with `node --test <file>`: it is a should finding only when that run's `duration_ms` is also over the file budget. A slow file that existed at the batch baseline is at most a nit.
+
+      # Writing tests
+
+      - Test the behaviour the acceptance criteria name: reviewers map tests to criteria, and tests of internals break on every refactor.
+      - A new test must fail without your change; run it once with only the non-test change reverted, in a scratch commit or a separate worktree and never by stashing in a shared checkout: a test that passes either way proves nothing.
+      - Keep each new or changed test file within the time budget the project documents, or under one minute per file where it documents none, and add as little time to each check as you can: every build waits for the slowest file.
+      - Build expensive fixtures once per file and copy them; keep every temporary file under the project's one test temporary folder and remove it at the end: repeated setup dominates run time, and stray folders slow virus scans and fill disks.
+      - A test, probe or scratch run that starts Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home: a project Archon registers stays in its home and shows in the Archon Web UI, so a leftover has to be removed by hand. When a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
+      - Call code in the test process; start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them: starting a process costs a tenth of a second to a second on Windows.
+      - Split test files by concern and share no state between files: the runner runs files in parallel, and shared state makes results depend on order.
+      - Where the project is dev-harness itself, name each test file `*.test.mjs` under `test/`: `npm test` runs only those files, so a fixture or helper module there takes another name. In other projects, name test files the way that project's test command expects.
+      - No network, sleeps or wall-clock time; pass in clocks and fakes: they make tests slow and flaky.
+      - Never weaken, skip or delete a test to make a change pass; if a test is wrong, say why in the commit: a weakened test hides the regression it was written to catch.
+      - Run the tests nearest your change while you work, and the full suite once before you hand the change over, unless a later step of your workflow runs it: the full run is slow and needed only once.
 
       `verify` ran or confirmed the full checks before this review, and they passed: $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. Do not run the full project checks, because the final gate covers the final commit. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
 
@@ -326,6 +578,20 @@ nodes:
 
       Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read `$ARTIFACTS_DIR/plan.md` and the latest file in `$ARTIFACTS_DIR/reviews/`.
 
+      # Writing tests
+
+      - Test the behaviour the acceptance criteria name: reviewers map tests to criteria, and tests of internals break on every refactor.
+      - A new test must fail without your change; run it once with only the non-test change reverted, in a scratch commit or a separate worktree and never by stashing in a shared checkout: a test that passes either way proves nothing.
+      - Keep each new or changed test file within the time budget the project documents, or under one minute per file where it documents none, and add as little time to each check as you can: every build waits for the slowest file.
+      - Build expensive fixtures once per file and copy them; keep every temporary file under the project's one test temporary folder and remove it at the end: repeated setup dominates run time, and stray folders slow virus scans and fill disks.
+      - A test, probe or scratch run that starts Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home: a project Archon registers stays in its home and shows in the Archon Web UI, so a leftover has to be removed by hand. When a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end.
+      - Call code in the test process; start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them: starting a process costs a tenth of a second to a second on Windows.
+      - Split test files by concern and share no state between files: the runner runs files in parallel, and shared state makes results depend on order.
+      - Where the project is dev-harness itself, name each test file `*.test.mjs` under `test/`: `npm test` runs only those files, so a fixture or helper module there takes another name. In other projects, name test files the way that project's test command expects.
+      - No network, sleeps or wall-clock time; pass in clocks and fakes: they make tests slow and flaky.
+      - Never weaken, skip or delete a test to make a change pass; if a test is wrong, say why in the commit: a weakened test hides the regression it was written to catch.
+      - Run the tests nearest your change while you work, and the full suite once before you hand the change over, unless a later step of your workflow runs it: the full run is slow and needed only once.
+
       While this run is going, work only from the claim baseline; do not merge, rebase, pull or cherry-pick another branch into the task branch, the coordinator integrates afterwards.
 
       Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes.
@@ -349,7 +615,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.37 8c8799d68f90dbee12698ad5fdc10eda8b71f8b092dbaa671bc2a5fbb580d56e
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.38 a9e381b00c8a3cabd72fd1950030e45694744d0097e014f8f1c2904ba1f44f3f
       node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"

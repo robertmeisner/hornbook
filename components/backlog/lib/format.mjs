@@ -240,33 +240,43 @@ export function proposalProblems(raw) {
   return problems;
 }
 
-// The marker lines each section lacks under its own heading (any case), read as whole lines up to the next section
-// heading. A marker inside a prose line does not count. Sections whose heading is absent are not listed.
+// The marker lines each section lacks under its own heading (any case), read as whole lines up to the next region start.
+// A marker inside a prose line does not count. Sections whose heading is absent are not listed. Each section heading
+// starts a region even inside a complete span, so a duplicate heading is checked too; any other `## ` line starts one
+// only outside every span, where it is text. A marker is missing when any heading of its section lacks it.
 export function markerGaps(raw) {
   const lines = raw.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim());
   const headingOf = (line) => Object.values(SECTIONS).find((s) => line.toLowerCase() === `## ${s.title.toLowerCase()}`);
-  // A line from a section's BEGIN to its END is that section's text, so a heading there is text too, unless the section
-  // has no heading outside every span: then it is that section's own heading, and an END moved beneath it hides nothing.
-  // Any other `## ` line outside every span ends the section above it; inside a span it is text.
   const headings = lines.flatMap((line, i) => (line.startsWith('## ') ? [i] : []));
   const held = new Set();
   for (const s of Object.values(SECTIONS)) {
     const [b, e] = markersOf(s).map((m) => lines.indexOf(m));
     if (b >= 0 && e > b) for (let i = b; i <= e; i++) held.add(i);
   }
-  const open = new Set(headings.filter((i) => headingOf(lines[i]) && !held.has(i)).map((i) => headingOf(lines[i])));
-  const starts = headings.filter((i) => !held.has(i) || (headingOf(lines[i]) && !open.has(headingOf(lines[i]))));
+  const starts = headings.filter((i) => !held.has(i) || headingOf(lines[i]));
   return Object.values(SECTIONS).flatMap((s) => {
-    const at = starts.find((i) => headingOf(lines[i]) === s);
-    if (at === undefined) return [];
-    const own = new Set(lines.slice(at + 1, starts.find((i) => i > at) ?? lines.length));
-    const missing = markersOf(s).filter((m) => !own.has(m));
+    const own = starts.filter((i) => headingOf(lines[i]) === s);
+    if (!own.length) return [];
+    const regions = own.map((at) => new Set(lines.slice(at + 1, starts.find((i) => i > at) ?? lines.length)));
+    const missing = markersOf(s).filter((m) => regions.some((r) => !r.has(m)));
     return missing.length ? [{ title: s.title, missing }] : [];
   });
 }
 
-// True when text holds a section's marker exactly as the reader finds it, which would end that section early.
-export const hasSectionMarker = (text) => Object.values(SECTIONS).some((s) => markersOf(s).some((m) => text.includes(m)));
+// null when the Description text reads back as given, and no other section or front matter field moves; else one line
+// naming what moved and the markers the text holds, since the reader takes each as a boundary.
+export function descriptionProblem(meta, description) {
+  const bare = parseTask(renderSkeleton(meta, ''));
+  const got = parseTask(renderSkeleton(meta, description));
+  const moved = canonical(got.meta) === canonical(bare.meta) ? [] : ['the front matter'];
+  for (const k of Object.keys(bare.sections)) {
+    if (k !== 'description' && canonical(got.sections[k]) !== canonical(bare.sections[k])) moved.push(`section ${SECTIONS[k].title}`);
+  }
+  if (got.sections.description !== description) moved.unshift('section Description');
+  if (!moved.length) return null;
+  const held = Object.values(SECTIONS).flatMap(markersOf).filter((m) => description.includes(m));
+  return `--description would change ${moved.join(', ')} when read back${held.length ? `; its text holds ${held.join(', ')}` : ''}`;
+}
 
 export function stamp(at) {
   return new Date(at).toISOString().replace(/[-:]/g, '').replace('.', '');

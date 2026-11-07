@@ -175,7 +175,7 @@ export function projectWarnings(projects, { roots, exists: present }) {
 
 // `home`, `versionOf` and `external` are injected by tests: the user's home, the RTK version reader, and the Archon, Claude
 // and Codex queries that would start those programs.
-export function doctor(project, { home = userHome(), versionOf = rtkVersion, external = {} } = {}) {
+export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, external = {} } = {}) {
   const { spend = () => todaySpend(project), projects = () => archonProjects(project), auth = agentAuth, plugins = () => claudePlugins(project) } = external;
   const active = readActive(project);
   const ledger = readLedger(project);

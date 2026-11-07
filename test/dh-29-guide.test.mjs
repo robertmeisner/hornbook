@@ -8,6 +8,7 @@ import { buildRelease, recoverRelease, workflowDescription } from '../src/build.
 import { GUIDE_DIR, guideBody, readGuideSources, renderGuide } from '../src/guide.mjs';
 import { install, ledgerProblems, readLedger, readRelease, verify } from '../src/project.mjs';
 import { readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
+import { skillsComponent } from './skill-fixtures.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -59,7 +60,13 @@ function guideProject({ include = ['.shared', 'harness-selftest'], workflowsPath
 
 const skillOf = (release) => fs.readFileSync(path.join(release.dir, GUIDE_DIR, 'SKILL.md'), 'utf8');
 const releaseOf = (release) => readJson(path.join(release.dir, 'release.json'));
-const rowOf = (skill, name) => skill.split('\n').find((l) => l.startsWith(`- \`${name}\`:`));
+// The workflow's entry: from its level-3 heading through its Run line; undefined when the skill has none.
+const entryOf = (skill, name) => {
+  const start = skill.indexOf(`### \`${name}\`\n`);
+  if (start < 0) return undefined;
+  const run = skill.indexOf('\nRun: ', start);
+  return skill.slice(start, run < 0 ? undefined : skill.indexOf('\n', run + 1));
+};
 const workflowYaml = (name) => fs.readFileSync(path.join(components('workflows'), name, `${name}.yaml`), 'utf8');
 const yamlDescription = (name) => workflowYaml(name).match(/^description: (.*)$/m)[1];
 const projectArchive = (dir) => path.join(dir, '.harness/releases');
@@ -104,7 +111,9 @@ test('AC2: SKILL.md has front matter naming the skill, a load-when description, 
 });
 
 test('AC2: the map with every shipped workflow stays under the size limit', async () => {
-  const release = await buildRelease(guideProject({ include: ['.shared', 'harness-adjudicate', 'harness-groom', 'harness-selftest', 'harness-task'] }));
+  // harness-task inlines the skills its workflowSkills name, so the fixture ships stand-ins for them.
+  const ds = { ds: skillsComponent(path.join(tmp, `skills-${++n}`)) };
+  const release = await buildRelease(guideProject({ include: ['.shared', 'harness-adjudicate', 'harness-groom', 'harness-selftest', 'harness-task'], extra: ds }));
   const bytes = Buffer.byteLength(skillOf(release));
   assert.ok(bytes <= 20000, `SKILL.md is ${bytes} bytes with every shipped workflow`);
   assert.equal(Object.keys(releaseOf(release).gates).length, 4);
@@ -131,17 +140,17 @@ test('AC3: a configured check appears in the map', async () => {
   assert.match(skillOf(release), /- `test`: `npm test`/);
 });
 
-test('AC4: each release workflow has one row with its description verbatim, gate ids and hb run', async () => {
+test('AC4: each release workflow has one entry with its description verbatim, gate ids and hb run', async () => {
   const release = base.release;
   const skill = skillOf(release);
   const rel = releaseOf(release);
   assert.deepEqual(Object.keys(rel.gates), ['harness-selftest']);
-  const row = rowOf(skill, 'harness-selftest');
-  assert.ok(row, 'selftest row');
-  assert.ok(row.includes(yamlDescription('harness-selftest')), 'selftest description verbatim');
-  for (const g of rel.gates['harness-selftest']) assert.ok(row.includes(`\`${g}\``), `gate ${g}`);
-  assert.ok(row.includes('`hb run harness-selftest`'));
-  assert.equal(rowOf(skill, 'harness-groom'), undefined, 'no row for a workflow the release does not hold');
+  const entry = entryOf(skill, 'harness-selftest');
+  assert.ok(entry, 'selftest entry');
+  assert.ok(skill.includes(`### \`harness-selftest\`\n\n${yamlDescription('harness-selftest')}\n\n`), 'selftest description verbatim, under its heading');
+  for (const g of rel.gates['harness-selftest']) assert.ok(entry.includes(`\`${g}\``), `gate ${g}`);
+  assert.ok(entry.includes('`hb run harness-selftest`'));
+  assert.equal(entryOf(skill, 'harness-groom'), undefined, 'no entry for a workflow the release does not hold');
 });
 
 test('AC4: a release holding harness-groom copies its description, DH-3 example included', async () => {
@@ -149,8 +158,8 @@ test('AC4: a release holding harness-groom copies its description, DH-3 example 
   const skill = skillOf(release);
   const rel = releaseOf(release);
   assert.deepEqual(Object.keys(rel.gates).sort(), ['harness-groom', 'harness-selftest']);
-  const groom = rowOf(skill, 'harness-groom');
-  assert.ok(groom.includes(yamlDescription('harness-groom')), 'groom description verbatim');
+  const groom = entryOf(skill, 'harness-groom');
+  assert.ok(groom.includes(`\n\n${yamlDescription('harness-groom')}\n\n`), 'groom description verbatim');
   assert.ok(groom.includes('"DH-3"'), 'the task-id example is kept');
   assert.ok(groom.includes('`hb run harness-groom`'));
 });
@@ -161,7 +170,7 @@ test('AC4: a workflow with no description gets a row saying so', async () => {
   const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description:.*\n/m, ''));
   const release = await buildRelease(guideProject({ workflowsPath: copy }));
-  assert.match(rowOf(skillOf(release), 'harness-selftest'), /No description is declared in its workflow file\./);
+  assert.match(entryOf(skillOf(release), 'harness-selftest'), /No description is declared in its workflow file\./);
 });
 
 test('AC4: a release with no workflows component says so', async () => {
@@ -169,7 +178,7 @@ test('AC4: a release with no workflows component says so', async () => {
   const skill = skillOf(release);
   assert.deepEqual(releaseOf(release).gates, {});
   assert.ok(skill.includes('No workflows are installed in this release.'));
-  assert.equal(skill.split('\n').some((l) => /^- `harness-/.test(l)), false);
+  assert.equal(skill.split('\n').some((l) => /^### `harness-/.test(l)), false);
 });
 
 // The description's text, null when none is declared, or the unreadable result with its reason.
@@ -252,10 +261,10 @@ test('AC4: a folded description is shown on one line, and a flow description bui
   const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
   const original = fs.readFileSync(file, 'utf8');
   fs.writeFileSync(file, original.replace(/^description: .*\n/m, 'description: >-\n  Proves the gates\n  without a model.\n'));
-  assert.match(rowOf(skillOf(await buildRelease(guideProject({ workflowsPath: copy }))), 'harness-selftest'), /Proves the gates without a model\./);
+  assert.match(entryOf(skillOf(await buildRelease(guideProject({ workflowsPath: copy }))), 'harness-selftest'), /\n\nProves the gates without a model\.\n\n/);
   fs.writeFileSync(file, original.replace(/^description: .*\n/m, 'description: [Proves, the gates]\n'));
   const flow = skillOf(await buildRelease(guideProject({ workflowsPath: copy })));
-  assert.match(rowOf(flow, 'harness-selftest'), /^- `harness-selftest`: Its `description:` is not readable text \(a flow collection is not a string\); read it in the workflow file\. Gates: .*Run: `hb run harness-selftest`\.$/);
+  assert.match(entryOf(flow, 'harness-selftest'), /^### `harness-selftest`\n\nIts `description:` is not readable text \(a flow collection is not a string\); read it in the workflow file\.\n\nGates: .*\n\nRun: `hb run harness-selftest`\.$/);
 });
 
 test('AC5: the map gives the task prefix location, how to read it, and the four roles', async () => {
@@ -338,7 +347,8 @@ test('AC9: the recovery section covers every case with its command or next actor
 
 test('AC10: the authored skill names no DH- or APP- task id and no concrete task branch, outside copied descriptions', async () => {
   const release = await groomRelease();
-  const authored = skillOf(release).split('\n').filter((l) => !/^- `harness-/.test(l)).join('\n');
+  // Each workflow entry is copied from the workflow file (its description may name a task), so the scan skips the entries.
+  const authored = skillOf(release).replace(/^### `harness-[^\n]*\n[\s\S]*?\nRun: [^\n]*$/gm, '');
   assert.equal(/\b(DH|APP)-\d+\b/.test(authored), false);
   assert.equal(/hb\/task\/(?!<id>)[\w.-]/.test(authored), false);
 });
@@ -533,29 +543,31 @@ test('DH29-01: a baseline ledger with no built-in guide copies is reported, and 
   assert.deepEqual(ledgerProblems(legacyFound.release, legacyFound.dir, { ...ledger, files: { ...ledger.files, [key]: 'f'.repeat(64) } }), [key]);
 });
 
-test('DH29-04: a multi-line description is carried verbatim in the generated skill, and its row stays one bullet', async () => {
+test('DH29-04: a multi-line description is carried verbatim under its own heading, outside any list item', async () => {
   const copy = path.join(tmp, `workflows-${++n}`);
   fs.cpSync(components('workflows'), copy, { recursive: true });
   const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description: .*\n/m, 'description: |\n  Proves the gates.\n\n  A second paragraph.\n'));
   const skill = skillOf(await buildRelease(guideProject({ workflowsPath: copy })));
-  assert.ok(skill.includes('- `harness-selftest`: Proves the gates.\n\nA second paragraph.\n Gates: `'), 'the value is in the generated skill, exactly');
-  assert.equal(skill.split('\n').filter((l) => l.startsWith('- `harness-selftest`:')).length, 1, 'one bullet');
+  assert.ok(skill.includes('### `harness-selftest`\n\nProves the gates.\n\nA second paragraph.\n\nGates: `'), 'the value is in the generated skill, exactly');
+  assert.equal(skill.split('\n').filter((l) => l.startsWith('### `harness-selftest`')).length, 1, 'one entry');
+  assert.equal(skill.split('\n').some((l) => /^\s*[-*+] /.test(l) && l.includes('Proves the gates.')), false, 'no list item holds the value');
 });
 
-test('DH29-04: a quoted description key builds, and its value is the row text', async () => {
+test('DH29-04: a quoted description key builds, and its value is the entry text', async () => {
   const copy = path.join(tmp, `workflows-${++n}`);
   fs.cpSync(components('workflows'), copy, { recursive: true });
   const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description: .*\n/m, "'description': Valid workflow description\n"));
-  assert.match(rowOf(skillOf(await buildRelease(guideProject({ workflowsPath: copy }))), 'harness-selftest'), /^- `harness-selftest`: Valid workflow description Gates: /);
+  assert.ok(entryOf(skillOf(await buildRelease(guideProject({ workflowsPath: copy }))), 'harness-selftest').includes('\n\nValid workflow description\n\nGates: '));
 });
 
-test('DH29-04: renderGuide carries each description value verbatim in its row, as the skill holds it', () => {
+test('DH29-04: renderGuide carries each description value verbatim under its heading, as the skill holds it', () => {
   const agent = '---\nname: hb-guide\ndescription: d\n---\n{{map}}\n';
   const render = (text) => renderGuide({ ...facts(), gates: { wf: ['g1'] }, descriptions: { wf: { kind: 'text', text } } }, { agent, guide: 'g' }).skill;
   for (const text of ['Plain value, with `code`.', ' lead and trail ', 'first\nsecond\n', 'a ``` fence and\n\n  an indented line\n', 'x\n````\ny']) {
-    assert.ok(render(text).includes(`- \`wf\`: ${text} Gates: \`g1\`. Run: \`hb run wf\`.`), JSON.stringify(text));
+    const value = text.replace(/\n$/, '');
+    assert.ok(render(text).includes(`### \`wf\`\n\n${value}\n\nGates: \`g1\`.\n\nRun: \`hb run wf\`.`), JSON.stringify(text));
   }
 });
 

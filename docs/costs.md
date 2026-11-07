@@ -162,8 +162,8 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-191 | 1 | groom | 43m | 19.99M | 19.13M | 0.85M | 484k | $2.14 |
 | DH-192 | 1 | groom | 49m | 21.45M | 20.47M | 0.98M | 546k | $2.26 |
 | DH-197 | 1 | groom | 20m | 11.59M | 11.20M | 0.39M | 251k | $1.47 |
-| (no task) | 24 | selftest, task | 1h 57m | 16.10M | 14.92M | 1.18M | 98k | – |
-| **Total** | 601 | selftest, task, groom, adjudicate | 331h 08m | 3514.95M | 3350.07M | 164.88M | 63945k | $1428.28 |
+| (no task) | 25 | selftest, task | 2h 08m | 16.10M | 14.92M | 1.18M | 98k | – |
+| **Total** | 602 | selftest, task, groom, adjudicate | 331h 19m | 3514.95M | 3350.07M | 164.88M | 63945k | $1428.28 |
 
 ## Size per task
 
@@ -855,6 +855,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | 38b90ba7 | 2026-11-07 19:22 | harness-groom | DH-197 | failed | 20m | 11.59M | 11.20M | 0.39M | 251k | $1.47 |
 | 92e07a57 | 2026-11-07 19:30 | harness-adjudicate | DH-24 | completed | 2m | 0.32M | 0.26M | 0.06M | 4k | – |
 | f5bc8235 | 2026-11-07 19:30 | harness-adjudicate | DH-28 | completed | 2m | 0.24M | 0.17M | 0.06M | 3k | – |
+| 7d426b28 | 2026-11-07 20:24 | harness-selftest | (no task) | failed | 11m | – | – | – | – | – |
 
 <!-- hb:costs:end -->
 

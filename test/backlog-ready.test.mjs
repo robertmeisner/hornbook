@@ -13,16 +13,17 @@ describe('backlog ready', () => {
     task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(t, 'g.json', { findings: [{ id: 'F1', severity: 'blocker', text: 'x' }] })], { as: 'claude:coord' });
     assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /grill by the drafter/);
     task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(t, 'g2.json', { findings: [{ id: 'F2', severity: 'should', text: 'y' }] })], { as: 'codex:rev', env: { HB_SESSION: 'r1' } });
-    task(project, ['ready', 'DH-1', '--channel', 'early'], { as: 'human:robert' });
+    // The PO's approval is refused while a material finding is open, and nothing is recorded.
+    assert.match(task(project, ['ready', 'DH-1', '--channel', 'early'], { as: 'human:robert', fail: true }), /DH-1 is not READY: unadjudicated material findings/);
     let reasons = gate(project, 'DH-1', 'READY').reasons.join();
     assert.match(reasons, /unadjudicated material findings/);
     const grills = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'grill').map((r) => r.receipt);
     task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'task', dispositions: grills.flatMap((g, i) => [{ receipt: g, finding: i ? 'F2' : 'F1', disposition: 'accepted' }]) })], { as: 'claude:coord' });
     reasons = gate(project, 'DH-1', 'READY').reasons.join();
     assert.doesNotMatch(reasons, /unadjudicated/);
-    assert.match(reasons, /predates the last adjudication/);
-    task(project, ['ready', 'DH-1', '--channel', 'chat'], { as: 'claude:someone' });
-    assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /is not the PO/);
+    assert.match(reasons, /no PO approval/);
+    assert.match(task(project, ['ready', 'DH-1', '--channel', 'chat'], { as: 'claude:someone', fail: true }), /claude:someone may not decide DH-1; only the PO \(human:robert\) or a delegate it recorded may/);
+    assert.match(gate(project, 'DH-1', 'READY').reasons.join(), /no PO approval/);
     task(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
     assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'READY');
   });

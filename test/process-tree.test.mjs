@@ -9,7 +9,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { run } from '../src/util.mjs';
-import { callJev } from '../components/backlog/lib/jev.mjs';
+import { callJev, callJevAsync } from '../components/backlog/lib/jev.mjs';
 import { endTree, runTimed } from '../components/backlog/lib/process-tree.mjs';
 
 const WINDOWS = process.platform === 'win32';
@@ -18,6 +18,13 @@ const HOLD = "require('fs').writeFileSync(process.argv[1], String(process.pid));
 const IGNORE_TERM = `process.on('SIGTERM', () => {}); ${HOLD}`;
 // A started process: a leader that starts a grandchild with the given script and waits; the grandchild writes its pid to argv[1].
 const leader = (grandchild) => `const hold = ${JSON.stringify(grandchild)}; const c = require('child_process').spawn(process.execPath, ['-e', hold, process.argv[1]], { stdio: 'ignore' }); c.unref(); setTimeout(() => {}, 120000);`;
+// A Jev launcher that starts a descendant holding its output, ignores SIGTERM and waits. The descendant writes its pid to PIDFILE.
+const DESCENDANT_LAUNCHER = path.join(root, 'launcher-descendant.mjs');
+fs.writeFileSync(DESCENDANT_LAUNCHER, `import { spawn } from 'node:child_process';
+process.on('SIGTERM', () => {});
+spawn(process.execPath, ['-e', ${JSON.stringify(HOLD)}, process.env.PIDFILE], { stdio: 'inherit', windowsHide: true });
+setTimeout(() => {}, 120000);
+`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Polls for a condition a started process reaches on its own; the limit only turns a missing event into a failure.
 async function until(check, what, ms = 10000) {
@@ -72,22 +79,6 @@ describe('endTree', () => {
     await gone(grandchild);
   });
 
-  test('on Linux, a stop of the group a Jev call blocks in ends the launcher it started', { skip: WINDOWS && 'Linux only: the Jev launcher shares the group of the process that calls it' }, async (t) => {
-    // The caller blocks in callJev, as a gate does, and its launcher ignores SIGTERM: only the group stop ends it.
-    const launcher = path.join(root, 'launcher-stop.mjs');
-    fs.writeFileSync(launcher, `import fs from 'node:fs';\nprocess.on('SIGTERM', () => {});\nfs.writeFileSync(${JSON.stringify(pidFile('launcher-6'))}, String(process.pid));\nsetTimeout(() => {}, 120000);\n`);
-    const request = path.join(root, 'request-6.json');
-    fs.writeFileSync(request, '{}');
-    const jev = pathToFileURL(path.resolve(import.meta.dirname, '../components/backlog/lib/jev.mjs')).href;
-    const caller = `import { callJev } from ${JSON.stringify(jev)}; callJev('decide', ${JSON.stringify(request)}, { ...process.env, HB_JEV_LAUNCHER: ${JSON.stringify(launcher)} }, { timeout: 60000 });`;
-    const child = spawn(process.execPath, ['--input-type=module', '-e', caller], { stdio: 'ignore', cwd: os.tmpdir(), windowsHide: true, detached: true });
-    t.after(() => endTree(child));
-    const launched = await pidOf(pidFile('launcher-6'));
-    t.after(() => endTree(launched));
-    await endTree(child);
-    await gone(launched);
-  });
-
   test('a process that has already ended does not throw', async () => {
     const child = start('');
     await exited(child);
@@ -109,6 +100,30 @@ describe('timed calls end their process', () => {
     assert.equal(r.ok, false);
     assert.equal(r.status, null, 'the root was ended by the timeout');
     if (!WINDOWS) await gone(await pidOf(file));
+  });
+
+  test('on Linux, a timed callJev ends the descendants of its launcher at the timeout', { skip: WINDOWS && 'Linux only: the descendants of a timed call are Excluded on Windows' }, async (t) => {
+    const env = { ...process.env, HB_JEV_LAUNCHER: DESCENDANT_LAUNCHER, PIDFILE: pidFile('descendant-7') };
+    const request = path.join(root, 'request-7.json');
+    fs.writeFileSync(request, '{}');
+    const res = callJev('decide', request, env, { timeout: 2000 });
+    assert.equal(res.cause, 'Jev did not answer within 2000 ms');
+    const descendant = await pidOf(pidFile('descendant-7'));
+    t.after(() => endTree(descendant));
+    await gone(descendant);
+  });
+
+  test('callJevAsync settles at its timeout while a descendant holds the output, and the descendant is gone on Linux', async (t) => {
+    const env = { ...process.env, HB_JEV_LAUNCHER: DESCENDANT_LAUNCHER, PIDFILE: pidFile('descendant-8') };
+    const request = path.join(root, 'request-8.json');
+    fs.writeFileSync(request, '{}');
+    const began = Date.now();
+    const res = await callJevAsync('decide', request, env, { timeout: 2000 });
+    assert.ok(Date.now() - began < 20000, `callJevAsync settled after ${Date.now() - began} ms`);
+    assert.equal(res.cause, 'Jev did not answer within 2000 ms');
+    const descendant = await pidOf(pidFile('descendant-8'));
+    t.after(() => endTree(descendant));
+    if (!WINDOWS) await gone(descendant);
   });
 
   test('callJev with a launcher that ignores SIGTERM returns the timeout cause at its timeout, and the launcher is gone', async (t) => {

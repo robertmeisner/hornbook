@@ -67,8 +67,9 @@ function testConcurrencyOf(text) {
   return ok ? { value: r.value, runningSuites: r.runningSuites, cores: r.cores } : null;
 }
 
-// The check that runs now, and the signal that stopped the gate. The checks run in this process's group, not detached, so
-// a stop of the run's group ends them too (DH-154). A check whose output passes OUTPUT_CAP bytes on one stream is ended and fails.
+// The child that runs now (a check, or the Jev launcher), and the signal that stopped the gate. Both run in this process's
+// group, not detached, so a stop of the run's group ends them too (DH-154). A check whose output passes OUTPUT_CAP bytes on
+// one stream is ended and fails.
 const OUTPUT_CAP = 1 << 28;
 let running = null;
 let stopped = null;
@@ -105,6 +106,13 @@ function stopGate(signal) {
   (running ? endTree(running) : Promise.resolve()).then(() => process.exit(128 + os.constants.signals[signal]));
 }
 
+// Installs the stop handlers until the returned function is called.
+function stoppable() {
+  const hooks = Object.fromEntries(STOP_SIGNALS.map((s) => [s, () => stopGate(s)]));
+  for (const [s, h] of Object.entries(hooks)) process.on(s, h);
+  return () => { for (const [s, h] of Object.entries(hooks)) process.off(s, h); };
+}
+
 // A result is reusable only for the same committed tree, checks and release, on a clean worktree, after a pass.
 async function checks(outDir, step = null, flag) {
   if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
@@ -135,8 +143,7 @@ async function checks(outDir, step = null, flag) {
   const flags = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=${reporter} --test-reporter-destination=stdout`;
   const env = { ...process.env, ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
   const results = [];
-  const handlers = Object.fromEntries(STOP_SIGNALS.map((s) => [s, () => stopGate(s)]));
-  for (const [s, h] of Object.entries(handlers)) process.on(s, h);
+  const stopHandlers = stoppable();
   for (const [name, command] of list) {
     const t = performance.now();
     const res = await runCheck(command, env);
@@ -158,7 +165,7 @@ async function checks(outDir, step = null, flag) {
     slow(r);
     if (res.status !== 0) console.log(text.replace(/^# hb-test-file .*\r?\n?/gm, '').slice(-2000));
   }
-  for (const [s, h] of Object.entries(handlers)) process.off(s, h);
+  stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));
   if (!list.length) die('set checks in harness.json');
   if (results.some((r) => r.exitCode !== 0)) process.exit(1);
@@ -514,7 +521,7 @@ const jev = () => import(pathToFileURL(path.resolve('.harness/bin/lib/jev.mjs'))
 // The optional Jev path of harness-adjudicate. It answers `jev` only with a converted proposal that the
 // same save-adjudication checks accept; every other outcome answers `agent`, records its cause and never
 // fails the run. Gates and receipts never read jev/; only this node and the run's route line do.
-async function jevAdjudicate(outDir) {
+async function jevStep(outDir) {
   const dir = path.join(outDir, 'jev');
   fs.rmSync(dir, { recursive: true, force: true });
   // `requests` is read from progress, so every path, including an exception after a call, records the calls started.
@@ -541,7 +548,9 @@ async function jevAdjudicate(outDir) {
       }
       return { receipt: f.receipt, finding: f.finding, severity: f.severity, text: f.text, cites };
     });
-    const outcome = J.askAdjudication({ task, findings: input, dir, env: process.env, stopOnReview: true, progress });
+    const outcome = await J.askAdjudicationAsync({ task, findings: input, dir, env: process.env, stopOnReview: true, progress, track: (c) => { running = c; } });
+    // A stop ends the launcher and exits the gate; nothing is written after it.
+    if (stopped) return;
     if (!outcome.ok) return fallback(outcome.cause);
     const run = readJson(path.join(outDir, 'provenance.json')).run;
     const { buildProposal, checkProposal, evidenceProblems } = await adjudicate();
@@ -555,6 +564,12 @@ async function jevAdjudicate(outDir) {
   } catch (e) {
     fallback(e.fallback ? e.message : `Jev step failed: ${e.message}`);
   }
+}
+
+// The Jev step, with the stop handlers in place while its launcher runs (DH-154).
+async function jevAdjudicate(outDir) {
+  const release = stoppable();
+  try { await jevStep(outDir); } finally { release(); }
 }
 
 const [cmd, ...args] = process.argv.slice(2);

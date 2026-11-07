@@ -1,9 +1,9 @@
 // Jev decisions: launcher calls, adjudication requests packed under the limit and merged back, acceptance
 // requests, and answer conversion. Jev reads only what a request carries; nothing here reads or writes the service key.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runTimed } from './process-tree.mjs';
+import { DETACHED, endTree, runTimed } from './process-tree.mjs';
 
 export const ALIAS = 'jev-latest';
 // An estimate, not a token count. Jev documents a limit of 32,000 tokens for the shared state plus the longest
@@ -41,12 +41,46 @@ export function timeoutFrom(env = process.env) {
 export function callJev(route, requestFile, env = process.env, { timeout = timeoutFrom(env), cwd } = {}) {
   const file = launcher(env);
   if (!fs.existsSync(file)) return { ok: false, started: false, cause: `Jev launcher not found at ${file}` };
-  // Not detached: on Linux the launcher stays in the caller's process group, so a stop of the run's group ends it too,
-  // because a gate stop cannot run while this call blocks (DH-154). The timeout ends the launcher, not what it started.
+  // The timeout ends the launcher and what it started (DH-154). A gate stops its launcher through callJevAsync instead.
   const res = runTimed(process.execPath, [file, route, path.resolve(requestFile), '--live'], {
-    cwd, env, encoding: 'utf8', timeout, maxBuffer: 1 << 28, windowsHide: true, detached: false,
+    cwd, env, encoding: 'utf8', timeout, maxBuffer: 1 << 28, windowsHide: true,
   });
   return { ...answerOf(res, timeout), started: true };
+}
+
+// The same call as callJev, asynchronous. track is given the launcher while it runs and null once the call has settled, so a
+// stop of the gate can end it (DH-154). The timeout ends the launcher's tree and settles the call at once, whatever its
+// descendants still hold open; output over the cap is an ENOBUFS error, as runTimed reports it.
+export function callJevAsync(route, requestFile, env = process.env, { timeout = timeoutFrom(env), cwd, track = () => {} } = {}) {
+  const file = launcher(env);
+  if (!fs.existsSync(file)) return Promise.resolve({ ok: false, started: false, cause: `Jev launcher not found at ${file}` });
+  return new Promise((resolve) => {
+    const c = spawn(process.execPath, [file, route, path.resolve(requestFile), '--live'], { cwd, env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, detached: DETACHED });
+    const out = [];
+    let size = 0;
+    let settled = false;
+    const settle = (res) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      track(null);
+      resolve({ ...answerOf(res, timeout), started: true });
+    };
+    const timer = setTimeout(() => { c.stdout.destroy(); endTree(c, { graceMs: 0 }); settle({ error: { code: 'ETIMEDOUT' } }); }, timeout);
+    c.stdout.on('data', (d) => {
+      size += d.length;
+      if (size > 1 << 28) {
+        c.stdout.destroy();
+        endTree(c, { graceMs: 0 });
+        settle({ error: Object.assign(new Error('stdout maxBuffer length exceeded'), { code: 'ENOBUFS' }) });
+        return;
+      }
+      out.push(d);
+    });
+    c.on('error', (e) => settle({ error: e }));
+    c.on('close', (status, signal) => settle({ status, signal, stdout: Buffer.concat(out).toString('utf8') }));
+    track(c);
+  });
 }
 
 function answerOf(res, timeout) {
@@ -199,7 +233,7 @@ export function packFindings({ task, findings }) {
 // own question ids. It stops at the first call that fails or names another model and, with stopOnReview, at the first
 // request that leaves a decision unselected. progress.requests counts the calls started, failed ones included; the caller
 // reads it even when a later step throws. Request and response files are written to dir.
-export function askAdjudication({ task, findings, dir, env = process.env, stopOnReview, progress }) {
+function* adjudicationSteps({ task, findings, dir, stopOnReview, progress }) {
   if (!findings.length) return { ok: false, cause: 'there is no open finding to ask Jev about' };
   const packed = packFindings({ task, findings: findings.map((f, index) => ({ ...f, index })) });
   if (packed.oversize) {
@@ -214,7 +248,7 @@ export function askAdjudication({ task, findings, dir, env = process.env, stopOn
     const indices = group.map((f) => f.index);
     const requestFile = path.join(dir, `request${suffix}.json`);
     fs.writeFileSync(requestFile, JSON.stringify(adjudicationRequest({ task, findings: group }).request));
-    const res = callJev('decide', requestFile, env);
+    const res = yield requestFile;
     if (res.started) progress.requests += 1;
     if (!res.ok) return { ok: false, cause: res.cause };
     if (typeof res.model !== 'string' || !res.model.trim()) return { ok: false, cause: 'Jev answered without naming its model' };
@@ -226,6 +260,22 @@ export function askAdjudication({ task, findings, dir, env = process.env, stopOn
     for (const i of indices) for (const id of [`d${i}`, `c${i}`]) decisions[id] = res.decisions[id];
   }
   return { ok: true, model, decisions };
+}
+
+// The steps above with the synchronous call, as the backlog task makes it.
+export function askAdjudication({ env = process.env, ...args }) {
+  const steps = adjudicationSteps(args);
+  let step = steps.next();
+  while (!step.done) step = steps.next(callJev('decide', step.value, env));
+  return step.value;
+}
+
+// The same steps with the asynchronous call, so a stop of the gate ends the launcher while it runs (DH-154).
+export async function askAdjudicationAsync({ env = process.env, track, ...args }) {
+  const steps = adjudicationSteps(args);
+  let step = steps.next();
+  while (!step.done) step = steps.next(await callJevAsync('decide', step.value, env, { track }));
+  return step.value;
 }
 
 export function adjudicationAnswers(findings, decisions) {

@@ -79,6 +79,8 @@ const peer = (role) => until(() => peers.find((x) => x.role === role && !x.taken
 // Everything a test starts is ended at its end, so no process or folder is left behind.
 const started = [];
 const cleanup = async () => {
+  // The pids the stand-in wrote to STATE are ended too, so a case that fails before it finds them still leaves nothing.
+  for (const name of fs.existsSync(STATE) ? fs.readdirSync(STATE) : []) if (name.endsWith('.pid')) started.push(Number(fs.readFileSync(path.join(STATE, name), 'utf8')));
   for (const pid of started.splice(0)) await endTree(pid);
   for (const x of peers) x.sock.destroy();
   peers.length = 0;
@@ -171,30 +173,32 @@ ${fs.readFileSync(log, 'utf8')}`);
   });
 });
 
-test('the spend stop of a detached run leaves neither its stand-in Archon nor a grandchild running', async () => {
+// The pid a stand-in process wrote to its file in STATE: a bounded wait, so a missing pid fails the case.
+const pidOf = async (name) => Number(await until(() => { const file = path.join(STATE, name); return fs.existsSync(file) && fs.readFileSync(file, 'utf8'); }, `the pid in ${name}`, 10000));
+
+test('the spend stop of a detached run leaves neither its stand-in Archon nor a grandchild running', async (t) => {
+  t.after(cleanup);
   flag('spend.over', 'grandchild.tree', 'grandchild.resists');
   const r = await launch();
   started.push(r.supervisorPid);
-  const { pid } = await peer('run');
-  started.push(pid);
-  const grandchild = await peer('grandchild');
-  started.push(grandchild.pid);
+  assert.ok(r.started, JSON.stringify(r));
+  const run = await pidOf('run.pid');
+  const grandchild = await pidOf('grandchild.pid');
   await until(() => runsLines().find((l) => l.stopped), 'the spend stop line');
-  await until(() => !alive(pid), 'the stand-in Archon to end');
-  await until(() => !alive(grandchild.pid), 'the grandchild to end');
+  await until(() => !alive(run), 'the stand-in Archon to end');
+  await until(() => !alive(grandchild), 'the grandchild to end');
 });
 
-test('a spend read that a descendant keeps open ends at its timeout, so a later read still enforces the limit', async () => {
-  flag('spend.over', 'get.hang', 'get.grandchild');
+test('a spend read that a descendant keeps open ends at its timeout, so a later read still enforces the limit', async (t) => {
+  t.after(cleanup);
+  flag('spend.over', 'spend.hang', 'spend.grandchild');
   const r = await launch();
   started.push(r.supervisorPid);
-  const { pid } = await peer('run');
-  started.push(pid);
-  // The grandchild comes from the first read, which hangs; once it has started, the later reads answer.
-  const grandchild = await peer('grandchild');
-  started.push(grandchild.pid);
-  fs.rmSync(path.join(STATE, 'get.hang'));
-  fs.rmSync(path.join(STATE, 'get.grandchild'));
+  assert.ok(r.started, JSON.stringify(r));
+  // The grandchild comes from the first read, which hangs; once its pid is known, the later reads answer.
+  await pidOf('spend-grandchild.pid');
+  fs.rmSync(path.join(STATE, 'spend.hang'));
+  fs.rmSync(path.join(STATE, 'spend.grandchild'));
   await until(() => runsLines().find((l) => l.stopped), 'the spend stop line after the hung read ends');
 });
 

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
+import { gateRepo } from './jev-helpers.mjs';
 
 const WINDOWS = process.platform === 'win32';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -130,6 +131,35 @@ await import(pathToFileURL(gate));
     // and the grandchild share the run's group, which only a stop of that group reaches (Excluded in DH-154).
     if (WINDOWS) { await gone(check); await gone(grandchild); } else await gone(parent);
     assert.ok(!fs.existsSync(f.results), 'a stopped gate records no results');
+  });
+});
+
+describe('a stop of the gate ends the Jev launcher it waits for', () => {
+  test('the launcher that ignores SIGTERM is gone, the gate exits with 128 plus the signal number on Linux, and records no route', async (t) => {
+    // The gate runs jev-adjudicate with a launcher that ignores SIGTERM and waits; the launcher is not in the gate's group
+    // on Linux, so only the gate's stop handler reaches it.
+    const g = gateRepo('task');
+    const dir = fs.mkdtempSync(path.join(TEST_TMP, 'gate-jev-'));
+    const launcher = path.join(dir, 'launcher.mjs');
+    const pidfile = path.join(dir, 'launcher.pid');
+    fs.writeFileSync(launcher, `import fs from 'node:fs';
+process.on('SIGTERM', () => {});
+fs.writeFileSync(${JSON.stringify(pidfile)}, String(process.pid));
+setTimeout(() => {}, 120000);
+`);
+    const gate = spawn(process.execPath, [GATE, 'jev-adjudicate', g.dir], { cwd: g.root, env: { ...process.env, HB_JEV_LAUNCHER: launcher }, stdio: 'ignore', detached: !WINDOWS, windowsHide: true });
+    t.after(() => endTree(gate));
+    const done = exited(gate);
+    const launched = await pidOf(pidfile);
+    t.after(() => endTree(launched));
+    await endTree(gate);
+    const { code, signal } = await done;
+    await gone(launched);
+    if (!WINDOWS) {
+      assert.equal(signal, null);
+      assert.equal(code, 128 + os.constants.signals.SIGTERM);
+    }
+    assert.ok(!fs.existsSync(path.join(g.dir, 'jev/route.json')), 'a stopped gate records no route');
   });
 });
 

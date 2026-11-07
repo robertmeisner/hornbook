@@ -219,6 +219,9 @@ test('workflowDescription reads the continued, escaped, anchored and aliased for
   assert.equal(described('description: &a !!str text\n'), 'text');
   assert.equal(described('description: # note\n  text\nnext: x\n'), 'text');
   assert.equal(described('x: &shared Shared text\ndescription: *shared\nnext: 1\n'), 'Shared text');
+  assert.equal(described("'x': &shared Quoted key anchor\ndescription: *shared\n"), 'Quoted key anchor');
+  assert.equal(described("'description': Valid workflow description\nnext: x\n"), 'Valid workflow description');
+  assert.equal(described('"description": "Quoted key"\n'), 'Quoted key');
   assert.equal(described('x: &shared "Quoted \\"text\\""\ndescription: *shared # the alias\n'), 'Quoted "text"');
   assert.equal(described('x: &shared |\n  block\n  text\ndescription: *shared\n'), 'block\ntext\n');
 });
@@ -530,14 +533,49 @@ test('DH29-01: a baseline ledger with no built-in guide copies is reported, and 
   assert.deepEqual(ledgerProblems(legacyFound.release, legacyFound.dir, { ...ledger, files: { ...ledger.files, [key]: 'f'.repeat(64) } }), [key]);
 });
 
-test('DH29-04: a description keeps its paragraph break in its row, and the row stays one bullet', async () => {
+test('DH29-04: a multi-line description is shown verbatim in a block under its row, and the row stays one bullet', async () => {
   const copy = path.join(tmp, `workflows-${++n}`);
   fs.cpSync(components('workflows'), copy, { recursive: true });
   const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description: .*\n/m, 'description: |\n  Proves the gates.\n\n  A second paragraph.\n'));
   const skill = skillOf(await buildRelease(guideProject({ workflowsPath: copy })));
-  assert.ok(skill.includes('- `harness-selftest`: Proves the gates.\n  \n  A second paragraph. Gates: '), 'the paragraph break is kept');
-  assert.match(skill, /A second paragraph\. Gates: .*Run: `hb run harness-selftest`\./);
+  assert.ok(skill.includes('Proves the gates.\n\nA second paragraph.\n'), 'the value is shown exactly');
+  assert.match(rowOf(skill, 'harness-selftest'), /^- `harness-selftest`: The description is in the block below\. Gates: .*Run: `hb run harness-selftest`\.$/);
+});
+
+test('DH29-04: a quoted description key builds, and its value is the row text', async () => {
+  const copy = path.join(tmp, `workflows-${++n}`);
+  fs.cpSync(components('workflows'), copy, { recursive: true });
+  const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description: .*\n/m, "'description': Valid workflow description\n"));
+  assert.match(rowOf(skillOf(await buildRelease(guideProject({ workflowsPath: copy }))), 'harness-selftest'), /^- `harness-selftest`: Valid workflow description Gates: /);
+});
+
+test('DH29-04: renderGuide carries each description value verbatim, inline or in its block', () => {
+  const agent = '---\nname: hb-guide\ndescription: d\n---\n{{map}}\n';
+  for (const text of ['Plain value, with `code`.', ' lead and trail ', 'first\nsecond\n', 'a ``` fence and\n\n  an indented line\n']) {
+    const skill = renderGuide({ ...facts(), gates: { wf: ['g1'] }, descriptions: { wf: { kind: 'text', text } } }, { agent, guide: 'g' }).skill;
+    assert.ok(skill.includes(text), JSON.stringify(text));
+  }
+  const multi = renderGuide({ ...facts(), gates: { wf: ['g1'] }, descriptions: { wf: { kind: 'text', text: 'first\nsecond\n' } } }, { agent, guide: 'g' }).skill;
+  assert.match(multi, /^- `wf`: The description is in the block below\. Gates: `g1`\. Run: `hb run wf`\.$/m);
+});
+
+test('DH29-01: a release folder without its built-in guide, with a ledger that omits the copies, is refused', async () => {
+  const dir = copyOf(base.dir);
+  const release = buildOf(dir);
+  install(dir, release.dir);
+  const rel = releaseOf(release);
+  const guide = ['.claude', '.agents'].flatMap((root) => ['SKILL.md', 'guide.md'].map((f) => `${root}/skills/hb-guide/${f}`));
+  const empty = path.join(tmp, `empty-release-${++n}`);
+  fs.mkdirSync(empty);
+  assert.deepEqual(ledgerProblems(rel, empty, { files: {}, preexisting: {}, reused: {} }).sort(), [...guide].sort());
+  const bare = path.join(tmp, `bare-${++n}`);
+  fs.cpSync(release.dir, bare, { recursive: true });
+  fs.rmSync(path.join(bare, GUIDE_DIR), { recursive: true, force: true });
+  const baseline = readLedger(dir);
+  const without = { ...baseline, files: Object.fromEntries(Object.entries(baseline.files).filter(([k]) => !guide.includes(k))) };
+  assert.deepEqual(ledgerProblems(rel, bare, without).sort(), [...guide].sort());
 });
 
 test('AC14: a release built before the built-in guide still hashes every file, including its guide folder', async () => {

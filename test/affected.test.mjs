@@ -44,6 +44,8 @@ const FILES = {
   'test/c.test.mjs': "import fs from 'node:fs';\nfs.readFileSync('src/data/x.txt');\n",
   'test/d.test.mjs': "import { a } from '../src/chain/a.mjs';\n",
   'test/e.test.mjs': "const folder = 'src/data';\n",
+  // A literal '.' names the working directory; it must not reach the whole test folder.
+  'test/f.test.mjs': "import { execFileSync } from 'node:child_process';\nexecFileSync('git', ['add', '.']);\n",
   'harness.json': '{}\n',
   'package.json': '{}\n',
 };

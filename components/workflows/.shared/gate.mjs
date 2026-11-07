@@ -176,6 +176,8 @@ function resolveRel(from, spec) {
 // A literal's file, or every file under its folder, read from the repository root or from the file's own folder.
 // shortcut: a computed specifier (import(`./${x}`), require(p)) is not followed; a file only such a specifier reaches is missed.
 function literalTargets(from, value, files) {
+  // A literal that names the working directory ('.', as in git add .) is the root, not a folder to reach from the file.
+  if (path.posix.normalize(value || '.').replace(/\/$/, '') === '.') return [];
   const out = [];
   for (const p of new Set([path.posix.normalize(value), path.posix.normalize(path.posix.join(path.posix.dirname(from), value))])) {
     if (p === '.' || p === '..' || p.startsWith('../') || path.posix.isAbsolute(p)) continue;

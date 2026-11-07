@@ -72,11 +72,12 @@ export function valuesOf(file, { includes = true } = {}) {
   return out;
 }
 
-// The values each file holds itself. Git reads a file included twice once per include, so the files are found through the
-// includes read, and each is read again without them: one set of lines per file, and a repeat is not a duplicate line.
+// The values each physical file holds itself. Git reports an include under the spelling it was written with (`x` and `../d/x`
+// are two origins), so origins are keyed by the file they resolve to, and each file is read once without includes: a repeat
+// is not a duplicate line, and a real duplicate inside one file still is.
 export function valuesByOrigin(files) {
   const origins = new Map();
-  for (const file of files) for (const e of valuesOf(file)) origins.set(folderKey(e.origin), e.origin);
+  for (const file of files) for (const e of valuesOf(file)) origins.set(folderKey(fs.realpathSync(e.origin)), e.origin);
   return new Map([...origins.values()].map((o) => [o, valuesOf(o, { includes: false }).map((e) => e.value)]));
 }
 

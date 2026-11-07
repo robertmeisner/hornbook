@@ -309,7 +309,7 @@ describe('the personal files hb reads', () => {
   });
 
   // Git reads HOME in /c/ form only from a Git Bash process (Node passes it through unconverted), so Git runs in bash here.
-  test('HOME in Git Bash /c/ form names the same file as the drive-letter form', { skip: !GIT_BASH }, () => {
+  test('HOME in Git Bash /c/ form names the same file as the drive-letter form', { skip: GIT_BASH ? false : 'no Git for Windows bash.exe under git --exec-path, so the /c/ form case does not run here' }, () => {
     const c = setup({ 'home/.gitconfig': '[safe]\n\tdirectory = C:/entry/bash\n' });
     const bashForm = `/${c.home.slice(0, 1).toLowerCase()}${slash(c.home).slice(2)}`;
     assert.deepEqual(personalFiles({ ...c.env, HOME: bashForm }), personalFiles(c.env));
@@ -343,6 +343,22 @@ describe('stale entries', () => {
     fs.writeFileSync(c.gitconfig, `[include]\n\tpath = "${slash(inc)}"\n[include]\n\tpath = "${slash(inc)}"\n`);
     const files = personalFiles(c.env);
     assert.deepEqual(staleSafeDirectories(files).map((r) => [r.origin, r.count]), [[slash(inc), 1]]);
+    assert.doesNotThrow(() => precheck(files));
+  });
+
+  test('a file included under two path spellings is one physical file: its stale entry counts once and the precheck accepts it', () => {
+    const c = setup();
+    const gone = `${slash(ROOT_TMP)}/workspaces/_local/dev-harness/worktrees/hb/gone-spelled`;
+    const inc = path.join(c.dir, 'inc.gitconfig');
+    fs.writeFileSync(inc, `[safe]\n\tdirectory = ${gone}\n`);
+    // The same file through its absolute path and through a path relative to the personal file's folder. Git reports the two
+    // spellings as two origins only when they differ as strings, so the relative one is written with its `..`.
+    fs.writeFileSync(c.gitconfig, `[include]\n\tpath = "${slash(inc)}"\n[include]\n\tpath = "../inc.gitconfig"\n`);
+    const files = personalFiles(c.env);
+    const rows = staleSafeDirectories(files);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].count, 1);
+    assert.deepEqual(gitConfigWarnings(rows), [`1 stale Archon worktree entry in ${rows[0].origin}; hb never edits this file, remove those lines yourself`]);
     assert.doesNotThrow(() => precheck(files));
   });
 

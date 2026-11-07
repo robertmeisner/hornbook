@@ -64,7 +64,7 @@ Every task names who does what. These are fields in the task file, filled in wit
 
 You need:
 
-- Node 22 or later, Git, and Git Bash on Windows.
+- Node 22 or later, Git, and Git Bash on Windows. The programs dev-harness starts run without a command window on Windows.
 - Codex, installed and signed in. By default the workflows run their AI steps on Codex.
 - Claude Code. Checking a new release uses its `claude` command.
 - A git repository with at least one commit.

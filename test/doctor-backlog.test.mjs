@@ -64,7 +64,7 @@ test('active backlog component and CLI exit decision survive backlog failures', 
   };
   const cli = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
   const runDoctor = () => {
-    const result = spawnSync(process.execPath, [cli, 'doctor', '--project', project, '--json'], { encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [cli, 'doctor', '--project', project, '--json'], { encoding: 'utf8', windowsHide: true });
     assert.equal(result.error, undefined);
     return { status: result.status, report: JSON.parse(result.stdout) };
   };

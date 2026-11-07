@@ -14,7 +14,7 @@ New here? Start with the [guide](docs/guide.md). Design: [docs/decision-record.m
 
 ## Requirements
 
-Node 22+, Git and Git Bash on Windows. Agent CLIs are optional per surface: Claude Code, Codex. Archon and RTK are pinned downloads handled by `hb tools`.
+Node 22+, Git and Git Bash on Windows. The programs dev-harness starts run without a command window on Windows. Agent CLIs are optional per surface: Claude Code, Codex. Archon and RTK are pinned downloads handled by `hb tools`.
 
 Install `hb` once on a machine:
 

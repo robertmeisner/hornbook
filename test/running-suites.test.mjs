@@ -16,7 +16,7 @@ const cores = os.availableParallelism();
 // This test process: alive for the whole file, so it stands for another live test run.
 const LIVE = process.pid;
 // The pid of a process that has exited; spawnSync returns once its process is gone.
-const deadPid = () => spawnSync(process.execPath, ['-e', ''], { encoding: 'utf8' }).pid;
+const deadPid = () => spawnSync(process.execPath, ['-e', ''], { encoding: 'utf8', windowsHide: true }).pid;
 const tmp = (name) => fs.mkdtempSync(path.join(TEST_TMP, name));
 // One wrapper run's test root; its registry is <root>/running-suites, and no other run uses that root.
 const rootFor = (name) => tmp(`${name}-`);
@@ -59,7 +59,10 @@ function detachChildren() {
   fs.writeFileSync(file, `import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 const spawn = cp.spawn;
-cp.spawn = (command, args, options) => spawn(command, args, { ...options, detached: true });
+cp.spawn = function (command, args, options) {
+  options = { ...options, detached: true, windowsHide: true };
+  return spawn.call(this, command, args, options);
+};
 syncBuiltinESMExports();
 `);
   return ['--import', pathToFileURL(file).href];
@@ -83,7 +86,7 @@ function wrapperEnv(root, extra = {}) {
   return env;
 }
 
-const runWrapper = (root, cwd, { execArgv = [], env = {} } = {}) => spawnSync(process.execPath, [...execArgv, WRAPPER], { cwd, encoding: 'utf8', env: wrapperEnv(root, env) });
+const runWrapper = (root, cwd, { execArgv = [], env = {} } = {}) => spawnSync(process.execPath, [...execArgv, WRAPPER], { cwd, encoding: 'utf8', env: wrapperEnv(root, env), windowsHide: true });
 const recordOf = (out) => JSON.parse(out.split(/\r?\n/).filter((l) => l.startsWith(RECORD)).pop().slice(RECORD.length));
 
 // A preload for the wrapper process only: readdir of the registry folder throws, or rmSync of an entry in it does.
@@ -111,7 +114,7 @@ function whenTrue(folder, cond, proc) {
 
 // Starts a COUNTER on dir. `ready` resolves once it has listed the folder; `done` resolves with its status and stdout.
 function startCount(script, dir) {
-  const child = spawn(process.execPath, [script, dir], { stdio: ['pipe', 'pipe', 'ignore'] });
+  const child = spawn(process.execPath, [script, dir], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   let out = '';
   let onReady, failReady;
   const ready = new Promise((resolve, reject) => { onReady = resolve; failReady = reject; });
@@ -191,7 +194,7 @@ test('a run with one other live entry counts 2, prints the cap for two, and leav
 test('an entry counts while its process runs, and a count after that process has ended removes it', async () => {
   const dir = registry(rootFor('live'));
   // A process that runs until its stdin ends; its exit is an event, so the test waits on nothing else.
-  const proc = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'ignore'] });
+  const proc = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
   const exited = new Promise((resolve) => proc.once('exit', resolve));
   registerSuite(dir, proc.pid);
   assert.equal(runningSuites(dir), 1);
@@ -206,7 +209,7 @@ test('a killed wrapper leaves its test process counting until that process ends;
   const dir = registry(root);
   const started = path.join(root, 'started');
   const release = path.join(root, 'release');
-  const wrapper = spawn(process.execPath, [...detachChildren(), WRAPPER], { cwd: fixture({ 'hold.test.mjs': HOLD }), env: wrapperEnv(root, { STARTED_FILE: started, RELEASE_FILE: release }), stdio: ['ignore', 'pipe', 'pipe'] });
+  const wrapper = spawn(process.execPath, [...detachChildren(), WRAPPER], { cwd: fixture({ 'hold.test.mjs': HOLD }), env: wrapperEnv(root, { STARTED_FILE: started, RELEASE_FILE: release }), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   wrapper.stdout.resume();
   wrapper.stderr.resume();
   const exited = new Promise((resolve) => wrapper.once('exit', resolve));

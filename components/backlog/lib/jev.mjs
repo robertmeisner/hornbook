@@ -62,12 +62,12 @@ function answerOf(res, timeout) {
 // optionally followed by :<line>. Binary files are skipped and long text is capped, keeping a request small.
 export function codeFilesAt(repo, head, text) {
   if (!head) return [];
-  const listing = spawnSync('git', ['ls-tree', '-r', '--name-only', head], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const listing = spawnSync('git', ['ls-tree', '-r', '--name-only', head], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
   if (listing.status !== 0) return [];
   const files = [];
   for (const p of listing.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
     if (!namesPath(text, p)) continue;
-    const blob = spawnSync('git', ['show', `${head}:${p}`], { cwd: repo, maxBuffer: 1 << 28 });
+    const blob = spawnSync('git', ['show', `${head}:${p}`], { cwd: repo, maxBuffer: 1 << 28, windowsHide: true });
     if (blob.status !== 0 || blob.stdout.includes(0)) continue;
     const whole = blob.stdout.toString('utf8');
     files.push({ path: p, text: whole.length > MAX_FILE_CHARS ? `${whole.slice(0, MAX_FILE_CHARS)}\n… (truncated)` : whole });

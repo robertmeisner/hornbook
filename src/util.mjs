@@ -75,7 +75,8 @@ export function pruneEmptyDirs(root, rel) {
 
 export function run(cmd, args, opts = {}) {
   const { allowFail, ...spawnOpts } = opts;
-  const res = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...spawnOpts });
+  // A console child opens a window on Windows unless the start hides it; the caller's option cannot turn that off (DH-152).
+  const res = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...spawnOpts, windowsHide: true });
   if (res.error && !allowFail) throw new Error(`${cmd}: ${res.error.message}`);
   if (res.status !== 0 && !allowFail) {
     throw new Error(`${cmd} ${args.join(' ')} exited ${res.status}: ${(res.stderr ?? '').trim().slice(-800)}`);

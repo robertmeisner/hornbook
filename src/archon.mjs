@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { runMessage } from '../components/backlog/lib/format.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
+import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { capStop, dayRefusal, daySpend, overLimit, releaseLimits, runSpend } from './limits.mjs';
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { DEEPSEEK, deepseekRelease } from './models.mjs';
@@ -82,9 +83,7 @@ export function staleRuns(project, { timeout = 60000, env } = {}) {
 }
 
 export const ACTIVE = ['running', 'pending', 'queued'];
-const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])];
 export const RUN_ID = /logs[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl/;
-export const KILL_GRACE = 3000;
 
 function stopMessage({ signal, id, status }, bin, log) {
   if (!id) return `hb: ${signal} received before Archon named the run; nothing cancelled; see ${log}`;
@@ -527,7 +526,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   let code;
   try {
     code = await new Promise((resolve, reject) => {
-      const child = spawn(bin, ['workflow', 'run', workflow, ...where, prep.message], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      const child = spawn(bin, ['workflow', 'run', workflow, ...where, prep.message], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
       const out = fs.createWriteStream(log);
       const carry = { stdout: '', stderr: '' };
       const tail = (name) => (d) => {
@@ -541,7 +540,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       const exited = () => child.exitCode !== null || child.signalCode !== null;
       // After a stop the wait ends when the process exits: a descendant may keep its pipes open, so they are let go here.
       const finish = () => { out.end(); child.stdout.destroy(); child.stderr.destroy(); resolve(child.exitCode); };
-      let timer;
+      let ended = null;
       // Archon names the run's owner { host, pid } of this process; a run is cancelled only when it is proven to be this one.
       const own = () => {
         const runs = archonTry(bin, project, ['workflow', 'runs', '--json'], queryTimeout, plain)?.runs;
@@ -549,22 +548,22 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         return mine.length === 1 ? mine[0].id : null;
       };
       const cancel = (id) => cancelRun(bin, project, id, plain, queryTimeout);
-      // Ends this Archon process after a stop; one that ignores SIGTERM is killed after KILL_GRACE.
+      // Ends the process tree of this Archon process once, then cancels the run (a stop) or records the cancel (a spend
+      // stop), and only then lets the wait end. The tree goes first, so the run is never cancelled under a live process.
       const end = () => {
-        if (exited()) finish();
-        else {
-          child.kill();
-          timer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE);
-        }
+        ended ??= endTree(child).then(() => {
+          if (stop) {
+            stop.id = runId ?? own();
+            if (stop.id) stop.status = cancel(stop.id);
+          } else if (limited) cancelStopped();
+          finish();
+        });
       };
       const onSignal = (signal) => {
         if (stop) return;
         stop = { signal, id: null, status: null };
         console.error(`hb: ${signal} received; cancelling run ${runId ?? 'not yet named'}`);
-        try {
-          stop.id = runId ?? own();
-          if (stop.id) stop.status = cancel(stop.id);
-        } finally { end(); }
+        end();
       };
       // The spend of the run's finished steps, read while it goes; the first limit reached cancels it in Archon.
       // The reason goes to runs.jsonl first, so the verdict (and hb run --check) reads it from there.
@@ -590,12 +589,11 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       child.stderr.on('data', tail('stderr'));
       child.on('error', reject);
       child.on('exit', () => {
-        clearTimeout(timer);
         clearInterval(poller);
-        if (limited && !stop) cancelStopped();
-        if (stop || limited) finish();
+        if (stop || limited) end();
       });
-      child.on('close', resolve);
+      // A stop or spend stop settles through end(), after the tree has ended and the run is cancelled.
+      child.on('close', (code) => { if (stop || limited) end(); else resolve(code); });
     });
   } finally {
     clearInterval(poller);

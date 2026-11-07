@@ -1,5 +1,13 @@
-# deepseek-only (Robert, 2026-11-07: development moves to Linux, "we will use only deepseek there nothing else"):
-# every AI step runs in Claude Code against DeepSeek's Anthropic-compatible API (DeepSeek V4.1 Flash), so every step
-# gets the same skills, plugins and guards. Effort comes from harness.json archon.effort until DH-196 lets this
-# repository's tests follow it. Needs DEEPSEEK_API_KEY in the environment of the machine that runs hb.
-default: claude/deepseek-flash
+# terra-only (Robert, 2026-11-08: "we burn through deepseek budget quickly", "lets use terra only soon"; earlier
+# "Terra Ultra + Deepseek flash"): every AI step on OpenAI Codex gpt-6.1-terra, writers at high and the review steps
+# (design review, review, both grills, adjudication) at xhigh. implement is a loop node and fix continues its session,
+# so both keep harness.json archon.effort (high). Codex steps get no Claude skills or plugins until DH-11/DH-34 ship
+# one plugin per tool; see the guide's "What guards a Codex step".
+default: codex/gpt-6.1-terra high
+harness-task.implement: codex/gpt-6.1-terra
+harness-task.fix: codex/gpt-6.1-terra
+harness-task.design-review: codex/gpt-6.1-terra xhigh
+harness-task.review: codex/gpt-6.1-terra xhigh
+harness-groom.grill-structure: codex/gpt-6.1-terra xhigh
+harness-groom.grill-risk: codex/gpt-6.1-terra xhigh
+harness-adjudicate.propose: codex/gpt-6.1-terra xhigh

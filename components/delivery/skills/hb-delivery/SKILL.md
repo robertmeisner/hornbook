@@ -25,12 +25,12 @@ Run commands as `hb task <command>`, which first checks that the task script mat
   - **dependencies:** the ids of tasks that must reach DONE before this task can be claimed. Example: `dependencies: [APP-3]`.
   - **po:** the product owner, whose approval with `hb task ready` makes the task READY. Example: `po: human:pat`.
   - **owner:** the person who accepts the finished work with `hb task accept`. Example: `owner: human:pat`.
-  - **coordinator:** the agent that plans the work and integrates it. Example: `coordinator: claude:coord`.
-  - **implementer:** the actor that may claim the task to build it; `pool:agents` lets any agent claim it. Example: `implementer: codex:worker-1`.
+  - **coordinator:** the actor that adjudicates review findings, integrates the task branch and verifies the integrated result. Example: `coordinator: claude:coord`.
+  - **implementer:** the actor that may claim the task to build it, or a comma-separated list of actors; `pool:any` lets any actor claim it and `pool:agents` any agent. Example: `implementer: codex:worker-1`.
   - **baseline:** the branch or commit the implementation starts from; a branch name is enough. Example: `baseline: main`.
   - **integration:** the branch the finished work lands in. Example: `integration: main`.
   - **environment:** where the acceptance checks run. Example: `environment: local`.
-  - **paths:** the exact files the task changes or adds, one per entry; name a folder only when the task creates it, with a trailing `/`. Example: `paths: [src/export.mjs, test/export.test.mjs]`.
+  - **paths:** the exact files the task changes or adds, one per entry; name a folder only when the task creates it, with a trailing `/`. Never a whole top-level folder (`src/`, `test`), the repository root or a `*` pattern: `groom` reports those as `coarse-paths`. Example: `paths: [src/export.mjs, test/export.test.mjs]`.
   - **permissions:** what the implementer may do beyond editing `paths`, committing on the task branch and running the checks, such as network access or spend. Example: `permissions: network access to the staging API for the checks`.
 - READY requires the nine fields `po`, `owner`, `coordinator`, `implementer`, `baseline`, `integration`, `environment`, `permissions` and `paths`, and the six sections Description, Scope, Excluded, Acceptance Criteria, Definition of Done and Implementation Plan with text in them.
 

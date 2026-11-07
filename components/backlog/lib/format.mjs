@@ -247,14 +247,15 @@ export function markerGaps(raw) {
   const headingOf = (line) => Object.values(SECTIONS).find((s) => line.toLowerCase() === `## ${s.title.toLowerCase()}`);
   // A line from a section's BEGIN to its END is that section's text, so a heading there is text too, unless the section
   // has no heading outside every span: then it is that section's own heading, and an END moved beneath it hides nothing.
-  const headings = lines.flatMap((line, i) => (headingOf(line) ? [i] : []));
+  // Any other `## ` line outside every span ends the section above it; inside a span it is text.
+  const headings = lines.flatMap((line, i) => (line.startsWith('## ') ? [i] : []));
   const held = new Set();
   for (const s of Object.values(SECTIONS)) {
     const [b, e] = markersOf(s).map((m) => lines.indexOf(m));
     if (b >= 0 && e > b) for (let i = b; i <= e; i++) held.add(i);
   }
-  const open = new Set(headings.filter((i) => !held.has(i)).map((i) => headingOf(lines[i])));
-  const starts = headings.filter((i) => !held.has(i) || !open.has(headingOf(lines[i])));
+  const open = new Set(headings.filter((i) => headingOf(lines[i]) && !held.has(i)).map((i) => headingOf(lines[i])));
+  const starts = headings.filter((i) => !held.has(i) || (headingOf(lines[i]) && !open.has(headingOf(lines[i]))));
   return Object.values(SECTIONS).flatMap((s) => {
     const at = starts.find((i) => headingOf(lines[i]) === s);
     if (at === undefined) return [];
@@ -263,6 +264,9 @@ export function markerGaps(raw) {
     return missing.length ? [{ title: s.title, missing }] : [];
   });
 }
+
+// True when text holds a section's marker exactly as the reader finds it, which would end that section early.
+export const hasSectionMarker = (text) => Object.values(SECTIONS).some((s) => markersOf(s).some((m) => text.includes(m)));
 
 export function stamp(at) {
   return new Date(at).toISOString().replace(/[-:]/g, '').replace('.', '');

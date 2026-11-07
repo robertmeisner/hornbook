@@ -35,7 +35,7 @@ IDEA, REFINING, READY, IMPLEMENTING, REVIEW, VERIFY, ACCEPTANCE, DONE. PENDING o
 4. **READY (the PO only), after the adjudication.** The PO approves with `ready <id> --channel "<words and where>"`, or says so to the coordinator, who records exactly those words. Workflows never record a PO decision: Archon cannot tell who approved. A later normative edit needs a recheck and a new decision.
 5. **Take a task.** `next` gives you the first task you may take, or `claim <id>` takes a named one. A claim is exclusive and pushed atomically. If it is refused, read the reason (who holds it, overlapping paths, not READY) and take another task; do not retry the same claim in a loop. Work only on `hb/task/<id>`. `heartbeat <id>` keeps the lease alive during long work. A claim on a task whose origin branch has no commits of its own moves `hb/task/<id>` to the current `origin/<integration>` head, starts its baseline there and prints a `note:`; a branch with commits of its own keeps the first claim's baseline. If `hb run` refuses a task branch on another harness release, follow its release-and-claim-again route first (a released task needs the PO's approval again) before the merge it also prints, which keeps the old claim baseline.
 6. **Work in parallel.** Coordinators must run tasks side by side wherever possible.
-   - Before each claim, run `next --parallel <n>`. It writes nothing and proposes, in ordinal order, up to `n` READY tasks that can run at once, capped by the backlog's `parallel.max` minus the tasks in flight. Claim the whole proposed set at once, each task under its own `--as` name (for example `codex:worker-1`, `codex:worker-2`), and start each in its own worktree at the same time.
+   - Before each claim, run `next --parallel <n>`. It writes nothing and proposes up to `n` READY tasks, in this order: the tasks that unblock the most others (not-DONE tasks that depend on them, directly or through a chain), then higher `priority` (`high`, `medium`, `low`; a missing or other value ranks as medium), then the smaller run text, then the id. Each line says why, for example `DH-12 Title (unblocks 2, high, 6.1k)`; `next` claims the first task of the same order that passes the claim checks that can run at once, capped by the backlog's `parallel.max` minus the tasks in flight. Claim the whole proposed set at once, each task under its own `--as` name (for example `codex:worker-1`, `codex:worker-2`), and start each in its own worktree at the same time.
    - A task is *in flight* while it has an active claim and its derived stage is before VERIFY: normally IMPLEMENTING or REVIEW, and also a claimed task sent back to an earlier stage. From VERIFY on it only waits for integration, holds no paths and does not count. Never have more than `parallel.max` tasks in flight; only a person changes it (`set parallel.max <n> --as human:<name>`).
    - If a claim is refused, read the reason and take another task.
    - Grooming and adjudication runs of tasks that are not yet READY hold no paths. Run them beside the builds; do not wait for the builds to finish.
@@ -76,6 +76,18 @@ The following work needs no workflow: reading, answering questions, reporting st
 - Workflow nodes are bounded assignments. A node does its stage once, only reads the backlog, and never starts its own delivery process or review panel.
 - If a command refuses, the gate is telling you what is missing. Supply it; do not work around it.
 - When you need a person's decision, assume they have no context. In about three plain sentences, say what is being done, why it needs them and what each answer would change. Then ask one question, with your recommendation.
+
+## Optimisation log
+
+The coordinator keeps the project's optimisation log on the backlog ledger, with `hb task optimise`. An entry names an option the work can take (a model, the number of builds at once, a test rule, how a failed run is handled), its measured effect, its evidence (task and run ids, numbers) and a status: `works`, `fails` or `unclear`. Its weight halves for each half-life since it was last confirmed (7 days unless the project sets `optimisation.halfLifeDays`), so an old result counts for less until it is measured again.
+
+- After each batch of acceptances, add each option the batch shows (`optimise add`, or `optimise confirm <id>` for an entry that exists), with its evidence from the batch: wall time, suite time, review rounds, pass rate and cost from `docs/costs.md`. Name the coordinator with `--as`.
+- Measure one or two unclear entries a day. Re-test or archive every entry that `optimise list` marks `re-test or archive`, which is a weight below 0.25; archive with a reason (`optimise archive <id> --reason`).
+- When an entry becomes a binding rule, move the rule into the project's instruction file or a backlog task, and archive the entry with that reason.
+- A measurement that needs a paid run beyond the accepted work is asked of the owner first, with its cost.
+- Private memory holds pointers to entries, not their evidence.
+
+The log only records. It never changes a rule, workflow or setting by itself.
 
 ## Without the script
 

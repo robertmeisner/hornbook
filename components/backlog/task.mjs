@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { STATUSES, hasSectionMarker, markerGaps, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
+import { STATUSES, descriptionProblem, markerGaps, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, pathHolders, proposalOrder, proposeSet, refuse } from './lib/groom.mjs';
@@ -497,8 +497,7 @@ const commands = {
   new(opts) {
     const title = opts._.join(' ');
     if (!title) throw new Error('usage: new <title> --as <actor>');
-    // The reader would end the Description section at such a marker and drop the rest of the text, so it is refused here.
-    if (opts.description !== undefined && hasSectionMarker(String(opts.description))) throw new Error('--description holds a section marker, which would end its section early; leave the marker lines out');
+    const description = opts.description === undefined ? undefined : String(opts.description);
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
       const prefix = model.config.task_prefix ?? 'TASK';
@@ -508,7 +507,10 @@ const commands = {
       const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
       const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [],
         ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
-      return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, opts.description)]] };
+      // A text the reader would not read back as given (a marker in it, for one) is refused before anything is written.
+      const problem = description === undefined ? null : descriptionProblem(meta, description);
+      if (problem) throw new Error(`${problem}; nothing was written`);
+      return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
     });
     print(opts, { id: res.result, ledger: res.commit }, `created ${res.result}`);
   },

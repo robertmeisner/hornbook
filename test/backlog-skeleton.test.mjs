@@ -1,9 +1,10 @@
-// DH-162: hb task new writes the full form, every section with one hint line and its marker lines, and save names each
-// section whose marker lines are missing under its heading. Fixtures are built once per name and copied per test.
+// DH-162: hb task new writes the full form, every section with one hint line and its marker lines, and the docs define
+// each field. The save cases are in backlog-skeleton-save.test.mjs. Fixtures are built once per name and copied per test.
 import { before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { markerGaps, parseTask, renderSkeleton, taskVersion } from '../components/backlog/lib/format.mjs';
+import path from 'node:path';
+import { markerGaps, parseTask, renderSkeleton } from '../components/backlog/lib/format.mjs';
 import { fixtures, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
 
 const CO = 'claude:coord';
@@ -16,7 +17,6 @@ const FORM = [
 ];
 const begin = (m) => `<!-- ${m}:BEGIN -->`;
 const end = (m) => `<!-- ${m}:END -->`;
-const note = (title, lacks) => `note: section ${title} lacks ${lacks.join(' and ')} under its heading, so its text may not be read\n`;
 
 const newTask = (p, title, extra = []) => task(p.project, ['new', title, ...extra, '--json'], { as: CO }).id;
 const file = (p, id) => fs.readFileSync(taskPath(p.project, id), 'utf8');
@@ -118,96 +118,41 @@ describe('hb task new writes the full form', () => {
     assert.deepEqual(hintsOf(sectionsOf(file(p, id))[0], 'SECTION:DESCRIPTION'), []);
   });
 
-  test('a --description holding a section marker is refused, and nothing is written', () => {
+  test('a --description whose marker ends Description is refused, and nothing is written', () => {
     const { p } = form;
     const before = ledgerTip(p.remote);
     const res = run(p.project, ['new', 'Cut', '--description', `A\n${end('SECTION:DESCRIPTION')}\nB`], { as: CO });
     assert.equal(res.status, 1);
-    assert.match(res.stderr, /^task: --description holds a section marker, which would end its section early/);
-    assert.equal(ledgerTip(p.remote), before);
-  });
-});
-
-describe('save names a section whose marker lines are missing', () => {
-  test('a draft with markers removed is saved as written, with one note per section in form order', () => {
-    const p = fixtures.tasks(0);
-    const id = newTask(p, 'Draft');
-    const edited = without(without(file(p, id), begin('SECTION:HB_SCOPE')), begin('SECTION:HB_EXCLUDED'))
-      .replace(`${end('SECTION:HB_EXCLUDED')}\n`, '');
-    write(p, id, edited);
-    const res = run(p.project, ['save', id], { as: CO });
-    assert.equal(res.status, 0, res.stderr);
-    assert.equal(res.stderr, note('Scope', [begin('SECTION:HB_SCOPE')]) + note('Excluded', [begin('SECTION:HB_EXCLUDED'), end('SECTION:HB_EXCLUDED')]));
-    assert.equal(file(p, id), edited);
-  });
-
-  test('--dry-run prints the note and writes nothing', () => {
-    const p = fixtures.tasks(0);
-    const id = newTask(p, 'Dry');
-    const before = ledgerTip(p.remote);
-    const edited = without(file(p, id), begin('SECTION:HB_SCOPE'));
-    write(p, id, edited);
-    const res = run(p.project, ['save', id, '--dry-run'], { as: CO });
-    assert.equal(res.status, 0, res.stderr);
-    assert.equal(res.stderr, note('Scope', [begin('SECTION:HB_SCOPE')]));
+    assert.match(res.stderr, /^task: --description would change section Description when read back; its text holds <!-- SECTION:DESCRIPTION:END -->; nothing was written\n$/);
     assert.equal(ledgerTip(p.remote), before);
   });
 
-  // A text change makes a new task version, which moves a READY task back under the guard's "new task version" reason
-  // (state.mjs reopenReason). A move with no new version is refused, as the next test with a material question shows.
-  test('a READY task that lost a marker line is saved as before: the note comes first, then the existing new-version note', () => {
-    const p = fixtures.ready();
-    write(p, 'DH-1', without(file(p, 'DH-1'), begin('SECTION:HB_SCOPE')));
-    const res = run(p.project, ['save', 'DH-1'], { as: CO });
-    assert.equal(res.status, 0, res.stderr);
-    assert.equal(res.stderr, `${note('Scope', [begin('SECTION:HB_SCOPE')])}note: DH-1 moved from READY to REFINING (new task version)\n`);
-    assert.equal(task(p.project, ['status', 'DH-1', '--json']).stage, 'REFINING');
-  });
-
-  test('an edit the stage guard refuses gets its note first, and nothing is written', () => {
-    const p = fixtures.ready();
+  test('a --description whose marker changes another section is refused, and nothing is written', () => {
+    const { p } = form;
     const before = ledgerTip(p.remote);
-    // A material question adds no task version, so the guard refuses the move back to REFINING; the note on a
-    // non-normative section comes before the refusal.
-    write(p, 'DH-1', `${file(p, 'DH-1').replace(/\n*$/, '\n')}\n${[
-      '## Open Questions', '', begin('SECTION:HB_QUESTIONS'), '- [ ] material: is this right?', end('SECTION:HB_QUESTIONS'), '',
-      '## Implementation Notes', '', end('SECTION:NOTES'), '',
-    ].join('\n')}`);
-    const res = run(p.project, ['save', 'DH-1'], { as: CO });
+    const res = run(p.project, ['new', 'Cut', '--description', `A ${begin('SECTION:HB_SCOPE')} B`], { as: CO });
     assert.equal(res.status, 1);
-    assert.equal(res.stdout, '');
-    assert.equal(res.stderr, `${note('Implementation Notes', [begin('SECTION:NOTES')])}task: refused: this write would move DH-1 from READY to REFINING; reopen it with reject or scope-change, or change the task\n`);
+    assert.match(res.stderr, /^task: --description would change section Scope when read back; its text holds <!-- SECTION:HB_SCOPE:BEGIN -->; nothing was written\n$/);
     assert.equal(ledgerTip(p.remote), before);
   });
 
-  test('a line typed under the hint with BEGIN missing is named; adding BEGIN reads the text back once', () => {
+  test('a --description with a marker that reads back as prose is written, and reads back exactly', () => {
     const p = fixtures.tasks(0);
-    const id = newTask(p, 'Typed under hint');
-    const S = 'SECTION:HB_SCOPE';
-    write(p, id, without(file(p, id), begin(S)).replace(`${end(S)}`, `Typed scope.\n${end(S)}`));
-    const first = run(p.project, ['save', id], { as: CO });
-    assert.equal(first.status, 0, first.stderr);
-    assert.equal(first.stderr, note('Scope', [begin(S)]));
-    assert.equal(parseTask(file(p, id)).sections.scope, '');
-    write(p, id, file(p, id).replace(`Typed scope.\n${end(S)}`, `${begin(S)}\nTyped scope.\n${end(S)}`));
-    const second = run(p.project, ['save', id], { as: CO });
-    assert.equal(second.status, 0, second.stderr);
-    assert.equal(second.stderr, '');
-    assert.equal(parseTask(file(p, id)).sections.scope, 'Typed scope.');
-    assert.equal(file(p, id).split(begin(S)).length - 1, 1, 'one BEGIN line');
+    const prose = 'The example <!-- AC:BEGIN --> stays in prose.';
+    const id = newTask(p, 'Prose', ['--description', prose]);
+    assert.equal(parseTask(file(p, id)).sections.description, prose);
+    assert.deepEqual(hintsOf(sectionsOf(file(p, id))[0], 'SECTION:DESCRIPTION'), []);
   });
 
-  test('a complete file gets no note, and save --json prints the object it printed before, with its values', () => {
-    const p = fixtures.tasks(1);
-    const same = run(p.project, ['save', 'DH-1', '--json'], { as: CO });
-    assert.equal(same.status, 0, same.stderr);
-    assert.equal(same.stderr, '');
-    assert.equal(same.stdout, `${JSON.stringify({ id: 'DH-1', version: null, ledger: ledgerTip(p.remote), unchanged: true }, null, 2)}\n`);
-    write(p, 'DH-1', file(p, 'DH-1').replace('The change.', 'The wider change.'));
-    const changed = run(p.project, ['save', 'DH-1', '--json'], { as: CO });
-    assert.equal(changed.status, 0, changed.stderr);
-    assert.equal(changed.stderr, '');
-    assert.equal(changed.stdout, `${JSON.stringify({ id: 'DH-1', version: taskVersion(parseTask(file(p, 'DH-1'))), ledger: ledgerTip(p.remote), unchanged: false }, null, 2)}\n`);
+  test('a --description that would not read back as given is refused, and nothing is written', () => {
+    const { p } = form;
+    const before = ledgerTip(p.remote);
+    for (const text of ['Trailing spaces.  ', '\nLeading blank line.', 'Café with a decomposed accent.']) {
+      const res = run(p.project, ['new', 'Normal', '--description', text], { as: CO });
+      assert.equal(res.status, 1, JSON.stringify(text));
+      assert.match(res.stderr, /^task: --description would change section Description when read back; nothing was written\n$/, JSON.stringify(text));
+    }
+    assert.equal(ledgerTip(p.remote), before);
   });
 });
 
@@ -220,11 +165,12 @@ describe('markerGaps', () => {
     assert.deepEqual(markerGaps(full), []);
   });
 
-  test('a heading inside a section\'s own text is not a section boundary', () => {
+  // A section heading typed in another section's text still starts a region, so Scope's own markers are reported too.
+  test('a section heading typed inside another section\'s text is read as text there, and its own markers are still reported', () => {
     const D = 'SECTION:DESCRIPTION';
     const inner = full.replace(`${begin(D)}\n`, `${begin(D)}\n## Scope\n\nA heading in the text.\n`);
     assert.match(parseTask(inner).sections.description, /^## Scope\n\nA heading in the text\.$/);
-    assert.deepEqual(markerGaps(inner), []);
+    assert.deepEqual(markerGaps(inner), [{ title: 'Description', missing: [end(D)] }, { title: 'Scope', missing: [begin(S), end(S)] }]);
   });
 
   test('an END moved beneath a later section does not hide the headings it crosses', () => {
@@ -237,6 +183,13 @@ describe('markerGaps', () => {
     const D = 'SECTION:DESCRIPTION';
     const moved = without(without(full, begin(S)), end(S)).replace(`${end(D)}\n`, '').replace('## Implementation Notes', `${end(D)}\n\n## Implementation Notes`);
     assert.deepEqual(markerGaps(moved), [{ title: 'Description', missing: [end(D)] }, { title: 'Scope', missing: [begin(S), end(S)] }]);
+  });
+
+  test('a duplicate Scope heading after a moved END is checked too, so its missing markers are still named', () => {
+    const D = 'SECTION:DESCRIPTION';
+    const moved = without(without(full, begin(S)), end(S)).replace(`${end(D)}\n`, '').replace('## Implementation Notes', `${end(D)}\n\n## Implementation Notes`);
+    const dup = `${moved}\n## Scope\n\n${begin(S)}\n${end(S)}\n`;
+    assert.deepEqual(markerGaps(dup), [{ title: 'Description', missing: [end(D)] }, { title: 'Scope', missing: [begin(S), end(S)] }]);
   });
 
   test('a marker line moved under another heading is missing under its own heading', () => {
@@ -264,5 +217,51 @@ describe('markerGaps', () => {
     const lower = without(without(full, begin(S)), end(S)).replace('## Scope', '## scope');
     assert.deepEqual(markerGaps(lower), [{ title: 'Scope', missing: [begin(S), end(S)] }]);
     assert.deepEqual(markerGaps(full.replace('## Scope', '## Range')), []);
+  });
+});
+
+describe('the docs define the fields and say where text goes', () => {
+  const root = path.join(import.meta.dirname, '..');
+  const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
+  const guide = read('docs/guide.md');
+  const readme = read('README.md');
+  const skill = read('components/delivery/skills/hb-delivery/SKILL.md');
+  const FIELDS = ['title', 'labels', 'dependencies', 'po', 'owner', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'paths', 'permissions'];
+  // One bullet per field, with its definition and one example in code.
+  const defined = (text, field) => new RegExp(`^\\s*- \\*\\*${field}:\\*\\* .*Example: \`${field}: `, 'm').test(text);
+
+  test('the guide has "The fields of a task" under Everyday use, before "A task from idea to done"', () => {
+    const everyday = guide.search(/^## Everyday use$/m);
+    const fields = guide.search(/^### The fields of a task$/m);
+    const idea = guide.search(/^### A task from idea to done$/m);
+    assert.ok(everyday >= 0 && everyday < fields && fields < idea, 'order');
+    assert.equal(guide.slice(everyday + 1, idea).match(/^## /m), null, 'no other ## heading between them');
+  });
+
+  test('the guide and the hb-delivery backlog section define each field with one example, and say which fields READY requires', () => {
+    const fieldsPart = guide.slice(guide.search(/^### The fields of a task$/m), guide.search(/^### A task from idea to done$/m));
+    const backlog = skill.slice(skill.indexOf('## The backlog'), skill.indexOf('## Stages and what moves a task'));
+    for (const f of FIELDS) {
+      assert.ok(defined(fieldsPart, f), `guide defines ${f} with an example`);
+      assert.ok(defined(backlog, f), `hb-delivery defines ${f} with an example`);
+    }
+    assert.match(fieldsPart, /READY requires the nine fields/);
+    assert.match(backlog, /READY requires the nine fields/);
+  });
+
+  test('the guide says where text goes, that hint lines are not read, and what save and --description do', () => {
+    assert.match(guide, /Type each section's text between its marker lines, below its hint/);
+    assert.match(guide, /The hint lines are not read, so you may delete them/);
+    assert.match(guide, /prints one `note:` line on stderr that names the section and the line it lacks/);
+    assert.match(guide, /It is refused, and nothing is written, when the text would not read back as given/);
+    assert.match(guide, /READY needs the fields and sections listed under/);
+  });
+
+  test('the README Backlog section says the full form is written, where text goes, hint lines are not read, and save names a section', () => {
+    const backlog = readme.slice(readme.search(/^## Backlog$/m), readme.search(/^## Run workflows$/m));
+    for (const s of ['writes the full form', 'type the text between', 'The hint lines are not read', 'names each section whose heading lacks a marker line',
+      'It is refused, and nothing is written, when the text would not read back as given']) {
+      assert.ok(backlog.includes(s), s);
+    }
   });
 });

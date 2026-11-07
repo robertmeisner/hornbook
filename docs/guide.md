@@ -151,7 +151,7 @@ READY requires the nine fields `po`, `owner`, `coordinator`, `implementer`, `bas
    hb task new "Title" --as claude:me
    ```
 
-   The file it writes is the full form: every section from Description to Implementation Notes, each with a one-line hint under its heading and the marker lines to type between. The hint lines are not read, so you may delete them. `--description "<text>"` fills the Description section instead, and is refused when the text holds a section marker line.
+   The file it writes is the full form: every section from Description to Implementation Notes, each with a one-line hint under its heading and the marker lines to type between. The hint lines are not read, so you may delete them. `--description "<text>"` fills the Description section instead. It is refused, and nothing is written, when the text would not read back as given: when a marker in it would end a section early, or when it has trailing spaces or blank lines at its ends. The message names the section that would change.
 
 2. **Name the people and write the task.** Open the new file in `backlog/tasks/`. Fill in the fields as [The fields of a task](#the-fields-of-a-task) defines them: at least `po` and `owner`, plus `coordinator` and `implementer`. Type each section's text between its marker lines, below its hint, as this completed Scope section shows:
 
@@ -171,7 +171,7 @@ READY requires the nine fields `po`, `owner`, `coordinator`, `implementer`, `bas
 
    If a section's heading has no marker line, or only one of its two, `save` prints one `note:` line on stderr that names the section and the line it lacks, such as `note: section Scope lacks <!-- SECTION:HB_SCOPE:BEGIN --> under its heading, so its text may not be read`. Add that line and save again. A complete file prints no note.
 
-   The task's description must open with two to four plain sentences saying what it achieves and why.
+   The task's description must open with two to four plain sentences saying what it achieves and why. READY needs the fields and sections listed under [The fields of a task](#the-fields-of-a-task) filled in, with their text between the marker lines.
 
 3. **Refine.** Run the grooming workflow:
 

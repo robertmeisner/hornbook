@@ -1,13 +1,5 @@
-# codex-only at medium (Robert, 2026-11-07: "can we switch to codex cli only?", "we are slowly running out of token for
-# claude", "dont do ultra just medium"): every AI step on OpenAI Codex gpt-6.1-sol, at medium effort where the builder
-# allows a node effort. implement is a loop node, which must use harness.json archon.effort (high), and fix continues its
-# session at the same effort; both drop to medium once DH-196 lets this repository's tests follow archon.effort.
-# Exception until DH-11/DH-34 give Codex steps the same skills: plan and the groom draft name ds-blueprint and
-# ds-principles, which Archon cannot load on Codex (no skills: there), so they run on Claude Haiku at medium with their
-# skills (coordinator decision, Robert: "you decide", 2026-11-07; test/skill-text.test.mjs AC 2 and AC 3).
-# Codex steps get no Claude plugins (no session-start policy, no read guard); see the guide's "What guards a Codex step".
-default: codex/gpt-6.1-sol medium
-harness-task.implement: codex/gpt-6.1-sol
-harness-task.fix: codex/gpt-6.1-sol
-harness-task.plan: claude/haiku medium
-harness-groom.draft: claude/haiku medium
+# deepseek-only (Robert, 2026-11-07: development moves to Linux, "we will use only deepseek there nothing else"):
+# every AI step runs in Claude Code against DeepSeek's Anthropic-compatible API (DeepSeek V4.1 Flash), so every step
+# gets the same skills, plugins and guards. Effort comes from harness.json archon.effort until DH-196 lets this
+# repository's tests follow it. Needs DEEPSEEK_API_KEY in the environment of the machine that runs hb.
+default: claude/deepseek-flash

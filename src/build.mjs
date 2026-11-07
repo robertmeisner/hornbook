@@ -287,7 +287,12 @@ function quoted(s) {
     }
     if (q === "'" || c !== '\\') { out += c; continue; }
     const e = s[++i];
-    if (e === '\n') { while (s[i + 1] === ' ' || s[i + 1] === '\t') i++; continue; }
+    if (e === '\n') { // an escaped break joins the lines; each empty line after it still makes a line break, as in YAML
+      let breaks = 0;
+      while (/[ \t\n]/.test(s[i + 1] ?? '')) { i++; if (s[i] === '\n') breaks++; }
+      out += '\n'.repeat(breaks);
+      continue;
+    }
     if (HEX[e]) {
       const hex = s.slice(i + 1, i + 1 + HEX[e]);
       const code = /^[0-9a-fA-F]+$/.test(hex) && hex.length === HEX[e] ? parseInt(hex, 16) : NaN;

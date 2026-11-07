@@ -7,9 +7,9 @@ import { buildRelease, inlineSkillRules, skillBody } from '../src/build.mjs';
 import { parseNodes } from '../src/models.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
-// Builds the real harness-task, harness-groom, harness-adjudicate and harness-selftest workflows once. The skill bodies are the
-// pinned copies the repository tracks (the generated .claude/skills folders and the delivery component), read from disk, so
-// no network is needed and the checks see the text the agents get.
+// Builds the real harness-task, harness-groom, harness-adjudicate and harness-selftest workflows once, from the pinned copies the
+// repository tracks (the generated .claude/skills folders and the delivery component), so no network is needed. The checks read
+// the skill bodies from the release that was built, the text the agents get.
 const REPO = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(REPO, 'components', c);
 const SKILLS = ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'];
@@ -21,7 +21,6 @@ const PINNED = {
   'hb-testing': 'components/delivery/skills/hb-testing/SKILL.md',
 };
 const pinnedText = (name) => fs.readFileSync(path.join(REPO, PINNED[name]), 'utf8');
-const bodies = Object.fromEntries(SKILLS.map((n) => [n, skillBody(pinnedText(n))]));
 
 // A project whose workflows are the given folder. The skills ship from local folders holding the pinned copies; the ponytail
 // plugin holds its pinned SKILL.md, so every build reads the same text.
@@ -51,6 +50,8 @@ function project(workflows, models = fs.readFileSync(path.join(REPO, 'workflow-m
 }
 
 const built = await buildRelease(project(components('workflows')),{ outDir: fs.mkdtempSync(path.join(TEST_TMP, 'skill-out-')) });
+// The bodies the agents get are the ones in the release being built; the pinned copies are checked against them below.
+const bodies = Object.fromEntries(SKILLS.map((n) => [n, skillBody(fs.readFileSync(path.join(built.dir, 'skills', n, 'SKILL.md'), 'utf8'))]));
 const yamlOf = (w) => fs.readFileSync(path.join(built.dir, `archon/harness/${w}/${w}.yaml`), 'utf8');
 const workflows = Object.fromEntries(['harness-adjudicate', 'harness-groom', 'harness-selftest', 'harness-task'].map((w) => [w, yamlOf(w)]));
 
@@ -71,6 +72,10 @@ const providerOf = (text) => text.match(/^\s+provider: (\w+)\s*$/m)?.[1] ?? null
 const mentions = (text) => new Set([...text.matchAll(/the ([\w-]+) skill|\$([\w-]+)/g)].map((m) => m[1] ?? m[2]).filter((n) => SKILLS.includes(n)));
 // The first line of at least 60 characters that appears in no other skill's body.
 const uniqueSentence = (name) => normal(bodies[name]).find((l) => l.length >= 60 && SKILLS.every((o) => o === name || !bodies[o].includes(l)));
+
+test('the release being built carries the pinned text of every skill, so the checks below read what the agents get', () => {
+  for (const name of SKILLS) assert.equal(bodies[name], skillBody(pinnedText(name)), `${name} in the release is its pinned copy`);
+});
 
 test('AC 1: the implement and fix prompts carry the hb-testing rules, and review carries hb-testing and ds-blast-radius', () => {
   const nodes = nodesOf(workflows['harness-task']);

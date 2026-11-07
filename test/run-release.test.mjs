@@ -128,7 +128,7 @@ test('a reused skill changed after activation is reported as reused, not as a su
   const w = world();
   writeFile(path.join(process.env.HB_HOME, '.agents/skills/shared/SKILL.md'), 'changed\n');
   const r = w.verify();
-  assert.ok(r.problems.includes('reused skill changed: agents:shared'));
+  assert.ok(r.problems.includes('reused skill .agents/skills/shared: your own copy changed or is missing; run hb apply'));
   assert.ok(!r.problems.some((x) => x.startsWith('surface changed in run: .agents/skills/shared')));
 });
 

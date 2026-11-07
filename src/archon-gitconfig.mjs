@@ -1,0 +1,165 @@
+// The Git settings an Archon run reads. Archon registers each new worktree as a safe.directory in the global Git config,
+// which is the person's own file, and on Windows those rewrites can make unrelated Git commands fail. So a run gets a
+// harness file that includes the person's files (XDG first, then ~/.gitconfig): identity, credentials and settings still
+// apply, and Archon's new entries go to the harness. hb never writes the person's files; it only reads them.
+// Each personal configuration has a harness file of its own, so runs with different settings never change each other's.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { run, sha256 } from './util.mjs';
+
+const WIN = process.platform === 'win32';
+const LOCK_MS = 10000;
+const PAUSE_MS = 50;
+const slash = (p) => (WIN ? p.replaceAll('\\', '/') : p);
+const storeGit = (env) => path.join(env.HB_HOME ?? os.homedir(), '.dev-harness', 'git');
+const INCLUDE = /^\s*\[include\]\s*$/i;
+const HEADER = /^\s*\[/;
+const WORKTREE = /\/workspaces\/[^/]+\/[^/]+\/worktrees\//;
+
+// HOME, then HOMEDRIVE+HOMEPATH, as Git reads them; a HOME in Git Bash's /c/... form becomes C:/... USERPROFILE is the last
+// resort: Git spawned from Node ignores it when the other two are unset, and Windows always sets those two.
+function homeOf(env) {
+  if (env.HOME) return WIN ? slash(env.HOME).replace(/^\/([a-zA-Z])(?=\/|$)/, (_, d) => `${d.toUpperCase()}:`) : env.HOME;
+  if (env.HOMEDRIVE && env.HOMEPATH) return slash(env.HOMEDRIVE + env.HOMEPATH);
+  return slash(env.USERPROFILE ?? '');
+}
+
+// The person's global files, as `git config --global` reads them, existing ones only. A GIT_CONFIG_GLOBAL the person set
+// replaces both; the harness file itself is never a personal file.
+export function personalFiles(env = process.env) {
+  const home = homeOf(env);
+  const configured = env.GIT_CONFIG_GLOBAL;
+  const own = configured && !path.resolve(configured).startsWith(storeGit(env) + path.sep) ? [configured] : [
+    path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'git', 'config'),
+    path.join(home, '.gitconfig'),
+  ];
+  return own.map(slash).filter((f) => fs.existsSync(f));
+}
+
+// The harness for one personal configuration: its name is a hash of the files, so runs with other settings use another file.
+export function harnessPath(files, env = process.env) {
+  const id = sha256(files.map((f) => folderKey(f)).join('\n')).slice(0, 12);
+  return slash(path.join(storeGit(env), `archon-${id}.gitconfig`));
+}
+
+// Values compare by folder: separators and case (on Windows) do not count.
+const folderKey = (value) => (WIN ? value.replaceAll('\\', '/').toLowerCase() : value.replaceAll('\\', '/')).replace(/\/+$/, '');
+
+// `git config --null --show-origin` writes origin and value pairs, each ended by a NUL. Git exits 1 when the key is absent.
+export function valuesOf(file, { includes = true } = {}) {
+  const r = run('git', ['config', ...(includes ? ['--includes'] : []), '--show-origin', '--null', '--file', file, '--get-all', 'safe.directory'], { allowFail: true });
+  if (r.status === 1) return [];
+  if (!r.ok) throw new Error(`git cannot read ${file}: ${r.stderr.trim()}`);
+  const parts = r.stdout.split('\0');
+  const out = [];
+  // Git writes an included file's origin with backslashes on Windows, a file read directly with its own spelling: one spelling here.
+  for (let i = 0; i + 1 < parts.length; i += 2) out.push({ origin: slash(parts[i].replace(/^file:/, '')), value: parts[i + 1] });
+  return out;
+}
+
+// The values of each file they are written in: a file that is read through another one's includes is counted once.
+export function valuesByOrigin(files) {
+  const byOrigin = new Map();
+  for (const file of files) {
+    const entries = valuesOf(file);
+    const fresh = new Set(entries.map((e) => e.origin).filter((o) => !byOrigin.has(o)));
+    for (const o of fresh) byOrigin.set(o, []);
+    for (const e of entries) if (fresh.has(e.origin)) byOrigin.get(e.origin).push(e.value);
+  }
+  return byOrigin;
+}
+
+// Refuses, before Archon starts, a file that lists one folder twice or has an empty safe.directory line.
+export function precheck(files) {
+  for (const [origin, values] of valuesByOrigin(files)) {
+    const seen = new Set();
+    for (const value of values) {
+      if (!value.trim()) throw new Error(`hb: ${origin} has an empty safe.directory line; remove that line, then run again`);
+      if (seen.has(folderKey(value))) throw new Error(`hb: ${origin} lists safe.directory ${value} twice; remove one of the lines, then run again`);
+      seen.add(folderKey(value));
+    }
+  }
+}
+
+// Archon worktree entries whose folder is gone, per file they are written in. hb counts them and never edits a file.
+export function staleSafeDirectories(files) {
+  return [...valuesByOrigin(files)].map(([origin, values]) => ({
+    origin,
+    count: values.filter((v) => WORKTREE.test(v.replaceAll('\\', '/').toLowerCase()) && !fs.existsSync(v)).length,
+  }));
+}
+
+// The include sections of the harness are regenerated each run; everything else in it is kept.
+function withoutIncludes(text) {
+  const out = [];
+  let skipping = false;
+  for (const line of text.split('\n')) {
+    if (HEADER.test(line)) skipping = INCLUDE.test(line);
+    if (!skipping) out.push(line);
+  }
+  return out.join('\n');
+}
+
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// The lock is `<file>.lock`, the name Git uses for config writes, so Git writers and hb exclude each other. It is taken with
+// O_EXCL and held by this process only once created; a lock held by another process is never removed here.
+function acquire(lock, waitMs) {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    try {
+      fs.closeSync(fs.openSync(lock, 'wx'));
+      return;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      if (Date.now() >= until) throw new Error(`hb: ${lock} is held by another process; wait for its run to finish, or delete the file if no run is going`);
+      pause(PAUSE_MS);
+    }
+  }
+}
+
+// Brings the harness up to date and returns its path. Writes nothing when the content is unchanged. Runs under the lock:
+// duplicates of the person's entries are removed from the harness copy, the include sections are rewritten, and the copy is
+// renamed over the harness. Include sections a run adds to the harness are lost on the next rewrite (a known limit).
+export function harnessGitConfig(env = process.env, { waitMs = LOCK_MS } = {}) {
+  const files = personalFiles(env);
+  const file = harnessPath(files, env);
+  const lock = `${file}.lock`;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  let held = false;
+  try {
+    acquire(lock, waitMs);
+    held = true;
+    const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    let text = old;
+    const shared = new Set(files.flatMap((f) => valuesOf(f).map((e) => folderKey(e.value))));
+    const dupes = old ? [...new Set(valuesOf(file, { includes: false }).filter((e) => shared.has(folderKey(e.value))).map((e) => e.value))] : [];
+    if (dupes.length) {
+      fs.writeFileSync(lock, old);
+      for (const value of dupes) {
+        const r = run('git', ['config', '--file', lock, '--fixed-value', '--unset-all', 'safe.directory', value], { allowFail: true });
+        if (!r.ok) throw new Error(`hb: cannot remove ${value} from ${file}: ${r.stderr.trim()}`);
+      }
+      text = fs.readFileSync(lock, 'utf8');
+    }
+    const sections = files.map((f) => `[include]\n\tpath = ${JSON.stringify(f)}\n`).join('');
+    const next = sections + withoutIncludes(text).replace(/^\n+/, '');
+    if (next === old) return file;
+    fs.writeFileSync(lock, next);
+    const until = Date.now() + waitMs;
+    for (;;) {
+      try {
+        fs.renameSync(lock, file);
+        held = false;
+        return file;
+      } catch (e) {
+        if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
+        if (Date.now() >= until) throw new Error(`hb: cannot replace ${file} (${e.code}); close the program that has it open, then run again`);
+        pause(PAUSE_MS);
+      }
+    }
+  } finally {
+    if (held) fs.rmSync(lock, { force: true });
+  }
+}

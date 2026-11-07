@@ -1,0 +1,79 @@
+// Ends a process hb started, and what that process started that is still reachable from it (DH-154). Two copies of
+// this file are shipped, byte-identical: components/backlog/lib (src and jev.mjs) and components/workflows/.shared (gate.mjs).
+import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const WINDOWS = process.platform === 'win32';
+// Linux: a child started detached leads its own process group, so one signal reaches everything it started.
+export const DETACHED = !WINDOWS;
+export const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', ...(WINDOWS ? ['SIGBREAK'] : [])];
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+const running = (child) => child.exitCode === null && child.signalCode === null;
+const groupAlive = (pid) => { try { process.kill(-pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+// Polls every 100 ms for at most ms; a wait is bounded, so a process that never ends cannot hold the caller.
+async function waitFor(done, ms) {
+  for (let t = 0; t < ms && !done(); t += 100) await sleep(100);
+}
+
+// Ends the process (a ChildProcess or a pid) and its tree. Windows: taskkill /T /F, with no wait beyond 3 s for the root to
+// go. Linux: SIGTERM to the process group and to the process, then SIGKILL after graceMs while anything is left. graceMs 0
+// sends SIGKILL before the returned promise exists. Never throws; a process that has already ended is left alone.
+export async function endTree(target, { graceMs = 3000 } = {}) {
+  const child = typeof target === 'object' && target !== null ? target : null;
+  const pid = child ? child.pid : target;
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  try {
+    if (WINDOWS) {
+      if (child && !running(child)) return;
+      // A bare pid also gets /T: the tree walk follows the parent links of processes still alive.
+      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 10000 });
+      await waitFor(() => (child ? !running(child) : !alive(pid)), 3000);
+      return;
+    }
+    // A child that has ended no longer names its pid, so only its group is signalled; a bare pid is always signalled.
+    const send = (sig) => {
+      try { process.kill(-pid, sig); } catch { /* no group */ }
+      if (!child || running(child)) { try { process.kill(pid, sig); } catch { /* gone */ } }
+    };
+    const left = () => groupAlive(pid) || (child ? running(child) : alive(pid));
+    if (graceMs <= 0) return send('SIGKILL');
+    send('SIGTERM');
+    await waitFor(() => !left(), graceMs);
+    if (!left()) return;
+    send('SIGKILL');
+    await waitFor(() => !left(), 3000);
+  } catch { /* the caller's stop goes on whatever happened here */ }
+}
+
+// spawnSync with stdout and stderr in temporary files, so no descendant can hold a pipe the call waits on. On Linux the
+// process group is ended on a timeout or a kill, before the output is read. Output over maxBuffer is an ENOBUFS error,
+// as spawnSync reports it. shortcut: a running child's output file is not capped while it runs, only after it ends.
+export function runTimed(cmd, args, options = {}) {
+  const detached = options.detached ?? DETACHED;
+  const max = options.maxBuffer ?? 1024 * 1024;
+  const files = ['out', 'err'].map((name) => path.join(os.tmpdir(), `hb-${name}-${process.pid}-${randomBytes(6).toString('hex')}`));
+  const fds = files.map((f) => fs.openSync(f, 'w'));
+  let res;
+  try {
+    res = spawnSync(cmd, args, { ...options, stdio: [options.input === undefined ? 'ignore' : 'pipe', ...fds], killSignal: 'SIGKILL', detached, windowsHide: true });
+  } finally {
+    for (const fd of fds) fs.closeSync(fd);
+  }
+  if (detached && res.pid && (res.error?.code === 'ETIMEDOUT' || res.signal)) { try { process.kill(-res.pid, 'SIGKILL'); } catch { /* no group left */ } }
+  let error = res.error;
+  const read = (f, name) => {
+    if (fs.statSync(f).size <= max) return fs.readFileSync(f, 'utf8');
+    error ??= Object.assign(new Error(`${name} maxBuffer length exceeded`), { code: 'ENOBUFS' });
+    return '';
+  };
+  const stdout = read(files[0], 'stdout');
+  const stderr = read(files[1], 'stderr');
+  for (const f of files) { try { fs.rmSync(f, { force: true }); } catch { /* a descendant on Windows may still hold it */ } }
+  // An error ends the status as spawnSync does: a timeout, a kill, an overflow or a spawn failure has none.
+  return { pid: res.pid, status: error ? null : res.status, signal: res.signal, error, stdout, stderr };
+}

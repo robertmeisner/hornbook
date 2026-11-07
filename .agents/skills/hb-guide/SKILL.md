@@ -9,8 +9,8 @@ This skill is generated from the harness release installed here, so the map belo
 
 ## This release
 
-- Release: `dev-harness-0.12.41`.
-- Lock fingerprint: `0af932c0995b25c663e26f6c9252819c5ca9d48356e4b8eb07ccd966e99127c0`.
+- Release: `dev-harness-0.12.42`.
+- Lock fingerprint: `ff54737e4ba85eb8aafb85c671969394bdfbbcb3ee353177a1df6263ae92414a`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -23,10 +23,10 @@ This skill is generated from the harness release installed here, so the map belo
 - `shunt`: plugin, version aa252eb21df5, disabled.
 - `core`: plugin, version local-6e55714aa67e, enabled.
 - `read-guard`: plugin, version local-2d83f7831a25, enabled.
-- `policy`: policy, version local-61533f49d654, enabled.
-- `backlog`: backlog, version local-a11a87a0d14a, enabled.
-- `delivery`: plugin, version local-39e5017253d8, enabled.
-- `workflows`: workflows, version local-e2c27d82c6d8, enabled.
+- `policy`: policy, version local-7986e7ed2550, enabled.
+- `backlog`: backlog, version local-2cd44ab0650d, enabled.
+- `delivery`: plugin, version local-5f3e55d92b8c, enabled.
+- `workflows`: workflows, version local-88bf4e1fb057, enabled.
 
 ### Workflows
 

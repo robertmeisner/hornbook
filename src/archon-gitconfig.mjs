@@ -29,9 +29,8 @@ function homeOf(env) {
 // then ~/.gitconfig. Inside a run GIT_CONFIG_GLOBAL is the harness, and the harness header names the same locations.
 export function personalSources(env = process.env) {
   const configured = env.GIT_CONFIG_GLOBAL;
-  if (configured && path.resolve(configured).startsWith(storeGit(env) + path.sep)) return harnessSources(configured);
   // Resolved here, against the folder hb runs in: the harness include is read from the harness folder, so a relative path would not find the file.
-  if (configured) return [slash(path.resolve(configured))];
+  if (configured) return harnessSources(configured) ?? [slash(path.resolve(configured))];
   const home = homeOf(env);
   return [path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'git', 'config'), path.join(home, '.gitconfig')].map(slash);
 }
@@ -41,14 +40,13 @@ export function personalFiles(env = process.env) {
   return personalSources(env).filter((f) => fs.existsSync(f));
 }
 
-// The first line of each harness names its sources, so a file appearing or disappearing keeps the same harness.
+// The first line of each harness names its sources, so a file appearing or disappearing keeps the same harness. Only a file
+// with this line is a harness: a personal file, even one kept under the harness folder, is read as the person's own.
 const SOURCES_LINE = '# dev-harness Archon Git config; sources: ';
 function harnessSources(file) {
-  if (!fs.existsSync(file)) return [];
-  const text = fs.readFileSync(file, 'utf8');
-  const head = text.split('\n').find((l) => l.startsWith(SOURCES_LINE));
-  if (head) return JSON.parse(head.slice(SOURCES_LINE.length));
-  return [...text.matchAll(/^\s*path = (".*")$/gm)].map((m) => JSON.parse(m[1]));
+  if (!fs.existsSync(file)) return null;
+  const head = fs.readFileSync(file, 'utf8').split('\n').find((l) => l.startsWith(SOURCES_LINE));
+  return head ? JSON.parse(head.slice(SOURCES_LINE.length)) : null;
 }
 
 // The harness for one set of sources. Its name hashes the sources, not the files that exist, so it does not change between runs.

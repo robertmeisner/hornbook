@@ -15,6 +15,15 @@ function absolutize(components, baseDir) {
   return components;
 }
 
+// Checked per layer, before the merge, so an invalid inherited value cannot hide behind a valid override.
+function checkOptimisation(o) {
+  if (o === null || typeof o !== 'object' || Array.isArray(o)) throw new Error(`${MANIFEST}: optimisation must be an object`);
+  for (const [k, v] of Object.entries(o)) {
+    if (k !== 'halfLifeDays') throw new Error(`${MANIFEST}: optimisation.${k} is not a setting`);
+    if (!(Number.isFinite(v) && v > 0)) throw new Error(`${MANIFEST}: optimisation.halfLifeDays must be a positive number`);
+  }
+}
+
 const builderRoot = path.resolve(import.meta.dirname, '..');
 
 function resolveExtends(ref, baseDir) {
@@ -28,6 +37,7 @@ export function loadManifest(projectDir) {
     const raw = readJson(file);
     const tb = raw.testBudget;
     if ('testBudget' in raw && (tb === null || typeof tb !== 'object' || Array.isArray(tb))) throw new Error(`${MANIFEST}: testBudget must be an object`);
+    if ('optimisation' in raw) checkOptimisation(raw.optimisation);
     const lim = raw.limits;
     if ('limits' in raw && (lim === null || typeof lim !== 'object' || Array.isArray(lim))) throw new Error(`${MANIFEST}: limits must be an object`);
     const imp = raw.improvement;
@@ -51,6 +61,7 @@ export function loadManifest(projectDir) {
       archon: { ...base.archon, ...own.archon },
       checks: { ...base.checks, ...own.checks },
       testBudget: { ...base.testBudget, ...own.testBudget },
+      optimisation: { ...base.optimisation, ...own.optimisation },
       limits: { ...base.limits, ...own.limits },
       ...((base.improvement || own.improvement) && { improvement: { ...base.improvement, ...own.improvement } }),
       policy: { append: [...(base.policy?.append ?? []), ...(own.policy?.append ?? [])] },
@@ -83,6 +94,7 @@ export function validate(m) {
     if (!Object.hasOwn(ALLOWED, k)) fail(`improvement.${k} is not a setting`);
     if (!ALLOWED[k].includes(v)) fail(`improvement.${k} must be ${ALLOWED[k].slice(0, -1).join(', ')} or ${ALLOWED[k].at(-1)}`);
   }
+  if (m.optimisation !== undefined) checkOptimisation(m.optimisation);
   for (const [k, v] of Object.entries(m.testBudget ?? {})) {
     if (!['suiteSeconds', 'fileSeconds'].includes(k)) fail(`testBudget.${k} is not a setting`);
     if (v !== null && !(typeof v === 'number' && v > 0)) fail(`testBudget.${k} must be a positive number or null`);

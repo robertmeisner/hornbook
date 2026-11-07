@@ -228,6 +228,7 @@ const REFUSED = [
   ['an empty line inside a literal block', 'description: |\n  one\n\n  two\n'],
   ['a space-only line inside a literal block', 'description: |\n  one\n   \n  two\n'],
   ['a tab-only line inside a literal block', 'description: |\n  one\n\t\n  two\n'],
+  ['a space-only line after the text of a literal block', 'description: |-\n  one\n   \n'],
   ['a literal block line less indented than the first', 'description: |\n    one\n  two\n'],
   ['a tab in a block indentation', 'description: |\n\tone\n'],
   ['an anchor', 'description: &a text\n'],

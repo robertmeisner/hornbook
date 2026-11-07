@@ -18,6 +18,21 @@ Run commands as `hb task <command>`, which first checks that the task script mat
 - `list`, `show <id>`, `status <id>`, `who`, `history`, `groom` read it. Add `--json` for exact output, and `--out <file>` to save it; do not use shell redirection, which some shells re-encode.
 - Tasks live in `backlog/tasks/*.md`, a checkout of `hb/backlog`. Edit a task file there, then `save <id>`. Never commit to that folder with git yourself, and never add it to a code branch.
 - State is derived from receipts, never from the file's `status` field. `status <id>` lists every gate and what it still needs.
+- `new` writes the full form: every section from Description to Implementation Notes, each with a one-line hint under its heading and the marker lines to type the text between. Hint lines are not read. `save` prints one `note:` line for each section whose heading lacks a marker line, or has only one of its two, and names the line it lacks.
+- Fields, with one example each. Title and labels can change freely. A change to any other field makes a new task version, and a READY task that changes version goes back to REFINING.
+  - **title:** a short name for the work, as a board shows it. Example: `title: Rate-limit the export endpoint`.
+  - **labels:** free tags that help people find the task. Example: `labels: [export, api]`.
+  - **dependencies:** the ids of tasks that must reach DONE before this task can be claimed. Example: `dependencies: [APP-3]`.
+  - **po:** the product owner, whose approval with `hb task ready` makes the task READY. Example: `po: human:pat`.
+  - **owner:** the person who accepts the finished work with `hb task accept`. Example: `owner: human:pat`.
+  - **coordinator:** the agent that plans the work and integrates it. Example: `coordinator: claude:coord`.
+  - **implementer:** the actor that may claim the task to build it; `pool:agents` lets any agent claim it. Example: `implementer: codex:worker-1`.
+  - **baseline:** the branch or commit the implementation starts from; a branch name is enough. Example: `baseline: main`.
+  - **integration:** the branch the finished work lands in. Example: `integration: main`.
+  - **environment:** where the acceptance checks run. Example: `environment: local`.
+  - **paths:** the exact files the task changes or adds, one per entry; name a folder only when the task creates it, with a trailing `/`. Example: `paths: [src/export.mjs, test/export.test.mjs]`.
+  - **permissions:** what the implementer may do beyond editing `paths`, committing on the task branch and running the checks, such as network access or spend. Example: `permissions: network access to the staging API for the checks`.
+- READY requires the nine fields `po`, `owner`, `coordinator`, `implementer`, `baseline`, `integration`, `environment`, `permissions` and `paths`, and the six sections Description, Scope, Excluded, Acceptance Criteria, Definition of Done and Implementation Plan with text in them.
 
 ## Stages and what moves a task
 

@@ -5,16 +5,17 @@ export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 export const STATUSES = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
 
-// Section key -> heading and Backlog.md sentinel id. Checklists use AC/DOD markers.
+// Section key -> heading and Backlog.md sentinel id. Checklists use AC/DOD markers. `hint` is the line under the heading
+// of a new task's form; the parser never reads it.
 export const SECTIONS = {
-  description: { title: 'Description', marker: 'SECTION:DESCRIPTION' },
-  scope: { title: 'Scope', marker: 'SECTION:HB_SCOPE' },
-  excluded: { title: 'Excluded', marker: 'SECTION:HB_EXCLUDED' },
-  acceptance: { title: 'Acceptance Criteria', marker: 'AC', list: true },
-  dod: { title: 'Definition of Done', marker: 'DOD', list: true },
-  plan: { title: 'Implementation Plan', marker: 'SECTION:PLAN' },
-  questions: { title: 'Open Questions', marker: 'SECTION:HB_QUESTIONS' },
-  notes: { title: 'Implementation Notes', marker: 'SECTION:NOTES' },
+  description: { title: 'Description', marker: 'SECTION:DESCRIPTION', hint: 'Write two to four plain sentences for a person with no context: what the task achieves and why. Type the text between the marker lines below.' },
+  scope: { title: 'Scope', marker: 'SECTION:HB_SCOPE', hint: 'What the change includes, as plain statements a builder can check. Type the text between the marker lines below.' },
+  excluded: { title: 'Excluded', marker: 'SECTION:HB_EXCLUDED', hint: 'What the change must not do, so the builder does not widen it. Type the text between the marker lines below.' },
+  acceptance: { title: 'Acceptance Criteria', marker: 'AC', list: true, hint: 'Checks that can be observed, one per line as `- [ ] text`. Type the items between the marker lines below.' },
+  dod: { title: 'Definition of Done', marker: 'DOD', list: true, hint: 'Checks every change must pass before review, one per line as `- [ ] text`. Type the items between the marker lines below.' },
+  plan: { title: 'Implementation Plan', marker: 'SECTION:PLAN', hint: 'The steps to build it, numbered, with the files each step touches. Type the text between the marker lines below.' },
+  questions: { title: 'Open Questions', marker: 'SECTION:HB_QUESTIONS', hint: 'Open questions, one per line as `- [ ] text`; start one with `material:` if it blocks READY. Type the items between the marker lines below.' },
+  notes: { title: 'Implementation Notes', marker: 'SECTION:NOTES', hint: 'Decisions and their reasons, added as the work goes. Type the text between the marker lines below.' },
   summary: { title: 'Final Summary', marker: 'SECTION:FINAL_SUMMARY' },
 };
 
@@ -127,14 +128,22 @@ export function parseTask(raw) {
   return { meta, sections, body };
 }
 
-function sectionBlock(key, value) {
+function sectionBlock(key, value, hint) {
   const s = SECTIONS[key];
   const content = s.list ? value.map((item, i) => `- [${item.checked ? 'x' : ' '}] #${i + 1} ${item.text}`).join('\n') : normalizeText(value);
-  return `## ${s.title}\n\n<!-- ${s.marker}:BEGIN -->\n${content ? `${content}\n` : ''}<!-- ${s.marker}:END -->`;
+  return `## ${s.title}\n\n${hint ? `${hint}\n\n` : ''}<!-- ${s.marker}:BEGIN -->\n${content ? `${content}\n` : ''}<!-- ${s.marker}:END -->`;
 }
 
 export function renderTask(meta, sections) {
   const blocks = Object.keys(SECTIONS).filter((k) => (SECTIONS[k].list ? sections[k]?.length : normalizeText(sections[k]))).map((k) => sectionBlock(k, sections[k]));
+  return `---\n${stringifyYaml(meta)}\n---\n\n${blocks.join('\n\n')}\n`;
+}
+
+// The bare task `new` writes: every section but Final Summary, each with its hint and marker lines. A given description
+// (even an empty one) fills the Description section and gets no hint.
+export function renderSkeleton(meta, description) {
+  const blocks = Object.entries(SECTIONS).filter(([k]) => k !== 'summary').map(([k, s]) => (
+    k === 'description' && description !== undefined ? sectionBlock(k, description) : sectionBlock(k, s.list ? [] : '', s.hint)));
   return `---\n${stringifyYaml(meta)}\n---\n\n${blocks.join('\n\n')}\n`;
 }
 
@@ -229,6 +238,21 @@ export function proposalProblems(raw) {
     if (SECTIONS[k].list ? !v.length : !v) problems.push(`section ${SECTIONS[k].title} is empty`);
   }
   return problems;
+}
+
+// The marker lines each section lacks under its own heading (any case), read as whole lines up to the next section
+// heading. A marker inside a prose line does not count. Sections whose heading is absent are not listed.
+export function markerGaps(raw) {
+  const lines = raw.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim());
+  const headingOf = (line) => Object.values(SECTIONS).find((s) => line.toLowerCase() === `## ${s.title.toLowerCase()}`);
+  const starts = lines.flatMap((line, i) => (headingOf(line) ? [i] : []));
+  return Object.values(SECTIONS).flatMap((s) => {
+    const at = starts.find((i) => headingOf(lines[i]) === s);
+    if (at === undefined) return [];
+    const own = new Set(lines.slice(at + 1, starts.find((i) => i > at) ?? lines.length));
+    const missing = markersOf(s).filter((m) => !own.has(m));
+    return missing.length ? [{ title: s.title, missing }] : [];
+  });
 }
 
 export function stamp(at) {

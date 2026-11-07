@@ -231,6 +231,7 @@ export function readRelease(project, id) {
 }
 
 const GUIDE_COPY = /^\.(claude|agents)\/skills\/hb-guide\//;
+const GUIDE_FILES = ['SKILL.md', 'guide.md']; // the files of the built-in guide on each surface
 
 // Paths and reused keys where a ledger does not match what activating the release would record.
 export function ledgerProblems(release, dir, ledger) {
@@ -256,6 +257,16 @@ export function ledgerProblems(release, dir, ledger) {
     if (Object.hasOwn(ledger.files ?? {}, rel) || Object.hasOwn(ledger.preexisting ?? {}, rel)) continue;
     const m = rel.match(/^\.(claude|agents)\/skills\/([^/]+)\//);
     if (!m || !Object.hasOwn(reused, `${m[1]}:${m[2]}`)) out.add(rel);
+  }
+  // The built-in guide's files are required whatever the release folder holds: its folder is outside the content hash,
+  // so a folder that lost them would otherwise pass, and so would a ledger that omits them.
+  if (builtIn) {
+    for (const s of release.skills['hb-guide'].surfaces) {
+      for (const f of GUIDE_FILES) {
+        const rel = `${s === 'claude' ? '.claude' : '.agents'}/skills/hb-guide/${f}`;
+        if (!Object.hasOwn(ledger.files ?? {}, rel) && !Object.hasOwn(ledger.preexisting ?? {}, rel)) out.add(rel);
+      }
+    }
   }
   return [...out];
 }

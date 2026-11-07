@@ -328,7 +328,7 @@ function nodeValue(lines, at, first, indent, aliased) {
     const a = text.match(/^\*([\w-]+)[ \t]*(#.*)?(\n|$)/);
     if (!a) return { kind: 'unreadable', reason: 'unsupported alias' };
     if (aliased) return { kind: 'unreadable', reason: 'an alias to an alias' };
-    const anchor = new RegExp(`^(\\s*(?:- +)?[^\\s#'"&][^#]*?:[ \\t]+)&${a[1]}(?=[ \\t]|$)(.*)$`);
+    const anchor = new RegExp(`^(\\s*(?:- +)?[^\\s#&][^#]*?:[ \\t]+)&${a[1]}(?=[ \\t]|$)(.*)$`);
     const j = lines.findIndex((l, i) => i !== at && anchor.test(l));
     if (j < 0) return { kind: 'unreadable', reason: `alias *${a[1]} has no anchor in this file` };
     return nodeValue(lines, j, lines[j].match(anchor)[2], indentOf(lines[j]), true);
@@ -345,6 +345,9 @@ function nodeValue(lines, at, first, indent, aliased) {
   return value === '' || /^(~|null|Null|NULL)$/.test(value) ? { kind: 'none' } : { kind: 'text', text: value };
 }
 
+// The description key, plain or quoted as YAML allows.
+const KEY = /^(?:description|"description"|'description'):(?=\s|$)/;
+
 // The description: value of a workflow file, read as YAML reads that key: plain, quoted and block scalars, aliases to an
 // anchor in the same file, and the spaces and line breaks YAML keeps. It never throws: a value this reader does not
 // model returns { kind: 'unreadable', reason }, so the build still succeeds and the map says where to read it.
@@ -352,9 +355,9 @@ function nodeValue(lines, at, first, indent, aliased) {
 export function workflowDescription(yaml) {
   const lines = yaml.replace(/\r\n/g, '\n').split('\n');
   if (lines.at(-1) === '') lines.pop(); // the newline that ends the file, not a blank line
-  const at = lines.findIndex((l) => /^description:(\s|$)/.test(l));
+  const at = lines.findIndex((l) => KEY.test(l));
   if (at < 0) return { kind: 'none' };
-  return nodeValue(lines, at, lines[at].slice('description:'.length), 0, false);
+  return nodeValue(lines, at, lines[at].replace(KEY, ''), 0, false);
 }
 
 // With a workflow-models.yaml, node lines and per-node skill syntax go into the source before hb_rounds expansion,

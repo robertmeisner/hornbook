@@ -2,26 +2,41 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import test, { before } from 'node:test';
+import test, { after, before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease, recoverRelease, workflowDescription } from '../src/build.mjs';
 import { GUIDE_DIR, guideBody, readGuideSources, renderGuide } from '../src/guide.mjs';
 import { install, readRelease, verify } from '../src/project.mjs';
-import { readJson, walk, writeFile, writeJson } from '../src/util.mjs';
+import { readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
 const hbBin = path.join(repoRoot, 'bin/hb.mjs');
 let tmp;
 let n = 0;
+let base; // the default project and its build, made once; tests that install or recover copy it
+const savedTmp = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
 
-before(() => {
+before(async () => {
   tmp = fs.mkdtempSync(path.join(TEST_TMP, 'dh29-'));
   process.env.HB_HOME = path.join(tmp, 'home');
+  // recoverRelease builds in os.tmpdir(); its scratch folders stay under this file's temporary root.
+  const scratch = path.join(tmp, 'scratch');
+  fs.mkdirSync(scratch);
+  Object.assign(process.env, { TMPDIR: scratch, TMP: scratch, TEMP: scratch });
+  base = { dir: guideProject() };
+  base.release = await buildRelease(base.dir);
+});
+
+after(() => {
+  for (const [key, value] of Object.entries(savedTmp)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
 });
 
 // A project whose components are all local, with no git component and no extends, modelled on builderProject.
-function guideProject({ include = ['.shared', 'harness-selftest'], workflowsPath, workflows = true, checks = { ok: 'node -e 0' }, extra = {} } = {}) {
+function guideProject({ include = ['.shared', 'harness-selftest'], workflowsPath, workflows = true, checks = {}, extra = {} } = {}) {
   const dir = path.join(tmp, `project-${++n}`);
   writeFile(path.join(dir, 'mine/my-skill/SKILL.md'), '---\nname: my-skill\ndescription: x\n---\nmine\n');
   writeJson(path.join(dir, 'harness.json'), {
@@ -46,13 +61,21 @@ const rowOf = (skill, name) => skill.split('\n').find((l) => l.startsWith(`- \`$
 const workflowYaml = (name) => fs.readFileSync(path.join(components('workflows'), name, `${name}.yaml`), 'utf8');
 const yamlDescription = (name) => workflowYaml(name).match(/^description: (.*)$/m)[1];
 const projectArchive = (dir) => path.join(dir, '.harness/releases');
+// A copy of a project folder, so a test that installs or recovers its release does not build it again.
+const copyOf = (dir) => {
+  const to = path.join(tmp, `copy-${++n}`);
+  fs.cpSync(dir, to, { recursive: true });
+  return to;
+};
+// The release the default project built, in the copy of it made by copyOf.
+const buildOf = (dir) => ({ dir: path.join(dir, '.harness/build', path.basename(base.release.dir)) });
 
 // The release's own skill folder, not the builder's documents, is what hb guide prints.
 const hb = (dir, ...args) => spawnSync(process.execPath, [hbBin, ...args, '--project', dir], { encoding: 'utf8' });
 
 test('AC1: an offline build carries the guide, byte for byte, with the skill registered without a component', async () => {
-  const dir = guideProject();
-  const release = await buildRelease(dir);
+  const dir = base.dir;
+  const release = base.release;
   const guide = fs.readFileSync(path.join(release.dir, GUIDE_DIR, 'guide.md'));
   assert.equal(Buffer.compare(guide, fs.readFileSync(path.join(repoRoot, 'docs/guide.md'))), 0);
   assert.ok(fs.existsSync(path.join(release.dir, GUIDE_DIR, 'SKILL.md')));
@@ -62,7 +85,7 @@ test('AC1: an offline build carries the guide, byte for byte, with the skill reg
 });
 
 test('AC2: SKILL.md has front matter naming the skill, a load-when description, the body and a size limit', async () => {
-  const release = await buildRelease(guideProject());
+  const release = base.release;
   const skill = skillOf(release);
   const lines = skill.split('\n');
   assert.equal(lines[0], '---');
@@ -86,7 +109,7 @@ test('AC2: the map with every shipped workflow stays under the size limit', asyn
 });
 
 test('AC3: the map names the release, lock fingerprint, builder version and every component, and no builder revision or path', async () => {
-  const release = await buildRelease(guideProject({ checks: {} }));
+  const release = base.release;
   const skill = skillOf(release);
   const rel = releaseOf(release);
   assert.ok(skill.includes(rel.id) && skill.includes(rel.lockFingerprint) && skill.includes(rel.builder.version));
@@ -107,7 +130,7 @@ test('AC3: a configured check appears in the map', async () => {
 });
 
 test('AC4: each release workflow has one row with its description verbatim, gate ids and hb run', async () => {
-  const release = await buildRelease(guideProject());
+  const release = base.release;
   const skill = skillOf(release);
   const rel = releaseOf(release);
   assert.deepEqual(Object.keys(rel.gates), ['harness-selftest']);
@@ -153,6 +176,10 @@ test('workflowDescription reads a plain, single-quoted or double-quoted value on
   assert.equal(workflowDescription('description: "Quoted # kept \\"x\\" and \\\\ too"\n'), 'Quoted # kept "x" and \\ too');
   assert.equal(workflowDescription("description: 'it''s here' # note\n"), "it's here");
   assert.equal(workflowDescription('description: "DH-3 code" # the task\n'), 'DH-3 code');
+  assert.equal(workflowDescription('description: Plain text\n  # an indented comment\nnext: x\n'), 'Plain text');
+  assert.equal(workflowDescription('description: Plain text\n\n  # a comment after a blank line\n'), 'Plain text');
+  assert.equal(workflowDescription('description: "null"\n'), 'null');
+  assert.equal(workflowDescription('description: null\n'), null);
   assert.equal(workflowDescription('description: ""\n'), null);
   assert.equal(workflowDescription('description: ~\n'), null);
   assert.equal(workflowDescription('description:\nnext: x\n'), null);
@@ -182,7 +209,7 @@ test('AC4: a workflow whose description is not one line fails the build, naming 
 });
 
 test('AC5: the map gives the task prefix location, how to read it, and the four roles', async () => {
-  const skill = skillOf(await buildRelease(guideProject()));
+  const skill = skillOf(base.release);
   for (const text of ['`backlog/config.yml`', '`hb/backlog`', '`git show hb/backlog:config.yml`', '`hb task init`']) assert.ok(skill.includes(text), text);
   assert.equal(/\b(DH|APP)-\d+/.test(skill.split('### Backlog and task roles')[1]?.split('### Commands')[0] ?? ''), false, 'the prefix value is not embedded');
   for (const role of ['po', 'owner', 'coordinator', 'implementer']) {
@@ -194,7 +221,7 @@ test('AC6: every top-level command in bin/hb.mjs usage is in the map, and the ma
   const usage = fs.readFileSync(hbBin, 'utf8').match(/const USAGE = `([\s\S]*?)`;/)[1];
   const commands = [...usage.matchAll(/^ {2}([a-z]+)\b/gm)].map((m) => m[1]);
   assert.ok(commands.includes('guide'));
-  const first = skillOf(await buildRelease(guideProject()));
+  const first = skillOf(base.release);
   for (const c of commands) assert.match(first, new RegExp(`^ {2}${c}\\b`, 'm'), `hb ${c} in the map`);
   const second = skillOf(await buildRelease(guideProject({
     checks: { lint: 'npm run lint' },
@@ -230,10 +257,10 @@ const RECOVERY = [
   ['A refused gate', ['names the missing check', 'Do not work around it']],
   ['A blocked run', ['`problems`', 'run the workflow again']],
   ['An untrusted folder', ['trust this folder', '/hooks', 'not loaded']],
-  ['A task branch built on an older release', ['hb task release', 'hb task ready', 'claim it again', 'no commit of its own', 'merge the integration head']],
+  ['A task branch built on an older release', ['hb task release', 'hb task ready', '--as <po>', 'claim it again', 'no commit of its own', 'merge the integration head']],
   ['An integration conflict', ['integration branch', 'Resolve only the files that conflict', 'independent code recheck']],
   ['A clean merge that still fails a check', ['no textual conflict', 'do not merge any further task']],
-  ['Stopping a run', ['Ctrl+C', 'SIGTERM', 'workflow cancel <run-id>', 'cancels nothing', 'forced kill', 'prints the abandon command']],
+  ['Stopping a run', ['Ctrl+C', 'SIGTERM', '`hb ui`', 'workflow cancel <run-id>', 'cancels nothing', 'forced kill', 'prints the abandon command']],
   ['Abandoning a run left without an owner', ['workflow abandon <run-id>', 'owner process has gone', 'abandons only a run it has just cancelled']],
   ['Activating a release while runs are in flight', ['each run is checked against the release it started on', 'wait for the runs']],
   ['A task split into children', ['rounds/<n>/split/', 'hb task new', 'parent_task_id: <parent id>', 'hb task save', 'Never claim the parent', 'its own `dependencies` do not move it', 'put each dependency on each child that needs it', 'waits on its children\'s dependencies', 'copies every section', 'except `id` and `status`', 'hb run harness-groom --task <child id>']],
@@ -267,7 +294,7 @@ test('AC10: the authored skill names no DH- or APP- task id and no concrete task
 });
 
 test('AC11: the built policy holds the guide bullet first, and the other bullets are the repository policy', async () => {
-  const release = await buildRelease(guideProject());
+  const release = base.release;
   const repo = fs.readFileSync(components('policy') + '/policy.md', 'utf8').split('\n').filter((l) => l.startsWith('- '));
   const guideBullets = repo.filter((l) => l.includes('`hb-guide`'));
   assert.equal(guideBullets.length, 1);
@@ -282,8 +309,8 @@ test('AC11: the built policy holds the guide bullet first, and the other bullets
 });
 
 test('AC12: hb guide prints the active release skill, recovers a missing release, and names the missing step otherwise', async () => {
-  const dir = guideProject();
-  const release = await buildRelease(dir);
+  const dir = copyOf(base.dir);
+  const release = buildOf(dir);
   install(dir, release.dir);
   const rel = releaseOf(release);
 
@@ -322,40 +349,35 @@ test('AC13: README and docs/guide.md name the generated hb-guide skill and hb gu
 
 const NEWER = { agent: '---\nname: hb-guide\ndescription: newer\n---\n# Newer guide\n\n{{map}}\n', guide: 'newer guide\n' };
 
-test('C1: rebuilding the same release with newer guide documents keeps its content and takes the new guide', async () => {
-  const dir = guideProject();
-  const out = path.join(tmp, `same-${++n}`);
-  const first = await buildRelease(dir, { outDir: out });
-  const again = await buildRelease(dir, { outDir: out, guideSources: NEWER });
+test('C1: a same-id rebuild with newer guide documents keeps the release folder and reports the difference', async () => {
+  const dir = copyOf(base.dir);
+  const again = await buildRelease(dir, { guideSources: NEWER });
   assert.equal(again.unchanged, true);
-  assert.equal(again.guideRefreshed, true);
-  assert.equal(again.dir, first.dir);
-  assert.equal(releaseOf(again).content, releaseOf(first).content);
-  assert.equal(fs.readFileSync(path.join(first.dir, GUIDE_DIR, 'guide.md'), 'utf8'), 'newer guide\n');
-  assert.ok(skillOf(again).includes('# Newer guide'));
-  const back = await buildRelease(dir, { outDir: out });
-  assert.equal(Buffer.compare(fs.readFileSync(path.join(first.dir, GUIDE_DIR, 'guide.md')), fs.readFileSync(path.join(repoRoot, 'docs/guide.md'))), 0);
-  assert.equal(back.guideRefreshed, true);
+  assert.equal(again.guideDiffers, true);
+  assert.equal(again.dir, buildOf(dir).dir);
+  assert.equal(releaseOf(again).content, releaseOf(base.release).content);
+  assert.equal(Buffer.compare(fs.readFileSync(path.join(again.dir, GUIDE_DIR, 'guide.md')), fs.readFileSync(path.join(repoRoot, 'docs/guide.md'))), 0, 'the stored guide is not rewritten');
+  assert.equal(skillOf(again).includes('# Newer guide'), false);
 });
 
-test('C1: installing a same-id release with newer guide documents refreshes the stored and the active guide', async () => {
-  const dir = guideProject();
-  const first = await buildRelease(dir, { outDir: path.join(tmp, `inst-a-${++n}`) });
-  const id = releaseOf(first).id;
-  install(dir, first.dir);
-  const newer = await buildRelease(dir, { outDir: path.join(tmp, `inst-b-${++n}`), guideSources: NEWER });
-  const result = install(dir, newer.dir);
-  assert.equal(result.activated, true);
-  assert.equal(result.noop, undefined, 'the active copies are rewritten, not skipped');
-  assert.equal(fs.readFileSync(path.join(projectArchive(dir), id, GUIDE_DIR, 'guide.md'), 'utf8'), 'newer guide\n');
-  assert.equal(fs.readFileSync(path.join(dir, '.claude/skills/hb-guide/guide.md'), 'utf8'), 'newer guide\n');
-  assert.equal(readRelease(dir, id).release.content, releaseOf(first).content);
+test('C1: a same-id install with newer guide documents leaves the stored release and the active copies unchanged', async () => {
+  const dir = copyOf(base.dir);
+  install(dir, buildOf(dir).dir);
+  const newer = await buildRelease(dir, { outDir: path.join(tmp, `newer-${++n}`), guideSources: NEWER });
+  const id = releaseOf(newer).id;
+  assert.equal(releaseOf(newer).content, releaseOf(base.release).content);
+  assert.deepEqual(install(dir, newer.dir, { activateNow: false }), { id, activated: false });
+  const again = install(dir, newer.dir);
+  assert.equal(again.noop, true, 'the same release is not activated again');
+  const builder = fs.readFileSync(path.join(repoRoot, 'docs/guide.md'));
+  assert.equal(Buffer.compare(fs.readFileSync(path.join(projectArchive(dir), id, GUIDE_DIR, 'guide.md')), builder), 0);
+  assert.equal(Buffer.compare(fs.readFileSync(path.join(dir, '.claude/skills/hb-guide/guide.md')), builder), 0);
   assert.deepEqual(verify(dir), []);
 });
 
 test('D1: an installed workflow gate verifies its digest with the hb-guide skill present in the project', async () => {
-  const dir = guideProject();
-  const release = await buildRelease(dir);
+  const dir = copyOf(base.dir);
+  const release = buildOf(dir);
   install(dir, release.dir);
   assert.ok(fs.existsSync(path.join(dir, '.claude/skills/hb-guide/SKILL.md')));
   const yaml = walk(path.join(dir, '.archon/workflows/harness')).find((f) => f.endsWith('harness-selftest.yaml'));
@@ -367,8 +389,8 @@ test('D1: an installed workflow gate verifies its digest with the hb-guide skill
 });
 
 test('AC14: the content hash ignores the guide but still catches a changed policy', async () => {
-  const dir = guideProject();
-  const release = await buildRelease(dir);
+  const dir = copyOf(base.dir);
+  const release = buildOf(dir);
   install(dir, release.dir);
   const rel = releaseOf(release);
   const installed = path.join(projectArchive(dir), rel.id);
@@ -384,12 +406,10 @@ test('AC14: the content hash ignores the guide but still catches a changed polic
 });
 
 test('AC14: a release built from seam sources has the same content, and recovery restores the builder documents', async () => {
-  const dir = guideProject();
-  const plain = path.join(tmp, `plain-${++n}`);
+  const dir = copyOf(base.dir);
   const seam = path.join(tmp, `seam-${++n}`);
-  const built = await buildRelease(dir, { outDir: plain });
   const seamed = await buildRelease(dir, { outDir: seam, guideSources: { agent: '---\nname: hb-guide\ndescription: seam\n---\n# Seam\n\n{{map}}\n', guide: 'seam guide\n' } });
-  assert.equal(releaseOf(seamed).content, releaseOf(built).content);
+  assert.equal(releaseOf(seamed).content, releaseOf(base.release).content);
   assert.equal(fs.readFileSync(path.join(seamed.dir, GUIDE_DIR, 'guide.md'), 'utf8'), 'seam guide\n');
   assert.ok(skillOf(seamed).startsWith('---\n'));
   assert.ok(skillOf(seamed).includes('# Seam'));
@@ -404,8 +424,8 @@ test('AC14: a release built from seam sources has the same content, and recovery
 });
 
 test('AC14: recovery fails with a content mismatch when a component changed', async () => {
-  const dir = guideProject();
-  const release = await buildRelease(dir);
+  const dir = copyOf(base.dir);
+  const release = buildOf(dir);
   install(dir, release.dir);
   const rel = releaseOf(release);
   fs.rmSync(path.join(projectArchive(dir), rel.id), { recursive: true, force: true });
@@ -414,6 +434,21 @@ test('AC14: recovery fails with a content mismatch when a component changed', as
   fs.rmSync(path.join(projectArchive(dir), rel.id), { recursive: true, force: true });
   writeFile(path.join(dir, 'mine/my-skill/SKILL.md'), '---\nname: my-skill\ndescription: x\n---\nchanged\n');
   await assert.rejects(recoverRelease(dir), /rebuilt release content or lock mismatch/);
+});
+
+test('AC14: a release built before the built-in guide still hashes every file, including its guide folder', async () => {
+  const dir = copyOf(base.dir);
+  const legacy = path.join(tmp, `legacy-${++n}`);
+  fs.cpSync(buildOf(dir).dir, legacy, { recursive: true });
+  const rel = releaseOf({ dir: legacy });
+  // Before the built-in guide, a component's own skill named hb-guide was part of the content hash.
+  rel.skills['hb-guide'] = { surfaces: ['claude'], component: 'mine', reuse: false };
+  rel.content = treeHash(legacy, walk(legacy).filter((f) => f !== 'release.json' && f !== 'harness.lock.json'));
+  writeJson(path.join(legacy, 'release.json'), rel);
+  install(dir, legacy, { activateNow: false });
+  assert.ok(readRelease(dir, rel.id).release, 'the legacy release verifies with its whole tree');
+  fs.appendFileSync(path.join(projectArchive(dir), rel.id, GUIDE_DIR, 'guide.md'), '\nedited\n');
+  assert.equal(readRelease(dir, rel.id).mismatch, true, 'an edit to a guide file in a legacy release is caught');
 });
 
 const facts = () => ({ id: 'x-1.0.0', lockFingerprint: 'f'.repeat(64), builder: { version: '9.9.9' }, components: {}, gates: {}, descriptions: {}, checks: {}, usage: 'hb <command>' });

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { GUIDE_DIR, syncGuide } from './guide.mjs';
+import { GUIDE_DIR } from './guide.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
 
@@ -222,8 +222,11 @@ export function readRelease(project, id) {
   // The id can come from a run's own files, so it must name a folder directly under releases.
   if (!/^[\w+-][\w.+-]*$/.test(id) || !exists(path.join(dir, 'release.json'))) return { missing: true };
   const release = readJson(path.join(dir, 'release.json'));
-  // The built-in guide is left out, as in buildRelease, so a rebuilt guide keeps the same release content.
-  if (treeHash(dir, walk(dir).filter((f) => f !== 'release.json' && f !== 'harness.lock.json' && !f.startsWith(GUIDE_DIR))) !== release.content) return { mismatch: true };
+  // A release with the built-in guide leaves its skills/hb-guide out of the hash, as buildRelease does. Older releases
+  // hash every file, including a component's own skill named hb-guide, which has a component entry.
+  const builtInGuide = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
+  const hashed = (f) => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR));
+  if (treeHash(dir, walk(dir).filter(hashed)) !== release.content) return { mismatch: true };
   return { release, dir };
 }
 
@@ -298,19 +301,16 @@ function ignoredPaths(project, rels) {
 export function install(project, releaseDir, { activateNow = true, force = false } = {}) {
   const release = readJson(path.join(releaseDir, 'release.json'));
   const dest = releasePath(project, release.id);
-  let guideRefreshed = false;
   if (exists(dest)) {
     const have = readJson(path.join(dest, 'release.json'));
     if (have.content !== release.content) throw new Error(`${release.id} is installed with different content`);
-    // Same content: a newer guide from the same release id replaces the stored one, and activation then updates the project's copies.
-    guideRefreshed = syncGuide(releaseDir, dest);
   } else {
     copyTree(releaseDir, `${dest}.tmp`);
     fs.renameSync(`${dest}.tmp`, dest);
   }
   if (!activateNow) return { id: release.id, activated: false };
   const current = readActive(project).release;
-  if (current === release.id && !guideRefreshed && verify(project).length === 0) {
+  if (current === release.id && verify(project).length === 0) {
     if (!readRelease(project, release.id).release) throw new Error('release content hash mismatch');
     return { id: release.id, activated: true, noop: true };
   }

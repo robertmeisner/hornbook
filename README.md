@@ -10,7 +10,7 @@ Three things are versioned separately:
 
 Building a candidate or editing a component never changes the active harness. Only `hb activate` and `hb rollback` do.
 
-New here? Start with the [guide](docs/guide.md). Design: [docs/decision-record.md](docs/decision-record.md). What works and what is blocked: [docs/capabilities.md](docs/capabilities.md). Working on this repository's tests: [docs/testing.md](docs/testing.md). Its `npm test` runs only the files named `*.test.mjs` under `test/`; helpers and fixtures may live there too. Its `npm test` also shares the cores among the test runs going at once: each run prints a `# hb-test-concurrency` record line with its cap and the number of runs going, and the gate records that line as `testConcurrency` in `checks.json`. [docs/testing.md](docs/testing.md#several-builds-at-once) explains the rule.
+New here? Start with the [guide](docs/guide.md). Design: [docs/decision-record.md](docs/decision-record.md). What works and what is blocked: [docs/capabilities.md](docs/capabilities.md). Working on this repository's tests: [docs/testing.md](docs/testing.md). Its `npm test` runs only the files named `*.test.mjs` under `test/`; helpers and fixtures may live there too, and each test may run for at most 40 minutes. Its `npm test` also shares the cores among the test runs going at once: each run prints a `# hb-test-concurrency` record line with its cap and the number of runs going, and the gate records that line as `testConcurrency` in `checks.json`. [docs/testing.md](docs/testing.md#several-builds-at-once) explains the rule.
 
 ## Requirements
 
@@ -53,7 +53,7 @@ hb component add my-rules skills --local ./harness/my-skills
 hb component add their-plugin plugin --git owner/repo
 hb component disable read-guard
 hb component remove shunt
-hb component set ponytail source '{"type":"git","repo":"DietrichGebert/ponytail","constraint":"5"}'
+hb component set ponytail source '{"type":"git","repo":"DietrichGebert/ponytail","constraint":"5.3.3"}'
 ```
 
 Then build, validate and activate. In `harness.json` you can also set `checks`, `archon` (provider, model, effort) and project policy lines:
@@ -73,6 +73,8 @@ By default the policy tells every agent to write task text, reviews, records, co
 
 Short rules that every agent and workflow step must receive go in `policy.append` in `harness.json`. The project's own working instructions go in a committed `AGENTS.md`, with a `CLAUDE.md` that imports it (`@AGENTS.md`); `hb doctor` warns when no `AGENTS.md` or `CLAUDE.md` is committed, because workflow worktrees and other machines only see committed files. `hb` never writes either file.
 
+To build on a shared harness kept in git, name it in `extends` as `git:owner/repo@1.2` (or `git:<URL>@1.2`, or `git:<absolute path>@1.2` for a local repository). `@1.2` is the newest stable 1.2.x tag, as git components read a version; with no version it is the newest stable tag, or HEAD when there is none. A `//<folder>` after the version reads that folder's harness.json, as in `git:owner/repo@0.12//profiles/default`. Each pin is written under `bases` in `harness.lock.json` at its exact commit, so every machine gets the same version. A relative path, a range such as `^1.2`, and a URL with a token, password, query string or fragment are refused; sign in through git's credential helper or an SSH key. See [Making it yours](docs/guide.md#making-it-yours).
+
 `testBudget` sets time budgets that are only reported, never enforced: `suiteSeconds` for each check (240 by default) and `fileSeconds` for each Node test file (off by default, `null`; for Node's built-in test runner without its own `--test-reporter`). The verify step prints `slow check <name>: <s> s, budget <b> s` and `slow test file <path>: <s> s, budget <b> s` for each one over its budget.
 
 To run some workflow steps on another provider, model or effort, add an optional `workflow-models.yaml` next to `harness.json`, with one `key: value` per line:
@@ -91,7 +93,7 @@ Instead of the file, `"modelSet": "<name>"` in `harness.json` picks one of four 
 
 ## Everyday commands
 
-To update the harness in one step (update pins, build, validate, activate only if valid):
+To re-resolve each component to its pin, build, validate and activate in one step (activation only if valid; a moved release is refused):
 
 ```bash
 hb upgrade
@@ -111,6 +113,19 @@ git push
 
 `hb validate` fails a release that pins no Archon tool and names the missing tool: "the release pins no Archon tool".
 
+For a tool (Archon or RTK) after a pin change, the check comes after activation, because the new binary must be installed first:
+
+```bash
+hb build --bump patch
+hb install .harness/build/my-project-0.2.1 --no-activate
+hb activate my-project-0.2.1
+hb sync
+hb doctor
+hb validate .harness/build/my-project-0.2.1
+```
+
+`hb sync`, not `hb tools`, because it also writes the machine-local entries such as the Codex RTK hook. The full order, with the release-notes step and the run check, is in [Keeping the harness up to date](docs/guide.md#keeping-the-harness-up-to-date).
+
 A release can be activated while runs are in flight: each run is checked against the release it started on, so the switch does not fail it.
 
 ```bash
@@ -121,7 +136,7 @@ hb doctor
 hb uninstall
 ```
 
-`hb update` re-resolves remote versions and prints the lock diff. `hb uninstall` removes harness-owned content, keeps files you edited and reports them, and leaves `harness.json` and the lock.
+`hb update` re-resolves each component to its pin, refuses a moved release for an exact pin, and re-resolves the pins of any `git:` bases, and prints the lock diff, with `~ <reference> <old> -> <new>` for a base that moved; `hb update <component>` leaves the bases at their pins. A source without release tags takes an exact `commit`; a range in your own `harness.json` still moves within that range. `hb uninstall` removes harness-owned content, keeps files you edited and reports them, and leaves `harness.json` and the lock.
 
 `hb doctor` also reports, for the latest passed `harness-task` and `harness-groom` runs, one line per Claude step: its shell calls, the calls RTK rewrote, its piped calls with a rewritten part, and the skills it called. The RTK row names the version the user's Claude hook runs. The guide lists each count.
 

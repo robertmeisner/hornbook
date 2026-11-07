@@ -43,7 +43,7 @@ const has = (remote, title) => tasksOnOrigin(remote).some((f) => f.toLowerCase()
 function start(project, args, { as, env = {}, when, act } = {}) {
   const log = path.join(tmp(), 'git.log');
   const full = [...COUNTER, path.join(project, '.harness/bin/task.mjs'), ...args, ...(as ? ['--as', as] : [])];
-  const child = spawn(process.execPath, full, { cwd: project, env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', HB_TEST_GIT_LOG: log, ...env } });
+  const child = spawn(process.execPath, full, { cwd: project, env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', HB_TEST_GIT_LOG: log, ...env }, windowsHide: true });
   let stdout = '', stderr = '';
   child.stdout.on('data', (d) => { stdout += d; });
   child.stderr.on('data', (d) => { stderr += d; });

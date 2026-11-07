@@ -44,6 +44,6 @@ try {
   // A request this stand-in cannot read goes to the stub unchanged, which refuses it.
 }
 
-const res = spawnSync(process.execPath, [STUB, ...process.argv.slice(2)], { encoding: 'utf8', env });
+const res = spawnSync(process.execPath, [STUB, ...process.argv.slice(2)], { encoding: 'utf8', env, windowsHide: true });
 process.stdout.write(res.stdout);
 process.exitCode = res.status ?? 1;

@@ -103,27 +103,32 @@ export function detect(record, { artifacts = record.artifacts, history = () => [
 
 // --- local stores ---
 
-// One line per completed step of a finished run; a run and node already there is skipped.
+// The one writer of step rows. A run and node already there are skipped. It refuses a run whose record lock this process
+// does not hold, so a row can only be written by a check inside that lock.
 export function appendSteps(project, record) {
+  if (!recordLocks.has(record.run)) throw new Error('steps are written only under the record lock');
   const have = new Set(lines(STEPS(project)).map((e) => `${e.run}\0${e.node}`));
   append(STEPS(project), Object.entries(record.steps ?? {}).filter(([node]) => !have.has(`${record.run}\0${node}`)).map(([node, s]) => ({
     run: record.run, workflow: record.workflow, node, durationMs: s.durationMs ?? null, inputTokens: s.inputTokens ?? null, at: s.at ?? record.startedAt ?? null,
   })));
 }
 
-// The runs whose record lock this process holds. recordSteps refuses a run that is not in it, so a write outside the lock fails
+// The runs whose record lock this process holds. appendSteps refuses a run that is not in it, so a write outside the lock fails
 // in any test instead of racing another check.
 const recordLocks = new Set();
 export async function underRecordLock(runId, fn) {
   recordLocks.add(runId);
   try { return await fn(); } finally { recordLocks.delete(runId); }
 }
+export function underRecordLockSync(runId, fn) {
+  recordLocks.add(runId);
+  try { return fn(); } finally { recordLocks.delete(runId); }
+}
 
-// hb calls this under the run's record lock, so two checks of one run cannot both see a step absent and add it. Without a
-// readable starting release the setting is unknown, so nothing is written. afterRun calls appendSteps again after it, which
-// then finds every row already there.
+// hb calls this under the run's record lock, inside the verdict and receipts, so two checks of one run cannot both see a step
+// absent and add it. afterRun writes no rows: it runs after the lock is released. Without a readable starting release the
+// setting is unknown, so nothing is written.
 export function recordSteps(project, record) {
-  if (!recordLocks.has(record.run)) throw new Error('steps are written only under the record lock');
   const setting = record.settings?.improvement?.retrospective;
   if (!setting || setting === 'off' || !FINISHED.includes(record.status)) return;
   appendSteps(project, record);
@@ -316,7 +321,6 @@ export function afterRun(project, { record, runTask }) {
     if (config.retrospective === 'off') return { line: 'retrospective: off', skipped: 'off', ...none() };
     // A paused or still active run is looked at only when it has finished, so no partial step joins the history.
     if (!FINISHED.includes(record.status)) return { line: `retrospective: skipped; run is ${record.status}`, skipped: record.status, ...none() };
-    appendSteps(project, record);
     if (config.retrospective === 'blocked-only' && record.verdict !== 'blocked') {
       return { line: `retrospective: skipped for a ${record.verdict} run (blocked-only)`, skipped: record.verdict, ...none() };
     }

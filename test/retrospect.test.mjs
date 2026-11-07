@@ -9,14 +9,17 @@ import { tmp } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import {
-  DEFAULT_IMPROVEMENT, REVIEW_ROUNDS, afterRun, appendFriction, detect, fileImprovements, groups, history, improvementConfig, normalizeCause, processStart, readFriction,
-  recordRefusal, safeCause,
+  DEFAULT_IMPROVEMENT, REVIEW_ROUNDS, afterRun as afterRunOnly, appendFriction, detect, fileImprovements, groups, history, improvementConfig, normalizeCause, processStart,
+  readFriction, recordRefusal, recordSteps, safeCause, underRecordLockSync,
 } from '../src/retrospect.mjs';
 import { LEASE_MARGIN_MS, judgeCause, judgementPath, leasePath } from '../components/backlog/lib/jev.mjs';
 import { SETTINGS_FILE, readRelease } from '../src/project.mjs';
 import { treeHash, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
+// The real path writes a run's step rows under its record lock, inside the verdict, and then calls afterRun (archon.mjs
+// verifyAndRecord). These cases mirror that order; afterRunOnly is the bare call.
+const afterRun = (p, opts) => { underRecordLockSync(opts.record.run, () => recordSteps(p, opts.record)); return afterRunOnly(p, opts); };
 const MIN = 60_000;
 
 const project = () => {
@@ -333,7 +336,7 @@ test('a failing task runner or a broken record never throws and reports retrospe
   const out = afterRun(p, { record: gateFailed(p, 'b'), runTask: boom });
   assert.match(out.line, /^retrospective: failed: final-gate-failed: task improvement: exit 1/);
   assert.deepEqual(lines(p, 'friction.jsonl').filter((e) => e.kind === 'filed'), []);
-  assert.match(afterRun(p, { record: { ...gateFailed(p, 'c'), steps: 5, nodes: null, get workflow() { throw new Error('bad record'); } }, runTask: boom }).line, /^retrospective: failed: bad record/);
+  assert.match(afterRunOnly(p, { record: { ...gateFailed(p, 'c'), steps: 5, nodes: null, get workflow() { throw new Error('bad record'); } }, runTask: boom }).line, /^retrospective: failed: bad record/);
 });
 
 test('with file_to upstream two qualifying runs write one draft and call no task runner', () => {

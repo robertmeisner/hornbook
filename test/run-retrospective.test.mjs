@@ -7,7 +7,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { checkRun as recheckRun, checkTaskBranch, filingTimeout, preflightRun, runWorkflow, verifyRun, withRecordLock } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
-import { afterRun, recordSteps } from '../src/retrospect.mjs';
+import { afterRun, recordSteps, underRecordLockSync } from '../src/retrospect.mjs';
 import { SETTINGS_FILE } from '../src/project.mjs';
 import { treeHash, writeJson } from '../src/util.mjs';
 
@@ -239,6 +239,7 @@ function verified(opts) {
   const restore = useArchon(detail);
   try {
     const record = verifyRun(p, RUN, 'harness-task');
+    underRecordLockSync(RUN, () => recordSteps(p, record)); // the real path writes the rows inside the lock, then calls afterRun
     return { p, artifacts, record, out: afterRun(p, { record, runTask: () => assert.fail('nothing is filed') }) };
   } finally { restore(); }
 }
@@ -385,23 +386,22 @@ test('hb run --wait prints the retrospective line, matching the summary field, a
 const runRows = (p) => (fs.existsSync(path.join(p, '.harness/steps.jsonl')) ? fs.readFileSync(path.join(p, '.harness/steps.jsonl'), 'utf8').trim().split('\n')
   .map((l) => JSON.parse(l)).filter((r) => r.run === RUN).map((r) => r.node).sort() : []);
 
-test('step rows are written only under the record lock: an unlocked write is refused and writes nothing, and checks in turn add each row once', async () => {
+test('the real check path writes step rows only under the record lock: a row written outside it is refused, and checks in turn add each row once', async () => {
   const s = stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' }, seed: false });
   const restore = useArchon(s.detail);
   const outs = [];
   try {
     const record = verifyRun(s.p, RUN, 'harness-check');
+    // The one writer refuses a row outside the lock, so nothing can be written there.
     assert.throws(() => recordSteps(s.p, record), /steps are written only under the record lock/);
     assert.deepEqual(runRows(s.p), []);
-    // Inside the lock the write goes through; a second write of the same record adds nothing.
-    await withRecordLock(s.p, RUN, () => recordSteps(s.p, record));
-    await withRecordLock(s.p, RUN, () => recordSteps(s.p, record));
-    assert.deepEqual(runRows(s.p), ['final-gate', 'implement']);
-    // Two checks in turn: the second finds the rows already there, and the verdict is the same.
+    // The rows start absent. The real check path writes them inside the lock; a second check finds them and adds nothing.
     outs.push(await recheckRun(s.p, RUN, 'claude:tester'));
+    assert.deepEqual(runRows(s.p), ['final-gate', 'implement']);
     outs.push(await recheckRun(s.p, RUN, 'claude:tester'));
   } finally { restore(); }
   assert.deepEqual(outs.map((o) => o.verdict), ['passed', 'passed']);
+  // A row refused outside the lock would surface here as the retrospective failure, so none may be reported.
   for (const o of outs) assert.ok(!o.retrospective.line.startsWith('retrospective: failed:'), o.retrospective.line);
   assert.deepEqual(runRows(s.p), ['final-gate', 'implement']);
 });

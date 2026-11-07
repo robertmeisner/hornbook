@@ -235,39 +235,75 @@ export function capSteps(text, provider, stepUsd) {
   return lines.join('\n');
 }
 
-// The description: value of a workflow file, read as YAML reads one line: plain, 'single' or "double" quoted, with no
-// escapes except \" and \\. Anything else throws, so the map never shows text that differs from the file. null when
+// YAML's escapes in a double-quoted value; \x, \u and \U are followed by hex digits.
+const ESCAPES = { 0: '\0', a: '\x07', b: '\b', t: '\t', '\t': '\t', n: '\n', v: '\v', f: '\f', r: '\r', e: '\x1b', ' ': ' ', '"': '"', '/': '/', '\\': '\\', N: '\x85', _: '\xa0', L: '\u2028', P: '\u2029' };
+const HEX = { x: 2, u: 4, U: 8 };
+
+// The value of the quoted scalar that starts at s[0], and the index after its closing quote; null when it does not
+// close or has an escape YAML does not define.
+function quoted(s) {
+  const q = s[0];
+  let out = '';
+  for (let i = 1; i < s.length; i++) {
+    const c = s[i];
+    if (c === q) {
+      if (q === "'" && s[i + 1] === "'") { out += "'"; i++; continue; }
+      return { text: out, next: i + 1 };
+    }
+    if (q === "'" || c !== '\\') { out += c; continue; }
+    const e = s[++i];
+    if (e === '\n') { while (s[i + 1] === ' ' || s[i + 1] === '\t') i++; continue; }
+    if (HEX[e]) {
+      const hex = s.slice(i + 1, i + 1 + HEX[e]);
+      const code = /^[0-9a-fA-F]+$/.test(hex) && hex.length === HEX[e] ? parseInt(hex, 16) : NaN;
+      if (!(code <= 0x10ffff)) return null;
+      out += String.fromCodePoint(code);
+      i += HEX[e];
+      continue;
+    }
+    if (!Object.hasOwn(ESCAPES, e)) return null;
+    out += ESCAPES[e];
+  }
+  return null;
+}
+
+// The description: value of a workflow file, as YAML reads it, on one line. Plain, quoted and block scalars are read,
+// and line breaks in them become spaces; a flow collection or an alias is refused, since it is not a string. null when
 // none is declared or the value is empty or null.
-// shortcut: one-line values only, because the builder has no YAML parser; upgrade when a workflow needs a multi-line description.
+// shortcut: no YAML parser in the builder, so only the description key is read; upgrade if a workflow needs more.
 export function workflowDescription(yaml, file = 'workflow') {
   const lines = yaml.split('\n');
   const at = lines.findIndex((l) => /^description:(\s|$)/.test(l));
   if (at < 0) return null;
-  const refuse = (why) => {
-    throw new Error(`${file}: unsupported description (${why}); put it on one line, plain or in quotes, with no escapes except \\" and \\\\`);
-  };
-  // An indented comment does not continue the value; any other indented line does.
-  const next = lines.slice(at + 1).find((l) => l.trim() !== '');
-  if (next && /^\s+[^\s#]/.test(next)) refuse('it continues on the next line');
-  const raw = lines[at].slice('description:'.length).trim();
-  let text;
+  const fail = (why) => { throw new Error(`${file}: cannot read the description (${why}); write it as a YAML string`); };
+  // The value: the text after the key and the indented lines below it, up to the next key.
+  let end = at + 1;
+  while (end < lines.length && (lines[end].trim() === '' || /^\s/.test(lines[end]))) end++;
+  while (end > at + 1 && lines[end - 1].trim() === '') end--;
+  const text = [lines[at].slice('description:'.length), ...lines.slice(at + 1, end)].join('\n')
+    .replace(/^\s+/, '')
+    .replace(/^(?:[&!]\S*\s+)+/, '') // an anchor or a tag
+    .replace(/^#[^\n]*(\n|$)\s*/, ''); // a comment after the key
+  if (text === '') return null;
+  let value;
   let plain = false;
-  if (raw.startsWith('"')) {
-    const m = raw.match(/^"((?:[^"\\]|\\["\\])*)"\s*(#.*)?$/);
-    if (!m) refuse('the double-quoted value has another escape or text after the closing quote');
-    text = m[1].replace(/\\(["\\])/g, '$1');
-  } else if (raw.startsWith("'")) {
-    const m = raw.match(/^'((?:[^']|'')*)'\s*(#.*)?$/);
-    if (!m) refuse('the single-quoted value has text after the closing quote');
-    text = m[1].replace(/''/g, "'");
+  if (/^[|>]/.test(text)) {
+    const [header, ...body] = text.split('\n');
+    if (!/^[|>][0-9+-]*\s*(#.*)?$/.test(header)) fail('unsupported block header');
+    value = body.map((l) => l.trim()).filter(Boolean).join(' ');
+  } else if (text[0] === '"' || text[0] === "'") {
+    const got = quoted(text);
+    if (!got) fail('unterminated quote or unsupported escape');
+    if (!/^[ \t]*(#.*)?$/.test(text.slice(got.next).split('\n')[0])) fail('text follows the closing quote');
+    value = got.text;
   } else {
-    if (/^[|>&*!%@`[{]/.test(raw)) refuse('it is a block scalar, anchor, tag or flow value');
+    if (/^[[{*]/.test(text)) fail('a flow collection or alias is not a string');
     plain = true;
-    text = raw.replace(/(^|\s)#.*$/, '').trim();
+    value = text.split('\n').map((l) => l.replace(/(^|\s)#.*$/, '').trim()).filter(Boolean).join(' ');
   }
+  value = value.replace(/\s*\n\s*/g, ' ').trim();
   // Only an unquoted null is YAML's null; the quoted string "null" is text.
-  if (plain && /^(~|null|Null|NULL)$/.test(text)) return null;
-  return text.trim() || null;
+  return value === '' || (plain && /^(~|null|Null|NULL)$/.test(value)) ? null : value;
 }
 
 // With a workflow-models.yaml, node lines and per-node skill syntax go into the source before hb_rounds expansion,

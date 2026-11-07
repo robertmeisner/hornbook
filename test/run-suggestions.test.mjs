@@ -162,6 +162,18 @@ test('a passed run files each item once, notes the task item and prints one summ
   assert.equal(stateOf(s).completed, true);
 });
 
+test('a final run whose steps left no suggestions prints no line and keeps its JSON alone', () => {
+  const s = stage({});
+  const res = checkRun(s);
+  assert.equal(res.status, 0, res.stderr);
+  const out = read(res);
+  assert.equal(out.summary.verdict, 'passed');
+  assert.deepEqual([out.summary.suggestions.found, out.summary.suggestions.filed, out.summary.suggestions.failed], [0, 0, 0]);
+  assert.equal(out.summary.suggestions.line, 'no suggestions');
+  assert.deepEqual(out.suggestionLines, []);
+  assert.equal(stateOf(s), null);
+});
+
 test('a failed run files its items but never writes completed', () => {
   const s = stage({ status: 'failed', suggestions: { implement: [TWO[0]] } });
   const res = checkRun(s);

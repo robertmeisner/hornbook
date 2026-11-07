@@ -12,6 +12,8 @@ import { ledgerTip, refine, run, setup, snapshot, task, taskPath, tmp, writeJson
 const CH = ['--channel', 'chat: "Publish READY"'];
 const grillBy = (project, id, findings = []) => task(project, ['record', id, 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings })], { as: 'codex:rev', env: { HB_SESSION: 'r' } });
 const approve = (project, id) => task(project, ['ready', id, ...CH], { as: 'human:robert' });
+// A refusal exits 1 and says why on stderr; any other status fails the test.
+const refused = (project, args, opts) => { const res = run(project, args, opts); assert.equal(res.status, 1, res.stdout + res.stderr); return res.stderr; };
 // Edits a task's file before its first refine, so the save that refine makes records the edit in the same commit.
 const edit = (project, id, change) => { const file = taskPath(project, id); fs.writeFileSync(file, change(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'))); };
 
@@ -60,7 +62,7 @@ describe('backlog refusals', () => {
     const { project, remote } = ro;
     const tip = ledgerTip(remote);
     for (const extra of [[], ['--decline']]) {
-      assert.equal(task(project, ['ready', 'DH-1', ...CH, ...extra], { as: 'claude:someone', fail: true }), 'task: claude:someone may not decide DH-1; only the PO (human:robert) or a delegate it recorded may\n');
+      assert.equal(refused(project, ['ready', 'DH-1', ...CH, ...extra], { as: 'claude:someone' }), 'task: claude:someone may not decide DH-1; only the PO (human:robert) or a delegate it recorded may\n');
     }
     assert.equal(ledgerTip(remote), tip);
   });
@@ -68,9 +70,9 @@ describe('backlog refusals', () => {
   test('an approval is refused with each unmet requirement while the task would not be READY, and the ledger does not move', () => {
     const { project, remote } = ro;
     const tip = ledgerTip(remote);
-    assert.equal(task(project, ['ready', 'DH-1', ...CH], { as: 'human:robert', fail: true }), 'task: DH-1 is not READY: no grill receipt\n');
+    assert.equal(refused(project, ['ready', 'DH-1', ...CH], { as: 'human:robert' }), 'task: DH-1 is not READY: no grill receipt\n');
     // DH-7 has two requirements unmet by the approval: its Grill's material finding is open and the task changed after the Grill.
-    const two = task(project, ['ready', 'DH-7', ...CH], { as: 'human:robert', fail: true });
+    const two = refused(project, ['ready', 'DH-7', ...CH], { as: 'human:robert' });
     assert.match(two, /^task: DH-7 is not READY: /);
     assert.match(two, /the current version differs from the grilled one and has no recheck/);
     assert.match(two, /unadjudicated material findings: .*#F1/);
@@ -85,7 +87,7 @@ describe('backlog refusals', () => {
       ['DH-4', 'DH-4 is a parent task; decide one of its children instead: DH-1'],
       ['DH-5', 'DH-5 is a parent task; decide one of its children instead: DH-6'],
     ]) {
-      for (const extra of [[], ['--decline']]) assert.equal(task(project, ['ready', id, ...CH, ...extra], { as: 'human:robert', fail: true }), `task: ${msg}\n`, id);
+      for (const extra of [[], ['--decline']]) assert.equal(refused(project, ['ready', id, ...CH, ...extra], { as: 'human:robert' }), `task: ${msg}\n`, id);
     }
     assert.equal(ledgerTip(remote), tip);
   });
@@ -144,8 +146,8 @@ describe('backlog refusals', () => {
 
   test('a claim refused for the implementer or for agents names its task', () => {
     const { project } = ro;
-    assert.equal(task(project, ['claim', 'DH-6'], { as: 'human:robert', fail: true }), 'task: DH-6: human:robert does not match implementer codex:w9\n');
-    assert.equal(task(project, ['claim', 'DH-10'], { as: 'human:robert', fail: true }), 'task: DH-10: this task is for agents\n');
+    assert.equal(refused(project, ['claim', 'DH-6'], { as: 'human:robert' }), 'task: DH-6: human:robert does not match implementer codex:w9\n');
+    assert.equal(refused(project, ['claim', 'DH-10'], { as: 'human:robert' }), 'task: DH-10: this task is for agents\n');
   });
 
   test('a PO decline is recorded whatever the requirements state; a later approval, once they are met, makes the task READY', () => {
@@ -233,6 +235,16 @@ test('next names why each unfinished task was passed over, for a claim, a depend
   assert.equal(lines.get('DH-5'), 'DH-5 paths overlap DH-2, claimed by codex:w2');
   assert.equal(lines.get('DH-10'), 'DH-10 is IDEA, not READY: no grill receipt');
   assert.equal(lines.size, 5);
+});
+
+// migrate cannot reach VERIFY (a legacy VERIFY derives READY), so the stage is set on the model: the same READY task
+// gets a line, and at VERIFY it gets none.
+test('a task at VERIFY or later gets no line from passedOver', () => {
+  const model = memoryModel({ 'DH-1': { stage: 'READY', paths: ['src/dh-1'] } });
+  assert.deepEqual(passedOver(model, actor('human:robert'), PARALLEL_DEFAULTS.exclusive).map((l) => l.id), ['DH-1']);
+  const derived = model.derived;
+  model.derived = (id) => ({ ...derived(id), stage: 'VERIFY' });
+  assert.deepEqual(passedOver(model, actor('human:robert'), PARALLEL_DEFAULTS.exclusive), []);
 });
 
 // The predates case and a PO approval by someone else cannot be reached through the command: the stage guard refuses the

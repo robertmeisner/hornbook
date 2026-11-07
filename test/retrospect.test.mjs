@@ -13,6 +13,7 @@ import {
   recordRefusal, safeCause,
 } from '../src/retrospect.mjs';
 import { LEASE_MARGIN_MS, judgeCause, judgementPath, leasePath } from '../components/backlog/lib/jev.mjs';
+import { SETTINGS_FILE, readRelease } from '../src/project.mjs';
 import { treeHash, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -563,6 +564,8 @@ function withRelease(p, improvement, extra = {}) {
   const dir = path.join(p, '.harness/releases/rel-1');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'marker.txt'), 'x\n');
+  // As build writes them: the hashed settings file and release.json carry the same setting, and the hash covers the file.
+  writeJson(path.join(dir, SETTINGS_FILE), { improvement, jev: extra.jev === true });
   writeJson(path.join(dir, 'release.json'), { id: 'rel-1', content: treeHash(dir), improvement, ...extra });
   writeJson(path.join(p, '.harness/active.json'), { release: 'rel-1', history: [] });
 }
@@ -665,4 +668,32 @@ test('a Jev call that throws, or a lease that does not read, settles as a fallba
   fs.mkdirSync(path.dirname(leasePath(project, 't2')), { recursive: true });
   fs.writeFileSync(leasePath(project, 't2'), '{"pending": tr');
   assert.deepEqual(judgeCause(project, 't2', { request: {}, ask: () => { throw new Error('asked'); } }), { judged: { fallback: true } });
+});
+
+test('a release whose release.json and hashed harness-settings.json disagree is a mismatch, whichever copy was changed', () => {
+  const p = project();
+  const dir = path.join(p, '.harness/releases/rel-1');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'marker.txt'), 'x\n');
+  writeJson(path.join(dir, SETTINGS_FILE), { improvement: { retrospective: 'always', file_to: 'project' }, jev: true });
+  // The content hash covers the settings file and not release.json, as readRelease computes it.
+  const content = treeHash(dir);
+  const release = (extra) => writeJson(path.join(dir, 'release.json'), { id: 'rel-1', content, ...extra });
+  const verdict = () => {
+    const found = readRelease(p, 'rel-1');
+    return found.mismatch ? 'mismatch' : found.release ? 'ok' : 'missing';
+  };
+  release({ improvement: { retrospective: 'always', file_to: 'project' }, jev: true });
+  assert.equal(verdict(), 'ok');
+  // release.json alone changed: the retrospective setting, then the Jev switch, then the setting dropped.
+  release({ improvement: { retrospective: 'off', file_to: 'project' }, jev: true });
+  assert.equal(verdict(), 'mismatch');
+  release({ improvement: { retrospective: 'always', file_to: 'project' }, jev: false });
+  assert.equal(verdict(), 'mismatch');
+  release({});
+  assert.equal(verdict(), 'mismatch');
+  // harness-settings.json alone changed: the content hash no longer matches.
+  release({ improvement: { retrospective: 'always', file_to: 'project' }, jev: true });
+  writeJson(path.join(dir, SETTINGS_FILE), { improvement: { retrospective: 'off', file_to: 'project' }, jev: true });
+  assert.equal(verdict(), 'mismatch');
 });

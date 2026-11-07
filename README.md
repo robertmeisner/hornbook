@@ -53,7 +53,7 @@ hb component add my-rules skills --local ./harness/my-skills
 hb component add their-plugin plugin --git owner/repo
 hb component disable read-guard
 hb component remove shunt
-hb component set ponytail source '{"type":"git","repo":"DietrichGebert/ponytail","constraint":"5"}'
+hb component set ponytail source '{"type":"git","repo":"DietrichGebert/ponytail","constraint":"5.3.3"}'
 ```
 
 Then build, validate and activate. In `harness.json` you can also set `checks`, `archon` (provider, model, effort) and project policy lines:
@@ -91,7 +91,7 @@ Instead of the file, `"modelSet": "<name>"` in `harness.json` picks one of four 
 
 ## Everyday commands
 
-To update the harness in one step (update pins, build, validate, activate only if valid):
+To re-resolve each component to its pin, build, validate and activate in one step (activation only if valid; a moved release is refused):
 
 ```bash
 hb upgrade
@@ -111,6 +111,19 @@ git push
 
 `hb validate` fails a release that pins no Archon tool and names the missing tool: "the release pins no Archon tool".
 
+For a tool (Archon or RTK) after a pin change, the check comes after activation, because the new binary must be installed first:
+
+```bash
+hb build --bump patch
+hb install .harness/build/my-project-0.2.1 --no-activate
+hb activate my-project-0.2.1
+hb sync
+hb doctor
+hb validate .harness/build/my-project-0.2.1
+```
+
+`hb sync`, not `hb tools`, because it also writes the machine-local entries such as the Codex RTK hook. The full order, with the release-notes step and the run check, is in [Keeping the harness up to date](docs/guide.md#keeping-the-harness-up-to-date).
+
 A release can be activated while runs are in flight: each run is checked against the release it started on, so the switch does not fail it.
 
 ```bash
@@ -121,7 +134,7 @@ hb doctor
 hb uninstall
 ```
 
-`hb update` re-resolves remote versions and prints the lock diff. `hb uninstall` removes harness-owned content, keeps files you edited and reports them, and leaves `harness.json` and the lock.
+`hb update` re-resolves each component to its pin, refuses a moved release for an exact pin, and prints the lock diff. A source without release tags takes an exact `commit`; a range in your own `harness.json` still moves within that range. `hb uninstall` removes harness-owned content, keeps files you edited and reports them, and leaves `harness.json` and the lock.
 
 `hb doctor` also lists the Archon projects whose folder is missing or lies in a temporary folder, the leftovers of probe and scratch runs, with the action for each: remove it in the Archon Web UI, and give the run that registered it its own `ARCHON_HOME`.
 

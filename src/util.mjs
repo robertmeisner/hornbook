@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 
 export const userHome = () => process.env.HB_HOME ?? os.homedir();
 export const storeDir = () => path.join(userHome(), '.dev-harness');
@@ -73,10 +74,14 @@ export function pruneEmptyDirs(root, rel) {
   }
 }
 
+const DEFAULTS = { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 };
+
 export function run(cmd, args, opts = {}) {
   const { allowFail, ...spawnOpts } = opts;
   // A console child opens a window on Windows unless the start hides it; the caller's option cannot turn that off (DH-152).
-  const res = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...spawnOpts, windowsHide: true });
+  const options = { ...DEFAULTS, ...spawnOpts, windowsHide: true };
+  // A timed call ends the process tree at its timeout (DH-154).
+  const res = spawnOpts.timeout === undefined ? spawnSync(cmd, args, { ...DEFAULTS, ...spawnOpts, windowsHide: true }) : runTimed(cmd, args, options);
   if (res.error && !allowFail) throw new Error(`${cmd}: ${res.error.message}`);
   if (res.status !== 0 && !allowFail) {
     throw new Error(`${cmd} ${args.join(' ')} exited ${res.status}: ${(res.stderr ?? '').trim().slice(-800)}`);

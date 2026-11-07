@@ -335,6 +335,17 @@ describe('stale entries', () => {
     assert.deepEqual(staleSafeDirectories([...files, inc]).map((r) => r.count).sort(), [1, 2]);
   });
 
+  test('a file included twice is read once: its stale entry counts once, and the repeat is not reported as a duplicate', () => {
+    const c = setup();
+    const gone = `${slash(ROOT_TMP)}/workspaces/_local/dev-harness/worktrees/hb/gone-twice`;
+    const inc = path.join(c.dir, 'inc.gitconfig');
+    fs.writeFileSync(inc, `[safe]\n\tdirectory = ${gone}\n`);
+    fs.writeFileSync(c.gitconfig, `[include]\n\tpath = "${slash(inc)}"\n[include]\n\tpath = "${slash(inc)}"\n`);
+    const files = personalFiles(c.env);
+    assert.deepEqual(staleSafeDirectories(files).map((r) => [r.origin, r.count]), [[slash(inc), 1]]);
+    assert.doesNotThrow(() => precheck(files));
+  });
+
   test('the answer is the same when GIT_CONFIG_GLOBAL is the harness, and the harness is never counted', () => {
     const missing = `${slash(ROOT_TMP)}/workspaces/_local/dev-harness/worktrees/hb/gone`;
     const c = setup({ 'home/.gitconfig': `[safe]\n\tdirectory = ${missing}\n` });

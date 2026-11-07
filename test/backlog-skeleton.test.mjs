@@ -210,6 +210,12 @@ describe('markerGaps', () => {
     assert.deepEqual(markerGaps(moved), [{ title: 'Description', missing: [end(D)] }, { title: 'Scope', missing: [begin(S)] }]);
   });
 
+  test('an END moved beneath a later section, with both Scope markers removed, still names Scope', () => {
+    const D = 'SECTION:DESCRIPTION';
+    const moved = without(without(full, begin(S)), end(S)).replace(`${end(D)}\n`, '').replace('## Implementation Notes', `${end(D)}\n\n## Implementation Notes`);
+    assert.deepEqual(markerGaps(moved), [{ title: 'Description', missing: [end(D)] }, { title: 'Scope', missing: [begin(S), end(S)] }]);
+  });
+
   test('a marker line moved under another heading is missing under its own heading', () => {
     const moved = without(without(full, begin(S)), end(S)).replace(`${end(E)}\n`, `${end(E)}\n${begin(S)}\n${end(S)}\n`);
     assert.deepEqual(markerGaps(moved), [{ title: 'Scope', missing: [begin(S), end(S)] }]);

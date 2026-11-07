@@ -70,7 +70,12 @@ function commandLine(pid) {
       return e.code === 'ENOENT' ? { gone: true } : { why: `/proc/${pid}/cmdline: ${e.code}` };
     }
   }
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if (-not $p) { exit 3 }; $p.CommandLine`], { encoding: 'utf8', windowsHide: true });
+  return psLine(`$p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if (-not $p) { exit 3 }; $p.CommandLine`);
+}
+// Runs a PowerShell script that ends 0 with a command line, or 3 when the query lists no such process. Errors stop the
+// script with another status, so a query that fails is never taken for a process that is gone (DH-166 F1).
+function psLine(script) {
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; ${script}`], { encoding: 'utf8', windowsHide: true });
   if (r.error) return { why: `PowerShell did not start: ${r.error.message}` };
   if (r.status === 3) return { gone: true };
   if (r.status !== 0) return { why: `the CIM query exited ${r.status}: ${r.stderr.trim()}` };
@@ -100,6 +105,13 @@ test('classify: a pid is gone only when it is not listed or its readable command
   assert.equal(classify({ why: 'its command line is empty' }, 'tok'), 'unknown');
   assert.equal(classify({ line: 'node check.cjs tok' }, 'tok'), 'running');
   assert.equal(classify({ line: 'other-program --flag' }, 'tok'), 'reused');
+});
+
+test('psLine: a query that fails is not taken for a process that is gone, though the script would otherwise exit 3', { skip: !WINDOWS && 'Windows only: the command line is read through PowerShell' }, () => {
+  // The error leaves $p empty, so without ErrorActionPreference Stop the script reaches exit 3, the code for an unlisted process.
+  const r = psLine('Write-Error "query failed"; if (-not $p) { exit 3 }');
+  assert.equal(r.gone, undefined);
+  assert.match(r.why, /query failed/);
 });
 
 describe('a check past its limit is ended and recorded as failed', () => {
@@ -142,7 +154,8 @@ describe('a check past its limit is ended and recorded as failed', () => {
   const pidsOf = (name) => ({ own: lines(`${prefix(name)}.own`), grandchild: lines(`${prefix(name)}.grandchild`) });
   const NAMES = ['tree', 'loop', 'leak', 'stubborn'];
   let first;
-  let seen = '';
+  // What each timed-out check's own process (and, on Windows, its grandchild) was doing when the next check started.
+  const seen = {};
   // Each process's identity, read the moment the gate returns (DH-166 F1): a process that ends later was not the gate's doing.
   const at = {};
 
@@ -152,7 +165,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     fs.writeFileSync(script, CHECK);
     git('init', '-q');
     fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n.archon/\n.harness/\n');
-    fs.writeFileSync(path.join(repo, SHARED, 'checks.json'), JSON.stringify({ tree: command(TREE, 'tree'), probe: command('probe', 'probe', 'tree'), loop: command('loop', 'loop'), leak: command('leak', 'leak'), stubborn: command('stubborn', 'stubborn'), marker: command('pass', 'marker') }));
+    fs.writeFileSync(path.join(repo, SHARED, 'checks.json'), JSON.stringify({ tree: command(TREE, 'tree'), probe: command('probe', 'probe', 'tree'), loop: command('loop', 'loop'), 'probe-loop': command('probe', 'probe-loop', 'loop'), leak: command('leak', 'leak'), stubborn: command('stubborn', 'stubborn'), 'probe-stubborn': command('probe', 'probe-stubborn', 'stubborn'), marker: command('pass', 'marker') }));
     fs.writeFileSync(path.join(repo, SHARED, 'identity.json'), JSON.stringify({ release: 'r1' }));
     fs.writeFileSync(path.join(repo, SHARED, 'check-limit.json'), JSON.stringify({ seconds: LIMIT }));
     git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
@@ -162,9 +175,12 @@ describe('a check past its limit is ended and recorded as failed', () => {
     at.loop = identity(last('loop', 'own'), token);
     at.stubborn = identity(last('stubborn', 'own'), token);
     at.grandchild = identity(last('tree', 'grandchild'), token);
-    // Without the probe's record the gate never reached the next check: its output says why.
-    if (!fs.existsSync(`${prefix('probe')}.seen`)) throw new Error(`the next check did not start (gate status ${first.status}, ${first.ms} ms):\n${first.stdout.slice(-1500)}\n${first.stderr.slice(-1500)}\nprobe log: ${fs.existsSync(path.join(out, 'check-probe.log')) ? fs.readFileSync(path.join(out, 'check-probe.log'), 'utf8') : 'none'}`);
-    seen = fs.readFileSync(`${prefix('probe')}.seen`, 'utf8');
+    // Each timed-out check is followed by a probe that records its own process when the next check starts (DH-166 F2).
+    // Without a probe's record the gate never reached that check: the gate's output says why.
+    for (const [name, probe] of [['tree', 'probe'], ['loop', 'probe-loop'], ['stubborn', 'probe-stubborn']]) {
+      if (!fs.existsSync(`${prefix(probe)}.seen`)) throw new Error(`the check after ${name} did not start (gate status ${first.status}, ${first.ms} ms):\n${first.stdout.slice(-1500)}\n${first.stderr.slice(-1500)}\n${probe} log: ${fs.existsSync(path.join(out, `check-${probe}.log`)) ? fs.readFileSync(path.join(out, `check-${probe}.log`), 'utf8') : 'none'}`);
+      seen[name] = fs.readFileSync(`${prefix(probe)}.seen`, 'utf8');
+    }
   });
 
   // Ends whatever this file started, by pid and token; a process that has already ended is skipped.
@@ -178,7 +194,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
   // The gate starts the next check only after the timed-out check's own process has exited (DH-166 F1): the probe reads
   // the state at its own start, before any wait.
   test('a1: the next check starts only after the timed-out check has ended, and its own process is gone when the gate returns', () => {
-    assert.match(seen, /^own gone$/m, `the next check started while the timed-out check ran:\n${seen}`);
+    assert.match(seen.tree, /^own gone$/m, `the next check started while the timed-out check ran:\n${seen.tree}`);
     assertEnded(at.tree, 'the check process');
   });
 
@@ -201,7 +217,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
   });
 
   test('a2: on Windows, a grandchild of a timed-out check is gone too, when the gate returns and when the next check starts', { skip: !WINDOWS && 'Linux: a child of a timed-out check keeps running until it ends or the run stops (DH-166 Open Questions; DH-160)' }, () => {
-    assert.match(seen, /^grandchild gone$/m, `the grandchild ran when the next check started:\n${seen}`);
+    assert.match(seen.tree, /^grandchild gone$/m, `the grandchild ran when the next check started:\n${seen.tree}`);
     assertEnded(at.grandchild, 'the grandchild');
   });
 
@@ -211,6 +227,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     assert.equal(loop.timedOut, true);
     assert.equal(loop.reason, LIMIT_TEXT);
     assert.match(fs.readFileSync(loop.log, 'utf8'), /^started$/m);
+    assert.match(seen.loop, /^own gone$/m, `the next check started while the looping check ran:\n${seen.loop}`);
     assertEnded(at.loop, 'the looping process');
   });
 
@@ -221,6 +238,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     assert.equal(stubborn.exitCode, null);
     assert.equal(stubborn.timedOut, true);
     assert.equal(stubborn.reason, LIMIT_TEXT);
+    assert.match(seen.stubborn, /^own gone$/m, `the next check started while the stubborn check ran:\n${seen.stubborn}`);
     assertEnded(at.stubborn, 'the stubborn check process');
   });
 

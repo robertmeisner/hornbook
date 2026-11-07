@@ -156,6 +156,15 @@ test('AC 7: RTK is exercised only when a counted step has a rewrite, and otherwi
   assert.equal(rtkRow(check(codexOnly)).exercised, 'no (no rewrite)');
 });
 
+test('R3: a completed Claude node with no session recorded is boundary unknown with no transcript, and a skipped one is not run', () => {
+  const noSession = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { plan: step('claude', ['plan-s']), implement: step('claude', [], 'fresh', null, 'completed'), 'fix-r2': step('claude', [], 'fresh', null, 'skipped') }) }, sessions: { 'plan-s': plan } });
+  const report = check(noSession);
+  const steps = report.evidence.find((e) => e.workflow === 'harness-task').steps;
+  assert.equal(steps.find((s) => s.node === 'implement').line, 'implement (claude): boundary unknown: no session recorded for a completed node.');
+  assert.equal(steps.find((s) => s.node === 'fix-r2').line, 'fix-r2 (claude): not run (skipped).');
+  assert.equal(rtkRow(report).exercised, 'no (no transcript)');
+});
+
 test('T1: a resumed step counts only its own records, a copied block in a mixed row is dropped, and copied hooks are not unmatched', () => {
   const step = check(base()).evidence.find((e) => e.workflow === 'harness-task').steps.find((s) => s.node === 'fix-r1');
   assert.equal(step.counts.shell, 2);

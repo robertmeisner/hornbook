@@ -59,7 +59,10 @@ function detachChildren() {
   fs.writeFileSync(file, `import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 const spawn = cp.spawn;
-cp.spawn = (command, args, options) => spawn(command, args, { ...options, detached: true, windowsHide: true });
+cp.spawn = function (command, args, options) {
+  options = { ...options, detached: true, windowsHide: true };
+  return spawn.call(this, command, args, options);
+};
 syncBuiltinESMExports();
 `);
   return ['--import', pathToFileURL(file).href];

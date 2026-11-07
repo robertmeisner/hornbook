@@ -160,6 +160,9 @@ describe('backlog refusals', () => {
     assert.match(line, /^DH-7 Task 7 \(unblocks 0, no priority, \d+\.\dk\)$/);
     assert.equal(hint, 'claim each task under its own --as name: hb task claim <id> --as <host>:<name>');
     assert.equal(extra, undefined);
+    // Beside a proposal, skipped keeps the claim check's own text; the id prefix is for claim and the no-task reasons only.
+    const json = task(project, ['next', '--parallel', '2', '--json']);
+    assert.equal(json.skipped.find((s) => s.id === 'DH-6').reason, 'a pool agent does not match implementer codex:w9');
   });
 
   test('next --parallel with nothing proposed gives the reason and each line; a task that only missed the cap reads "has no free slot"', () => {

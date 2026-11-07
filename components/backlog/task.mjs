@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
-import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathHolders, proposalOrder, proposeSet, refuse } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathHolders, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
@@ -1054,7 +1054,8 @@ function proposeParallel(opts) {
 function claimPlan(model, id, actor, settings) {
   const t = task(model, id);
   const d = model.derived(id);
-  const shared = claimChecks(model, t, actor, pathHolders(model), settings.exclusive);
+  let shared;
+  try { shared = claimChecks(model, t, actor, pathHolders(model), settings.exclusive); } catch (e) { if (e.refusal) throw refuse(withId(id, e.message)); throw e; }
   const current = d.claim;
   const paths = t.meta.paths ?? [];
   const branch = `hb/task/${id}`;

@@ -206,8 +206,8 @@ export function claimChecks(model, t, actor, holders, exclusive) {
     for (const p of o.shared) shared.push({ path: p, with: h.id });
   }
   const who = actor?.id ?? 'a pool agent';
-  if (!current && !['pool:any', 'pool:agents'].includes(t.meta.implementer) && !(actor && t.meta.implementer.split(',').map((s) => s.trim()).includes(actor.id))) throw refuse(`${id}: ${who} does not match implementer ${t.meta.implementer}`);
-  if (!current && t.meta.implementer === 'pool:agents' && actor?.kind === 'human') throw refuse(`${id}: this task is for agents`);
+  if (!current && !['pool:any', 'pool:agents'].includes(t.meta.implementer) && !(actor && t.meta.implementer.split(',').map((s) => s.trim()).includes(actor.id))) throw refuse(`${who} does not match implementer ${t.meta.implementer}`);
+  if (!current && t.meta.implementer === 'pool:agents' && actor?.kind === 'human') throw refuse('this task is for agents');
   return shared;
 }
 
@@ -286,7 +286,8 @@ export function proposeSet(model, actor, n, { max, exclusive }) {
   return { max, inFlight, free, reason, tasks, skipped: tasks.length ? skipped : passedOver(model, actor, exclusive, { capped: true }) };
 }
 
-const withId = (id, msg) => (msg.startsWith(`${id} `) || msg.startsWith(`${id}:`) ? msg : `${id}: ${msg}`);
+// A refusal names its task: claim and the reason lines print it with the id first; skipped in a proposal keeps its own text.
+export const withId = (id, msg) => (msg.startsWith(`${id} `) || msg.startsWith(`${id}:`) ? msg : `${id}: ${msg}`);
 
 // Why each unfinished task (before VERIFY) was not picked, in proposal order: { id, reason }, the reason starting with the
 // id. A READY task that passed every check gets 'no free slot' when the cap is full. Runs only when nothing is picked.

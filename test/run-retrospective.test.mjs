@@ -66,6 +66,14 @@ function archon() {
   if (require('path').basename(process.argv[1] ?? '') === 'project') { fs.writeSync(1, '{"projects":[]}'); process.exit(0); }
   fs.writeSync(1, sub === 'get' ? fs.readFileSync(process.env.HB_TEST_DETAIL, 'utf8') : JSON.stringify({ runs: [] }));
   process.exit(0);
+}
+if (process.env.HB_TEST_STOP_TASK) {
+  // The filing call answers as a stopped process does: no exit status and no output. Every other call runs as it would.
+  const cp = require('child_process');
+  const real = cp.spawnSync;
+  cp.spawnSync = (cmd, args, opts) => (String(args?.[0]).endsWith('task.mjs') && args[1] === 'improvement'
+    ? { pid: 0, output: [], status: null, signal: 'SIGTERM', stdout: '', stderr: '' } : real(cmd, args, opts));
+  require('module').syncBuiltinESMExports();
 }`);
   fake = { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
   return fake;
@@ -186,6 +194,18 @@ test('a stalled task script ends its filing through the production filer: the bo
   assert.equal(seen.task, 'improvement', 'the seam saw the filing call, not a record call');
   assert.equal(seen.lock, 'free');
   assert.equal(out.retrospective.line, 'retrospective: failed: slow-step:harness-check:implement: task improvement: stopped before it finished');
+});
+
+test('a stopped task script ends the filing in the CLI too: the passed run keeps its verdict and exit status 0, and the stop is printed', () => {
+  // The stand-in Archon's shim stops the filing call (no clock, no timer); the production filer and hb run's exit code do the rest.
+  const s = stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' } });
+  const stalled = checkRun(s, { HB_TEST_STOP_TASK: '1' });
+  const summary = JSON.parse(stalled.stdout);
+  assert.equal(summary.verdict, 'passed', stalled.stderr);
+  assert.equal(stalled.status, 0, stalled.stderr);
+  assert.equal(summary.retrospective.line, 'retrospective: failed: slow-step:harness-check:implement: task improvement: stopped before it finished');
+  assert.ok(stalled.stderr.includes(summary.retrospective.line));
+  assert.deepEqual(calls(s.p).filter((a) => a[0] === 'improvement'), []); // the stop came from the filer's process result, not the stub
 });
 
 test('the filing bound is the Jev timeout plus five minutes, or HB_RETRO_TIMEOUT_MS when it is set', () => {
@@ -318,6 +338,15 @@ test('preflight refusals carry their code and runWorkflow records them, rethrowi
   writeJson(path.join(p, '.harness/stub.json'), { status: { id: 'DH-1', claim: null }, improvement: { filed: true, task: 'DH-9' } });
   assert.equal((await thrown(() => runWorkflow(p, 'harness-task', '', opts))).refusal, 'claim-missing');
   assert.ok(fs.readFileSync(path.join(p, '.harness/friction.jsonl'), 'utf8').includes('refusal:claim-missing'));
+});
+
+test('a run whose active release has no release.json throws the read error untagged and records nothing', async () => {
+  const p = staleProject();
+  fs.rmSync(path.join(p, '.harness/releases/rel-1/release.json'));
+  const err = await thrown(() => runWorkflow(p, 'harness-groom', 'x', {}));
+  assert.equal(err.refusal, undefined);
+  assert.match(err.message, /^ENOENT: .*release.json/);
+  assert.ok(!fs.existsSync(path.join(p, '.harness/friction.jsonl')));
 });
 
 test('checkTaskBranch tags only its release-mismatch refusal: a project with no active harness throws untagged', () => {

@@ -12,10 +12,9 @@ import { improvementAnswers, improvementRequest, judgementPath, leasePath } from
 const STUB = path.join(import.meta.dirname, 'fixtures/jev/stub.mjs');
 const AS = 'hb:retrospective';
 
-// Ends one call's whole process tree, then waits a bounded time for the call to close. On Windows taskkill /T takes the
-// descendants (the Jev launcher, Git) down with the call; elsewhere the call is its own process group, which is signalled.
-// The wait is bounded so a stuck call cannot hang the test, and it returns at once when the call has already exited.
-const CLEANUP_MS = 20_000;
+// Ends one call's whole process tree, then waits for the call to close. On Windows taskkill /T takes the descendants (the Jev
+// launcher, Git) down with the call; elsewhere the call is its own process group, which is signalled. The wait has no timer: a
+// call that survives its kill holds the test until the test runner ends it.
 function endTree(call) {
   const { child } = call;
   if (child.exitCode === null && child.signalCode === null) {
@@ -24,10 +23,7 @@ function endTree(call) {
       else process.kill(-child.pid, 'SIGKILL');
     } catch { /* the call or its group has already gone */ }
   }
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, CLEANUP_MS);
-    call.exited.then(() => { clearTimeout(timer); resolve(); });
-  });
+  return call.exited;
 }
 
 // A ledger with 41 open IDEA tasks, DH-1 to DH-41, pushed as one commit holding the files hb task init writes; init

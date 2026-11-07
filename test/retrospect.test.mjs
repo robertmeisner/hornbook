@@ -477,7 +477,7 @@ test('an interrupted attempt leaves its claim and its pending judgement: the ret
     + `{ findings: ${JSON.stringify([gateFinding])}, config: ${JSON.stringify(always)}, jev: true, runTask: () => {
       const f = ${JSON.stringify(leasePath(p, 'final-gate-failed'))};
       require('fs').mkdirSync(require('path').dirname(f), { recursive: true });
-      require('fs').writeFileSync(f, JSON.stringify({ pending: true, pid: process.pid, at: new Date().toISOString(), until: new Date(Date.now() + 600000).toISOString() }));
+      require('fs').writeFileSync(f, JSON.stringify({ pending: true, pid: process.pid, at: new Date().toISOString(), until: '2099-01-01T00:00:00.000Z' }));
       process.exit(3);
     } }))`;
   assert.equal(spawnSync(process.execPath, ['-e', script]).status, 3);

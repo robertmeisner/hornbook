@@ -12,8 +12,8 @@ import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, pathHolders, proposalOrder, proposeSet, refuse } from './lib/groom.mjs';
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
+import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
-import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, requestSize } from './lib/jev.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
@@ -53,7 +53,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
     const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun'].includes(key)) { opts[key] = true; continue; }
+    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge'].includes(key)) { opts[key] = true; continue; }
     const value = argv[++i];
     if (value === undefined) throw new Error(`${a} needs a value`);
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
@@ -306,6 +306,58 @@ const linkText = (d) => [
 ].map((l) => `${l}\n`).join('');
 const gateText = (d) => d.gates.map((g) => `  ${g.ok ? 'ok  ' : 'todo'} ${g.into}${g.legacy ? ' (legacy, unverified)' : ''}${g.reasons.length ? `: ${g.reasons.join('; ')}` : ''}`).join('\n');
 
+// A new IDEA task with the next id and ordinal: { id, change: [file, content] }.
+function newIdea(model, { title, description = '', labels = [], ordinal }) {
+  const prefix = model.config.task_prefix ?? 'TASK';
+  const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
+  const id = `${prefix}-${Math.max(0, ...ids) + 1}`;
+  const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
+  const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels, dependencies: [],
+    ordinal: ordinal ? Number(ordinal) : Math.max(0, ...ordinals) + 1, po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
+  return { id, change: [`tasks/${taskFileName(id, title)}`, renderTask(meta, { description, acceptance: [], dod: [] })] };
+}
+
+// One line added to a task's Implementation Notes; the notes are not normative, so the version stays.
+function appendNote(raw, line) {
+  const text = raw.replace(/\r\n?/g, '\n');
+  const begin = '<!-- SECTION:NOTES:BEGIN -->';
+  const end = '<!-- SECTION:NOTES:END -->';
+  const a = text.indexOf(begin);
+  const b = a < 0 ? -1 : text.indexOf(end, a);
+  if (b < 0) return `${text.replace(/\n*$/, '\n')}\n## Implementation Notes\n\n${begin}\n${line}\n${end}\n`;
+  const before = text.slice(0, b);
+  return `${before}${before.endsWith('\n') ? '' : '\n'}${line}\n${text.slice(b)}`;
+}
+
+// Test seam, unset in every real run: HB_JEV_HOLD lists the points where a command stops ("lease", before it publishes its
+// lease; "ask", before it calls Jev). At each listed point it says so on stderr and blocks reading its stdin until a newline
+// or the end of stdin, so a test releases each call at a point it has seen. Nothing here waits on time.
+function holdAt(env, point) {
+  if (!(env.HB_JEV_HOLD ?? '').split(',').includes(point)) return;
+  process.stderr.write(`hold: ${point}\n`);
+  const byte = Buffer.alloc(1);
+  while (fs.readSync(0, byte, 0, 1, null) === 1 && byte[0] !== 0x0a);
+}
+
+// Calls Jev with one request; { ok, cause } or Jev's answer. Nothing is written but a temporary request file.
+function askJev(request, route = 'decide') {
+  const size = requestSize(request);
+  if (size > MAX_REQUEST_CHARS) return { ok: false, cause: `the request is ${size} characters, over the limit of ${MAX_REQUEST_CHARS}` };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-jev-'));
+  try {
+    const file = path.join(dir, 'request.json');
+    fs.writeFileSync(file, `${JSON.stringify(request, null, 2)}\n`);
+    return callJev(route, file, call.env);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Open tasks in ordinal order: not done, not paused and not superseded.
+const openTasks = (model) => byOrdinal(model).filter((t) => {
+  const d = model.derived(t.id);
+  return d.stage !== 'DONE' && !['PAUSED', 'SUPERSEDED'].includes(d.condition);
+});
 // --- optimisation log: the rules are in lib/optimisation.mjs; each write is one ledger commit that appends one line ---
 
 // The half-life the active release installed beside this script, or the default when it has none.
@@ -447,16 +499,85 @@ const commands = {
     if (!title) throw new Error('usage: new <title> --as <actor>');
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
-      const prefix = model.config.task_prefix ?? 'TASK';
-      const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
-      const n = Math.max(0, ...ids) + 1;
-      const id = `${prefix}-${n}`;
-      const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
-      const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [],
-        ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
-      return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderTask(meta, { description: opts.description ?? '', acceptance: [], dod: [] })]] };
+      const { id, change } = newIdea(model, { title, description: opts.description ?? '', ordinal: opts.ordinal });
+      return { message: `New ${id}`, result: id, changes: [change] };
     });
     print(opts, { id: res.result, ledger: res.commit }, `created ${res.result}`);
+  },
+
+  // An improvement idea filed by the retrospective, at most one open per cause or title.
+  improvement(opts) {
+    // The evidence policy applies to every improvement: no secret, absolute path or e-mail address reaches the ledger or Jev.
+    const title = oneLine(opts.title);
+    const cause = oneLine(opts.cause);
+    if (!title || !opts.body || !cause) throw new Error('usage: improvement --title T --body FILE --cause C [--run IDS] [--judge] --as A [--json]');
+    const actor = makeActor(opts, call.env);
+    const text = scrub(fs.readFileSync(path.resolve(call.cwd, opts.body), 'utf8')).replace(/\r\n?/g, '\n').trim();
+    const line = `Cause: ${cause}`;
+    const description = text.split('\n').includes(line) ? text : `${text}\n\n${line}`;
+    const runs = String(opts.run ?? '').split(',').filter(Boolean);
+    const reply = (data) => print(opts, data, data.filed ? `filed ${data.task}` : `not filed (${data.reason}${data.task ? ` ${data.task}` : ''})`);
+    // The check is exact and covers every open task; only Jev's choice is limited to the first 40.
+    const duplicate = (model) => openTasks(model).find((t) => [].concat(t.meta.labels ?? []).includes('improvement')
+      && (t.sections.description.split('\n').includes(line) || t.meta.title === title));
+    const model = load(opts);
+    const dup = duplicate(model);
+    if (dup) return reply({ filed: false, reason: 'duplicate', task: dup.id });
+    let jevFallback;
+    if (opts.judge) {
+      // Jev is asked once per cause, through judgeCause (lib/jev.mjs): a lease is published before the call and the answer,
+      // or a fallback, is published once after it, before the ledger write. A cause whose lease is in flight reports judging
+      // and changes nothing. A lease whose process has ended may have been answered before the interruption, so it settles
+      // as a fallback and is not asked again. A call that fails before the lease leaves nothing, so the next attempt is judged.
+      const timeoutMs = timeoutFrom(call.env); // a bad timeout fails the call here, before any lease is written
+      const open = openTasks(model).slice(0, 40).map((t) => ({ id: t.id, title: oneLine(t.meta.title) }));
+      const { request } = improvementRequest({ idea: { title, cause, text: description }, open });
+      const res = judgeCause(call.project, cause, {
+        request,
+        timeoutMs,
+        beforePublish: () => holdAt(call.env, 'lease'),
+        ask: () => {
+          holdAt(call.env, 'ask');
+          const r = askJev(request);
+          const ans = r.ok ? improvementAnswers(r.decisions, request.questions) : null;
+          return ans ? { verdict: ans.verdict, task: ans.task } : null;
+        },
+      });
+      if (res.inFlight) return reply({ filed: false, reason: 'judging' });
+      const judged = res.judged;
+      if (judged.fallback) jevFallback = 'jev-fallback';
+      else if (judged.verdict !== 'harness' || judged.task) return reply({ filed: false, reason: 'judged-task', task: judged.task });
+    }
+    let raced = null;
+    const res = write(opts, actor, (m) => {
+      raced = duplicate(m)?.id ?? null;
+      if (raced) return null;
+      const { id, change } = newIdea(m, { title, description, labels: ['improvement'] });
+      return { message: `Improvement ${id}: ${cause}`, result: id, changes: [change] };
+    });
+    if (raced) return reply({ filed: false, reason: 'duplicate', task: raced });
+    reply({ filed: true, task: res.result, ledger: res.commit, runs, ...(jevFallback && { jevFallback }) });
+  },
+
+  // A lesson: one dated line in a task's Implementation Notes, or a new improvement idea without --task.
+  lesson(opts) {
+    const text = scrub(opts._.join(' ')).replace(/\s+/g, ' ').trim();
+    if (!text) throw new Error('usage: lesson <text> [--task ID] --as A');
+    const actor = makeActor(opts, call.env);
+    if (!opts.task) {
+      const res = write(opts, actor, (model) => {
+        const { id, change } = newIdea(model, { title: text.length > 80 ? `${text.slice(0, 77)}...` : text, description: text, labels: ['improvement'] });
+        return { message: `Lesson ${id}`, result: id, changes: [change] };
+      });
+      return print(opts, { id: res.result, created: true, ledger: res.commit }, `created ${res.result}`);
+    }
+    const id = opts.task;
+    const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      return { message: `Lesson for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: ${text}`)]] };
+    });
+    print(opts, { id, version: res.result, ledger: res.commit }, `noted on ${id}`);
   },
 
   save(opts) {
@@ -1109,6 +1230,10 @@ function rewrites() {
 const HELP = `usage: task.mjs <command> [args]
   init [--prefix DH] [--adopt]         create or adopt the ledger and the backlog/ checkout
   new <title> | save <id>              add a task; commit your edit of backlog/tasks/<file>
+  lesson <text> [--task ID]            add a dated line to a task's Implementation Notes (version and stage stay),
+                                       or, without --task, create an IDEA labelled improvement
+  improvement --title T --body FILE --cause C [--run IDS] [--judge]
+                                       file an improvement IDEA unless one with that cause or title is open
   list | show <id> | status <id>       read; add --json for deterministic output, --now <iso>, --ref <ref>
   groom [<id>] | who | history [--actor A] [--task T] | verify
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger

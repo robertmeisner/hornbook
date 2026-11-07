@@ -6,6 +6,7 @@ import { LOCK, loadManifest, readProjectManifest, writeProjectManifest } from '.
 import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels } from './models.mjs';
+import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide, usageBlock } from './guide.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
@@ -392,7 +393,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
 }
 
 // guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
-export async function buildRelease(dir, { bump, outDir, recovery = false, guideSources } = {}) {
+export async function buildRelease(dir, { bump, outDir, recovery = false, legacy = false, guideSources } = {}) {
   // Validates first, so a refused build leaves harness.json as it was.
   if (bump) { loadManifest(dir); bumpVersion(dir, bump); }
   const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
@@ -466,6 +467,14 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, guideS
 
   // In every release, before the hashes, so changing any limit changes the release.
   writeJson(path.join(tmp, LIMITS_FILE), limits);
+  // The Jev switch is the configured one, in release.json and in the settings file. The marker, which jev-check reads, is written
+  // for every Jev release; the legacy layout (recoverRelease's second try) writes it only with a workflows component, as releases
+  // built before this did, so their content hashes the same.
+  const jev = manifest.jev === true;
+  // The settings file hashes the retrospective setting and the Jev switch, Jev off included, so release.json cannot change either
+  // unseen. The legacy layout (recoverRelease's second try) writes it only when the manifest sets an improvement, as before.
+  if (!legacy || manifest.improvement !== undefined) writeJson(path.join(tmp, SETTINGS_FILE), { improvement: manifest.improvement ?? null, jev });
+  if (jev && (workflows || !legacy)) writeJson(path.join(tmp, JEV_MARKER), { enabled: true });
   // Only with pins: a base that moves changes this file, so it changes the release, even when no installed file does.
   if (lock.bases) writeJson(path.join(tmp, BASES_FILE), lock.bases);
   const builder = builderIdentity();
@@ -498,8 +507,6 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, guideS
       release: id, lockFingerprint: lock.fingerprint, provider: manifest.archon.provider,
       model: manifest.archon.model, effort: manifest.archon.effort, ...(modelSource && { modelSource }),
     });
-    // The installed marker that tells `hb task jev-check` this project turned Jev on.
-    if (manifest.jev === true) writeJson(path.join(tmp, 'archon/harness/.shared/jev.json'), { enabled: true });
     ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, {
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
       releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
@@ -526,6 +533,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, guideS
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
     components, plugins, skills, tools, gates, sessions, sessionFallbacks, agents, backlog,
+    improvement: manifest.improvement ?? null, jev,
     archon: models ? { ...manifest.archon, models, modelSource, providers: [...new Set([manifest.archon.provider, ...Object.values(models).flatMap((w) => Object.values(w).map((m) => m.provider))])] } : manifest.archon,
   });
   const source = { ...(modelSource && { modelSource }), ...(modelSetIgnored && { modelSetIgnored }) };
@@ -534,6 +542,9 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, guideS
     // The stored folder is never rewritten, because runs verify against it. Newer guide documents are reported, not copied in.
     const guideDiffers = existing.content === content && !sameGuide(tmp, out);
     fs.rmSync(tmp, { recursive: true, force: true });
+    // The setting is checked first, so a rebuild with another setting gets the setting message; the content differs by it too.
+    const sameSetting = JSON.stringify(existing.improvement ?? null) === JSON.stringify(manifest.improvement ?? null) && (existing.jev === true) === jev;
+    if (!sameSetting) throw new Error(`${id} already exists with a different improvement or jev setting; bump the version`);
     if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
     return { id, dir: out, diff, unchanged: true, guideDiffers, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };
   }
@@ -562,12 +573,20 @@ export async function recoverRelease(project) {
   if (!active.release || exists(path.join(project, '.harness/releases', active.release))) return false;
   if (!active.content) throw new Error('active release has no content hash; reinstall it');
   const saved = readJson(path.join(project, LOCK));
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-recovery-'));
-  try {
-    const result = await buildRelease(project, { outDir: temp, recovery: true });
+  const temps = [];
+  // A rebuild in its own temp folder: its result when its content and lock are the recorded ones, otherwise null.
+  const rebuild = async (legacy) => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-recovery-'));
+    temps.push(temp);
+    const result = await buildRelease(project, { outDir: temp, recovery: true, legacy });
     const release = readJson(path.join(result.dir, 'release.json'));
     const rebuiltLock = readJson(path.join(result.dir, LOCK));
-    if (result.id !== active.release || release.content !== active.content || JSON.stringify(saved) !== JSON.stringify(rebuiltLock)) throw new Error('rebuilt release content or lock mismatch');
+    return result.id === active.release && release.content === active.content && JSON.stringify(saved) === JSON.stringify(rebuiltLock) ? result : null;
+  };
+  try {
+    // The current layout first; then the legacy one, for a release built before the marker was written for every Jev project.
+    const result = (await rebuild(false)) ?? (await rebuild(true));
+    if (!result) throw new Error('rebuilt release content or lock mismatch');
     const dest = path.join(project, '.harness/releases', active.release);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const staging = fs.mkdtempSync(path.join(path.dirname(dest), '.rebuild-'));
@@ -576,7 +595,7 @@ export async function recoverRelease(project) {
       fs.renameSync(staging, dest);
     } finally { fs.rmSync(staging, { recursive: true, force: true }); }
     return true;
-  } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+  } finally { for (const temp of temps) fs.rmSync(temp, { recursive: true, force: true }); }
 }
 
 export function bumpVersion(dir, part) {

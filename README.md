@@ -44,6 +44,8 @@ Teammates install `hb`, clone, and run `hb sync`. It rebuilds the release that m
 
 On one machine, Archon registers one clone per remote. A second clone needs its own `ARCHON_HOME`. A probe, scratch or test run that starts Archon sets its own `ARCHON_HOME` too, because the project it registers would otherwise show in your Archon Web UI. `hb run` blocks a run that registers a project while it goes, and `hb doctor` lists the projects left behind; [Archon projects and probes](docs/guide.md#archon-projects-and-probes) has the details.
 
+For a repository that already has code, its own tests and AI settings, see [Adding it to a project that already has code](docs/guide.md#adding-it-to-a-project-that-already-has-code).
+
 ## Extend it
 
 Your own skills, rules and instructions keep working as they are, so anything in `.claude/`, `.agents/`, `AGENTS.md` or `CLAUDE.md` stays yours. To add something to the harness itself:

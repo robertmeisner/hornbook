@@ -83,8 +83,10 @@ export function pipedKind(original, updated) {
   return changed === pairs.length ? 'fully' : 'partly';
 }
 
+const SAFE_SKILL = /^[A-Za-z0-9._-]{1,64}$/;
+
 // Counts over one node's own records. Each tool call counts once by its id, however many later records repeat it.
-export function countStep(rows, skills = []) {
+export function countStep(rows) {
   const counts = { shell: 0, rewritten: 0, piped: 0, rewrittenPart: 0, partly: 0, fully: 0, raw: 0, alignmentUnknown: 0, unmatchedHook: 0, unreadableHook: 0, skills: [], otherSkillCalls: 0 };
   const bash = new Map();
   const owned = new Set();
@@ -126,8 +128,9 @@ export function countStep(rows, skills = []) {
       else counts.fully++;
     }
   }
+  // A name is shown only in its plain form; any other Skill input is counted, never echoed.
   for (const name of skillCalls.values()) {
-    if (!skills.includes(name)) counts.otherSkillCalls++;
+    if (!SAFE_SKILL.test(name)) counts.otherSkillCalls++;
     else if (!counts.skills.includes(name)) counts.skills.push(name);
   }
   counts.skills.sort();
@@ -135,22 +138,23 @@ export function countStep(rows, skills = []) {
 }
 
 // Reads every session of a node, labelled for its warnings; a missing or unreadable one makes the whole node unreadable.
-// The first problem is returned. Warnings name the transcript by its label, never by session id.
+// The first problem is returned, and the count of skipped lines. Warnings name the transcript by its label, never by session id.
 function readSessions(ids, folder, warnings, label) {
   let rows = [];
   let problem = null;
+  let skipped = 0;
   for (const id of ids) {
     const t = readTranscript(folder, id);
     if (t.problem) { warnings.push(`${label} is ${t.problem}`); problem ??= t.problem; continue; }
-    if (t.skipped) warnings.push(`${t.skipped} unreadable line(s) skipped in the ${label}`);
+    if (t.skipped) { warnings.push(`${t.skipped} unreadable line(s) skipped in the ${label}`); skipped += t.skipped; }
     rows = rows.concat(t.rows);
   }
-  return problem ? { problem } : { rows };
+  return problem ? { problem } : { rows, skipped };
 }
 
 // One Claude step. Its boundary is known only when its own records can be told apart: a fresh session's are all its own, and
 // a resumed session's are those left after its source node's records are removed.
-export function stepRead(nodeId, steps, folder, skills) {
+export function stepRead(nodeId, steps, folder) {
   const step = steps[nodeId];
   const warnings = [];
   const base = { node: nodeId, provider: step.provider, warnings };
@@ -163,11 +167,13 @@ export function stepRead(nodeId, steps, folder, skills) {
     if (!from?.sessionIds?.length) return unknown('source-unrecorded', 'source node not recorded');
     const src = readSessions(from.sessionIds, folder, warnings, `source transcript of ${step.resumeFrom}`);
     if (src.problem) return unknown('source-missing', `source transcript of ${step.resumeFrom} is ${src.problem}`);
+    // A skipped source line may hold a record the resumed session copied, so the copies cannot be told apart.
+    if (src.skipped) return unknown('source-incomplete', `source transcript of ${step.resumeFrom} has unreadable lines`);
     source = { uuids: new Set(src.rows.map((r) => r.uuid).filter(Boolean)), toolIds: new Set(src.rows.flatMap(toolIdsOf)) };
   } else if (step.origin !== 'fresh') return unknown('origin-unrecorded', `session origin is ${step.origin}`);
   const own = readSessions(step.sessionIds, folder, warnings, 'transcript');
   if (own.problem) return unknown('transcript-missing', `transcript ${own.problem}`);
-  return { ...base, boundary: 'known', counts: countStep(ownRows(own.rows, source), skills) };
+  return { ...base, boundary: 'known', counts: countStep(ownRows(own.rows, source)) };
 }
 
 // The current verdict of a run is the verdict of its last line in file order that carries one.
@@ -209,7 +215,7 @@ export function readRunRecord(artifacts) {
 export const NO_PASSED = 'no passed run on this release';
 
 // One workflow's evidence: a problem with no step lines, or the run and its step reads. Never falls back to an older run.
-export function workflowEvidence({ workflow, release, lines, malformed, home, skills }) {
+export function workflowEvidence({ workflow, release, lines, malformed, home }) {
   if (malformed) return { workflow, problem: `runs.jsonl has ${malformed} unreadable line(s); the latest passed run cannot be told` };
   const line = latestPassed(lines, release, workflow);
   if (!line) return { workflow, problem: NO_PASSED };
@@ -218,7 +224,7 @@ export function workflowEvidence({ workflow, release, lines, malformed, home, sk
   if (record.run !== line.run || record.verdict !== 'passed') return { workflow, run: line.run, problem: 'run record disagrees' };
   if (!record.steps) return { workflow, run: line.run, problem: 'no step records (verified before this change)' };
   const folder = record.workingPath ? transcriptFolder(record.workingPath, home) : null;
-  return { workflow, run: line.run, at: line.at, steps: Object.keys(record.steps).map((n) => stepRead(n, record.steps, folder, skills)) };
+  return { workflow, run: line.run, at: line.at, steps: Object.keys(record.steps).map((n) => stepRead(n, record.steps, folder)) };
 }
 
 // RTK counts as exercised only when a counted step has a rewrite; otherwise the first reason that holds, in this order.

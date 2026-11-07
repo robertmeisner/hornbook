@@ -72,11 +72,17 @@ function testConcurrencyOf(text) {
 // one stream is ended and fails.
 const OUTPUT_CAP = 1 << 28;
 let running = null;
+// The options for ending running. The Jev launcher is in its own group, so the gate ends it with a shorter grace than the
+// caller's 3 s: the caller's group kill would otherwise stop the gate while it still waits for the launcher (DH-154).
+// shortcut: a fixed 1 s, upgrade if a launcher needs longer than that to stop after SIGTERM.
+let runningGrace = {};
+const JEV_GRACE = { graceMs: 1000 };
 let stopped = null;
 function runCheck(command, env) {
   return new Promise((resolve) => {
     const child = spawn(command, [], { shell: true, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env });
     running = child;
+    runningGrace = {};
     const parts = { stdout: [], stderr: [] };
     const size = { stdout: 0, stderr: 0 };
     let capped = null;
@@ -103,7 +109,7 @@ function runCheck(command, env) {
 function stopGate(signal) {
   if (stopped) return;
   stopped = signal;
-  (running ? endTree(running) : Promise.resolve()).then(() => process.exit(128 + os.constants.signals[signal]));
+  (running ? endTree(running, runningGrace) : Promise.resolve()).then(() => process.exit(128 + os.constants.signals[signal]));
 }
 
 // Installs the stop handlers until the returned function is called.
@@ -548,7 +554,7 @@ async function jevStep(outDir) {
       }
       return { receipt: f.receipt, finding: f.finding, severity: f.severity, text: f.text, cites };
     });
-    const outcome = await J.askAdjudicationAsync({ task, findings: input, dir, env: process.env, stopOnReview: true, progress, track: (c) => { running = c; } });
+    const outcome = await J.askAdjudicationAsync({ task, findings: input, dir, env: process.env, stopOnReview: true, progress, track: (c) => { running = c; runningGrace = JEV_GRACE; } });
     // A stop ends the launcher and exits the gate; nothing is written after it.
     if (stopped) return;
     if (!outcome.ok) return fallback(outcome.cause);

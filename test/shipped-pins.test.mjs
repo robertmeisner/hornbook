@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test, { after, before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { lockProject } from '../src/build.mjs';
@@ -88,6 +89,14 @@ function localOnly(profile) {
   for (const [id, c] of Object.entries(profile.components)) if (c.source.type !== 'local') delete profile.components[id];
   delete profile.components.workflows.shared;
 }
+
+// Runs upgrade from a builder copy with a validator that passes; argv: the copy's upgrade module URL, the project folder.
+const UPGRADE_SCRIPT = `
+const [src, project] = process.argv.slice(1);
+const { upgrade } = await import(src);
+const r = await upgrade(project, { bump: 'minor', activateNow: false, validate: () => ({ ok: true, results: [] }) });
+console.log(JSON.stringify(r));
+`;
 
 const run = (copy, project, args) => spawnSync(process.execPath, [path.join(copy, 'bin/hb.mjs'), ...args, '--project', project], { encoding: 'utf8' });
 
@@ -261,8 +270,15 @@ test('an exact pin stays at its version under update and upgrade when a newer re
   const update = run(copy, dir, ['update']);
   assert.equal(update.status, 0, update.stderr);
   assert.deepEqual(JSON.parse(update.stdout).changes, []);
-  const upgrade = run(copy, dir, ['upgrade', '--json']);
-  assert.deepEqual(JSON.parse(upgrade.stdout).lockDiff, []);
+  // The real validator needs an installed Archon, which this fixture lacks, so the copy's upgrade runs with a passing validator.
+  const up = spawnSync(process.execPath, ['--input-type=module', '-e', UPGRADE_SCRIPT, pathToFileURL(path.join(copy, 'src/upgrade.mjs')).href, dir], { encoding: 'utf8' });
+  assert.equal(up.status, 0, up.stderr);
+  const result = JSON.parse(up.stdout);
+  assert.match(result.release, /-1\.1\.0$/);
+  assert.equal(result.activated, false);
+  assert.equal(result.failed, undefined, 'the success path returns no failed checks');
+  assert.deepEqual(result.lockDiff, []);
+  assert.match(result.message, /is installed but not active/);
   assert.equal(lockOf(dir).up.version, '1.0.0');
 });
 

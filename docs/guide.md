@@ -345,7 +345,7 @@ Review the changes, then commit and push.
 
 **Upgrading one outside component on purpose** runs in this order:
 
-1. **Change the pin.** For example: `hb component set ponytail source '{"type":"git","repo":"DietrichGebert/ponytail","constraint":"5.3.4"}'`.
+1. **Change the pin.** Edit `profiles/default/harness.json` in the dev-harness repository, the shipped profile that every project inherits through `hb:default`; for example, set Ponytail's `constraint` to `"5.3.4"`. Only a project that needs its own pin uses `hb component set <id> source '<json>'`, which writes an override to that project's `harness.json` and changes no other project.
 2. **Read the new release's notes** against the workflows that use the component.
 3. **Check and activate.**
    - For a plugin or skills component (Ponytail, egm, ds, shunt): `hb upgrade ponytail` checks and activates it.

@@ -4,10 +4,13 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { activeBuilds, testConcurrency } from '../components/workflows/.shared/test-concurrency.mjs';
 
-// One build keeps the arguments Node has always had; several builds add the cap before the file pattern.
+// Every test may run for TEST_TIMEOUT_MS (DH-169): one that does not settle fails, and its file's other tests still run.
+const TEST_TIMEOUT_MS = 2400000;
+
+// Every build gets the limit right after --test; several builds add the cap before the file pattern.
 export function suiteArgs({ cores, active }) {
   const cap = testConcurrency({ cores, active });
-  return ['--test', ...(cap === null ? [] : [`--test-concurrency=${cap}`]), 'test/**/*.test.mjs'];
+  return ['--test', `--test-timeout=${TEST_TIMEOUT_MS}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), 'test/**/*.test.mjs'];
 }
 
 // A suite killed by a signal, or one that cannot start, fails the run.

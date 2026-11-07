@@ -23,9 +23,9 @@ test('testConcurrency: no cap for one build; otherwise the cores shared out, at 
   assert.equal(testConcurrency({ cores: 1, active: 4 }), 2);
 });
 
-test('suiteArgs: one build keeps the arguments as they were; several builds add the cap before the files', () => {
-  assert.deepEqual(suiteArgs({ cores: 20, active: 1 }), ['--test', 'test/**/*.test.mjs']);
-  assert.deepEqual(suiteArgs({ cores: 20, active: 4 }), ['--test', '--test-concurrency=5', 'test/**/*.test.mjs']);
+test('suiteArgs: every build gets the timeout; several builds add the cap before the files', () => {
+  assert.deepEqual(suiteArgs({ cores: 20, active: 1 }), ['--test', '--test-timeout=2400000', 'test/**/*.test.mjs']);
+  assert.deepEqual(suiteArgs({ cores: 20, active: 4 }), ['--test', '--test-timeout=2400000', '--test-concurrency=5', 'test/**/*.test.mjs']);
 });
 
 test('activeBuilds: a positive whole number override is used as given; anything else fails and names the variable', () => {

@@ -89,8 +89,9 @@ describe('hb task new writes the full form', () => {
     const content = {
       'SECTION:DESCRIPTION': 'Typed description.', 'SECTION:HB_SCOPE': 'Typed scope.', 'SECTION:HB_EXCLUDED': 'Typed excluded.',
       AC: '- [ ] #1 It works', DOD: '- [ ] #1 Tests pass', 'SECTION:PLAN': 'Typed plan.',
+      'SECTION:HB_QUESTIONS': '- [ ] #1 Is the cap per key?', 'SECTION:NOTES': 'Typed notes.',
     };
-    const typed = FORM.slice(0, 6).reduce((text, [, marker]) => text.replace(`${begin(marker)}\n${end(marker)}`,
+    const typed = FORM.reduce((text, [, marker]) => text.replace(`${begin(marker)}\n${end(marker)}`,
       `${begin(marker)}\n${content[marker]}\n${end(marker)}`), file(p, id));
     write(p, id, typed);
     task(p.project, ['save', id], { as: CO });
@@ -101,6 +102,8 @@ describe('hb task new writes the full form', () => {
     assert.equal(parsed.sections.plan, 'Typed plan.');
     assert.deepEqual(parsed.sections.acceptance, [{ checked: false, text: 'It works' }]);
     assert.deepEqual(parsed.sections.dod, [{ checked: false, text: 'Tests pass' }]);
+    assert.equal(parsed.sections.questions, '- [ ] #1 Is the cap per key?');
+    assert.equal(parsed.sections.notes, 'Typed notes.');
     assert.ok(!JSON.stringify(parsed.sections).includes('between the marker lines below'));
     assert.deepEqual(reasonsOf(p, id), EMPTY.slice(6));
   });
@@ -260,7 +263,7 @@ describe('the docs define the fields and say where text goes', () => {
   test('the README Backlog section says the full form is written, where text goes, hint lines are not read, and save names a section', () => {
     const backlog = readme.slice(readme.search(/^## Backlog$/m), readme.search(/^## Run workflows$/m));
     for (const s of ['writes the full form', 'type the text between', 'The hint lines are not read', 'names each section whose heading lacks a marker line',
-      'It is refused, and nothing is written, when the text would not read back as given']) {
+      'prints no such note for a complete file', 'It is refused, and nothing is written, when the text would not read back as given']) {
       assert.ok(backlog.includes(s), s);
     }
   });

@@ -13,10 +13,13 @@ import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, t
 export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const builderVersion = () => readJson(path.join(builderRoot, 'package.json')).version;
 
+// The builder's inputs: the host's own code, and the components/backlog/lib modules it imports (format, jev, process-tree).
+export const BUILDER_INPUTS = ['bin', 'src', 'components/backlog/lib', 'package.json'];
+const INPUT_FILE = /^(bin|src|components\/backlog\/lib)\/|^package\.json$/;
 export function builderIdentity() {
-  const files = walk(builderRoot).filter((f) => /^(bin|src)\/|^package\.json$/.test(f));
+  const files = walk(builderRoot).filter((f) => INPUT_FILE.test(f));
   const head = git(builderRoot, 'rev-parse', 'HEAD');
-  const clean = head.ok && git(builderRoot, 'status', '--porcelain', '--', 'bin', 'src', 'package.json').stdout.trim() === '';
+  const clean = head.ok && git(builderRoot, 'status', '--porcelain', '--', ...BUILDER_INPUTS).stdout.trim() === '';
   return { version: builderVersion(), fingerprint: treeHash(builderRoot, files), revision: clean ? head.stdout.trim() : null };
 }
 

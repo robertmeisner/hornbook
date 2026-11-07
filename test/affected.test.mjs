@@ -9,7 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildBatch, checksExpected, checksKey, checksProblems } from '../src/archon.mjs';
-import { buildRelease } from '../src/build.mjs';
+import { BUILDER_INPUTS, buildRelease } from '../src/build.mjs';
 import { loadManifest } from '../src/manifest.mjs';
 import { runMessage } from '../components/backlog/lib/format.mjs';
 
@@ -366,8 +366,21 @@ test('checksExpected names the key an affected run wrote, and the reused entries
   assert.equal(r.key(fallback.stdout), key);
   assert.equal(checksExpected(r.repo, 'r1', r.repo, true), key);
   assert.deepEqual(checksProblems([{ nodeId: 'verify', state: 'completed', outputPreview: fallback.stdout }], r.entries(), key), []);
+  // The fallback's full result is then reused under the same affected key, and its reused entries agree with it too.
+  const reusedFallback = r.checks(['verify', '--reuse', '--affected'], null);
+  assert.match(reusedFallback.stdout, /^reused test \(/m);
+  assert.deepEqual(checksProblems([{ nodeId: 'verify', state: 'completed', outputPreview: reusedFallback.stdout }], r.entries(), checksExpected(r.repo, 'r1', r.repo, true)), []);
   // Without the flag the expected key is DH-69's, and the release copy holds no object for it.
   assert.equal(checksExpected(r.repo, 'r1', r.repo), checksKey(r.git('rev-parse', 'HEAD^{tree}'), CHECKS, 'r1'));
+});
+
+test('the builder fingerprints every component the host imports', () => {
+  // Host imports from components/ are read from the same tree the builder fingerprint covers (review finding 4).
+  const srcDir = path.join(root, 'src');
+  const imported = fs.readdirSync(srcDir).filter((f) => f.endsWith('.mjs'))
+    .flatMap((f) => [...fs.readFileSync(path.join(srcDir, f), 'utf8').matchAll(/from '\.\.\/(components\/[^']+)'/g)].map((m) => path.dirname(m[1])));
+  assert.ok(imported.length > 0);
+  for (const dir of new Set(imported)) assert.ok(BUILDER_INPUTS.includes(dir), `${dir} is not a builder input`);
 });
 
 test('verifyRun checks a harness-task run against the affected key only', () => {

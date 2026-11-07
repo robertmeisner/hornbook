@@ -63,11 +63,13 @@ export function parseGitRef(text) {
   if (/^[^@/:]+@[^/:]+:/.test(repo)) {
     if (repo.split('@')[0] !== 'git') refuse('names a user other than git');
     url = repo;
-  } else if (SCHEME.test(repo) || /^(?:[A-Za-z]:[\\/]|\/)/.test(repo)) url = repo;
+  } else if (SCHEME.test(repo) || /^(?:[A-Za-z]:[\\/]|[\\/])/.test(repo)) url = repo;
   else if (/^[A-Za-z0-9][^/:@\s]*\/[^/:@\s]+$/.test(repo)) url = `https://github.com/${repo}`;
   else if (repo.startsWith('.')) refuse('is a relative path; use an absolute path, a URL or owner/repo');
   else refuse('is not owner/repo, a URL or an absolute path');
-  if (constraint === null && url.replace(SCHEME, '').includes('//')) refuse('has a // path with no version part; write git:<repo>@<version>//<path>');
+  // A UNC prefix (\\server or //server) opens the path and is not a subpath separator.
+  const rest = SCHEME.test(url) ? url.replace(SCHEME, '') : url.replace(/^(?:\\\\|\/\/)/, '');
+  if (constraint === null && rest.includes('//')) refuse('has a // path with no version part; write git:<repo>@<version>//<path>');
   return { url, constraint, path: subpath };
 }
 

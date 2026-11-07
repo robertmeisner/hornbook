@@ -122,6 +122,11 @@ test('parseGitRef reads the accepted forms', () => {
   assert.deepEqual(parseGitRef('file:///srv/base.git'), { url: 'file:///srv/base.git', constraint: null, path: null });
   assert.deepEqual(parseGitRef('https://host/team//repo@1.2'), { url: 'https://host/team//repo', constraint: '1.2', path: null });
   assert.deepEqual(parseGitRef('/srv/base.git@^1.2'), { url: '/srv/base.git', constraint: '^1.2', path: null });
+  // UNC paths, versioned and not, in both separator styles.
+  assert.deepEqual(parseGitRef(String.raw`\\server\share\base.git@1.2`), { url: String.raw`\\server\share\base.git`, constraint: '1.2', path: null });
+  assert.deepEqual(parseGitRef(String.raw`\\server\share\base.git`), { url: String.raw`\\server\share\base.git`, constraint: null, path: null });
+  assert.deepEqual(parseGitRef('//server/share/base.git'), { url: '//server/share/base.git', constraint: null, path: null });
+  assert.deepEqual(parseGitRef('//server/share/base.git@1.2//profiles/x'), { url: '//server/share/base.git', constraint: '1.2', path: 'profiles/x' });
 });
 
 test('parseGitRef refuses what the rules name, and its message never repeats the text', () => {
@@ -139,6 +144,8 @@ test('parseGitRef refuses what the rules name, and its message never repeats the
     'https://user:NOTASECRET@example.invalid/repo@1.2',
     'https://user:NOTASECRET@example.invalid/repo@1.2//profiles',
     'ssh://git@host/repo.git',
+    '//server/share//base.git',
+    String.raw`\\server\share\base.git@1.2//..`,
     'https://example.invalid/repo@1.2?x=1',
     'https://example.invalid/repo@1.2#frag',
   ];
@@ -204,35 +211,46 @@ test('a credential-bearing URL is refused, and no token reaches the lock or the 
 test('the base is cached at cache/git/<commit>; with the cache a build needs no remote, without it the error names the reference', async () => {
   const bare = copyOf(base, 'offline');
   const dir = project(ref(bare));
-  const { lock } = await lockProject(dir);
-  const folder = path.join(cacheRoot(), lock.bases[ref(bare)].commit);
+  const built = await buildRelease(dir);
+  const { bases } = readJson(path.join(dir, LOCK));
+  const folder = path.join(cacheRoot(), bases[ref(bare)].commit);
   assert.ok(fs.existsSync(path.join(folder, '.hb-complete')));
   assert.ok(fs.existsSync(path.join(folder, 'harness.json')));
   const saved = lockOf(dir);
   const stamp = fs.statSync(path.join(folder, '.hb-complete')).mtimeMs;
   fs.rmSync(bare, { recursive: true, force: true });
-  await lockProject(dir);
+  // The release is rebuilt from the cache alone: a changed content would throw, and an unchanged one reports unchanged.
+  const offline = await buildRelease(dir);
+  assert.equal(offline.unchanged, true);
+  assert.equal(offline.id, built.id);
   assert.equal(lockOf(dir), saved);
   assert.equal(fs.statSync(path.join(folder, '.hb-complete')).mtimeMs, stamp);
   fs.rmSync(cacheRoot(), { recursive: true, force: true });
-  await assert.rejects(lockProject(dir), (err) => err.message.includes(ref(bare)));
+  await assert.rejects(buildRelease(dir), (err) => err.message.includes(ref(bare)));
   assert.equal(lockOf(dir), saved);
 });
 
 test('a build from another working directory gives the same pin and content, also after the cache is deleted', async () => {
   const dir = project(ref(base));
+  const contentOf = (built) => readJson(path.join(built.dir, 'release.json')).content;
+  // The first build runs from the test's own working directory; the others run from elsewhere.
+  const first = await buildRelease(dir);
+  const saved = lockOf(dir);
   const here = process.cwd();
   const elsewhere = path.join(TEST_TMP, `elsewhere-${++n}`);
   fs.mkdirSync(elsewhere, { recursive: true });
   process.chdir(elsewhere);
   try {
-    const first = await buildRelease(dir);
-    const saved = lockOf(dir);
-    fs.rmSync(cacheRoot(), { recursive: true, force: true });
     // unchanged means the rebuilt content matched the first build's; a different content throws instead.
     const second = await buildRelease(dir);
     assert.equal(second.unchanged, true);
     assert.equal(second.id, first.id);
+    assert.equal(contentOf(second), contentOf(first));
+    assert.equal(lockOf(dir), saved);
+    fs.rmSync(cacheRoot(), { recursive: true, force: true });
+    const refetched = await buildRelease(dir);
+    assert.equal(refetched.unchanged, true);
+    assert.equal(contentOf(refetched), contentOf(first));
     assert.equal(lockOf(dir), saved);
     assert.ok(fs.existsSync(path.join(cacheRoot(), headOf(base, 'v1.2.0'), '.hb-complete')));
   } finally {
@@ -341,14 +359,19 @@ test('a git base may extend another git reference; both are pinned and build wit
   const inner = copyOf(base, 'inner');
   const outer = remote('outer', [{ files: { 'harness.json': json({ name: 'outer', version: '1.0.0', extends: ref(inner) }) }, tag: 'v1.0.0' }]);
   const dir = project(ref(outer, '1'));
-  const { lock } = await lockProject(dir);
-  assert.deepEqual(Object.keys(lock.bases).sort(), [ref(outer, '1'), ref(inner)].sort());
-  assert.equal(lock.bases[ref(inner)].version, '1.2.0');
+  const built = await buildRelease(dir);
+  const { bases } = readJson(path.join(dir, LOCK));
+  assert.deepEqual(Object.keys(bases).sort(), [ref(outer, '1'), ref(inner)].sort());
+  assert.equal(bases[ref(inner)].version, '1.2.0');
   const saved = lockOf(dir);
   fs.rmSync(inner, { recursive: true, force: true });
   fs.rmSync(outer, { recursive: true, force: true });
-  await lockProject(dir);
+  // Both links come from the cache: the rebuild matches the first release and its policy comes from the inner base.
+  const offline = await buildRelease(dir);
+  assert.equal(offline.unchanged, true);
+  assert.equal(offline.id, built.id);
   assert.equal(lockOf(dir), saved);
+  assert.ok(fs.existsSync(path.join(offline.dir, 'policy.md')));
 });
 
 test('a git base may not extend a relative or local path, and the error names the base', async () => {

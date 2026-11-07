@@ -30,7 +30,8 @@ function homeOf(env) {
 export function personalSources(env = process.env) {
   const configured = env.GIT_CONFIG_GLOBAL;
   if (configured && path.resolve(configured).startsWith(storeGit(env) + path.sep)) return harnessSources(configured);
-  if (configured) return [slash(configured)];
+  // Resolved here, against the folder hb runs in: the harness include is read from the harness folder, so a relative path would not find the file.
+  if (configured) return [slash(path.resolve(configured))];
   const home = homeOf(env);
   return [path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'git', 'config'), path.join(home, '.gitconfig')].map(slash);
 }

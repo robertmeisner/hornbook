@@ -274,58 +274,87 @@ function quoted(s) {
   return null;
 }
 
-// YAML folds one line break between two lines of text into a space; each empty line between them is a line break.
-function foldLines(lines) {
+// YAML folds a line break between two lines of text into a space, and each empty line into a line break. A break next
+// to a more-indented line is kept, as YAML keeps it. Plain lines are trimmed first, so they never count as more indented.
+function fold(lines) {
   let out = '';
+  let prev = null; // whether the last text line was more indented; null before the first
   let breaks = 0;
   for (const l of lines) {
     if (l === '') { breaks++; continue; }
-    out += breaks ? '\n'.repeat(breaks) : out ? ' ' : '';
+    const more = /^\s/.test(l);
+    if (prev === null) out += '\n'.repeat(breaks);
+    else if (more || prev) out += '\n'.repeat(breaks + 1);
+    else out += breaks ? '\n'.repeat(breaks) : ' ';
     out += l;
+    prev = more;
     breaks = 0;
   }
   return out;
 }
 
-// The description: value of a workflow file, as YAML reads it: plain, quoted and block scalars, with the line breaks
-// YAML keeps. A flow collection or an alias is refused, since it is not a string. null when none is declared or the
-// value is empty or null.
-// shortcut: no YAML parser in the builder, so only the description key is read; upgrade if a workflow needs more.
-export function workflowDescription(yaml, file = 'workflow') {
-  const lines = yaml.split('\n');
-  const at = lines.findIndex((l) => /^description:(\s|$)/.test(l));
-  if (at < 0) return null;
-  const fail = (why) => { throw new Error(`${file}: cannot read the description (${why}); write it as a YAML string`); };
-  // The value: the text after the key and the indented lines below it, up to the next key.
+const indentOf = (l) => l.match(/^ */)[0].length;
+
+// A block scalar. The header's chomping sets how many line breaks end the value; the lines are read at the indentation
+// the header gives, or the first line's.
+function block(text, indent) {
+  const [header, ...body] = text.split('\n');
+  const h = header.match(/^([|>])((?:[1-9][+-]?|[+-][1-9]?)?)[ \t]*(#.*)?$/);
+  if (!h) return { kind: 'unreadable', reason: 'unsupported block header' };
+  let trailing = 0; // blank lines at the end of the block: kept only by keep chomping
+  while (body.length && !body[body.length - 1].trim()) { body.pop(); trailing++; }
+  if (!body.length) return { kind: 'none' };
+  const digit = h[2].match(/\d/);
+  const ind = digit ? indent + Number(digit[0]) : Math.min(...body.filter((l) => l.trim()).map(indentOf));
+  if (body.some((l) => l.trim() && indentOf(l) < ind)) return { kind: 'unreadable', reason: 'a block line is less indented than the block' };
+  const lines = body.map((l) => (l.trim() ? l.slice(ind) : ''));
+  let value = h[1] === '|' ? lines.join('\n') : fold(lines);
+  const chomp = h[2].replace(/\d/g, '');
+  if (chomp === '') value += '\n';
+  else if (chomp === '+') value += '\n'.repeat(1 + trailing);
+  return value.trim() === '' ? { kind: 'none' } : { kind: 'text', text: value };
+}
+
+// The value of the node whose text starts at `first`, on lines[at]. Lines below it that are blank or more indented
+// belong to it. `aliased` is set when the node was reached through an alias, which may not alias again.
+function nodeValue(lines, at, first, indent, aliased) {
   let end = at + 1;
-  while (end < lines.length && (lines[end].trim() === '' || /^\s/.test(lines[end]))) end++;
-  while (end > at + 1 && lines[end - 1].trim() === '') end--;
-  const text = [lines[at].slice('description:'.length), ...lines.slice(at + 1, end)].join('\n')
-    .replace(/^\s+/, '')
+  while (end < lines.length && (!lines[end].trim() || indentOf(lines[end]) > indent)) end++;
+  const text = [first, ...lines.slice(at + 1, end)].join('\n').replace(/^\s+/, '')
     .replace(/^(?:[&!]\S*\s+)+/, '') // an anchor or a tag
     .replace(/^#[^\n]*(\n|$)\s*/, ''); // a comment after the key
-  if (text === '') return null;
-  let value;
-  let plain = false;
-  if (/^[|>]/.test(text)) {
-    const [header, ...body] = text.split('\n');
-    if (!/^[|>][0-9+-]*\s*(#.*)?$/.test(header)) fail('unsupported block header');
-    const indent = Math.min(...body.filter((l) => l.trim()).map((l) => l.match(/^ */)[0].length));
-    const lines = body.map((l) => (l.trim() ? l.slice(indent) : ''));
-    value = header[0] === '|' ? lines.join('\n') : foldLines(lines.map((l) => l.trim()));
-  } else if (text[0] === '"' || text[0] === "'") {
-    const got = quoted(text);
-    if (!got) fail('unterminated quote or unsupported escape');
-    if (!/^[ \t]*(#.*)?$/.test(text.slice(got.next).split('\n')[0])) fail('text follows the closing quote');
-    value = got.text;
-  } else {
-    if (/^[[{*]/.test(text)) fail('a flow collection or alias is not a string');
-    plain = true;
-    value = foldLines(text.split('\n').map((l) => l.replace(/(^|\s)#.*$/, '').trim()));
+  if (text === '') return { kind: 'none' };
+  if (text[0] === '*') {
+    const a = text.match(/^\*([\w-]+)[ \t]*(#.*)?(\n|$)/);
+    if (!a) return { kind: 'unreadable', reason: 'unsupported alias' };
+    if (aliased) return { kind: 'unreadable', reason: 'an alias to an alias' };
+    const anchor = new RegExp(`^(\\s*(?:- +)?[^\\s#'"&][^#]*?:[ \\t]+)&${a[1]}(?=[ \\t]|$)(.*)$`);
+    const j = lines.findIndex((l, i) => i !== at && anchor.test(l));
+    if (j < 0) return { kind: 'unreadable', reason: `alias *${a[1]} has no anchor in this file` };
+    return nodeValue(lines, j, lines[j].match(anchor)[2], indentOf(lines[j]), true);
   }
-  value = value.trim();
-  // Only an unquoted null is YAML's null; the quoted string "null" is text.
-  return value === '' || (plain && /^(~|null|Null|NULL)$/.test(value)) ? null : value;
+  if (/^[|>]/.test(text)) return block(text, indent);
+  if (text[0] === '"' || text[0] === "'") {
+    const got = quoted(text);
+    if (!got) return { kind: 'unreadable', reason: 'unterminated quote or unsupported escape' };
+    if (!/^[ \t]*(#.*)?$/.test(text.slice(got.next).split('\n')[0])) return { kind: 'unreadable', reason: 'text follows the closing quote' };
+    return got.text.trim() === '' ? { kind: 'none' } : { kind: 'text', text: got.text };
+  }
+  if (/^[[{]/.test(text)) return { kind: 'unreadable', reason: 'a flow collection is not a string' };
+  const value = fold(text.split('\n').map((l) => l.replace(/(^|\s)#.*$/, '').trim()));
+  return value === '' || /^(~|null|Null|NULL)$/.test(value) ? { kind: 'none' } : { kind: 'text', text: value };
+}
+
+// The description: value of a workflow file, read as YAML reads that key: plain, quoted and block scalars, aliases to an
+// anchor in the same file, and the spaces and line breaks YAML keeps. It never throws: a value this reader does not
+// model returns { kind: 'unreadable', reason }, so the build still succeeds and the map says where to read it.
+// shortcut: no YAML parser in the builder, so only the description key and its same-file aliases are read; upgrade if a workflow needs more.
+export function workflowDescription(yaml) {
+  const lines = yaml.replace(/\r\n/g, '\n').split('\n');
+  if (lines.at(-1) === '') lines.pop(); // the newline that ends the file, not a blank line
+  const at = lines.findIndex((l) => /^description:(\s|$)/.test(l));
+  if (at < 0) return { kind: 'none' };
+  return nodeValue(lines, at, lines[at].slice('description:'.length), 0, false);
 }
 
 // With a workflow-models.yaml, node lines and per-node skill syntax go into the source before hb_rounds expansion,
@@ -368,7 +397,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
     text = capSteps(text, provider, stepUsd);
     gates[name(f)] = checkGateRules(f, text);
     sessions[name(f)] = checkSessionRules(f, text);
-    descriptions[name(f)] = workflowDescription(text, f);
+    descriptions[name(f)] = workflowDescription(text);
     writeFile(path.join(dir, f), text);
   }
   return { gates, models, sessions, sessionFallbacks, descriptions };

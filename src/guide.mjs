@@ -66,8 +66,12 @@ function renderMap(facts) {
   const names = Object.keys(gates);
   if (!names.length) out.push('No workflows are installed in this release.');
   for (const name of names) {
-    // A description keeps its line breaks as continuation lines of the bullet, so its text is the file's text.
-    const description = (descriptions[name] ?? 'No description is declared in its workflow file.').split('\n').join('\n  ');
+    // A description keeps its line breaks as continuation lines of the bullet, so its text is the file's text. The
+    // trailing line breaks a block scalar keeps cannot show in a bullet, so they are left out.
+    const d = descriptions[name] ?? { kind: 'none' };
+    const description = d.kind === 'text' ? d.text.replace(/\n+$/, '').split('\n').join('\n  ')
+      : d.kind === 'none' ? 'No description is declared in its workflow file.'
+        : `Its \`description:\` is not readable text (${d.reason}); read it in the workflow file.`;
     const gateIds = gates[name].map(code).join(', ');
     out.push(`- ${code(name)}: ${description} Gates: ${gateIds}. Run: ${code(`hb run ${name}`)}.`);
   }

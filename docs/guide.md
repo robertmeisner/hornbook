@@ -133,12 +133,12 @@ A task's file starts with front matter, the lines between the two `---` lines at
 - **dependencies:** the ids of tasks that must reach DONE before this task can be claimed. Example: `dependencies: [APP-3]`.
 - **po:** the product owner, whose approval with `hb task ready` makes the task READY. Example: `po: human:pat`.
 - **owner:** the person who accepts the finished work with `hb task accept`. Example: `owner: human:pat`.
-- **coordinator:** the agent that plans the work and integrates it. Example: `coordinator: claude:coord`.
-- **implementer:** the actor that may claim the task to build it; `pool:agents` lets any agent claim it. Example: `implementer: codex:worker-1`.
+- **coordinator:** the actor that adjudicates review findings, integrates the task branch and verifies the integrated result. Example: `coordinator: claude:coord`.
+- **implementer:** the actor that may claim the task to build it, or a comma-separated list of actors; `pool:any` lets any actor claim it and `pool:agents` any agent. Example: `implementer: codex:worker-1`.
 - **baseline:** the branch or commit the implementation starts from; a branch name is enough. Example: `baseline: main`.
 - **integration:** the branch the finished work lands in. Example: `integration: main`.
 - **environment:** where the acceptance checks run. Example: `environment: local`.
-- **paths:** the exact files the task changes or adds, one per entry; name a folder only when the task creates it, with a trailing `/`. Example: `paths: [src/export.mjs, test/export.test.mjs]`.
+- **paths:** the exact files the task changes or adds, one per entry; name a folder only when the task creates it, with a trailing `/`. Never a whole top-level folder (`src/`, `test`), the repository root or a `*` pattern: `groom` reports those as `coarse-paths`. Example: `paths: [src/export.mjs, test/export.test.mjs]`.
 - **permissions:** what the implementer may do beyond editing `paths`, committing on the task branch and running the checks, such as network access or spend. Example: `permissions: network access to the staging API for the checks`.
 
 READY requires the nine fields `po`, `owner`, `coordinator`, `implementer`, `baseline`, `integration`, `environment`, `permissions` and `paths`, and the six sections Description, Scope, Excluded, Acceptance Criteria, Definition of Done and Implementation Plan with text in them. `title`, `labels` and `dependencies` are not required.
@@ -151,7 +151,7 @@ READY requires the nine fields `po`, `owner`, `coordinator`, `implementer`, `bas
    hb task new "Title" --as claude:me
    ```
 
-   The file it writes is the full form: every section from Description to Implementation Notes, each with a one-line hint under its heading and the marker lines to type between. The hint lines are not read, so you may delete them.
+   The file it writes is the full form: every section from Description to Implementation Notes, each with a one-line hint under its heading and the marker lines to type between. The hint lines are not read, so you may delete them. `--description "<text>"` fills the Description section instead, and is refused when the text holds a section marker line.
 
 2. **Name the people and write the task.** Open the new file in `backlog/tasks/`. Fill in the fields as [The fields of a task](#the-fields-of-a-task) defines them: at least `po` and `owner`, plus `coordinator` and `implementer`. Type each section's text between its marker lines, below its hint, as this completed Scope section shows:
 

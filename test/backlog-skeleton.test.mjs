@@ -1,9 +1,9 @@
 // DH-162: hb task new writes the full form, every section with one hint line and its marker lines, and save names each
 // section whose marker lines are missing under its heading. Fixtures are built once per name and copied per test.
-import { describe, test } from 'node:test';
+import { before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { markerGaps, parseTask, renderSkeleton } from '../components/backlog/lib/format.mjs';
+import { markerGaps, parseTask, renderSkeleton, taskVersion } from '../components/backlog/lib/format.mjs';
 import { fixtures, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
 
 const CO = 'claude:coord';
@@ -39,17 +39,27 @@ const EMPTY = [
 ];
 
 describe('hb task new writes the full form', () => {
-  test('the front matter keeps its keys in order, with status IDEA', () => {
+  // One copy holds the tasks that the tests below only read or refuse; each test that writes gets a copy of its own.
+  let form;
+  before(() => {
     const p = fixtures.tasks(0);
-    const id = newTask(p, 'Form');
+    form = {
+      p,
+      id: newTask(p, 'Form'),
+      described: newTask(p, 'Described', ['--description', 'Typed description.']),
+      blank: newTask(p, 'Blank', ['--description', '']),
+    };
+  });
+
+  test('the front matter keeps its keys in order, with status IDEA', () => {
+    const { p, id } = form;
     const front = file(p, id).match(/^---\n([\s\S]*?)\n---\n/)[1];
     assert.deepEqual(front.split('\n').filter((l) => /^\w+:/.test(l)).map((l) => l.split(':')[0]), KEYS);
     assert.match(front, /^status: IDEA$/m);
   });
 
   test('each section has its heading, one hint line and its marker lines, in form order, with no Final Summary', () => {
-    const p = fixtures.tasks(0);
-    const id = newTask(p, 'Form');
+    const { p, id } = form;
     const text = file(p, id);
     const secs = sectionsOf(text);
     assert.deepEqual(secs.map((s) => s.title), FORM.map(([title]) => title));
@@ -67,8 +77,7 @@ describe('hb task new writes the full form', () => {
   });
 
   test('parsing reads every section as empty; READY lists the empty sections, the fields and the grill', () => {
-    const p = fixtures.tasks(0);
-    const id = newTask(p, 'Empty');
+    const { p, id } = form;
     const parsed = parseTask(file(p, id));
     for (const [key, value] of Object.entries(parsed.sections)) assert.ok(value === '' || (Array.isArray(value) && !value.length), key);
     assert.deepEqual(reasonsOf(p, id), EMPTY);
@@ -97,8 +106,7 @@ describe('hb task new writes the full form', () => {
   });
 
   test('--description fills the Description section and writes no Description hint', () => {
-    const p = fixtures.tasks(0);
-    const id = newTask(p, 'Described', ['--description', 'Typed description.']);
+    const { p, described: id } = form;
     const secs = sectionsOf(file(p, id));
     assert.deepEqual(hintsOf(secs[0], 'SECTION:DESCRIPTION'), []);
     assert.equal(parseTask(file(p, id)).sections.description, 'Typed description.');
@@ -106,9 +114,17 @@ describe('hb task new writes the full form', () => {
   });
 
   test('an explicitly empty --description also writes no Description hint', () => {
-    const p = fixtures.tasks(0);
-    const id = newTask(p, 'Blank', ['--description', '']);
+    const { p, blank: id } = form;
     assert.deepEqual(hintsOf(sectionsOf(file(p, id))[0], 'SECTION:DESCRIPTION'), []);
+  });
+
+  test('a --description holding a section marker is refused, and nothing is written', () => {
+    const { p } = form;
+    const before = ledgerTip(p.remote);
+    const res = run(p.project, ['new', 'Cut', '--description', `A\n${end('SECTION:DESCRIPTION')}\nB`], { as: CO });
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /^task: --description holds a section marker, which would end its section early/);
+    assert.equal(ledgerTip(p.remote), before);
   });
 });
 
@@ -137,6 +153,8 @@ describe('save names a section whose marker lines are missing', () => {
     assert.equal(ledgerTip(p.remote), before);
   });
 
+  // A text change makes a new task version, which moves a READY task back under the guard's "new task version" reason
+  // (state.mjs reopenReason). A move with no new version is refused, as the next test with a material question shows.
   test('a READY task that lost a marker line is saved as before: the note comes first, then the existing new-version note', () => {
     const p = fixtures.ready();
     write(p, 'DH-1', without(file(p, 'DH-1'), begin('SECTION:HB_SCOPE')));
@@ -179,12 +197,17 @@ describe('save names a section whose marker lines are missing', () => {
     assert.equal(file(p, id).split(begin(S)).length - 1, 1, 'one BEGIN line');
   });
 
-  test('a complete file gets no note, and save --json keeps its keys', () => {
+  test('a complete file gets no note, and save --json prints the object it printed before, with its values', () => {
     const p = fixtures.tasks(1);
-    const res = run(p.project, ['save', 'DH-1', '--json'], { as: CO });
-    assert.equal(res.status, 0, res.stderr);
-    assert.equal(res.stderr, '');
-    assert.deepEqual(Object.keys(JSON.parse(res.stdout)), ['id', 'version', 'ledger', 'unchanged']);
+    const same = run(p.project, ['save', 'DH-1', '--json'], { as: CO });
+    assert.equal(same.status, 0, same.stderr);
+    assert.equal(same.stderr, '');
+    assert.equal(same.stdout, `${JSON.stringify({ id: 'DH-1', version: null, ledger: ledgerTip(p.remote), unchanged: true }, null, 2)}\n`);
+    write(p, 'DH-1', file(p, 'DH-1').replace('The change.', 'The wider change.'));
+    const changed = run(p.project, ['save', 'DH-1', '--json'], { as: CO });
+    assert.equal(changed.status, 0, changed.stderr);
+    assert.equal(changed.stderr, '');
+    assert.equal(changed.stdout, `${JSON.stringify({ id: 'DH-1', version: taskVersion(parseTask(file(p, 'DH-1'))), ledger: ledgerTip(p.remote), unchanged: false }, null, 2)}\n`);
   });
 });
 
@@ -219,6 +242,17 @@ describe('markerGaps', () => {
   test('a marker line moved under another heading is missing under its own heading', () => {
     const moved = without(without(full, begin(S)), end(S)).replace(`${end(E)}\n`, `${end(E)}\n${begin(S)}\n${end(S)}\n`);
     assert.deepEqual(markerGaps(moved), [{ title: 'Scope', missing: [begin(S), end(S)] }]);
+  });
+
+  test('a heading outside every marker span ends the section above it, so markers under it are missing', () => {
+    const under = full.replace('## Scope\n\n', '## Scope\n\n## Other\n\n');
+    assert.deepEqual(markerGaps(under), [{ title: 'Scope', missing: [begin(S), end(S)] }]);
+  });
+
+  test('a heading inside a span is text, whatever its title, so a complete form with one has no gaps', () => {
+    const N = 'SECTION:NOTES';
+    const inner = full.replace(`${begin(N)}\n`, `${begin(N)}\n## Results\n\nA result.\n`);
+    assert.deepEqual(markerGaps(inner), []);
   });
 
   test('a marker inside a prose line does not count as a marker line', () => {

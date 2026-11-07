@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { STATUSES, markerGaps, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
+import { STATUSES, hasSectionMarker, markerGaps, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, pathHolders, proposalOrder, proposeSet, refuse } from './lib/groom.mjs';
@@ -497,6 +497,8 @@ const commands = {
   new(opts) {
     const title = opts._.join(' ');
     if (!title) throw new Error('usage: new <title> --as <actor>');
+    // The reader would end the Description section at such a marker and drop the rest of the text, so it is refused here.
+    if (opts.description !== undefined && hasSectionMarker(String(opts.description))) throw new Error('--description holds a section marker, which would end its section early; leave the marker lines out');
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
       const prefix = model.config.task_prefix ?? 'TASK';

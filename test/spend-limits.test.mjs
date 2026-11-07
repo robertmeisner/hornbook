@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
@@ -312,7 +311,7 @@ describe('builds beside runs', { concurrency: true }, () => {
       }
       assert.ok(parseNodes(text(claude, 'harness-task')).nodes.find((n) => n.id === 'implement').loop);
 
-      const archon = path.join(os.homedir(), '.dev-harness/tools/archon', repoArchon.version, repoArchon.assets[plat]?.name ?? '');
+      const archon = path.join(process.env.HB_TEST_REAL_HOME, '.dev-harness/tools/archon', repoArchon.version, repoArchon.assets[plat]?.name ?? '');
       if (!fs.existsSync(archon)) { t.skip(`the pinned Archon is not installed at ${archon}`); return; }
       const project = fs.mkdtempSync(path.join(root, 'validate-'));
       spawnSync('git', ['init', '-q', project], { windowsHide: true });

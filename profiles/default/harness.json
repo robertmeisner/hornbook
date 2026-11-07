@@ -8,6 +8,7 @@
     "effort": "high",
     "workflowSkills": ["ds-blueprint", "ds-principles", "ds-blast-radius", "ds-explain", "ponytail", "hb-testing"]
   },
+  "improvement": { "retrospective": "blocked-only", "file_to": "project" },
   "checks": {},
   "testBudget": { "suiteSeconds": 240, "fileSeconds": null },
   "components": {

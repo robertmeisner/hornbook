@@ -1,4 +1,5 @@
-// npm test for this repository: node --test on the test files, with the cap for the test runs going at once (DH-155).
+// npm test for this repository: node --test on the test files, with the cap for the test runs going at once (DH-155). The test
+// process gets an isolated home, XDG and hb folders and an empty global Git config (DH-156), so no test reads the person's.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { testRoot } from './test-root.mjs';
 
+export { testRoot };
 // Every test may run for TEST_TIMEOUT_MS (DH-169): one that does not settle fails, and its file's other tests still run.
 const TEST_TIMEOUT_MS = 2400000;
 
@@ -59,6 +61,30 @@ export function removeSuite(file) {
   try { fs.rmSync(file, { force: true }); } catch {}
 }
 
+const IDENTITY = { GIT_AUTHOR_NAME: 'hb tests', GIT_AUTHOR_EMAIL: 'tests@example.invalid', GIT_COMMITTER_NAME: 'hb tests', GIT_COMMITTER_EMAIL: 'tests@example.invalid' };
+
+// The environment of a test process: its own home, XDG and hb folders and an empty global Git config, all under dir.
+// HB_TEST_REAL_HOME is the account's profile: os.homedir() follows an overridden HOME, the account's home does not.
+export function isolatedEnv(env, dir) {
+  const home = path.join(dir, 'iso-home');
+  const xdg = path.join(dir, 'iso-xdg');
+  const hbHome = path.join(dir, 'iso-hb-home');
+  const gitConfig = path.join(dir, 'iso-gitconfig');
+  for (const d of [home, xdg, hbHome]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(gitConfig, '');
+  return {
+    ...env,
+    HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg, HB_HOME: hbHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1',
+    // The runner gives no global identity, so commits a test makes take this one, not the person's (the tests that need a name set it).
+    ...IDENTITY,
+    HB_TEST_TMP: path.dirname(dir), HB_TEST_REAL_HOME: env.HB_TEST_REAL_HOME || realHome(),
+  };
+}
+
+function realHome() {
+  try { return os.userInfo().homedir; } catch { return os.homedir(); }
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const cores = os.availableParallelism();
   const dir = path.join(testRoot(process.env, os.homedir()), 'running-suites');
@@ -72,7 +98,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error(`cannot count the test runs in ${dir}: ${e.message}`);
   }
   console.log(`${RECORD}${JSON.stringify({ value: testConcurrency({ cores, active }), runningSuites: active, cores })}`);
-  const child = spawn(process.execPath, suiteArgs({ cores, active }), { stdio: 'inherit', windowsHide: true });
+  // The test process runs in an isolated environment of its own, in a folder removed when it ends.
+  const root = testRoot(process.env, os.homedir());
+  fs.mkdirSync(root, { recursive: true });
+  const runDir = fs.mkdtempSync(path.join(root, 'run-'));
+  const child = spawn(process.execPath, suiteArgs({ cores, active }), { stdio: 'inherit', env: isolatedEnv(process.env, runDir), windowsHide: true });
   if (held && child.pid !== undefined) {
     try {
       const entry = registerSuite(dir, child.pid);
@@ -83,11 +113,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
   }
   // The first event settles the run; a start error arrives as 'error' and may be followed by 'exit'.
-  new Promise((resolve) => {
+  const result = await new Promise((resolve) => {
     child.once('error', (error) => resolve({ error }));
     child.once('exit', (status) => resolve({ status }));
-  }).then((result) => {
-    if (held) removeSuite(held);
-    process.exitCode = exitCodeOf(result);
   });
+  if (held) removeSuite(held);
+  // A folder that stays locked is named, and does not fail a run that passed (removeSuite does the same for an entry).
+  try { fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 10 }); } catch (e) { console.error(`cannot remove ${runDir}: ${e.message}`); }
+  process.exitCode = exitCodeOf(result);
 }

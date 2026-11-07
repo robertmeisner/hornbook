@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { GUIDE_DIR } from './guide.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
 
@@ -215,22 +216,62 @@ export function syncLocal(project) {
   return { id, ...applyLocal(project, readJson(path.join(dir, 'release.json')), dir) };
 }
 
+// The release-level settings file: the retrospective setting and the Jev switch, hashed with the release's content. release.json
+// repeats both for readers, so the two copies must agree.
+export const SETTINGS_FILE = 'harness-settings.json';
+// The Jev marker a build writes when Jev is on: part of the content hash, and the only Jev record of a release built before its
+// release.json carried `jev`.
+export const JEV_MARKER = 'archon/harness/.shared/jev.json';
+const settingsKey = (improvement, jev) => JSON.stringify({ improvement: improvement ?? null, jev: jev === true });
+
+// The settings the content hash covers: the settings file when the release has one, otherwise what its Jev marker says.
+// A release built before the settings file has no file, and hashes as it did then.
+function hashedSettings(dir) {
+  if (exists(path.join(dir, SETTINGS_FILE))) return readJson(path.join(dir, SETTINGS_FILE), {});
+  return { improvement: null, jev: exists(path.join(dir, JEV_MARKER)) };
+}
+
+// The Jev switch a release runs with: its own `jev` field, or for a release built before the field, its hashed marker.
+export function releaseJev(dir, release) {
+  return typeof release.jev === 'boolean' ? release.jev : hashedSettings(dir).jev === true;
+}
+
 // An installed release whose folder passes the content hash: { release, dir }, or { missing } / { mismatch }.
 export function readRelease(project, id) {
   const dir = releasePath(project, id);
   // The id can come from a run's own files, so it must name a folder directly under releases.
   if (!/^[\w+-][\w.+-]*$/.test(id) || !exists(path.join(dir, 'release.json'))) return { missing: true };
   const release = readJson(path.join(dir, 'release.json'));
-  if (treeHash(dir, walk(dir).filter((f) => f !== 'release.json' && f !== 'harness.lock.json')) !== release.content) return { mismatch: true };
+  // A release with the built-in guide leaves its skills/hb-guide out of the hash, as buildRelease does. Older releases
+  // hash every file, including a component's own skill named hb-guide, which has a component entry.
+  const builtInGuide = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
+  const inHash = (f) => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR));
+  if (treeHash(dir, walk(dir).filter(inHash)) !== release.content) return { mismatch: true };
+  // A run is judged by the hashed settings. A release.json whose copy differs from them is no release that was built.
+  const hashed = hashedSettings(dir);
+  // A no-workflows release with neither settings file nor marker has no hashed Jev switch (its legacy content, see build.mjs), so
+  // release.json states it and nothing hashed can check it. Every other release is checked against what its content records.
+  const unhashedJev = Object.keys(release.gates ?? {}).length === 0 && !exists(path.join(dir, SETTINGS_FILE)) && !exists(path.join(dir, JEV_MARKER));
+  if (settingsKey(release.improvement, unhashedJev ? hashed.jev : releaseJev(dir, release)) !== settingsKey(hashed.improvement, hashed.jev)) return { mismatch: true };
   return { release, dir };
 }
+
+const GUIDE_COPY = /^\.(claude|agents)\/skills\/hb-guide\//;
+const GUIDE_FILES = ['SKILL.md', 'guide.md']; // the files of the built-in guide on each surface
 
 // Paths and reused keys where a ledger does not match what activating the release would record.
 export function ledgerProblems(release, dir, ledger) {
   const want = desiredFiles(release, dir, { reuse: false }).files;
+  // A built-in guide is generated, so a baseline may keep the hash of a guide the release no longer carries; its
+  // copies must still be present. A component's own hb-guide is part of the content hash and is compared in full.
+  // shortcut: the content hash leaves the built-in guide out, so no release attests its text; a run's own baseline
+  // ledger keeps the hashes it installed and the gate's drift check holds the worktree to them. A guide changed together
+  // with its ledger therefore passes here, as documentation (no gate reads it), and is visible in review as a diff.
+  const builtIn = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
+  const generated = (rel) => builtIn && GUIDE_COPY.test(rel);
   const out = new Set();
   for (const map of [ledger.files ?? {}, ledger.preexisting ?? {}]) {
-    for (const [rel, h] of Object.entries(map)) if (!want.has(rel) || hashFile(want.get(rel)) !== h) out.add(rel);
+    for (const [rel, h] of Object.entries(map)) if (!want.has(rel) || (!generated(rel) && hashFile(want.get(rel)) !== h)) out.add(rel);
   }
   const reused = ledger.reused ?? {};
   for (const [key, h] of Object.entries(reused)) {
@@ -242,6 +283,16 @@ export function ledgerProblems(release, dir, ledger) {
     if (Object.hasOwn(ledger.files ?? {}, rel) || Object.hasOwn(ledger.preexisting ?? {}, rel)) continue;
     const m = rel.match(/^\.(claude|agents)\/skills\/([^/]+)\//);
     if (!m || !Object.hasOwn(reused, `${m[1]}:${m[2]}`)) out.add(rel);
+  }
+  // The built-in guide's files are required whatever the release folder holds: its folder is outside the content hash,
+  // so a folder that lost them would otherwise pass, and so would a ledger that omits them.
+  if (builtIn) {
+    for (const s of release.skills['hb-guide'].surfaces) {
+      for (const f of GUIDE_FILES) {
+        const rel = `${s === 'claude' ? '.claude' : '.agents'}/skills/hb-guide/${f}`;
+        if (!Object.hasOwn(ledger.files ?? {}, rel) && !Object.hasOwn(ledger.preexisting ?? {}, rel)) out.add(rel);
+      }
+    }
   }
   return [...out];
 }

@@ -245,7 +245,13 @@ export function proposalProblems(raw) {
 export function markerGaps(raw) {
   const lines = raw.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim());
   const headingOf = (line) => Object.values(SECTIONS).find((s) => line.toLowerCase() === `## ${s.title.toLowerCase()}`);
-  const starts = lines.flatMap((line, i) => (headingOf(line) ? [i] : []));
+  // A line from a section's BEGIN to its END is that section's text, so a heading there is not a boundary.
+  const held = new Set();
+  for (const s of Object.values(SECTIONS)) {
+    const [b, e] = markersOf(s).map((m) => lines.indexOf(m));
+    if (b >= 0 && e > b) for (let i = b; i <= e; i++) held.add(i);
+  }
+  const starts = lines.flatMap((line, i) => (headingOf(line) && !held.has(i) ? [i] : []));
   return Object.values(SECTIONS).flatMap((s) => {
     const at = starts.find((i) => headingOf(lines[i]) === s);
     if (at === undefined) return [];

@@ -146,6 +146,22 @@ describe('save names a section whose marker lines are missing', () => {
     assert.equal(task(p.project, ['status', 'DH-1', '--json']).stage, 'REFINING');
   });
 
+  test('an edit the stage guard refuses gets its note first, and nothing is written', () => {
+    const p = fixtures.ready();
+    const before = ledgerTip(p.remote);
+    // A material question adds no task version, so the guard refuses the move back to REFINING; the note on a
+    // non-normative section comes before the refusal.
+    write(p, 'DH-1', `${file(p, 'DH-1').replace(/\n*$/, '\n')}\n${[
+      '## Open Questions', '', begin('SECTION:HB_QUESTIONS'), '- [ ] material: is this right?', end('SECTION:HB_QUESTIONS'), '',
+      '## Implementation Notes', '', end('SECTION:NOTES'), '',
+    ].join('\n')}`);
+    const res = run(p.project, ['save', 'DH-1'], { as: CO });
+    assert.equal(res.status, 1);
+    assert.equal(res.stdout, '');
+    assert.equal(res.stderr, `${note('Implementation Notes', [begin('SECTION:NOTES')])}task: refused: this write would move DH-1 from READY to REFINING; reopen it with reject or scope-change, or change the task\n`);
+    assert.equal(ledgerTip(p.remote), before);
+  });
+
   test('a line typed under the hint with BEGIN missing is named; adding BEGIN reads the text back once', () => {
     const p = fixtures.tasks(0);
     const id = newTask(p, 'Typed under hint');
@@ -179,6 +195,13 @@ describe('markerGaps', () => {
 
   test('a complete form has no gaps', () => {
     assert.deepEqual(markerGaps(full), []);
+  });
+
+  test('a heading inside a section\'s own text is not a section boundary', () => {
+    const D = 'SECTION:DESCRIPTION';
+    const inner = full.replace(`${begin(D)}\n`, `${begin(D)}\n## Scope\n\nA heading in the text.\n`);
+    assert.match(parseTask(inner).sections.description, /^## Scope\n\nA heading in the text\.$/);
+    assert.deepEqual(markerGaps(inner), []);
   });
 
   test('a marker line moved under another heading is missing under its own heading', () => {

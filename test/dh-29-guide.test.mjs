@@ -216,6 +216,16 @@ test('workflowDescription keeps the spaces a quoted value holds and the line bre
   assert.equal(described('description: >-\n  line one\n  line two\nnext: x\n'), 'line one line two');
 });
 
+test('workflowDescription keeps the spaces past a block indentation on a line of spaces, as YAML does (DH29-09)', () => {
+  // Expected values come from PyYAML's safe_load of the same text.
+  assert.equal(described('description: |\n  one\n    \n  two\n'), 'one\n  \ntwo\n');
+  assert.equal(described('description: >\n  one\n    \n  two\n'), 'one\n  \ntwo\n');
+  assert.equal(described('description: >-\n  one\n    \n  two\n'), 'one\n  \ntwo');
+  assert.equal(described('description: |+\n  one\n    \n\nnext: x\n'), 'one\n  \n\n');
+  assert.equal(described('description: |-\n  one\n  \n    \nnext: x\n'), 'one\n\n  ');
+  assert.equal(described('description: |\n  one\n    \nnext: x\n'), 'one\n  \n');
+});
+
 test('workflowDescription reads the continued, escaped, anchored and aliased forms YAML allows', () => {
   assert.equal(described('description: first\n\n  second\nnext: x\n'), 'first\nsecond');
   assert.equal(described("description: 'one\n\n  two'\n"), 'one\ntwo');

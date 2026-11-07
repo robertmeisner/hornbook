@@ -329,13 +329,15 @@ function block(text, indent) {
   const [header, ...body] = text.split('\n');
   const h = header.match(/^([|>])((?:[1-9][+-]?|[+-][1-9]?)?)[ \t]*(#.*)?$/);
   if (!h) return { kind: 'unreadable', reason: 'unsupported block header' };
-  let trailing = 0; // blank lines at the end of the block: kept only by keep chomping
-  while (body.length && !body[body.length - 1].trim()) { body.pop(); trailing++; }
-  if (!body.length) return { kind: 'none' };
   const digit = h[2].match(/\d/);
-  const ind = digit ? indent + Number(digit[0]) : Math.min(...body.filter((l) => l.trim()).map(indentOf));
-  if (body.some((l) => l.trim() && indentOf(l) < ind)) return { kind: 'unreadable', reason: 'a block line is less indented than the block' };
-  const lines = body.map((l) => (l.trim() ? l.slice(ind) : ''));
+  const filled = body.filter((l) => l.trim());
+  if (!filled.length) return { kind: 'none' };
+  const ind = digit ? indent + Number(digit[0]) : Math.min(...filled.map(indentOf));
+  if (filled.some((l) => indentOf(l) < ind)) return { kind: 'unreadable', reason: 'a block line is less indented than the block' };
+  // A line of spaces is empty only up to the block's indentation; the spaces past it are content, as YAML keeps them.
+  let trailing = 0; // blank lines at the end of the block: kept only by keep chomping
+  while (body.length && body[body.length - 1].length <= ind && !body[body.length - 1].trim()) { body.pop(); trailing++; }
+  const lines = body.map((l) => l.slice(ind));
   let value = h[1] === '|' ? lines.join('\n') : fold(lines);
   const chomp = h[2].replace(/\d/g, '');
   if (chomp === '') value += '\n';

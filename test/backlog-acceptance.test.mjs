@@ -259,6 +259,19 @@ describe('acceptance on the task page', () => {
     assert.deepEqual([status(p.project).stage, status(p.project).gates], [before.stage, before.gates]);
   });
 
+  test('a save of a checkout that already matches the ledger drops an unsupported tick and says so', () => {
+    const p = fixtures.ready();
+    // An older release left a tick on an unaccepted task; the checkout holds the same text, so the save changes nothing given.
+    ledgerCommit(p, { [taskRel(p, 'DH-1')]: onLedger(p, 'DH-1').replace('- [ ] #1 It works', '- [x] #1 It works') }, 'older tick');
+    assert.ok(ticked(onLedger(p, 'DH-1')));
+    const version = show(p.project).version;
+    const res = run(p.project, ['save', 'DH-1'], { as: CO });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stderr, /^note: DH-1: the ticks and Final Summary record were set from the owner's acceptance/m);
+    assert.ok(unticked(onLedger(p, 'DH-1')));
+    assert.equal(show(p.project).version, version);
+  });
+
   test('a damaged record is replaced: an unclosed opening fence ends at the next blank line, and text after it stays', () => {
     const junk = '```hb-acceptance\nversion: old\n\nHand text after.';
     const accepted = leafDone();

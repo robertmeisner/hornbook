@@ -45,10 +45,11 @@ const ROLES = [
 
 const code = (s) => `\`${s}\``;
 
-// The text in a fence longer than any backtick run in it, so the text inside is shown exactly as it is.
+// A multi-line value in a fence inside its row: indented to the item's text so the list item holds it, and longer
+// than any backtick run in it, so the value reads back exactly once the item's indent is removed.
 const fenced = (text) => {
   const ticks = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
-  return `${ticks}text\n${text}\n${ticks}`;
+  return [`${ticks}text`, ...text.split('\n'), ticks].map((l) => (l ? `  ${l}` : '')).join('\n');
 };
 
 // The generated part of the skill: built only from the facts passed in, so a changed release changes the map.

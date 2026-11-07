@@ -563,6 +563,50 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
    "checks": { "sprite-names": "node .claude/skills/sprite-naming/check-sprite-names.mjs" }
    ```
 
+   The example's files, which you can copy as they are. `skills/sprite-naming/SKILL.md`:
+
+   ````markdown
+   ---
+   name: sprite-naming
+   description: Use when adding or renaming sprite image files under assets/sprites in a 2D game project.
+   ---
+
+   # Sprite naming
+
+   Sprite files under `assets/sprites` use lowercase kebab-case names with a `.png`, `.webp` or `.jpg` extension, such as `hero-idle-01.png`.
+
+   Run the check from the project root before committing sprite changes:
+
+   ```bash
+   node .claude/skills/sprite-naming/check-sprite-names.mjs
+   ```
+
+   It exits 0 when every name follows the rule, and 1 when it lists the names that do not. A missing `assets/sprites` folder passes.
+   ````
+
+   `skills/sprite-naming/check-sprite-names.mjs`:
+
+   ```js
+   import fs from 'node:fs';
+   import path from 'node:path';
+
+   // Reads the folder relative to the working directory, which is the project root when the check runs.
+   const dir = 'assets/sprites';
+   const RULE = /^[a-z0-9]+(-[a-z0-9]+)*\.(png|webp|jpg)$/;
+   if (!fs.existsSync(dir)) process.exit(0);
+   const bad = fs.readdirSync(dir).filter((name) => !RULE.test(name));
+   for (const name of bad) console.error(`not kebab-case: ${path.join(dir, name)}`);
+   process.exit(bad.length ? 1 : 0);
+   ```
+
+   The check exits 0 when the folder is missing or every name matches, and exits 1 and prints one `not kebab-case: <path>` line per bad name. The plugin is `plugin/.claude-plugin/plugin.json`, with this content:
+
+   ```json
+   {
+     "name": "sprite-plugin"
+   }
+   ```
+
 3. **Override and remove base components by id.** Run:
 
    ```bash
@@ -584,17 +628,18 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 
    `hb apply` activates the release `<project name>-<version>`; the project name comes from its folder, so the domain's `name` does not become the release id. `hb sync` installs the pinned tools and adds the machine-local entries, such as the RTK hook; without it, `hb doctor` warns that the RTK hook is not added. `hb doctor` lists your skill and plugin rows with `drift none`. The check exits 0 when every name follows the rule and 1 when it lists the names that do not. `hb validate` starts one `claude -p` session when the release has plugins, and reports `"ok": true` when every check passes. It needs the release's Archon providers in the Archon home it uses: `hb sync` adds them there, and in a new Archon home `archon provider add codex` adds the codex provider by hand; without it validate fails with `Provider 'codex' is not installed`.
 
-5. **Commit, tag and push.** The tag is `v` plus the `version` in `harness.json`, and it names the commit that consumers pin:
+5. **Commit, tag and push.** Create an empty repository on your git host, such as `owner/2d-game`, and add it as `origin`; the example used a local bare repository (`git init --bare`) for the same steps. The tag is `v` plus the `version` in `harness.json`, and it names the commit that consumers pin:
 
    ```bash
    git add -A && git commit -m "2d-game 0.1.0"
+   git remote add origin <URL of the empty repository>
    git tag -a v0.1.0 -m "2d-game 0.1.0"
    git push origin HEAD
    git push origin v0.1.0
    git ls-remote --tags origin
    ```
 
-6. **Install it by its git reference.** In a project folder, set `extends` to the repository's reference, such as `"git:owner/2d-game@0.1"`, and run `hb apply`, `hb sync` and `hb validate .harness/releases/<release id>` as in step 4. `@0.1` takes the newest stable 0.1.x tag. `harness.lock.json` records both bases under `bases`, each with its `version`, `tag` and `commit`: the domain's tag and commit, and the builder's tag and commit. The example's lock pins `v0.1.0` and `v0.12.38`.
+6. **Install it by its git reference.** In a project folder, set `extends` to the repository's reference, such as `"git:owner/2d-game@0.1"`, and run `hb apply`, `hb sync` and `hb validate .harness/releases/<release id>` as in step 4. `@0.1` takes the newest stable 0.1.x tag. `harness.lock.json` records both bases under `bases`, each with its `version`, `tag` and `commit`: the domain's tag and commit, and the builder's tag and commit. The example's lock pins `v0.1.0` and `v0.12.38`. Once the release validates, commit the project's `harness.json` and `harness.lock.json`: step 8 restores from that commit, so it must be made before `hb update`.
 
 7. **Take base updates on purpose.** Run:
 
@@ -605,7 +650,14 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 
    `hb update` re-resolves every base, including the builder that the domain extends, and writes the new pins into `harness.lock.json`. When a base moves it prints a line such as `~ git:<repository>@0.12//profiles/default 0.12.38 -> 0.12.39`; review that diff before the next step. `hb upgrade` builds the next minor release, validates it and activates it, and it bumps the project's own `version` in `harness.json` (0.1.0 to 0.2.0 in the example). Commit `harness.json` and `harness.lock.json` together.
 
-8. **Undo with `hb rollback`.** `hb rollback` makes the previous release active again (`2d-game-demo-0.2.0` back to `2d-game-demo-0.1.0` in the example). It changes no file: `harness.json` and `harness.lock.json` keep the new pins, so the lock names the newer builder until you restore them. To return to the earlier base as well, restore both files from the commit made before `hb update`, then run `hb apply`; in the example that reactivated `2d-game-demo-0.1.0` and the lock returned to the earlier pins.
+8. **Undo with `hb rollback`.** `hb rollback` makes the previous release active again (`2d-game-demo-0.2.0` back to `2d-game-demo-0.1.0` in the example). It rewrites the release's files in the project, but it changes no `harness.json` or `harness.lock.json`: those keep the new pins, so the lock names the newer builder until you restore them. To return to the earlier base as well, restore both files from the commit made in step 6, before `hb update`, then run `hb apply`:
+
+   ```bash
+   git checkout <commit from step 6> -- harness.json harness.lock.json
+   hb apply
+   ```
+
+   In the example that reactivated `2d-game-demo-0.1.0`, and the lock returned to the earlier pins.
 
 **The worked example.** The `2d-game` example was built outside this repository, in scratch folders with their own Archon homes, and checked with the builder tag `v0.12.38`, which is the `harness.json` version at the tested commit, and the domain release `2d-game-demo-0.1.0`. It ran a local check, then an install by git reference from a local bare repository, then an update to a second builder tag and a rollback. Its files are not part of this repository.
 

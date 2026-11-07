@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { buildRelease, inlineSkillRules, skillBody } from '../src/build.mjs';
+import { parseNodes } from '../src/models.mjs';
+import { writeFile, writeJson } from '../src/util.mjs';
+
+// Builds the real harness-task, harness-groom, harness-adjudicate and harness-selftest workflows once, from the pinned copies the
+// repository tracks (the generated .claude/skills folders and the delivery component), so no network is needed. The checks read
+// the skill bodies from the release that was built, the text the agents get.
+const REPO = path.resolve(import.meta.dirname, '..');
+const components = (c) => path.join(REPO, 'components', c);
+const SKILLS = ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'];
+const PINNED = {
+  'ds-blueprint': '.claude/skills/ds-blueprint/SKILL.md',
+  'ds-principles': '.claude/skills/ds-principles/SKILL.md',
+  'ds-blast-radius': '.claude/skills/ds-blast-radius/SKILL.md',
+  ponytail: '.claude/skills/hb-ponytail/skills/ponytail/SKILL.md',
+  'hb-testing': 'components/delivery/skills/hb-testing/SKILL.md',
+};
+const pinnedText = (name) => fs.readFileSync(path.join(REPO, PINNED[name]), 'utf8');
+
+// A project whose workflows are the given folder. The skills ship from local folders holding the pinned copies; the ponytail
+// plugin holds its pinned SKILL.md, so every build reads the same text.
+function project(workflows, models = fs.readFileSync(path.join(REPO, 'workflow-models.yaml'), 'utf8')) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'skill-text-'));
+  const src = fs.mkdtempSync(path.join(TEST_TMP, 'skill-src-'));
+  const ponytail = fs.mkdtempSync(path.join(TEST_TMP, 'skill-plugin-'));
+  writeJson(path.join(ponytail, '.claude-plugin/plugin.json'), { name: 'ponytail', version: '0.0.1' });
+  writeFile(path.join(ponytail, 'skills/ponytail/SKILL.md'), pinnedText('ponytail'));
+  for (const n of SKILLS.filter((x) => x !== 'hb-testing' && x !== 'ponytail')) writeFile(path.join(src, `${n}/SKILL.md`), pinnedText(n));
+  const local = (p) => ({ type: 'local', path: p });
+  writeJson(path.join(dir, 'harness.json'), {
+    name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
+    archon: { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: SKILLS },
+    components: {
+      core: { kind: 'plugin', source: local(components('core')) },
+      policy: { kind: 'policy', source: local(components('policy')) },
+      backlog: { kind: 'backlog', source: local(components('backlog')) },
+      delivery: { kind: 'plugin', source: local(components('delivery')), codexSkills: ['hb-testing'] },
+      ponytail: { kind: 'plugin', source: local(ponytail), codexSkills: ['ponytail'] },
+      ds: { kind: 'skills', source: local(src) },
+      workflows: { kind: 'workflows', source: local(workflows), include: ['.shared', 'harness-adjudicate', 'harness-groom', 'harness-selftest', 'harness-task'] },
+    },
+  });
+  writeFile(path.join(dir, 'workflow-models.yaml'), models);
+  return dir;
+}
+
+const built = await buildRelease(project(components('workflows')),{ outDir: fs.mkdtempSync(path.join(TEST_TMP, 'skill-out-')) });
+// The bodies the agents get are the ones in the release being built; the pinned copies are checked against them below.
+const bodies = Object.fromEntries(SKILLS.map((n) => [n, skillBody(fs.readFileSync(path.join(built.dir, 'skills', n, 'SKILL.md'), 'utf8'))]));
+const yamlOf = (w) => fs.readFileSync(path.join(built.dir, `archon/harness/${w}/${w}.yaml`), 'utf8');
+const workflows = Object.fromEntries(['harness-adjudicate', 'harness-groom', 'harness-selftest', 'harness-task'].map((w) => [w, yamlOf(w)]));
+
+// Each node's own text: from its id line to the next node's.
+function nodesOf(yaml) {
+  const { lines, nodes } = parseNodes(yaml);
+  return Object.fromEntries(nodes.map((n, i) => [n.id, lines.slice(n.line, nodes[i + 1]?.line ?? lines.length).join('\n')]));
+}
+const normal = (text) => text.split('\n').map((l) => l.trim()).filter(Boolean);
+// The body's lines sit next to each other in the text, in order, so none was cut or reordered.
+const contains = (text, body) => {
+  const hay = normal(text);
+  const needle = normal(body);
+  return hay.some((_, i) => needle.every((l, j) => hay[i + j] === l));
+};
+const skillsLine = (text) => text.match(/^\s+skills: \[(.*)\]\s*$/m)?.[1].split(',').map((s) => s.trim()).filter(Boolean) ?? null;
+const providerOf = (text) => text.match(/^\s+provider: (\w+)\s*$/m)?.[1] ?? null;
+const mentions = (text) => new Set([...text.matchAll(/the ([\w-]+) skill|\$([\w-]+)/g)].map((m) => m[1] ?? m[2]).filter((n) => SKILLS.includes(n)));
+// The first line of at least 60 characters that appears in no other skill's body.
+const uniqueSentence = (name) => normal(bodies[name]).find((l) => l.length >= 60 && SKILLS.every((o) => o === name || !bodies[o].includes(l)));
+
+test('the release being built carries the pinned text of every skill, so the checks below read what the agents get', () => {
+  for (const name of SKILLS) assert.equal(bodies[name], skillBody(pinnedText(name)), `${name} in the release is its pinned copy`);
+});
+
+test('AC 1: the implement and fix prompts carry the hb-testing rules, and review carries hb-testing and ds-blast-radius', () => {
+  const nodes = nodesOf(workflows['harness-task']);
+  for (const name of ['ponytail', 'ds-principles', 'hb-testing']) {
+    assert.ok(nodes.implement.includes(uniqueSentence(name)), `implement holds the ${name} sentence`);
+    assert.ok(contains(nodes.implement, bodies[name]), `implement holds the whole ${name} body`);
+  }
+  for (const r of ['fix-r1', 'fix-r2', 'fix-r3']) {
+    assert.ok(contains(nodes[r], bodies['hb-testing']), `${r} holds the whole hb-testing body`);
+    assert.ok(nodes[r].includes(uniqueSentence('hb-testing')), `${r} holds the hb-testing sentence`);
+  }
+  for (const r of ['review-r1', 'review-r2', 'review-r3']) {
+    for (const name of ['hb-testing', 'ds-blast-radius']) assert.ok(contains(nodes[r], bodies[name]), `${r} holds the whole ${name} body`);
+    assert.ok(nodes[r].includes(uniqueSentence('ds-blast-radius')), `${r} holds the ds-blast-radius sentence`);
+  }
+  // Each sentence is found in its own skill's body only.
+  for (const name of SKILLS) assert.ok(uniqueSentence(name), `${name} has a sentence no other skill has`);
+});
+
+test('AC 2: every built node that names a skill holds its rules, or declares the skill in a skills line', () => {
+  let checked = 0;
+  for (const [w, yaml] of Object.entries(workflows)) {
+    for (const [id, text] of Object.entries(nodesOf(yaml))) {
+      const declared = skillsLine(text) ?? [];
+      for (const name of mentions(text)) {
+        checked++;
+        assert.ok(declared.includes(name) || contains(text, bodies[name]), `${w} ${id} names ${name} without its rules or a skills line`);
+      }
+    }
+  }
+  assert.ok(checked > 0, 'some node names a skill');
+});
+
+test('AC 3: plan and groom draft keep their skills lists, and no node mapped to Codex has one', () => {
+  assert.equal(skillsLine(nodesOf(workflows['harness-task']).plan).join(', '), 'ds-blueprint, ds-principles');
+  assert.equal(skillsLine(nodesOf(workflows['harness-groom'])['draft-r1']).join(', '), 'ds-blueprint, ds-principles');
+  let codex = 0;
+  for (const [w, yaml] of Object.entries(workflows)) {
+    for (const [id, text] of Object.entries(nodesOf(yaml))) {
+      if (providerOf(text) !== 'codex') continue;
+      codex++;
+      assert.equal(skillsLine(text), null, `${w} ${id} is codex and has no skills line`);
+    }
+  }
+  assert.ok(codex > 0, 'the mapping puts some node on Codex');
+  assert.equal(skillsLine(nodesOf(workflows['harness-task'])['review-r1']), null, 'review has no skills line');
+});
+
+// Unit cases of the token on a temporary text; each error names the file, the node and the skill.
+const releaseDir = fs.mkdtempSync(path.join(TEST_TMP, 'skill-release-'));
+const writeSkill = (name, text) => writeFile(path.join(releaseDir, 'skills', name, 'SKILL.md'), text);
+writeSkill('good', '---\nname: good\n---\n\nGood line one.\n\n  Indented line.\n');
+writeSkill('dollar', 'Price is $5.\n');
+writeSkill('template', 'Use {{x}} here.\n');
+const wf = (token) => `nodes:\n  - id: implement\n    loop:\n      prompt: |\n        Start.\n${token}\n        End.\n`;
+const inline = (text, allowed = ['good', 'dollar', 'template', 'missing']) => inlineSkillRules(text, 'wf.yaml', { allowed, releaseDir });
+
+test('AC 4: the token inlines the body without front matter, indented to its line, and fails naming node and skill', () => {
+  assert.equal(inline(wf('        {{skill-rules:good}}')), 'nodes:\n  - id: implement\n    loop:\n      prompt: |\n        Start.\n        Good line one.\n\n          Indented line.\n        End.\n');
+  assert.throws(() => inline(wf('        {{skill-rules:nope}}')), /wf\.yaml: implement: skill nope is not in archon\.workflowSkills/);
+  assert.throws(() => inline(wf('        {{skill-rules:dollar}}')), /wf\.yaml: implement: skill dollar text contains a dollar sign/);
+  assert.throws(() => inline(wf('        {{skill-rules:template}}')), /wf\.yaml: implement: skill template text contains a template token/);
+  assert.throws(() => inline(wf('        {{skill-rules:missing}}')), /wf\.yaml: implement: skill missing has no SKILL\.md in the release/);
+  assert.throws(() => inline(wf('        text {{skill-rules:good}}')), /wf\.yaml: implement: \{\{skill-rules:\.\.\.\}\} must stand alone on its line/);
+});
+
+test('AC 4: a build with a token outside archon.workflowSkills in implement is rejected, naming implement', async () => {
+  const bad = path.join(TEST_TMP, 'skill-workflows-bad');
+  fs.cpSync(components('workflows'), bad, { recursive: true });
+  const file = path.join(bad, 'harness-task/harness-task.yaml');
+  const text = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, text.replace('{{skill-rules:ponytail}}', '{{skill-rules:not-listed}}'));
+  await assert.rejects(buildRelease(project(bad), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'skill-out-')) }), /harness-task\.yaml: implement: skill not-listed is not in archon\.workflowSkills/);
+});
+
+test('AC 12: the hb-archon skill lists the rules token', () => {
+  assert.match(fs.readFileSync(path.join(components('delivery'), 'skills/hb-archon/SKILL.md'), 'utf8'), /\{\{skill-rules:name\}\}/);
+});

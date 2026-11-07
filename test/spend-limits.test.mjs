@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
+import { skillsComponent } from './skill-fixtures.mjs';
 import { buildBatch, checkRun, runWorkflow, todaySpend, verifyRun } from '../src/archon.mjs';
 import { buildRelease, capSteps } from '../src/build.mjs';
 import { printDoctor } from '../src/doctor.mjs';
@@ -290,6 +291,7 @@ describe('builds beside runs', { concurrency: true }, () => {
           archon: { provider, model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing', 'ds-ship', 'ds-before-ship'] },
           components: {
             policy: { kind: 'policy', source: { type: 'local', path: local('policy') } },
+            skills: skillsComponent(fs.mkdtempSync(path.join(root, 'shipped-skills-'))),
             workflows: { kind: 'workflows', source: { type: 'local', path: local('workflows') }, include: ['.shared', ...WORKFLOWS] },
           },
         });

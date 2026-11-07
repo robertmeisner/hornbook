@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { runMessage } from '../components/backlog/lib/format.mjs';
 import { capStop, dayRefusal, daySpend, overLimit, releaseLimits, runSpend } from './limits.mjs';
-import { accounting, renderCosts } from './costs.mjs';
+import { accounting, checkRunList, renderCosts } from './costs.mjs';
 import { DEEPSEEK, deepseekRelease } from './models.mjs';
 import { ledgerProblems, readActive, readLedger, readRelease, releasePath, surfaceFiles, verifyReused } from './project.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
@@ -158,6 +158,17 @@ export function projectLeaks(projects, { startedAt, completedAt, now, project })
   });
 }
 
+// A harness-task run's start commit is the baseline its provenance.json names, and it must be the checkout baseline
+// Archon recorded for the run: the agent cannot change Archon's record, and the commit checks count from the start commit.
+// Both values are read as strings, and an empty one counts as absent.
+function startProblems(provenance, checkoutBaseline) {
+  const recorded = typeof checkoutBaseline?.commit === 'string' && checkoutBaseline.commit ? checkoutBaseline.commit : null;
+  if (!recorded) return ['Archon recorded no checkout baseline for this run, so its start commit is not verified'];
+  const named = typeof provenance?.baseline === 'string' && provenance.baseline ? provenance.baseline : null;
+  if (named === recorded) return [];
+  return [`provenance.json names start commit ${named ? named.slice(0, 7) : 'none'}, but Archon recorded ${recorded.slice(0, 7)}; the run's start commit is not verified`];
+}
+
 // The event log and a host-side hash check decide the verdict, not the agent-writable worktree.
 export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
   const detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
@@ -187,6 +198,9 @@ export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
     problems.push(...reviewProblems(detail.nodes ?? [], reviews));
   }
   if (workflow === 'harness-groom') problems.push(...roundProblems(detail.nodes ?? [], artifacts, detail.status).map((p) => `round mismatch: round ${p.round}: ${p.problem}`));
+  // The start commit a harness-task run builds on is checked against Archon's record; a paused run is blocked as well.
+  const start = workflow === 'harness-task' ? startProblems(provenance, detail.checkout_baseline) : [];
+  problems.push(...start);
   let checks = null;
   try { checks = JSON.parse(fs.readFileSync(path.join(artifacts, 'checks.json'), 'utf8')); } catch { /* no or unreadable checks.json */ }
   problems.push(...checksProblems(detail.nodes ?? [], checks, release ? checksExpected(project, started.id, wt) : null));
@@ -232,7 +246,7 @@ export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
   const modelSource = release?.archon?.modelSource;
   const record = {
     run: runId, workflow, status: detail.status,
-    verdict: stopped || leaks.length ? 'blocked' : detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
+    verdict: stopped || leaks.length || start.length ? 'blocked' : detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
     artifacts: exists(artifacts) ? artifacts : null,
     problems, gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
     outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
@@ -383,6 +397,10 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
 export function preflightRun(project, workflow, message, { noWorktree, task, actor } = {}) {
   if (task && workflow !== ADJUDICATE && !/^[a-z]+:\S+$/.test(actor ?? '')) {
     throw new Error('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor');
+  }
+  // recordRun delivers the task a run's message names, so only a --task run may carry that prefix.
+  if (!task && /^\s*Backlog task\b/.test(message ?? '')) {
+    throw new Error('a run started without --task cannot begin "Backlog task": hb sets that prefix for a --task run, whose task is the one it delivers; start it with --task <ID> --as <host>:<name>, or reword the message');
   }
   let base = git(project, 'branch', '--show-current').stdout.trim();
   let integration;
@@ -913,7 +931,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
   const base = { task: id, run: record.run };
   if (record.workflow === 'harness-task') {
     batch.receipts.push({ ...base, type: 'run', node: 'run', actor: actorOf(actor, record.run), role: 'coordinator',
-      release: provenance.release, checkout_baseline: provenance.baseline, head, tree, verdict: record.verdict,
+      release: provenance.release, checkout_baseline: record.baseline, head, tree, verdict: record.verdict,
       claimant: status.claim?.actor.id ?? null, implementers: ['implement', 'fix'].map((n) => `archon:${record.run}:${n}`).concat(Object.keys(record.nodes ?? {}).filter((n) => /^fix-r\d+$/.test(n)).map((n) => `archon:${record.run}:${n}`)),
       ...(delivery ? { delivery } : {}), tokens: record.tokens,
       ...(record.spend && { spend: { usd: record.spend.usd, tokens: record.spend.tokens } }), stopped: record.stopped ?? null });
@@ -979,9 +997,21 @@ function recordRun(project, record, actor, trustedId) {
 const COSTS_BEGIN = /^<!-- hb:costs:begin -->\r?\n/m;
 const COSTS_END = /^<!-- hb:costs:end -->\r?$/m;
 
-// Regenerates the marked part of docs/costs.md from one run-list call. Never throws: the outcome is only reported.
+// The task sizes from the project's task script: null when the script is missing or is a release without `sizes`, which
+// answers an unknown command with its usage text and exit 1. Any other failure throws with its reason.
+function taskSizes(project) {
+  const script = path.join(project, '.harness/bin/task.mjs');
+  if (!fs.existsSync(script)) return null;
+  const res = run(process.execPath, [script, 'sizes', '--json'], { cwd: project, allowFail: true });
+  if (res.status === 1 && res.stdout.startsWith('usage: task.mjs')) return null;
+  if (!res.ok) throw new Error(res.stderr.trim() || `task sizes exited ${res.status}`);
+  try { return JSON.parse(res.stdout); } catch (e) { throw new Error(`task sizes printed no readable JSON: ${e.message}`); }
+}
+
+// Regenerates the marked part of docs/costs.md from one run-list call and the task sizes. Never throws: the outcome is only
+// reported. The run list is checked before the sizes are read, so a refused list reports its own reason.
 // Each process writes its own temporary file and renames it, so the record is never half-written.
-export function updateCostRecord(project, listRuns = () => archonJson(project, ['workflow', 'runs', '--limit', '10000'])) {
+export function updateCostRecord(project, listRuns = () => archonJson(project, ['workflow', 'runs', '--limit', '10000']), readSizes = taskSizes) {
   const file = path.join(project, 'docs/costs.md');
   let bytes;
   try { bytes = fs.readFileSync(file); } catch { return { skipped: true }; }
@@ -993,7 +1023,11 @@ export function updateCostRecord(project, listRuns = () => archonJson(project, [
   if (!end) return { skipped: true };
   let list;
   try { list = listRuns(); } catch (e) { return { error: `archon workflow runs failed: ${e.message}` }; }
-  const out = renderCosts(list);
+  const refused = checkRunList(list);
+  if (refused) return { error: refused };
+  let sizes;
+  try { sizes = readSizes(project); } catch (e) { return { error: `sizes: ${e.message}` }; }
+  const out = renderCosts(list, sizes);
   if (out.refused) return { error: out.refused };
   const tmp = path.join(path.dirname(file), `.costs.md.${process.pid}.tmp`);
   try {

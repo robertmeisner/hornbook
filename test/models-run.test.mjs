@@ -8,6 +8,8 @@ import { toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
 const RUN = 'run-models';
+// The run's start commit: provenance.json names it and Archon recorded it as the checkout baseline, so the run's start is verified.
+const START = '0123456789abcdef0123456789abcdef01234567';
 const platform = `${process.platform}-${process.arch}`;
 const archonTool = { version: 'test', bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } };
 const MODELS = { 'harness-task': { plan: { provider: 'claude', model: 'opus', effort: 'high' }, review: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' } } };
@@ -50,12 +52,13 @@ test('verifyRun records bindings and blocks a mapped node that ran elsewhere or 
       fs.mkdirSync(wt, { recursive: true });
       const art = path.join(root, 'artifacts/runs', RUN);
       writeJson(path.join(art, 'reviews/01.json'), { n: 1, verdict: 'approve' });
+      writeJson(path.join(art, 'provenance.json'), { baseline: START });
       // A fake Archon: the copied node binary prints the run detail and exits before running anything.
       const detail = path.join(root, 'detail.json');
       const shim = path.join(root, 'archon-fixture.cjs');
       writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);
       process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
-      writeJson(detail, { status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), nodes });
+      writeJson(detail, { status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), checkout_baseline: { commit: START }, nodes });
       return verifyRun(p, RUN, 'harness-task');
     };
     const nodes = [

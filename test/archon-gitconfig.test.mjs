@@ -39,6 +39,11 @@ const withHarness = (env) => ({ ...env, GIT_CONFIG_GLOBAL: harnessGitConfig(env)
 const includesOf = (file) => [...fs.readFileSync(file, 'utf8').matchAll(/^\s*path = (".*")$/gm)].map((m) => JSON.parse(m[1]));
 const harnessValues = (file) => valuesOf(file, { includes: false }).map((e) => e.value);
 const git = (cwd, env, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
+// Git for Windows' own bash, found from git's exec path (<root>/ucrt64/libexec/git-core): `bash` on PATH can be the WSL launcher.
+const GIT_BASH = process.platform === 'win32' ? (() => {
+  const bash = path.resolve(execFileSync('git', ['--exec-path'], { encoding: 'utf8', windowsHide: true }).trim(), '..', '..', '..', 'bin', 'bash.exe');
+  return fs.existsSync(bash) ? bash : null;
+})() : null;
 // A clock that moves only when the code sleeps: a rewrite that waits for a lock waits in this clock, not in wall-clock time.
 function fakeClock() {
   const clock = { t: 0, now: () => clock.t, sleep: (ms) => { clock.t += ms; } };
@@ -304,11 +309,11 @@ describe('the personal files hb reads', () => {
   });
 
   // Git reads HOME in /c/ form only from a Git Bash process (Node passes it through unconverted), so Git runs in bash here.
-  test('HOME in Git Bash /c/ form names the same file as the drive-letter form', { skip: process.platform !== 'win32' || !process.env.MSYSTEM }, () => {
+  test('HOME in Git Bash /c/ form names the same file as the drive-letter form', { skip: !GIT_BASH }, () => {
     const c = setup({ 'home/.gitconfig': '[safe]\n\tdirectory = C:/entry/bash\n' });
     const bashForm = `/${c.home.slice(0, 1).toLowerCase()}${slash(c.home).slice(2)}`;
     assert.deepEqual(personalFiles({ ...c.env, HOME: bashForm }), personalFiles(c.env));
-    const origin = execFileSync('bash', ['-c', 'git config --global --includes --show-origin --get-all safe.directory'], { env: { ...c.env, HOME: bashForm }, encoding: 'utf8', windowsHide: true }).split('\t')[0];
+    const origin = execFileSync(GIT_BASH, ['-c', 'git config --global --includes --show-origin --get-all safe.directory'], { env: { ...c.env, HOME: bashForm }, encoding: 'utf8', windowsHide: true }).split('\t')[0];
     assert.equal(slash(origin.replace(/^file:/, '')), slash(c.gitconfig));
   });
 });

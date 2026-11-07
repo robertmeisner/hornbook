@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "dev-harness",
-  "fingerprint": "646dbdf7523769c86b96a570dbb717e30d1ec3e529e3d5f4ee86d680f8bcf951",
+  "fingerprint": "ce1af92ba6d975268e751631ba20e13cfd5665804e6e87570d0344a3e912ed58",
   "components": {
     "archon": {
       "kind": "tool",
@@ -98,10 +98,10 @@
         "resources",
         "skills"
       ],
-      "version": "0.1.0",
-      "tag": "v0.1.0",
-      "commit": "b3a35956759bf7f024af2ff061b2e0b44b438e4c",
-      "treeSha256": "593c9d802136bb35c326f5debc62a0524df401feb5c8b8875946deb7d05136af",
+      "version": "0.1.1",
+      "tag": "v0.1.1",
+      "commit": "dea7761de06ce5b51c177ebb9bba0469f24af5a4",
+      "treeSha256": "967b4dd68830f8e0718ed260f55dfe99b6d4a001d6839a56dfdbdd8626f9f498",
       "license": "Apache-2.0"
     },
     "ds": {
@@ -173,9 +173,9 @@
         "type": "local",
         "path": "../../components/policy"
       },
-      "version": "local-9cc7ad9e5a2d",
+      "version": "local-27d457bbe507",
       "snapshot": "content",
-      "treeSha256": "9cc7ad9e5a2d1a84cdd3cdcf268e93b81d4eb693f29f2d22274da9255afd7dbe",
+      "treeSha256": "27d457bbe5074f0f060ba02d34d35fc721764898716ca3d9d1abef103fba477b",
       "license": "project"
     },
     "backlog": {
@@ -184,9 +184,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-24c3c7e55bc1",
+      "version": "local-6a51827a80b6",
       "snapshot": "content",
-      "treeSha256": "24c3c7e55bc1ab266a27bbe2b699d8547770abe11a32bda04858b9b279f419fa",
+      "treeSha256": "6a51827a80b68a30da8a6809b4ce6f85da841b141e5512768ed55af58e46b8ef",
       "license": "project"
     },
     "delivery": {
@@ -195,9 +195,9 @@
         "type": "local",
         "path": "../../components/delivery"
       },
-      "version": "local-8c996c8abc9a",
+      "version": "local-80a3d7640598",
       "snapshot": "content",
-      "treeSha256": "8c996c8abc9ab4f01f29ec272e7ec5ce9247c28d35d94ab1d97a2c3d230bcc9e",
+      "treeSha256": "80a3d7640598219994569354151c2693f7f7c4c22f5201801ce3b6d6f25b16dc",
       "license": "project"
     },
     "workflows": {
@@ -206,9 +206,9 @@
         "type": "local",
         "path": "../../components/workflows"
       },
-      "version": "local-8d384b2ac792",
+      "version": "local-aae32693c667",
       "snapshot": "content",
-      "treeSha256": "8d384b2ac792f406bd14fd2069b00a539a6485bb1768e5dba8c18173e9f3367e",
+      "treeSha256": "aae32693c66744df9531df6702f1ea90c44f6a486464f7746f28a9c85e750c38",
       "license": "project"
     }
   }

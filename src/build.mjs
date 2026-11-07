@@ -376,7 +376,8 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
 
 // guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
 export async function buildRelease(dir, { bump, outDir, recovery = false, guideSources } = {}) {
-  if (bump) bumpVersion(dir, bump);
+  // Validates first, so a refused build leaves harness.json as it was.
+  if (bump) { loadManifest(dir); bumpVersion(dir, bump); }
   const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
   const limits = resolveLimits(manifest.limits);
   const id = `${manifest.name}-${manifest.version}`;
@@ -440,6 +441,9 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, guideS
   writeFile(path.join(tmp, 'policy.md'), policy);
   if (agents.includes('claude') && exists(path.join(tmp, 'claude/hb-core'))) writeFile(path.join(tmp, 'claude/hb-core/policy.md'), policy);
 
+  // The half-life the task script reads (hb task optimise list); written before the hash, so changing it makes a new release.
+  const halfLife = manifest.optimisation?.halfLifeDays;
+  if (halfLife !== undefined && exists(path.join(tmp, 'bin'))) writeJson(path.join(tmp, 'bin/optimisation-setting.json'), { halfLifeDays: halfLife });
   const backlog = exists(path.join(tmp, 'bin')) ? { scriptHash: treeHash(path.join(tmp, 'bin')), rules: ruleSets } : null;
   if (backlog) await checkRuleIds(tmp);
 

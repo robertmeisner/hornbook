@@ -357,6 +357,7 @@ It keeps `harness.json`, `harness.lock.json`, `AGENTS.md`, `CLAUDE.md`, your own
 - Lock fingerprint (`lockFingerprint` in `.harness/active.json`): `ba89ca13d2e25741321670e29a8f00f8d63c75da01a80dc376201518c79f5d6f`, the same in every copy.
 - Date: 2026-11-07. Node v26.13.0 on the checking machine.
 - Run live: every command in the sections above before the first task, and the first task's `hb task init`, `new`, `save` and `harness-groom` commands. The `harness-groom` run was the first of the two approved paid runs; it stopped blocked after 316,152 tokens (Codex, no dollar figure). The `harness-task` run was not started, so the steps from READY on were not run live.
+- A second real project, a small Python project with its own AGENTS.md and pytest tests, ran the install, `hb tools`, `hb sync`, `hb doctor`, the first task's `hb task init`, `new`, `save` and `status` (no workflow run), and `hb uninstall`. Its lock fingerprint is the same as above.
 
 ## Everyday use
 

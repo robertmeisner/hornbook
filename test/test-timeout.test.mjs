@@ -73,3 +73,16 @@ test('dead-pid: with the helper in effect gone(DEAD_PID) is decided by the test;
     process.kill = real;
   }
 });
+
+test('dead-pid: over the real process.kill, gone(DEAD_PID) is true, a direct call is the OS error, and this process is still found', () => {
+  const restore = installDeadPid();
+  try {
+    assert.equal(gone(DEAD_PID), true);
+    // The real call answers for DEAD_PID: its error is the OS's, so it is not marked simulated.
+    assert.throws(() => process.kill(DEAD_PID, 0), (e) => e.code === 'ESRCH' && e.simulated !== true);
+    assert.equal(gone(process.pid), false);
+    assert.equal(process.kill(process.pid, 0), true);
+  } finally {
+    restore();
+  }
+});

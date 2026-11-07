@@ -2,10 +2,8 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { activeBuilds, testConcurrency } from './test-concurrency.mjs';
 
 const SHARED = '.archon/workflows/harness/.shared';
 const sha256 = (d) => createHash('sha256').update(d).digest('hex');
@@ -53,6 +51,20 @@ function slow(r) {
   for (const f of r.slowFiles ?? []) console.log(`slow test file ${f.file}: ${s(f.ms)} s, budget ${String(r.testBudget?.fileSeconds)} s`);
 }
 
+// The test cap a check's own record line names (DH-155: test/run-suite.mjs prints it before the tests start). The last such
+// line decides; with no line, or one that is malformed or has a wrong key or type, the record is null.
+const RECORD = '# hb-test-concurrency ';
+function testConcurrencyOf(text) {
+  const line = text.split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.startsWith(RECORD)).pop();
+  if (line === undefined) return null;
+  let r;
+  try { r = JSON.parse(line.slice(RECORD.length)); } catch { return null; }
+  const count = (n) => Number.isInteger(n) && n >= 1;
+  const ok = r !== null && typeof r === 'object' && !Array.isArray(r) && Object.keys(r).sort().join() === 'cores,runningSuites,value'
+    && count(r.runningSuites) && count(r.cores) && (r.runningSuites === 1 ? r.value === null : Number.isInteger(r.value) && r.value >= 2);
+  return ok ? { value: r.value, runningSuites: r.runningSuites, cores: r.cores } : null;
+}
+
 // A result is reusable only for the same committed tree, checks and release, on a clean worktree, after a pass.
 function checks(outDir, step = null, flag) {
   if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
@@ -73,15 +85,6 @@ function checks(outDir, step = null, flag) {
     for (const r of prev) { console.log(`reused ${r.name} (${r.command})`); slow(r); }
     return;
   }
-  // The builds sharing the cores (DH-143): read once per run, given to each check and recorded with its result.
-  let concurrency = null;
-  if (list.length) {
-    try {
-      const active = activeBuilds(process.env, '.');
-      const cores = os.availableParallelism();
-      concurrency = { value: testConcurrency({ cores, active }), activeBuilds: active, cores };
-    } catch (e) { die(e.message); }
-  }
   console.log(`checks key ${key ?? 'none'}`);
   // Time budgets only report; they never change an exit code or the key. test-budget.json is not in the key.
   let budget = {};
@@ -90,7 +93,7 @@ function checks(outDir, step = null, flag) {
   const timed = on(budget.fileSeconds);
   const reporter = pathToFileURL(path.join(import.meta.dirname, 'file-times.mjs')).href;
   const flags = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=${reporter} --test-reporter-destination=stdout`;
-  const env = { ...process.env, ...(concurrency && { HB_ACTIVE_BUILDS: String(concurrency.activeBuilds) }), ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
+  const env = { ...process.env, ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
   const results = [];
   for (const [name, command] of list) {
     const t = performance.now();
@@ -104,7 +107,7 @@ function checks(outDir, step = null, flag) {
     if (timed) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);
     const slowCheck = on(budget.suiteSeconds) && durationMs > budget.suiteSeconds * 1000;
     const slowFiles = on(budget.fileSeconds) ? Object.entries(fileMs).filter(([, ms]) => ms > budget.fileSeconds * 1000).sort((a, b) => b[1] - a[1]).map(([file, ms]) => ({ file, ms })) : [];
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: concurrency };
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
     results.push(r);

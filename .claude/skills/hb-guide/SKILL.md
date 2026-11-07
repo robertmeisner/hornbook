@@ -9,7 +9,7 @@ This skill is generated from the harness release installed here, so the map belo
 
 ## This release
 
-- Release: `dev-harness-0.12.46`.
+- Release: `dev-harness-0.12.47`.
 - Lock fingerprint: `0dc57c27637b2319078a0aa951f48e6a8c287ccac9394e4db32c232aa451f62d`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 

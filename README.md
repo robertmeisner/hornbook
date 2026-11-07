@@ -91,6 +91,8 @@ Set `"jev": true` in `harness.json` to let Jev, a typed decision service install
 
 Instead of the file, `"modelSet": "<name>"` in `harness.json` picks one of four ready-made sets: `claude-only` (every AI step on `claude/opus`), `openai-only` (every AI step on `codex/gpt-6.1-sol`, so no step runs with the Claude plugins), `deepseek-only` (every AI step on `claude/deepseek-flash`, DeepSeek V4.1 Flash) or `mix` (Codex reviews and grills, Claude builds). `mix` names the default workflows. A set without an effort uses `archon.effort`. A project's workflow-models.yaml wins over `modelSet`, and `hb build` reports which one it used as `modelSource`. `deepseek-only` needs your DeepSeek key as `DEEPSEEK_API_KEY` in your environment, not in a file; `hb run` stops without it. `hb run` points the whole Archon process at `https://api.deepseek.com/anthropic`, so a release cannot mix DeepSeek with other steps, and runs started from `hb serve` are not covered. Claude plugins, hooks and skills still load. See [Choosing the model for each step](docs/guide.md#choosing-the-model-for-each-step).
 
+To build your own harness for another field, such as 2D games or video, keep a repository of your own whose `harness.json` extends this builder at a version, for example `"extends": "git:owner/repo@0.12//profiles/default"`, and add its skills, plugins, checks and policy text. Tag it, and others install it by that git reference and take builder updates with `hb update`. See [Building a domain harness](docs/guide.md#building-a-domain-harness).
+
 ## Everyday commands
 
 To re-resolve each component to its pin, build, validate and activate in one step (activation only if valid; a moved release is refused):

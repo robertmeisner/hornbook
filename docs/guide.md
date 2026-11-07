@@ -511,6 +511,104 @@ When the setting is on, `harness-adjudicate` gets a `propose-jev` step before th
 - For an adjudication: the task file text, once in each request; the text of each open finding; the full text of the receipt each finding came from, and, for a code finding, the text of each repository file the finding names, read at the commit the finding was made against. Each receipt and each file is sent once in a request, however many of its findings are in it. Jev answers one disposition per finding and cites one of the references that finding may cite.
 - For an acceptance check: the task file text, including its Final Summary, the acceptance criteria, and the full text of the valid verify, review and recheck receipts. With `--image`, it also sends each PNG or JPEG file you name, through the launcher's image route. The limit applies to the text; image data is not counted.
 
+### Building a domain harness
+
+A domain harness is a repository of your own that builds on this builder for another field, such as 2D games, video or promotional material. Its `harness.json` extends the builder at a version, and it adds that field's skills, plugins, checks and policy text. It receives the builder's updates by moving its pin, and keeps no copy of the builder. Readers need read access to the builder repository; this guide grants none.
+
+**What a domain harness can change.** Through its `harness.json` it can add a component, or change one by id; remove one by id with `null`; add `checks`, `limits`, `testBudget` values, `archon` settings (provider, model, effort) and `policy.append` lines.
+
+**What it cannot change.** Workflows are replaced whole, not patched: to change one, override the `workflows` component by id with a folder that holds every workflow. Task types with their own checks, review mode and artifact storage are a separate planned change and are not covered here. Spend for image or video generation services is the owner's decision, not a setting of a domain harness. The program that builds, validates and activates a release is the hb installed on the reader's machine; each release records that version and revision as `builder` in `release.json`. A base tag supplies only its profile, components, workflows, checks and policy text.
+
+**Merge rules.** These are the rules `src/manifest.mjs` applies when a file extends a base:
+
+- A component merges by id, one level deep: a field you set replaces the base's field of the same name. `source` is one field, so a `source` you set replaces the base's whole source. `{ "enabled": false }` keeps everything else and disables the component; `null` removes it.
+- `checks`, `archon`, `limits`, `testBudget` and `optimisation` merge key by key.
+- `policy.append` lines are the base's lines followed by yours.
+- Other top-level keys, such as `name`, `version`, `modelSet`, `jev` and `agents`, take the value the extending file sets, and the base's value otherwise.
+
+**Layout.** The example below is a `2d-game` repository. Its files are:
+
+```text
+2d-game/
+  harness.json                                   name, version, extends, checks, components, policy
+  skills/sprite-naming/SKILL.md                  one folder per skill, with a SKILL.md
+  skills/sprite-naming/check-sprite-names.mjs    the check's script
+  plugin/.claude-plugin/plugin.json              {"name": "sprite-plugin"}
+```
+
+Its `harness.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `//profiles/default` reads the builder's profile:
+
+```json
+{
+  "name": "2d-game",
+  "version": "0.1.0",
+  "extends": "git:owner/repo@0.12//profiles/default"
+}
+```
+
+**Steps.** Each step below was run in the checked example.
+
+1. **Lay out the repository.** Create the folder, run `git init`, and write `harness.json` by hand as above, with `name`, `version` and `extends` set to the builder reference.
+
+2. **Add a skill, a plugin and a check.** Run these in the repository folder:
+
+   ```bash
+   hb component add sprites skills --local ./skills
+   hb component add sprite-plugin plugin --local ./plugin
+   ```
+
+   A skills folder holds one folder per skill, each with a `SKILL.md`; the skill is installed as `.claude/skills/<folder name>/`. A plugin is a folder with `.claude-plugin/plugin.json` that holds a `name`; `hb validate` checks it. Add the check by hand in `harness.json`, as a command that runs from the project root:
+
+   ```json
+   "checks": { "sprite-names": "node .claude/skills/sprite-naming/check-sprite-names.mjs" }
+   ```
+
+3. **Override and remove base components by id.** Run:
+
+   ```bash
+   hb component disable egm
+   hb component remove shunt
+   ```
+
+   `disable` writes only `"enabled": false` for `egm`; `remove` writes `null` for `shunt`. Disable a component that a workflow copies from, such as `egm`, rather than remove it: in the example, removing `egm` stopped `hb build`. These commands edit `harness.json` only; nothing is built in this repository. Add the policy line by hand, for example `"policy": { "append": ["Sprite files use lowercase kebab-case names, such as hero-idle-01.png."] }`.
+
+4. **Check the folder in a scratch project before tagging.** Make an empty project in a scratch folder, with its own Archon home set by `ARCHON_HOME`, and start it with `git init`, a first commit and `hb init --local-remote`. Then set its `extends` to the repository folder, `"../2d-game"`, and run:
+
+   ```bash
+   hb apply
+   hb sync
+   hb doctor
+   node .claude/skills/sprite-naming/check-sprite-names.mjs
+   hb validate .harness/releases/<release id>
+   ```
+
+   `hb apply` activates the release `<project name>-<version>`; the project name comes from its folder, so the domain's `name` does not become the release id. `hb sync` installs the pinned tools and adds the machine-local entries, such as the RTK hook; without it, `hb doctor` warns that the RTK hook is not added. `hb doctor` lists your skill and plugin rows with `drift none`. The check exits 0 when every name follows the rule and 1 when it lists the names that do not. `hb validate` starts one `claude -p` session when the release has plugins, and reports `"ok": true` when every check passes. It needs the release's Archon providers in the Archon home it uses: `hb sync` adds them there, and in a new Archon home `archon provider add codex` adds the codex provider by hand; without it validate fails with `Provider 'codex' is not installed`.
+
+5. **Commit, tag and push.** The tag is `v` plus the `version` in `harness.json`, and it names the commit that consumers pin:
+
+   ```bash
+   git add -A && git commit -m "2d-game 0.1.0"
+   git tag -a v0.1.0 -m "2d-game 0.1.0"
+   git push origin HEAD
+   git push origin v0.1.0
+   git ls-remote --tags origin
+   ```
+
+6. **Install it by its git reference.** In a project folder, set `extends` to the repository's reference, such as `"git:owner/2d-game@0.1"`, and run `hb apply`, `hb sync` and `hb validate .harness/releases/<release id>` as in step 4. `@0.1` takes the newest stable 0.1.x tag. `harness.lock.json` records both bases under `bases`, each with its `version`, `tag` and `commit`: the domain's tag and commit, and the builder's tag and commit. The example's lock pins `v0.1.0` and `v0.12.38`.
+
+7. **Take base updates on purpose.** Run:
+
+   ```bash
+   hb update
+   hb upgrade
+   ```
+
+   `hb update` re-resolves every base, including the builder that the domain extends, and writes the new pins into `harness.lock.json`. When a base moves it prints a line such as `~ git:<repository>@0.12//profiles/default 0.12.38 -> 0.12.39`; review that diff before the next step. `hb upgrade` builds the next minor release, validates it and activates it, and it bumps the project's own `version` in `harness.json` (0.1.0 to 0.2.0 in the example). Commit `harness.json` and `harness.lock.json` together.
+
+8. **Undo with `hb rollback`.** `hb rollback` makes the previous release active again (`2d-game-demo-0.2.0` back to `2d-game-demo-0.1.0` in the example). It changes no file: `harness.json` and `harness.lock.json` keep the new pins, so the lock names the newer builder until you restore them. To return to the earlier base as well, restore both files from the commit made before `hb update`, then run `hb apply`; in the example that reactivated `2d-game-demo-0.1.0` and the lock returned to the earlier pins.
+
+**The worked example.** The `2d-game` example was built outside this repository, in scratch folders with their own Archon homes, and checked with the builder tag `v0.12.38`, which is the `harness.json` version at the tested commit, and the domain release `2d-game-demo-0.1.0`. It ran a local check, then an install by git reference from a local bare repository, then an update to a second builder tag and a rollback. Its files are not part of this repository.
+
 ## What it does not promise
 
 - **Tamper-evident, not tamper-proof.** Agents can edit files, so the harness detects and reports changes to its records but cannot prevent them. Names such as `--as claude:me` are declared by whoever runs the command.

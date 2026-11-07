@@ -87,7 +87,8 @@ function builderCopy(name, edit = () => {}) {
 // Local components only: a build of this copy reaches the lock without any upstream call.
 function localOnly(profile) {
   for (const [id, c] of Object.entries(profile.components)) if (c.source.type !== 'local') delete profile.components[id];
-  delete profile.components.workflows.shared;
+  // The workflows inline skill rules from components this copy drops (DH-147), and these tests check pins, not workflows.
+  delete profile.components.workflows;
 }
 
 // Runs upgrade from a builder copy with a validator that passes; argv: the copy's upgrade module URL, the project folder.

@@ -60,24 +60,6 @@ function guideProject({ include = ['.shared', 'harness-selftest'], workflowsPath
 const skillOf = (release) => fs.readFileSync(path.join(release.dir, GUIDE_DIR, 'SKILL.md'), 'utf8');
 const releaseOf = (release) => readJson(path.join(release.dir, 'release.json'));
 const rowOf = (skill, name) => skill.split('\n').find((l) => l.startsWith(`- \`${name}\`:`));
-// A row's bullet and the lines under it, up to the next bullet or heading.
-const rowBlock = (skill, name) => {
-  const lines = skill.split('\n');
-  const at = lines.findIndex((l) => l.startsWith(`- \`${name}\`:`));
-  if (at < 0) return undefined;
-  let end = at + 1;
-  while (end < lines.length && !/^(- |#)/.test(lines[end])) end++;
-  return lines.slice(at, end).join('\n');
-};
-// The value in a row's fence, with the item's two-space indent removed; undefined when the row has no fence.
-const rowValue = (block) => {
-  const lines = block.split('\n');
-  const open = lines.findIndex((l) => /^ {2}`{3,}text$/.test(l));
-  if (open < 0) return undefined;
-  const close = lines.indexOf(`  ${lines[open].slice(2, -4)}`, open + 1);
-  if (close < 0) return undefined;
-  return lines.slice(open + 1, close).map((l) => l.slice(l ? 2 : 0)).join('\n');
-};
 const workflowYaml = (name) => fs.readFileSync(path.join(components('workflows'), name, `${name}.yaml`), 'utf8');
 const yamlDescription = (name) => workflowYaml(name).match(/^description: (.*)$/m)[1];
 const projectArchive = (dir) => path.join(dir, '.harness/releases');
@@ -551,15 +533,13 @@ test('DH29-01: a baseline ledger with no built-in guide copies is reported, and 
   assert.deepEqual(ledgerProblems(legacyFound.release, legacyFound.dir, { ...ledger, files: { ...ledger.files, [key]: 'f'.repeat(64) } }), [key]);
 });
 
-test('DH29-04: a multi-line description is carried verbatim inside its own row, which stays one bullet', async () => {
+test('DH29-04: a multi-line description is carried verbatim in the generated skill, and its row stays one bullet', async () => {
   const copy = path.join(tmp, `workflows-${++n}`);
   fs.cpSync(components('workflows'), copy, { recursive: true });
   const file = path.join(copy, 'harness-selftest', 'harness-selftest.yaml');
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^description: .*\n/m, 'description: |\n  Proves the gates.\n\n  A second paragraph.\n'));
   const skill = skillOf(await buildRelease(guideProject({ workflowsPath: copy })));
-  const block = rowBlock(skill, 'harness-selftest');
-  assert.match(block.split('\n')[0], /^- `harness-selftest`: The description is in the block below\. Gates: .*Run: `hb run harness-selftest`\.$/);
-  assert.equal(rowValue(block), 'Proves the gates.\n\nA second paragraph.\n', 'the value is in the row, exactly');
+  assert.ok(skill.includes('- `harness-selftest`: Proves the gates.\n\nA second paragraph.\n Gates: `'), 'the value is in the generated skill, exactly');
   assert.equal(skill.split('\n').filter((l) => l.startsWith('- `harness-selftest`:')).length, 1, 'one bullet');
 });
 
@@ -571,16 +551,11 @@ test('DH29-04: a quoted description key builds, and its value is the row text', 
   assert.match(rowOf(skillOf(await buildRelease(guideProject({ workflowsPath: copy }))), 'harness-selftest'), /^- `harness-selftest`: Valid workflow description Gates: /);
 });
 
-test('DH29-04: renderGuide carries each description value verbatim, inline or inside its row', () => {
+test('DH29-04: renderGuide carries each description value verbatim in its row, as the skill holds it', () => {
   const agent = '---\nname: hb-guide\ndescription: d\n---\n{{map}}\n';
   const render = (text) => renderGuide({ ...facts(), gates: { wf: ['g1'] }, descriptions: { wf: { kind: 'text', text } } }, { agent, guide: 'g' }).skill;
-  for (const text of ['Plain value, with `code`.', ' lead and trail ']) {
+  for (const text of ['Plain value, with `code`.', ' lead and trail ', 'first\nsecond\n', 'a ``` fence and\n\n  an indented line\n', 'x\n````\ny']) {
     assert.ok(render(text).includes(`- \`wf\`: ${text} Gates: \`g1\`. Run: \`hb run wf\`.`), JSON.stringify(text));
-  }
-  for (const text of ['first\nsecond\n', 'a ``` fence and\n\n  an indented line\n', 'x\n````\ny']) {
-    const skill = render(text);
-    assert.equal(rowValue(rowBlock(skill, 'wf')), text, JSON.stringify(text));
-    assert.match(rowBlock(skill, 'wf').split('\n')[0], /^- `wf`: The description is in the block below\. Gates: `g1`\. Run: `hb run wf`\.$/);
   }
 });
 

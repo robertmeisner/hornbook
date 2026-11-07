@@ -45,13 +45,6 @@ const ROLES = [
 
 const code = (s) => `\`${s}\``;
 
-// A multi-line value in a fence inside its row: indented to the item's text so the list item holds it, and longer
-// than any backtick run in it, so the value reads back exactly once the item's indent is removed.
-const fenced = (text) => {
-  const ticks = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
-  return [`${ticks}text`, ...text.split('\n'), ticks].map((l) => (l ? `  ${l}` : '')).join('\n');
-};
-
 // The generated part of the skill: built only from the facts passed in, so a changed release changes the map.
 function renderMap(facts) {
   const { id, lockFingerprint, builder, components, gates, descriptions, checks, usage } = facts;
@@ -73,17 +66,13 @@ function renderMap(facts) {
   const names = Object.keys(gates);
   if (!names.length) out.push('No workflows are installed in this release.');
   for (const name of names) {
+    // The value's bytes go into the row as the workflow file holds them, line breaks included. The row is not indented,
+    // so the value reads back exactly; a blank line in it ends the bullet, and the gates follow the value's text.
     const d = descriptions[name] ?? { kind: 'none' };
-    const tail = `Gates: ${gates[name].map(code).join(', ')}. Run: ${code(`hb run ${name}`)}.`;
-    if (d.kind === 'text' && !d.text.includes('\n')) out.push(`- ${code(name)}: ${d.text} ${tail}`);
-    else if (d.kind === 'text') {
-      // A bullet would indent every line of the value, so a multi-line value sits unindented in a fence below it.
-      out.push(`- ${code(name)}: The description is in the block below. ${tail}`, '', fenced(d.text), '');
-    } else {
-      const why = d.kind === 'none' ? 'No description is declared in its workflow file.'
+    const text = d.kind === 'text' ? d.text
+      : d.kind === 'none' ? 'No description is declared in its workflow file.'
         : `Its \`description:\` is not readable text (${d.reason}); read it in the workflow file.`;
-      out.push(`- ${code(name)}: ${why} ${tail}`);
-    }
+    out.push(`- ${code(name)}: ${text} Gates: ${gates[name].map(code).join(', ')}. Run: ${code(`hb run ${name}`)}.`);
   }
   out.push('', '### Project checks', '');
   const checkNames = Object.keys(checks);

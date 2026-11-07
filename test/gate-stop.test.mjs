@@ -22,6 +22,8 @@ const CHECK = `const [mode, file] = process.argv.slice(2);
 const { spawn } = require('child_process');
 const hold = ${JSON.stringify(HOLD)};
 require('fs').writeFileSync(file + '.check', String(process.pid));
+// The shell that started the check, when the gate ran it through one: the check's own process on Linux.
+require('fs').writeFileSync(file + '.parent', String(process.ppid));
 if (mode === 'resist') process.on('SIGTERM', () => {});
 if (mode === 'tree') spawn(process.execPath, ['-e', hold, file + '.grandchild'], { stdio: 'ignore', windowsHide: true });
 if (mode === 'orphan') { spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); " + hold, file + '.grandchild'], { stdio: 'inherit', windowsHide: true }).unref(); process.exit(0); }
@@ -114,6 +116,8 @@ await import(pathToFileURL(gate));
       : startGate(f, { detached: false });
     t.after(() => endTree(gate));
     const check = await pidOf(`${f.file}.check`);
+    t.after(() => endTree(check));
+    const parent = await pidOf(`${f.file}.parent`);
     const grandchild = await pidOf(`${f.file}.grandchild`);
     t.after(() => endTree(grandchild));
     const done = exited(gate);
@@ -122,10 +126,9 @@ await import(pathToFileURL(gate));
     const { code, signal } = await done;
     assert.equal(signal, null);
     assert.equal(code, 128 + os.constants.signals.SIGTERM);
-    await gone(check);
-    // Windows ends the check's tree; Linux ends only the check's own process, because the grandchild shares the group
-    // that the run's stop ends (Excluded in DH-154).
-    if (WINDOWS) await gone(grandchild);
+    // Windows ends the check's whole tree. Linux ends the check's own process, the shell the gate started; the check
+    // and the grandchild share the run's group, which only a stop of that group reaches (Excluded in DH-154).
+    if (WINDOWS) { await gone(check); await gone(grandchild); } else await gone(parent);
     assert.ok(!fs.existsSync(f.results), 'a stopped gate records no results');
   });
 });

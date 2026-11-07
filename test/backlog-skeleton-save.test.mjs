@@ -99,4 +99,14 @@ describe('save names a section whose marker lines are missing', () => {
     assert.equal(changed.stderr, '');
     assert.equal(changed.stdout, `${JSON.stringify({ id: 'DH-1', version: taskVersion(parseTask(file(p, 'DH-1'))), ledger: ledgerTip(p.remote), unchanged: false }, null, 2)}\n`);
   });
+
+  // A `## ` line inside a complete section's text is text: the markers are all there, so the file gets no note.
+  test('a heading inside a complete section text gets no note, and reads back with its text', () => {
+    const p = fixtures.tasks(1);
+    write(p, 'DH-1', file(p, 'DH-1').replace(`${begin('SECTION:DESCRIPTION')}\n`, `${begin('SECTION:DESCRIPTION')}\n## Scope\n\nA heading inside the description.\n`));
+    const res = run(p.project, ['save', 'DH-1', '--json'], { as: CO });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stderr, '');
+    assert.match(parseTask(file(p, 'DH-1')).sections.description, /^## Scope$/m);
+  });
 });

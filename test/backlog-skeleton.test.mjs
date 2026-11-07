@@ -147,15 +147,12 @@ describe('hb task new writes the full form', () => {
     assert.deepEqual(hintsOf(sectionsOf(file(p, id))[0], 'SECTION:DESCRIPTION'), []);
   });
 
-  test('a --description that would not read back as given is refused, and nothing is written', () => {
+  test('a --description with trailing spaces, a leading blank line or a decomposed accent is written normalized, as sections are', () => {
     const { p } = form;
-    const before = ledgerTip(p.remote);
-    for (const text of ['Trailing spaces.  ', '\nLeading blank line.', 'Café with a decomposed accent.']) {
-      const res = run(p.project, ['new', 'Normal', '--description', text], { as: CO });
-      assert.equal(res.status, 1, JSON.stringify(text));
-      assert.match(res.stderr, /^task: --description would change section Description when read back; nothing was written\n$/, JSON.stringify(text));
+    for (const [text, read] of [['Trailing spaces.  ', 'Trailing spaces.'], ['\nLeading blank line.', 'Leading blank line.'], ['Cafe\u0301 decomposed.', 'Caf\u00e9 decomposed.']]) {
+      const id = newTask(p, 'Normal', ['--description', text]);
+      assert.equal(parseTask(file(p, id)).sections.description, read, JSON.stringify(text));
     }
-    assert.equal(ledgerTip(p.remote), before);
   });
 });
 
@@ -168,12 +165,12 @@ describe('markerGaps', () => {
     assert.deepEqual(markerGaps(full), []);
   });
 
-  // A section heading typed in another section's text still starts a region, so Scope's own markers are reported too.
-  test('a section heading typed inside another section\'s text is read as text there, and its own markers are still reported', () => {
+  // A section heading typed in a complete section's text is text: that span holds no other marker, so it starts no region.
+  test('a section heading typed inside another section\'s text is read as text there, and a complete form with it has no gaps', () => {
     const D = 'SECTION:DESCRIPTION';
     const inner = full.replace(`${begin(D)}\n`, `${begin(D)}\n## Scope\n\nA heading in the text.\n`);
     assert.match(parseTask(inner).sections.description, /^## Scope\n\nA heading in the text\.$/);
-    assert.deepEqual(markerGaps(inner), [{ title: 'Description', missing: [end(D)] }, { title: 'Scope', missing: [begin(S), end(S)] }]);
+    assert.deepEqual(markerGaps(inner), []);
   });
 
   test('an END moved beneath a later section does not hide the headings it crosses', () => {
@@ -256,14 +253,14 @@ describe('the docs define the fields and say where text goes', () => {
     assert.match(guide, /Type each section's text between its marker lines, below its hint/);
     assert.match(guide, /The hint lines are not read, so you may delete them/);
     assert.match(guide, /prints one `note:` line on stderr that names the section and the line it lacks/);
-    assert.match(guide, /It is refused, and nothing is written, when the text would not read back as given/);
+    assert.match(guide, /It is refused, and nothing is written, when a marker in it would end a section early or change another section/);
     assert.match(guide, /READY needs the fields and sections listed under/);
   });
 
   test('the README Backlog section says the full form is written, where text goes, hint lines are not read, and save names a section', () => {
     const backlog = readme.slice(readme.search(/^## Backlog$/m), readme.search(/^## Run workflows$/m));
     for (const s of ['writes the full form', 'type the text between', 'The hint lines are not read', 'names each section whose heading lacks a marker line',
-      'prints no such note for a complete file', 'It is refused, and nothing is written, when the text would not read back as given']) {
+      'prints no such note for a complete file', 'It is refused, and nothing is written, when a marker in it would end a section early or change another section']) {
       assert.ok(backlog.includes(s), s);
     }
   });

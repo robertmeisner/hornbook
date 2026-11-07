@@ -241,19 +241,22 @@ export function proposalProblems(raw) {
 }
 
 // The marker lines each section lacks under its own heading (any case), read as whole lines up to the next region start.
-// A marker inside a prose line does not count. Sections whose heading is absent are not listed. Each section heading
-// starts a region even inside a complete span, so a duplicate heading is checked too; any other `## ` line starts one
-// only outside every span, where it is text. A marker is missing when any heading of its section lacks it.
+// A marker inside a prose line does not count. Sections whose heading is absent are not listed. A `## ` line inside a
+// complete span is section text, not a heading, so it starts no region. A marker is missing when any heading of its section lacks it.
 export function markerGaps(raw) {
   const lines = raw.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim());
   const headingOf = (line) => Object.values(SECTIONS).find((s) => line.toLowerCase() === `## ${s.title.toLowerCase()}`);
   const headings = lines.flatMap((line, i) => (line.startsWith('## ') ? [i] : []));
-  const held = new Set();
+  const markers = new Set(Object.values(SECTIONS).flatMap(markersOf));
+  const held = new Set(), clean = new Set();
   for (const s of Object.values(SECTIONS)) {
     const [b, e] = markersOf(s).map((m) => lines.indexOf(m));
-    if (b >= 0 && e > b) for (let i = b; i <= e; i++) held.add(i);
+    if (b < 0 || e <= b) continue;
+    // A span that holds another section's marker has an END moved down, so the headings it crosses still start regions.
+    const whole = !lines.slice(b + 1, e).some((l) => markers.has(l));
+    for (let i = b; i <= e; i++) { held.add(i); if (whole) clean.add(i); }
   }
-  const starts = headings.filter((i) => !held.has(i) || headingOf(lines[i]));
+  const starts = headings.filter((i) => (headingOf(lines[i]) ? !clean.has(i) : !held.has(i)));
   return Object.values(SECTIONS).flatMap((s) => {
     const own = starts.filter((i) => headingOf(lines[i]) === s);
     if (!own.length) return [];
@@ -263,8 +266,8 @@ export function markerGaps(raw) {
   });
 }
 
-// null when the Description text reads back as given, and no other section or front matter field moves; else one line
-// naming what moved and the markers the text holds, since the reader takes each as a boundary.
+// null when the Description text reads back as written after normalizeText, and no other section or front matter field
+// moves; else one line naming what moved and the markers the text holds, since the reader takes each as a boundary.
 export function descriptionProblem(meta, description) {
   const bare = parseTask(renderSkeleton(meta, ''));
   const got = parseTask(renderSkeleton(meta, description));
@@ -272,7 +275,7 @@ export function descriptionProblem(meta, description) {
   for (const k of Object.keys(bare.sections)) {
     if (k !== 'description' && canonical(got.sections[k]) !== canonical(bare.sections[k])) moved.push(`section ${SECTIONS[k].title}`);
   }
-  if (got.sections.description !== description) moved.unshift('section Description');
+  if (got.sections.description !== normalizeText(description)) moved.unshift('section Description');
   if (!moved.length) return null;
   const held = Object.values(SECTIONS).flatMap(markersOf).filter((m) => description.includes(m));
   return `--description would change ${moved.join(', ')} when read back${held.length ? `; its text holds ${held.join(', ')}` : ''}`;

@@ -507,7 +507,7 @@ const commands = {
       const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
       const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [],
         ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
-      // A text the reader would not read back as given (a marker in it, for one) is refused before anything is written.
+      // A text that would move another section when read back (a marker in it, for one) is refused before anything is written.
       const problem = description === undefined ? null : descriptionProblem(meta, description);
       if (problem) throw new Error(`${problem}; nothing was written`);
       return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };

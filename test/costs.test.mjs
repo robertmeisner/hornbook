@@ -242,3 +242,130 @@ describe('updateCostRecord', () => {
     assert.deepEqual(temps(dir), []);
   });
 });
+
+// Sizes for the fixture's tasks: DH-2 and DH-10 have runs, DH-7 has one run and no delivered size, DH-99 has no runs.
+const SIZES = { ledger: 'a'.repeat(40), tasks: [
+  { id: 'DH-2', chars: 5000, class: 'S', criteria: 2, steps: 3, paths: 1, files: 4, lines: { code: 10, tests: 20, docs: 5 }, groomRounds: 1, reviewRounds: 2 },
+  { id: 'DH-10', chars: 15000, class: 'L', criteria: 9, steps: 4, paths: 3, files: 6, lines: { code: 100, tests: 0, docs: 0 }, groomRounds: 0, reviewRounds: null },
+  { id: 'DH-7', chars: 1000, class: 'S', criteria: 1, steps: 1, paths: 1, files: null, lines: { code: null, tests: null, docs: null }, groomRounds: 0, reviewRounds: null },
+  { id: 'DH-99', chars: 9000, class: 'M', criteria: 1, steps: 1, paths: 1, files: 1, lines: { code: 1, tests: 0, docs: 0 }, groomRounds: 0, reviewRounds: null },
+] };
+const SIZE_SECTIONS = `## Size per task
+
+| Task | Class | Run text | Criteria | Plan steps | Paths | Files | Code | Tests | Docs | Groom rounds | Review rounds | Runs | Time | Non-cached | USD |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| DH-2 | S | 5,000 | 2 | 3 | 1 | 4 | 10 | 20 | 5 | 1 | 2 | 2 | 2h 09m | 0.00M | $2.01 |
+| DH-10 | L | 15,000 | 9 | 4 | 3 | 6 | 100 | 0 | 0 | 0 | – | 1 | 0m | 0.00M | $1.00 |
+| DH-7 | S | 1,000 | 1 | 1 | 1 | – | – | – | – | 0 | – | 1 | – | – | $0.50 |
+| DH-99 | M | 9,000 | 1 | 1 | 1 | 1 | 1 | 0 | 0 | 0 | – | – | – | – | – |
+
+## Size per class
+
+| Class | Tasks | Run text | Files | Lines | Runs | Time | Non-cached | USD |
+|---|---|---|---|---|---|---|---|---|
+| S | 2 | 3,000 | 4 | 35 | 2 | 2h 09m | 0.00M | $1.26 |
+| M | 1 | 9,000 | 1 | 1 | – | – | – | – |
+| L | 1 | 15,000 | 6 | 100 | 1 | 0m | 0.00M | $1.00 |
+| XL | 0 | – | – | – | – | – | – | – |
+
+`;
+
+describe('renderCosts with the task sizes', () => {
+  test('the size tables sit between Per task and Per run, with the Per task figures and the means of each class', () => {
+    assert.equal(renderCosts(LIST, SIZES).text, GENERATED.replace('## Per run', `${SIZE_SECTIONS}## Per run`));
+    assert.equal(renderCosts(LIST, null).text, GENERATED, 'without sizes the record is unchanged');
+  });
+
+  test('every class has a row, even with no tasks, and its values are dashes', () => {
+    const text = renderCosts({ runs: [], total: 0 }, { ledger: 'x', tasks: [] }).text;
+    assert.ok(text.includes('## Size per class\n\n| Class | Tasks | Run text | Files | Lines | Runs | Time | Non-cached | USD |\n|---|---|---|---|---|---|---|---|---|\n'
+      + ['S', 'M', 'L', 'XL'].map((c) => `| ${c} | 0 | – | – | – | – | – | – | – |`).join('\n')));
+    assert.ok(text.includes('## Size per task\n\n| Task | Class | Run text | Criteria | Plan steps | Paths | Files | Code | Tests | Docs | Groom rounds | Review rounds | Runs | Time | Non-cached | USD |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n\n## Size per class'));
+  });
+});
+
+describe('updateCostRecord with the task sizes', () => {
+  const BEGIN = '<!-- hb:costs:begin -->\n';
+  const END = '<!-- hb:costs:end -->\n';
+  const head = Buffer.from(`# Costs\n\n${BEGIN}`);
+  const tail = Buffer.from(`${END}\nhand-kept\n`);
+  const file = Buffer.concat([head, Buffer.from('old\n'), tail]);
+  const project = (content = file) => {
+    const dir = fs.mkdtempSync(path.join(TEST_TMP, 'costs-sizes-'));
+    fs.mkdirSync(path.join(dir, 'docs'));
+    fs.writeFileSync(path.join(dir, 'docs/costs.md'), content);
+    return dir;
+  };
+  const record = (dir) => fs.readFileSync(path.join(dir, 'docs/costs.md'));
+  // A stub task script with the given body, where the release has or has not got `sizes`.
+  const script = (dir, body) => {
+    fs.mkdirSync(path.join(dir, '.harness/bin'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.harness/bin/task.mjs'), body);
+  };
+
+  test('a reader that returns sizes writes the tables; the reader is not called without the markers or with a refused list', () => {
+    const dir = project(Buffer.from('# Costs\nno markers\n'));
+    const reader = mock.fn(() => SIZES);
+    assert.deepEqual(updateCostRecord(dir, () => LIST, reader), { skipped: true });
+    assert.equal(reader.mock.callCount(), 0);
+
+    const marked = project();
+    const refused = mock.fn(() => SIZES);
+    for (const list of [() => { throw new Error('boom'); }, () => ({ ...LIST, scopeFallback: true }), () => ({ ...LIST, total: LIST.runs.length + 1 })]) {
+      const before = record(marked);
+      assert.match(updateCostRecord(marked, list, refused).error, /^(archon workflow runs failed: boom|Archon's run list fell back to another scope|Archon listed \d+ of \d+ runs)$/);
+      assert.deepEqual(record(marked), before);
+    }
+    assert.equal(refused.mock.callCount(), 0, 'the reader runs only after the run list is accepted');
+
+    const ok = project();
+    assert.deepEqual(updateCostRecord(ok, () => LIST, () => SIZES), { updated: 5 });
+    assert.equal(record(ok).toString(), `${head}${renderCosts(LIST, SIZES).text}${tail}`);
+  });
+
+  test('a reader failure leaves the record unchanged and names the reason', () => {
+    const dir = project();
+    assert.deepEqual(updateCostRecord(dir, () => LIST, () => { throw new Error('task sizes: no ledger'); }), { error: 'sizes: task sizes: no ledger' });
+    assert.deepEqual(record(dir), file);
+  });
+
+  test('a project with no task script, or a release whose script answers the usage text, gets the record without the tables', () => {
+    const bare = project();
+    assert.deepEqual(updateCostRecord(bare, () => LIST), { updated: 5 });
+    assert.equal(record(bare).toString(), `${head}${GENERATED}${tail}`);
+
+    const old = project();
+    script(old, "process.stdout.write('usage: task.mjs <command> [args]\\n  init\\n'); process.exitCode = 1;\n");
+    assert.deepEqual(updateCostRecord(old, () => LIST), { updated: 5 });
+    assert.equal(record(old).toString(), `${head}${GENERATED}${tail}`);
+  });
+
+  test('a script that prints the sizes is read, and a script that fails otherwise leaves the record unchanged', () => {
+    const good = project();
+    script(good, `process.stdout.write(${JSON.stringify(JSON.stringify(SIZES))});\n`);
+    assert.deepEqual(updateCostRecord(good, () => LIST), { updated: 5 });
+    assert.equal(record(good).toString(), `${head}${renderCosts(LIST, SIZES).text}${tail}`);
+
+    const bad = project();
+    script(bad, "process.stderr.write('ledger is unreadable\\n'); process.exitCode = 2;\n");
+    assert.deepEqual(updateCostRecord(bad, () => LIST), { error: 'sizes: ledger is unreadable' });
+    assert.deepEqual(record(bad), file);
+
+    const garbled = project();
+    script(garbled, "process.stdout.write('not json');\n");
+    assert.match(updateCostRecord(garbled, () => LIST).error, /^sizes: task sizes printed no readable JSON: /);
+    assert.deepEqual(record(garbled), file);
+  });
+});
+
+describe('the class USD mean', () => {
+  test('averages the unrounded task totals and rounds once: $0.004 and $0.005 average $0.0045, which is $0.00, not $0.01', () => {
+    const run = (id, cost) => ({ id, workflow_name: 'harness-task', user_message: `${id} x`, status: 'completed', started_at: '2026-11-01T10:00:00.000Z', completed_at: '2026-11-01T10:01:00.000Z', metadata: { total_cost_usd: cost } });
+    const task = (id) => ({ id, chars: 1000, class: 'S', criteria: 1, steps: 1, paths: 1, files: null, lines: { code: null, tests: null, docs: null }, groomRounds: 0, reviewRounds: null });
+    const text = renderCosts({ runs: [run('DH-21', 0.004), run('DH-22', 0.005)], total: 2 }, { ledger: 'a'.repeat(40), tasks: [task('DH-21'), task('DH-22')] }).text;
+    // Each task keeps its own rounded figure in both tables.
+    assert.ok(text.includes('| DH-21 | S | 1,000 | 1 | 1 | 1 | – | – | – | – | 0 | – | 1 | 1m | – | $0.00 |'), text);
+    assert.ok(text.includes('| DH-22 | S | 1,000 | 1 | 1 | 1 | – | – | – | – | 0 | – | 1 | 1m | – | $0.01 |'), text);
+    assert.ok(text.includes('| S | 2 | 1,000 | – | – | 1 | 1m | – | $0.00 |'), text);
+  });
+});

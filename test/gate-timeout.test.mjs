@@ -67,12 +67,28 @@ function endOwn(pid, token) {
   try { process.kill(pid); } catch { /* it ended on its own */ }
 }
 const lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(Number) : []);
+// What a pid this file started is doing now: 'gone'; 'reused' (alive, and its command line is another program's); 'running'
+// (alive, and it runs this test's token); 'unknown' (alive, but its command line cannot be read, so it cannot be told apart).
+const verdict = (isAlive, line, token) => (!isAlive ? 'gone' : !line ? 'unknown' : line.includes(token) ? 'running' : 'reused');
+
+test('verdict: a live pid whose command line cannot be read is unknown, not gone; only a confirmed other command line is reused', () => {
+  assert.equal(verdict(false, '', 'tok'), 'gone');
+  assert.equal(verdict(true, '', 'tok'), 'unknown');
+  assert.equal(verdict(true, 'node check.cjs tok', 'tok'), 'running');
+  assert.equal(verdict(true, 'other-program --flag', 'tok'), 'reused');
+});
 
 describe('a check past its limit is ended and recorded as failed', () => {
   const token = randomBytes(8).toString('hex');
   // Fails when the pid this file started still runs the token; the message names what runs under that pid now.
+  // Fails for a pid that still runs this test's token, and for a live pid whose command line cannot be read: such a pid
+  // cannot be told from a live check, so it is not counted as ended.
   const assertEnded = (pid, what) => {
-    if (alive(pid) && commandLine(pid).includes(token)) assert.fail(`${what} still runs when the gate returns (pid ${pid}): ${commandLine(pid)}`);
+    const isAlive = alive(pid);
+    const line = isAlive ? commandLine(pid) : '';
+    const v = verdict(isAlive, line, token);
+    if (v === 'running') assert.fail(`${what} still runs when the gate returns (pid ${pid}): ${line}`);
+    if (v === 'unknown') assert.fail(`${what} may still run: pid ${pid} is alive and its command line could not be read`);
   };
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'gate-timeout-'));
   const repo = path.join(dir, 'repo');

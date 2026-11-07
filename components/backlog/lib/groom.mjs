@@ -46,10 +46,11 @@ export const BUILTIN = [
     const same = [...b.tasks.values()].filter((x) => x.id !== t.id && x.meta.ordinal === t.meta.ordinal).map((x) => x.id);
     return same.length ? [`ordinal ${t.meta.ordinal} also used by ${same.join(', ')}`] : [];
   } },
-  { id: 'oversized', leafOnly: true, check: (t, b, c) => {
-    const ac = t.sections.acceptance.length, steps = t.sections.plan.split('\n').filter((l) => /^\s*(\d+\.|-)\s/.test(l)).length;
-    const maxAc = c.maxCriteria ?? 15, maxSteps = c.maxPlanSteps ?? 20;
-    return ac > maxAc || steps > maxSteps ? [`${ac} criteria and ${steps} plan steps; consider splitting`] : [];
+  // An unfinished task of class XL is too large to build as it stands; parents are checked too, as they are groomed.
+  { id: 'oversized', check: (t, b, hb) => {
+    const s = taskSize({ ...t, title: t.meta.title }, hb);
+    return s.class === 'XL' && b.derived(t.id).stage !== 'DONE'
+      ? [`size XL: ${s.chars} characters, ${s.criteria} criteria, ${s.steps} plan steps, ${s.paths} paths; consider splitting`] : [];
   } },
   { id: 'over-budget', check: (t, b, hb) => {
     const { chars, budget, over } = taskSize({ ...t, title: t.meta.title }, hb);

@@ -163,7 +163,11 @@ export function stepRead(nodeId, steps, folder) {
   const base = { node: nodeId, provider: step.provider, warnings };
   const unknown = (code, reason) => ({ ...base, boundary: 'unknown', code, reason });
   if (step.provider !== 'claude') return { ...base, boundary: 'not-measured', reason: step.provider ? `${step.provider === 'codex' ? 'Codex' : step.provider} steps run no Claude hook` : 'provider not recorded' };
-  if (!step.sessionIds.length) return { ...base, boundary: 'not-run', reason: step.state };
+  // A skipped node never ran. Any other node with no session recorded ran, so its transcript cannot be read.
+  if (!step.sessionIds.length) {
+    if (step.state === 'skipped') return { ...base, boundary: 'not-run', reason: step.state };
+    return unknown('transcript-missing', `no session recorded for a ${step.state} node`);
+  }
   let source = null;
   if (step.origin === 'resumed') {
     const from = step.resumeFrom ? steps[step.resumeFrom] : null;

@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, KILL_GRACE, RUN_ID, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, launchLine, prepareRun } from './archon.mjs';
+import { ACTIVE, RUN_ID, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, launchLine, prepareRun } from './archon.mjs';
+import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 
 const HERE = fileURLToPath(import.meta.url);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -43,7 +44,8 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, log, timing,
   };
   const fd = fs.openSync(log, 'a');
-  const child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env: prep.env, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
+  // The supervisor's own queries keep the person's GIT_CONFIG_GLOBAL; only its run child gets the harness (runEnvOf).
+  const child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env: { ...prep.env, HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig }, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
   fs.closeSync(fd);
   let exit = null;
   child.on('exit', (code, signal) => { exit = { code, signal }; });
@@ -80,20 +82,31 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   }
 }
 
-// An Archon read that does not block the supervisor, so its heartbeats go on while a read is slow. Killed after timeout;
-// null when it fails or its output is not JSON.
+// The Archon reads in flight; the supervisor ends them when it exits (DH-154).
+const reads = new Set();
+// An Archon read that does not block the supervisor, so its heartbeats go on while a read is slow. At its timeout its tree is
+// ended and its output let go, so a descendant that keeps the output open does not hold the read. Null when it fails or its
+// output is not JSON.
 function readAsync(bin, args, env, timeout) {
   return new Promise((resolve) => {
     let text = '';
-    const c = spawn(bin, args, { env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-    const timer = setTimeout(() => c.kill('SIGKILL'), timeout);
+    let timer;
+    const c = spawn(bin, args, { env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, detached: DETACHED });
+    reads.add(c);
+    const done = (value) => { clearTimeout(timer); reads.delete(c); resolve(value); };
+    timer = setTimeout(() => { c.stdout.destroy(); endTree(c, { graceMs: 0 }); done(null); }, timeout);
     c.stdout.on('data', (d) => { text += d; });
-    c.on('error', () => { clearTimeout(timer); resolve(null); });
+    c.on('error', () => done(null));
     c.on('close', (code) => {
-      clearTimeout(timer);
-      try { resolve(code === 0 ? JSON.parse(text) : null); } catch { resolve(null); }
+      try { done(code === 0 ? JSON.parse(text) : null); } catch { done(null); }
     });
   });
+}
+
+// The environment of the run child: GIT_CONFIG_GLOBAL is the harness the launch named, and the helper name is dropped.
+export function runEnvOf(env) {
+  const { HB_RUN_GIT_CONFIG_GLOBAL: gitConfig, ...rest } = env;
+  return gitConfig ? { ...rest, GIT_CONFIG_GLOBAL: gitConfig } : rest;
 }
 
 const readStdin = () => new Promise((resolve, reject) => {
@@ -110,15 +123,17 @@ export async function supervise() {
   const spec = JSON.parse(await readStdin());
   const { project, bin, token, launch, workflow, args, log, limits, dayBefore, ledgerBefore, timing } = spec;
   const out = (text) => fs.writeSync(1, text);
-  const env = process.env;
+  const env = runEnvOf(process.env);
+  delete process.env.HB_RUN_GIT_CONFIG_GLOBAL;
   const plain = archonEnv();
   let runId = null;
   let limited = null;
+  let ending = null;
   let carry = '';
   const beat = () => out(`heartbeat ${token} ${new Date().toISOString()}\n`);
   beat();
   const beatTimer = setInterval(beat, timing.heartbeatMs);
-  const child = spawn(bin, ['workflow', 'run', workflow, ...args], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  const child = spawn(bin, ['workflow', 'run', workflow, ...args], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
   const onData = (d) => {
     out(d);
     if (runId) return;
@@ -142,13 +157,15 @@ export async function supervise() {
       limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore });
       if (!limited) return;
       out(`hb: stopped: ${limited}\n`);
-      child.kill();
-      setTimeout(() => child.kill('SIGKILL'), KILL_GRACE).unref();
+      ending = endTree(child);
     } finally { reading = false; }
   }, timing.spendMs);
-  const finish = (code) => {
+  const finish = async (code) => {
     clearInterval(beatTimer);
     clearInterval(spendTimer);
+    for (const c of reads) endTree(c, { graceMs: 0 });
+    // The run is cancelled once the Archon process tree has ended, so Archon never sees a live process of this run's.
+    await ending;
     if (limited && runId) out(`hb: run ${runId} cancelled after its spend stop; Archon reports it ${cancelRun(bin, project, runId, plain, timing.readMs) ?? 'without a status'}\n`);
     process.exit(code ?? 1);
   };

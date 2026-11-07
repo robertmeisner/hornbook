@@ -10,7 +10,8 @@ import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { spawnSync } from 'node:child_process';
-import { activate, install, readActive, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
+import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
+import { readGuide } from '../src/guide.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
 import { exists } from '../src/util.mjs';
 import { upgrade } from '../src/upgrade.mjs';
@@ -47,6 +48,7 @@ const USAGE = `hb <command> [--project dir]
                                         propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
                                         adjudication: print the proposal; with --digest, confirm it
+  guide                                 print the hb-guide skill for the active release
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
   version`;
@@ -97,6 +99,7 @@ const commands = {
   async build() {
     const b = await buildRelease(project, { bump: opts.bump });
     if (b.modelSetIgnored) console.error(`modelSet ${b.modelSetIgnored} ignored: ${MODELS_FILE} takes precedence`);
+    if (b.guideDiffers) console.error(`hb: ${b.id} is already built and keeps its guide; its guide documents differ. Bump the version (hb build --bump patch) to ship them.`);
     show({ release: b.id, dir: b.dir, unchanged: b.unchanged, modelSource: b.modelSource, sessionFallbacks: b.sessionFallbacks, lockDiff: b.diff });
   },
   async upgrade() {
@@ -196,11 +199,14 @@ const commands = {
     const summary = {
       run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: { total: r.tokens.total, run: r.tokens.run },
       spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens }, stopped: r.stopped, recorded: r.recorded,
+      // What the run's retrospective found and filed; it never changes the exit code.
+      retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
     };
     if (r.spend?.unmetered.length) console.error(`unmetered steps: ${r.spend.unmetered.join(', ')}`);
     // The step table and the cost-record outcome go to stderr after the summary; neither changes the exit code.
     const costs = () => {
       console.error(stepTable(r.tokens));
+      if (r.retrospective?.line) console.error(r.retrospective.line);
       const c = updateCostRecord(project);
       if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
       else if (c.error) console.error(`cost record not updated: ${c.error}`);
@@ -225,6 +231,17 @@ const commands = {
     for (const w of r.ledgerWrites ?? []) console.log(`ledger written during the run: ${w}`);
     if (r.verdict === 'paused') console.log(`paused: open the run in hb ui, then run hb run --check ${r.run} --as <you>`);
     else if (r.verdict !== 'passed') process.exitCode = 1;
+  },
+  // Prints the agent guide the active release carries. The text is the release's copy, not the builder's.
+  async guide() {
+    await recoverRelease(project);
+    const id = readActive(project).release;
+    if (!id) throw new Error('no active release in this project; run hb apply first');
+    const found = readRelease(project, id);
+    if (found.missing) throw new Error(`release ${id} is not installed in ${project}; run hb apply`);
+    // A damaged folder is repaired by moving it aside and rebuilding it: install never replaces a stored release with the same id.
+    if (found.mismatch) throw new Error(`release ${id} fails its content hash: a file in ${releasePath(project, id)} no longer matches the hash it was built with. Move that folder out of .harness/releases (keep it for review), then run hb sync: it rebuilds the release for the current commit from harness.json and harness.lock.json, and checks it against the active release.`);
+    process.stdout.write(readGuide(found.dir));
   },
   async ui() { process.exitCode = await serve(project, opts.port); },
   version: () => show({ builder: builderIdentity(), activeHarness: readActive(project).release }),

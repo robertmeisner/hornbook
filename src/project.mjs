@@ -244,7 +244,10 @@ export function readRelease(project, id) {
   if (treeHash(dir, walk(dir).filter((f) => f !== 'release.json' && f !== 'harness.lock.json')) !== release.content) return { mismatch: true };
   // A run is judged by the hashed settings. A release.json whose copy differs from them is no release that was built.
   const hashed = hashedSettings(dir);
-  if (settingsKey(release.improvement, releaseJev(dir, release)) !== settingsKey(hashed.improvement, hashed.jev)) return { mismatch: true };
+  // A no-workflows release with neither settings file nor marker has no hashed Jev switch (its legacy content, see build.mjs), so
+  // release.json states it and nothing hashed can check it. Every other release is checked against what its content records.
+  const unhashedJev = Object.keys(release.gates ?? {}).length === 0 && !exists(path.join(dir, SETTINGS_FILE)) && !exists(path.join(dir, JEV_MARKER));
+  if (settingsKey(release.improvement, unhashedJev ? hashed.jev : releaseJev(dir, release)) !== settingsKey(hashed.improvement, hashed.jev)) return { mismatch: true };
   return { release, dir };
 }
 

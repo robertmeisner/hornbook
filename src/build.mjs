@@ -381,16 +381,15 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
 
   // In every release, before the hashes, so changing any limit changes the release.
   writeJson(path.join(tmp, LIMITS_FILE), limits);
-  // The Jev switch takes effect only with a workflows component, which holds its adjudication and marker. Without one a switch
-  // changes nothing, so the release keeps the content an earlier build without the switch gave it, and recovery rebuilds that.
-  const jevOn = Boolean(workflows) && manifest.jev === true;
+  // The Jev switch is the configured one, in release.json and in the settings file. The marker, which jev-check reads, is written
+  // only with a workflows component: a no-workflows release built before the switch was recorded has no marker, and recovery must
+  // rebuild its content, so that content is kept (project.mjs readRelease reads such a release's switch from release.json).
+  const jev = manifest.jev === true;
   // The retrospective setting is part of the content: a release that differs only by it is another release, so upgrade and
   // recovery see the change. Written only when it is set: a Jev-only release keeps the files it had before this file existed, so
   // recovery rebuilds its content, and the Jev switch is hashed by its marker (project.mjs releaseJev).
-  if (manifest.improvement !== undefined) writeJson(path.join(tmp, SETTINGS_FILE), { improvement: manifest.improvement, jev: jevOn });
-  // The installed marker that tells `hb task jev-check` this project turned Jev on. The Jev switch of a release is read from it
-  // when release.json has no jev field (project.mjs releaseJev).
-  if (jevOn) writeJson(path.join(tmp, JEV_MARKER), { enabled: true });
+  if (manifest.improvement !== undefined) writeJson(path.join(tmp, SETTINGS_FILE), { improvement: manifest.improvement, jev });
+  if (Boolean(workflows) && jev) writeJson(path.join(tmp, JEV_MARKER), { enabled: true });
   const builder = builderIdentity();
   let gates = {};
   let sessions = {};
@@ -431,7 +430,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
     components, plugins, skills, tools, gates, sessions, sessionFallbacks, agents, backlog,
-    improvement: manifest.improvement ?? null, jev: jevOn,
+    improvement: manifest.improvement ?? null, jev,
     archon: models ? { ...manifest.archon, models, modelSource, providers: [...new Set([manifest.archon.provider, ...Object.values(models).flatMap((w) => Object.values(w).map((m) => m.provider))])] } : manifest.archon,
   });
   const source = { ...(modelSource && { modelSource }), ...(modelSetIgnored && { modelSetIgnored }) };
@@ -439,7 +438,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
     const existing = readJson(path.join(out, 'release.json'));
     fs.rmSync(tmp, { recursive: true, force: true });
     // The setting is checked first, so a rebuild with another setting gets the setting message; the content differs by it too.
-    const sameSetting = JSON.stringify(existing.improvement ?? null) === JSON.stringify(manifest.improvement ?? null) && (existing.jev === true) === jevOn;
+    const sameSetting = JSON.stringify(existing.improvement ?? null) === JSON.stringify(manifest.improvement ?? null) && (existing.jev === true) === jev;
     if (!sameSetting) throw new Error(`${id} already exists with a different improvement or jev setting; bump the version`);
     if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
     return { id, dir: out, diff, unchanged: true, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };

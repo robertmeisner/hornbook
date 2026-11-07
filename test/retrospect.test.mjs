@@ -767,14 +767,52 @@ const withoutWorkflows = (dir) => {
 };
 const releaseOf = (r) => JSON.parse(fs.readFileSync(path.join(r.dir, 'release.json'), 'utf8'));
 
-test('a Jev switch without a workflows component changes nothing: no marker, Jev reads as off, and the content is the one without the switch', async () => {
+test('a Jev switch without a workflows component keeps the legacy content (no marker, same content) and release.json carries the configured switch', async () => {
   const dirOn = withoutWorkflows(fixture(undefined, true));
   const dirOff = withoutWorkflows(fixture(undefined));
   const on = await buildRelease(dirOn, { outDir: path.join(dirOn, 'out'), recovery: true });
   const off = await buildRelease(dirOff, { outDir: path.join(dirOff, 'out'), recovery: true });
   assert.equal(fs.existsSync(path.join(on.dir, JEV_MARKER)), false);
-  assert.equal(releaseOf(on).jev, false);
+  assert.equal(releaseOf(on).jev, true);
   assert.equal(releaseOf(on).content, releaseOf(off).content);
+});
+
+// Builds the fixture's manifest and installs the release in a new project, as hb does after a build.
+async function installed(dir) {
+  const built = await buildRelease(dir, { outDir: path.join(dir, 'out'), recovery: true });
+  const p = project();
+  fs.cpSync(built.dir, path.join(p, '.harness/releases', built.id), { recursive: true });
+  writeJson(path.join(p, '.harness/active.json'), { release: built.id, history: [] });
+  return { p, id: built.id, dir: path.join(p, '.harness/releases', built.id) };
+}
+const setJev = (dir, jev) => writeJson(path.join(dir, 'release.json'), { ...JSON.parse(fs.readFileSync(path.join(dir, 'release.json'), 'utf8')), jev });
+
+test('a no-workflows release that turns Jev on is installed with its switch, and its refusals are filed with --judge', async () => {
+  const { p, id } = await installed(withoutWorkflows(fixture(undefined, true)));
+  const found = readRelease(p, id);
+  assert.equal(found.mismatch, undefined);
+  assert.equal(releaseJev(found.dir, found.release), true);
+  const task = runner();
+  for (const iso of ['2026-11-05T10:00:00.000Z', '2026-11-05T10:05:00.000Z']) {
+    recordRefusal(p, refusal('claim-missing'), { workflow: 'harness-task', task: 'DH-1', runTask: task, now: () => new Date(iso) });
+  }
+  assert.equal(task.calls.length, 1);
+  assert.ok(task.calls[0].includes('--judge'));
+});
+
+test('a release.json whose Jev switch differs from what its content records is a mismatch, except a no-workflows release that records none', async () => {
+  // With workflows the marker is hashed, so a release.json that says otherwise is no release that was built.
+  const withFlows = await installed(fixture(undefined, true));
+  setJev(withFlows.dir, false);
+  assert.deepEqual(readRelease(withFlows.p, withFlows.id), { mismatch: true });
+  // Without workflows and without a settings file, nothing hashes the switch: release.json states it.
+  const bare = await installed(withoutWorkflows(fixture(undefined, false)));
+  setJev(bare.dir, true);
+  assert.equal(readRelease(bare.p, bare.id).mismatch, undefined);
+  // With a settings file the switch is hashed again, so the same edit is a mismatch.
+  const settings = await installed(withoutWorkflows(fixture({ retrospective: 'always' }, true)));
+  setJev(settings.dir, false);
+  assert.deepEqual(readRelease(settings.p, settings.id), { mismatch: true });
 });
 
 test('a Jev release without workflows recovers from the content hash its earlier build had, which has no marker', async () => {

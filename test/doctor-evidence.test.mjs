@@ -37,7 +37,6 @@ const implement = [
   hook('hz', 'zz', 'q'),                                                              // a hook with no call of this node
   { type: 'user', uuid: 'u1', message: { content: [{ type: 'tool_result', tool_use_id: 't5', content: MARKER }] } },
   A('a2b', [bash('t2', 'cmd-c')]),                                                     // t2 repeated in a later record
-  '{not json',
 ];
 // A resumed fix session starts with copies of implement's records (same uuids and tool ids), then its own records. The
 // mixed row carries a copied block (t1) with the node's own call (f2), and only the own call counts.
@@ -46,7 +45,7 @@ const fix = [
   A('f1', [bash('f1', 'cmd-x | cmd-y')]),
   A('mix', [bash('t1', 'cmd-a | cmd-b'), bash('f2', 'cmd-z')]), hook('hf2', 'f2', 'rtk-z'),
 ];
-const plan = [A('p1', [bash('p1', 'ls')])];
+const plan = [A('p1', [bash('p1', 'ls')]), '{not json'];
 const review = [A('r1', [bash('r1', 'ls | head')])];
 
 const ENC = (wt) => wt.replace(/[^A-Za-z0-9]/g, '-');
@@ -91,7 +90,7 @@ const text = (report) => {
   return out.join('\n');
 };
 const rtkRow = (report) => report.components.find((c) => c.id === 'rtk');
-const implementLine = 'implement (claude): shell 5, rewritten 3, piped 4 (rewritten part 2, of which partly 1; raw 1; alignment unknown 1), unmatched hook 1, skills hb-testing, other skill calls 1.';
+const implementLine = 'implement (claude): shell 5, rewritten 3, piped 4 (rewritten part 2, of which partly 1; raw 1; alignment unknown 1), unmatched hook 1, skills hb-testing, other-skill.';
 const fixLine = 'fix-r1 (claude): shell 2, rewritten 1, piped 1 (rewritten part 0, of which partly 0; raw 1), unmatched hook 0, skills none.';
 
 // The base world: harness-task's latest passed run is run-r1, with a resumed fix step and a Codex review.
@@ -256,7 +255,7 @@ test('AC 10: an unreadable own or source transcript is a warning and boundary un
   assert.equal(text(report).includes('SID-MARK-9d2'), false);
   assert.equal(JSON.stringify(report).includes('SID-MARK-9d2'), false);
   // A malformed line in a readable transcript is counted in a warning, which names no session id either.
-  const skipped = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { implement: step('claude', ['SID-MARK-9d2']) }) }, sessions: { 'SID-MARK-9d2': implement } });
+  const skipped = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { implement: step('claude', ['SID-MARK-9d2']) }) }, sessions: { 'SID-MARK-9d2': [...implement, '{not json'] } });
   const skippedReport = check(skipped);
   assert.ok(skippedReport.warnings.includes('harness-task implement: 1 unreadable line(s) skipped in the transcript'));
   assert.equal(text(skippedReport).includes('SID-MARK-9d2'), false);
@@ -274,9 +273,30 @@ test('RTK is optional: a hook that names a missing RTK gives an unknown version 
   assert.doesNotThrow(() => text(report));
 });
 
+test('R1: a Skill call outside the release is named by its plain name; an unsafe Skill input is counted and never echoed', () => {
+  const rows = [A('k1', [skill('k1', 'user-skill')]), A('k2', [skill('k2', 'ext:other.name')]), A('k3', [skill('k3', `bad ${MARKER}`)])];
+  const w = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { plan: step('claude', ['sk-s']) }) }, sessions: { 'sk-s': rows } });
+  const report = check(w);
+  const line = report.evidence.find((e) => e.workflow === 'harness-task').steps[0].line;
+  assert.equal(line, 'plan (claude): shell 0, rewritten 0, piped 0 (rewritten part 0, of which partly 0; raw 0), unmatched hook 0, skills other.name, user-skill, other skill calls 1.');
+  assert.equal(text(report).includes(MARKER), false);
+  assert.equal(JSON.stringify(report).includes(MARKER), false);
+});
+
+test('R2: a resumed step whose source transcript has an unreadable line is boundary unknown, never counted from copies', () => {
+  // The source's copy of a1 and its hook sit on a line that does not parse, so the resumed session's copies cannot be removed.
+  const resumed = [A('a1', [bash('t1', 'cmd-a | cmd-b')]), hook('h1', 't1', 'cmd-a | rtk-b'), A('f1', [bash('f1', 'cmd-x')])];
+  const w = world({ runs: [run('run-r1', 'harness-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { implement: step('claude', ['src-s']), 'fix-r1': step('claude', ['res-s'], 'resumed', 'implement') }) }, sessions: { 'src-s': ['{"a1 copy'], 'res-s': resumed } });
+  const report = check(w);
+  const fix = report.evidence.find((e) => e.workflow === 'harness-task').steps.find((s) => s.node === 'fix-r1');
+  assert.equal(fix.boundary, 'unknown');
+  assert.equal(fix.line, 'fix-r1 (claude): boundary unknown: source transcript of implement has unreadable lines.');
+  assert.equal(rtkRow(report).exercised, 'no (boundary unknown)');
+});
+
 test('AC 10: no record text reaches the text or JSON output, and a malformed transcript line is a warning', () => {
   const report = check(base());
-  assert.ok(report.warnings.includes('harness-task implement: 1 unreadable line(s) skipped in the transcript'));
+  assert.ok(report.warnings.includes('harness-task plan: 1 unreadable line(s) skipped in the transcript'));
   assert.equal(text(report).includes(MARKER), false);
   assert.equal(JSON.stringify(report).includes(MARKER), false);
   assert.equal(JSON.stringify(report).includes('cmd-'), false);

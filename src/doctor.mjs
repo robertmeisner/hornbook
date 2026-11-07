@@ -206,8 +206,7 @@ export function doctor(project, { home = userHome(), versionOf = rtkVersion, ext
   if (passed.length) ['archon', 'workflows', 'policy'].forEach((c) => exercised.add(c));
   if (passed.some((r) => r.workflow === 'harness-task')) ['ds', 'ponytail', 'egm'].forEach((c) => exercised.add(c));
   // The latest passed harness-task and harness-groom runs on this release: their Claude steps, read from transcripts.
-  const skills = Object.keys(release.skills ?? {});
-  report.evidence = ['harness-task', 'harness-groom'].map((workflow) => workflowEvidence({ workflow, release: release.id, lines, malformed, home, skills }));
+  report.evidence = ['harness-task', 'harness-groom'].map((workflow) => workflowEvidence({ workflow, release: release.id, lines, malformed, home }));
   for (const e of report.evidence) {
     if (e.steps) e.steps = e.steps.map((s) => ({ ...s, line: stepLine(s) }));
     report.warnings.push(...(e.steps ?? []).flatMap((s) => s.warnings.map((w) => `${e.workflow} ${s.node}: ${w}`)));

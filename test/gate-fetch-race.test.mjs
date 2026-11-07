@@ -61,7 +61,7 @@ function startGates(project, act) {
     if (!acted && (runs.every((r) => failed(lines(r.log))) || Date.now() > guard)) { acted = true; act(); }
   }, 10);
   return Promise.all(runs.map(({ cmd, art, log, full, env }) => new Promise((resolve) => {
-    const child = spawn(process.execPath, full, { cwd: project, env });
+    const child = spawn(process.execPath, full, { cwd: project, env, windowsHide: true });
     let stdout = '', stderr = '';
     child.stdout.on('data', (d) => { stdout += d; });
     child.stderr.on('data', (d) => { stderr += d; });

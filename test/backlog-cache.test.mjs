@@ -20,7 +20,7 @@ const GATES = ['merge-base', 'rev-list', 'diff', 'patch-id'];
 function counted(project, args, { as, env = {}, script } = {}) {
   const log = path.join(tmp(), 'git.log');
   const res = script
-    ? spawnSync(process.execPath, [...COUNTER, path.join(script, 'task.mjs'), ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '', HB_FETCH_WINDOW: '0', HB_PROJECT: project, HB_TEST_GIT_LOG: log, ...env } })
+    ? spawnSync(process.execPath, [...COUNTER, path.join(script, 'task.mjs'), ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '', HB_FETCH_WINDOW: '0', HB_PROJECT: project, HB_TEST_GIT_LOG: log, ...env }, windowsHide: true })
     : run(project, args, { as, nodeArgs: COUNTER, env: { HB_TEST_GIT_LOG: log, ...env } });
   assert.equal(res.status, 0, res.stderr);
   const gits = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
@@ -123,7 +123,7 @@ describe('ledger cache', () => {
     for (const p of [project, reftable]) {
       const log = path.join(tmp(), 'refs.log');
       const script = `import { refs } from ${JSON.stringify(pathToFileURL(path.join(HERE, '../components/backlog/lib/ledger.mjs')).href)}; console.log(JSON.stringify([...refs(process.argv[1])]));`;
-      const res = spawnSync(process.execPath, [...COUNTER, '--input-type=module', '-e', script, p], { encoding: 'utf8', env: { ...process.env, HB_TEST_GIT_LOG: log } });
+      const res = spawnSync(process.execPath, [...COUNTER, '--input-type=module', '-e', script, p], { encoding: 'utf8', env: { ...process.env, HB_TEST_GIT_LOG: log }, windowsHide: true });
       assert.equal(res.status, 0, res.stderr);
       assert.deepEqual(new Map(JSON.parse(res.stdout)), listed(p));
       assert.equal(fs.existsSync(log), p === reftable);
@@ -234,7 +234,7 @@ describe('ledger cache', () => {
     const cache = openCache(commonDir(project), 'test');
     const { commit } = casWrite(project, () => ({ message: 'mixed line ends', changes: new Map([['notes/x.txt', content]]) }), { cache });
     const blob = git(project, 'rev-parse', `${commit}:notes/x.txt`);
-    const bytes = spawnSync('git', ['cat-file', 'blob', blob], { cwd: project }).stdout;
+    const bytes = spawnSync('git', ['cat-file', 'blob', blob], { cwd: project, windowsHide: true }).stdout;
     assert.deepEqual(bytes, Buffer.from(content));
     const snap = openCache(commonDir(project), 'test').snapshot(commit);
     assert.deepEqual(snap.files, [['notes/x.txt', blob, content]]);

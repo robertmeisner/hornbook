@@ -734,15 +734,18 @@ test('each cause gives its own reproduction: the trigger, then the state the rec
   assert.equal(task.calls.length, 0, 'upstream drafts call no task runner');
 });
 
-test('a Jev-only release writes no settings file, as builds before the file existed did, so recovery rebuilds the same content', async () => {
+test('a Jev-only release hashes its settings file; the legacy layout writes none, so recovery tries it second', async () => {
   const dir = fixture(undefined, true);
   const first = await buildRelease(dir, { outDir: path.join(dir, 'first'), recovery: true });
   const again = await buildRelease(dir, { outDir: path.join(dir, 'again'), recovery: true });
+  const legacy = await buildRelease(dir, { outDir: path.join(dir, 'legacy'), recovery: true, legacy: true });
   const release = (r) => JSON.parse(fs.readFileSync(path.join(r.dir, 'release.json'), 'utf8'));
-  assert.equal(fs.existsSync(path.join(first.dir, SETTINGS_FILE)), false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(first.dir, SETTINGS_FILE), 'utf8')), { improvement: null, jev: true });
   assert.ok(fs.existsSync(path.join(first.dir, 'archon/harness/.shared/jev.json')));
   assert.equal(release(first).jev, true);
   assert.equal(release(again).content, release(first).content);
+  assert.equal(fs.existsSync(path.join(legacy.dir, SETTINGS_FILE)), false);
+  assert.notEqual(release(legacy).content, release(first).content);
 });
 
 test('a release built before the settings file reads as Jev-enabled from its marker, and a release.json that says otherwise is refused', () => {
@@ -777,8 +780,9 @@ test('a new Jev release without a workflows component writes the marker and reco
   assert.notEqual(releaseOf(on).content, releaseOf(off).content);
   // recoverRelease's second try: the legacy layout writes no marker here, so its content is the one the earlier build recorded.
   const legacy = await buildRelease(dirOn, { outDir: path.join(dirOn, 'legacy'), recovery: true, legacy: true });
+  const legacyOff = await buildRelease(dirOff, { outDir: path.join(dirOff, 'legacy'), recovery: true, legacy: true });
   assert.equal(fs.existsSync(path.join(legacy.dir, JEV_MARKER)), false);
-  assert.equal(releaseOf(legacy).content, releaseOf(off).content);
+  assert.equal(releaseOf(legacy).content, releaseOf(legacyOff).content);
 });
 
 test('a release installed without a jev field, whose marker is hashed, records Jev on', async () => {
@@ -814,15 +818,16 @@ test('a no-workflows release that turns Jev on is installed with its switch, and
   assert.ok(task.calls[0].includes('--judge'));
 });
 
-test('a release.json whose Jev switch differs from what its content records is a mismatch, except a no-workflows release that records none', async () => {
+test('a release.json whose Jev switch differs from what its content records is a mismatch, Jev off included, whatever the components', async () => {
   // With workflows the marker is hashed, so a release.json that says otherwise is no release that was built.
   const withFlows = await installed(fixture(undefined, true));
   setJev(withFlows.dir, false);
   assert.deepEqual(readRelease(withFlows.p, withFlows.id), { mismatch: true });
-  // Without workflows and without a settings file, nothing hashes the switch: release.json states it.
+  // Without workflows and with Jev off, the settings file hashes the switch too: a release.json that says on is refused.
   const bare = await installed(withoutWorkflows(fixture(undefined, false)));
+  assert.equal(fs.existsSync(path.join(bare.dir, SETTINGS_FILE)), true);
   setJev(bare.dir, true);
-  assert.equal(readRelease(bare.p, bare.id).mismatch, undefined);
+  assert.deepEqual(readRelease(bare.p, bare.id), { mismatch: true });
   // With a settings file the switch is hashed again, so the same edit is a mismatch.
   const settings = await installed(withoutWorkflows(fixture({ retrospective: 'always' }, true)));
   setJev(settings.dir, false);
@@ -832,7 +837,7 @@ test('a release.json whose Jev switch differs from what its content records is a
 test('a Jev release without workflows recovers from the content hash its earlier build had, which has no marker', async () => {
   // The same project, first without the switch as the earlier build was: its release is the legacy one. Then the switch is on.
   const dir = withoutWorkflows(fixture(undefined));
-  const legacy = await buildRelease(dir, { outDir: path.join(dir, 'legacy'), recovery: true });
+  const legacy = await buildRelease(dir, { outDir: path.join(dir, 'legacy'), recovery: true, legacy: true });
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'harness.json'), 'utf8'));
   writeJson(path.join(dir, 'harness.json'), { ...manifest, jev: true });
   // The project as the earlier build left it: its lock, and an active record of the legacy release, which is not installed.

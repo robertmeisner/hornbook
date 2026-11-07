@@ -24,7 +24,7 @@ function mkRepo() {
   const printer = path.join(side, 'print.mjs');
   fs.writeFileSync(printer, "process.stdout.write(process.env.CHECK_OUT ?? '');\nprocess.exitCode = Number(process.env.CHECK_EXIT ?? 0);\n");
   const git = (...a) => {
-    const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8' });
+    const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8', windowsHide: true });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim();
   };
@@ -38,7 +38,7 @@ function mkRepo() {
   write(`${SHARED}/identity.json`, { release: 'r1' });
   write(`.harness/releases/r1/${SHARED.replace('.archon/workflows/', 'archon/')}/checks.json`, config);
   // The gate runs its check with CHECK_OUT and CHECK_EXIT from this call.
-  const gate = ({ text = '', exit = 0 } = {}, ...a) => spawnSync(process.execPath, [GATE, 'checks', artifacts, ...a], { cwd: repo, encoding: 'utf8', env: { ...process.env, CHECK_OUT: text, CHECK_EXIT: String(exit) } });
+  const gate = ({ text = '', exit = 0 } = {}, ...a) => spawnSync(process.execPath, [GATE, 'checks', artifacts, ...a], { cwd: repo, encoding: 'utf8', env: { ...process.env, CHECK_OUT: text, CHECK_EXIT: String(exit) }, windowsHide: true });
   const entries = () => JSON.parse(fs.readFileSync(path.join(artifacts, 'checks.json'), 'utf8'));
   return { repo, setConfig, gate, entries, git };
 }

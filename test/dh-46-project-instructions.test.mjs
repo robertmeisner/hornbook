@@ -28,7 +28,7 @@ function writeAndCommit(project, name, text = `rules of ${name}\n`) {
 
 function nonGitDir() {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-46-'));
-  const inside = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: dir, encoding: 'utf8' });
+  const inside = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: dir, encoding: 'utf8', windowsHide: true });
   assert.notEqual(inside.status, 0, `fixture ${dir} is inside a git work tree; point HB_TEST_TMP outside one`);
   return dir;
 }
@@ -89,10 +89,10 @@ test('doctor includes the instruction warning with an active release', () => {
 test('doctor CLI exits 0 and prints the instruction warning as a warn line', () => {
   const dir = gitDir();
   const cli = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
-  const json = spawnSync(process.execPath, [cli, 'doctor', '--project', dir, '--json'], { encoding: 'utf8' });
+  const json = spawnSync(process.execPath, [cli, 'doctor', '--project', dir, '--json'], { encoding: 'utf8', windowsHide: true });
   assert.equal(json.status, 0, json.stderr);
   assert.ok(JSON.parse(json.stdout).warnings.includes(NO_FILE));
-  const text = spawnSync(process.execPath, [cli, 'doctor', '--project', dir], { encoding: 'utf8' });
+  const text = spawnSync(process.execPath, [cli, 'doctor', '--project', dir], { encoding: 'utf8', windowsHide: true });
   assert.equal(text.status, 0, text.stderr);
   assert.match(text.stdout, /^warn  no project instruction file/m);
 });

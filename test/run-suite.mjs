@@ -69,7 +69,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error(`cannot count the test runs in ${dir}: ${e.message}`);
   }
   console.log(`${RECORD}${JSON.stringify({ value: testConcurrency({ cores, active }), runningSuites: active, cores })}`);
-  const child = spawn(process.execPath, suiteArgs({ cores, active }), { stdio: 'inherit' });
+  const child = spawn(process.execPath, suiteArgs({ cores, active }), { stdio: 'inherit', windowsHide: true });
   if (held && child.pid !== undefined) {
     try {
       const entry = registerSuite(dir, child.pid);

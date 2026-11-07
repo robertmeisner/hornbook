@@ -29,7 +29,7 @@ function oldTaskMessage(show, status, extra, integration = 'main') {
 // A git repository whose stub task script answers status and show for a task claimed by ACTOR.
 function stubProject() {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'hb-size-'));
-  execFileSync('git', ['init', '-q', '-b', 'main', project]);
+  execFileSync('git', ['init', '-q', '-b', 'main', project], { windowsHide: true });
   fs.mkdirSync(path.join(project, '.harness/bin'), { recursive: true });
   fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `import fs from 'node:fs';
 const stub = JSON.parse(fs.readFileSync(new URL('../stub.json', import.meta.url), 'utf8'));
@@ -356,7 +356,7 @@ test('the help text lists sizes', () => {
 
 test('delivered counts a rename once from its new path, and a binary file as a file with no lines', () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-numstat-'));
-  execFileSync('git', ['init', '-q', '-b', 'main', dir]);
+  execFileSync('git', ['init', '-q', '-b', 'main', dir], { windowsHide: true });
   const g = (...args) => git(dir, ...args);
   const commit = (msg) => { g('add', '-A'); g('-c', 'user.name=tester', '-c', 'user.email=tester@example.com', 'commit', '-qm', msg); return g('rev-parse', 'HEAD'); };
   fs.mkdirSync(path.join(dir, 'src'));

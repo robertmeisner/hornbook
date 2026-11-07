@@ -279,136 +279,67 @@ export function capSteps(text, provider, stepUsd) {
   return lines.join('\n');
 }
 
-// YAML's escapes in a double-quoted value; \x, \u and \U are followed by hex digits.
-const ESCAPES = { 0: '\0', a: '\x07', b: '\b', t: '\t', '\t': '\t', n: '\n', v: '\v', f: '\f', r: '\r', e: '\x1b', ' ': ' ', '"': '"', '/': '/', '\\': '\\', N: '\x85', _: '\xa0', L: '\u2028', P: '\u2029' };
-const HEX = { x: 2, u: 4, U: 8 };
-
-// The value of the quoted scalar that starts at s[0], and the index after its closing quote; null when it does not
-// close or has an escape YAML does not define.
-function quoted(s) {
-  const q = s[0];
-  let out = '';
-  for (let i = 1; i < s.length; i++) {
-    const c = s[i];
-    if (c === q) {
-      if (q === "'" && s[i + 1] === "'") { out += "'"; i++; continue; }
-      return { text: out, next: i + 1 };
-    }
-    if (c === '\n') { // a raw line break folds as in plain text: a space, or a newline for each empty line
-      out = out.replace(/[ \t]+$/, '');
-      let breaks = 0;
-      while (/[ \t\n]/.test(s[i + 1] ?? '')) { i++; if (s[i] === '\n') breaks++; }
-      out += breaks ? '\n'.repeat(breaks) : ' ';
-      continue;
-    }
-    if (q === "'" || c !== '\\') { out += c; continue; }
-    const e = s[++i];
-    if (e === '\n') { // an escaped break joins the lines; each empty line after it still makes a line break, as in YAML
-      let breaks = 0;
-      while (/[ \t\n]/.test(s[i + 1] ?? '')) { i++; if (s[i] === '\n') breaks++; }
-      out += '\n'.repeat(breaks);
-      continue;
-    }
-    if (HEX[e]) {
-      const hex = s.slice(i + 1, i + 1 + HEX[e]);
-      const code = /^[0-9a-fA-F]+$/.test(hex) && hex.length === HEX[e] ? parseInt(hex, 16) : NaN;
-      if (!(code <= 0x10ffff)) return null;
-      out += String.fromCodePoint(code);
-      i += HEX[e];
-      continue;
-    }
-    if (!Object.hasOwn(ESCAPES, e)) return null;
-    out += ESCAPES[e];
-  }
-  return null;
-}
-
-// YAML folds a line break between two lines of text into a space, and each empty line into a line break. A break next
-// to a more-indented line is kept, as YAML keeps it. Plain lines are trimmed first, so they never count as more indented.
-function fold(lines) {
-  let out = '';
-  let prev = null; // whether the last text line was more indented; null before the first
-  let breaks = 0;
-  for (const l of lines) {
-    if (l === '') { breaks++; continue; }
-    const more = /^\s/.test(l);
-    if (prev === null) out += '\n'.repeat(breaks);
-    else if (more || prev) out += '\n'.repeat(breaks + 1);
-    else out += breaks ? '\n'.repeat(breaks) : ' ';
-    out += l;
-    prev = more;
-    breaks = 0;
-  }
-  return out;
-}
-
-const indentOf = (l) => l.match(/^ */)[0].length;
-
-// A block scalar. The header's chomping sets how many line breaks end the value; the lines are read at the indentation
-// the header gives, or the first line's.
-function block(text, indent) {
-  const [header, ...body] = text.split('\n');
-  const h = header.match(/^([|>])((?:[1-9][+-]?|[+-][1-9]?)?)[ \t]*(#.*)?$/);
-  if (!h) return { kind: 'unreadable', reason: 'unsupported block header' };
-  const digit = h[2].match(/\d/);
-  const filled = body.filter((l) => l.trim());
-  if (!filled.length) return { kind: 'none' };
-  const ind = digit ? indent + Number(digit[0]) : Math.min(...filled.map(indentOf));
-  if (filled.some((l) => indentOf(l) < ind)) return { kind: 'unreadable', reason: 'a block line is less indented than the block' };
-  // A line of spaces is empty only up to the block's indentation; the spaces past it are content, as YAML keeps them.
-  let trailing = 0; // blank lines at the end of the block: kept only by keep chomping
-  while (body.length && body[body.length - 1].length <= ind && !body[body.length - 1].trim()) { body.pop(); trailing++; }
-  const lines = body.map((l) => l.slice(ind));
-  let value = h[1] === '|' ? lines.join('\n') : fold(lines);
-  const chomp = h[2].replace(/\d/g, '');
-  if (chomp === '') value += '\n';
-  else if (chomp === '+') value += '\n'.repeat(1 + trailing);
-  return value.trim() === '' ? { kind: 'none' } : { kind: 'text', text: value };
-}
-
-// The value of the node whose text starts at `first`, on lines[at]. Lines below it that are blank or more indented
-// belong to it. `aliased` is set when the node was reached through an alias, which may not alias again.
-function nodeValue(lines, at, first, indent, aliased) {
-  let end = at + 1;
-  while (end < lines.length && (!lines[end].trim() || indentOf(lines[end]) > indent)) end++;
-  const text = [first, ...lines.slice(at + 1, end)].join('\n').replace(/^\s+/, '')
-    .replace(/^(?:[&!]\S*\s+)+/, '') // an anchor or a tag
-    .replace(/^#[^\n]*(\n|$)\s*/, ''); // a comment after the key
-  if (text === '') return { kind: 'none' };
-  if (text[0] === '*') {
-    const a = text.match(/^\*([\w-]+)[ \t]*(#.*)?(\n|$)/);
-    if (!a) return { kind: 'unreadable', reason: 'unsupported alias' };
-    if (aliased) return { kind: 'unreadable', reason: 'an alias to an alias' };
-    const anchor = new RegExp(`^(\\s*(?:- +)?[^\\s#&][^#]*?:[ \\t]+)&${a[1]}(?=[ \\t]|$)(.*)$`);
-    const j = lines.findIndex((l, i) => i !== at && anchor.test(l));
-    if (j < 0) return { kind: 'unreadable', reason: `alias *${a[1]} has no anchor in this file` };
-    return nodeValue(lines, j, lines[j].match(anchor)[2], indentOf(lines[j]), true);
-  }
-  if (/^[|>]/.test(text)) return block(text, indent);
-  if (text[0] === '"' || text[0] === "'") {
-    const got = quoted(text);
-    if (!got) return { kind: 'unreadable', reason: 'unterminated quote or unsupported escape' };
-    if (!/^[ \t]*(#.*)?$/.test(text.slice(got.next).split('\n')[0])) return { kind: 'unreadable', reason: 'text follows the closing quote' };
-    return got.text.trim() === '' ? { kind: 'none' } : { kind: 'text', text: got.text };
-  }
-  if (/^[[{]/.test(text)) return { kind: 'unreadable', reason: 'a flow collection is not a string' };
-  const value = fold(text.split('\n').map((l) => l.replace(/(^|\s)#.*$/, '').trim()));
-  return value === '' || /^(~|null|Null|NULL)$/.test(value) ? { kind: 'none' } : { kind: 'text', text: value };
-}
-
-// The description key, plain or quoted as YAML allows.
+// The description: value of a workflow file, in the forms this reader carries byte for byte: a one-line plain value; a
+// one-line single- or double-quoted value whose only escapes are \" and \\ (and '' in single quotes); or a literal block
+// (| or |-) whose lines are all text. The text has no final line break. Any other form throws, naming the file, so the
+// skill never shows a value the builder has changed. No description: key, or an empty value, gives null.
+// shortcut: no YAML parser in the builder, so a form outside this list is refused rather than read; add a parser when a workflow needs another form.
 const KEY = /^(?:description|"description"|'description'):(?=\s|$)/;
+const BLANK = /^[ \t]*$/;
+// A plain value cannot start with a block, anchor, alias, tag or flow indicator.
+const INDICATOR = /^[|>&*!%@`[\]{},]/;
 
-// The description: value of a workflow file, read as YAML reads that key: plain, quoted and block scalars, aliases to an
-// anchor in the same file, and the spaces and line breaks YAML keeps. It never throws: a value this reader does not
-// model returns { kind: 'unreadable', reason }, so the build still succeeds and the map says where to read it.
-// shortcut: no YAML parser in the builder, so only the description key and its same-file aliases are read; upgrade if a workflow needs more.
-export function workflowDescription(yaml) {
+export function workflowDescription(yaml, file) {
   const lines = yaml.replace(/\r\n/g, '\n').split('\n');
-  if (lines.at(-1) === '') lines.pop(); // the newline that ends the file, not a blank line
   const at = lines.findIndex((l) => KEY.test(l));
-  if (at < 0) return { kind: 'none' };
-  return nodeValue(lines, at, lines[at].replace(KEY, ''), 0, false);
+  if (at < 0) return null;
+  const refuse = () => {
+    throw new Error(`${file}: the description: value is not a form the builder carries byte for byte; rewrite it as a one-line plain value, a one-line quoted value (escapes \\" and \\\\ only, or '' in single quotes), or a literal block (| or |-) with no empty line in it`);
+  };
+  // A value that goes on in a more-indented line below the key is not carried.
+  const continued = () => {
+    const next = lines.slice(at + 1).find((l) => !BLANK.test(l));
+    return next !== undefined && /^[ \t]/.test(next);
+  };
+  const rest = lines[at].replace(KEY, '').replace(/^[ \t]+/, '');
+  if (/^\|-?[ \t]*(#.*)?$/.test(rest)) {
+    const region = [];
+    for (const l of lines.slice(at + 1)) {
+      if (/^\S/.test(l)) break; // the next key, or a comment at the left margin
+      region.push(l);
+    }
+    while (region.length && BLANK.test(region.at(-1))) region.pop();
+    if (!region.length) return null;
+    if (region.some((l) => BLANK.test(l))) refuse();
+    const ind = region[0].match(/^ */)[0].length;
+    if (region.some((l) => { const ws = l.match(/^[ \t]*/)[0]; return ws.includes('\t') || ws.length < ind; })) refuse();
+    return region.map((l) => l.slice(ind)).join('\n');
+  }
+  if (rest === '' || rest[0] === '#') {
+    if (continued()) refuse();
+    return null;
+  }
+  if (rest[0] === '"' || rest[0] === "'") {
+    const q = rest[0];
+    let out = '';
+    let i = 1;
+    for (; i < rest.length; i++) {
+      const c = rest[i];
+      if (c === q && (q === '"' || rest[i + 1] !== "'")) break;
+      if (c === q) { out += "'"; i++; continue; } // '' is one quote in a single-quoted value
+      if (c === '\\' && q === '"') {
+        if (rest[i + 1] !== '"' && rest[i + 1] !== '\\') refuse();
+        out += rest[++i];
+        continue;
+      }
+      out += c;
+    }
+    if (i >= rest.length || !/^[ \t]*(#.*)?$/.test(rest.slice(i + 1)) || continued()) refuse();
+    return out.trim() === '' ? null : out;
+  }
+  if (INDICATOR.test(rest) || continued()) refuse();
+  const value = rest.replace(/[ \t]+#.*$/, '').trimEnd();
+  return value === '' || /^(~|null|Null|NULL)$/.test(value) ? null : value;
 }
 
 // With a workflow-models.yaml, node lines and per-node skill syntax go into the source before hb_rounds expansion,
@@ -451,7 +382,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
     text = capSteps(text, provider, stepUsd);
     gates[name(f)] = checkGateRules(f, text);
     sessions[name(f)] = checkSessionRules(f, text);
-    descriptions[name(f)] = workflowDescription(text);
+    descriptions[name(f)] = workflowDescription(text, f);
     writeFile(path.join(dir, f), text);
   }
   return { gates, models, sessions, sessionFallbacks, descriptions };

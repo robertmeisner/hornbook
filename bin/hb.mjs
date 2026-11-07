@@ -236,8 +236,8 @@ const commands = {
     if (!id) throw new Error('no active release in this project; run hb apply first');
     const found = readRelease(project, id);
     if (found.missing) throw new Error(`release ${id} is not installed in ${project}; run hb apply`);
-    // install keeps a stored release whose content matches, so a damaged folder is repaired by rebuilding it, not reinstalling it.
-    if (found.mismatch) throw new Error(`release ${id} fails its content hash: a file in ${releasePath(project, id)} no longer matches the hash it was built with. Move that folder out of .harness/releases (keep it for review), then run hb guide again: it rebuilds the release from harness.json and harness.lock.json and checks it against the active release.`);
+    // A damaged folder is repaired by moving it aside and rebuilding it: install never replaces a stored release with the same id.
+    if (found.mismatch) throw new Error(`release ${id} fails its content hash: a file in ${releasePath(project, id)} no longer matches the hash it was built with. Move that folder out of .harness/releases (keep it for review), then run hb sync: it rebuilds the release for the current commit from harness.json and harness.lock.json, and checks it against the active release.`);
     process.stdout.write(readGuide(found.dir));
   },
   async ui() { process.exitCode = await serve(project, opts.port); },

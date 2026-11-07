@@ -59,9 +59,9 @@ Searches 8 to 14 found no report of the "Permission denied" rewrite failure. The
 
 ## Reproduction status
 
-The reproduction in `texts/issue.md` uses only Archon commands and Git, and was drafted from the source. It was not run: that would need the v0.13.2 Windows binary, which this task did not download or run. The publication gate in `review.md` requires a replay on Windows with the release binary, following DH-9's replay method, before the body can be filed.
+The reproduction in `texts/issue.md` uses `git` commands as well as Archon commands, and it has not been run as written. Its core claim was replayed on 2026-11-07 with the pinned Archon 0.13.2 Windows binary, in scratch folders, with no model call: the harness gains the worktree entry and the person's file keeps its hash, and the control without the harness writes the entry to the scratch copy. The steps and hashes are in `review.md`. The publication gate in `review.md` still requires a replay of the body as written on Windows before the body can be filed.
 
-Points the replay must confirm before filing:
+Points the replay must confirm before filing (checked on 2026-11-07: the first, for a workflow with no `provider:` line, and the `--branch` worktree under `ARCHON_HOME`; the second and third were not checked):
 - `archon workflow run` with a bash-only workflow starts without a provider configured, and the `--branch` run creates the worktree under `ARCHON_HOME`;
 - the global count rises by one per new path, and the line stays after `git worktree remove --force`;
 - the empty `safe.directory` reset line takes the rewrite path in the same run.

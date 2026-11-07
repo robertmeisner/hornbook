@@ -1,11 +1,13 @@
 // Evidence for hb doctor: what each Claude step of a run did with its shell calls, counted from the step's own transcript
 // records. Only counts, node, tool and skill names leave this module; no prompt, command, output text or session id does.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { exists, readJson, userHome } from './util.mjs';
+import { exists, readJson } from './util.mjs';
 
 // Claude Code names a working path's transcript folder with every character that is not a letter or digit as a hyphen.
-export const transcriptFolder = (workingPath, home = userHome()) => path.join(home, '.claude', 'projects', workingPath.replace(/[^A-Za-z0-9]/g, '-'));
+// Claude Code keeps its folders under the OS home, not under HB_HOME, which only moves the harness store.
+export const transcriptFolder = (workingPath, home = os.homedir()) => path.join(home, '.claude', 'projects', workingPath.replace(/[^A-Za-z0-9]/g, '-'));
 
 // Rows of one session's transcript. A line that does not parse is skipped and counted, never echoed.
 export function readTranscript(folder, sessionId) {

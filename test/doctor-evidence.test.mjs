@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { verifyRun } from '../src/archon.mjs';
 import { doctor, printDoctor, rtkHookReport, rtkVersion } from '../src/doctor.mjs';
-import { countStep, pipedKind } from '../src/evidence.mjs';
+import { countStep, pipedKind, transcriptFolder } from '../src/evidence.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { treeHash, writeFile, writeJson } from '../src/util.mjs';
 
@@ -260,6 +261,11 @@ test('AC 10: an unreadable own or source transcript is a warning and boundary un
   assert.ok(skippedReport.warnings.includes('harness-task implement: 1 unreadable line(s) skipped in the transcript'));
   assert.equal(text(skippedReport).includes('SID-MARK-9d2'), false);
   assert.equal(JSON.stringify(skippedReport).includes('SID-MARK-9d2'), false);
+});
+
+test("the Claude folders default to the OS home even when HB_HOME is set, so the settings and transcripts are the user's", () => {
+  assert.equal(process.env.HB_HOME, HOME);
+  assert.equal(transcriptFolder(WT), path.join(os.homedir(), '.claude', 'projects', ENC(WT)));
 });
 
 test('RTK is optional: a hook that names a missing RTK gives an unknown version and a warning, and nothing throws', () => {

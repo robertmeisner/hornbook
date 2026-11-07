@@ -1,6 +1,7 @@
 // DH-32: hb run --check runs the retrospective with a stand-in Archon, and a refused run start is recorded.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -428,4 +429,85 @@ test('a run whose starting release cannot be read writes no step rows, through a
     assert.deepEqual(runRows(s.p), [], release);
     assert.ok(!fs.existsSync(path.join(s.artifacts, 'retrospective.json')), release);
   }
+});
+
+// Starts one hb run --check of the staged run as its own process. HB_RETRO_HOLD is removed unless the env names it.
+function startCheck(s, env = {}, hb = HB) {
+  const vars = { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' };
+  delete vars.HB_RETRO_HOLD;
+  const child = spawn(process.execPath, [hb, 'run', '--check', RUN, '--as', 'claude:tester', '--project', s.p], {
+    cwd: s.p, env: { ...vars, ...env }, stdio: [env.HB_RETRO_HOLD ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+  });
+  child.stdin?.on('error', () => {});
+  const run = { child, stdout: '', stderr: '', done: false, status: null, events: new EventEmitter() };
+  child.stdout.on('data', (d) => { run.stdout += d; });
+  child.stderr.on('data', (d) => { run.stderr += d; run.events.emit('change'); });
+  run.exited = new Promise((resolve) => child.on('close', (code) => { run.done = true; run.status = code; run.events.emit('change'); resolve(); }));
+  return run;
+}
+
+// Resolves once the process's stderr matches re; rejects if the process ends first. Each wait is driven by an event.
+function stderrMatches(run, re) {
+  return new Promise((resolve, reject) => {
+    const look = () => {
+      if (re.test(run.stderr)) { run.events.off('change', look); resolve(); } else if (run.done) {
+        run.events.off('change', look);
+        reject(new Error(`exited with ${run.status} before ${re}: ${run.stderr}`));
+      }
+    };
+    run.events.on('change', look);
+    look();
+  });
+}
+
+const holdsRecordLock = (p) => { try { git(p, 'rev-parse', '-q', '--verify', `refs/hb/record/${RUN}`); return true; } catch { return false; } };
+
+// The same code with withRecordLock returning at once. Built once per file; the signature must match, so a changed
+// signature fails here instead of silently testing the real lock.
+let unlocked = null;
+function unlockedHb() {
+  if (unlocked) return unlocked;
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-unlocked-'));
+  const repo = path.resolve(import.meta.dirname, '..');
+  for (const d of ['bin', 'src', 'components', 'profiles', 'model-sets']) fs.cpSync(path.join(repo, d), path.join(root, d), { recursive: true });
+  for (const f of ['package.json', 'harness.json']) fs.copyFileSync(path.join(repo, f), path.join(root, f));
+  const file = path.join(root, 'src/archon.mjs');
+  const src = fs.readFileSync(file, 'utf8');
+  const head = 'export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollMs = 250, say = (m) => console.error(m) } = {}) {\n';
+  assert.ok(src.includes(head), 'withRecordLock has the signature this copy expects');
+  fs.writeFileSync(file, src.replace(head, `${head}  return underRecordLock(runId, fn);\n`));
+  unlocked = path.join(root, 'bin/hb.mjs');
+  return unlocked;
+}
+
+// Check A is held at the seam while it holds the record lock; check B starts and must wait for that lock. Then A is released.
+async function raceChecks(s, hb) {
+  const a = startCheck(s, { HB_RETRO_HOLD: 'steps' }, hb);
+  let b = null;
+  try {
+    await stderrMatches(a, /hold: steps/);
+    b = startCheck(s, {}, hb);
+    await stderrMatches(b, /waiting for the record lock of run/);
+    assert.ok(holdsRecordLock(s.p), 'the first check holds the record lock at the seam');
+    assert.deepEqual(runRows(s.p), [], 'the second check has written no rows while the first holds the lock');
+  } finally {
+    a.child.stdin.end('\n');
+    await Promise.all([a, b].filter(Boolean).map((r) => r.exited));
+  }
+  assert.equal(a.status, 0, a.stderr);
+  assert.equal(b.status, 0, b.stderr);
+  for (const r of [a, b]) {
+    assert.equal(JSON.parse(r.stdout).verdict, 'passed', r.stderr);
+    assert.ok(!/retrospective: failed:/.test(r.stderr), r.stderr);
+  }
+  assert.deepEqual(runRows(s.p), ['final-gate', 'implement']);
+}
+
+test('two real checks of one run share the record lock: the second waits while the first writes its rows, and each row is written once', async () => {
+  await raceChecks(stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' }, seed: false }), HB);
+});
+
+test('the same two checks without the record lock race: the second writes while the first holds, so the lock is what the test above relies on', async () => {
+  await assert.rejects(raceChecks(stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' }, seed: false }), unlockedHb()),
+    /before \/waiting for the record lock of run\//);
 });

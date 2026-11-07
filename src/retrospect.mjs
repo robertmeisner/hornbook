@@ -111,6 +111,13 @@ export function appendSteps(project, record) {
   })));
 }
 
+// hb calls this under the run's record lock, so two checks of one run cannot both see a step absent and add it. afterRun
+// calls appendSteps again after it, which then finds every row already there.
+export function recordSteps(project, record) {
+  if (record.settings?.improvement?.retrospective === 'off' || !FINISHED.includes(record.status)) return;
+  appendSteps(project, record);
+}
+
 // The last 20 steps of workflow and node that started before excludeRun's own step, by time, never excludeRun itself.
 // Without that step's start time nothing can be called earlier, so there is no history.
 export function history(project, workflow, node, excludeRun) {

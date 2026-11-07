@@ -399,6 +399,29 @@ test('AC12: hb guide with no active release exits 1 and names the missing step',
   assert.match(none.stderr, /no active release in this project; run hb apply first/);
 });
 
+test('AC12: a damaged stored release is named with the step that rebuilds it, and that step restores it', async () => {
+  const dir = copyOf(base.dir);
+  const release = buildOf(dir);
+  install(dir, release.dir);
+  const rel = releaseOf(release);
+  const stored = path.join(projectArchive(dir), rel.id);
+  fs.appendFileSync(path.join(stored, 'policy.md'), '\ndamaged\n');
+
+  const damaged = hb(dir, 'guide');
+  assert.equal(damaged.status, 1);
+  assert.match(damaged.stderr, /fails its content hash/);
+  assert.match(damaged.stderr, /Move that folder out of \.harness\/releases/);
+  assert.ok(fs.existsSync(path.join(stored, 'policy.md')), 'the damaged folder stays until someone moves it');
+
+  const kept = path.join(tmp, `damaged-${++n}`);
+  fs.renameSync(stored, kept);
+  const repaired = hb(dir, 'guide');
+  assert.equal(repaired.status, 0, repaired.stderr);
+  assert.ok(repaired.stdout.includes('## When something refuses or blocks'));
+  assert.ok(readRelease(dir, rel.id).release, 'the rebuilt release verifies');
+  assert.ok(fs.readFileSync(path.join(kept, 'policy.md'), 'utf8').endsWith('damaged\n'), 'the moved copy keeps its damage');
+});
+
 test('AC13: README and docs/guide.md name the generated hb-guide skill and hb guide', () => {
   for (const file of ['README.md', 'docs/guide.md']) {
     const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');

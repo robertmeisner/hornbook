@@ -10,7 +10,7 @@ import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { spawnSync } from 'node:child_process';
-import { activate, install, readActive, readRelease, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
+import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { readGuide } from '../src/guide.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
 import { exists } from '../src/util.mjs';
@@ -236,7 +236,8 @@ const commands = {
     if (!id) throw new Error('no active release in this project; run hb apply first');
     const found = readRelease(project, id);
     if (found.missing) throw new Error(`release ${id} is not installed in ${project}; run hb apply`);
-    if (found.mismatch) throw new Error(`release ${id} fails its content hash; reinstall it with hb install <release-dir>`);
+    // install keeps a stored release whose content matches, so a damaged folder is repaired by rebuilding it, not reinstalling it.
+    if (found.mismatch) throw new Error(`release ${id} fails its content hash: a file in ${releasePath(project, id)} no longer matches the hash it was built with. Move that folder out of .harness/releases (keep it for review), then run hb guide again: it rebuilds the release from harness.json and harness.lock.json and checks it against the active release.`);
     process.stdout.write(readGuide(found.dir));
   },
   async ui() { process.exitCode = await serve(project, opts.port); },

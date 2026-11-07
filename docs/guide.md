@@ -56,7 +56,7 @@ Every task names who does what. These are fields in the task file, filled in wit
 
 ### Where things run
 
-- **Claude Code and Codex:** the harness installs the same skills and policy into both. You use them as usual. Agents follow the hb-delivery skill for backlog work, the hb-archon skill when they create, change or validate harness workflows, and the hb-testing skill when they write or review tests.
+- **Claude Code and Codex:** the harness installs the same skills and policy into both. You use them as usual. Agents follow the hb-delivery skill for backlog work, the hb-archon skill when they create, change or validate harness workflows, and the hb-testing skill when they write or review tests. Every build also generates the `hb-guide` skill from the builder's guide, with a map of the installed release and the recovery steps. Agents load it before they work, and `hb guide` prints the same text for people.
 - **Archon:** runs each workflow in its own git worktree, a separate checkout on its own branch, so a run never disturbs your working copy. Its web page shows every run: run `hb ui`, then open <http://localhost:3090>.
 - **Your git remote:** shares the backlog and the task branches between people, machines and agents.
 
@@ -187,6 +187,8 @@ Every command that changes the backlog names who is making the change, with `--a
 `hb task status APP-1` shows every stage and what it still needs. Read it whenever a task is not moving.
 
 **Stopping a run.** `hb run` prints `hb: run <id> started` on stderr as soon as Archon names the run. Ctrl+C or SIGTERM (also SIGHUP, and SIGBREAK on Windows) cancels that run in Archon, abandons it if Archon still shows it running, stops the Archon process, records nothing and exits with 128 plus the signal number: 130 for Ctrl+C, 143 for SIGTERM. You can also cancel the run by its id in `hb ui`; `hb run` then ends with status `cancelled`, verdict `blocked` and exit code 1. A forced kill, such as `kill -9` or ending the process tree, gives `hb run` no chance to react and leaves the run marked running. The next `hb run` in the project then prints `hb: run <id> (<workflow>) is marked running but its owner, process <pid> on this machine, has gone; release it with: "<archon>" workflow abandon <id>`. It abandons nothing itself; run that command once you have checked the run is yours to release.
+
+**What a stop ends.** Before it cancels the run, `hb run` ends the process tree of its Archon process: on Linux every process in that process group, and on Windows the process and each descendant still linked to it. The tree ends before the cancel, and the cancel finishes before `hb run` exits. A timed call (a `run` with a timeout, or a Jev call) ends the process it started, and what that process started, at its timeout; a gate's Jev call also ends with the gate's stop. Limits: a process that leaves its group on purpose on Linux, or whose parent has already exited on Windows, is not reached; the descendants of a timed call are not reached on Windows; a process killed with `kill -9`, a power loss, or a `--detach` supervisor killed by hand on Linux leaves its Archon process running; `archon serve`, which you stop yourself, is not stopped by `hb`.
 
 ### Weighing findings
 
@@ -429,7 +431,7 @@ The defaults come from Archon's own record of the dev-harness runs, read on 2026
 
 **How they stop work.**
 - `hb build` gives every prompt step that runs on Claude `maxBudgetUsd: <stepUsd>`, in every round, so Claude stops a step that goes over its cap. Archon then fails the step with "exceeded cost cap", and `hb run` reports `spend limit: step <step> reached its $<cap> cap`. Loop steps do not get the cap, because Archon ignores it there.
-- While a run goes, `hb run` reads the spend of its finished steps from Archon every 15 seconds. When the run reaches `runUsd` or `runTokens`, or today's earlier spend plus the run's reaches `dayUsd` or `dayTokens`, it prints `stopped: <reason>`, ends the run's Archon process and then cancels the run in Archon, which reports it `cancelled`. Archon 0.13.2 cannot stop a foreground run from another process, hence that order; the step that was going stays `running` in Archon's record. When the run ends, it checks the final spend against the run limits once more, so a run that crosses its limit in its last step is blocked too. Either way the verdict is `blocked`, with `spend limit: <reason>` in its problems, and the summary, `run-record.json`, `.harness/runs.jsonl` and the run's backlog receipt carry the spend and the reason.
+- While a run goes, `hb run` reads the spend of its finished steps from Archon every 15 seconds. When the run reaches `runUsd` or `runTokens`, or today's earlier spend plus the run's reaches `dayUsd` or `dayTokens`, it prints `stopped: <reason>`, ends the run's Archon process tree (see "What a stop ends" under Stopping a run) and then cancels the run in Archon, which reports it `cancelled`. Archon 0.13.2 cannot stop a foreground run from another process, hence that order; the step that was going stays `running` in Archon's record. When the run ends, it checks the final spend against the run limits once more, so a run that crosses its limit in its last step is blocked too. Either way the verdict is `blocked`, with `spend limit: <reason>` in its problems, and the summary, `run-record.json`, `.harness/runs.jsonl` and the run's backlog receipt carry the spend and the reason.
 - Before a run starts, `hb run` refuses any workflow once today's spend for this project reaches `dayUsd` or `dayTokens`. Today is the local calendar day on this machine. The count is per machine: it covers every Archon run of this project that started today on this machine, including runs still going and runs started from `hb ui` or the Archon command line, but not runs on other machines. New runs start again after local midnight.
 - `hb doctor` prints `spend today $<usd> of $<dayUsd>, <tokens> of <dayTokens> tokens, <n> runs`, or `spend unavailable: <reason>` when Archon or the active release cannot be read.
 
@@ -450,6 +452,19 @@ Archon lists every folder it has registered as a project in its Web UI, and each
 - `hb doctor` lists each Archon project whose folder is missing or lies in a temporary folder, with the action to take: remove it in the Archon Web UI, and give the probe or scratch run that registered it its own `ARCHON_HOME`. When the list cannot be read it prints `archon projects unavailable: <reason>`. A run started outside `hb run`, such as a coordinator's scratch run, is not blocked; `hb doctor` shows what it leaves behind only when its folder is gone or temporary.
 
 Archon 0.13.2 has no command to remove a project, so removal happens in the Web UI. A later `hb run --check` reads only Archon's current record, so once you remove a leftover, the run's verdict can change to `passed`. The verdict the run got first stays in `.harness/runs.jsonl` as a record. A run stopped by a signal records nothing until its first `hb run --check`, so a leftover removed before that check is never seen.
+
+### Archon worktree entries in your Git settings
+
+Archon registers each new worktree as a `safe.directory` entry. Without the harness it writes that entry into your own global Git config. On Windows those rewrites can make unrelated Git commands fail with a permission error, and the file fills with entries for folders that no longer exist. So a run that hb starts gives Archon a harness file instead:
+
+- The harness is `archon-<id>.gitconfig` in `.dev-harness/git` under your hb home, `~/.dev-harness/git` by default. It has one `[include]` section per personal file: the XDG `git/config` first, then `~/.gitconfig`, or the file `GIT_CONFIG_GLOBAL` names if you set one. Identity, credentials and settings therefore still come from your files. Archon's new entries go into the harness, and each personal configuration (the file set in GIT_CONFIG_GLOBAL, or XDG and ~/.gitconfig) has a harness of its own, so runs with other settings never change each other's. A personal file that appears or goes keeps the same harness and its entries; a missing one gets no section.
+- hb never writes or removes a line in your files. The one exception is Archon's own: during a run that hb starts, if a duplicate line appears in one of your files, Archon may remove one of the two. A run refuses to start, before Archon does, when a folder is listed twice across your files and the files they include (also when two of your files list it), or when a `safe.directory` line is empty. The message names the file and the value, and you remove that line yourself.
+- Writes to the harness take `<harness>.lock` and wait up to 10 seconds for another process to finish. A run that still finds the lock refuses and names it. hb deletes only a lock it created itself; when no run is going and a lock stays behind, delete it by hand.
+- The home folder is `HOME` when it is set, else `HOMEDRIVE` and `HOMEPATH`, else `USERPROFILE`, the order Git uses. A `/c/...` form of `HOME` (Git Bash) is read as `C:/...`.
+- Git 2.35.2 or later is needed. Git's documentation has `safe.directory` from 2.35.2 (its `config/safe.txt` is absent at v2.35.1 and present at v2.35.2), and hb relies on `GIT_CONFIG_GLOBAL`, documented from 2.32.0. Older releases were not tested; hb was tested with Git 2.56.
+- `git config --global --get` does not follow `[include]` sections, so a script that reads your identity or settings that way can miss values that come from an included file. `git config --global --includes --get` (or `--list`) follows them.
+- `hb doctor` prints one `warn` line for each personal file that lists Archon worktree entries whose folder is gone, with the count and the hint that hb never edits the file. It prints nothing when every count is zero.
+- The harness does not cover processes hb does not start: `hb ui` (which starts `archon serve`), runs started from its pages, and runs started by hand still write to your files, as before. A duplicate line such a run leaves in your file makes the next run hb starts refuse, and names it.
 
 ### Choosing the model for each step
 
@@ -515,18 +530,195 @@ When the setting is on, `harness-adjudicate` gets a `propose-jev` step before th
 - For an adjudication: the task file text, once in each request; the text of each open finding; the full text of the receipt each finding came from, and, for a code finding, the text of each repository file the finding names, read at the commit the finding was made against. Each receipt and each file is sent once in a request, however many of its findings are in it. Jev answers one disposition per finding and cites one of the references that finding may cite.
 - For an acceptance check: the task file text, including its Final Summary, the acceptance criteria, and the full text of the valid verify, review and recheck receipts. With `--image`, it also sends each PNG or JPEG file you name, through the launcher's image route. The limit applies to the text; image data is not counted.
 
+### Learning from its own runs
+
+The harness looks at each of its own runs for problems it already knows how to spot, keeps a local record of them, and turns a problem seen twice into an idea for the product owner. People who write the backlog record the friction they meet in the same way, instead of working around it.
+
+Set it under `improvement` in `harness.json`:
+
+```json
+"improvement": { "retrospective": "blocked-only", "file_to": "project" }
+```
+
+- `retrospective`: `off` records nothing; `blocked-only` (the default) keeps the step history of every finished run but looks for problems only in a blocked run and in refused run starts; `always` looks at every finished run. dev-harness uses `always`.
+- `file_to`: `project` (the default) files an idea on this project's backlog; `upstream` writes a draft report instead; `both` does both.
+
+`hb build` refuses any other value, and `release.json` carries the setting, so a run is judged by the setting of the release it started on. A paused or still running run is looked at only once it has finished. A run whose starting release cannot be read, because its provenance names no installed release or one that does not match its hash, gets no retrospective at all.
+
+**What it spots.** A failed final gate (`final-gate-failed`); a `harness-task` review cycle whose every round completed and still failed (`review-cycle-limit`); a Jev fallback, by its cause (`jev-fallback:<cause>`); a step that took at least 15 minutes and three times the median of the last 20 earlier runs of that workflow step, or read at least 1,000,000 input tokens and three times their median (`slow-step:<workflow>:<node>`, needing at least three earlier runs); and a refused run start (`refusal:stale-task-branch`, `refusal:claim-missing`, `refusal:actor-missing` or `refusal:message-too-long`).
+
+**What it keeps.** `retrospective.json` in the run's artifacts, `.harness/steps.jsonl` (each finished step's duration and input tokens) and `.harness/friction.jsonl` (each finding, judgement and filed idea). They stay on this machine and are git-ignored, like `.harness/runs.jsonl`.
+
+**What it files.** When the same cause has been seen in two different runs or refusals, hb files one IDEA labelled `improvement` through `hb task improvement --as hb:retrospective`. Its Description opens with two plain sentences, lists each run with its date and detail, and ends with `Cause: <cause>`. An open `improvement` task with the same cause line or title is not filed again; a later run reports `already open as <id>`. With Jev mode on, Jev first answers whether the problem is the harness's or one task's, and which open task, if any, already covers it; only a harness problem that no open task covers is filed. If Jev cannot answer, the idea is filed anyway and the record notes the fallback. With `file_to` `upstream` or `both`, the first time a cause reaches two runs hb writes `.harness/upstream/<cause>.md` (every `:` becomes `-`), with a title, summary, evidence and a minimal reproduction. It never publishes the draft or opens a network connection; the owner reviews it.
+
+Every title, cause and open-task title that hb records, files or sends to Jev is first cut to one line of at most 200 characters. Secrets, absolute paths and e-mail addresses are replaced by `<secret>`, `<path>` and `<email>` in every text hb records, files or sends, and a lesson is one line but is not cut to 200 characters. An improvement body is scrubbed and sent to Jev whole, so Jev sees the whole body. Two processes never file one cause at once: a filing takes the next claim file for the cause with an exclusive create, so a process that finds a live claim reports the cause as busy and the next run tries again. A claim holds while its process is alive and still the one that wrote it: the claim records the process start time, so a pid that a later process reuses does not hold it. A holder still in a long Jev call keeps its claim however long the call takes, and a claim whose holder has gone is passed over by the next filing. A filing's task-script call is bounded: `HB_RETRO_TIMEOUT_MS` sets the bound, by default the Jev timeout plus five minutes. A stalled call ends that filing, which reports `retrospective: failed`; the run's verdict and exit code stand. The record lock is not held while a filing runs, so a concurrent check does not wait for it. Jev is asked once per cause as well: before the call, an attempt publishes a lease (`judgement-<hash>.lease.json` in `.harness/retrospective`) with its pid and time. While that process is alive and the lease has not reached the deadline its owner recorded (its Jev timeout plus one minute), another attempt reports `judging` and changes nothing. Otherwise the next attempt records a fallback and files unclassified, without asking Jev again, because the earlier call may already have been made. Each outcome is published once, so a late attempt never overwrites it. A reader's own timeout does not shorten that deadline.
+
+**What `hb run` shows.** The summary gains `retrospective: { line, findings, filed, alreadyOpen, upstream }`, and the `line`, which starts with `retrospective:`, is also printed on stderr. A retrospective that fails prints `retrospective: failed: <cause>`. It never changes the run's verdict or exit code.
+
+**Recording friction yourself.** `hb task lesson "<text>" --task <id> --as <you>` adds `- <date>: <text>` to that task's Implementation Notes without changing its version or stage. Without `--task` it creates an IDEA labelled `improvement` for the PO to triage. A workflow node does not write the backlog; it reports friction in its output, and the coordinator files it.
+### Building a domain harness
+
+A domain harness is a repository of your own that builds on this builder for another field, such as 2D games, video or promotional material. Its `harness.json` extends the builder at a version, and it adds that field's skills, plugins, checks and policy text. It receives the builder's updates by moving its pin, and keeps no copy of the builder. Readers need read access to the builder repository; this guide grants none.
+
+**What a domain harness can change.** Through its `harness.json` it can add a component, or change one by id; remove one by id with `null`; add `checks`, `limits`, `testBudget` values, `archon` settings (provider, model, effort) and `policy.append` lines.
+
+**What it cannot change.** Workflows are replaced whole, not patched: to change one, override the `workflows` component by id with a folder that holds every workflow. Task types with their own checks, review mode and artifact storage are a separate planned change and are not covered here. Spend for image or video generation services is the owner's decision, not a setting of a domain harness. The program that builds, validates and activates a release is the hb installed on the reader's machine; each release records that version and revision as `builder` in `release.json`. A base tag supplies only its profile, components, workflows, checks and policy text.
+
+**Merge rules.** These are the rules `src/manifest.mjs` applies when a file extends a base:
+
+- A component merges by id, one level deep: a field you set replaces the base's field of the same name. `source` is one field, so a `source` you set replaces the base's whole source. `{ "enabled": false }` keeps everything else and disables the component; `null` removes it.
+- `checks`, `archon`, `limits`, `testBudget` and `optimisation` merge key by key.
+- `policy.append` lines are the base's lines followed by yours.
+- Other top-level keys, such as `name`, `version`, `modelSet`, `jev` and `agents`, take the value the extending file sets, and the base's value otherwise.
+
+**Layout.** The example below is a `2d-game` repository. Its files are:
+
+```text
+2d-game/
+  harness.json                                   name, version, extends, checks, components, policy
+  skills/sprite-naming/SKILL.md                  one folder per skill, with a SKILL.md
+  skills/sprite-naming/check-sprite-names.mjs    the check's script
+  plugin/.claude-plugin/plugin.json              {"name": "sprite-plugin"}
+```
+
+Its `harness.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `//profiles/default` reads the builder's profile:
+
+```json
+{
+  "name": "2d-game",
+  "version": "0.1.0",
+  "extends": "git:owner/repo@0.12//profiles/default"
+}
+```
+
+**Steps.** Each step below was run in the checked example.
+
+1. **Lay out the repository.** Create the folder, run `git init`, and write `harness.json` by hand as above, with `name`, `version` and `extends` set to the builder reference.
+
+2. **Add a skill, a plugin and a check.** Run these in the repository folder:
+
+   ```bash
+   hb component add sprites skills --local ./skills
+   hb component add sprite-plugin plugin --local ./plugin
+   ```
+
+   A skills folder holds one folder per skill, each with a `SKILL.md`; the skill is installed as `.claude/skills/<folder name>/`. A plugin is a folder with `.claude-plugin/plugin.json` that holds a `name`; `hb validate` checks it. Add the check by hand in `harness.json`, as a command that runs from the project root:
+
+   ```json
+   "checks": { "sprite-names": "node .claude/skills/sprite-naming/check-sprite-names.mjs" }
+   ```
+
+   The example's files, which you can copy as they are. `skills/sprite-naming/SKILL.md`:
+
+   ````markdown
+   ---
+   name: sprite-naming
+   description: Use when adding or renaming sprite image files under assets/sprites in a 2D game project.
+   ---
+
+   # Sprite naming
+
+   Sprite files under `assets/sprites` use lowercase kebab-case names with a `.png`, `.webp` or `.jpg` extension, such as `hero-idle-01.png`.
+
+   Run the check from the project root before committing sprite changes:
+
+   ```bash
+   node .claude/skills/sprite-naming/check-sprite-names.mjs
+   ```
+
+   It exits 0 when every name follows the rule, and 1 when it lists the names that do not. A missing `assets/sprites` folder passes.
+   ````
+
+   `skills/sprite-naming/check-sprite-names.mjs`:
+
+   ```js
+   import fs from 'node:fs';
+   import path from 'node:path';
+
+   // Reads the folder relative to the working directory, which is the project root when the check runs.
+   const dir = 'assets/sprites';
+   const RULE = /^[a-z0-9]+(-[a-z0-9]+)*\.(png|webp|jpg)$/;
+   if (!fs.existsSync(dir)) process.exit(0);
+   const bad = fs.readdirSync(dir).filter((name) => !RULE.test(name));
+   for (const name of bad) console.error(`not kebab-case: ${path.join(dir, name)}`);
+   process.exit(bad.length ? 1 : 0);
+   ```
+
+   The check exits 0 when the folder is missing or every name matches, and exits 1 and prints one `not kebab-case: <path>` line per bad name. The plugin is `plugin/.claude-plugin/plugin.json`, with this content:
+
+   ```json
+   {
+     "name": "sprite-plugin"
+   }
+   ```
+
+3. **Override and remove base components by id.** Run:
+
+   ```bash
+   hb component disable egm
+   hb component remove shunt
+   ```
+
+   `disable` writes only `"enabled": false` for `egm`; `remove` writes `null` for `shunt`. Disable a component that a workflow copies from, such as `egm`, rather than remove it: in the example, removing `egm` stopped `hb build`. These commands edit `harness.json` only; nothing is built in this repository. Add the policy line by hand, for example `"policy": { "append": ["Sprite files use lowercase kebab-case names, such as hero-idle-01.png."] }`.
+
+4. **Check the folder in a scratch project before tagging.** Make an empty project in a scratch folder, with its own Archon home set by `ARCHON_HOME`, and start it with `git init`, a first commit and `hb init --local-remote`. Then set its `extends` to the repository folder, `"../2d-game"`, and run:
+
+   ```bash
+   hb apply
+   hb sync
+   hb doctor
+   node .claude/skills/sprite-naming/check-sprite-names.mjs
+   hb validate .harness/releases/<release id>
+   ```
+
+   `hb apply` activates the release `<project name>-<version>`; the project name comes from its folder, so the domain's `name` does not become the release id. `hb sync` installs the pinned tools and adds the machine-local entries, such as the RTK hook; without it, `hb doctor` warns that the RTK hook is not added. `hb doctor` lists your skill and plugin rows with `drift none`. The check exits 0 when every name follows the rule and 1 when it lists the names that do not. `hb validate` starts one `claude -p` session when the release has plugins, and reports `"ok": true` when every check passes. It needs the release's Archon providers in the Archon home it uses: `hb sync` adds them there, and in a new Archon home `archon provider add codex` adds the codex provider by hand; without it validate fails with `Provider 'codex' is not installed`.
+
+5. **Commit, tag and push.** Create an empty repository on your git host, such as `owner/2d-game`, and add it as `origin`; the example used a local bare repository (`git init --bare`) for the same steps. The tag is `v` plus the `version` in `harness.json`, and it names the commit that consumers pin:
+
+   ```bash
+   git add -A && git commit -m "2d-game 0.1.0"
+   git remote add origin <URL of the empty repository>
+   git tag -a v0.1.0 -m "2d-game 0.1.0"
+   git push origin HEAD
+   git push origin v0.1.0
+   git ls-remote --tags origin
+   ```
+
+6. **Install it by its git reference.** In a project folder, set `extends` to the repository's reference, such as `"git:owner/2d-game@0.1"`, and run `hb apply`, `hb sync` and `hb validate .harness/releases/<release id>` as in step 4. `@0.1` takes the newest stable 0.1.x tag. `harness.lock.json` records both bases under `bases`, each with its `version`, `tag` and `commit`: the domain's tag and commit, and the builder's tag and commit. The example's lock pins `v0.1.0` and `v0.12.38`. Once the release validates, commit the project's `harness.json` and `harness.lock.json`: step 8 restores from that commit, so it must be made before `hb update`.
+
+7. **Take base updates on purpose.** Run:
+
+   ```bash
+   hb update
+   hb upgrade
+   ```
+
+   `hb update` re-resolves every base, including the builder that the domain extends, and writes the new pins into `harness.lock.json`. When a base moves it prints a line such as `~ git:<repository>@0.12//profiles/default 0.12.38 -> 0.12.39`; review that diff before the next step. `hb upgrade` builds the next minor release, validates it and activates it, and it bumps the project's own `version` in `harness.json` (0.1.0 to 0.2.0 in the example). Commit `harness.json` and `harness.lock.json` together.
+
+8. **Undo with `hb rollback`.** `hb rollback` makes the previous release active again (`2d-game-demo-0.2.0` back to `2d-game-demo-0.1.0` in the example). It rewrites the release's files in the project, but it changes no `harness.json` or `harness.lock.json`: those keep the new pins, so the lock names the newer builder until you restore them. To return to the earlier base as well, restore both files from the commit made in step 6, before `hb update`, then run `hb apply`:
+
+   ```bash
+   git checkout <commit from step 6> -- harness.json harness.lock.json
+   hb apply
+   ```
+
+   In the example that reactivated `2d-game-demo-0.1.0`, and the lock returned to the earlier pins.
+
+**The worked example.** The `2d-game` example was built outside this repository, in scratch folders with their own Archon homes, and checked with the builder tag `v0.12.38`, which is the `harness.json` version at the tested commit, and the domain release `2d-game-demo-0.1.0`. It ran a local check, then an install by git reference from a local bare repository, then an update to a second builder tag and a rollback. Its files are not part of this repository.
+
 ## What it does not promise
 
 - **Tamper-evident, not tamper-proof.** Agents can edit files, so the harness detects and reports changes to its records but cannot prevent them. Names such as `--as claude:me` are declared by whoever runs the command.
 - **Workflows never approve for you.** Archon cannot tell who clicked a button, so approvals come from you directly.
 - **Not tested on Linux and macOS.** It is developed and tested on Windows.
-- **Detached runs survive the command, not a machine restart.** A `--detach` run whose supervisor stopped is reported as unsupervised, and nothing cancels it. Recovery after a shutdown is not promised; `--wait` and `--check` report what Archon records. Interrupting a wait cancels nothing.
+- **Detached runs survive the command, not a machine restart.** A `--detach` run whose supervisor stopped is reported as unsupervised, and nothing cancels it. A supervisor killed with `kill -9`, or by hand on Linux, leaves its Archon process running, because nothing is left to end it. Recovery after a shutdown is not promised; `--wait` and `--check` report what Archon records. Interrupting a wait cancels nothing.
 - **Records are written once, under a lock, and a lock is reclaimed only from a dead local holder.** A record lock (`refs/hb/record/<run-id>`) left by a process that is gone is reclaimed by the next call that finds it, and the run is then recorded once. A lock held by a live process, by another machine, or unreadable is never removed; its caller refuses after 60 seconds, records nothing and says so. Nothing else is locked: a run that is not waited for or checked is not recorded at all.
 - **Same commands, not yet identical protections.** Some protections, such as the large-file read guard, run only in Claude Code today. `docs/capabilities.md` lists, per tool, what is enforced, what is only guidance, and what is unavailable.
 
 ## Where to read more
 
 - [README.md](../README.md): every command and option.
+- `hb guide` prints the agent guide of the active release, the same text as the generated `hb-guide` skill in `skills/hb-guide/` of that release: a map of the installation, the route for improving the harness, and the recovery steps for a refused gate, a blocked run or a stale branch. The guide files sit outside the release content hash, so `hb guide` prints the copy in the release folder without checking it; a stored release is never rewritten to change its guide, so to restore a changed copy, move its folder out of `.harness/releases` (keep it for review), then run `hb sync`, which rebuilds the release from the project's lock with the builder's current guide. The skill shows each workflow's `description:` verbatim, so `hb build` accepts it only as a one-line plain value, a one-line quoted value, or a literal block with no empty line in it, and names the workflow file when it refuses another form.
 - [docs/workflows.md](workflows.md): each workflow step by step, every way it can end and what to do next.
 - [docs/capabilities.md](capabilities.md): what works where, and how it was checked.
 - [docs/decision-record.md](decision-record.md): why it is built this way.

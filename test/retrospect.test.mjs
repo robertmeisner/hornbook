@@ -14,8 +14,8 @@ import {
   readFriction, recordRefusal, recordSteps, safeCause, underRecordLockSync,
 } from '../src/retrospect.mjs';
 import { LEASE_MARGIN_MS, judgeCause, judgementPath, leasePath } from '../components/backlog/lib/jev.mjs';
-import { SETTINGS_FILE, readRelease } from '../src/project.mjs';
-import { treeHash, writeJson } from '../src/util.mjs';
+import { SETTINGS_FILE, readRelease, releaseJev } from '../src/project.mjs';
+import { treeHash, walk, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 // The real path writes a run's step rows under its record lock, inside the verdict, and then calls afterRun (archon.mjs
@@ -732,4 +732,42 @@ test('each cause gives its own reproduction: the trigger, then the state the rec
   });
   assert.match(slow[0].repro, /three earlier rows.*takes 40 minutes/);
   assert.equal(task.calls.length, 0, 'upstream drafts call no task runner');
+});
+
+test('a Jev-only release writes no settings file, as builds before the file existed did, so recovery rebuilds the same content', async () => {
+  const dir = fixture(undefined, true);
+  const first = await buildRelease(dir, { outDir: path.join(dir, 'first'), recovery: true });
+  const again = await buildRelease(dir, { outDir: path.join(dir, 'again'), recovery: true });
+  const release = (r) => JSON.parse(fs.readFileSync(path.join(r.dir, 'release.json'), 'utf8'));
+  assert.equal(fs.existsSync(path.join(first.dir, SETTINGS_FILE)), false);
+  assert.ok(fs.existsSync(path.join(first.dir, 'archon/harness/.shared/jev.json')));
+  assert.equal(release(first).jev, true);
+  assert.equal(release(again).content, release(first).content);
+});
+
+test('a release built before the settings file reads as Jev-enabled from its marker, and a release.json that says otherwise is refused', () => {
+  const p = project();
+  const dir = path.join(p, '.harness/releases/rel-old');
+  // The folder as the earlier build wrote it: the Jev marker, no settings file, and no jev field in release.json.
+  writeJson(path.join(dir, 'archon/harness/.shared/jev.json'), { enabled: true });
+  writeJson(path.join(dir, 'release.json'), { id: 'rel-old', content: treeHash(dir), gates: {} });
+  const found = readRelease(p, 'rel-old');
+  assert.equal(found.mismatch, undefined);
+  assert.equal(releaseJev(dir, found.release), true);
+  writeJson(path.join(dir, 'release.json'), { id: 'rel-old', content: treeHash(dir, walk(dir).filter((f) => f !== 'release.json')), gates: {}, jev: false });
+  assert.deepEqual(readRelease(p, 'rel-old'), { mismatch: true });
+});
+
+test('a Jev release without a workflows component keeps its marker, so it installs and is read as Jev-enabled', async () => {
+  const dir = fixture(undefined, true);
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'harness.json'), 'utf8'));
+  delete manifest.components.workflows;
+  writeJson(path.join(dir, 'harness.json'), manifest);
+  const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
+  assert.equal(fs.existsSync(path.join(built.dir, 'archon/harness/.shared/jev.json')), true);
+  const p = project();
+  fs.cpSync(built.dir, path.join(p, '.harness/releases', built.id), { recursive: true });
+  const found = readRelease(p, built.id);
+  assert.equal(found.mismatch, undefined);
+  assert.equal(releaseJev(found.dir, found.release), true);
 });

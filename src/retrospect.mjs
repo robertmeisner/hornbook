@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { oneLine } from '../components/backlog/lib/jev.mjs';
-import { readActive, readRelease } from './project.mjs';
+import { readActive, readRelease, releaseJev } from './project.mjs';
 import { exists, readJson, writeFile, writeJson } from './util.mjs';
 
 export const DEFAULT_IMPROVEMENT = { retrospective: 'blocked-only', file_to: 'project' };
@@ -374,7 +374,7 @@ export function recordRefusal(project, err, { workflow, task, runTask, now = () 
     appendFriction(project, [{ kind: 'refusal', cause, evidence: `${oneLine(task ?? workflow)}@${at}`, at, detail }]);
     const finding = { detector: 'refusal', cause, title: `A run was refused before it started: ${code}`, summary: `hb run refused to start a run with ${code}.`, detail,
       repro: REFUSAL_REPRO[code] };
-    const res = fileImprovements(project, { findings: [finding], config, jev: found.release.jev === true, runTask });
+    const res = fileImprovements(project, { findings: [finding], config, jev: releaseJev(found.dir, found.release), runTask });
     return { line: summaryLine([finding], res), findings: [finding], filed: res.filed, alreadyOpen: res.alreadyOpen, upstream: res.upstream, busy: res.busy, ...(res.errors.length && { errors: res.errors }) };
   } catch (e) {
     return failedRetrospective(e);

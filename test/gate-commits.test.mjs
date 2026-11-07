@@ -1,6 +1,8 @@
 // DH-103: a build adds only its own commits on the claim baseline. The gate refuses a merge, a rebase or
 // fast-forward pull from the integration branch, a cherry-pick of one of its commits, and a run with no
-// integration branch. Offline: the remote-tracking refs are made with update-ref, never a remote.
+// integration branch. DH-138: the gate counts from the start commit in the run's provenance.json, so an implementer's
+// push to origin's task branch does not fail it, and a start commit that is missing, malformed or moved is refused.
+// Offline: the remote-tracking refs are made with update-ref, never a remote.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -64,6 +66,15 @@ function build() {
 }
 
 const template = build();
+// A run folder whose provenance.json holds the given text (null leaves the file out).
+const runFolder = (text) => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-gate-run-'));
+  if (text !== null) fs.writeFileSync(path.join(dir, 'provenance.json'), text);
+  return dir;
+};
+const provenance = (baseline) => JSON.stringify({ baseline });
+const short = (sha) => sha.slice(0, 7);
+
 const mkRepo = () => {
   const parent = fs.mkdtempSync(path.join(TEST_TMP, 'hb-gate-'));
   const repo = path.join(parent, 'repo');
@@ -71,15 +82,76 @@ const mkRepo = () => {
   const git = (...a) => gitIn(repo, ...a);
   const write = (file, text) => fs.writeFileSync(path.join(repo, file), text);
   const commit = (msg) => { git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', msg); return git('rev-parse', 'HEAD'); };
-  const commits = (integration = INTEGRATION) => spawnSync(process.execPath, [GATE, 'commits', BASE], { cwd: repo, encoding: 'utf8', env: env(integration), windowsHide: true });
+  // gate runs the commits check on a run folder; commits names the run's start commit, the claim baseline by default.
+  const gate = (folder, integration = INTEGRATION) => spawnSync(process.execPath, [GATE, 'commits', folder], { cwd: repo, encoding: 'utf8', env: env(integration), windowsHide: true });
+  const commits = (integration = INTEGRATION, start = template.base) => gate(runFolder(provenance(start)), integration);
   const { base, integration, merge, task } = template;
-  return { repo, git, write, commit, commits, base, integration, merge, task };
+  return { repo, git, write, commit, gate, commits, base, integration, merge, task };
 };
 
-test('a branch holding only its own commits passes and prints the count', () => {
-  const res = mkRepo().commits();
+test('a branch holding only its own commits passes and prints the count since the start commit', () => {
+  const r = mkRepo();
+  const res = r.commits();
   assert.equal(res.status, 0, res.stderr);
-  assert.equal(res.stdout.trim(), `1 commit(s) since ${BASE}`);
+  assert.equal(res.stdout.trim(), `1 commit(s) since the run started at ${short(r.base)}`);
+});
+
+test('an implementer push to origin\'s task branch does not fail the check: the start commit still counts', () => {
+  const r = mkRepo();
+  // The implementer pushed: origin's task branch now points at the run's own commit, as it does after a push.
+  r.git('update-ref', `refs/remotes/${BASE}`, r.task);
+  const res = r.commits();
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout.trim(), `1 commit(s) since the run started at ${short(r.base)}`);
+});
+
+test('a branch with no commit beyond the start commit fails, naming the start commit', () => {
+  const r = mkRepo();
+  r.git('checkout', '-q', 'empty');
+  const res = r.commits();
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, new RegExp(`no commits on this branch since the run started at ${short(r.base)}`));
+});
+
+test('a branch that no longer holds the start commit fails, saying the start commit is no longer on it', () => {
+  const r = mkRepo();
+  r.git('checkout', '-q', '--orphan', 'rewritten');
+  r.write('rewritten.txt', 'rewritten\n');
+  r.commit('rewritten history');
+  const res = r.commits();
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, new RegExp(`the run's start commit ${short(r.base)} is no longer on this branch`));
+  assert.match(res.stderr, /reset or rewritten during the run/);
+  assert.match(res.stderr, new RegExp(PHRASE));
+});
+
+test('a run folder without a readable start commit is refused, and the message names provenance.json', () => {
+  const r = mkRepo();
+  r.git('tag', '-a', '-m', 'annotated', 'v1', r.base);
+  const tagObject = r.git('rev-parse', 'refs/tags/v1');
+  const cases = [
+    [null, 'missing'],
+    ['{not json', 'unreadable'],
+    [JSON.stringify({ release: 'x' }), 'missing'],
+    [provenance(r.base.toUpperCase()), 'not a 40-character hex value'],
+    [provenance(r.base.slice(0, 12)), 'not a 40-character hex value'],
+    [provenance('0'.repeat(40)), 'not a commit in this repository'],
+    [provenance(tagObject), 'not a commit in this repository'],
+  ];
+  for (const [text, reason] of cases) {
+    const folder = runFolder(text);
+    const res = r.gate(folder);
+    assert.equal(res.status, 1, `${reason}: ${res.stdout}`);
+    assert.ok(res.stderr.includes(`cannot read the run's start commit from ${path.join(folder, 'provenance.json')}: ${reason}`), res.stderr);
+  }
+});
+
+test('a start commit that is a real commit the branch does not hold fails, as a rewritten start does', () => {
+  const r = mkRepo();
+  // The integration head is a commit of this repository, but the task branch was not built on it.
+  const res = r.commits(INTEGRATION, r.integration);
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, new RegExp(`the run's start commit ${short(r.integration)} is no longer on this branch`));
 });
 
 test('a merge fails, naming the merge commit and the rule', () => {
@@ -92,7 +164,7 @@ test('a merge fails, naming the merge commit and the rule', () => {
   const merge = r.git('rev-parse', 'HEAD');
   const res = r.commits();
   assert.equal(res.status, 1);
-  assert.match(res.stderr, new RegExp(`merge commit ${merge.slice(0, 7)} since ${BASE}`));
+  assert.match(res.stderr, new RegExp(`merge commit ${merge.slice(0, 7)} since ${short(r.base)}`));
   assert.match(res.stderr, new RegExp(PHRASE));
 });
 
@@ -101,7 +173,7 @@ test('a rebase onto the integration head fails, naming the integration commit', 
   r.git('rebase', '-q', INTEGRATION_REF);
   const res = r.commits();
   assert.equal(res.status, 1);
-  assert.match(res.stderr, new RegExp(`another branch's commit ${r.integration.slice(0, 7)} from ${INTEGRATION_REF}`));
+  assert.match(res.stderr, new RegExp(`another branch's commit ${r.integration.slice(0, 7)} from ${INTEGRATION_REF} beyond ${short(r.base)}`));
   assert.match(res.stderr, new RegExp(PHRASE));
 });
 
@@ -138,10 +210,30 @@ test('an integration branch origin does not have is refused with the push advice
   assert.doesNotMatch(res.stderr, new RegExp(PHRASE));
 });
 
+test('a copy of an integration commit made before the run does not fail the check when the run starts after it', () => {
+  // The branch already holds a copy of an integration commit when the run starts; the run adds one commit of its own.
+  const r = mkRepo();
+  r.git('cherry-pick', r.integration);
+  const start = r.git('rev-parse', 'HEAD');
+  r.write('run.txt', 'run\n');
+  r.commit('run work');
+  const res = r.gate(runFolder(provenance(start)));
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout.trim(), `1 commit(s) since the run started at ${short(start)}`);
+});
+
+test('commits without a run folder prints its usage instead of throwing', () => {
+  const r = mkRepo();
+  const res = spawnSync(process.execPath, [GATE, 'commits'], { cwd: r.repo, encoding: 'utf8', env: env() });
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /usage: commits <run artifacts folder>/);
+  assert.doesNotMatch(res.stderr, /TypeError/);
+});
+
 test('the empty branch keeps its own message even with an integration branch set', () => {
   const r = mkRepo();
   r.git('checkout', '-q', 'empty');
   const res = r.commits();
   assert.equal(res.status, 1);
-  assert.match(res.stderr, new RegExp(`no commits on this branch since ${BASE}`));
+  assert.match(res.stderr, new RegExp(`no commits on this branch since the run started at ${short(r.base)}`));
 });

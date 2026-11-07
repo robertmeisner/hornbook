@@ -1,6 +1,6 @@
 {
   "name": "dev-harness",
-  "version": "0.12.41",
+  "version": "0.12.42",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -18,7 +18,10 @@
       "reuse": "none"
     }
   },
-  "improvement": { "retrospective": "always", "file_to": "project" },
+  "improvement": {
+    "retrospective": "always",
+    "file_to": "project"
+  },
   "modelSet": null,
   "jev": true
 }

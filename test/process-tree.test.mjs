@@ -114,15 +114,19 @@ describe('timed calls end their process', () => {
   });
 
   test('callJevAsync settles at its timeout while a descendant holds the output, and the descendant is gone on Linux', async (t) => {
-    const env = { ...process.env, HB_JEV_LAUNCHER: DESCENDANT_LAUNCHER, PIDFILE: pidFile('descendant-8') };
+    const file = pidFile('descendant-8');
+    // Registered before the call: on Windows the descendant is outside hb's reach, so a failed assertion below must still end it.
+    t.after(async () => {
+      if (fs.existsSync(file) && fs.readFileSync(file, 'utf8').length > 0) await endTree(Number(fs.readFileSync(file, 'utf8')));
+    });
+    const env = { ...process.env, HB_JEV_LAUNCHER: DESCENDANT_LAUNCHER, PIDFILE: file };
     const request = path.join(root, 'request-8.json');
     fs.writeFileSync(request, '{}');
     const began = Date.now();
     const res = await callJevAsync('decide', request, env, { timeout: 2000 });
     assert.ok(Date.now() - began < 20000, `callJevAsync settled after ${Date.now() - began} ms`);
     assert.equal(res.cause, 'Jev did not answer within 2000 ms');
-    const descendant = await pidOf(pidFile('descendant-8'));
-    t.after(() => endTree(descendant));
+    const descendant = await pidOf(file);
     if (!WINDOWS) await gone(descendant);
   });
 

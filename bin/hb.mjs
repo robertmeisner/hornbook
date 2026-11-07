@@ -207,7 +207,8 @@ const commands = {
     if (r.spend?.unmetered.length) console.error(`unmetered steps: ${r.spend.unmetered.join(', ')}`);
     // A collection failure goes to stderr; a line goes to stdout, unless stdout already carries the proposal bytes.
     const suggestionsTo = (print) => {
-      if (r.suggestions?.line) print(`suggestions: ${r.suggestions.line}`);
+      // The sentinel is in the summary only; printing it would put a line after every run's JSON.
+      if (r.suggestions?.line && r.suggestions.line !== 'no suggestions') print(`suggestions: ${r.suggestions.line}`);
       else if (r.suggestions?.error) console.error(`suggestions: failed: ${r.suggestions.error}`);
     };
     // The step table and the cost-record outcome go to stderr after the summary; neither changes the exit code.

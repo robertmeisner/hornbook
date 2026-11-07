@@ -18,19 +18,35 @@ export function builderIdentity() {
   return { version: builderVersion(), fingerprint: treeHash(builderRoot, files), revision: clean ? head.stdout.trim() : null };
 }
 
+export const BASES_FILE = 'bases.json';
+
+// `hb update <component>` names components only, so it leaves every base at its pin.
 export async function lockProject(dir, { refresh = false, only, write = true } = {}) {
-  const manifest = loadManifest(dir);
+  const manifest = loadManifest(dir, { refresh: refresh && !only?.length });
   const file = path.join(dir, LOCK);
-  const before = readJson(file, { components: {} }).components;
+  const saved = readJson(file, { components: {} });
+  const before = saved.components;
   const components = {};
   for (const [id, c] of Object.entries(manifest.components)) {
     const reresolve = refresh && (!only?.length || only.includes(id));
     components[id] = await resolveComponent(id, c, before[id], reresolve);
   }
-  const diff = diffLocks(before, components);
-  const lock = { lockVersion: 1, name: manifest.name, fingerprint: lockFingerprint(components), components };
+  const diff = [...diffLocks(before, components), ...diffBases(saved.bases, manifest.bases)];
+  const lock = { lockVersion: 1, name: manifest.name, fingerprint: lockFingerprint(components, manifest.bases), components };
+  if (Object.keys(manifest.bases).length) lock.bases = manifest.bases;
   if (write) writeJson(file, lock);
   return { manifest, lock, diff };
+}
+
+function diffBases(before = {}, after = {}) {
+  const lines = [];
+  for (const ref of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const [a, b] = [before[ref], after[ref]];
+    if (!a) lines.push(`+ ${ref} ${b.version}`);
+    else if (!b) lines.push(`- ${ref} ${a.version}`);
+    else if (a.commit !== b.commit) lines.push(`~ ${ref} ${a.version} -> ${b.version}`);
+  }
+  return lines;
 }
 
 function mergePatch(target, patch) {
@@ -352,6 +368,8 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
 
   // In every release, before the hashes, so changing any limit changes the release.
   writeJson(path.join(tmp, LIMITS_FILE), limits);
+  // Only with pins: a base that moves changes this file, so it changes the release, even when no installed file does.
+  if (lock.bases) writeJson(path.join(tmp, BASES_FILE), lock.bases);
   const builder = builderIdentity();
   let gates = {};
   let sessions = {};

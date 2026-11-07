@@ -23,7 +23,7 @@ export function latestStable(refs, constraint) {
   return best ? tags[best] : null;
 }
 
-function pinRemote(source) {
+export function pinRemote(source) {
   const url = repoUrl(source);
   const refs = run('git', ['ls-remote', '--tags', url]).stdout;
   const stable = latestStable(refs, source.constraint);
@@ -41,7 +41,8 @@ export function snapshotGit(source, commit) {
   fs.mkdirSync(dir, { recursive: true });
   const url = repoUrl(source);
   run('git', ['init', '-q'], { cwd: dir });
-  if (!git(dir, 'fetch', '-q', '--depth', '1', url, commit).ok) run('git', ['fetch', '-q', url], { cwd: dir });
+  // The fallback takes every branch and tag: a pinned tag need not sit on the default branch, and a server may refuse fetch by SHA.
+  if (!git(dir, 'fetch', '-q', '--depth', '1', url, commit).ok) run('git', ['fetch', '-q', url, '+refs/heads/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], { cwd: dir });
   run('git', ['-c', 'core.autocrlf=false', 'checkout', '-q', commit], { cwd: dir });
   fs.rmSync(path.join(dir, '.git'), { recursive: true, force: true });
   fs.writeFileSync(path.join(dir, '.hb-complete'), '');
@@ -145,9 +146,12 @@ export function componentContent(c, entry) {
   return { root, files: selectFiles(root, c.include) };
 }
 
-export function lockFingerprint(components) {
+// Bases join the fingerprint only when there are some, so a harness without them keeps its value.
+export function lockFingerprint(components, bases = {}) {
   const ids = Object.keys(components).sort();
-  return sha256(JSON.stringify(ids.map((id) => [id, components[id].version, components[id].commit ?? null, components[id].treeSha256 ?? null])));
+  const parts = ids.map((id) => [id, components[id].version, components[id].commit ?? null, components[id].treeSha256 ?? null]);
+  const refs = Object.keys(bases).sort();
+  return sha256(JSON.stringify(refs.length ? [parts, refs.map((ref) => [ref, bases[ref].version, bases[ref].commit])] : parts));
 }
 
 export function diffLocks(before = {}, after = {}) {

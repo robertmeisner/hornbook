@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { skillsComponent } from './skill-fixtures.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { loadManifest, validate } from '../src/manifest.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
@@ -22,6 +23,7 @@ function manifest(jev) {
     components: {
       policy: { kind: 'policy', source: { type: 'local', path: local('policy') } },
       workflows: { kind: 'workflows', source: { type: 'local', path: local('workflows') } },
+      skills: skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'jev-build-skills-'))),
     },
   });
   return dir;

@@ -28,7 +28,7 @@ function runHung() {
     child.stderr.on('data', (d) => { out += d; });
     const timer = setTimeout(() => {
       try {
-        if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F']);
+        if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 10000 });
         else process.kill(-child.pid, 'SIGKILL');
       } catch {}
       resolve({ timedOut: true, out });

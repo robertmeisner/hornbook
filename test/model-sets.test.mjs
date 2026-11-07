@@ -113,7 +113,7 @@ test('workflow-models.yaml wins over modelSet, and hb build reports it on stderr
   assert.equal(rel.archon.modelSource, 'workflow-models.yaml');
   assert.deepEqual(rel.archon.models['fixture-flow'], { plan: OPUS, build: OPUS, review: { ...SOL, effort: 'medium' }, 'review-security': OPUS });
 
-  const cli = spawnSync(process.execPath, [path.join(REPO, 'bin/hb.mjs'), 'build'], { cwd: dir, encoding: 'utf8', env: { ...process.env, HB_HOME: HOME } });
+  const cli = spawnSync(process.execPath, [path.join(REPO, 'bin/hb.mjs'), 'build'], { cwd: dir, encoding: 'utf8', env: { ...process.env, HB_HOME: HOME }, windowsHide: true });
   assert.equal(cli.status, 0, cli.stderr);
   assert.equal(JSON.parse(cli.stdout).modelSource, 'workflow-models.yaml');
   assert.match(cli.stderr, /modelSet openai-only ignored: workflow-models\.yaml takes precedence/);

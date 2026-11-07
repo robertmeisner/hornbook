@@ -17,7 +17,7 @@ const RUN = '0a1b2c3d-0000-4000-8000-000000000001';
 const MIN = 60_000;
 const platform = `${process.platform}-${process.arch}`;
 const exe = path.basename(process.execPath);
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const commitAs = (cwd, message, file) => git(cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', 'commit', '-q', '-m', message, '--', file);
 
 // The stand-in task script: logs each call and answers improvement from .harness/stub.json; exit 1 when it says so.
@@ -74,8 +74,10 @@ if (process.env.HB_TEST_STOP_TASK) {
   // The filing call answers as a stopped process does: no exit status and no output. Every other call runs as it would.
   const cp = require('child_process');
   const real = cp.spawnSync;
-  cp.spawnSync = (cmd, args, opts) => (String(args?.[0]).endsWith('task.mjs') && args[1] === 'improvement'
-    ? { pid: 0, output: [], status: null, signal: 'SIGTERM', stdout: '', stderr: '' } : real(cmd, args, opts));
+  cp.spawnSync = function spawnSync(command, args, options) {
+    return String(args?.[0]).endsWith('task.mjs') && args[1] === 'improvement'
+      ? { pid: 0, output: [], status: null, signal: 'SIGTERM', stdout: '', stderr: '' } : real.call(this, command, args, options);
+  };
   require('module').syncBuiltinESMExports();
 }`);
   fake = { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
@@ -136,7 +138,7 @@ function stage({ improvement, stub = { improvement: { filed: true, task: 'DH-9' 
 
 // hb run --check of the staged run, as a separate process.
 const checkRun = ({ p, detail }, extra = {}) => spawnSync(process.execPath, [HB, 'run', '--check', RUN, '--as', 'claude:tester', '--project', p], {
-  cwd: p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: detail, HB_ACTOR: '', ...extra },
+  cwd: p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: detail, HB_ACTOR: '', ...extra }, windowsHide: true,
 });
 
 test('a blocked run from the CLI keeps its blocked verdict and exit status when the task script exits 1, and the failure is printed', () => {
@@ -184,6 +186,22 @@ test('a passed run exits 0 whether or not its task script exits 1, and the failu
   assert.match(failing.stderr, /retrospective: failed: slow-step:harness-check:implement: task improvement: task: refused by the stub/);
 });
 
+test('upstream writes its draft from the check alone: upstream starts no task script, and both starts the one that files', () => {
+  // The retrospective opens no connection itself; the task script's ledger write is the only step that can reach the network,
+  // and it is started only for project or both. The stub logs every call, the run's own ledger writes included, so the filing
+  // calls are those whose first argument is improvement.
+  const filings = (p) => calls(p).filter((a) => a[0] === 'improvement');
+  const up = stage({ improvement: { retrospective: 'always', file_to: 'upstream' } });
+  const res = JSON.parse(checkRun(up).stdout);
+  assert.deepEqual(res.retrospective.upstream.map((f) => path.basename(f)), ['slow-step-harness-task-implement.md']);
+  assert.ok(fs.existsSync(path.join(up.p, '.harness/upstream/slow-step-harness-task-implement.md')));
+  assert.deepEqual(filings(up.p), []);
+  const both = stage({ improvement: { retrospective: 'always', file_to: 'both' } });
+  assert.equal(JSON.parse(checkRun(both).stdout).retrospective.filed.length, 1);
+  assert.ok(fs.existsSync(path.join(both.p, '.harness/upstream/slow-step-harness-task-implement.md')));
+  assert.equal(filings(both.p).length, 1);
+});
+
 test('a stalled task script ends its filing through the production filer: the bound is passed, the record lock is free during the call, and the verdict stands', async () => {
   // The process seam answers as a stopped call does (no exit status), so the filer's own check ends the filing. No process is
   // started and no clock runs; the test reads the timeout the filer passed.
@@ -192,7 +210,7 @@ test('a stalled task script ends its filing through the production filer: the bo
   const filingExec = (cmd, args, opts) => {
     seen.timeout = opts.timeout;
     seen.task = args[1];
-    try { execFileSync('git', ['rev-parse', '-q', '--verify', `refs/hb/record/${RUN}`], { cwd: s.p, stdio: 'ignore' }); seen.lock = 'held'; } catch { seen.lock = 'free'; }
+    try { execFileSync('git', ['rev-parse', '-q', '--verify', `refs/hb/record/${RUN}`], { cwd: s.p, stdio: 'ignore', windowsHide: true }); seen.lock = 'held'; } catch { seen.lock = 'free'; }
     return { ok: false, status: null, stdout: '', stderr: '' };
   };
   const restore = useArchon(s.detail);
@@ -382,7 +400,7 @@ test('a refused detached start is recorded as a refusal and starts no run', asyn
 test('hb run --wait prints the retrospective line, matching the summary field, after the run is checked', () => {
   const s = stage({ improvement: { retrospective: 'always', file_to: 'project' } });
   const res = spawnSync(process.execPath, [HB, 'run', '--wait', RUN, '--as', 'claude:tester', '--project', s.p], {
-    cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' },
+    cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
   });
   const summary = JSON.parse(res.stdout);
   assert.match(summary.retrospective.line, /^retrospective: 1 finding\(s\): slow-step:harness-task:implement; filed DH-9/);
@@ -444,7 +462,7 @@ function startCheck(s, env = {}, hb = HB) {
   const vars = { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' };
   delete vars.HB_RETRO_HOLD;
   const child = spawn(process.execPath, [hb, 'run', '--check', RUN, '--as', 'claude:tester', '--project', s.p], {
-    cwd: s.p, env: { ...vars, ...env }, stdio: [env.HB_RETRO_HOLD ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    cwd: s.p, env: { ...vars, ...env }, stdio: [env.HB_RETRO_HOLD ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true,
   });
   child.stdin?.on('error', () => {});
   const run = { child, stdout: '', stderr: '', done: false, status: null, events: new EventEmitter() };

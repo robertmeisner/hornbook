@@ -323,7 +323,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
   return { gates, models, sessions, sessionFallbacks };
 }
 
-export async function buildRelease(dir, { bump, outDir, recovery = false } = {}) {
+export async function buildRelease(dir, { bump, outDir, recovery = false, legacy = false } = {}) {
   // Validates first, so a refused build leaves harness.json as it was.
   if (bump) { loadManifest(dir); bumpVersion(dir, bump); }
   const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
@@ -398,14 +398,14 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
   // In every release, before the hashes, so changing any limit changes the release.
   writeJson(path.join(tmp, LIMITS_FILE), limits);
   // The Jev switch is the configured one, in release.json and in the settings file. The marker, which jev-check reads, is written
-  // only with a workflows component: a no-workflows release built before the switch was recorded has no marker, and recovery must
-  // rebuild its content, so that content is kept (project.mjs readRelease reads such a release's switch from release.json).
+  // for every Jev release; the legacy layout (recoverRelease's second try) writes it only with a workflows component, as releases
+  // built before this did, so their content hashes the same.
   const jev = manifest.jev === true;
   // The retrospective setting is part of the content: a release that differs only by it is another release, so upgrade and
   // recovery see the change. Written only when it is set: a Jev-only release keeps the files it had before this file existed, so
   // recovery rebuilds its content, and the Jev switch is hashed by its marker (project.mjs releaseJev).
   if (manifest.improvement !== undefined) writeJson(path.join(tmp, SETTINGS_FILE), { improvement: manifest.improvement, jev });
-  if (Boolean(workflows) && jev) writeJson(path.join(tmp, JEV_MARKER), { enabled: true });
+  if (jev && (workflows || !legacy)) writeJson(path.join(tmp, JEV_MARKER), { enabled: true });
   // Only with pins: a base that moves changes this file, so it changes the release, even when no installed file does.
   if (lock.bases) writeJson(path.join(tmp, BASES_FILE), lock.bases);
   const builder = builderIdentity();
@@ -486,12 +486,20 @@ export async function recoverRelease(project) {
   if (!active.release || exists(path.join(project, '.harness/releases', active.release))) return false;
   if (!active.content) throw new Error('active release has no content hash; reinstall it');
   const saved = readJson(path.join(project, LOCK));
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-recovery-'));
-  try {
-    const result = await buildRelease(project, { outDir: temp, recovery: true });
+  const temps = [];
+  // A rebuild in its own temp folder: its result when its content and lock are the recorded ones, otherwise null.
+  const rebuild = async (legacy) => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-recovery-'));
+    temps.push(temp);
+    const result = await buildRelease(project, { outDir: temp, recovery: true, legacy });
     const release = readJson(path.join(result.dir, 'release.json'));
     const rebuiltLock = readJson(path.join(result.dir, LOCK));
-    if (result.id !== active.release || release.content !== active.content || JSON.stringify(saved) !== JSON.stringify(rebuiltLock)) throw new Error('rebuilt release content or lock mismatch');
+    return result.id === active.release && release.content === active.content && JSON.stringify(saved) === JSON.stringify(rebuiltLock) ? result : null;
+  };
+  try {
+    // The current layout first; then the legacy one, for a release built before the marker was written for every Jev project.
+    const result = (await rebuild(false)) ?? (await rebuild(true));
+    if (!result) throw new Error('rebuilt release content or lock mismatch');
     const dest = path.join(project, '.harness/releases', active.release);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const staging = fs.mkdtempSync(path.join(path.dirname(dest), '.rebuild-'));
@@ -500,7 +508,7 @@ export async function recoverRelease(project) {
       fs.renameSync(staging, dest);
     } finally { fs.rmSync(staging, { recursive: true, force: true }); }
     return true;
-  } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+  } finally { for (const temp of temps) fs.rmSync(temp, { recursive: true, force: true }); }
 }
 
 export function bumpVersion(dir, part) {

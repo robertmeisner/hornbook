@@ -29,7 +29,7 @@ function endTree(call) {
 // A ledger with 41 open IDEA tasks, DH-1 to DH-41, pushed as one commit holding the files hb task init writes; init
 // then only checks it out. Ledger writes are the slow part of these tests, so the fixture makes none. Every idea filed
 // later sits beyond the first 40, where Jev's choices end but the duplicate check does not. DH-1 already has a note.
-const base = () => snapshot('improvement 41 tasks', () => {
+const base = (superseded = false) => snapshot(superseded ? 'improvement 41 tasks and a superseded one' : 'improvement 41 tasks', () => {
   const p = makeProject();
   const dir = fs.mkdtempSync(path.join(p.root, 'ledger-'));
   fs.mkdirSync(path.join(dir, 'tasks'));
@@ -40,6 +40,12 @@ const base = () => snapshot('improvement 41 tasks', () => {
       po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
     const sections = { description: `Do ${meta.id}.`, acceptance: [], dod: [], ...(n === 1 && { notes: '- 2026-11-04: An earlier note' }) };
     fs.writeFileSync(path.join(dir, 'tasks', taskFileName(meta.id, meta.title)), renderTask(meta, sections));
+  }
+  // A superseded task sits first in ordinal order, so only the open-list filter keeps it out of Jev's choices.
+  if (superseded) {
+    const meta = { id: 'DH-0', title: 'Superseded task', status: 'IDEA', created_date: '2026-11-05 00:00', labels: [], dependencies: [], ordinal: 0, condition: 'SUPERSEDED',
+      po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
+    fs.writeFileSync(path.join(dir, 'tasks', taskFileName(meta.id, meta.title)), renderTask(meta, { description: 'Replaced by DH-1.', acceptance: [], dod: [] }));
   }
   git(dir, 'init', '-q');
   git(dir, '-c', 'core.autocrlf=false', 'add', '-A');
@@ -92,6 +98,14 @@ test('lesson --task appends one dated line to the notes and keeps version and st
   assert.deepEqual(idea.meta.labels, ['improvement']);
   assert.equal(idea.meta.title, 'Claims go stale after a release');
   assert.equal(idea.sections.description, 'Claims go stale after a release');
+});
+
+test('the open list leaves out a superseded task, so Jev is never offered it as the task an idea belongs to', () => {
+  const { project } = base(true);
+  const keep = path.join(tmp(), 'request.json');
+  assert.equal(improvement(project, { cause: 'c-superseded', env: jev(null, keep) }).filed, true);
+  const request = JSON.parse(fs.readFileSync(keep, 'utf8'));
+  assert.deepEqual(Object.keys(request.questions.task.criteria), ['none', ...Array.from({ length: 40 }, (_, i) => `DH-${i + 1}`)]);
 });
 
 test('improvement and lesson without --as fail like other ledger writes and write nothing', () => {

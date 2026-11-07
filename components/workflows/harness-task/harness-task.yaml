@@ -51,7 +51,7 @@ nodes:
     loop:
       fresh_context: false
       max_iterations: 3
-      until_bash: node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" implement
+      until_bash: node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" implement
       prompt: |
         Read and follow .archon/workflows/harness/.shared/policy.md first.
 
@@ -73,11 +73,13 @@ nodes:
 
         The deliverable of this stage is a commit on this branch. Edit the files now and commit before you end your turn. A reply without a commit fails this stage. If a command fails, fix the command and continue.
 
+        Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes.
+
   - id: verify # hb:gate
     depends_on: [implement]
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
+      node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" verify --reuse
 
   # Review, fix and re-review until the reviewer approves; hb build unrolls the rounds and the limit fails the run.
@@ -91,7 +93,7 @@ nodes:
         - id: review-head
           bash: |
             set -euo pipefail
-            node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
+            node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
             node .archon/workflows/harness/.shared/gate.mjs head "$ARTIFACTS_DIR"
 
         - id: review
@@ -151,6 +153,8 @@ nodes:
 
             While this run is going, work only from the claim baseline; do not merge, rebase, pull or cherry-pick another branch into the task branch, the coordinator integrates afterwards.
 
+            Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes.
+
             Fix these review findings and nothing else, run the checks closest to the change, then commit: $review.output.findings
 
   - id: final-gate # hb:gate
@@ -159,7 +163,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
-      node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
+      node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs approved "$ARTIFACTS_DIR"

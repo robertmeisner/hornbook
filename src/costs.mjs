@@ -49,17 +49,27 @@ const pad2 = (n) => String(n).padStart(2, '0');
 
 // USD is summed and rounded half up to cents in exact decimals, from the shortest string that names each value,
 // which is what the provider wrote: 1.005 is $1.01 although its binary double lies just below, and 1.004999999999 is $1.00.
-function cents(values) {
-  const ds = values.map((v) => {
-    const [, int, frac = '', exp = '0'] = String(v).match(/^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/);
-    return [BigInt(int + frac), frac.length - Number(exp)];
-  });
+// One value as [digits, decimal places], read from the shortest string that names it.
+const decimal = (v) => {
+  const [, int, frac = '', exp = '0'] = String(v).match(/^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/);
+  return [BigInt(int + frac), frac.length - Number(exp)];
+};
+// The exact sum of values, as [digits, places] with at least two places.
+const exactSum = (values) => {
+  const ds = values.map(decimal);
   const scale = Math.max(2, ...ds.map(([, s]) => s));
-  const sum = ds.reduce((a, [d, s]) => a + d * 10n ** BigInt(scale - s), 0n);
+  return [ds.reduce((a, [d, s]) => a + d * 10n ** BigInt(scale - s), 0n), scale];
+};
+// An exact sum rounded half up to whole cents.
+const roundCents = ([d, scale]) => {
   const unit = 10n ** BigInt(scale - 2);
-  return (sum + unit / 2n) / unit;
+  return (d + unit / 2n) / unit;
+};
+function cents(values) {
+  return roundCents(exactSum(values));
 }
-const money = (values) => { const c = cents(values); return `$${c / 100n}.${String(c % 100n).padStart(2, '0')}`; };
+const dollars = (c) => `$${c / 100n}.${String(c % 100n).padStart(2, '0')}`;
+const money = (values) => dollars(cents(values));
 
 // The cost record's one formatter: a column's known values are summed, then rounded half up once; none is a dash.
 const FORMAT = {
@@ -125,12 +135,70 @@ const table = (header, rows) => [line(header), `|${'---|'.repeat(header.length)}
 const sums = (rows) => VALUES.map(([key, kind]) => cell(kind, rows.map((r) => r[key])));
 const workflows = (rows) => [...new Set(rows.map((r) => r.workflow.replace(/^harness-/, '')))].join(', ');
 
-// The generated part of docs/costs.md, from `archon workflow runs --json`; refused when the list may be incomplete.
-export function renderCosts(list) {
-  if (!Array.isArray(list?.runs)) return { refused: "Archon's run list is unreadable" };
-  if (list.scopeFallback === true) return { refused: "Archon's run list fell back to another scope" };
-  if (!Number.isInteger(list.total)) return { refused: "Archon's run list has no total" };
-  if (list.runs.length < list.total) return { refused: `Archon listed ${list.runs.length} of ${list.total} runs` };
+// Why a run list must not be rendered, or null. A list that may be incomplete, or that came from another scope, is refused.
+export function checkRunList(list) {
+  if (!Array.isArray(list?.runs)) return "Archon's run list is unreadable";
+  if (list.scopeFallback === true) return "Archon's run list fell back to another scope";
+  if (!Number.isInteger(list.total)) return "Archon's run list has no total";
+  if (list.runs.length < list.total) return `Archon listed ${list.runs.length} of ${list.total} runs`;
+  return null;
+}
+
+const known = (values) => values.filter((v) => v !== null);
+const sumKnown = (values) => (known(values).length ? sumOf(known(values)) : null);
+// A task's USD total, kept exact, or null when no run reports one.
+const usdTotal = (values) => (known(values).length ? exactSum(known(values)) : null);
+// The class mean of exact task totals, rounded half up to cents once: the unrounded sums are averaged.
+const usdMean = (totals) => {
+  const k = totals.filter((t) => t !== null);
+  if (!k.length) return '–';
+  const scale = Math.max(2, ...k.map(([, s]) => s));
+  const sum = k.reduce((a, [d, s]) => a + d * 10n ** BigInt(scale - s), 0n);
+  const n = BigInt(k.length);
+  const unit = 10n ** BigInt(scale - 2);
+  return dollars((2n * sum + n * unit) / (2n * n * unit));
+};
+const grouped = (n) => (n === null ? '–' : String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','));
+const average = (values) => (known(values).length ? sumOf(known(values)) / known(values).length : null);
+const halfUp = (x) => Math.floor(x + 0.5);
+
+// The size tables: one row per finished task, then the means of each class. Runs, Time, Non-cached and USD come from the
+// task's row in the Per task table, so the two tables agree; a value the record does not have is a dash.
+function sizeTables(tasks, byTask) {
+  const usage = (t) => {
+    const rows = byTask.get(t);
+    return rows ? { runs: rows.length, time: sumKnown(rows.map((r) => r.time)), nonCached: sumKnown(rows.map((r) => r.nonCached)), usd: usdTotal(rows.map((r) => r.costUsd)) } : null;
+  };
+  const entries = tasks.map((s) => {
+    const u = usage(s.id);
+    const lines = s.lines?.code === null || s.lines?.code === undefined ? null : s.lines.code + s.lines.tests + s.lines.docs;
+    return { s, u, lines };
+  });
+  const perTask = entries.map(({ s, u, lines }) => [
+    s.id, s.class, grouped(s.chars), grouped(s.criteria), grouped(s.steps), grouped(s.paths),
+    grouped(s.files), grouped(s.lines?.code ?? null), grouped(s.lines?.tests ?? null), grouped(s.lines?.docs ?? null),
+    grouped(s.groomRounds), grouped(s.reviewRounds ?? null),
+    u ? String(u.runs) : '–', u?.time == null ? '–' : FORMAT.time(u.time), u?.nonCached == null ? '–' : FORMAT.M(u.nonCached),
+    u?.usd == null ? '–' : dollars(roundCents(u.usd)),
+  ]);
+  const perClass = ['S', 'M', 'L', 'XL'].map((c) => {
+    const rows = entries.filter((e) => e.s.class === c);
+    const mean = (f) => average(rows.map(f));
+    const count = (f) => { const m = mean(f); return m === null ? '–' : grouped(halfUp(m)); };
+    const time = mean((e) => e.u?.time ?? null);
+    const nonCached = mean((e) => e.u?.nonCached ?? null);
+    return [c, rows.length, count((e) => e.s.chars), count((e) => e.s.files), count((e) => e.lines),
+      count((e) => e.u?.runs ?? null), time === null ? '–' : FORMAT.time(time), nonCached === null ? '–' : FORMAT.M(halfUp(nonCached)),
+      usdMean(rows.map((e) => e.u?.usd ?? null))];
+  });
+  return `## Size per task\n\n${table(['Task', 'Class', 'Run text', 'Criteria', 'Plan steps', 'Paths', 'Files', 'Code', 'Tests', 'Docs', 'Groom rounds', 'Review rounds', 'Runs', 'Time', 'Non-cached', 'USD'], perTask)}\n\n`
+    + `## Size per class\n\n${table(['Class', 'Tasks', 'Run text', 'Files', 'Lines', 'Runs', 'Time', 'Non-cached', 'USD'], perClass)}\n\n`;
+}
+
+// The generated part of docs/costs.md, from `archon workflow runs --json` and, when given, the task sizes (`task.mjs sizes`).
+export function renderCosts(list, sizes = null) {
+  const refused = checkRunList(list);
+  if (refused) return { refused };
   const runs = list.runs.filter((r) => SETTLED.includes(r?.status)).map(runRow)
     .sort((a, b) => (a.started !== b.started ? (a.started < b.started ? -1 : 1) : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const byTask = Map.groupBy(runs, (r) => r.task);
@@ -141,6 +209,7 @@ export function renderCosts(list) {
     r.workflow, r.task, r.status, ...sums([r]),
   ]);
   const values = ['Time', 'Input, all', 'Cached', 'Non-cached', 'Output', 'USD'];
-  const text = `\n## Per task\n\n${table(['Task', 'Runs', 'Workflows', ...values], perTask)}\n\n## Per run\n\n${table(['Run', 'Started (UTC)', 'Workflow', 'Task', 'Status', ...values], perRun)}\n\n`;
+  const sized = Array.isArray(sizes?.tasks) ? `${sizeTables(sizes.tasks, byTask)}` : '';
+  const text = `\n## Per task\n\n${table(['Task', 'Runs', 'Workflows', ...values], perTask)}\n\n${sized}## Per run\n\n${table(['Run', 'Started (UTC)', 'Workflow', 'Task', 'Status', ...values], perRun)}\n\n`;
   return { text, runs: runs.length };
 }

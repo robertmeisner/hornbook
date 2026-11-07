@@ -25,6 +25,7 @@ const stub = JSON.parse(fs.readFileSync(new URL('../stub.json', import.meta.url)
 fs.appendFileSync(new URL('../calls.jsonl', import.meta.url), JSON.stringify(process.argv.slice(2)) + '\\n');
 const answer = stub[process.argv[2]];
 if (answer === 'exit1') { process.stderr.write('task: refused by the stub\\n'); process.exit(1); }
+if (answer === 'stall') setInterval(() => {}, 1000); // never answers: only the filing bound ends this call
 process.stdout.write(JSON.stringify(answer ?? {}));
 `;
 
@@ -165,6 +166,19 @@ test('a passed run exits 0 whether or not its task script exits 1, and the failu
   assert.equal(working.status, 0, working.stderr);
   assert.equal(failing.status, 0, failing.stderr);
   assert.match(failing.stderr, /retrospective: failed: slow-step:harness-check:implement: task improvement: task: refused by the stub/);
+});
+
+test('a stalled task script ends its filing at the bound through the production path: the verdict and exit code stand', () => {
+  // The stub never answers, so only the bound ends its call. A one-millisecond bound ends it at once whatever the timing, so the
+  // test waits for no clock, and the result is the same however fast the process starts. The working run is the comparison.
+  const working = checkRun(stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' } }));
+  const stalled = checkRun(stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' }, stub: { improvement: 'stall' } }),
+    { HB_RETRO_TIMEOUT_MS: '1' });
+  assert.equal(JSON.parse(working.stdout).verdict, 'passed', working.stderr);
+  assert.equal(JSON.parse(stalled.stdout).verdict, 'passed', stalled.stderr);
+  assert.equal(stalled.status, working.status, stalled.stderr);
+  assert.equal(stalled.status, 0, stalled.stderr);
+  assert.match(stalled.stderr, /retrospective: failed: slow-step:harness-check:implement: task improvement: stopped before it finished/);
 });
 
 test('a filing that is stopped leaves the verdict as it was, and the record lock is free while the filing runs', async () => {

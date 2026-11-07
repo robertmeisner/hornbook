@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { BUILTIN, PARALLEL_DEFAULTS, claimChecks, parallelSettings, pathOverlap, proposeSet } from '../components/backlog/lib/groom.mjs';
+import { taskSize } from '../components/backlog/lib/format.mjs';
 import { git, ledgerTip, makeReady, refine, run, setup, task } from './backlog-helpers.mjs';
 
 const COORD = 'claude:coord';
@@ -12,10 +13,16 @@ const PERSON = 'human:robert';
 const agent = (id) => ({ id, kind: 'agent', session: 'unknown' });
 const person = (id) => ({ id, kind: 'human', session: 'unknown' });
 
-// A model with what the claim rules read: tasks in ordinal order and their derived stage, claim, condition and gates.
-// Each spec: { id, paths, stage = 'READY', by (claimant), paused, dep (unfinished dependency), implementer }.
+// The run text every stub task has: the same for all, so the run-text size is the same too.
+const RUN = { description: 'The outcome.', scope: 'The change.', excluded: 'Nothing else.', acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: '1. Build it' };
+const VERSION = 'f'.repeat(64);
+// The run-text size of a stub task with this id: its title is its id.
+const sized = (id) => taskSize({ id, version: VERSION, title: id, sections: RUN }, {}).chars;
+
+// A model with what the claim rules and the proposal read: tasks in ordinal order and their derived stage, claim, condition
+// and gates. Each spec: { id, paths, stage = 'READY', by (claimant), paused, dep (unfinished dependency), implementer }.
 function model(specs) {
-  const tasks = new Map(specs.map((s, i) => [s.id, { id: s.id, meta: { title: s.id, ordinal: i + 1, paths: s.paths, implementer: s.implementer ?? 'pool:agents' } }]));
+  const tasks = new Map(specs.map((s, i) => [s.id, { id: s.id, version: VERSION, sections: RUN, meta: { title: s.id, ordinal: i + 1, paths: s.paths, implementer: s.implementer ?? 'pool:agents' } }]));
   const derived = (id) => {
     const s = specs.find((x) => x.id === id);
     return {
@@ -24,8 +31,8 @@ function model(specs) {
       gates: [{ into: 'READY', ok: true, reasons: [] }, { into: 'IMPLEMENTING', ok: !s.dep, reasons: s.dep ? [`dependency ${s.dep} is IMPLEMENTING`] : [] }],
     };
   };
-  // No task here has children (DH-44): claimChecks reads the parent links first.
-  return { tasks, derived, children: new Map() };
+  // No task here has children, parents, dependencies or receipts (DH-44): claimChecks reads the parent links first.
+  return { tasks, derived, children: new Map(), parents: new Map(), receipts: new Map() };
 }
 
 // The AC 8 fixture.
@@ -91,12 +98,13 @@ describe('graded overlap', () => {
 });
 
 describe('the parallel proposal', () => {
-  test('proposes READY tasks in ordinal order within the free slots, with shared files, and skips the rest with the first failing check', () => {
+  test('proposes READY tasks in proposal order within the free slots, with shared files, and skips the rest with the first failing check', () => {
     const p = proposeSet(model(AC8), null, 3, settings(4));
     assert.deepEqual([p.max, p.inFlight, p.free, p.reason], [4, ['A', 'G'], 2, null]);
+    // No task unblocks another and none has a priority, and the run texts are equal, so the id decides: B before E.
     assert.deepEqual(p.tasks, [
-      { id: 'B', title: 'B', paths: AC8[3].paths, shared: [{ path: 'docs/guide.md', with: 'A' }] },
-      { id: 'E', title: 'E', paths: AC8[6].paths, shared: [{ path: 'README.md', with: 'B' }] },
+      { id: 'B', title: 'B', paths: AC8[3].paths, shared: [{ path: 'docs/guide.md', with: 'A' }], unblocks: 0, priority: null, chars: sized('B') },
+      { id: 'E', title: 'E', paths: AC8[6].paths, shared: [{ path: 'README.md', with: 'B' }], unblocks: 0, priority: null, chars: sized('E') },
     ]);
     assert.deepEqual(ids(p.skipped), ['C', 'D', 'F']);
     assert.match(p.skipped[0].reason, /C paths overlap (A|G)/);
@@ -152,7 +160,9 @@ describe('the task script', () => {
     assert.deepEqual([p.max, p.inFlight, p.free, p.reason, ids(p.tasks)], [3, [a], 2, null, [b]]);
     assert.deepEqual(p.tasks[0].shared, ['src/a.mjs', 'docs/guide.md', 'README.md'].map((f) => ({ path: f, with: a })));
     assert.deepEqual(p.skipped, [{ id: pkg, reason: `${pkg} paths overlap ${a}, claimed by codex:w1` }]);
-    assert.equal(task(project, ['next', '--parallel', '1']), `${b} B (shares src/a.mjs with ${a}, docs/guide.md with ${a}, README.md with ${a})\nclaim each task under its own --as name: hb task claim <id> --as <host>:<name>\n`);
+    // The line gives why the task is proposed: its unblocks count, its priority (none here) and its run-text size in k.
+    const k = (p.tasks[0].chars / 1000).toFixed(1);
+    assert.equal(task(project, ['next', '--parallel', '1']), `${b} B (unblocks 0, no priority, ${k}k) (shares src/a.mjs with ${a}, docs/guide.md with ${a}, README.md with ${a})\nclaim each task under its own --as name: hb task claim <id> --as <host>:<name>\n`);
     for (const n of ['0', 'x', '1.5']) assert.match(task(project, ['next', '--parallel', n], { fail: true }), /positive whole number/);
     assert.equal(ledgerTip(remote), tip);
     assert.equal(branches(remote), before);

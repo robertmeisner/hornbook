@@ -18,6 +18,8 @@ export const exitCodeOf = (result) => (result.error || result.status === null ? 
 
 export const testRoot = (env, home) => (env.HB_TEST_TMP ? path.resolve(env.HB_TEST_TMP) : path.join(home, '.dev-harness', 'test-tmp'));
 
+const IDENTITY = { GIT_AUTHOR_NAME: 'hb tests', GIT_AUTHOR_EMAIL: 'tests@example.invalid', GIT_COMMITTER_NAME: 'hb tests', GIT_COMMITTER_EMAIL: 'tests@example.invalid' };
+
 // The environment of a test process: its own home, XDG and hb folders and an empty global Git config, all under dir.
 // HB_TEST_REAL_HOME is the account's profile: os.homedir() follows an overridden HOME, the account's home does not.
 export function isolatedEnv(env, dir) {
@@ -30,6 +32,8 @@ export function isolatedEnv(env, dir) {
   return {
     ...env,
     HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg, HB_HOME: hbHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1',
+    // The runner gives no global identity, so commits a test makes take this one, not the person's (the tests that need a name set it).
+    ...IDENTITY,
     HB_TEST_TMP: path.dirname(dir), HB_TEST_REAL_HOME: env.HB_TEST_REAL_HOME || realHome(),
   };
 }

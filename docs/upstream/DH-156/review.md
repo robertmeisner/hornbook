@@ -43,12 +43,30 @@ Verdict: not ready to file. Blocking items are listed at the end. The text passe
 
 ## Replay of the core claim (2026-11-07, implementer)
 
-Blocking item 1 is partly met. The core claim, that a worktree run writes its `safe.directory` entry to the global Git file, was replayed with the pinned Archon 0.13.2 Windows binary. Setup: a fresh `ARCHON_HOME`, a scratch `HOME`, `USERPROFILE`, `HOMEDRIVE`, `HOMEPATH` and `HB_HOME`, each with a copy of the global file, a local bare remote, and a one-node bash workflow with no model call, run as `archon workflow run noop --cwd <repo> --base main --branch <name> <message>`.
+The core claim, that a worktree run writes its `safe.directory` entry to the global Git file, was replayed with the pinned Archon 0.13.2 Windows binary. The reproduction in `texts/issue.md` is not replayed as written: it uses `git` commands as well as Archon commands, and the body asks for Archon commands only. Blocking items 2 to 5 stand.
 
-| Run | Environment | Result |
-|---|---|---|
-| Control | `GIT_CONFIG_GLOBAL` unset | exit 0. The copy of the global file gained the worktree entry, and its SHA-256 changed. |
-| Harness | `GIT_CONFIG_GLOBAL` set to the harness file | exit 0. The entry went to the harness file, and the copy's SHA-256 did not change. |
-| Adoption | the copy lists the same worktree path once, the same branch runs again | exit 0. The copy's SHA-256 did not change. |
+Setup, in one scratch folder: `home/` holds a copy of the global Git file, and `HOME`, `USERPROFILE`, `HOMEDRIVE` and `HOMEPATH` point there; `hb/` is `HB_HOME`; `archon-home/` is `ARCHON_HOME`; `xdg/` is an empty `XDG_CONFIG_HOME`. A bare `remote.git` is the origin of `repo`, which has one commit on `main`. The workflow is one bash node (`echo hello`), so no model call is made. `$A` is the pinned binary.
 
-The body's own reproduction is still not replayed as written: it uses `git config` commands as well as Archon commands, and the body asks for Archon commands only. Blocking items 2 to 5 stand.
+```
+git init -q --bare remote.git
+git init -q -b main repo && git -C repo -c user.name=probe -c user.email=probe@example.invalid commit -q --allow-empty -m init
+git -C repo remote add origin ../remote.git && git -C repo push -q origin main && git -C repo fetch -q origin
+mkdir -p repo/.archon/workflows && printf 'name: noop\ndescription: One bash node, no model call.\nnodes:\n  - id: say\n    bash: "echo hello"\n' > repo/.archon/workflows/noop.yaml
+HARNESS=<the path harnessGitConfig(process.env) returns, computed with the variables above>
+GIT_CONFIG_GLOBAL="$HARNESS" "$A" workflow run noop --cwd repo --base main --branch probe-1 "probe one"        # AC 11
+unset GIT_CONFIG_GLOBAL; "$A" workflow run noop --cwd repo --base main --branch probe-2 "probe two"            # AC 12 control
+printf '[safe]\n\tdirectory = <the probe-1 entry from the harness>\n' >> home/.gitconfig                           # AC 10 setup
+GIT_CONFIG_GLOBAL="$HARNESS" "$A" workflow run noop --cwd repo --base main --branch probe-1 "probe one again"   # AC 10
+```
+
+Results (SHA-256 of the copy of the global file):
+
+| Step | Archon exit | Result | SHA-256 after |
+|---|---|---|---|
+| Copy made from the person's file | - | copy equals the file | 2ef47c3cd8b2ba542af6309846500383cd9786554921f82a3eb262073dc35572 |
+| AC 11: harness set | 0 | the harness gained the probe-1 entry (one line mentions probe-1); the copy did not change | 2ef47c3cd8b2ba542af6309846500383cd9786554921f82a3eb262073dc35572 |
+| AC 12: control, no GIT_CONFIG_GLOBAL | 0 | the copy gained the probe-2 entry | eb70db785f9f9fa6f0b1c24a210d53ca002f14aef066b2af328396719a06f144 |
+| AC 10: path listed once in the copy | - | the copy gained one line for the probe-1 path | 18da5102bc72a9f1be112efdddb1e16eb17670b83f1d6c2230a04d6e4856d3ec |
+| AC 10: adoption run, same branch | 0 | the copy did not change | 18da5102bc72a9f1be112efdddb1e16eb17670b83f1d6c2230a04d6e4856d3ec |
+
+The steps read the person's file once, to copy it; they changed only the copy. The doctor and independent-count checks on the same day are recorded in the commit message.

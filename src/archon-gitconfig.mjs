@@ -25,21 +25,34 @@ function homeOf(env) {
   return slash(env.USERPROFILE ?? '');
 }
 
-// The person's global files, as `git config --global` reads them, existing ones only. A GIT_CONFIG_GLOBAL the person set
-// replaces both; the harness file itself is never a personal file.
-export function personalFiles(env = process.env) {
-  const home = homeOf(env);
+// The locations Git would read as the person's global config, existing or not: the GIT_CONFIG_GLOBAL the person set, or XDG
+// then ~/.gitconfig. Inside a run GIT_CONFIG_GLOBAL is the harness, and the harness header names the same locations.
+export function personalSources(env = process.env) {
   const configured = env.GIT_CONFIG_GLOBAL;
-  const own = configured && !path.resolve(configured).startsWith(storeGit(env) + path.sep) ? [configured] : [
-    path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'git', 'config'),
-    path.join(home, '.gitconfig'),
-  ];
-  return own.map(slash).filter((f) => fs.existsSync(f));
+  if (configured && path.resolve(configured).startsWith(storeGit(env) + path.sep)) return harnessSources(configured);
+  if (configured) return [slash(configured)];
+  const home = homeOf(env);
+  return [path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'git', 'config'), path.join(home, '.gitconfig')].map(slash);
 }
 
-// The harness for one personal configuration: its name is a hash of the files, so runs with other settings use another file.
-export function harnessPath(files, env = process.env) {
-  const id = sha256(files.map((f) => folderKey(f)).join('\n')).slice(0, 12);
+// The person's global files that exist: the ones Git reads and the harness includes.
+export function personalFiles(env = process.env) {
+  return personalSources(env).filter((f) => fs.existsSync(f));
+}
+
+// The first line of each harness names its sources, so a file appearing or disappearing keeps the same harness.
+const SOURCES_LINE = '# dev-harness Archon Git config; sources: ';
+function harnessSources(file) {
+  if (!fs.existsSync(file)) return [];
+  const text = fs.readFileSync(file, 'utf8');
+  const head = text.split('\n').find((l) => l.startsWith(SOURCES_LINE));
+  if (head) return JSON.parse(head.slice(SOURCES_LINE.length));
+  return [...text.matchAll(/^\s*path = (".*")$/gm)].map((m) => JSON.parse(m[1]));
+}
+
+// The harness for one set of sources. Its name hashes the sources, not the files that exist, so it does not change between runs.
+export function harnessPath(sources, env = process.env) {
+  const id = sha256(sources.map((f) => folderKey(f)).join('\n')).slice(0, 12);
   return slash(path.join(storeGit(env), `archon-${id}.gitconfig`));
 }
 
@@ -90,11 +103,12 @@ export function staleSafeDirectories(files) {
   }));
 }
 
-// The include sections of the harness are regenerated each run; everything else in it is kept.
+// The include sections and the header are regenerated each run; everything else in the harness is kept.
 function withoutIncludes(text) {
   const out = [];
   let skipping = false;
   for (const line of text.split('\n')) {
+    if (line.startsWith(SOURCES_LINE)) continue;
     if (HEADER.test(line)) skipping = INCLUDE.test(line);
     if (!skipping) out.push(line);
   }
@@ -123,8 +137,9 @@ function acquire(lock, waitMs) {
 // duplicates of the person's entries are removed from the harness copy, the include sections are rewritten, and the copy is
 // renamed over the harness. Include sections a run adds to the harness are lost on the next rewrite (a known limit).
 export function harnessGitConfig(env = process.env, { waitMs = LOCK_MS } = {}) {
-  const files = personalFiles(env);
-  const file = harnessPath(files, env);
+  const sources = personalSources(env);
+  const files = sources.filter((f) => fs.existsSync(f));
+  const file = harnessPath(sources, env);
   const lock = `${file}.lock`;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let held = false;
@@ -144,7 +159,7 @@ export function harnessGitConfig(env = process.env, { waitMs = LOCK_MS } = {}) {
       text = fs.readFileSync(lock, 'utf8');
     }
     const sections = files.map((f) => `[include]\n\tpath = ${JSON.stringify(f)}\n`).join('');
-    const next = sections + withoutIncludes(text).replace(/^\n+/, '');
+    const next = `${SOURCES_LINE}${JSON.stringify(sources)}\n${sections}${withoutIncludes(text).replace(/^\n+/, '')}`;
     if (next === old) return file;
     fs.writeFileSync(lock, next);
     const until = Date.now() + waitMs;

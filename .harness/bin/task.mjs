@@ -13,6 +13,7 @@ import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, pathHolde
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, requestSize } from './lib/jev.mjs';
+import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run']);
@@ -78,7 +79,8 @@ function load(opts) {
   const recent = () => { const age = Date.now() - (lastFetch(commonDir(call.project)) ?? -Infinity); return age >= 0 && age < fetchWindow(call.env) * 1000 && !!tip(call.project); };
   const commit = opts.ref ? git(call.project, ['rev-parse', `${opts.ref}^{commit}`]).out : opts.noFetch || recent() ? tip(call.project) : fetchLedger(call.project);
   if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on origin; run hb task init`);
-  return wrap(buildModel(...ledgerFiles(readLedger(call.project, commit, cache()))), commit, opts);
+  const [files, order] = ledgerFiles(readLedger(call.project, commit, cache()));
+  return Object.assign(wrap(buildModel(files, order), commit, opts), { files });
 }
 
 function wrap(model, commit, opts) {
@@ -289,6 +291,119 @@ const linkText = (d) => [
   ...(d.parent ? [`child of ${d.parent}`] : []),
 ].map((l) => `${l}\n`).join('');
 const gateText = (d) => d.gates.map((g) => `  ${g.ok ? 'ok  ' : 'todo'} ${g.into}${g.legacy ? ' (legacy, unverified)' : ''}${g.reasons.length ? `: ${g.reasons.join('; ')}` : ''}`).join('\n');
+
+// --- optimisation log: the rules are in lib/optimisation.mjs; each write is one ledger commit that appends one line ---
+
+// The half-life the active release installed beside this script, or the default when it has none.
+function halfLife() {
+  const file = path.join(HERE, 'optimisation-setting.json');
+  if (!fs.existsSync(file)) return { days: DEFAULT_HALF_LIFE_DAYS, source: 'default', release: null };
+  const days = JSON.parse(fs.readFileSync(file, 'utf8')).halfLifeDays;
+  if (!validHalfLife(days)) throw new Error(`the active release sets optimisation.halfLifeDays to ${JSON.stringify(days)}; it must be a positive number`);
+  return { days, source: 'release', release: harness().release };
+}
+
+// The log's writes name their actor with --as; HB_ACTOR alone does not count.
+function logActor(opts) {
+  if (!opts.as) throw new Error('name the actor with --as <host:name>; HB_ACTOR alone does not name the optimisation log writer');
+  return makeActor(opts, call.env);
+}
+
+// A text flag must be given and not blank; an optional one counts only when it is given.
+function words(opts, flag, required = true) {
+  if (opts[flag] === undefined && !required) return undefined;
+  if (typeof opts[flag] !== 'string' || !opts[flag].trim()) throw new Error(`--${flag} needs text`);
+  return opts[flag].trim();
+}
+
+function logStatus(opts, required) {
+  if (opts.status === undefined && !required) return undefined;
+  if (!LOG_STATUSES.includes(opts.status)) throw new Error(`--status must be ${LOG_STATUSES.join(', ')}, not ${opts.status ?? 'nothing'}`);
+  return opts.status;
+}
+
+// The day an entry is dated: --date, which may not be later than the clock's day, else that day.
+function entryDay(opts, today) {
+  if (opts.date === undefined) return today;
+  if (!isDay(opts.date)) throw new Error(`--date must be a day, YYYY-MM-DD, not ${opts.date}`);
+  if (opts.date > today) throw new Error(`--date ${opts.date} is later than ${today}`);
+  return opts.date;
+}
+
+const entryId = (opts) => {
+  const id = opts._[1];
+  if (!id) throw new Error(`optimise ${opts._[0]} needs an entry id, such as O1`);
+  return id;
+};
+
+const activeEntry = (log, id) => {
+  const e = log.get(id);
+  if (!e || e.archived) throw new Error(`no active entry ${id}`);
+  return e;
+};
+
+// One ledger commit that appends one event. build(log, today) returns the event, or throws to refuse.
+function logWrite(opts, actor, build) {
+  return write(opts, actor, (model, files) => {
+    if (!model.commit) throw new Error(`no ledger: ${BRANCH} does not exist on origin; run hb task init`);
+    const ev = build(replay(files.get(LOG_FILE) ?? ''), utcDay(model.now));
+    return { message: `Optimisation ${ev.id}: ${ev.event}`, result: ev.id, changes: [[LOG_FILE, `${files.get(LOG_FILE) ?? ''}${JSON.stringify(ev)}\n`]] };
+  });
+}
+
+const optimisation = {
+  add(opts) {
+    const option = words(opts, 'option'), effect = words(opts, 'effect'), evidence = words(opts, 'evidence');
+    const status = logStatus(opts, true), rule = words(opts, 'rule', false);
+    const actor = logActor(opts);
+    const res = logWrite(opts, actor, (log, today) => {
+      const id = nextId(log.keys());
+      // --expect-next is the coordinator's guard for a sequence of adds: it refuses when the log moved since its check.
+      if (opts.expectNext !== undefined && opts.expectNext !== id) throw new Error(`--expect-next ${opts.expectNext} is not the next id, ${id}; the log changed`);
+      const same = [...log.values()].find((e) => !e.archived && optionKey(e.option) === optionKey(option));
+      if (same) throw new Error(`${same.id} already has this option; use optimise confirm ${same.id} --evidence <text> instead`);
+      return { event: 'add', id, date: entryDay(opts, today), actor: actor.id, option, effect, status, evidence, ...(rule && { rule }) };
+    });
+    print(opts, { id: res.result, ledger: res.commit }, `added ${res.result}`);
+  },
+
+  confirm(opts) {
+    const id = entryId(opts);
+    const evidence = words(opts, 'evidence'), status = logStatus(opts, false), effect = words(opts, 'effect', false), rule = words(opts, 'rule', false);
+    const actor = logActor(opts);
+    const res = logWrite(opts, actor, (log, today) => {
+      activeEntry(log, id);
+      return { event: 'confirm', id, date: entryDay(opts, today), actor: actor.id, evidence, ...(status && { status }), ...(effect && { effect }), ...(rule && { rule }) };
+    });
+    print(opts, { id: res.result, ledger: res.commit }, `confirmed ${res.result}`);
+  },
+
+  archive(opts) {
+    const id = entryId(opts), reason = words(opts, 'reason');
+    const actor = logActor(opts);
+    const res = logWrite(opts, actor, (log, today) => {
+      activeEntry(log, id);
+      return { event: 'archive', id, date: today, actor: actor.id, reason };
+    });
+    print(opts, { id: res.result, ledger: res.commit }, `archived ${res.result}`);
+  },
+
+  list(opts) {
+    const { days, source, release } = halfLife();
+    const model = load(opts);
+    const rows = [...replay(model.files.get(LOG_FILE) ?? '').values()].filter((e) => !e.archived).map((e) => {
+      const w = weight(e, model.now, days);
+      return { id: e.id, option: e.option, effect: e.effect, status: e.status, rule: e.rule, firstSeen: e.firstSeen, lastConfirmed: e.lastConfirmed, weight: w, flagged: flagged(w), evidence: e.evidence };
+    }).sort((a, b) => b.weight - a.weight || Number(a.id.slice(1)) - Number(b.id.slice(1)));
+    const row = (r) => {
+      const latest = r.evidence.at(-1);
+      return `${r.id.padEnd(5)} ${r.weight.toFixed(3)} ${r.status.padEnd(7)} first ${r.firstSeen} last ${r.lastConfirmed}  ${r.option}${r.flagged ? '  re-test or archive' : ''}\n      effect: ${r.effect}\n      latest: ${latest.text} (${latest.date}, ${latest.actor})`;
+    };
+    const head = `half-life ${days} days, from ${source === 'release' ? `the active release ${release}` : 'the default (the active release sets none)'}`;
+    print(opts, { ledger: model.commit, halfLifeDays: days, halfLifeSource: source, release, now: model.now, entries: rows },
+      () => [head, ...(rows.length ? rows.map(row) : ['no active entries'])].join('\n'));
+  },
+};
 
 // --- commands ---
 
@@ -618,6 +733,12 @@ const commands = {
       return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify(next, null, 2)}\n`]] };
     });
     print(opts, { key, value, ledger: res.commit ?? null, unchanged: !!res.unchanged }, res.unchanged ? `${key} unchanged` : `set ${key} to ${JSON.stringify(value)}`);
+  },
+
+  optimise(opts) {
+    const sub = opts._[0];
+    if (!Object.hasOwn(optimisation, sub)) throw new Error('usage: optimise add | confirm <id> | archive <id> | list');
+    optimisation[sub](opts);
   },
 
   heartbeat(opts) {
@@ -967,6 +1088,8 @@ const HELP = `usage: task.mjs <command> [args]
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R
   migrate <file.md> --stage ID=STATUS ... [--claim ID=actor,branch,baseline] --po A --coordinator A
 Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.
+  optimise add | confirm <id> | archive <id> | list
+                                       the optimisation log; list shows the entries highest weight first
   --dry-run   on any write: print the files, receipts, refs and stage changes it would make; write nothing`;
 
 // --- calls ---

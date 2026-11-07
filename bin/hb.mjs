@@ -199,11 +199,14 @@ const commands = {
     const summary = {
       run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: { total: r.tokens.total, run: r.tokens.run },
       spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens }, stopped: r.stopped, recorded: r.recorded,
+      // What the run's retrospective found and filed; it never changes the exit code.
+      retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
     };
     if (r.spend?.unmetered.length) console.error(`unmetered steps: ${r.spend.unmetered.join(', ')}`);
     // The step table and the cost-record outcome go to stderr after the summary; neither changes the exit code.
     const costs = () => {
       console.error(stepTable(r.tokens));
+      if (r.retrospective?.line) console.error(r.retrospective.line);
       const c = updateCostRecord(project);
       if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
       else if (c.error) console.error(`cost record not updated: ${c.error}`);

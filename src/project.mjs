@@ -218,6 +218,26 @@ export function syncLocal(project) {
   return { id, ...applyLocal(project, readJson(path.join(dir, 'release.json')), dir) };
 }
 
+// The release-level settings file: the retrospective setting and the Jev switch, hashed with the release's content. release.json
+// repeats both for readers, so the two copies must agree.
+export const SETTINGS_FILE = 'harness-settings.json';
+// The Jev marker a build writes when Jev is on: part of the content hash, and the only Jev record of a release built before its
+// release.json carried `jev`.
+export const JEV_MARKER = 'archon/harness/.shared/jev.json';
+const settingsKey = (improvement, jev) => JSON.stringify({ improvement: improvement ?? null, jev: jev === true });
+
+// The settings the content hash covers: the settings file when the release has one, otherwise what its Jev marker says.
+// A release built before the settings file has no file, and hashes as it did then.
+function hashedSettings(dir) {
+  if (exists(path.join(dir, SETTINGS_FILE))) return readJson(path.join(dir, SETTINGS_FILE), {});
+  return { improvement: null, jev: exists(path.join(dir, JEV_MARKER)) };
+}
+
+// The Jev switch a release runs with: its own `jev` field, or for a release built before the field, its hashed marker.
+export function releaseJev(dir, release) {
+  return typeof release.jev === 'boolean' ? release.jev : hashedSettings(dir).jev === true;
+}
+
 // An installed release whose folder passes the content hash: { release, dir }, or { missing } / { mismatch }.
 export function readRelease(project, id) {
   const dir = releasePath(project, id);
@@ -227,8 +247,14 @@ export function readRelease(project, id) {
   // A release with the built-in guide leaves its skills/hb-guide out of the hash, as buildRelease does. Older releases
   // hash every file, including a component's own skill named hb-guide, which has a component entry.
   const builtInGuide = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
-  const hashed = (f) => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR));
-  if (treeHash(dir, walk(dir).filter(hashed)) !== release.content) return { mismatch: true };
+  const inHash = (f) => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR));
+  if (treeHash(dir, walk(dir).filter(inHash)) !== release.content) return { mismatch: true };
+  // A run is judged by the hashed settings. A release.json whose copy differs from them is no release that was built.
+  const hashed = hashedSettings(dir);
+  // A no-workflows release with neither settings file nor marker has no hashed Jev switch (its legacy content, see build.mjs), so
+  // release.json states it and nothing hashed can check it. Every other release is checked against what its content records.
+  const unhashedJev = Object.keys(release.gates ?? {}).length === 0 && !exists(path.join(dir, SETTINGS_FILE)) && !exists(path.join(dir, JEV_MARKER));
+  if (settingsKey(release.improvement, unhashedJev ? hashed.jev : releaseJev(dir, release)) !== settingsKey(hashed.improvement, hashed.jev)) return { mismatch: true };
   return { release, dir };
 }
 

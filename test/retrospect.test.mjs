@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { tmp } from './backlog-helpers.mjs';
+import { skillsComponent } from './skill-fixtures.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import {
@@ -30,10 +31,10 @@ const project = () => {
 const lines = (p, f) => (fs.existsSync(path.join(p, '.harness', f)) ? fs.readFileSync(path.join(p, '.harness', f), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 
 // A finished run record as verifyRun returns it; artifacts is a real folder unless null.
-function record(p, run, { verdict = 'blocked', status = 'completed', nodes = {}, outputs = {}, steps = {}, workflow = 'harness-task', mode = 'always', jev = false, file_to = 'project', startedAt = '2026-11-05T10:00:00.000Z', artifacts = true } = {}) {
+function record(p, run, { verdict = 'blocked', status = 'completed', nodes = {}, outputs = {}, stepUsage = {}, workflow = 'harness-task', mode = 'always', jev = false, file_to = 'project', startedAt = '2026-11-05T10:00:00.000Z', artifacts = true } = {}) {
   const dir = artifacts ? path.join(p, 'artifacts', run) : null;
   if (dir) fs.mkdirSync(dir, { recursive: true });
-  return { run, workflow, status, verdict, nodes, outputs, steps, artifacts: dir, startedAt, completedAt: startedAt, settings: { improvement: { retrospective: mode, file_to }, jev } };
+  return { run, workflow, status, verdict, nodes, outputs, stepUsage, artifacts: dir, startedAt, completedAt: startedAt, settings: { improvement: { retrospective: mode, file_to }, jev } };
 }
 const gateFailed = (p, run, extra = {}) => record(p, run, { nodes: { 'final-gate': 'failed' }, outputs: { 'final-gate': 'checks failed: npm test\nmore' }, ...extra });
 
@@ -61,6 +62,8 @@ function fixture(improvement, jev) {
     components: {
       policy: { kind: 'policy', source: { type: 'local', path: path.join(repoRoot, 'components/policy') } },
       workflows: { kind: 'workflows', source: { type: 'local', path: path.join(repoRoot, 'components/workflows') } },
+      // The stand-in skills, as jev-build.test.mjs has them: the real ponytail comes from a git snapshot the tests may not reach.
+      skills: skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'retro-build-skills-'))),
     },
   });
   return dir;
@@ -160,7 +163,7 @@ function slow(steps, { past = 3, durationMs = 10 * MIN, inputTokens = 200_000 } 
   const p = project();
   const rows = Array.from({ length: past }, (_, i) => ({ run: `old-${i}`, workflow: 'harness-task', node: 'implement', durationMs, inputTokens, at: `2026-11-0${i + 1}T00:00:00.000Z` }));
   fs.writeFileSync(path.join(p, '.harness/steps.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
-  const r = record(p, 'now', { verdict: 'passed', steps: { implement: { ...steps, at: '2026-11-05T00:00:00.000Z' } } });
+  const r = record(p, 'now', { verdict: 'passed', stepUsage: { implement: { ...steps, at: '2026-11-05T00:00:00.000Z' } } });
   const out = afterRun(p, { record: r, runTask: runner() });
   return out.findings.map((f) => f.cause);
 }
@@ -182,7 +185,7 @@ test('a median needs three earlier measurements of its own kind: a row missing a
   const sparse = (rows, steps) => {
     const p = project();
     fs.writeFileSync(path.join(p, '.harness/steps.jsonl'), rows.map((r, i) => `${JSON.stringify({ run: `old-${i}`, workflow: 'harness-task', node: 'implement', at: `2026-11-0${i + 1}T00:00:00.000Z`, ...r })}\n`).join(''));
-    const r = record(p, 'now', { verdict: 'passed', steps: { implement: { ...steps, at: '2026-11-05T00:00:00.000Z' } } });
+    const r = record(p, 'now', { verdict: 'passed', stepUsage: { implement: { ...steps, at: '2026-11-05T00:00:00.000Z' } } });
     return afterRun(p, { record: r, runTask: runner() }).findings.map((f) => f.cause);
   };
   // One earlier duration is no median, so a 15-minute step is not slow.
@@ -295,20 +298,20 @@ test('off writes nothing; blocked-only keeps steps but looks only at blocked run
   const steps = { implement: { durationMs: MIN, inputTokens: 1 } };
   const files = (p) => ['steps.jsonl', 'friction.jsonl'].filter((f) => fs.existsSync(path.join(p, '.harness', f)));
   const off = project();
-  const r0 = gateFailed(off, 'r', { mode: 'off', steps });
+  const r0 = gateFailed(off, 'r', { mode: 'off', stepUsage: steps });
   assert.equal(afterRun(off, { record: r0, runTask: runner() }).skipped, 'off');
   assert.deepEqual(files(off), []);
   assert.ok(!fs.existsSync(path.join(r0.artifacts, 'retrospective.json')));
   const only = project();
-  const passed = record(only, 'p', { verdict: 'passed', mode: 'blocked-only', steps });
+  const passed = record(only, 'p', { verdict: 'passed', mode: 'blocked-only', stepUsage: steps });
   assert.equal(afterRun(only, { record: passed, runTask: runner() }).skipped, 'passed');
   assert.deepEqual(files(only), ['steps.jsonl']);
   assert.ok(!fs.existsSync(path.join(passed.artifacts, 'retrospective.json')));
-  const blocked = gateFailed(only, 'b', { mode: 'blocked-only', steps });
+  const blocked = gateFailed(only, 'b', { mode: 'blocked-only', stepUsage: steps });
   afterRun(only, { record: blocked, runTask: runner() });
   assert.ok(fs.existsSync(path.join(blocked.artifacts, 'retrospective.json')));
   const always = project();
-  const ok = record(always, 'p', { verdict: 'passed', mode: 'always', steps });
+  const ok = record(always, 'p', { verdict: 'passed', mode: 'always', stepUsage: steps });
   const out = afterRun(always, { record: ok, runTask: runner() });
   assert.match(out.line, /^retrospective: 0 finding\(s\)$/);
   assert.ok(fs.existsSync(path.join(ok.artifacts, 'retrospective.json')));
@@ -318,12 +321,12 @@ test('a paused or still active run writes nothing until it finishes', () => {
   const p = project();
   const steps = { implement: { durationMs: MIN, inputTokens: 1 } };
   for (const status of ['paused', 'running']) {
-    const r = gateFailed(p, 'r', { status, verdict: status === 'paused' ? 'paused' : 'blocked', steps });
+    const r = gateFailed(p, 'r', { status, verdict: status === 'paused' ? 'paused' : 'blocked', stepUsage: steps });
     assert.equal(afterRun(p, { record: r, runTask: runner() }).skipped, status);
     assert.ok(!fs.existsSync(path.join(p, '.harness/steps.jsonl')));
     assert.ok(!fs.existsSync(path.join(r.artifacts, 'retrospective.json')));
   }
-  const done = gateFailed(p, 'r', { steps: { implement: { durationMs: 2 * MIN, inputTokens: 1 }, verify: { durationMs: MIN, inputTokens: 1 } } });
+  const done = gateFailed(p, 'r', { stepUsage: { implement: { durationMs: 2 * MIN, inputTokens: 1 }, verify: { durationMs: MIN, inputTokens: 1 } } });
   afterRun(p, { record: done, runTask: runner() });
   assert.deepEqual(lines(p, 'steps.jsonl').map((e) => [e.node, e.durationMs]), [['implement', 2 * MIN], ['verify', MIN]]);
   assert.deepEqual(lines(p, 'friction.jsonl').map((e) => e.evidence), ['r']);
@@ -336,7 +339,7 @@ test('a failing task runner or a broken record never throws and reports retrospe
   const out = afterRun(p, { record: gateFailed(p, 'b'), runTask: boom });
   assert.match(out.line, /^retrospective: failed: final-gate-failed: task improvement: exit 1/);
   assert.deepEqual(lines(p, 'friction.jsonl').filter((e) => e.kind === 'filed'), []);
-  assert.match(afterRunOnly(p, { record: { ...gateFailed(p, 'c'), steps: 5, nodes: null, get workflow() { throw new Error('bad record'); } }, runTask: boom }).line, /^retrospective: failed: bad record/);
+  assert.match(afterRunOnly(p, { record: { ...gateFailed(p, 'c'), stepUsage: 5, nodes: null, get workflow() { throw new Error('bad record'); } }, runTask: boom }).line, /^retrospective: failed: bad record/);
 });
 
 test('with file_to upstream two qualifying runs write one draft and call no task runner', () => {
@@ -722,9 +725,9 @@ test('each cause gives its own reproduction: the trigger, then the state the rec
   const jev = reproOf(fs.readdirSync(drafts).find((f) => f.startsWith('jev-fallback-')));
   assert.match(jev, /HB_JEV_LAUNCHER set to a launcher that exits 1 with that message\. jev\/route\.json then records route "agent"/);
   assert.ok(jev.includes('"Jev step failed: launcher exited 1"'));
-  const review = detect({ workflow: 'harness-task', nodes: { 'review-r1': 'completed', 'review-r2': 'completed', 'review-r3': 'completed', 'review-cycle': 'failed' }, steps: {} });
+  const review = detect({ workflow: 'harness-task', nodes: { 'review-r1': 'completed', 'review-r2': 'completed', 'review-r3': 'completed', 'review-cycle': 'failed' }, stepUsage: {} });
   assert.match(review[0].repro, /review-cycle set to "failed"/);
-  const slow = detect({ workflow: 'harness-task', nodes: {}, steps: { implement: { durationMs: 40 * MIN, inputTokens: 200_000 } } }, {
+  const slow = detect({ workflow: 'harness-task', nodes: {}, stepUsage: { implement: { durationMs: 40 * MIN, inputTokens: 200_000 } } }, {
     history: () => [0, 1, 2].map(() => ({ durationMs: 10 * MIN, inputTokens: 200_000 })),
   });
   assert.match(slow[0].repro, /three earlier rows.*takes 40 minutes/);

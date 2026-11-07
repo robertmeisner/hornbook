@@ -248,7 +248,7 @@ function verified(opts) {
 test('the release the run started on decides, not the project setting', () => {
   const off = verified({ improvement: { retrospective: 'off' }, projectSetting: { retrospective: 'always' } });
   assert.deepEqual(off.record.settings, { improvement: { retrospective: 'off', file_to: 'project' }, jev: false });
-  assert.deepEqual(off.record.steps.implement, { durationMs: 40 * MIN, inputTokens: 200_000, at: '2026-11-05T10:00:00.000Z' });
+  assert.deepEqual(off.record.stepUsage.implement, { durationMs: 40 * MIN, inputTokens: 200_000, at: '2026-11-05T10:00:00.000Z' });
   assert.equal(off.out.line, 'retrospective: off');
   for (const f of ['steps.jsonl', 'friction.jsonl']) assert.ok(!fs.existsSync(path.join(off.p, '.harness', f)), f);
   assert.ok(!fs.existsSync(path.join(off.artifacts, 'retrospective.json')));

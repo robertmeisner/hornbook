@@ -134,6 +134,7 @@ export function codexHookStatus(project, entries, env = process.env, home = user
     if (parsed.hooks !== undefined && (parsed.hooks === null || typeof parsed.hooks !== 'object' || Array.isArray(parsed.hooks))) throw new Error();
     state = parsed.hooks?.state === undefined ? {} : parsed.hooks.state;
     if (state === null || typeof state !== 'object' || Array.isArray(state)) throw new Error();
+    if (Object.values(state).some((entry) => !object(entry) || (entry.enabled !== undefined && typeof entry.enabled !== 'boolean') || (entry.trusted_hash !== undefined && typeof entry.trusted_hash !== 'string') || (entry.trusted_content_hash !== undefined && typeof entry.trusted_content_hash !== 'string'))) throw new Error();
   } catch { return 'project hook (trust state unknown)'; }
   const hookFile = path.resolve(project, '.codex/hooks.json');
   let unknown = false;
@@ -141,7 +142,6 @@ export function codexHookStatus(project, entries, env = process.env, home = user
     const key = `${hookFile}:pre_tool_use:${i}:${j}`;
     const entry = state[key];
     if (entry === undefined) continue;
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || (entry.trusted_hash !== undefined && typeof entry.trusted_hash !== 'string')) { unknown = true; continue; }
     const allowed = ['type', 'command', 'commandWindows', 'command_windows', 'timeout', 'async', 'statusMessage', 'additionalContextLimit'];
     if (Object.keys(handler).some((k) => !allowed.includes(k)) || (handler.timeout !== undefined && (!Number.isSafeInteger(handler.timeout) || handler.timeout < 0)) || (handler.async !== undefined && typeof handler.async !== 'boolean') || (handler.statusMessage !== undefined && typeof handler.statusMessage !== 'string') || (handler.additionalContextLimit !== undefined && (!Number.isSafeInteger(handler.additionalContextLimit) || handler.additionalContextLimit < 0))) { unknown = true; continue; }
     const command = process.platform === 'win32' ? (handler.commandWindows ?? handler.command_windows ?? handler.command) : handler.command;

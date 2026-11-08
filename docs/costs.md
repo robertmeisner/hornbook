@@ -5,6 +5,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 - **Time** is the wall-clock time of the runs, from start to end.
 - **Input, all** is every input token the provider counted. **Cached** is the part read from the provider's prompt cache, which is cheap and fast. **Non-cached** is the rest (new input and cache writes), the part that drives most of the cost; runs whose provider reports no cache reads show –.
 - **USD** exists only for runs on the Claude provider, which reports cost; the earlier Codex runs report tokens only.
+- **Size per task** lists each finished task with its size class, its run text, criteria, plan steps and paths (the estimate, made from the task's approved text), and what its last verified range delivered: files, and changed lines split into code, tests and docs, with its groom and review rounds. Its Runs, Time, Non-cached and USD are the task's figures in Per task. **Size per class** gives the means of each class (S, M, L, XL) over the tasks that have each value, with a dash where none does; `Lines` is code plus tests plus docs. People revise the class bounds, and later the budgets, from these tables; nothing sets them automatically.
 - Totals are what Archon recorded per run; completeness is not guaranteed. `hb run` and `hb run --check` regenerate the tables between the `hb:costs` markers from `archon workflow runs` after each run that prints a summary; the coordinator commits the file. Everything outside the markers is kept by hand.
 
 <!-- hb:costs:begin -->
@@ -13,481 +14,592 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 
 | Task | Runs | Workflows | Time | Input, all | Cached | Non-cached | Output | USD |
 |---|---|---|---|---|---|---|---|---|
-| DH-2 | 1 | adjudicate | 3m | 1.33M | 1.23M | 0.09M | 13k | $1.24 |
-| DH-3 | 1 | groom | 22m | 2.25M | 1.94M | 0.32M | 25k | – |
-| DH-4 | 1 | groom | 13m | 1.82M | 1.64M | 0.19M | 29k | – |
-| DH-5 | 1 | groom | 10m | 1.60M | 1.40M | 0.20M | 15k | – |
-| DH-6 | 3 | groom, task | 49m | 6.39M | 5.75M | 0.64M | 55k | – |
-| DH-7 | 8 | groom, adjudicate, task | 2h 07m | 19.96M | 18.84M | 1.11M | 189k | $26.57 |
-| DH-8 | 4 | groom, adjudicate, task | 1h 58m | 23.73M | 22.73M | 1.00M | 234k | $14.89 |
-| DH-9 | 11 | groom, adjudicate, task | 2h 56m | 49.41M | 47.76M | 1.65M | 402k | $28.77 |
-| DH-10 | 1 | groom | 10m | 1.51M | 1.34M | 0.17M | 22k | – |
-| DH-11 | 1 | groom | 8m | 1.45M | 1.27M | 0.18M | 14k | – |
-| DH-12 | 1 | groom | 7m | 1.01M | 0.85M | 0.16M | 12k | – |
-| DH-13 | 1 | groom | 8m | 1.05M | 0.92M | 0.13M | 12k | – |
-| DH-14 | 3 | groom, adjudicate | 56m | 26.40M | 25.26M | 1.14M | 565k | $2.54 |
-| DH-15 | 1 | groom | 5m | 0.93M | 0.80M | 0.12M | 10k | – |
-| DH-16 | 2 | groom | 31m | 10.44M | 9.93M | 0.51M | 120k | $6.41 |
-| DH-17 | 3 | groom, adjudicate | 19m | 3.38M | 2.96M | 0.42M | 60k | $2.42 |
-| DH-18 | 3 | groom, adjudicate | 28m | 7.11M | 6.61M | 0.50M | 110k | $5.90 |
-| DH-19 | 10 | groom, task, adjudicate | 4h 03m | 24.81M | 23.49M | 1.32M | 211k | $33.73 |
-| DH-20 | 5 | groom, task | 1h 59m | 11.99M | 11.39M | 0.61M | 80k | $3.04 |
-| DH-21 | 3 | groom, adjudicate | 27m | 6.65M | 6.16M | 0.49M | 107k | $5.15 |
-| DH-22 | 6 | groom, adjudicate, task | 1h 15m | 26.07M | 24.95M | 1.12M | 217k | $13.78 |
-| DH-23 | 5 | groom, adjudicate, task | 2h 03m | 23.50M | 22.41M | 1.09M | 341k | $18.10 |
-| DH-24 | 2 | groom | 14m | 2.20M | 1.91M | 0.28M | 20k | – |
-| DH-25 | 8 | groom, adjudicate, task | 10h 33m | 56.95M | 55.32M | 1.63M | 518k | $41.57 |
-| DH-26 | 3 | groom, task, adjudicate | 2h 25m | 21.03M | 20.24M | 0.79M | 181k | $12.19 |
-| DH-27 | 3 | groom, adjudicate | 39m | 11.11M | 10.42M | 0.70M | 143k | $7.61 |
-| DH-28 | 4 | groom, adjudicate | 35m | 8.42M | 7.75M | 0.67M | 116k | $5.59 |
-| DH-29 | 2 | groom, adjudicate | 1h 01m | 1.67M | 1.59M | 0.07M | 33k | $22.82 |
-| DH-32 | 8 | groom, adjudicate, task | 8h 07m | 58.06M | 56.51M | 1.55M | 466k | $38.20 |
-| DH-33 | 4 | groom, adjudicate, task | 1h 51m | 17.17M | 16.22M | 0.95M | 221k | $14.76 |
-| DH-35 | 3 | groom, adjudicate, task | 1h 26m | 13.74M | 12.91M | 0.83M | 186k | $12.56 |
-| DH-37 | 3 | groom, adjudicate, task | 1h 58m | 10.55M | 9.92M | 0.63M | 128k | $9.23 |
-| DH-39 | 7 | groom, adjudicate, task | 2h 57m | 21.72M | 20.52M | 1.20M | 226k | $13.72 |
-| DH-40 | 4 | groom, adjudicate, task | 3h 32m | 33.69M | 32.27M | 1.42M | 424k | $25.57 |
-| DH-41 | 5 | groom, adjudicate, task | 4h 48m | 86.16M | 84.17M | 1.99M | 651k | $53.58 |
-| DH-43 | 5 | groom, adjudicate, task | 4h 20m | 40.02M | 38.53M | 1.49M | 406k | $22.84 |
-| DH-44 | 6 | groom, adjudicate, task | 4h 38m | 37.11M | 35.32M | 1.79M | 292k | $22.56 |
-| DH-45 | 1 | groom | 13m | 3.59M | 3.43M | 0.16M | 46k | $2.81 |
-| DH-46 | 4 | groom, adjudicate, task | 56m | 10.64M | 9.99M | 0.65M | 189k | $11.65 |
-| DH-47 | 2 | groom, adjudicate | 17m | 6.17M | 5.85M | 0.33M | 86k | $5.36 |
-| DH-50 | 2 | groom, adjudicate | 20m | 7.62M | 7.24M | 0.38M | 110k | $6.61 |
-| DH-51 | 2 | groom, adjudicate | 27m | 9.78M | 9.34M | 0.45M | 122k | $7.76 |
-| DH-52 | 2 | groom, adjudicate | 35m | 12.55M | 11.89M | 0.65M | 354k | $1.42 |
-| DH-53 | 3 | groom, adjudicate, task | 2h 47m | 9.95M | 9.48M | 0.47M | 134k | $25.05 |
-| DH-55 | 2 | groom, adjudicate | 28m | 10.24M | 9.81M | 0.43M | 133k | $7.98 |
-| DH-56 | 2 | groom, adjudicate | 25m | 8.03M | 7.57M | 0.47M | 152k | $8.17 |
-| DH-57 | 3 | groom, adjudicate, task | 1h 15m | 12.07M | 11.51M | 0.56M | 168k | $11.79 |
-| DH-58 | 3 | groom, adjudicate, task | 1h 52m | 16.57M | 15.84M | 0.74M | 176k | $12.16 |
-| DH-59 | 8 | groom, adjudicate | 2h 28m | 56.29M | 53.74M | 2.55M | 1177k | $33.59 |
-| DH-62 | 2 | groom, adjudicate | 21m | 7.44M | 7.03M | 0.41M | 123k | $7.05 |
-| DH-66 | 3 | groom, adjudicate, task | 52m | 16.57M | 15.73M | 0.83M | 171k | $11.85 |
-| DH-67 | 1 | groom | 7m | 2.23M | 2.09M | 0.14M | 37k | $2.24 |
-| DH-68 | 14 | groom, adjudicate, task | 7h 32m | 81.91M | 78.30M | 3.61M | 887k | $59.91 |
-| DH-69 | 4 | groom, adjudicate, task | 1h 44m | 15.13M | 14.12M | 1.01M | 212k | $14.62 |
-| DH-70 | 5 | groom, adjudicate, task | 1h 01m | 21.36M | 20.20M | 1.15M | 261k | $17.16 |
-| DH-71 | 3 | groom, adjudicate, task | 45m | 9.06M | 8.50M | 0.55M | 130k | $7.57 |
-| DH-72 | 2 | groom, adjudicate | 20m | 6.62M | 6.25M | 0.36M | 91k | $5.86 |
-| DH-74 | 2 | groom, adjudicate | 25m | 7.23M | 6.87M | 0.36M | 96k | $6.02 |
-| DH-75 | 2 | groom, adjudicate | 11m | 2.03M | 1.76M | 0.27M | 39k | $1.75 |
-| DH-77 | 6 | groom, adjudicate, task | 2h 51m | 32.57M | 31.23M | 1.34M | 434k | $25.12 |
-| DH-78 | 6 | groom, adjudicate, task | 1h 56m | 24.43M | 22.90M | 1.53M | 269k | $15.98 |
-| DH-79 | 3 | groom, adjudicate, task | 1h 13m | 13.44M | 12.74M | 0.70M | 223k | $11.41 |
-| DH-80 | 2 | groom, adjudicate | 18m | 6.12M | 5.77M | 0.34M | 93k | $5.63 |
-| DH-81 | 2 | groom, adjudicate | 12m | 4.98M | 4.69M | 0.29M | 65k | $4.42 |
-| DH-82 | 3 | groom, adjudicate | 11m | 3.33M | 3.07M | 0.26M | 58k | $3.76 |
-| DH-83 | 2 | groom, adjudicate | 12m | 3.86M | 3.58M | 0.28M | 73k | $4.31 |
-| DH-85 | 2 | groom, adjudicate | 18m | 7.30M | 6.92M | 0.38M | 97k | $6.24 |
-| DH-86 | 2 | groom, adjudicate | 12m | 4.24M | 3.97M | 0.27M | 64k | $4.12 |
-| DH-87 | 2 | groom, adjudicate | 12m | 4.46M | 4.20M | 0.26M | 54k | $3.85 |
-| DH-88 | 2 | groom, task | 45m | 4.60M | 4.28M | 0.32M | 61k | $3.07 |
-| DH-89 | 2 | groom, task | 25m | 3.60M | 3.30M | 0.29M | 51k | $3.14 |
-| DH-90 | 3 | groom, adjudicate, task | 1h 07m | 8.22M | 7.65M | 0.58M | 159k | $8.14 |
-| DH-91 | 3 | groom, adjudicate, task | 40m | 9.90M | 9.32M | 0.58M | 129k | $7.87 |
-| DH-92 | 3 | groom, adjudicate, task | 21m | 4.64M | 4.22M | 0.41M | 47k | $2.65 |
-| DH-93 | 3 | groom, adjudicate, task | 28m | 3.94M | 3.58M | 0.36M | 41k | $2.27 |
-| DH-94 | 2 | groom, task | 32m | 5.08M | 4.67M | 0.41M | 59k | $3.53 |
-| DH-95 | 9 | groom, adjudicate, task | 1h 38m | 20.25M | 18.57M | 1.67M | 241k | $12.31 |
-| DH-96 | 4 | groom, adjudicate, task | 1h 18m | 11.56M | 10.76M | 0.81M | 166k | $7.82 |
-| DH-98 | 4 | groom, adjudicate, task | 1h 37m | 43.19M | 41.86M | 1.33M | 480k | $34.58 |
-| DH-99 | 3 | groom, adjudicate | 28m | 7.17M | 6.62M | 0.56M | 93k | $4.75 |
-| DH-100 | 3 | groom, adjudicate, task | 50m | 7.41M | 6.88M | 0.53M | 98k | $4.95 |
-| DH-101 | 2 | groom, adjudicate | 13m | 2.67M | 2.32M | 0.35M | 41k | $1.73 |
-| DH-102 | 4 | groom, adjudicate, task | 2h 18m | 1.96M | 1.85M | 0.10M | 33k | $38.60 |
-| DH-103 | 5 | groom, adjudicate, task | 2h 30m | 3.37M | 3.23M | 0.14M | 80k | $44.71 |
-| DH-104 | 2 | groom, adjudicate | 48m | 4.17M | 4.04M | 0.13M | 77k | $24.43 |
-| DH-105 | 2 | groom, adjudicate | 35m | 1.85M | 1.78M | 0.07M | 31k | $14.66 |
-| DH-106 | 2 | groom, adjudicate | 57m | 5.28M | 5.19M | 0.09M | 64k | $27.47 |
-| DH-107 | 4 | groom, adjudicate, task | 5h 28m | 0.63M | 0.59M | 0.05M | 14k | $10.56 |
-| DH-108 | 2 | groom, adjudicate | 33m | 0.88M | 0.82M | 0.06M | 45k | $14.64 |
-| DH-109 | 3 | groom, adjudicate | 31m | 1.20M | 1.13M | 0.07M | 35k | $16.56 |
-| DH-110 | 2 | groom, adjudicate | 52m | 3.66M | 3.55M | 0.10M | 46k | $33.23 |
-| DH-111 | 2 | groom, adjudicate | 50m | 4.08M | 3.99M | 0.10M | 63k | $29.05 |
-| DH-112 | 5 | groom, adjudicate, task | 2h 32m | 7.68M | 7.17M | 0.52M | 69k | $18.59 |
-| DH-113 | 2 | groom | 31m | – | – | – | – | $11.72 |
-| DH-115 | 2 | groom, adjudicate | 20m | 2.84M | 2.47M | 0.38M | 31k | $1.90 |
-| DH-116 | 2 | groom, adjudicate | 37m | 11.73M | 10.94M | 0.79M | 372k | $1.55 |
-| DH-117 | 3 | groom, adjudicate | 1h 43m | 15.27M | 13.83M | 1.44M | 809k | $2.31 |
-| DH-118 | 2 | groom, adjudicate | 44m | 9.72M | 8.89M | 0.83M | 410k | $1.37 |
-| DH-119 | 2 | groom, adjudicate | 49m | 10.71M | 9.85M | 0.86M | 415k | $1.41 |
-| DH-120 | 2 | groom, adjudicate | 48m | 18.40M | 17.60M | 0.80M | 452k | $1.85 |
-| DH-121 | 4 | groom, adjudicate, task | 6h 06m | 22.10M | 21.15M | 0.94M | 278k | $4.18 |
-| DH-124 | 4 | groom, adjudicate, task | 1h 18m | 13.72M | 12.65M | 1.07M | 485k | $1.65 |
-| (no task) | 23 | selftest, task | 1h 48m | 16.10M | 14.92M | 1.18M | 98k | – |
-| **Total** | 366 | selftest, task, groom, adjudicate | 146h 15m | 1397.76M | 1328.54M | 69.22M | 18752k | $1215.79 |
+| DH-3 | 1 | groom | 4m | 1.04M | 0.89M | 0.15M | 7k | – |
+| DH-10 | 11 | groom, adjudicate, task | 59m | 10.23M | 8.83M | 1.41M | 65k | – |
+| DH-11 | 5 | adjudicate, groom | 14m | 4.26M | 3.78M | 0.48M | 59k | $2.23 |
+| DH-13 | 2 | groom, adjudicate | 4m | 1.08M | 0.91M | 0.17M | 7k | – |
+| DH-25 | 4 | groom, adjudicate | 11m | 2.67M | 2.26M | 0.42M | 21k | – |
+| DH-28 | 5 | task, adjudicate | 51m | 2.88M | 2.46M | 0.43M | 13k | $16.47 |
+| DH-30 | 16 | groom, adjudicate, task | 3h 16m | 24.54M | 22.23M | 2.30M | 128k | – |
+| DH-31 | 7 | groom, adjudicate, task | 1h 09m | 13.80M | 13.04M | 0.76M | 47k | $15.94 |
+| DH-34 | 19 | adjudicate, groom, task | 1h 15m | 11.79M | 10.09M | 1.70M | 111k | $2.52 |
+| DH-42 | 8 | groom, adjudicate | 27m | 6.08M | 5.05M | 1.02M | 63k | – |
+| DH-51 | 28 | task, adjudicate | 5h 52m | 68.90M | 64.70M | 4.20M | 182k | – |
+| DH-52 | 8 | task, adjudicate | 1h 03m | 14.57M | 13.42M | 1.14M | 54k | – |
+| DH-53 | 4 | groom, adjudicate | 12m | 3.63M | 3.10M | 0.53M | 27k | – |
+| DH-55 | 13 | task, adjudicate | 2h 04m | 35.42M | 32.43M | 2.99M | 112k | – |
+| DH-59 | 3 | adjudicate, groom | 8m | 2.13M | 1.87M | 0.26M | 30k | $1.20 |
+| DH-65 | 2 | groom, adjudicate | 6m | 1.90M | 1.66M | 0.23M | 13k | – |
+| DH-67 | 4 | task, adjudicate | 37m | 9.37M | 8.56M | 0.81M | 26k | – |
+| DH-73 | 3 | groom, adjudicate | 5m | 1.43M | 1.21M | 0.22M | 11k | – |
+| DH-109 | 1 | task | 21m | 13.58M | 13.16M | 0.41M | 178k | $13.10 |
+| DH-110 | 14 | task, adjudicate | 2h 41m | 28.22M | 26.05M | 2.16M | 79k | $25.08 |
+| DH-111 | 7 | task, adjudicate | 1h 57m | 20.10M | 18.58M | 1.52M | 44k | $22.78 |
+| DH-113 | 2 | groom, adjudicate | 1h 08m | 0.23M | 0.19M | 0.05M | 3k | $23.01 |
+| DH-123 | 2 | groom, adjudicate | 6m | 1.99M | 1.70M | 0.29M | 13k | – |
+| DH-125 | 2 | groom, adjudicate | 5m | 1.38M | 1.17M | 0.21M | 11k | – |
+| DH-127 | 2 | groom, adjudicate | 4m | 1.03M | 0.84M | 0.19M | 10k | – |
+| DH-128 | 2 | groom, adjudicate | 4m | 1.22M | 1.04M | 0.18M | 8k | – |
+| DH-129 | 2 | groom, adjudicate | 3m | 1.06M | 0.85M | 0.20M | 7k | – |
+| DH-132 | 4 | groom, adjudicate | 11m | 3.24M | 2.67M | 0.57M | 21k | – |
+| DH-135 | 2 | groom, adjudicate | 8m | 1.88M | 1.57M | 0.31M | 15k | – |
+| DH-137 | 2 | groom, adjudicate | 3m | 0.92M | 0.77M | 0.14M | 7k | – |
+| DH-140 | 2 | groom, adjudicate | 5m | 1.22M | 0.99M | 0.22M | 10k | – |
+| DH-142 | 2 | groom, adjudicate | 25m | 0.14M | 0.11M | 0.03M | 3k | $20.35 |
+| DH-144 | 1 | groom | 2m | 0.52M | 0.45M | 0.07M | 4k | – |
+| DH-146 | 3 | groom, adjudicate | 8m | 1.43M | 1.17M | 0.26M | 11k | – |
+| DH-148 | 2 | groom, adjudicate | 6m | 1.06M | 0.87M | 0.20M | 11k | – |
+| DH-150 | 2 | groom, adjudicate | 5m | 0.91M | 0.74M | 0.17M | 8k | – |
+| DH-161 | 2 | groom, adjudicate | 21m | 0.26M | 0.23M | 0.03M | 4k | $18.93 |
+| DH-162 | 13 | adjudicate, task | 2h 10m | 22.39M | 20.42M | 1.97M | 77k | – |
+| DH-164 | 2 | groom, adjudicate | 19m | 0.19M | 0.16M | 0.03M | 4k | $14.70 |
+| DH-165 | 4 | groom, adjudicate | 29m | 1.50M | 1.29M | 0.21M | 12k | $19.30 |
+| DH-166 | 1 | task | 16m | 1.73M | 1.56M | 0.17M | 7k | – |
+| DH-171 | 2 | groom | 7m | 1.81M | 1.51M | 0.29M | 13k | – |
+| DH-173 | 4 | groom, adjudicate | 10m | 3.01M | 2.50M | 0.51M | 21k | – |
+| DH-174 | 4 | adjudicate, groom | 10m | 3.70M | 3.36M | 0.34M | 61k | $2.70 |
+| DH-176 | 1 | groom | 2m | 0.45M | 0.40M | 0.05M | 4k | – |
+| DH-181 | 14 | task, adjudicate | 1h 47m | 21.21M | 19.22M | 1.99M | 89k | – |
+| DH-184 | 2 | groom, adjudicate | 5m | 0.98M | 0.80M | 0.18M | 9k | – |
+| DH-186 | 2 | groom, adjudicate | 5m | 1.11M | 0.93M | 0.18M | 8k | – |
+| DH-188 | 2 | groom, adjudicate | 4m | 0.89M | 0.75M | 0.13M | 8k | – |
+| DH-189 | 2 | groom, adjudicate | 4m | 1.05M | 0.90M | 0.15M | 10k | – |
+| DH-190 | 2 | groom, adjudicate | 4m | 1.04M | 0.89M | 0.15M | 9k | – |
+| DH-191 | 5 | adjudicate, task | 36m | 8.55M | 7.96M | 0.59M | 59k | $1.63 |
+| DH-192 | 10 | adjudicate, groom | 25m | 9.46M | 8.52M | 0.94M | 89k | $3.39 |
+| DH-193 | 1 | groom | 2m | 0.53M | 0.47M | 0.07M | 4k | – |
+| DH-194 | 17 | groom, adjudicate, task | 2h 47m | 47.96M | 44.93M | 3.03M | 153k | – |
+| DH-195 | 2 | groom, adjudicate | 20m | 0.14M | 0.11M | 0.03M | 2k | $17.36 |
+| DH-196 | 2 | task | 9m | 3.55M | 3.35M | 0.20M | 74k | $4.51 |
+| DH-198 | 1 | groom | 2m | 0.45M | 0.39M | 0.06M | 4k | – |
+| DH-199 | 1 | groom | 2m | – | – | – | – | – |
+| DH-200 | 1 | groom | 1m | – | – | – | – | – |
+| DH-201 | 4 | groom, adjudicate | 34m | 1.70M | 1.46M | 0.24M | 14k | $19.63 |
+| DH-205 | 2 | groom, adjudicate | 6m | 1.43M | 1.23M | 0.20M | 10k | – |
+| DH-206 | 13 | groom, adjudicate, task | 2h 38m | 33.37M | 31.53M | 1.84M | 101k | – |
+| DH-207 | 2 | groom, adjudicate | 5m | 1.45M | 1.26M | 0.19M | 11k | – |
+| DH-208 | 23 | groom, adjudicate, task | 2h 34m | 26.13M | 23.16M | 2.97M | 131k | – |
+| DH-213 | 9 | groom, adjudicate, task | 51m | 16.32M | 14.93M | 1.39M | 63k | – |
+| DH-214 | 9 | groom, adjudicate, task | 49m | 8.75M | 7.50M | 1.25M | 51k | – |
+| DH-215 | 2 | groom, adjudicate | 7m | 1.52M | 1.29M | 0.24M | 16k | – |
+| DH-216 | 4 | groom, adjudicate | 14m | 3.23M | 2.71M | 0.52M | 31k | – |
+| DH-219 | 2 | groom, adjudicate | 5m | 1.23M | 1.04M | 0.19M | 11k | – |
+| DH-220 | 4 | groom, adjudicate | 10m | 2.40M | 2.04M | 0.36M | 19k | – |
+| DH-221 | 3 | groom, adjudicate | 8m | 2.21M | 1.87M | 0.34M | 16k | – |
+| DH-222 | 4 | groom, adjudicate | 8m | 2.28M | 1.91M | 0.37M | 19k | – |
+| DH-223 | 9 | groom, adjudicate, task | 37m | 13.75M | 12.52M | 1.23M | 58k | – |
+| DH-224 | 2 | groom, adjudicate | 5m | 1.31M | 1.11M | 0.19M | 9k | – |
+| DH-236 | 8 | groom, adjudicate, task | 1h 03m | 9.58M | 8.65M | 0.93M | 45k | – |
+| (no task) | 7 | selftest | 7m | – | – | – | – | – |
+| **Total** | 401 | selftest, task, adjudicate, groom | 47h 11m | 554.44M | 504.28M | 50.16M | 2743k | $244.83 |
+
+## Size per task
+
+| Task | Class | Run text | Criteria | Plan steps | Paths | Files | Code | Tests | Docs | Groom rounds | Review rounds | Runs | Time | Non-cached | USD |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| DH-1 | S | 677 | 0 | 0 | 0 | – | – | – | – | 0 | – | – | – | – | – |
+| DH-6 | M | 5,428 | 9 | 4 | 2 | 2 | 36 | 111 | 0 | 1 | – | – | – | – | – |
+| DH-7 | XL | 18,806 | 19 | 8 | 5 | 16 | 226 | 401 | 370 | 8 | 1 | – | – | – | – |
+| DH-8 | L | 17,541 | 11 | 6 | 6 | 22 | 207 | 624 | 60 | 4 | – | – | – | – | – |
+| DH-9 | XL | 25,677 | 16 | 8 | 1 | 8 | 0 | 0 | 624 | 8 | – | – | – | – | – |
+| DH-14 | L | 16,946 | 15 | 12 | 15 | 17 | 492 | 646 | 35 | 5 | 1 | – | – | – | – |
+| DH-19 | L | 16,562 | 9 | 5 | 5 | 5 | 0 | 98 | 30 | 12 | – | – | – | – | – |
+| DH-20 | M | 4,607 | 7 | 4 | 8 | 5 | 15 | 107 | 5 | 3 | – | – | – | – | – |
+| DH-22 | XL | 13,105 | 11 | 32 | 12 | 14 | 238 | 422 | 50 | 5 | – | – | – | – | – |
+| DH-23 | L | 17,154 | 12 | 5 | 9 | 9 | 198 | 332 | 26 | 5 | – | – | – | – | – |
+| DH-26 | L | 7,158 | 10 | 6 | 10 | 12 | 383 | 349 | 34 | 2 | – | – | – | – | – |
+| DH-28 | L | 15,140 | 13 | 16 | 12 | 1 | 0 | 10 | 0 | 10 | 5 | 5 | 51m | 0.43M | $16.47 |
+| DH-29 | L | 19,484 | 15 | 9 | 9 | 11 | 267 | 666 | 70 | 3 | 11 | – | – | – | – |
+| DH-31 | L | 9,822 | 9 | 8 | 9 | 11 | 132 | 167 | 17 | 2 | 6 | 7 | 1h 09m | 0.76M | $15.94 |
+| DH-32 | XL | 21,580 | 15 | 12 | 18 | 19 | 842 | 1,741 | 37 | 2 | 11 | – | – | – | – |
+| DH-33 | XL | 20,999 | 11 | 26 | 7 | 7 | 79 | 251 | 21 | 5 | – | – | – | – | – |
+| DH-35 | XL | 21,246 | 21 | 6 | 10 | 25 | 145 | 1,062 | 4 | 2 | – | – | – | – | – |
+| DH-37 | L | 15,024 | 12 | 14 | 6 | 5 | 71 | 165 | 4 | 2 | – | – | – | – | – |
+| DH-39 | L | 19,864 | 15 | 13 | 8 | 8 | 223 | 220 | 40 | 3 | – | – | – | – | – |
+| DH-40 | XL | 24,305 | 15 | 15 | 12 | 13 | 282 | 796 | 12 | 2 | – | – | – | – | – |
+| DH-41 | XL | 21,428 | 18 | 27 | 11 | 20 | 539 | 1,073 | 236 | 2 | – | – | – | – | – |
+| DH-43 | XL | 22,395 | 11 | 7 | 5 | 38 | 922 | 783 | 1,093 | 4 | 3 | – | – | – | – |
+| DH-44 | L | 16,852 | 14 | 11 | 10 | 41 | 909 | 1,428 | 268 | 2 | – | – | – | – | – |
+| DH-46 | XL | 17,254 | 20 | 8 | 7 | 7 | 16 | 103 | 45 | 2 | – | – | – | – | – |
+| DH-47 | L | 18,236 | 10 | 8 | 15 | 15 | 252 | 489 | 16 | 2 | 1 | – | – | – | – |
+| DH-52 | L | 13,682 | 10 | 8 | 12 | 12 | 43 | 215 | 40 | 2 | 6 | 8 | 1h 03m | 1.14M | – |
+| DH-57 | L | 15,100 | 10 | 5 | 4 | 18 | 394 | 0 | 27 | 2 | – | – | – | – | – |
+| DH-58 | XL | 23,162 | 10 | 9 | 4 | 4 | 0 | 132 | 531 | 2 | – | – | – | – | – |
+| DH-66 | L | 15,320 | 15 | 8 | 12 | 12 | 164 | 299 | 22 | 3 | – | – | – | – | – |
+| DH-67 | L | 10,906 | 7 | 6 | 12 | 10 | 24 | 70 | 8 | 1 | 1 | 4 | 37m | 0.81M | – |
+| DH-68 | XL | 25,383 | 8 | 7 | 2 | 57 | 786 | 2,517 | 72 | 13 | – | – | – | – | – |
+| DH-69 | XL | 22,527 | 11 | 8 | 7 | 7 | 66 | 191 | 23 | 5 | – | – | – | – | – |
+| DH-70 | L | 18,876 | 11 | 14 | 13 | 13 | 10 | 45 | 75 | 6 | – | – | – | – | – |
+| DH-71 | XL | 18,080 | 13 | 23 | 7 | 7 | 67 | 104 | 7 | 2 | – | – | – | – | – |
+| DH-77 | XL | 22,482 | 10 | 11 | 7 | 14 | 361 | 326 | 34 | 4 | – | – | – | – | – |
+| DH-78 | L | 19,109 | 15 | 9 | 5 | 16 | 254 | 326 | 17 | 4 | – | – | – | – | – |
+| DH-79 | XL | 18,846 | 12 | 25 | 4 | 4 | 173 | 257 | 23 | 2 | – | – | – | – | – |
+| DH-88 | L | 12,704 | 8 | 7 | 2 | 2 | 0 | 0 | 70 | 1 | – | – | – | – | – |
+| DH-89 | M | 10,987 | 7 | 5 | 4 | 4 | 13 | 31 | 6 | 1 | – | – | – | – | – |
+| DH-90 | XL | 17,088 | 13 | 24 | 6 | 6 | 56 | 221 | 4 | 2 | – | – | – | – | – |
+| DH-91 | L | 19,528 | 12 | 16 | 14 | 14 | 59 | 153 | 28 | 2 | – | – | – | – | – |
+| DH-92 | M | 9,510 | 7 | 6 | 6 | 6 | 5 | 75 | 8 | 2 | – | – | – | – | – |
+| DH-93 | M | 9,479 | 7 | 6 | 4 | 4 | 0 | 5 | 5 | 2 | – | – | – | – | – |
+| DH-94 | XL | 16,675 | 12 | 21 | 14 | 14 | 76 | 175 | 14 | 1 | – | – | – | – | – |
+| DH-95 | L | 17,210 | 12 | 9 | 8 | 8 | 30 | 252 | 11 | 7 | – | – | – | – | – |
+| DH-96 | L | 14,781 | 11 | 9 | 5 | 6 | 129 | 365 | 4 | 2 | – | – | – | – | – |
+| DH-98 | XL | 16,107 | 16 | 12 | 16 | 17 | 371 | 676 | 65 | 4 | – | – | – | – | – |
+| DH-99 | M | 5,910 | 7 | 5 | 6 | 11 | 71 | 0 | 4 | 4 | – | – | – | – | – |
+| DH-100 | L | 10,077 | 11 | 4 | 6 | 11 | 146 | 455 | 22 | 2 | – | – | – | – | – |
+| DH-102 | L | 14,562 | 8 | 9 | 8 | 33 | 303 | 609 | 161 | 2 | – | – | – | – | – |
+| DH-103 | L | 14,232 | 12 | 7 | 11 | 11 | 68 | 265 | 32 | 4 | – | – | – | – | – |
+| DH-107 | M | 9,820 | 6 | 6 | 1 | 1 | 0 | 43 | 0 | 2 | 1 | – | – | – | – |
+| DH-109 | L | 19,685 | 12 | 10 | 7 | 9 | 191 | 334 | 10 | 3 | 1 | 1 | 21m | 0.41M | $13.10 |
+| DH-110 | XL | 21,017 | 13 | 7 | 9 | 9 | 359 | 601 | 33 | 3 | 16 | 14 | 2h 41m | 2.16M | $25.08 |
+| DH-111 | L | 19,130 | 13 | 9 | 10 | 12 | 220 | 805 | 13 | 3 | 8 | 7 | 1h 57m | 1.52M | $22.78 |
+| DH-112 | M | 11,094 | 8 | 5 | 6 | 13 | 258 | 467 | 30 | 2 | – | – | – | – | – |
+| DH-121 | XL | 12,777 | 12 | 8 | 16 | 23 | 81 | 709 | 40 | 2 | 3 | – | – | – | – |
+| DH-124 | L | 13,955 | 13 | 10 | 2 | 2 | 0 | 63 | 0 | 2 | 2 | – | – | – | – |
+| DH-126 | L | 14,565 | 6 | 6 | 5 | 5 | 10 | 75 | 8 | 5 | 1 | – | – | – | – |
+| DH-133 | L | 12,736 | 15 | 7 | 12 | 12 | 26 | 214 | 16 | 9 | 2 | – | – | – | – |
+| DH-134 | L | 12,698 | 10 | 8 | 9 | 10 | 214 | 409 | 14 | 2 | 2 | – | – | – | – |
+| DH-136 | L | 11,513 | 11 | 13 | 7 | 7 | 2 | 32 | 8 | 3 | 3 | – | – | – | – |
+| DH-138 | L | 15,006 | 13 | 13 | 14 | 15 | 87 | 345 | 28 | 6 | 3 | – | – | – | – |
+| DH-139 | L | 13,066 | 10 | 10 | 7 | 7 | 61 | 176 | 6 | 3 | 3 | – | – | – | – |
+| DH-143 | L | 13,644 | 10 | 7 | 13 | 13 | 47 | 245 | 20 | 2 | 1 | – | – | – | – |
+| DH-145 | L | 16,390 | 10 | 9 | 10 | 13 | 210 | 384 | 43 | 3 | 2 | – | – | – | – |
+| DH-147 | L | 14,783 | 12 | 11 | 12 | 18 | 396 | 570 | 31 | 3 | 8 | – | – | – | – |
+| DH-151 | L | 12,368 | 11 | 10 | 9 | 8 | 93 | 357 | 60 | 3 | 3 | – | – | – | – |
+| DH-152 | XL | 14,905 | 5 | 15 | 54 | 55 | 55 | 972 | 6 | 6 | 6 | – | – | – | – |
+| DH-154 | L | 15,404 | 6 | 10 | 15 | 15 | 370 | 401 | 11 | 6 | 3 | – | – | – | – |
+| DH-155 | L | 17,396 | 13 | 10 | 15 | 15 | 56 | 594 | 24 | 3 | 3 | – | – | – | – |
+| DH-156 | XL | 18,624 | 23 | 19 | 14 | 17 | 210 | 638 | 286 | 3 | 6 | – | – | – | – |
+| DH-158 | L | 12,558 | 12 | 7 | 2 | 2 | 0 | 0 | 152 | 3 | 2 | – | – | – | – |
+| DH-159 | XL | 13,006 | 19 | 6 | 6 | 6 | 130 | 400 | 7 | 3 | 2 | – | – | – | – |
+| DH-162 | M | 9,627 | 9 | 9 | 6 | 6 | 72 | 471 | 56 | 3 | 22 | 13 | 2h 10m | 1.97M | – |
+| DH-163 | L | 11,865 | 10 | 11 | 9 | 9 | 67 | 313 | 8 | 3 | 4 | – | – | – | – |
+| DH-166 | L | 13,437 | 11 | 11 | 15 | 13 | 95 | 339 | 18 | 2 | 9 | 1 | 16m | 0.17M | – |
+| DH-168 | L | 12,691 | 10 | 10 | 6 | 7 | 178 | 327 | 8 | 3 | 2 | – | – | – | – |
+| DH-169 | L | 14,201 | 7 | 10 | 10 | 11 | 0 | 144 | 11 | 3 | 2 | – | – | – | – |
+| DH-170 | M | 10,274 | 9 | 7 | 7 | 7 | 19 | 168 | 6 | 3 | 1 | – | – | – | – |
+| DH-191 | L | 11,386 | 15 | 6 | 11 | 15 | 86 | 94 | 43 | 3 | 3 | 5 | 36m | 0.59M | $1.63 |
+| DH-194 | L | 5,844 | 5 | 3 | 15 | 11 | 131 | 371 | 7 | 3 | 1 | 17 | 2h 47m | 3.03M | – |
+| DH-196 | M | 6,126 | 8 | 6 | 3 | 3 | 0 | 74 | 0 | 2 | 1 | 2 | 9m | 0.20M | $4.51 |
+| DH-206 | M | 4,231 | 5 | 4 | 8 | 8 | 55 | 96 | 4 | 2 | 6 | 13 | 2h 38m | 1.84M | – |
+| DH-208 | S | 3,695 | 5 | 3 | 4 | 4 | 3 | 19 | 4 | 2 | 19 | 23 | 2h 34m | 2.97M | – |
+| DH-213 | M | 9,081 | 7 | 3 | 2 | 8 | 437 | 230 | 9 | 2 | 9 | 9 | 51m | 1.39M | – |
+| DH-223 | M | 3,796 | 4 | 4 | 6 | 4 | 4 | 122 | 0 | 2 | 9 | 9 | 37m | 1.23M | – |
+| DH-236 | M | 4,906 | 5 | 4 | 5 | 5 | 8 | 94 | 8 | 4 | 1 | 8 | 1h 03m | 0.93M | – |
+
+## Size per class
+
+| Class | Tasks | Run text | Files | Lines | Runs | Time | Non-cached | USD |
+|---|---|---|---|---|---|---|---|---|
+| S | 2 | 2,186 | 4 | 26 | 23 | 2h 34m | 2.97M | – |
+| M | 15 | 7,658 | 6 | 215 | 9 | 1h 15m | 1.26M | $4.51 |
+| L | 47 | 14,685 | 12 | 506 | 6 | 1h 04m | 0.98M | $13.98 |
+| XL | 24 | 19,478 | 17 | 1,011 | 14 | 2h 41m | 2.16M | $25.08 |
 
 ## Per run
 
 | Run | Started (UTC) | Workflow | Task | Status | Time | Input, all | Cached | Non-cached | Output | USD |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 16424211 | 2026-11-02 22:59 | harness-selftest | (no task) | failed | 0m | – | – | – | – | – |
-| 45cb4191 | 2026-11-02 22:59 | harness-selftest | (no task) | failed | 0m | – | – | – | – | – |
-| f0fa5c26 | 2026-11-02 23:00 | harness-selftest | (no task) | completed | 1m | – | – | – | – | – |
-| 5e1d3230 | 2026-11-02 23:00 | harness-selftest | (no task) | completed | 0m | – | – | – | – | – |
-| 6c96864b | 2026-11-02 23:01 | harness-selftest | (no task) | failed | 0m | – | – | – | – | – |
-| e30f748f | 2026-11-02 23:02 | harness-task | (no task) | failed | 5m | 1.11M | 0.96M | 0.15M | 7k | – |
-| d090f386 | 2026-11-02 23:11 | harness-selftest | (no task) | completed | 0m | – | – | – | – | – |
-| 3f54f3bf | 2026-11-02 23:11 | harness-selftest | (no task) | completed | 0m | – | – | – | – | – |
-| e4ad082a | 2026-11-02 23:12 | harness-selftest | (no task) | failed | 0m | – | – | – | – | – |
-| 501a562e | 2026-11-02 23:12 | harness-selftest | (no task) | failed | 0m | – | – | – | – | – |
-| b00ec8b6 | 2026-11-02 23:13 | harness-task | (no task) | failed | 2m | 0.53M | 0.46M | 0.07M | 5k | – |
-| 7c1dedf6 | 2026-11-02 23:17 | harness-task | (no task) | failed | 3m | 0.71M | 0.60M | 0.10M | 6k | – |
-| 05456783 | 2026-11-02 23:21 | harness-task | (no task) | failed | 11m | 2.28M | 2.07M | 0.20M | 13k | – |
-| d123a3f6 | 2026-11-02 23:36 | harness-task | (no task) | completed | 9m | 1.12M | 1.03M | 0.09M | 8k | – |
-| b730ddb3 | 2026-11-03 00:07 | harness-task | (no task) | failed | 14m | 3.38M | 3.20M | 0.18M | 18k | – |
-| d00361fb | 2026-11-03 00:23 | harness-task | (no task) | completed | 17m | 3.46M | 3.27M | 0.19M | 21k | – |
-| 8b2d769c | 2026-11-03 01:00 | harness-task | (no task) | failed | 13m | 3.52M | 3.32M | 0.20M | 19k | – |
-| 4902382d | 2026-11-03 01:29 | harness-selftest | (no task) | completed | 2m | – | – | – | – | – |
-| c0d3b914 | 2026-11-03 01:31 | harness-selftest | (no task) | failed | 0m | – | – | – | – | – |
-| 29153ff8 | 2026-11-03 01:31 | harness-selftest | (no task) | failed | 1m | – | – | – | – | – |
-| c9859315 | 2026-11-03 10:58 | harness-groom | DH-3 | failed | 22m | 2.25M | 1.94M | 0.32M | 25k | – |
-| 3ade9888 | 2026-11-03 11:08 | harness-groom | DH-6 | failed | 16m | 2.19M | 1.90M | 0.29M | 21k | – |
-| 6df1fe33 | 2026-11-03 11:55 | harness-groom | DH-6 | completed | 0m | 1.39M | 1.20M | 0.19M | 17k | – |
-| 5cbf1762 | 2026-11-03 12:08 | harness-task | DH-6 | completed | 32m | 2.81M | 2.65M | 0.17M | 17k | – |
-| d4b489a7 | 2026-11-03 13:28 | harness-groom | DH-7 | completed | 8m | 1.20M | 1.01M | 0.19M | 13k | – |
-| 5098ebec | 2026-11-03 14:24 | harness-groom | DH-12 | completed | 7m | 1.01M | 0.85M | 0.16M | 12k | – |
-| c4c0ea9f | 2026-11-03 14:24 | harness-groom | DH-13 | completed | 8m | 1.05M | 0.92M | 0.13M | 12k | – |
-| d6f1a08e | 2026-11-03 14:25 | harness-groom | DH-17 | completed | 11m | 1.59M | 1.34M | 0.25M | 19k | – |
-| aa8f0112 | 2026-11-03 14:25 | harness-groom | DH-19 | completed | 12m | 1.87M | 1.65M | 0.22M | 24k | – |
-| ba9969ee | 2026-11-03 14:25 | harness-groom | DH-18 | completed | 7m | 1.15M | 1.02M | 0.13M | 12k | – |
-| baa80b7e | 2026-11-03 14:25 | harness-groom | DH-19 | failed | 10m | 1.71M | 1.50M | 0.21M | 18k | – |
-| 11961485 | 2026-11-03 14:41 | harness-groom | DH-19 | completed | 5m | 1.01M | 0.81M | 0.20M | 9k | – |
-| 8681fc1e | 2026-11-03 14:41 | harness-groom | DH-20 | completed | 6m | 1.25M | 1.09M | 0.16M | 14k | – |
-| e601d7e0 | 2026-11-03 14:42 | harness-groom | DH-8 | completed | 7m | 1.60M | 1.43M | 0.17M | 15k | – |
-| 0d94488e | 2026-11-03 14:42 | harness-groom | DH-16 | failed | 9m | 1.43M | 1.28M | 0.16M | 21k | – |
-| 911737bb | 2026-11-03 14:42 | harness-groom | DH-14 | completed | 7m | 1.31M | 1.15M | 0.16M | 13k | – |
-| 084f6463 | 2026-11-03 14:48 | harness-task | DH-19 | failed | 32m | 9.76M | 9.47M | 0.29M | 37k | – |
-| 6882f271 | 2026-11-03 14:52 | harness-groom | DH-10 | failed | 10m | 1.51M | 1.34M | 0.17M | 22k | – |
-| 7e80dd94 | 2026-11-03 14:53 | harness-groom | DH-11 | failed | 8m | 1.45M | 1.27M | 0.18M | 14k | – |
-| d613ba87 | 2026-11-03 14:53 | harness-groom | DH-4 | failed | 13m | 1.82M | 1.64M | 0.19M | 29k | – |
-| 98cd78ec | 2026-11-03 14:53 | harness-groom | DH-5 | completed | 10m | 1.60M | 1.40M | 0.20M | 15k | – |
-| 294b4e8c | 2026-11-03 15:07 | harness-groom | DH-24 | completed | 8m | 1.09M | 0.94M | 0.15M | 11k | – |
-| aee03003 | 2026-11-03 15:07 | harness-groom | DH-9 | completed | 7m | 1.01M | 0.91M | 0.10M | 10k | – |
-| ebecb776 | 2026-11-03 15:07 | harness-groom | DH-15 | completed | 5m | 0.93M | 0.80M | 0.12M | 10k | – |
-| 5253a0d6 | 2026-11-03 15:08 | harness-groom | DH-21 | completed | 11m | 1.77M | 1.61M | 0.17M | 17k | – |
-| 68b30c06 | 2026-11-03 15:08 | harness-groom | DH-22 | failed | 10m | 1.37M | 1.20M | 0.17M | 17k | – |
-| 782073cb | 2026-11-03 15:08 | harness-groom | DH-23 | completed | 10m | 2.02M | 1.81M | 0.20M | 16k | – |
-| da56a3c3 | 2026-11-03 15:21 | harness-groom | DH-25 | failed | 9m | 1.52M | 1.32M | 0.20M | 19k | – |
-| 280d1608 | 2026-11-03 15:22 | harness-groom | DH-26 | completed | 5m | 1.02M | 0.87M | 0.15M | 11k | – |
-| 1b08e824 | 2026-11-03 15:22 | harness-groom | DH-27 | completed | 10m | 1.85M | 1.59M | 0.25M | 22k | – |
-| 2ce74378 | 2026-11-03 15:22 | harness-groom | DH-28 | completed | 6m | 1.04M | 0.92M | 0.12M | 9k | – |
-| b6ef6571 | 2026-11-03 15:35 | harness-groom | DH-20 | completed | 3m | 0.60M | 0.53M | 0.07M | 5k | – |
-| e918b220 | 2026-11-03 15:35 | harness-groom | DH-24 | completed | 6m | 1.11M | 0.97M | 0.13M | 9k | – |
-| 2bd71960 | 2026-11-03 15:35 | harness-groom | DH-28 | failed | 8m | 1.51M | 1.29M | 0.21M | 13k | – |
-| f626560d | 2026-11-03 15:36 | harness-groom | DH-25 | completed | 6m | 1.05M | 0.89M | 0.17M | 12k | – |
-| 7611755f | 2026-11-03 15:40 | harness-task | DH-20 | failed | 27m | 6.96M | 6.80M | 0.16M | 22k | – |
-| ef13e79f | 2026-11-03 16:11 | harness-task | DH-20 | cancelled | 13m | – | – | – | – | – |
-| 6ae7aef1 | 2026-11-03 16:28 | harness-groom | DH-33 | completed | 18m | 6.66M | 6.33M | 0.33M | 77k | $5.30 |
-| f39cda8e | 2026-11-03 16:28 | harness-task | DH-20 | completed | 1h 10m | 3.19M | 2.97M | 0.22M | 39k | $3.04 |
-| 66b0d1db | 2026-11-03 17:42 | harness-task | DH-26 | completed | 2h 19m | 19.83M | 19.23M | 0.60M | 168k | $11.85 |
-| 6dfa33d0 | 2026-11-03 20:04 | harness-adjudicate | DH-26 | completed | 1m | 0.18M | 0.14M | 0.04M | 2k | $0.34 |
-| bd20c960 | 2026-11-03 20:06 | harness-groom | DH-35 | completed | 18m | 6.34M | 5.94M | 0.40M | 97k | $6.23 |
-| fbdb2618 | 2026-11-03 20:07 | harness-groom | DH-40 | completed | 23m | 8.04M | 7.56M | 0.48M | 153k | $8.31 |
-| b5862987 | 2026-11-03 20:25 | harness-adjudicate | DH-35 | completed | 1m | 0.16M | 0.14M | 0.02M | 3k | $0.25 |
-| b8a1fa2f | 2026-11-03 20:26 | harness-task | DH-35 | completed | 1h 08m | 7.24M | 6.83M | 0.41M | 87k | $6.08 |
-| 6c39d1d1 | 2026-11-03 20:30 | harness-adjudicate | DH-40 | completed | 1m | 0.20M | 0.18M | 0.02M | 4k | $0.30 |
-| bb3c048f | 2026-11-03 20:32 | harness-groom | DH-33 | completed | 12m | 4.83M | 4.56M | 0.28M | 78k | $4.60 |
-| f1fbac5c | 2026-11-03 20:32 | harness-groom | DH-37 | completed | 11m | 4.81M | 4.52M | 0.29M | 66k | $4.46 |
-| 52800f20 | 2026-11-03 20:43 | harness-adjudicate | DH-37 | completed | 1m | 0.19M | 0.17M | 0.02M | 3k | $0.23 |
-| 9169a4f5 | 2026-11-03 20:45 | harness-adjudicate | DH-33 | completed | 1m | 0.14M | 0.13M | 0.01M | 2k | $0.17 |
-| b9676e43 | 2026-11-03 21:35 | harness-task | DH-40 | completed | 3h 07m | 25.29M | 24.41M | 0.88M | 264k | $16.59 |
-| ae0c1c31 | 2026-11-03 22:01 | harness-groom | DH-46 | completed | 9m | 3.26M | 3.05M | 0.21M | 47k | $3.10 |
-| c204bc26 | 2026-11-03 22:01 | harness-groom | DH-9 | cancelled | 10m | – | – | – | – | – |
-| c00137a5 | 2026-11-03 22:01 | harness-groom | DH-39 | cancelled | 10m | – | – | – | – | – |
-| 6b952a71 | 2026-11-04 00:44 | harness-adjudicate | DH-40 | completed | 1m | 0.15M | 0.12M | 0.04M | 3k | $0.37 |
-| 79750176 | 2026-11-04 00:49 | harness-groom | DH-46 | completed | 11m | 3.37M | 3.16M | 0.22M | 50k | $3.25 |
-| 7bb21251 | 2026-11-04 00:49 | harness-groom | DH-9 | completed | 10m | 3.64M | 3.35M | 0.29M | 61k | $4.12 |
-| a068dd89 | 2026-11-04 00:49 | harness-task | DH-33 | completed | 1h 20m | 5.54M | 5.21M | 0.33M | 64k | $4.69 |
-| 942b2213 | 2026-11-04 00:49 | harness-groom | DH-39 | completed | 17m | 6.99M | 6.63M | 0.36M | 93k | $5.98 |
-| 3a55a1cb | 2026-11-04 00:49 | harness-groom | DH-7 | completed | 10m | 3.39M | 3.18M | 0.21M | 47k | $3.16 |
-| 0456716d | 2026-11-04 00:57 | harness-groom | DH-58 | completed | 12m | 5.15M | 4.85M | 0.29M | 71k | $4.64 |
-| 4e81cc8f | 2026-11-04 01:00 | harness-adjudicate | DH-7 | completed | 2m | 0.19M | 0.17M | 0.02M | 2k | $0.22 |
-| ba645275 | 2026-11-04 01:00 | harness-adjudicate | DH-9 | completed | 2m | 0.20M | 0.18M | 0.02M | 3k | $0.27 |
-| cde3223d | 2026-11-04 01:01 | harness-adjudicate | DH-46 | completed | 1m | 0.13M | 0.12M | 0.01M | 2k | $0.14 |
-| 389311d3 | 2026-11-04 01:04 | harness-task | DH-9 | failed | 0m | – | – | – | – | – |
-| 46aa40ef | 2026-11-04 01:09 | harness-adjudicate | DH-39 | completed | 1m | 0.20M | 0.17M | 0.02M | 4k | $0.28 |
-| f0fa4c8e | 2026-11-04 01:10 | harness-adjudicate | DH-58 | completed | 1m | 0.19M | 0.17M | 0.02M | 3k | $0.25 |
-| a7dc2b81 | 2026-11-04 01:11 | harness-groom | DH-9 | completed | 12m | 7.29M | 6.98M | 0.32M | 66k | $5.14 |
-| 83c32d3d | 2026-11-04 01:11 | harness-groom | DH-7 | completed | 8m | 4.46M | 4.22M | 0.24M | 48k | $3.61 |
-| 328bc99b | 2026-11-04 01:20 | harness-adjudicate | DH-7 | completed | 1m | 0.24M | 0.21M | 0.02M | 4k | $0.30 |
-| 5c566d99 | 2026-11-04 01:23 | harness-adjudicate | DH-9 | completed | 2m | 0.59M | 0.56M | 0.03M | 6k | $0.46 |
-| d90bfc95 | 2026-11-04 01:27 | harness-groom | DH-9 | completed | 16m | 8.03M | 7.68M | 0.34M | 100k | $6.17 |
-| 6934234e | 2026-11-04 01:28 | harness-groom | DH-59 | completed | 15m | 5.79M | 5.47M | 0.32M | 94k | $5.45 |
-| 9113073d | 2026-11-04 01:44 | harness-adjudicate | DH-59 | completed | 1m | 0.21M | 0.19M | 0.02M | 2k | $0.20 |
-| 2861b01b | 2026-11-04 01:45 | harness-adjudicate | DH-9 | completed | 1m | 0.17M | 0.15M | 0.01M | 3k | $0.18 |
-| 25076592 | 2026-11-04 01:48 | harness-groom | DH-59 | completed | 14m | 5.47M | 5.14M | 0.33M | 75k | $5.03 |
-| 962bc708 | 2026-11-04 01:48 | harness-task | DH-9 | completed | 1h 55m | 28.38M | 27.88M | 0.50M | 153k | $12.18 |
-| 4aecfea7 | 2026-11-04 02:02 | harness-adjudicate | DH-59 | completed | 1m | 0.15M | 0.14M | 0.02M | 2k | $0.19 |
-| bc9c4319 | 2026-11-04 02:11 | harness-task | DH-58 | completed | 1h 39m | 11.23M | 10.81M | 0.42M | 102k | $7.28 |
-| c7928f44 | 2026-11-04 03:45 | harness-adjudicate | DH-9 | completed | 1m | 0.10M | 0.07M | 0.03M | 1k | $0.26 |
-| 8d32cbd9 | 2026-11-04 03:52 | harness-selftest | (no task) | completed | 13m | – | – | – | – | – |
-| b8f9b70c | 2026-11-04 04:05 | harness-task | DH-37 | completed | 1h 46m | 5.55M | 5.23M | 0.32M | 58k | $4.54 |
-| 34f60938 | 2026-11-04 04:05 | harness-selftest | (no task) | failed | 0m | – | – | – | – | – |
-| cd666fd2 | 2026-11-04 04:10 | harness-groom | DH-66 | completed | 18m | 7.23M | 6.77M | 0.46M | 92k | $6.71 |
-| cbf1c557 | 2026-11-04 04:29 | harness-adjudicate | DH-66 | completed | 1m | 0.17M | 0.14M | 0.02M | 4k | $0.27 |
-| f70bb291 | 2026-11-04 04:34 | harness-groom | DH-67 | completed | 7m | 2.23M | 2.09M | 0.14M | 37k | $2.24 |
-| 43f9af4d | 2026-11-04 04:57 | harness-groom | DH-68 | completed | 19m | 4.52M | 4.26M | 0.26M | 78k | $4.38 |
-| 5c95a907 | 2026-11-04 04:57 | harness-groom | DH-69 | completed | 16m | 4.63M | 4.31M | 0.31M | 65k | $4.54 |
-| 6921b7e1 | 2026-11-04 05:13 | harness-groom | DH-69 | completed | 17m | 6.18M | 5.82M | 0.36M | 96k | $5.85 |
-| 3d1a6bf0 | 2026-11-04 05:17 | harness-groom | DH-68 | completed | 25m | 5.62M | 5.32M | 0.30M | 102k | $5.37 |
-| 8c0125f7 | 2026-11-04 05:31 | harness-adjudicate | DH-69 | completed | 1m | 0.14M | 0.10M | 0.04M | 2k | $0.32 |
-| ff777401 | 2026-11-04 05:44 | harness-groom | DH-68 | completed | 14m | 5.80M | 5.51M | 0.28M | 85k | $4.99 |
-| 5f5616b4 | 2026-11-04 05:59 | harness-adjudicate | DH-68 | completed | 1m | 0.11M | 0.10M | 0.01M | 1k | $0.11 |
-| d0eacfc4 | 2026-11-04 06:00 | harness-task | DH-69 | completed | 1h 10m | 4.19M | 3.88M | 0.31M | 49k | $3.91 |
-| 14842127 | 2026-11-04 07:13 | harness-task | DH-68 | failed | 3h 28m | 29.07M | 28.24M | 0.83M | 226k | $16.12 |
-| a99b153e | 2026-11-04 07:18 | harness-adjudicate | DH-2 | completed | 3m | 1.33M | 1.23M | 0.09M | 13k | $1.24 |
-| 37682d6f | 2026-11-04 10:59 | harness-groom | DH-77 | cancelled | 2m | – | – | – | – | – |
-| a9683147 | 2026-11-04 10:59 | harness-groom | DH-77 | cancelled | 14m | – | – | – | – | – |
-| 86e2f30c | 2026-11-04 11:15 | harness-groom | DH-77 | completed | 25m | 9.08M | 8.63M | 0.44M | 145k | $8.06 |
-| dbef7bde | 2026-11-04 11:43 | harness-groom | DH-77 | completed | 16m | 6.37M | 6.03M | 0.34M | 104k | $5.93 |
-| e9c1889e | 2026-11-04 11:59 | harness-adjudicate | DH-77 | completed | 1m | 0.26M | 0.22M | 0.04M | 3k | $0.41 |
-| 1f09e899 | 2026-11-04 12:01 | harness-task | DH-77 | completed | 1h 53m | 16.86M | 16.35M | 0.51M | 181k | $10.72 |
-| 3efcd608 | 2026-11-04 13:57 | harness-groom | DH-78 | completed | 19m | 6.88M | 6.50M | 0.38M | 111k | $6.44 |
-| 7bded505 | 2026-11-04 13:57 | harness-groom | DH-68 | completed | 18m | 7.16M | 6.80M | 0.36M | 97k | $6.11 |
-| cc9de0aa | 2026-11-04 14:16 | harness-adjudicate | DH-68 | completed | 1m | 0.20M | 0.15M | 0.04M | 2k | $0.39 |
-| 6dd29f10 | 2026-11-04 14:17 | harness-adjudicate | DH-78 | completed | 1m | 0.15M | 0.13M | 0.02M | 3k | $0.23 |
-| d3e6ece3 | 2026-11-04 14:22 | harness-task | DH-68 | completed | 2h 07m | 14.74M | 14.17M | 0.57M | 128k | $9.30 |
-| 7bf7b9cb | 2026-11-04 14:27 | harness-groom | DH-79 | completed | 20m | 4.91M | 4.55M | 0.36M | 130k | $6.30 |
-| 93cf95d4 | 2026-11-04 14:43 | harness-groom | DH-8 | completed | 51m | 10.78M | 10.37M | 0.41M | 104k | $7.34 |
-| c5f96600 | 2026-11-04 14:48 | harness-adjudicate | DH-79 | completed | 2m | 0.15M | 0.13M | 0.02M | 3k | $0.20 |
-| ac2408d2 | 2026-11-04 15:09 | harness-groom | DH-71 | completed | 20m | 5.34M | 5.04M | 0.30M | 83k | $4.93 |
-| 222f064d | 2026-11-04 15:09 | harness-groom | DH-74 | completed | 24m | 7.00M | 6.66M | 0.34M | 92k | $5.75 |
-| c8ec76df | 2026-11-04 15:09 | harness-groom | DH-28 | completed | 19m | 5.69M | 5.37M | 0.32M | 91k | $5.39 |
-| 18c1d83c | 2026-11-04 15:09 | harness-groom | DH-51 | completed | 26m | 9.45M | 9.03M | 0.42M | 117k | $7.40 |
-| 6aba5c8c | 2026-11-04 15:30 | harness-adjudicate | DH-71 | completed | 2m | 0.19M | 0.17M | 0.02M | 2k | $0.23 |
-| 00db63e1 | 2026-11-04 15:30 | harness-adjudicate | DH-28 | completed | 2m | 0.18M | 0.16M | 0.02M | 2k | $0.19 |
-| 44015912 | 2026-11-04 15:30 | harness-groom | DH-19 | completed | 15m | 6.09M | 5.80M | 0.29M | 80k | $5.00 |
-| e58b7272 | 2026-11-04 15:30 | harness-groom | DH-53 | completed | 29m | 9.70M | 9.26M | 0.44M | 131k | $7.91 |
-| 052a7902 | 2026-11-04 15:34 | harness-adjudicate | DH-74 | completed | 2m | 0.23M | 0.21M | 0.02M | 4k | $0.27 |
-| 5040f500 | 2026-11-04 15:34 | harness-groom | DH-18 | completed | 19m | 5.77M | 5.42M | 0.35M | 93k | $5.65 |
-| 127132fb | 2026-11-04 15:34 | harness-adjudicate | DH-8 | completed | 1m | 0.24M | 0.21M | 0.02M | 4k | $0.30 |
-| 444cf178 | 2026-11-04 15:34 | harness-groom | DH-27 | completed | 25m | 8.61M | 8.21M | 0.40M | 111k | $6.98 |
-| a6616294 | 2026-11-04 15:36 | harness-adjudicate | DH-51 | completed | 1m | 0.34M | 0.31M | 0.03M | 5k | $0.36 |
-| d47e1bc5 | 2026-11-04 15:45 | harness-adjudicate | DH-19 | completed | 1m | 0.15M | 0.13M | 0.02M | 3k | $0.25 |
-| de882274 | 2026-11-04 15:46 | harness-groom | DH-23 | completed | 24m | 7.89M | 7.55M | 0.34M | 94k | $6.00 |
-| 4ace95ca | 2026-11-04 15:54 | harness-adjudicate | DH-18 | completed | 2m | 0.19M | 0.17M | 0.02M | 4k | $0.25 |
-| f4d65f2b | 2026-11-04 15:54 | harness-groom | DH-41 | completed | 57m | 14.23M | 13.76M | 0.47M | 134k | $9.06 |
-| 8cadf5a6 | 2026-11-04 16:01 | harness-adjudicate | DH-27 | completed | 5m | 0.65M | 0.61M | 0.04M | 10k | $0.63 |
-| d66c806a | 2026-11-04 16:01 | harness-groom | DH-57 | completed | 16m | 4.73M | 4.47M | 0.26M | 55k | $3.96 |
-| 83e987b1 | 2026-11-04 16:01 | harness-adjudicate | DH-53 | completed | 3m | 0.24M | 0.22M | 0.02M | 3k | $0.28 |
-| 27ec4650 | 2026-11-04 16:01 | harness-groom | DH-72 | completed | 18m | 6.36M | 6.01M | 0.35M | 88k | $5.64 |
-| 83ac12cf | 2026-11-04 16:11 | harness-groom | DH-44 | completed | 20m | 5.49M | 5.12M | 0.37M | 95k | $5.81 |
-| fb16d4e1 | 2026-11-04 16:11 | harness-adjudicate | DH-23 | completed | 1m | 0.17M | 0.16M | 0.02M | 2k | $0.20 |
-| 3f4e7142 | 2026-11-04 16:18 | harness-adjudicate | DH-57 | completed | 1m | 0.18M | 0.16M | 0.02M | 2k | $0.21 |
-| c09b7236 | 2026-11-04 16:18 | harness-groom | DH-45 | completed | 13m | 3.59M | 3.43M | 0.16M | 46k | $2.81 |
-| 047fd8e0 | 2026-11-04 16:20 | harness-adjudicate | DH-72 | completed | 2m | 0.26M | 0.24M | 0.02M | 3k | $0.22 |
-| fe40f932 | 2026-11-04 16:20 | harness-groom | DH-16 | completed | 22m | 9.01M | 8.66M | 0.35M | 99k | $6.41 |
-| e6eb56ed | 2026-11-04 16:31 | harness-adjudicate | DH-44 | completed | 1m | 0.15M | 0.13M | 0.02M | 3k | $0.23 |
-| c55e97b3 | 2026-11-04 17:07 | harness-adjudicate | DH-41 | completed | 1m | 0.29M | 0.27M | 0.03M | 5k | $0.34 |
-| f1848c4c | 2026-11-04 17:07 | harness-groom | DH-81 | completed | 11m | 4.78M | 4.51M | 0.27M | 63k | $4.17 |
-| 14d9eed2 | 2026-11-04 17:19 | harness-adjudicate | DH-81 | completed | 1m | 0.20M | 0.18M | 0.02M | 2k | $0.25 |
-| 58de2712 | 2026-11-04 17:19 | harness-groom | DH-22 | completed | 21m | 10.42M | 10.09M | 0.34M | 88k | $6.36 |
-| b40c2a6f | 2026-11-04 17:19 | harness-groom | DH-21 | completed | 14m | 4.59M | 4.30M | 0.29M | 83k | $4.78 |
-| dbf569f9 | 2026-11-04 17:19 | harness-groom | DH-47 | completed | 15m | 5.90M | 5.60M | 0.30M | 83k | $5.09 |
-| e6fafcf5 | 2026-11-04 17:33 | harness-adjudicate | DH-21 | completed | 2m | 0.29M | 0.26M | 0.03M | 6k | $0.37 |
-| 33349abd | 2026-11-04 17:33 | harness-groom | DH-17 | completed | 7m | 1.68M | 1.52M | 0.16M | 39k | $2.25 |
-| 1a225534 | 2026-11-04 17:34 | harness-adjudicate | DH-47 | completed | 1m | 0.27M | 0.25M | 0.02M | 3k | $0.28 |
-| 0626c054 | 2026-11-04 17:35 | harness-groom | DH-43 | completed | 19m | 6.28M | 5.95M | 0.33M | 100k | $5.75 |
-| b1245526 | 2026-11-04 17:40 | harness-adjudicate | DH-22 | completed | 1m | 0.15M | 0.13M | 0.02M | 2k | $0.22 |
-| 7fbb4924 | 2026-11-04 17:40 | harness-groom | DH-55 | completed | 25m | 9.75M | 9.34M | 0.41M | 126k | $7.55 |
-| eeae89c0 | 2026-11-04 17:41 | harness-adjudicate | DH-17 | completed | 1m | 0.12M | 0.10M | 0.02M | 2k | $0.17 |
-| d1c1e734 | 2026-11-04 17:41 | harness-groom | DH-50 | completed | 19m | 7.39M | 7.03M | 0.36M | 106k | $6.30 |
-| 40d5d03b | 2026-11-04 17:55 | harness-groom | DH-43 | completed | 14m | 4.75M | 4.48M | 0.27M | 76k | $4.47 |
-| ecddf2c7 | 2026-11-04 18:03 | harness-adjudicate | DH-50 | completed | 1m | 0.23M | 0.21M | 0.02M | 4k | $0.31 |
-| cdd8be0c | 2026-11-04 18:06 | harness-adjudicate | DH-55 | completed | 2m | 0.50M | 0.47M | 0.03M | 6k | $0.43 |
-| 93f4668f | 2026-11-04 18:06 | harness-groom | DH-56 | completed | 23m | 7.68M | 7.24M | 0.44M | 145k | $7.77 |
-| cd05284a | 2026-11-04 18:06 | harness-groom | DH-62 | completed | 20m | 7.08M | 6.70M | 0.38M | 117k | $6.65 |
-| d0a93f50 | 2026-11-04 18:09 | harness-adjudicate | DH-43 | completed | 1m | 0.19M | 0.17M | 0.02M | 3k | $0.28 |
-| 9d024bdd | 2026-11-04 18:27 | harness-adjudicate | DH-62 | completed | 1m | 0.36M | 0.33M | 0.03M | 6k | $0.39 |
-| a19767b8 | 2026-11-04 18:30 | harness-adjudicate | DH-56 | completed | 1m | 0.36M | 0.33M | 0.03M | 6k | $0.40 |
-| c10e1f0f | 2026-11-04 18:33 | harness-groom | DH-80 | completed | 16m | 5.90M | 5.58M | 0.32M | 88k | $5.33 |
-| 0e667a4f | 2026-11-04 18:33 | harness-groom | DH-85 | completed | 16m | 7.10M | 6.75M | 0.35M | 94k | $5.97 |
-| 6faf0012 | 2026-11-04 18:33 | harness-groom | DH-82 | completed | 9m | 3.02M | 2.78M | 0.23M | 54k | $3.39 |
-| 29e51d36 | 2026-11-04 18:33 | harness-groom | DH-86 | completed | 11m | 4.06M | 3.81M | 0.25M | 61k | $3.90 |
-| c34daa90 | 2026-11-04 18:42 | harness-adjudicate | DH-82 | failed | 1m | 0.20M | 0.19M | 0.02M | 3k | $0.22 |
-| c015ebaf | 2026-11-04 18:42 | harness-groom | DH-87 | completed | 12m | 4.31M | 4.07M | 0.24M | 52k | $3.67 |
-| 2cbf6542 | 2026-11-04 18:44 | harness-groom | DH-68 | completed | 11m | 4.24M | 4.02M | 0.22M | 55k | $3.57 |
-| af6c5e81 | 2026-11-04 18:44 | harness-adjudicate | DH-82 | completed | 1m | 0.11M | 0.10M | 0.02M | 1k | $0.15 |
-| d8115b97 | 2026-11-04 18:44 | harness-adjudicate | DH-86 | completed | 1m | 0.18M | 0.17M | 0.02M | 3k | $0.22 |
-| bfabc802 | 2026-11-04 18:50 | harness-adjudicate | DH-85 | completed | 1m | 0.20M | 0.17M | 0.02M | 3k | $0.27 |
-| f736b594 | 2026-11-04 18:50 | harness-adjudicate | DH-80 | completed | 1m | 0.22M | 0.19M | 0.02M | 4k | $0.30 |
-| c2c35e21 | 2026-11-04 18:54 | harness-adjudicate | DH-87 | completed | 1m | 0.14M | 0.13M | 0.02M | 2k | $0.18 |
-| 8eeab27a | 2026-11-04 18:54 | harness-groom | DH-89 | completed | 6m | 2.09M | 1.95M | 0.14M | 31k | $2.03 |
-| 5f228c53 | 2026-11-04 18:54 | harness-groom | DH-90 | completed | 20m | 4.74M | 4.41M | 0.33M | 112k | $5.65 |
-| d78faf4d | 2026-11-04 18:55 | harness-adjudicate | DH-68 | completed | 1m | 0.13M | 0.12M | 0.01M | 1k | $0.13 |
-| e1e00cf8 | 2026-11-04 19:14 | harness-adjudicate | DH-90 | completed | 1m | 0.15M | 0.13M | 0.02M | 4k | $0.25 |
-| 3c7a4502 | 2026-11-04 19:16 | harness-groom | DH-83 | completed | 11m | 3.67M | 3.41M | 0.26M | 70k | $4.05 |
-| d55ecd18 | 2026-11-04 19:27 | harness-adjudicate | DH-83 | completed | 1m | 0.19M | 0.17M | 0.02M | 3k | $0.26 |
-| 84da2c83 | 2026-11-04 22:31 | harness-groom | DH-68 | completed | 9m | 4.88M | 4.58M | 0.31M | 50k | $4.31 |
-| 22d19583 | 2026-11-04 22:40 | harness-adjudicate | DH-68 | completed | 1m | 0.18M | 0.14M | 0.04M | 2k | $0.38 |
-| 756f2143 | 2026-11-04 22:43 | harness-groom | DH-68 | completed | 4m | 2.14M | 2.02M | 0.12M | 23k | $1.80 |
-| 9f352363 | 2026-11-04 22:48 | harness-task | DH-68 | completed | 15m | 3.12M | 2.86M | 0.25M | 35k | $2.96 |
-| 737be2ad | 2026-11-04 23:38 | harness-groom | DH-70 | completed | 31m | 12.15M | 11.61M | 0.54M | 160k | $9.74 |
-| cc16c63e | 2026-11-04 23:38 | harness-task | DH-8 | completed | 59m | 11.11M | 10.71M | 0.39M | 111k | $7.25 |
-| c053700a | 2026-11-05 00:10 | harness-adjudicate | DH-70 | completed | 2m | 0.20M | 0.16M | 0.05M | 4k | $0.48 |
-| 6d951e42 | 2026-11-05 00:16 | harness-groom | DH-70 | completed | 13m | 6.15M | 5.80M | 0.35M | 67k | $5.18 |
-| 9aed7ea0 | 2026-11-05 00:16 | harness-groom | DH-91 | completed | 13m | 5.58M | 5.28M | 0.30M | 79k | $4.96 |
-| cf0fb3fb | 2026-11-05 00:29 | harness-adjudicate | DH-70 | completed | 1m | 0.15M | 0.13M | 0.02M | 2k | $0.20 |
-| 745e4148 | 2026-11-05 00:30 | harness-adjudicate | DH-91 | completed | 1m | 0.15M | 0.13M | 0.02M | 2k | $0.20 |
-| 5fd435e7 | 2026-11-05 00:45 | harness-groom | DH-75 | completed | 9m | 1.92M | 1.68M | 0.24M | 38k | $1.75 |
-| 059960ff | 2026-11-05 00:45 | harness-task | DH-70 | completed | 15m | 2.70M | 2.51M | 0.19M | 28k | $1.55 |
-| 0cac7791 | 2026-11-05 00:56 | harness-adjudicate | DH-75 | completed | 2m | 0.11M | 0.08M | 0.03M | 2k | – |
-| 0a48d7d4 | 2026-11-05 01:09 | harness-groom | DH-92 | completed | 7m | 2.34M | 2.11M | 0.23M | 24k | $1.45 |
-| fa67d8ea | 2026-11-05 01:09 | harness-task | DH-91 | completed | 26m | 4.17M | 3.91M | 0.26M | 48k | $2.71 |
-| b9a39051 | 2026-11-05 01:16 | harness-adjudicate | DH-92 | completed | 1m | 0.17M | 0.13M | 0.03M | 2k | – |
-| 2395d0ed | 2026-11-05 01:43 | harness-task | DH-92 | completed | 13m | 2.13M | 1.98M | 0.15M | 21k | $1.20 |
-| 6ce21524 | 2026-11-05 02:06 | harness-task | DH-78 | completed | 1h 06m | 12.66M | 12.10M | 0.56M | 108k | $6.43 |
-| c170db27 | 2026-11-05 03:14 | harness-groom | DH-78 | completed | 7m | 2.04M | 1.72M | 0.32M | 23k | $1.54 |
-| 967be0a9 | 2026-11-05 03:21 | harness-adjudicate | DH-78 | completed | 2m | 0.29M | 0.24M | 0.04M | 3k | – |
-| 7ac0223e | 2026-11-05 03:24 | harness-task | DH-78 | completed | 21m | 2.41M | 2.20M | 0.21M | 21k | $1.33 |
-| 4a5421a6 | 2026-11-05 03:53 | harness-groom | DH-93 | completed | 9m | 2.87M | 2.66M | 0.21M | 28k | $1.67 |
-| 3114b5e3 | 2026-11-05 04:03 | harness-adjudicate | DH-93 | completed | 1m | 0.13M | 0.10M | 0.03M | 2k | – |
-| 5870e191 | 2026-11-05 04:05 | harness-task | DH-93 | completed | 18m | 0.94M | 0.82M | 0.12M | 12k | $0.60 |
-| a038432d | 2026-11-05 04:35 | harness-task | DH-79 | completed | 51m | 8.38M | 8.06M | 0.32M | 90k | $4.90 |
-| ff9cb009 | 2026-11-05 05:34 | harness-task | DH-90 | completed | 46m | 3.34M | 3.11M | 0.23M | 44k | $2.25 |
-| 3a2fc241 | 2026-11-05 06:21 | harness-groom | DH-88 | completed | 10m | 1.77M | 1.63M | 0.14M | 29k | $1.52 |
-| 36b07e4c | 2026-11-05 06:33 | harness-task | DH-88 | completed | 35m | 2.83M | 2.65M | 0.18M | 32k | $1.55 |
-| 7837e8e3 | 2026-11-05 07:17 | harness-task | DH-66 | completed | 32m | 9.17M | 8.82M | 0.35M | 75k | $4.87 |
-| 2b0f4256 | 2026-11-05 07:46 | harness-groom | DH-94 | completed | 8m | 1.93M | 1.75M | 0.18M | 25k | $1.48 |
-| 1db5dbf8 | 2026-11-05 07:54 | harness-task | DH-71 | completed | 24m | 3.53M | 3.29M | 0.24M | 45k | $2.42 |
-| 3cc3f45e | 2026-11-05 07:56 | harness-groom | DH-95 | completed | 19m | 7.33M | 6.92M | 0.41M | 78k | $4.15 |
-| 419d69d7 | 2026-11-05 07:56 | harness-groom | DH-39 | cancelled | 56m | – | – | – | – | – |
-| 3986a795 | 2026-11-05 07:59 | harness-groom | DH-39 | completed | 9m | 2.87M | 2.69M | 0.19M | 24k | $1.52 |
-| 307010b1 | 2026-11-05 08:16 | harness-adjudicate | DH-95 | completed | 2m | 0.15M | 0.11M | 0.04M | 2k | – |
-| b1f35163 | 2026-11-05 08:21 | harness-task | DH-39 | completed | 1h 22m | 11.47M | 10.88M | 0.59M | 102k | $5.93 |
-| da26983a | 2026-11-05 08:21 | harness-task | DH-89 | completed | 20m | 1.51M | 1.35M | 0.16M | 21k | $1.11 |
-| d44005d8 | 2026-11-05 08:51 | harness-groom | DH-95 | cancelled | 14m | – | – | – | – | – |
-| 9483fb32 | 2026-11-05 08:53 | harness-groom | DH-96 | completed | 16m | 3.21M | 2.88M | 0.33M | 54k | $2.71 |
-| fcda171f | 2026-11-05 09:06 | harness-groom | DH-95 | completed | 19m | 5.32M | 4.81M | 0.51M | 83k | $3.96 |
-| 9755c423 | 2026-11-05 09:09 | harness-adjudicate | DH-96 | completed | 2m | 0.21M | 0.16M | 0.04M | 3k | – |
-| 53f37c12 | 2026-11-05 09:14 | harness-groom | DH-22 | completed | 14m | 5.72M | 5.48M | 0.24M | 50k | $3.11 |
-| 6e7f54f5 | 2026-11-05 09:26 | harness-adjudicate | DH-95 | completed | 3m | 0.34M | 0.29M | 0.05M | 4k | – |
-| 737fc0e8 | 2026-11-05 09:30 | harness-adjudicate | DH-95 | completed | 2m | 0.16M | 0.12M | 0.04M | 2k | – |
-| 151dbb0f | 2026-11-05 09:33 | harness-groom | DH-98 | completed | 14m | 5.48M | 5.15M | 0.33M | 59k | $3.37 |
-| 96bf9766 | 2026-11-05 09:33 | harness-groom | DH-95 | completed | 13m | 4.38M | 4.05M | 0.32M | 33k | $2.29 |
-| fc1e1ef7 | 2026-11-05 09:43 | harness-adjudicate | DH-39 | completed | 2m | 0.20M | 0.16M | 0.04M | 2k | – |
-| 178ba765 | 2026-11-05 09:46 | harness-task | DH-94 | completed | 25m | 3.15M | 2.92M | 0.23M | 34k | $2.06 |
-| 9b52f581 | 2026-11-05 09:47 | harness-adjudicate | DH-95 | completed | 2m | 0.20M | 0.16M | 0.05M | 2k | – |
-| 8acc299a | 2026-11-05 09:50 | harness-groom | DH-98 | completed | 16m | 5.03M | 4.71M | 0.32M | 59k | $3.17 |
-| dbad5be8 | 2026-11-05 09:51 | harness-groom | DH-99 | completed | 17m | 4.39M | 4.11M | 0.28M | 54k | $2.82 |
-| e0647b21 | 2026-11-05 09:54 | harness-groom | DH-100 | completed | 12m | 2.73M | 2.50M | 0.23M | 42k | $2.18 |
-| 1bfe9937 | 2026-11-05 10:07 | harness-adjudicate | DH-100 | completed | 3m | 0.32M | 0.26M | 0.06M | 3k | – |
-| 08c5c545 | 2026-11-05 10:08 | harness-adjudicate | DH-98 | completed | 2m | 0.27M | 0.23M | 0.04M | 3k | – |
-| 54a2add6 | 2026-11-05 10:09 | harness-groom | DH-99 | completed | 9m | 2.56M | 2.32M | 0.24M | 37k | $1.93 |
-| 43a9f920 | 2026-11-05 10:09 | harness-groom | DH-101 | completed | 10m | 2.41M | 2.11M | 0.31M | 39k | $1.73 |
-| 10d9b3f7 | 2026-11-05 10:18 | harness-adjudicate | DH-99 | completed | 1m | 0.22M | 0.19M | 0.04M | 2k | – |
-| c2ea4d98 | 2026-11-05 10:21 | harness-adjudicate | DH-101 | completed | 2m | 0.26M | 0.21M | 0.04M | 3k | – |
-| 803f135d | 2026-11-05 10:21 | harness-task | DH-95 | completed | 24m | 2.36M | 2.12M | 0.24M | 36k | $1.91 |
-| 924ddad0 | 2026-11-05 10:22 | harness-task | DH-100 | completed | 36m | 4.36M | 4.12M | 0.23M | 53k | $2.77 |
-| 51956dc3 | 2026-11-05 10:59 | harness-task | DH-22 | completed | 28m | 8.25M | 7.94M | 0.31M | 58k | $4.08 |
-| accbeab5 | 2026-11-05 11:05 | harness-task | DH-96 | completed | 59m | 7.99M | 7.62M | 0.37M | 107k | $5.11 |
-| 2f8a673b | 2026-11-05 11:47 | harness-adjudicate | DH-22 | completed | 1m | 0.15M | 0.11M | 0.04M | 2k | – |
-| 99d58411 | 2026-11-05 12:04 | harness-adjudicate | DH-96 | completed | 1m | 0.16M | 0.10M | 0.06M | 2k | – |
-| 31470611 | 2026-11-05 12:20 | harness-task | DH-98 | completed | 1h 04m | 32.40M | 31.77M | 0.63M | 360k | $28.04 |
-| 72a3be1e | 2026-11-05 12:20 | harness-task | DH-19 | failed | 46m | – | – | – | – | $6.14 |
-| 731e99bb | 2026-11-05 13:07 | harness-groom | DH-19 | completed | 22m | – | – | – | – | $13.00 |
-| d51c0289 | 2026-11-05 13:25 | harness-task | DH-53 | failed | 2h 15m | – | – | – | – | $16.86 |
-| 528ccf83 | 2026-11-05 13:26 | harness-task | DH-57 | failed | 58m | 7.16M | 6.88M | 0.28M | 111k | $7.62 |
-| 7e41ac14 | 2026-11-05 13:29 | harness-adjudicate | DH-19 | completed | 6m | 4.21M | 4.13M | 0.08M | 40k | $3.48 |
-| d32cb4c0 | 2026-11-05 13:52 | harness-task | DH-19 | completed | 1h 33m | – | – | – | – | $5.85 |
-| 89e0565a | 2026-11-05 13:54 | harness-groom | DH-102 | completed | 45m | – | – | – | – | $15.64 |
-| e0e96810 | 2026-11-05 13:54 | harness-groom | DH-29 | completed | 52m | – | – | – | – | $20.83 |
-| 07ad52e1 | 2026-11-05 14:28 | harness-groom | DH-103 | completed | 44m | – | – | – | – | $13.80 |
-| aed28745 | 2026-11-05 14:41 | harness-adjudicate | DH-102 | completed | 9m | 0.67M | 0.62M | 0.05M | 17k | $0.97 |
-| 29abd1eb | 2026-11-05 14:49 | harness-adjudicate | DH-29 | completed | 9m | 1.67M | 1.59M | 0.07M | 33k | $1.99 |
-| ac1a3af0 | 2026-11-05 14:54 | harness-task | DH-102 | completed | 1h 18m | – | – | – | – | $20.70 |
-| 681c05b3 | 2026-11-05 15:14 | harness-adjudicate | DH-103 | completed | 7m | 1.76M | 1.69M | 0.07M | 41k | $2.24 |
-| b7300fac | 2026-11-05 15:23 | harness-groom | DH-103 | completed | 23m | – | – | – | – | $12.70 |
-| 235f11c6 | 2026-11-05 15:46 | harness-adjudicate | DH-103 | completed | 5m | 1.61M | 1.54M | 0.07M | 38k | $2.09 |
-| 6361e2be | 2026-11-05 15:54 | harness-task | DH-103 | completed | 1h 10m | – | – | – | – | $13.88 |
-| 20eae541 | 2026-11-05 15:54 | harness-task | DH-46 | completed | 34m | 3.87M | 3.66M | 0.21M | 91k | $5.16 |
-| 88926e75 | 2026-11-05 16:13 | harness-adjudicate | DH-102 | completed | 5m | 1.29M | 1.23M | 0.05M | 17k | $1.29 |
-| 23fe2c48 | 2026-11-05 16:33 | harness-groom | DH-32 | completed | 34m | – | – | – | – | $18.32 |
-| bfc0bc07 | 2026-11-05 16:33 | harness-groom | DH-104 | completed | 33m | – | – | – | – | $19.85 |
-| 89a19252 | 2026-11-05 16:33 | harness-groom | DH-105 | completed | 27m | – | – | – | – | $12.65 |
-| 0ae0dfe6 | 2026-11-05 16:37 | harness-groom | DH-106 | completed | 49m | – | – | – | – | $22.82 |
-| f1c30cdb | 2026-11-05 16:44 | harness-groom | DH-107 | completed | 18m | – | – | – | – | $9.67 |
-| a9802a6a | 2026-11-05 17:03 | harness-adjudicate | DH-107 | completed | 2m | 0.63M | 0.59M | 0.05M | 14k | $0.88 |
-| e90e40ba | 2026-11-05 17:07 | harness-groom | DH-108 | completed | 26m | – | – | – | – | $12.81 |
-| 25be08c0 | 2026-11-05 17:09 | harness-adjudicate | DH-32 | completed | 16m | 4.79M | 4.69M | 0.11M | 66k | $4.55 |
-| c339af90 | 2026-11-05 17:10 | harness-adjudicate | DH-104 | completed | 14m | 4.17M | 4.04M | 0.13M | 77k | $4.58 |
-| 272f67f4 | 2026-11-05 17:10 | harness-adjudicate | DH-105 | completed | 8m | 1.85M | 1.78M | 0.07M | 31k | $2.01 |
-| 455072bb | 2026-11-05 17:11 | harness-groom | DH-109 | failed | 1m | – | – | – | – | – |
-| 9b04775a | 2026-11-05 17:12 | harness-groom | DH-7 | completed | 23m | – | – | – | – | $13.42 |
-| 929213ac | 2026-11-05 17:12 | harness-groom | DH-25 | completed | 44m | – | – | – | – | $24.53 |
-| 1a417cbb | 2026-11-05 17:12 | harness-task | DH-44 | cancelled | 1h 33m | – | – | – | – | – |
-| ed113445 | 2026-11-05 17:13 | harness-task | DH-41 | failed | 1h 31m | 38.45M | 37.69M | 0.75M | 331k | $30.89 |
-| a96282ec | 2026-11-05 17:14 | harness-groom | DH-110 | completed | 41m | – | – | – | – | $29.77 |
-| f0ef3e33 | 2026-11-05 17:18 | harness-groom | DH-111 | completed | 37m | – | – | – | – | $24.99 |
-| 6ec3b51b | 2026-11-05 17:29 | harness-adjudicate | DH-106 | completed | 8m | 5.28M | 5.19M | 0.09M | 64k | $4.65 |
-| 4b61e94f | 2026-11-05 17:34 | harness-groom | DH-109 | completed | 23m | – | – | – | – | $14.78 |
-| 837d1e1d | 2026-11-05 17:56 | harness-adjudicate | DH-110 | completed | 11m | 3.66M | 3.55M | 0.10M | 46k | $3.46 |
-| 01920032 | 2026-11-05 17:57 | harness-adjudicate | DH-111 | completed | 12m | 4.08M | 3.99M | 0.10M | 63k | $4.06 |
-| 12666f74 | 2026-11-05 17:57 | harness-adjudicate | DH-7 | completed | 7m | 1.20M | 1.15M | 0.05M | 21k | $1.36 |
-| f51aa7dd | 2026-11-05 17:58 | harness-adjudicate | DH-25 | completed | 38m | 2.10M | 2.01M | 0.08M | 50k | $2.67 |
-| 949f6ac6 | 2026-11-05 17:58 | harness-groom | DH-112 | completed | 22m | – | – | – | – | $14.14 |
-| 34dcc120 | 2026-11-05 17:59 | harness-adjudicate | DH-108 | completed | 8m | 0.88M | 0.82M | 0.06M | 45k | $1.83 |
-| 17894042 | 2026-11-05 17:59 | harness-adjudicate | DH-109 | completed | 7m | 1.20M | 1.13M | 0.07M | 35k | $1.79 |
-| 88bf588b | 2026-11-05 18:08 | harness-groom | DH-113 | cancelled | 2m | – | – | – | – | – |
-| ecb56501 | 2026-11-05 18:15 | harness-groom | DH-59 | failed | 29m | – | – | – | – | $18.08 |
-| c8f5d15c | 2026-11-05 18:15 | harness-groom | DH-113 | failed | 29m | – | – | – | – | $11.72 |
-| c8fcbe3f | 2026-11-05 18:21 | harness-adjudicate | DH-112 | completed | 3m | 0.95M | 0.89M | 0.06M | 16k | $1.15 |
-| 08e7fd95 | 2026-11-05 18:25 | harness-task | DH-112 | cancelled | 20m | – | – | – | – | – |
-| 759dec50 | 2026-11-05 18:26 | harness-task | DH-23 | failed | 19m | 4.84M | 4.65M | 0.19M | 144k | $6.87 |
-| c6cd6678 | 2026-11-05 18:55 | harness-task | DH-112 | failed | 1h 47m | 6.73M | 6.27M | 0.46M | 53k | $3.29 |
-| 555a0ed8 | 2026-11-05 18:55 | harness-task | DH-23 | completed | 1h 08m | 8.59M | 8.24M | 0.35M | 85k | $5.04 |
-| 65deed28 | 2026-11-05 18:55 | harness-task | DH-44 | failed | 2h 40m | 31.09M | 29.80M | 1.30M | 190k | $16.52 |
-| b7c51cab | 2026-11-05 18:56 | harness-task | DH-41 | completed | 2h 17m | 33.05M | 32.36M | 0.69M | 180k | $13.29 |
-| 354d6df8 | 2026-11-05 20:32 | harness-groom | DH-115 | completed | 17m | 2.67M | 2.33M | 0.34M | 30k | $1.90 |
-| 15124499 | 2026-11-05 21:03 | harness-adjudicate | DH-112 | completed | 0m | – | – | – | – | – |
-| 68a97cca | 2026-11-05 21:14 | harness-adjudicate | DH-41 | completed | 1m | 0.15M | 0.09M | 0.06M | 1k | – |
-| 3883aa67 | 2026-11-05 21:30 | harness-adjudicate | DH-115 | completed | 2m | 0.18M | 0.14M | 0.04M | 1k | – |
-| 674a8454 | 2026-11-05 21:40 | harness-adjudicate | DH-44 | completed | 2m | 0.21M | 0.15M | 0.05M | 3k | – |
-| deed2f76 | 2026-11-05 21:43 | harness-adjudicate | DH-44 | completed | 1m | 0.16M | 0.11M | 0.05M | 1k | – |
-| 9c3497d8 | 2026-11-05 21:48 | harness-selftest | (no task) | completed | 14m | – | – | – | – | – |
-| c43e10bf | 2026-11-05 22:04 | harness-task | DH-7 | completed | 1h 08m | 9.28M | 8.91M | 0.38M | 53k | $4.49 |
-| 3875423d | 2026-11-05 22:04 | harness-task | DH-25 | failed | 2h 42m | 29.44M | 28.96M | 0.47M | 161k | $12.22 |
-| b13ae2c5 | 2026-11-05 22:04 | harness-task | DH-32 | failed | 0m | – | – | – | – | – |
-| e3d7ab96 | 2026-11-05 22:04 | harness-task | DH-43 | failed | 3h 43m | 28.54M | 27.74M | 0.80M | 223k | $12.35 |
-| 9355eeb8 | 2026-11-05 22:05 | harness-task | DH-32 | failed | 2h 39m | 40.98M | 40.10M | 0.88M | 188k | $14.19 |
-| d480cf51 | 2026-11-05 23:58 | harness-groom | DH-121 | completed | 19m | 4.59M | 4.24M | 0.36M | 43k | $2.82 |
-| 6929dc30 | 2026-11-06 00:03 | harness-groom | DH-116 | completed | 34m | 11.53M | 10.80M | 0.73M | 369k | $1.55 |
-| 121ec0cd | 2026-11-06 00:19 | harness-adjudicate | DH-121 | completed | 2m | 0.14M | 0.09M | 0.05M | 2k | – |
-| 88f96a49 | 2026-11-06 00:24 | harness-task | DH-121 | cancelled | 1h 52m | – | – | – | – | – |
-| adb1c24d | 2026-11-06 00:38 | harness-adjudicate | DH-116 | completed | 3m | 0.19M | 0.14M | 0.06M | 3k | – |
-| b417f851 | 2026-11-06 00:39 | harness-groom | DH-118 | completed | 41m | 9.55M | 8.76M | 0.78M | 407k | $1.37 |
-| 5495b752 | 2026-11-06 00:45 | harness-adjudicate | DH-32 | completed | 3m | 0.24M | 0.18M | 0.06M | 4k | – |
-| af2f1ac3 | 2026-11-06 00:49 | harness-task | DH-25 | cancelled | 1h 27m | – | – | – | – | – |
-| de9f99a1 | 2026-11-06 00:50 | harness-adjudicate | DH-32 | completed | 4m | 0.19M | 0.14M | 0.06M | 4k | – |
-| a3490bc5 | 2026-11-06 01:02 | harness-task | DH-32 | cancelled | 1h 14m | – | – | – | – | – |
-| fd7f1e14 | 2026-11-06 01:21 | harness-adjudicate | DH-118 | completed | 3m | 0.18M | 0.13M | 0.05M | 3k | – |
-| 5749f299 | 2026-11-06 01:27 | harness-groom | DH-120 | completed | 44m | 18.21M | 17.46M | 0.75M | 448k | $1.85 |
-| 87d2ffa7 | 2026-11-06 01:50 | harness-adjudicate | DH-43 | completed | 3m | 0.25M | 0.19M | 0.06M | 4k | – |
-| 38ae1ba0 | 2026-11-06 01:55 | harness-task | DH-107 | cancelled | 20m | – | – | – | – | – |
-| 5710f06e | 2026-11-06 02:16 | harness-task | DH-121 | failed | 3h 53m | 17.36M | 16.82M | 0.54M | 234k | $1.36 |
-| 46b479b6 | 2026-11-06 02:17 | harness-task | DH-32 | failed | 3h 18m | 11.86M | 11.41M | 0.45M | 204k | $1.14 |
-| 01bafefa | 2026-11-06 02:17 | harness-adjudicate | DH-120 | completed | 3m | 0.19M | 0.14M | 0.05M | 4k | – |
-| 2f82f946 | 2026-11-06 02:18 | harness-task | DH-25 | failed | 3h 58m | 22.85M | 22.14M | 0.71M | 277k | $2.15 |
-| 1f89c51d | 2026-11-06 02:18 | harness-task | DH-107 | cancelled | 4h 48m | – | – | – | – | – |
-| d31e9483 | 2026-11-06 02:23 | harness-groom | DH-119 | completed | 43m | 10.34M | 9.55M | 0.79M | 410k | $1.41 |
-| 5ffbc842 | 2026-11-06 03:11 | harness-adjudicate | DH-119 | completed | 6m | 0.37M | 0.30M | 0.07M | 5k | – |
-| 461a8198 | 2026-11-06 03:21 | harness-groom | DH-117 | failed | 49m | 8.19M | 7.48M | 0.71M | 414k | $1.19 |
-| 5bdd697a | 2026-11-06 04:16 | harness-groom | DH-117 | completed | 50m | 6.87M | 6.19M | 0.69M | 390k | $1.12 |
-| 57ff061e | 2026-11-06 05:10 | harness-adjudicate | DH-117 | completed | 4m | 0.20M | 0.16M | 0.05M | 4k | – |
-| f6caad54 | 2026-11-06 05:18 | harness-groom | DH-52 | completed | 32m | 12.28M | 11.72M | 0.57M | 350k | $1.42 |
-| 86f2033a | 2026-11-06 05:52 | harness-adjudicate | DH-52 | completed | 3m | 0.27M | 0.18M | 0.09M | 4k | – |
-| 62ed4ffa | 2026-11-06 05:56 | harness-groom | DH-14 | completed | 47m | 24.90M | 23.97M | 0.92M | 548k | $2.54 |
-| 9e4c8252 | 2026-11-06 06:17 | harness-task | DH-25 | cancelled | 49m | – | – | – | – | – |
-| 5f1a3c85 | 2026-11-06 06:44 | harness-adjudicate | DH-14 | completed | 2m | 0.20M | 0.14M | 0.06M | 4k | – |
-| a04730d5 | 2026-11-06 06:47 | harness-groom | DH-59 | failed | 47m | 25.22M | 24.29M | 0.93M | 540k | $2.59 |
-| 1aaa62ae | 2026-11-06 07:08 | harness-groom | DH-124 | completed | 24m | 6.70M | 6.24M | 0.46M | 290k | $0.96 |
-| 52969124 | 2026-11-06 07:32 | harness-adjudicate | DH-124 | completed | 2m | 0.23M | 0.19M | 0.04M | 2k | – |
-| 663497f7 | 2026-11-06 07:35 | harness-task | DH-124 | completed | 50m | 6.60M | 6.07M | 0.53M | 190k | $0.69 |
-| 05d6d43e | 2026-11-06 07:35 | harness-adjudicate | DH-59 | completed | 2m | 0.34M | 0.30M | 0.05M | 4k | – |
-| fd4451da | 2026-11-06 07:39 | harness-groom | DH-59 | failed | 38m | 19.11M | 18.21M | 0.89M | 460k | $2.06 |
-| d6face5b | 2026-11-06 08:26 | harness-adjudicate | DH-124 | completed | 3m | 0.20M | 0.15M | 0.04M | 2k | – |
+| e0494b46 | 2026-11-07 22:02 | harness-selftest | (no task) | failed | 1m | – | – | – | – | – |
+| 09556025 | 2026-11-07 22:27 | harness-task | DH-196 | failed | 0m | – | – | – | – | – |
+| 59957ec5 | 2026-11-07 22:27 | harness-adjudicate | DH-34 | failed | 0m | – | – | – | – | – |
+| 7426ac84 | 2026-11-07 22:27 | harness-adjudicate | DH-11 | failed | 0m | – | – | – | – | – |
+| 907416db | 2026-11-07 22:27 | harness-adjudicate | DH-192 | failed | 0m | – | – | – | – | – |
+| bd5bcb15 | 2026-11-07 22:27 | harness-adjudicate | DH-191 | failed | 0m | – | – | – | – | – |
+| 1b4259f3 | 2026-11-07 22:28 | harness-adjudicate | DH-192 | completed | 5m | 3.85M | 3.77M | 0.08M | 45k | $3.39 |
+| 1bf92031 | 2026-11-07 22:28 | harness-adjudicate | DH-11 | completed | 4m | 1.85M | 1.77M | 0.07M | 39k | $2.23 |
+| 478c3002 | 2026-11-07 22:28 | harness-adjudicate | DH-191 | completed | 3m | 1.32M | 1.26M | 0.06M | 29k | $1.63 |
+| b9fdffd9 | 2026-11-07 22:28 | harness-adjudicate | DH-34 | completed | 6m | 1.95M | 1.87M | 0.08M | 47k | $2.52 |
+| efd60064 | 2026-11-07 22:28 | harness-task | DH-196 | completed | 9m | 3.55M | 3.35M | 0.20M | 74k | $4.51 |
+| 169a607b | 2026-11-07 22:32 | harness-groom | DH-201 | failed | 28m | – | – | – | – | $19.63 |
+| 54334f1c | 2026-11-07 22:37 | harness-groom | DH-30 | cancelled | 45m | – | – | – | – | – |
+| 7b77acd5 | 2026-11-07 22:37 | harness-groom | DH-31 | completed | 21m | – | – | – | – | $15.94 |
+| 8519ae34 | 2026-11-07 22:37 | harness-groom | DH-113 | completed | 1h 07m | – | – | – | – | $23.01 |
+| 8963d461 | 2026-11-07 22:37 | harness-groom | DH-165 | completed | 23m | – | – | – | – | $19.30 |
+| 8c7b7567 | 2026-11-07 22:37 | harness-groom | DH-161 | completed | 19m | – | – | – | – | $18.93 |
+| d1ceb0f0 | 2026-11-07 22:37 | harness-groom | DH-195 | completed | 19m | – | – | – | – | $17.36 |
+| ef05ec26 | 2026-11-07 22:37 | harness-groom | DH-142 | completed | 24m | – | – | – | – | $20.35 |
+| efe76c38 | 2026-11-07 22:37 | harness-groom | DH-164 | completed | 18m | – | – | – | – | $14.70 |
+| 599270d3 | 2026-11-07 22:37 | harness-adjudicate | DH-174 | completed | 5m | 2.33M | 2.26M | 0.07M | 49k | $2.70 |
+| fba5b8f6 | 2026-11-07 22:37 | harness-adjudicate | DH-59 | completed | 2m | 0.90M | 0.84M | 0.06M | 19k | $1.20 |
+| 1663c3ff | 2026-11-07 22:46 | harness-task | DH-51 | failed | 54m | – | – | – | – | – |
+| 2ad7819c | 2026-11-07 22:46 | harness-task | DH-28 | completed | 33m | – | – | – | – | $16.47 |
+| 43ddbfc5 | 2026-11-07 22:46 | harness-task | DH-110 | completed | 50m | – | – | – | – | $25.08 |
+| 84b49d6e | 2026-11-07 22:46 | harness-task | DH-109 | completed | 21m | 13.58M | 13.16M | 0.41M | 178k | $13.10 |
+| df65cec8 | 2026-11-07 22:46 | harness-task | DH-111 | completed | 53m | – | – | – | – | $22.78 |
+| bf77a15a | 2026-11-07 23:49 | harness-selftest | (no task) | completed | 1m | – | – | – | – | – |
+| 26b91f95 | 2026-11-07 23:51 | harness-adjudicate | DH-28 | completed | 1m | 0.11M | 0.08M | 0.03M | 1k | – |
+| 2b9ab3c1 | 2026-11-07 23:53 | harness-adjudicate | DH-113 | completed | 1m | 0.23M | 0.19M | 0.05M | 3k | – |
+| 37c26dea | 2026-11-07 23:53 | harness-adjudicate | DH-164 | completed | 2m | 0.19M | 0.16M | 0.03M | 4k | – |
+| 4277c76a | 2026-11-07 23:53 | harness-adjudicate | DH-165 | completed | 1m | 0.21M | 0.19M | 0.02M | 2k | – |
+| 7da7366f | 2026-11-07 23:53 | harness-adjudicate | DH-142 | completed | 1m | 0.14M | 0.11M | 0.03M | 3k | – |
+| c80873ab | 2026-11-07 23:53 | harness-adjudicate | DH-31 | completed | 1m | 0.18M | 0.13M | 0.05M | 3k | – |
+| 597591a1 | 2026-11-07 23:53 | harness-adjudicate | DH-110 | completed | 1m | 0.10M | 0.06M | 0.03M | 1k | – |
+| 8c5cb254 | 2026-11-07 23:53 | harness-adjudicate | DH-161 | completed | 2m | 0.26M | 0.23M | 0.03M | 4k | – |
+| 95708403 | 2026-11-07 23:53 | harness-adjudicate | DH-174 | completed | 1m | 0.20M | 0.16M | 0.03M | 3k | – |
+| 971e4e4a | 2026-11-07 23:53 | harness-adjudicate | DH-201 | completed | 1m | 0.13M | 0.10M | 0.03M | 2k | – |
+| b67fb711 | 2026-11-07 23:53 | harness-adjudicate | DH-195 | completed | 1m | 0.14M | 0.11M | 0.03M | 2k | – |
+| 3206c7e1 | 2026-11-07 23:55 | harness-groom | DH-206 | completed | 2m | 0.82M | 0.63M | 0.19M | 7k | – |
+| 89d6e928 | 2026-11-07 23:55 | harness-groom | DH-30 | completed | 3m | 0.95M | 0.75M | 0.20M | 10k | – |
+| 107d0d9b | 2026-11-08 00:03 | harness-adjudicate | DH-206 | completed | 1m | 0.08M | 0.07M | 0.01M | 1k | – |
+| 3d926198 | 2026-11-08 00:03 | harness-adjudicate | DH-30 | completed | 1m | 0.19M | 0.16M | 0.04M | 2k | – |
+| 428afbd6 | 2026-11-08 00:03 | harness-adjudicate | DH-162 | completed | 1m | 0.14M | 0.11M | 0.03M | 2k | – |
+| 0a1db509 | 2026-11-08 00:04 | harness-groom | DH-174 | completed | 3m | 1.04M | 0.83M | 0.21M | 7k | – |
+| 9cb8fc13 | 2026-11-08 00:05 | harness-groom | DH-59 | completed | 4m | 1.12M | 0.94M | 0.18M | 10k | – |
+| 4d119c86 | 2026-11-08 00:05 | harness-groom | DH-201 | completed | 4m | 1.45M | 1.26M | 0.18M | 10k | – |
+| c20562c1 | 2026-11-08 00:05 | harness-groom | DH-165 | completed | 4m | 1.18M | 1.00M | 0.18M | 10k | – |
+| 956a9136 | 2026-11-08 00:05 | harness-task | DH-166 | completed | 16m | 1.73M | 1.56M | 0.17M | 7k | – |
+| 64004eb0 | 2026-11-08 00:05 | harness-task | DH-31 | failed | 26m | 7.52M | 7.19M | 0.33M | 25k | – |
+| 7672acf6 | 2026-11-08 00:05 | harness-task | DH-28 | completed | 13m | 1.79M | 1.54M | 0.25M | 7k | – |
+| 89fe4a7d | 2026-11-08 00:05 | harness-task | DH-51 | failed | 32m | 10.38M | 9.89M | 0.49M | 21k | – |
+| 8bf9bce4 | 2026-11-08 00:05 | harness-task | DH-111 | failed | 34m | 13.36M | 12.61M | 0.75M | 20k | – |
+| d81d1fcf | 2026-11-08 00:05 | harness-task | DH-110 | failed | 29m | 6.42M | 5.97M | 0.45M | 15k | – |
+| 630519c0 | 2026-11-08 00:07 | harness-adjudicate | DH-174 | completed | 1m | 0.13M | 0.11M | 0.02M | 2k | – |
+| 9a488d6a | 2026-11-08 00:14 | harness-adjudicate | DH-201 | completed | 1m | 0.12M | 0.09M | 0.02M | 2k | – |
+| 23e3db81 | 2026-11-08 00:14 | harness-adjudicate | DH-59 | completed | 1m | 0.11M | 0.09M | 0.02M | 2k | – |
+| cb5515c8 | 2026-11-08 00:14 | harness-adjudicate | DH-165 | completed | 1m | 0.11M | 0.09M | 0.01M | 1k | – |
+| 9aed4f10 | 2026-11-08 00:15 | harness-task | DH-55 | failed | 27m | 10.79M | 10.23M | 0.56M | 20k | – |
+| 53ee6bcd | 2026-11-08 00:15 | harness-task | DH-162 | failed | 23m | 1.56M | 1.44M | 0.13M | 6k | – |
+| 0e53e3da | 2026-11-08 00:16 | harness-task | DH-30 | failed | 24m | 3.90M | 3.46M | 0.44M | 17k | – |
+| 343884c1 | 2026-11-08 00:16 | harness-task | DH-67 | failed | 20m | 5.69M | 5.18M | 0.51M | 14k | – |
+| 0a595edd | 2026-11-08 00:16 | harness-task | DH-191 | failed | 25m | 5.97M | 5.61M | 0.36M | 24k | – |
+| 1d87e748 | 2026-11-08 00:47 | harness-adjudicate | DH-28 | completed | 1m | 0.14M | 0.11M | 0.03M | 1k | – |
+| 5333917e | 2026-11-08 00:47 | harness-adjudicate | DH-191 | completed | 1m | 0.15M | 0.13M | 0.02M | 1k | – |
+| 81301f11 | 2026-11-08 00:47 | harness-adjudicate | DH-51 | completed | 1m | 0.18M | 0.14M | 0.03M | 2k | – |
+| cdb0330d | 2026-11-08 00:47 | harness-adjudicate | DH-110 | completed | 1m | 0.14M | 0.10M | 0.04M | 2k | – |
+| d0c47e60 | 2026-11-08 00:47 | harness-adjudicate | DH-30 | completed | 1m | 0.20M | 0.18M | 0.03M | 2k | – |
+| de84a1ea | 2026-11-08 00:47 | harness-adjudicate | DH-31 | completed | 1m | 0.12M | 0.09M | 0.02M | 1k | – |
+| 1ec745fa | 2026-11-08 00:47 | harness-adjudicate | DH-67 | completed | 1m | 0.10M | 0.06M | 0.03M | 1k | – |
+| 75028469 | 2026-11-08 00:47 | harness-adjudicate | DH-55 | completed | 1m | 0.14M | 0.11M | 0.03M | 2k | – |
+| f761d54e | 2026-11-08 00:47 | harness-adjudicate | DH-111 | completed | 1m | 0.14M | 0.11M | 0.02M | 2k | – |
+| f371785d | 2026-11-08 01:02 | harness-task | DH-28 | completed | 4m | 0.84M | 0.73M | 0.11M | 4k | – |
+| 9d4567f8 | 2026-11-08 01:02 | harness-task | DH-110 | completed | 18m | 6.02M | 5.65M | 0.37M | 11k | – |
+| 4b7f1a2d | 2026-11-08 01:02 | harness-task | DH-111 | failed | 13m | 3.49M | 3.01M | 0.48M | 10k | – |
+| 5fe46581 | 2026-11-08 01:03 | harness-task | DH-51 | completed | 23m | 9.86M | 9.36M | 0.50M | 17k | – |
+| 4a0d830b | 2026-11-08 01:03 | harness-groom | DH-194 | completed | 5m | 2.01M | 1.74M | 0.27M | 12k | – |
+| 39a39b16 | 2026-11-08 01:03 | harness-groom | DH-205 | completed | 5m | 1.29M | 1.11M | 0.18M | 9k | – |
+| cf68f12b | 2026-11-08 01:03 | harness-groom | DH-207 | completed | 4m | 1.33M | 1.16M | 0.17M | 9k | – |
+| 5c7953f2 | 2026-11-08 01:04 | harness-task | DH-191 | completed | 7m | 1.11M | 0.96M | 0.15M | 5k | – |
+| 21925c41 | 2026-11-08 01:04 | harness-groom | DH-208 | completed | 4m | 0.94M | 0.80M | 0.14M | 7k | – |
+| 8e8190c2 | 2026-11-08 01:04 | harness-task | DH-162 | failed | 17m | 1.18M | 1.06M | 0.12M | 5k | – |
+| 95afab8e | 2026-11-08 01:07 | harness-task | DH-67 | failed | 3m | 0.83M | 0.74M | 0.09M | 4k | – |
+| 4e3fe557 | 2026-11-08 01:09 | harness-adjudicate | DH-194 | completed | 1m | 0.13M | 0.12M | 0.02M | 1k | – |
+| fd27f5cf | 2026-11-08 01:11 | harness-task | DH-31 | completed | 14m | 4.87M | 4.63M | 0.25M | 11k | – |
+| 91cd25e0 | 2026-11-08 01:11 | harness-adjudicate | DH-205 | completed | 1m | 0.14M | 0.12M | 0.02M | 1k | – |
+| e1bdf6c3 | 2026-11-08 01:12 | harness-task | DH-30 | failed | 12m | 2.80M | 2.48M | 0.32M | 16k | – |
+| 792838e2 | 2026-11-08 01:13 | harness-adjudicate | DH-207 | completed | 1m | 0.11M | 0.10M | 0.02M | 2k | – |
+| b5a7f997 | 2026-11-08 01:14 | harness-adjudicate | DH-208 | completed | 1m | 0.08M | 0.05M | 0.04M | 1k | – |
+| f92158f4 | 2026-11-08 01:18 | harness-task | DH-194 | failed | 19m | 11.76M | 11.33M | 0.43M | 33k | – |
+| f74f0d14 | 2026-11-08 01:27 | harness-adjudicate | DH-110 | completed | 1m | 0.11M | 0.09M | 0.02M | 1k | – |
+| 8c5fae5a | 2026-11-08 01:28 | harness-adjudicate | DH-31 | completed | 1m | 0.16M | 0.14M | 0.02M | 1k | – |
+| ad6a9014 | 2026-11-08 01:30 | harness-adjudicate | DH-51 | completed | 1m | 0.13M | 0.11M | 0.03M | 2k | – |
+| f2a4ab50 | 2026-11-08 01:31 | harness-adjudicate | DH-111 | completed | 1m | 0.13M | 0.10M | 0.02M | 1k | – |
+| 727d7981 | 2026-11-08 01:33 | harness-adjudicate | DH-30 | completed | 1m | 0.12M | 0.10M | 0.02M | 1k | – |
+| 90f62828 | 2026-11-08 01:36 | harness-task | DH-110 | failed | 13m | 4.22M | 3.87M | 0.36M | 11k | – |
+| 5abab606 | 2026-11-08 01:36 | harness-task | DH-31 | completed | 5m | 0.96M | 0.87M | 0.10M | 5k | – |
+| 739b1aac | 2026-11-08 01:37 | harness-task | DH-111 | failed | 2m | 0.95M | 0.84M | 0.11M | 4k | – |
+| dd6830dc | 2026-11-08 01:37 | harness-task | DH-30 | failed | 14m | 3.06M | 2.75M | 0.32M | 14k | – |
+| 8929736b | 2026-11-08 01:39 | harness-adjudicate | DH-194 | completed | 1m | 0.14M | 0.11M | 0.03M | 2k | – |
+| 3b149288 | 2026-11-08 01:42 | harness-task | DH-194 | completed | 15m | 5.37M | 5.05M | 0.31M | 13k | – |
+| 5a77c1da | 2026-11-08 01:42 | harness-task | DH-67 | completed | 14m | 2.75M | 2.58M | 0.17M | 7k | – |
+| 315c2109 | 2026-11-08 01:43 | harness-task | DH-162 | failed | 15m | 3.63M | 3.19M | 0.45M | 12k | – |
+| ca515988 | 2026-11-08 01:49 | harness-task | DH-55 | failed | 11m | 4.50M | 4.13M | 0.37M | 14k | – |
+| cda05d9e | 2026-11-08 01:53 | harness-adjudicate | DH-110 | completed | 1m | 0.13M | 0.11M | 0.02M | 2k | – |
+| 6900b8b3 | 2026-11-08 01:55 | harness-adjudicate | DH-30 | completed | 1m | 0.13M | 0.11M | 0.02M | 2k | – |
+| 89d876e7 | 2026-11-08 02:03 | harness-adjudicate | DH-194 | completed | 1m | 0.09M | 0.07M | 0.02M | 1k | – |
+| a9db64ec | 2026-11-08 02:04 | harness-adjudicate | DH-162 | completed | 1m | 0.12M | 0.09M | 0.03M | 1k | – |
+| a374a5bb | 2026-11-08 02:06 | harness-task | DH-30 | failed | 13m | 2.29M | 2.14M | 0.15M | 10k | – |
+| 34da8c51 | 2026-11-08 02:07 | harness-task | DH-111 | failed | 13m | 2.04M | 1.91M | 0.12M | 7k | – |
+| 069a9c76 | 2026-11-08 02:09 | harness-task | DH-51 | completed | 13m | 3.35M | 3.12M | 0.23M | 11k | – |
+| 98e4fcd8 | 2026-11-08 02:09 | harness-task | DH-206 | failed | 16m | 5.90M | 5.75M | 0.16M | 14k | – |
+| 0caa182f | 2026-11-08 02:09 | harness-task | DH-208 | failed | 13m | 4.02M | 3.74M | 0.28M | 20k | – |
+| 6b7085cf | 2026-11-08 02:23 | harness-groom | DH-30 | completed | 5m | 1.46M | 1.20M | 0.26M | 11k | – |
+| 1cc04eb9 | 2026-11-08 02:24 | harness-task | DH-110 | completed | 8m | 2.53M | 2.28M | 0.25M | 8k | – |
+| 9ca2a41b | 2026-11-08 02:24 | harness-task | DH-162 | completed | 6m | 1.48M | 1.25M | 0.23M | 8k | – |
+| bf348b45 | 2026-11-08 02:26 | harness-adjudicate | DH-51 | completed | 1m | 0.13M | 0.11M | 0.02M | 1k | – |
+| f1191ed0 | 2026-11-08 02:28 | harness-adjudicate | DH-208 | completed | 1m | 0.17M | 0.13M | 0.04M | 2k | – |
+| 33b97f69 | 2026-11-08 02:30 | harness-task | DH-51 | completed | 8m | 2.61M | 2.38M | 0.23M | 9k | – |
+| b3e9064c | 2026-11-08 02:31 | harness-task | DH-208 | failed | 11m | 3.11M | 2.80M | 0.31M | 14k | – |
+| abdffc0f | 2026-11-08 02:31 | harness-task | DH-206 | failed | 16m | 3.92M | 3.81M | 0.11M | 10k | – |
+| 0b46dd98 | 2026-11-08 02:32 | harness-adjudicate | DH-30 | completed | 1m | 0.12M | 0.10M | 0.02M | 1k | – |
+| 6966ac89 | 2026-11-08 02:34 | harness-adjudicate | DH-110 | completed | 1m | 0.09M | 0.07M | 0.02M | 1k | – |
+| 88d1b674 | 2026-11-08 02:36 | harness-adjudicate | DH-162 | completed | 1m | 0.11M | 0.09M | 0.02M | 1k | – |
+| 91710095 | 2026-11-08 02:38 | harness-task | DH-110 | completed | 12m | 2.89M | 2.64M | 0.25M | 9k | – |
+| 58557d65 | 2026-11-08 02:38 | harness-task | DH-162 | completed | 20m | 5.92M | 5.59M | 0.33M | 14k | – |
+| cc6fd834 | 2026-11-08 02:40 | harness-adjudicate | DH-55 | completed | 1m | 0.14M | 0.11M | 0.03M | 2k | – |
+| 72f0b068 | 2026-11-08 02:43 | harness-task | DH-55 | failed | 12m | 2.93M | 2.59M | 0.34M | 11k | – |
+| bbae8f94 | 2026-11-08 02:49 | harness-adjudicate | DH-51 | completed | 1m | 0.13M | 0.11M | 0.03M | 1k | – |
+| 9bcfcb8a | 2026-11-08 02:50 | harness-adjudicate | DH-208 | completed | 1m | 0.14M | 0.11M | 0.03M | 2k | – |
+| 0c7ac001 | 2026-11-08 02:50 | harness-task | DH-206 | failed | 15m | 1.49M | 1.38M | 0.11M | 5k | – |
+| d8c4ed90 | 2026-11-08 02:51 | harness-task | DH-51 | failed | 23m | 6.95M | 6.52M | 0.42M | 17k | – |
+| 58352f81 | 2026-11-08 02:51 | harness-task | DH-208 | failed | 16m | 3.00M | 2.74M | 0.26M | 11k | – |
+| 5ac034ab | 2026-11-08 02:55 | harness-task | DH-194 | completed | 13m | 2.84M | 2.62M | 0.21M | 10k | – |
+| 4fa59edd | 2026-11-08 03:01 | harness-adjudicate | DH-110 | completed | 1m | 0.16M | 0.14M | 0.02M | 1k | – |
+| 94e7b9cf | 2026-11-08 03:02 | harness-adjudicate | DH-162 | completed | 1m | 0.14M | 0.11M | 0.03M | 2k | – |
+| 67f2fe1c | 2026-11-08 03:03 | harness-task | DH-30 | failed | 33m | 2.40M | 2.28M | 0.12M | 11k | – |
+| 4c3a0245 | 2026-11-08 03:04 | harness-task | DH-110 | failed | 4m | 1.41M | 1.30M | 0.11M | 5k | – |
+| b2f65fab | 2026-11-08 03:04 | harness-task | DH-162 | completed | 28m | 3.87M | 3.58M | 0.28M | 10k | – |
+| c15da46b | 2026-11-08 03:06 | harness-task | DH-206 | failed | 29m | 2.06M | 1.94M | 0.12M | 6k | – |
+| 6ef8f30f | 2026-11-08 03:08 | harness-adjudicate | DH-208 | completed | 1m | 0.10M | 0.06M | 0.04M | 1k | – |
+| 3d021ea0 | 2026-11-08 03:09 | harness-task | DH-110 | completed | 21m | 3.99M | 3.78M | 0.22M | 12k | – |
+| 65491456 | 2026-11-08 03:10 | harness-adjudicate | DH-55 | completed | 2m | 0.24M | 0.22M | 0.02M | 3k | – |
+| 92c933f2 | 2026-11-08 03:10 | harness-task | DH-208 | failed | 22m | 2.21M | 1.99M | 0.22M | 10k | – |
+| 30e94446 | 2026-11-08 03:10 | harness-adjudicate | DH-194 | completed | 1m | 0.09M | 0.07M | 0.02M | 1k | – |
+| 18b3f12f | 2026-11-08 03:13 | harness-task | DH-194 | completed | 41m | 7.95M | 7.52M | 0.43M | 20k | – |
+| 32a90aa0 | 2026-11-08 03:14 | harness-task | DH-55 | failed | 27m | 5.87M | 5.50M | 0.37M | 18k | – |
+| 7682b751 | 2026-11-08 03:15 | harness-adjudicate | DH-51 | completed | 1m | 0.10M | 0.08M | 0.03M | 2k | – |
+| bc411139 | 2026-11-08 03:18 | harness-task | DH-51 | failed | 23m | 3.52M | 3.32M | 0.20M | 9k | – |
+| 07339b94 | 2026-11-08 03:33 | harness-adjudicate | DH-208 | completed | 1m | 0.10M | 0.07M | 0.02M | 1k | – |
+| 149910fc | 2026-11-08 03:34 | harness-adjudicate | DH-162 | completed | 1m | 0.10M | 0.07M | 0.02M | 1k | – |
+| 90fc3d93 | 2026-11-08 03:34 | harness-task | DH-208 | failed | 7m | 0.82M | 0.75M | 0.07M | 4k | – |
+| 9347a0ec | 2026-11-08 03:36 | harness-task | DH-162 | completed | 7m | 1.00M | 0.87M | 0.12M | 5k | – |
+| 970c20d8 | 2026-11-08 03:36 | harness-task | DH-206 | failed | 20m | 2.87M | 2.64M | 0.23M | 9k | – |
+| 9e4557eb | 2026-11-08 03:37 | harness-task | DH-30 | failed | 22m | 3.19M | 3.07M | 0.12M | 13k | – |
+| 8ce4f39b | 2026-11-08 03:41 | harness-adjudicate | DH-55 | completed | 1m | 0.10M | 0.08M | 0.02M | 3k | – |
+| 688c1310 | 2026-11-08 03:41 | harness-adjudicate | DH-51 | completed | 1m | 0.10M | 0.07M | 0.02M | 1k | – |
+| ed2dadd4 | 2026-11-08 03:42 | harness-task | DH-208 | completed | 15m | 1.83M | 1.60M | 0.23M | 9k | – |
+| ed33910c | 2026-11-08 03:43 | harness-task | DH-55 | failed | 22m | 6.29M | 5.86M | 0.43M | 17k | – |
+| 18e287e3 | 2026-11-08 03:44 | harness-task | DH-51 | failed | 17m | 3.14M | 2.93M | 0.21M | 9k | – |
+| bd059a87 | 2026-11-08 03:55 | harness-adjudicate | DH-194 | completed | 1m | 0.12M | 0.09M | 0.04M | 2k | – |
+| a81d316c | 2026-11-08 03:57 | harness-task | DH-206 | failed | 19m | 4.64M | 4.50M | 0.14M | 10k | – |
+| 595efac4 | 2026-11-08 03:58 | harness-task | DH-194 | completed | 13m | 2.64M | 2.42M | 0.23M | 11k | – |
+| e703731f | 2026-11-08 04:00 | harness-task | DH-30 | failed | 17m | 2.84M | 2.71M | 0.13M | 10k | – |
+| 9046ee73 | 2026-11-08 04:02 | harness-adjudicate | DH-51 | completed | 1m | 0.12M | 0.09M | 0.02M | 1k | – |
+| 55e1f5c2 | 2026-11-08 04:04 | harness-task | DH-51 | completed | 17m | 5.51M | 5.19M | 0.32M | 14k | – |
+| 4d3fdbe9 | 2026-11-08 04:06 | harness-adjudicate | DH-55 | completed | 1m | 0.17M | 0.14M | 0.03M | 3k | – |
+| 162663ea | 2026-11-08 04:09 | harness-task | DH-55 | failed | 11m | 2.33M | 1.96M | 0.37M | 10k | – |
+| fe7c190d | 2026-11-08 04:11 | harness-adjudicate | DH-194 | completed | 1m | 0.13M | 0.10M | 0.02M | 1k | – |
+| 9f42b66f | 2026-11-08 04:13 | harness-task | DH-194 | failed | 12m | 5.13M | 4.61M | 0.52M | 14k | – |
+| 0d6ba315 | 2026-11-08 04:20 | harness-task | DH-162 | completed | 10m | 3.15M | 2.97M | 0.18M | 11k | – |
+| 8c0ef273 | 2026-11-08 04:20 | harness-adjudicate | DH-55 | completed | 1m | 0.14M | 0.11M | 0.03M | 2k | – |
+| 3f3e7155 | 2026-11-08 04:21 | harness-groom | DH-213 | completed | 4m | 1.08M | 0.88M | 0.20M | 10k | – |
+| b9ecd75e | 2026-11-08 04:22 | harness-groom | DH-214 | completed | 5m | 1.85M | 1.62M | 0.23M | 13k | – |
+| 0161e153 | 2026-11-08 04:22 | harness-groom | DH-215 | completed | 6m | 1.36M | 1.14M | 0.22M | 14k | – |
+| 0686029c | 2026-11-08 04:22 | harness-groom | DH-216 | failed | 6m | 1.32M | 1.11M | 0.21M | 12k | – |
+| 42c2aec5 | 2026-11-08 04:23 | harness-task | DH-55 | failed | 7m | 1.77M | 1.38M | 0.39M | 8k | – |
+| 3d1d3771 | 2026-11-08 04:26 | harness-adjudicate | DH-194 | completed | 1m | 0.12M | 0.10M | 0.02M | 2k | – |
+| 265730ca | 2026-11-08 04:26 | harness-adjudicate | DH-51 | completed | 1m | 0.10M | 0.08M | 0.03M | 1k | – |
+| a7a8e9bf | 2026-11-08 04:27 | harness-adjudicate | DH-208 | completed | 1m | 0.13M | 0.10M | 0.02M | 1k | – |
+| 93db709f | 2026-11-08 04:28 | harness-task | DH-206 | completed | 13m | 4.31M | 3.94M | 0.37M | 13k | – |
+| 074bde8e | 2026-11-08 04:28 | harness-task | DH-51 | failed | 18m | 4.04M | 3.56M | 0.48M | 11k | – |
+| 5fe878a0 | 2026-11-08 04:29 | harness-adjudicate | DH-213 | completed | 1m | 0.18M | 0.16M | 0.02M | 2k | – |
+| f35b41c9 | 2026-11-08 04:29 | harness-task | DH-194 | failed | 20m | 3.53M | 3.40M | 0.13M | 12k | – |
+| a696a9e0 | 2026-11-08 04:29 | harness-task | DH-208 | failed | 14m | 2.67M | 2.38M | 0.29M | 12k | – |
+| 2875e59f | 2026-11-08 04:30 | harness-adjudicate | DH-214 | completed | 1m | 0.18M | 0.15M | 0.03M | 2k | – |
+| 291d1fa3 | 2026-11-08 04:33 | harness-adjudicate | DH-215 | completed | 1m | 0.16M | 0.14M | 0.02M | 2k | – |
+| b1f861db | 2026-11-08 04:35 | harness-adjudicate | DH-216 | completed | 1m | 0.15M | 0.12M | 0.03M | 2k | – |
+| 1f037a6b | 2026-11-08 04:37 | harness-groom | DH-216 | completed | 6m | 1.63M | 1.37M | 0.26M | 15k | – |
+| 5586ec9e | 2026-11-08 04:39 | harness-task | DH-213 | completed | 19m | 8.09M | 7.58M | 0.51M | 22k | – |
+| e2c21e19 | 2026-11-08 04:40 | harness-task | DH-52 | failed | 19m | 6.48M | 6.19M | 0.30M | 18k | – |
+| 38657b5e | 2026-11-08 04:42 | harness-groom | DH-3 | completed | 4m | 1.04M | 0.89M | 0.15M | 7k | – |
+| d57bf2bb | 2026-11-08 04:42 | harness-adjudicate | DH-206 | completed | 1m | 0.11M | 0.09M | 0.02M | 1k | – |
+| 073f9f0e | 2026-11-08 04:42 | harness-groom | DH-11 | failed | 6m | 1.77M | 1.49M | 0.28M | 15k | – |
+| 920f09fc | 2026-11-08 04:43 | harness-groom | DH-30 | completed | 3m | 0.89M | 0.75M | 0.13M | 8k | – |
+| 4cb1caca | 2026-11-08 04:44 | harness-adjudicate | DH-208 | completed | 1m | 0.10M | 0.08M | 0.02M | 1k | – |
+| dd53a9ed | 2026-11-08 04:44 | harness-adjudicate | DH-216 | completed | 1m | 0.14M | 0.12M | 0.02M | 1k | – |
+| e11b4e8f | 2026-11-08 04:45 | harness-task | DH-206 | completed | 19m | 5.61M | 5.36M | 0.25M | 15k | – |
+| 723b2a9c | 2026-11-08 04:46 | harness-groom | DH-34 | failed | 3m | 0.90M | 0.78M | 0.12M | 6k | – |
+| cf88eba4 | 2026-11-08 04:47 | harness-task | DH-208 | completed | 6m | 0.83M | 0.71M | 0.12M | 4k | – |
+| 36f2b4c2 | 2026-11-08 04:47 | harness-groom | DH-42 | failed | 7m | 1.58M | 1.32M | 0.25M | 16k | – |
+| cc97128f | 2026-11-08 04:47 | harness-adjudicate | DH-51 | completed | 1m | 0.24M | 0.21M | 0.03M | 2k | – |
+| 9da434a8 | 2026-11-08 04:49 | harness-adjudicate | DH-11 | completed | 1m | 0.18M | 0.15M | 0.03M | 2k | – |
+| cabb5360 | 2026-11-08 04:50 | harness-task | DH-51 | failed | 2m | 0.85M | 0.75M | 0.10M | 4k | – |
+| 36d87876 | 2026-11-08 04:51 | harness-task | DH-181 | completed | 18m | 3.51M | 3.31M | 0.21M | 16k | – |
+| 52baf0e8 | 2026-11-08 04:51 | harness-groom | DH-11 | failed | 2m | 0.46M | 0.36M | 0.10M | 4k | – |
+| 2f9eb21f | 2026-11-08 04:52 | harness-groom | DH-53 | completed | 5m | 1.99M | 1.70M | 0.29M | 13k | – |
+| ab65e31e | 2026-11-08 04:52 | harness-groom | DH-34 | completed | 4m | 1.22M | 1.06M | 0.16M | 10k | – |
+| eb634ce8 | 2026-11-08 04:53 | harness-task | DH-51 | failed | 18m | 2.89M | 2.73M | 0.16M | 8k | – |
+| 42cad46b | 2026-11-08 04:54 | harness-groom | DH-73 | completed | 3m | 0.94M | 0.81M | 0.13M | 7k | – |
+| e2f1ac0d | 2026-11-08 04:54 | harness-task | DH-194 | failed | 16m | 4.17M | 3.99M | 0.18M | 10k | – |
+| db2f7e06 | 2026-11-08 04:55 | harness-adjudicate | DH-42 | completed | 2m | 0.12M | 0.10M | 0.02M | 3k | – |
+| 14e212bf | 2026-11-08 04:58 | harness-adjudicate | DH-34 | completed | 1m | 0.12M | 0.10M | 0.02M | 2k | – |
+| c4444986 | 2026-11-08 04:58 | harness-groom | DH-42 | failed | 6m | 1.32M | 1.08M | 0.24M | 13k | – |
+| f794e095 | 2026-11-08 04:59 | harness-adjudicate | DH-213 | completed | 1m | 0.13M | 0.11M | 0.03M | 2k | – |
+| 9ec1df80 | 2026-11-08 05:00 | harness-adjudicate | DH-53 | completed | 2m | 0.14M | 0.11M | 0.02M | 2k | – |
+| cd804950 | 2026-11-08 05:01 | harness-adjudicate | DH-52 | completed | 1m | 0.16M | 0.13M | 0.02M | 1k | – |
+| 0ed2122c | 2026-11-08 05:02 | harness-task | DH-213 | failed | 12m | 3.28M | 3.03M | 0.25M | 12k | – |
+| 11ee3f41 | 2026-11-08 05:03 | harness-adjudicate | DH-73 | completed | 1m | 0.14M | 0.12M | 0.02M | 1k | – |
+| 291db454 | 2026-11-08 05:03 | harness-task | DH-52 | failed | 16m | 3.88M | 3.50M | 0.38M | 14k | – |
+| 1359b277 | 2026-11-08 05:04 | harness-adjudicate | DH-206 | completed | 1m | 0.12M | 0.10M | 0.02M | 1k | – |
+| b6a360af | 2026-11-08 05:05 | harness-groom | DH-219 | completed | 4m | 1.09M | 0.93M | 0.17M | 9k | – |
+| 6b15d856 | 2026-11-08 05:05 | harness-groom | DH-220 | failed | 4m | 1.23M | 1.05M | 0.18M | 9k | – |
+| 336de28f | 2026-11-08 05:05 | harness-groom | DH-221 | completed | 4m | 1.13M | 0.98M | 0.16M | 8k | – |
+| f52ab07a | 2026-11-08 05:05 | harness-groom | DH-222 | completed | 4m | 1.10M | 0.93M | 0.17M | 9k | – |
+| e9c2741e | 2026-11-08 05:05 | harness-groom | DH-171 | completed | 4m | 0.96M | 0.79M | 0.17M | 7k | – |
+| 0a9f71fe | 2026-11-08 05:05 | harness-adjudicate | DH-42 | completed | 1m | 0.15M | 0.12M | 0.02M | 2k | – |
+| 497e3b51 | 2026-11-08 05:05 | harness-groom | DH-53 | completed | 4m | 1.37M | 1.19M | 0.18M | 9k | – |
+| f6e94a4a | 2026-11-08 05:07 | harness-groom | DH-173 | completed | 5m | 1.83M | 1.54M | 0.29M | 11k | – |
+| e6c9fa01 | 2026-11-08 05:08 | harness-groom | DH-73 | completed | 2m | 0.35M | 0.28M | 0.07M | 3k | – |
+| 7951c43b | 2026-11-08 05:08 | harness-groom | DH-176 | completed | 2m | 0.45M | 0.40M | 0.05M | 4k | – |
+| 0ad140f9 | 2026-11-08 05:08 | harness-task | DH-206 | completed | 7m | 1.43M | 1.33M | 0.11M | 7k | – |
+| a8f9b75d | 2026-11-08 05:08 | harness-groom | DH-42 | failed | 5m | 1.53M | 1.27M | 0.26M | 13k | – |
+| 26ea821c | 2026-11-08 05:09 | harness-adjudicate | DH-219 | completed | 1m | 0.13M | 0.11M | 0.03M | 2k | – |
+| 23874151 | 2026-11-08 05:10 | harness-adjudicate | DH-181 | completed | 1m | 0.13M | 0.11M | 0.02M | 1k | – |
+| 574d4f32 | 2026-11-08 05:11 | harness-task | DH-194 | completed | 6m | 1.73M | 1.59M | 0.14M | 9k | – |
+| d053e5ba | 2026-11-08 05:11 | harness-adjudicate | DH-222 | completed | 1m | 0.17M | 0.14M | 0.03M | 2k | – |
+| a32781f4 | 2026-11-08 05:13 | harness-task | DH-51 | failed | 13m | – | – | – | – | – |
+| fc5d6d56 | 2026-11-08 05:13 | harness-adjudicate | DH-221 | completed | 1m | 0.11M | 0.09M | 0.02M | 1k | – |
+| 15d63e81 | 2026-11-08 05:13 | harness-groom | DH-171 | completed | 3m | 0.85M | 0.73M | 0.12M | 7k | – |
+| 9ad285f4 | 2026-11-08 05:13 | harness-task | DH-181 | failed | 11m | 3.63M | 3.34M | 0.29M | 13k | – |
+| 43a02bfc | 2026-11-08 05:14 | harness-adjudicate | DH-213 | completed | 1m | 0.10M | 0.07M | 0.02M | 1k | – |
+| a6528a14 | 2026-11-08 05:14 | harness-adjudicate | DH-42 | completed | 1m | 0.20M | 0.17M | 0.03M | 3k | – |
+| b2663336 | 2026-11-08 05:14 | harness-adjudicate | DH-220 | completed | 1m | 0.11M | 0.09M | 0.02M | 2k | – |
+| 146d441a | 2026-11-08 05:16 | harness-adjudicate | DH-53 | completed | 1m | 0.13M | 0.10M | 0.03M | 2k | – |
+| be646a24 | 2026-11-08 05:16 | harness-groom | DH-220 | completed | 4m | 0.96M | 0.81M | 0.15M | 7k | – |
+| 5e9df047 | 2026-11-08 05:16 | harness-task | DH-213 | completed | 9m | 2.31M | 2.10M | 0.20M | 9k | – |
+| 722db838 | 2026-11-08 05:17 | harness-groom | DH-42 | completed | 4m | 1.03M | 0.85M | 0.18M | 10k | – |
+| d55f4be0 | 2026-11-08 05:18 | harness-adjudicate | DH-173 | completed | 1m | 0.14M | 0.11M | 0.03M | 2k | – |
+| 6736a7e3 | 2026-11-08 05:20 | harness-adjudicate | DH-52 | completed | 1m | 0.21M | 0.18M | 0.03M | 2k | – |
+| 1d56c15d | 2026-11-08 05:21 | harness-adjudicate | DH-220 | completed | 1m | 0.10M | 0.09M | 0.01M | 1k | – |
+| ca4dd7ab | 2026-11-08 05:21 | harness-groom | DH-190 | completed | 3m | 0.84M | 0.72M | 0.12M | 7k | – |
+| f087c1be | 2026-11-08 05:22 | harness-adjudicate | DH-42 | completed | 1m | 0.16M | 0.13M | 0.02M | 2k | – |
+| 739fcc59 | 2026-11-08 05:22 | harness-task | DH-52 | failed | 5m | – | – | – | – | – |
+| 6f0b2745 | 2026-11-08 05:22 | harness-groom | DH-192 | completed | 5m | 1.54M | 1.28M | 0.26M | 12k | – |
+| e7a681bd | 2026-11-08 05:22 | harness-groom | DH-173 | completed | 3m | 0.92M | 0.76M | 0.16M | 7k | – |
+| c7553c90 | 2026-11-08 05:23 | harness-groom | DH-10 | failed | 5m | 1.75M | 1.50M | 0.26M | 13k | – |
+| 015ed42c | 2026-11-08 05:23 | harness-groom | DH-221 | completed | 3m | 0.96M | 0.79M | 0.17M | 7k | – |
+| 60725b73 | 2026-11-08 05:24 | harness-groom | DH-222 | completed | 3m | 0.83M | 0.67M | 0.16M | 7k | – |
+| ee7afb0f | 2026-11-08 05:25 | harness-adjudicate | DH-190 | completed | 1m | 0.20M | 0.17M | 0.03M | 2k | – |
+| c51b1ccd | 2026-11-08 05:25 | harness-task | DH-34 | failed | 3m | – | – | – | – | – |
+| 92c61e14 | 2026-11-08 05:25 | harness-adjudicate | DH-181 | completed | 1m | 0.13M | 0.11M | 0.02M | 1k | – |
+| 168d1bab | 2026-11-08 05:27 | harness-adjudicate | DH-173 | completed | 1m | 0.13M | 0.09M | 0.04M | 2k | – |
+| 9c10bd70 | 2026-11-08 05:28 | harness-adjudicate | DH-222 | completed | 1m | 0.18M | 0.16M | 0.02M | 1k | – |
+| 91bb1ab2 | 2026-11-08 05:30 | harness-adjudicate | DH-192 | completed | 1m | 0.13M | 0.11M | 0.02M | 2k | – |
+| c6690553 | 2026-11-08 05:31 | harness-adjudicate | DH-10 | completed | 1m | 0.16M | 0.13M | 0.02M | 2k | – |
+| 9c720cfa | 2026-11-08 05:33 | harness-groom | DH-10 | failed | 4m | 1.52M | 1.27M | 0.25M | 12k | – |
+| 3ac08164 | 2026-11-08 05:37 | harness-adjudicate | DH-10 | completed | 1m | 0.10M | 0.08M | 0.02M | 3k | – |
+| 162f67ef | 2026-11-08 05:49 | harness-groom | DH-223 | completed | 3m | 1.05M | 0.91M | 0.14M | 7k | – |
+| 6dfe238e | 2026-11-08 05:53 | harness-adjudicate | DH-223 | completed | 1m | 0.16M | 0.14M | 0.02M | 2k | – |
+| 6cb01a70 | 2026-11-08 05:55 | harness-task | DH-223 | failed | 14m | 7.28M | 6.81M | 0.47M | 21k | – |
+| b2af6768 | 2026-11-08 06:10 | harness-adjudicate | DH-223 | completed | 1m | 0.10M | 0.07M | 0.02M | 1k | – |
+| 00f96c32 | 2026-11-08 06:11 | harness-task | DH-223 | failed | 7m | 2.34M | 2.06M | 0.28M | 12k | – |
+| 2f33ae12 | 2026-11-08 06:19 | harness-adjudicate | DH-223 | completed | 1m | 0.09M | 0.07M | 0.02M | 1k | – |
+| a32e57a6 | 2026-11-08 06:21 | harness-task | DH-223 | failed | 6m | 1.79M | 1.63M | 0.16M | 9k | – |
+| de773be5 | 2026-11-08 06:27 | harness-adjudicate | DH-223 | completed | 0m | 0.08M | 0.06M | 0.02M | 1k | – |
+| 5c2e464d | 2026-11-08 06:29 | harness-task | DH-223 | completed | 4m | 0.86M | 0.77M | 0.10M | 5k | – |
+| 8e853118 | 2026-11-08 06:37 | harness-selftest | (no task) | failed | 1m | – | – | – | – | – |
+| 0d902f1d | 2026-11-08 06:39 | harness-selftest | (no task) | failed | 2m | – | – | – | – | – |
+| 397b1ff6 | 2026-11-08 06:44 | harness-selftest | (no task) | completed | 1m | – | – | – | – | – |
+| 6dfcd442 | 2026-11-08 06:46 | harness-adjudicate | DH-213 | completed | 1m | 0.23M | 0.20M | 0.02M | 2k | – |
+| 5ab1e712 | 2026-11-08 06:47 | harness-task | DH-213 | completed | 4m | 0.93M | 0.80M | 0.13M | 4k | – |
+| 401ef758 | 2026-11-08 06:48 | harness-task | DH-181 | completed | 11m | 1.62M | 1.39M | 0.23M | 8k | – |
+| a16876d4 | 2026-11-08 06:48 | harness-task | DH-52 | completed | 8m | 1.36M | 1.22M | 0.13M | 6k | – |
+| 7408238d | 2026-11-08 06:48 | harness-task | DH-34 | failed | 7m | 1.19M | 0.96M | 0.22M | 6k | – |
+| 252291de | 2026-11-08 06:49 | harness-task | DH-51 | failed | 19m | 2.72M | 2.58M | 0.14M | 9k | – |
+| ba7fefa9 | 2026-11-08 06:50 | harness-task | DH-208 | completed | 7m | 1.26M | 1.10M | 0.16M | 6k | – |
+| e8f7a3a9 | 2026-11-08 06:52 | harness-groom | DH-192 | completed | 4m | 1.36M | 1.18M | 0.18M | 9k | – |
+| 5c353d43 | 2026-11-08 06:52 | harness-groom | DH-10 | completed | 3m | 1.13M | 0.96M | 0.17M | 8k | – |
+| c8cbba73 | 2026-11-08 06:54 | harness-groom | DH-224 | completed | 4m | 1.19M | 1.02M | 0.17M | 8k | – |
+| 5ec16187 | 2026-11-08 06:56 | harness-adjudicate | DH-10 | completed | 1m | 0.17M | 0.15M | 0.02M | 1k | – |
+| 4373e574 | 2026-11-08 06:57 | harness-task | DH-52 | failed | 2m | 0.92M | 0.79M | 0.13M | 5k | – |
+| 8f32910b | 2026-11-08 06:57 | harness-adjudicate | DH-34 | completed | 1m | 0.09M | 0.07M | 0.02M | 1k | – |
+| 5f854a4f | 2026-11-08 06:58 | harness-adjudicate | DH-192 | completed | 1m | 0.13M | 0.11M | 0.02M | 1k | – |
+| c8d076fa | 2026-11-08 06:58 | harness-task | DH-208 | completed | 6m | 1.10M | 0.96M | 0.13M | 5k | – |
+| 071e8a02 | 2026-11-08 06:59 | harness-task | DH-34 | failed | 5m | 0.77M | 0.64M | 0.13M | 5k | – |
+| 6c904550 | 2026-11-08 06:59 | harness-adjudicate | DH-181 | completed | 1m | 0.13M | 0.11M | 0.02M | 1k | – |
+| 4820b68b | 2026-11-08 06:59 | harness-adjudicate | DH-224 | completed | 1m | 0.12M | 0.10M | 0.02M | 1k | – |
+| 293e59d1 | 2026-11-08 07:00 | harness-task | DH-52 | completed | 10m | 1.56M | 1.41M | 0.15M | 7k | – |
+| 221fba1c | 2026-11-08 07:01 | harness-groom | DH-13 | completed | 3m | 0.99M | 0.85M | 0.14M | 6k | – |
+| 69f926c5 | 2026-11-08 07:02 | harness-groom | DH-25 | completed | 4m | 1.11M | 0.94M | 0.17M | 9k | – |
+| d53301a3 | 2026-11-08 07:02 | harness-groom | DH-192 | completed | 3m | 1.00M | 0.83M | 0.17M | 7k | – |
+| d9906221 | 2026-11-08 07:02 | harness-groom | DH-65 | completed | 5m | 1.81M | 1.59M | 0.21M | 11k | – |
+| f6635576 | 2026-11-08 07:02 | harness-task | DH-181 | completed | 10m | 2.10M | 1.84M | 0.26M | 8k | – |
+| 5798275a | 2026-11-08 07:04 | harness-adjudicate | DH-34 | completed | 1m | 0.13M | 0.10M | 0.02M | 1k | – |
+| f663be52 | 2026-11-08 07:05 | harness-adjudicate | DH-13 | completed | 1m | 0.09M | 0.06M | 0.03M | 1k | – |
+| 5bd3aacb | 2026-11-08 07:06 | harness-task | DH-208 | completed | 6m | 0.87M | 0.74M | 0.14M | 5k | – |
+| cfc339c3 | 2026-11-08 07:06 | harness-task | DH-34 | failed | 2m | 0.73M | 0.65M | 0.08M | 3k | – |
+| 1866efd6 | 2026-11-08 07:07 | harness-adjudicate | DH-192 | completed | 1m | 0.19M | 0.17M | 0.02M | 2k | – |
+| 7edd98f3 | 2026-11-08 07:09 | harness-adjudicate | DH-25 | completed | 1m | 0.22M | 0.20M | 0.02M | 2k | – |
+| bce9e8e3 | 2026-11-08 07:09 | harness-task | DH-51 | failed | 14m | 3.28M | 3.12M | 0.16M | 9k | – |
+| bd95df17 | 2026-11-08 07:10 | harness-task | DH-34 | failed | 6m | 0.77M | 0.67M | 0.10M | 5k | – |
+| 7e2bc1be | 2026-11-08 07:11 | harness-adjudicate | DH-65 | completed | 1m | 0.09M | 0.07M | 0.02M | 1k | – |
+| 19dfb2b4 | 2026-11-08 07:11 | harness-groom | DH-123 | completed | 5m | 1.84M | 1.57M | 0.27M | 11k | – |
+| cae2856e | 2026-11-08 07:13 | harness-groom | DH-125 | completed | 4m | 1.23M | 1.04M | 0.19M | 8k | – |
+| ade6659d | 2026-11-08 07:13 | harness-task | DH-208 | completed | 7m | 1.03M | 0.88M | 0.15M | 5k | – |
+| 4a8c192d | 2026-11-08 07:13 | harness-groom | DH-127 | completed | 3m | 0.94M | 0.77M | 0.17M | 8k | – |
+| 9eae7c24 | 2026-11-08 07:13 | harness-task | DH-181 | completed | 7m | 1.21M | 1.08M | 0.13M | 6k | – |
+| bfe550bb | 2026-11-08 07:16 | harness-adjudicate | DH-123 | completed | 1m | 0.15M | 0.13M | 0.02M | 2k | – |
+| 8235f9b9 | 2026-11-08 07:18 | harness-adjudicate | DH-125 | completed | 1m | 0.16M | 0.14M | 0.02M | 2k | – |
+| bdb6e996 | 2026-11-08 07:20 | harness-adjudicate | DH-127 | completed | 1m | 0.09M | 0.08M | 0.02M | 2k | – |
+| eb51850c | 2026-11-08 07:21 | harness-task | DH-181 | completed | 5m | 1.40M | 1.28M | 0.12M | 8k | – |
+| 081898c2 | 2026-11-08 07:22 | harness-groom | DH-128 | completed | 3m | 1.10M | 0.94M | 0.16M | 7k | – |
+| fb874f00 | 2026-11-08 07:22 | harness-groom | DH-129 | completed | 3m | 0.95M | 0.76M | 0.19M | 6k | – |
+| 185084bf | 2026-11-08 07:22 | harness-groom | DH-132 | completed | 4m | 1.57M | 1.25M | 0.32M | 10k | – |
+| 61f8981c | 2026-11-08 07:25 | harness-task | DH-51 | failed | 3m | – | – | – | – | – |
+| c3141c72 | 2026-11-08 07:25 | harness-adjudicate | DH-128 | completed | 1m | 0.11M | 0.10M | 0.02M | 2k | – |
+| 2da26348 | 2026-11-08 07:26 | harness-adjudicate | DH-129 | completed | 1m | 0.11M | 0.09M | 0.01M | 1k | – |
+| 6181f86a | 2026-11-08 07:28 | harness-adjudicate | DH-132 | failed | 0m | – | – | – | – | – |
+| bf01f394 | 2026-11-08 07:29 | harness-groom | DH-236 | completed | 3m | 0.87M | 0.71M | 0.16M | 7k | – |
+| bca6178a | 2026-11-08 07:30 | harness-groom | DH-192 | completed | 3m | 1.12M | 0.95M | 0.17M | 8k | – |
+| ca130fb9 | 2026-11-08 07:30 | harness-task | DH-214 | failed | 8m | 1.67M | 1.39M | 0.28M | 9k | – |
+| 51d54c2d | 2026-11-08 07:31 | harness-groom | DH-236 | completed | 5m | 1.52M | 1.29M | 0.23M | 10k | – |
+| 122f802f | 2026-11-08 07:31 | harness-task | DH-181 | completed | 16m | 4.11M | 3.77M | 0.34M | 13k | – |
+| f7db542e | 2026-11-08 07:31 | harness-groom | DH-25 | completed | 4m | 1.20M | 1.00M | 0.20M | 9k | – |
+| 8d9a0a73 | 2026-11-08 07:31 | harness-adjudicate | DH-34 | completed | 1m | 0.13M | 0.09M | 0.04M | 1k | – |
+| 37f60855 | 2026-11-08 07:32 | harness-task | DH-10 | failed | 14m | 2.08M | 1.81M | 0.27M | 11k | – |
+| d02694f4 | 2026-11-08 07:33 | harness-adjudicate | DH-236 | completed | 1m | 0.08M | 0.07M | 0.01M | 1k | – |
+| f388328f | 2026-11-08 07:33 | harness-task | DH-51 | failed | 32m | 7.33M | 7.14M | 0.19M | 14k | – |
+| aaa59946 | 2026-11-08 07:33 | harness-task | DH-34 | failed | 11m | 0.97M | 0.80M | 0.17M | 6k | – |
+| 9a78f82c | 2026-11-08 07:33 | harness-task | DH-208 | completed | 9m | 0.90M | 0.77M | 0.13M | 5k | – |
+| 269f632a | 2026-11-08 07:34 | harness-adjudicate | DH-192 | completed | 1m | 0.15M | 0.13M | 0.02M | 2k | – |
+| fc8265af | 2026-11-08 07:35 | harness-task | DH-236 | completed | 17m | 4.64M | 4.41M | 0.23M | 13k | – |
+| 3fceb9ba | 2026-11-08 07:37 | harness-adjudicate | DH-25 | completed | 1m | 0.14M | 0.12M | 0.02M | 2k | – |
+| 3a43ff01 | 2026-11-08 07:39 | harness-adjudicate | DH-214 | completed | 1m | 0.09M | 0.07M | 0.02M | 1k | – |
+| 67cd2ab7 | 2026-11-08 07:39 | harness-groom | DH-132 | completed | 5m | 1.56M | 1.32M | 0.24M | 9k | – |
+| b368189d | 2026-11-08 07:39 | harness-groom | DH-236 | completed | 3m | 0.86M | 0.69M | 0.16M | 6k | – |
+| 6a6f83af | 2026-11-08 07:40 | harness-groom | DH-135 | completed | 7m | 1.77M | 1.47M | 0.29M | 13k | – |
+| f926bc15 | 2026-11-08 07:42 | harness-task | DH-214 | failed | 18m | 2.14M | 1.82M | 0.32M | 11k | – |
+| fefe78b3 | 2026-11-08 07:43 | harness-adjudicate | DH-236 | completed | 1m | 0.15M | 0.13M | 0.02M | 2k | – |
+| b497be5a | 2026-11-08 07:44 | harness-adjudicate | DH-208 | completed | 1m | 0.09M | 0.07M | 0.02M | 1k | – |
+| 34117625 | 2026-11-08 07:45 | harness-adjudicate | DH-34 | completed | 1m | 0.13M | 0.10M | 0.02M | 1k | – |
+| 3e3a8945 | 2026-11-08 07:46 | harness-adjudicate | DH-132 | completed | 1m | 0.12M | 0.10M | 0.02M | 1k | – |
+| 50e90856 | 2026-11-08 07:46 | harness-task | DH-208 | completed | 5m | 0.64M | 0.54M | 0.10M | 4k | – |
+| 28fd34af | 2026-11-08 07:47 | harness-adjudicate | DH-10 | completed | 1m | 0.09M | 0.07M | 0.02M | 1k | – |
+| d252603b | 2026-11-08 07:47 | harness-task | DH-34 | failed | 2m | 0.59M | 0.52M | 0.07M | 3k | – |
+| 46865535 | 2026-11-08 07:48 | harness-adjudicate | DH-181 | completed | 1m | 0.09M | 0.07M | 0.02M | 1k | – |
+| 17e74202 | 2026-11-08 07:48 | harness-adjudicate | DH-135 | completed | 1m | 0.12M | 0.10M | 0.02M | 2k | – |
+| d691840a | 2026-11-08 07:48 | harness-groom | DH-137 | completed | 3m | 0.79M | 0.66M | 0.13M | 6k | – |
+| 2eac6490 | 2026-11-08 07:50 | harness-task | DH-10 | failed | 16m | 3.07M | 2.73M | 0.34M | 12k | – |
+| f96ef11b | 2026-11-08 07:50 | harness-groom | DH-140 | completed | 4m | 1.09M | 0.88M | 0.21M | 8k | – |
+| 1f829d6d | 2026-11-08 07:51 | harness-task | DH-181 | completed | 20m | 2.97M | 2.67M | 0.30M | 11k | – |
+| acf49cae | 2026-11-08 07:51 | harness-groom | DH-144 | completed | 2m | 0.52M | 0.45M | 0.07M | 4k | – |
+| c172a222 | 2026-11-08 07:51 | harness-task | DH-34 | failed | 12m | 1.02M | 0.80M | 0.23M | 7k | – |
+| 83e5fb9a | 2026-11-08 07:52 | harness-adjudicate | DH-137 | completed | 1m | 0.13M | 0.11M | 0.01M | 1k | – |
+| 3f6660ee | 2026-11-08 07:54 | harness-groom | DH-146 | completed | 3m | 0.86M | 0.70M | 0.16M | 6k | – |
+| 3cafa80b | 2026-11-08 07:55 | harness-task | DH-236 | failed | 26m | – | – | – | – | – |
+| bf9ece56 | 2026-11-08 07:55 | harness-groom | DH-148 | completed | 5m | 0.93M | 0.76M | 0.17M | 8k | – |
+| 7e4ab9c6 | 2026-11-08 07:55 | harness-adjudicate | DH-140 | completed | 1m | 0.13M | 0.11M | 0.02M | 1k | – |
+| d7f22f19 | 2026-11-08 07:58 | harness-groom | DH-150 | completed | 4m | 0.80M | 0.65M | 0.16M | 7k | – |
+| 6232aa7b | 2026-11-08 07:58 | harness-adjudicate | DH-146 | completed | 2m | 0.11M | 0.09M | 0.02M | 1k | – |
+| 972c1707 | 2026-11-08 08:01 | harness-adjudicate | DH-214 | completed | 1m | 0.09M | 0.07M | 0.03M | 1k | – |
+| a71cba80 | 2026-11-08 08:01 | harness-adjudicate | DH-148 | completed | 1m | 0.13M | 0.11M | 0.02M | 3k | – |
+| e5bacf42 | 2026-11-08 08:04 | harness-task | DH-214 | failed | 13m | 2.65M | 2.32M | 0.33M | 13k | – |
+| 6fcc3ff9 | 2026-11-08 08:04 | harness-adjudicate | DH-150 | completed | 1m | 0.11M | 0.09M | 0.02M | 1k | – |
+| d0253c50 | 2026-11-08 08:04 | harness-adjudicate | DH-34 | completed | 1m | 0.10M | 0.07M | 0.02M | 1k | – |
+| f03da46e | 2026-11-08 08:04 | harness-groom | DH-184 | completed | 3m | 0.78M | 0.62M | 0.16M | 7k | – |
+| 8e073ac7 | 2026-11-08 08:06 | harness-task | DH-51 | failed | 4m | 1.22M | 1.11M | 0.11M | 5k | – |
+| 3f633ea2 | 2026-11-08 08:06 | harness-task | DH-236 | completed | 8m | 1.47M | 1.35M | 0.12M | 6k | – |
+| 10ffd343 | 2026-11-08 08:06 | harness-groom | DH-146 | completed | 2m | 0.46M | 0.38M | 0.08M | 4k | – |
+| d8cbec62 | 2026-11-08 08:06 | harness-groom | DH-186 | completed | 4m | 0.91M | 0.76M | 0.15M | 7k | – |
+| 23caee41 | 2026-11-08 08:06 | harness-task | DH-34 | failed | 9m | 0.99M | 0.79M | 0.20M | 6k | – |
+| 9dac3be0 | 2026-11-08 08:06 | harness-groom | DH-188 | completed | 4m | 0.73M | 0.62M | 0.11M | 7k | – |
+| a37efa00 | 2026-11-08 08:07 | harness-adjudicate | DH-10 | completed | 1m | 0.15M | 0.12M | 0.03M | 1k | – |
+| d57c16be | 2026-11-08 08:08 | harness-adjudicate | DH-184 | completed | 2m | 0.20M | 0.18M | 0.02M | 2k | – |
+| b6cbc244 | 2026-11-08 08:09 | harness-task | DH-10 | cancelled | 11m | – | – | – | – | – |
+| ecb62a1d | 2026-11-08 08:11 | harness-adjudicate | DH-186 | completed | 1m | 0.20M | 0.17M | 0.03M | 1k | – |
+| e51271b8 | 2026-11-08 08:11 | harness-task | DH-51 | failed | 9m | – | – | – | – | – |
+| 2d0d977c | 2026-11-08 08:11 | harness-adjudicate | DH-181 | completed | 1m | 0.16M | 0.14M | 0.02M | 1k | – |
+| 830759a1 | 2026-11-08 08:13 | harness-adjudicate | DH-188 | completed | 1m | 0.16M | 0.14M | 0.02M | 1k | – |
+| 7cefa467 | 2026-11-08 08:15 | harness-groom | DH-189 | completed | 3m | 0.90M | 0.77M | 0.13M | 8k | – |
+| 2776665a | 2026-11-08 08:15 | harness-groom | DH-193 | completed | 2m | 0.53M | 0.47M | 0.07M | 4k | – |
+| b671d180 | 2026-11-08 08:15 | harness-task | DH-181 | failed | 5m | – | – | – | – | – |
+| f26c8462 | 2026-11-08 08:15 | harness-groom | DH-198 | completed | 2m | 0.45M | 0.39M | 0.06M | 4k | – |
+| 0505fb45 | 2026-11-08 08:17 | harness-adjudicate | DH-214 | completed | 1m | 0.08M | 0.06M | 0.02M | 1k | – |
+| 0d804de4 | 2026-11-08 08:18 | harness-groom | DH-199 | failed | 2m | – | – | – | – | – |
+| 36adf73e | 2026-11-08 08:19 | harness-groom | DH-200 | failed | 1m | – | – | – | – | – |
+| 62aafb70 | 2026-11-08 08:19 | harness-adjudicate | DH-189 | completed | 1m | 0.16M | 0.14M | 0.02M | 2k | – |
+| fb9e8ba9 | 2026-11-08 08:19 | harness-task | DH-214 | failed | 1m | – | – | – | – | – |
+| c844fc32 | 2026-11-08 08:21 | harness-selftest | (no task) | failed | 0m | – | – | – | – | – |
+| ae716750 | 2026-11-08 08:22 | harness-selftest | (no task) | failed | 0m | – | – | – | – | – |
 
 <!-- hb:costs:end -->
 

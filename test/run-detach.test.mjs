@@ -1,0 +1,247 @@
+// hb run --detach: the launch is confirmed from Archon's own record, the run and its supervisor outlive the command, the
+// supervisor enforces the spend limit, and a launch that is not confirmed fails with one reason and no retry.
+import { after, beforeEach, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { TEST_TMP } from './temp-root.mjs';
+import { standInSource } from './archon-stand-in.mjs';
+import { branchName, supervisionOf } from '../src/archon.mjs';
+import { launchDetached } from '../src/detach.mjs';
+import { endTree } from '../components/backlog/lib/process-tree.mjs';
+
+const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
+const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-detach-'));
+const home = path.join(root, 'home');
+const p = path.join(root, 'project');
+const STATE = path.join(root, 'state');
+const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
+const plat = `${process.platform}-${process.arch}`;
+const PIPE = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(root)}-${process.pid}` : path.join(root, 'ipc');
+const HELLO_GRANDCHILD = `require('net').connect(${JSON.stringify(PIPE)}).write(JSON.stringify({ role: 'grandchild', pid: process.pid }) + '\\n'); setTimeout(() => process.exit(), 120000);`;
+// Short timings: the supervisor writes every 100 ms and the confirmation polls every 50 ms.
+const FAST = { confirmMs: 20000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 5000 };
+
+fs.mkdirSync(path.dirname(bin), { recursive: true });
+fs.copyFileSync(process.execPath, bin);
+fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
+fs.mkdirSync(STATE, { recursive: true });
+spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
+fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
+fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
+fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-selftest': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+const shim = path.join(root, 'shim.cjs');
+fs.writeFileSync(shim, standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD }));
+const previous = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS'].map((k) => [k, process.env[k]]));
+Object.assign(process.env, { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` });
+after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+
+const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
+const calls = (sub) => {
+  const f = path.join(STATE, 'argv.jsonl');
+  const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  return sub ? all.filter((a) => a[0] === sub) : all;
+};
+// EPERM means a process exists that this one may not signal; only ESRCH means it is gone.
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+const runsLines = () => (fs.existsSync(path.join(p, '.harness/runs.jsonl')) ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Polls a condition the code reaches on its own; the limit only turns a missing event into a failure. It is generous
+// because the stand-in Archon starts in about a second on Windows and several suite files share the machine.
+async function until(check, what, ms = 60000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = check();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(50);
+  }
+}
+
+// The stand-in run says hello on PIPE and stays alive until its connection is closed or it is killed.
+const peers = [];
+const server = net.createServer((sock) => {
+  let buf = '';
+  sock.on('error', () => {});
+  sock.on('data', (d) => {
+    if (buf === null || !(buf += d).includes('\n')) return;
+    peers.push({ ...JSON.parse(buf), sock });
+    buf = null;
+  });
+});
+await new Promise((r) => server.listen(PIPE, r));
+after(() => server.close());
+const peer = (role) => until(() => peers.find((x) => x.role === role && !x.taken), `the stand-in ${role}`).then((x) => { x.taken = true; return x; });
+
+// Everything a test starts is ended at its end, so no process or folder is left behind.
+const started = [];
+const cleanup = async () => {
+  // The pids the stand-in wrote to STATE are ended too, so a case that fails before it finds them still leaves nothing.
+  for (const name of fs.existsSync(STATE) ? fs.readdirSync(STATE) : []) if (name.endsWith('.pid')) started.push(Number(fs.readFileSync(path.join(STATE, name), 'utf8')));
+  for (const pid of started.splice(0)) await endTree(pid);
+  for (const x of peers) x.sock.destroy();
+  peers.length = 0;
+  await sleep(100);
+  fs.rmSync(STATE, { recursive: true, force: true });
+  fs.mkdirSync(STATE, { recursive: true });
+  fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: [] }));
+  fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
+  const dir = path.join(p, '.harness');
+  if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir)) if (f.startsWith('last-run-')) fs.rmSync(path.join(dir, f), { force: true });
+};
+beforeEach(cleanup);
+
+const launch = (workflow = 'harness-selftest', opts = {}) => launchDetached(p, workflow, 'x', { noWorktree: true, actor: 'claude:test', timing: FAST, ...opts });
+
+describe('hb run --detach starts a run that outlives its command', () => {
+  // Processes this file starts are ended before the folder is removed; Windows will not remove a folder in use.
+  after(cleanup);
+  test('the run id is confirmed from Archon, and the run and its supervisor go on after the launch returns', async () => {
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const { run, launch: id, log, wait } = r.started;
+    const { supervisorPid } = r;
+    assert.equal(typeof supervisorPid, 'number', 'the launch names its supervisor');
+    started.push(supervisorPid);
+    assert.equal(run, UUID);
+    assert.equal(wait, `hb run --wait ${UUID} --as claude:test`);
+    assert.ok(fs.existsSync(log) && path.basename(log).startsWith('last-run-'), log);
+    const line = runsLines().find((l) => l.launch === id);
+    assert.equal(line.run, UUID);
+    assert.equal(line.workflow, 'harness-selftest');
+    assert.equal(line.host, os.hostname());
+    const { pid } = await peer('run');
+    started.push(pid);
+    assert.ok(alive(pid), 'the run is still going after the launch returned');
+    assert.ok(alive(supervisorPid), `the supervisor is still going; log:
+${fs.readFileSync(log, 'utf8')}`);
+    assert.equal(calls('run')[0][1], 'harness-selftest');
+    assert.deepEqual(calls('run')[0].slice(-2), ['--no-worktree', 'x']);
+    assert.match(fs.readFileSync(log, 'utf8'), /heartbeat [0-9a-f]{24} /);
+    // The wait sees a real launch as supervised, which needs the launch line to name the log the supervisor writes to.
+    await until(() => supervisionOf(p, UUID).spendEnforced, 'a spend check line');
+    assert.equal(supervisionOf(p, UUID).state, 'supervised');
+  });
+
+  test('a launch Archon exits without naming a run fails with the reason, the log and no retry', async () => {
+    flag('print.none', 'run.completes');
+    const r = await launch();
+    assert.match(r.error, /^Archon exited before naming a run; the run may have started; log: .*last-run-/);
+    assert.equal(calls('run').length, 1, 'nothing is retried');
+    assert.equal(r.started, undefined);
+  });
+
+  test('a launch that is not confirmed within the deadline fails with one reason and cancels nothing', async () => {
+    flag('print.none');
+    const r = await launch('harness-selftest', { timing: { ...FAST, confirmMs: 1500 } });
+    assert.match(r.error, /^no confirmation within 60 seconds; the run may have started; log: /);
+    started.push(r.supervisorPid);
+    // The stand-in is started by the supervisor after the deadline in this test, so its run is awaited first.
+    const { pid } = await peer('run');
+    started.push(pid);
+    assert.equal(calls('run').length, 1);
+    assert.equal(calls('cancel').length, 0);
+    assert.ok(alive(pid), 'the run that was not confirmed is left alone');
+  });
+
+  test('a run that names another workflow is reported as a different workflow, not confirmed', async () => {
+    flag('name.other');
+    const r = await launch();
+    started.push(r.supervisorPid);
+    assert.match(r.error, /^the run named is a different workflow \(harness-other, not harness-selftest\)/);
+    const { pid } = await peer('run');
+    started.push(pid);
+  });
+
+  test('the supervisor stops a detached run at its spend limit after the launch has returned, with the reason in runs.jsonl', async () => {
+    flag('spend.over');
+    const r = await launch();
+    started.push(r.supervisorPid);
+    const stop = await until(() => runsLines().find((l) => l.stopped), 'the spend stop line');
+    assert.equal(stop.run, UUID);
+    assert.match(stop.stopped, /^run limit \$40\.00 of \$30\.00 reached/);
+    await until(() => calls('cancel').length > 0, 'Archon cancel');
+    // Windows keeps a process's id readable while a handle to it is open, so the supervisor's end is seen in its log:
+    // after the cancel line it writes no more heartbeats.
+    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('cancelled after its spend stop'), 'the cancel line');
+    const size = fs.statSync(r.started.log).size;
+    await sleep(400);
+    assert.equal(fs.statSync(r.started.log).size, size, 'the supervisor has exited: no heartbeat follows the cancel');
+  });
+});
+
+// The pid a stand-in process wrote to its file in STATE: a bounded wait, so a missing pid fails the case.
+const pidOf = async (name) => Number(await until(() => { const file = path.join(STATE, name); return fs.existsSync(file) && fs.readFileSync(file, 'utf8'); }, `the pid in ${name}`, 10000));
+
+test('the spend stop of a detached run leaves neither its stand-in Archon nor a grandchild running', async (t) => {
+  t.after(cleanup);
+  flag('spend.over', 'grandchild.tree', 'grandchild.resists');
+  const r = await launch();
+  started.push(r.supervisorPid);
+  assert.ok(r.started, JSON.stringify(r));
+  const run = await pidOf('run.pid');
+  const grandchild = await pidOf('grandchild.pid');
+  await until(() => runsLines().find((l) => l.stopped), 'the spend stop line');
+  await until(() => !alive(run), 'the stand-in Archon to end');
+  await until(() => !alive(grandchild), 'the grandchild to end');
+});
+
+test('a spend read that a descendant keeps open ends at its timeout, so a later read still enforces the limit', async (t) => {
+  t.after(cleanup);
+  flag('spend.over', 'spend.hang', 'spend.grandchild');
+  const r = await launch();
+  started.push(r.supervisorPid);
+  assert.ok(r.started, JSON.stringify(r));
+  // The grandchild comes from the first read, which hangs; once its pid is known, the later reads answer.
+  await pidOf('spend-grandchild.pid');
+  fs.rmSync(path.join(STATE, 'spend.hang'));
+  fs.rmSync(path.join(STATE, 'spend.grandchild'));
+  await until(() => runsLines().find((l) => l.stopped), 'the spend stop line after the hung read ends');
+});
+
+describe('branch names and supervision', () => {
+  test('two launches in one millisecond get their own branch names, still ending in digits', () => {
+    const a = branchName('harness-task', 1700000000000, 4100);
+    const b = branchName('harness-task', 1700000000000, 4200);
+    assert.notEqual(a, b);
+    for (const name of [a, b]) assert.match(name, /^hb\/[a-z][a-z0-9-]*-\d+$/);
+  });
+
+  const write = (lines) => {
+    const dir = fs.mkdtempSync(path.join(TEST_TMP, 'supervision-'));
+    fs.mkdirSync(path.join(dir, '.harness'));
+    fs.writeFileSync(path.join(dir, '.harness/runs.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    return dir;
+  };
+  const now = Date.parse('2026-11-06T12:00:00.000Z');
+  const launchLine = (over = {}) => ({ launch: 'L1', run: UUID, workflow: 'harness-selftest', host: os.hostname(), token: 'tok1', log: '', at: '2026-11-06T11:59:00.000Z', ...over });
+
+  test('a heartbeat of another token does not count, and a stopped supervisor is unsupervised', () => {
+    const log = path.join(TEST_TMP, `sup-${process.pid}-${Date.now()}.log`);
+    fs.writeFileSync(log, `heartbeat other-token ${new Date(now).toISOString()}\nspend other-token ${new Date(now).toISOString()}\n`);
+    const dir = write([launchLine({ log })]);
+    const s = supervisionOf(dir, UUID, { now });
+    assert.equal(s.state, 'unsupervised');
+    assert.equal(s.spendEnforced, false);
+    fs.appendFileSync(log, `heartbeat tok1 ${new Date(now - 200000).toISOString()}\n`);
+    assert.equal(supervisionOf(dir, UUID, { now }).state, 'unsupervised', 'a heartbeat older than 90 s is not a live supervisor');
+  });
+
+  test('a fresh heartbeat with an old spend check is supervised but its spend limit is not enforced', () => {
+    const log = path.join(TEST_TMP, `sup2-${process.pid}-${Date.now()}.log`);
+    fs.writeFileSync(log, `spend tok1 ${new Date(now - 200000).toISOString()}\nheartbeat tok1 ${new Date(now).toISOString()}\n`);
+    const dir = write([launchLine({ log })]);
+    assert.deepEqual(supervisionOf(dir, UUID, { now }), { state: 'supervised', spendEnforced: false, reason: null });
+    fs.appendFileSync(log, `spend tok1 ${new Date(now).toISOString()}\n`);
+    assert.equal(supervisionOf(dir, UUID, { now }).spendEnforced, true);
+  });
+
+  test('a launch from another host is supervision unknown, and a run with no launch line is unsupervised', () => {
+    const dir = write([launchLine({ host: 'another-host' })]);
+    assert.equal(supervisionOf(dir, UUID, { now }).state, 'unknown');
+    assert.equal(supervisionOf(write([]), UUID, { now }).state, 'unsupervised');
+  });
+});

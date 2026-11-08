@@ -12,7 +12,7 @@ import { readJson, treeHash, writeFile, writeJson } from '../src/util.mjs';
 const A = 'rel-a-1.0.0';
 const B = 'rel-b-1.0.0';
 const tool = { version: 'test', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } };
-const sh = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+const sh = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 let base;
 let baseline;
 let n = 0;
@@ -80,7 +80,7 @@ function world({ provenance = { release: A } } = {}) {
   if (provenance) writeJson(path.join(artifacts, 'provenance.json'), provenance);
   const detailFile = path.join(root, 'detail.json');
   const shim = path.join(root, 'archon.cjs');
-  writeFile(shim, `process.stdout.write(require('fs').readFileSync(${JSON.stringify(detailFile)}, 'utf8')); process.exit(0);`);
+  writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detailFile)}, 'utf8')); process.exit(0);`);
   const detail = {
     working_path: wt, transcript_path: path.join(root, 'logs/run.jsonl'), checkout_baseline: { commit: baseline },
     status: 'completed', completed_at: 'now', nodes: [done],
@@ -128,7 +128,7 @@ test('a reused skill changed after activation is reported as reused, not as a su
   const w = world();
   writeFile(path.join(process.env.HB_HOME, '.agents/skills/shared/SKILL.md'), 'changed\n');
   const r = w.verify();
-  assert.ok(r.problems.includes('reused skill changed: agents:shared'));
+  assert.ok(r.problems.includes('reused skill .agents/skills/shared: your own copy changed or is missing; run hb apply'));
   assert.ok(!r.problems.some((x) => x.startsWith('surface changed in run: .agents/skills/shared')));
 });
 

@@ -1,0 +1,341 @@
+// The round-aware gate commands, run for real in a temporary git repository, with stdout and stderr read apart.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { readJson, writeJson } from '../src/util.mjs';
+
+const repoRoot = path.resolve(import.meta.dirname, '..');
+const GATE = path.join(repoRoot, 'components/workflows/.shared/gate.mjs');
+const page = (n) => String(n).padStart(2, '0');
+const tmp = (p) => fs.mkdtempSync(path.join(TEST_TMP, p));
+const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
+
+// The checks node of a harness-task run has the caller variables set, so every case starts without them.
+function gate(cwd, args, caller = {}, input = '') {
+  const env = { ...process.env };
+  delete env.WORKFLOW_ID;
+  delete env.ARCHON_NODE_EXECUTION;
+  Object.assign(env, caller);
+  return spawnSync(process.execPath, [GATE, ...args], { cwd, env, input, encoding: 'utf8', windowsHide: true });
+}
+const as = (node, run = 'run1') => ({ WORKFLOW_ID: run, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: run, path: node }) });
+const ok = (res) => { assert.equal(res.status, 0, res.stderr); return res; };
+const art = (cwd) => path.join(cwd, 'art');
+
+// One repository with one commit is built once and copied, so each case gets cheap real commits of its own.
+const TEMPLATE = (() => {
+  const dir = tmp('hb-gr-template-');
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'config', 'user.name', 't');
+  git(dir, 'config', 'user.email', 't@t');
+  fs.writeFileSync(path.join(dir, 'f'), '0\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'c0');
+  return dir;
+})();
+const repo = () => {
+  const dir = tmp('hb-gr-');
+  fs.cpSync(TEMPLATE, dir, { recursive: true });
+  return dir;
+};
+
+const commit = (cwd, msg) => {
+  fs.appendFileSync(path.join(cwd, 'f'), `${msg}\n`);
+  git(cwd, 'add', '-A');
+  git(cwd, 'commit', '-qm', msg);
+  return git(cwd, 'rev-parse', 'HEAD');
+};
+const head = (cwd) => git(cwd, 'rev-parse', 'HEAD');
+const capture = (cwd, n) => ok(gate(cwd, ['head', 'art', String(n)], as(`review-head-r${n}`)));
+const save = (cwd, n, verdict, findings = []) => gate(cwd, ['save-review', 'art', String(n)], as(`save-review-r${n}`), JSON.stringify({ verdict, findings }));
+const fixCheck = (cwd, n) => gate(cwd, ['fixed', 'art', String(n)], as(`fix-check-r${n}`));
+const roundsOk = (cwd) => gate(cwd, ['rounds-ok', 'art']);
+const approved = (cwd) => gate(cwd, ['approved', 'art']);
+const finding = (id, severity, text) => ({ id, severity, text });
+
+// A changed round: capture the head, save a review, and return it.
+function reviewed(cwd, n, verdict = 'changes', findings = []) {
+  capture(cwd, n);
+  ok(save(cwd, n, verdict, findings));
+  return readJson(path.join(art(cwd), `reviews/${page(n)}.json`));
+}
+
+test('a fix that commits nothing fails with the findings and the summary as the last stderr line', () => {
+  const cwd = repo();
+  reviewed(cwd, 1, 'changes', [finding('F1', 'should', 'first\nsecond'), finding('F2', 'nit', 'third')]);
+  const res = fixCheck(cwd, 1);
+  assert.equal(res.status, 1);
+  assert.equal(res.stdout, '');
+  assert.deepEqual(res.stderr.trimEnd().split('\n'), [
+    'F1 should: first\\nsecond',
+    'F2 nit: third',
+    `GATE FAILED: round 1: fix-r1 committed nothing; HEAD is still ${head(cwd)}; findings in reviews/01.json`,
+  ]);
+  assert.ok(!fs.existsSync(path.join(art(cwd), 'fixes/01.json')), 'a failed round writes no receipt');
+
+  const check = roundsOk(cwd);
+  assert.equal(check.status, 1);
+  assert.equal(check.stdout, '');
+  assert.match(check.stderr, /^F1 should: first\\nsecond\n/);
+  assert.match(check.stderr.trimEnd(), /GATE FAILED: round 1 failed: review 1 says changes but fixes\/01\.json is missing$/);
+});
+
+test('a fix that moves HEAD writes a receipt and next round can start', () => {
+  const cwd = repo();
+  const review = reviewed(cwd, 1);
+  const moved = commit(cwd, 'fix1');
+  const res = fixCheck(cwd, 1);
+  ok(res);
+  assert.equal(res.stdout, `round 1: fix moved HEAD from ${review.head} to ${moved}\n`);
+  assert.equal(res.stderr, '');
+  assert.deepEqual(readJson(path.join(art(cwd), 'fixes/01.json')), { n: 1, reviewed: review.head, head: moved, tree: git(cwd, 'rev-parse', 'HEAD^{tree}') });
+  ok(roundsOk(cwd));
+
+  // Three changed rounds that all move HEAD reach the limit: the last receipt is at the current HEAD.
+  const c = repo();
+  for (const n of [1, 2, 3]) {
+    reviewed(c, n);
+    commit(c, `fix${n}`);
+    ok(fixCheck(c, n));
+  }
+  ok(roundsOk(c));
+  assert.equal(approved(c).status, 1, 'the latest review still says changes');
+});
+
+test('an approving review needs no fix and settles in round 1 and in round 2', () => {
+  const cwd = repo();
+  const review = reviewed(cwd, 1, 'approve');
+  const check = roundsOk(cwd);
+  ok(check);
+  assert.equal(check.stdout, '');
+  assert.equal(check.stderr, '');
+  assert.equal(approved(cwd).stdout, `review 1 approved ${review.head}\n`);
+
+  const second = repo();
+  reviewed(second, 1);
+  commit(second, 'fix1');
+  ok(fixCheck(second, 1));
+  const review2 = reviewed(second, 2, 'approve');
+  ok(roundsOk(second));
+  assert.equal(approved(second).stdout, `review 2 approved ${review2.head}\n`);
+});
+
+test('rounds-ok accepts a receipt only when it was made from the review and reaches the current HEAD', () => {
+  const cwd = repo();
+  const review = reviewed(cwd, 1);
+  const moved = commit(cwd, 'fix1');
+  const write = (data) => writeJson(path.join(art(cwd), 'fixes/01.json'), data);
+  const reason = (re) => { const res = roundsOk(cwd); assert.equal(res.status, 1, res.stdout); assert.equal(res.stdout, ''); assert.match(res.stderr.trimEnd(), re); };
+
+  write({ n: 1, reviewed: review.head, head: review.head, tree: 't' });
+  reason(/round 1 failed: fixes\/01\.json did not move HEAD from [0-9a-f]{40}$/);
+  write({ n: 1, reviewed: moved, head: moved, tree: 't' });
+  reason(/round 1 failed: fixes\/01\.json was made from [0-9a-f]{40}, not review head [0-9a-f]{40}$/);
+  write({ n: 1, reviewed: review.head, head: moved, tree: 't' });
+  ok(roundsOk(cwd));
+
+  const later = commit(cwd, 'fix2');
+  reason(new RegExp(`round 1 failed: fixes/01\\.json head ${moved} is not the current HEAD ${later}$`));
+  write({ n: 2, reviewed: review.head, head: moved, tree: 't' });
+  reason(/round 1 failed: fixes\/01\.json names round 2, not 1$/);
+});
+
+test('head, save-review and fixed refuse a wrong caller, a bad round and a second head write', () => {
+  const cwd = repo();
+  const refused = (res, re) => { assert.notEqual(res.status, 0, res.stdout); assert.match(res.stderr, re); };
+  refused(gate(cwd, ['head', 'art', '1'], as('review-head-r2')), /GATE FAILED: caller: node review-head-r2 is not review-head-r1/);
+  refused(gate(cwd, ['head', 'art', 'x'], as('review-head-r1')), /GATE FAILED: round: x is not a positive integer/);
+  assert.ok(!fs.existsSync(path.join(art(cwd), 'review-heads')), 'a refused head writes nothing');
+
+  capture(cwd, 1);
+  const before = fs.readFileSync(path.join(art(cwd), 'review-heads/01.json'), 'utf8');
+  refused(gate(cwd, ['head', 'art', '1'], as('review-head-r1')), /GATE FAILED: round: review head 1 is already saved/);
+  assert.equal(fs.readFileSync(path.join(art(cwd), 'review-heads/01.json'), 'utf8'), before);
+
+  const review = JSON.stringify({ verdict: 'changes', findings: [] });
+  refused(gate(cwd, ['save-review', 'art', '1'], as('save-review-r2'), review), /GATE FAILED: caller: node save-review-r2 is not save-review-r1/);
+  assert.ok(!fs.existsSync(path.join(art(cwd), 'reviews')));
+  refused(gate(cwd, ['fixed', 'art', '2'], as('fix-check-r1')), /GATE FAILED: caller: node fix-check-r1 is not fix-check-r2/);
+
+  // The caller check comes before the receipt is cleared, so a wrong caller leaves it alone.
+  writeJson(path.join(art(cwd), 'fixes/01.json'), { n: 1, reviewed: 'a', head: 'b', tree: 't' });
+  refused(gate(cwd, ['fixed', 'art', '1'], as('fix-r1')), /GATE FAILED: caller: node fix-r1 is not fix-check-r1/);
+  assert.ok(fs.existsSync(path.join(art(cwd), 'fixes/01.json')));
+});
+
+test('save-review refuses bad evidence and a bad output, writing no review', () => {
+  const review = (v = 'changes', findings = []) => JSON.stringify({ verdict: v, findings });
+  const refused = (dir, res, re) => {
+    assert.notEqual(res.status, 0, res.stdout);
+    assert.match(res.stderr, re);
+    assert.ok(!fs.existsSync(path.join(art(dir), 'reviews')), 'no review is written');
+  };
+
+  const missing = repo();
+  const miss = gate(missing, ['save-review', 'art', '1'], as('save-review-r1'), review());
+  assert.notEqual(miss.status, 0);
+  assert.match(miss.stderr, /GATE FAILED: round: review head 1 is not captured/);
+  assert.ok(!fs.existsSync(path.join(art(missing), 'reviews')));
+
+  const wrongRound = repo();
+  writeJson(path.join(art(wrongRound), 'review-heads/01.json'), { n: 2, head: head(wrongRound), tree: 't' });
+  refused(wrongRound, gate(wrongRound, ['save-review', 'art', '1'], as('save-review-r1'), review()), /review-heads\/01\.json names round 2, not 1/);
+
+  const moved = repo();
+  capture(moved, 1);
+  commit(moved, 'later');
+  refused(moved, gate(moved, ['save-review', 'art', '1'], as('save-review-r1'), review()), /round: review head 1 was captured at [0-9a-f]{40}, but HEAD is [0-9a-f]{40}/);
+
+  const wrongTree = repo();
+  capture(wrongTree, 1);
+  const headFile = path.join(art(wrongTree), 'review-heads/01.json');
+  writeJson(headFile, { ...readJson(headFile), tree: 'not-the-tree' });
+  refused(wrongTree, gate(wrongTree, ['save-review', 'art', '1'], as('save-review-r1'), review()), /was captured at .*HEAD is/);
+
+  const bad = repo();
+  capture(bad, 1);
+  for (const [text, re] of [
+    [review('reject'), /the review output says reject, not approve or changes/],
+    [review('changes', [{ id: 3, severity: 'should', text: 't' }]), /the review output has a malformed finding/],
+    [review('changes', [{ id: 'F', severity: 'major', text: 't' }]), /the review output has a malformed finding/],
+    [review('changes', [{ id: 'F', severity: 'nit', text: 4 }]), /the review output has a malformed finding/],
+  ]) {
+    const res = gate(bad, ['save-review', 'art', '1'], as('save-review-r1'), text);
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, re);
+  }
+  assert.ok(!fs.existsSync(path.join(art(bad), 'reviews')));
+
+  const good = repo();
+  const r = reviewed(good, 1, 'changes', [finding('F1', 'should', 't')]);
+  assert.deepEqual(Object.keys(r).sort(), ['findings', 'head', 'n', 'tree', 'verdict']);
+  assert.deepEqual(r, { n: 1, head: head(good), tree: git(good, 'rev-parse', 'HEAD^{tree}'), verdict: 'changes', findings: [finding('F1', 'should', 't')] });
+});
+
+test('fixed refuses a missing or bad review and clears a stale receipt first', () => {
+  const cwd = repo();
+  writeJson(path.join(art(cwd), 'fixes/01.json'), { n: 1, reviewed: 'a', head: 'b', tree: 't' });
+  const missing = fixCheck(cwd, 1);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /GATE FAILED: round: review 1 is not saved/);
+  assert.ok(!fs.existsSync(path.join(art(cwd), 'fixes/01.json')), 'the old receipt is deleted first');
+
+  const writeReview = (dir, data) => { writeJson(path.join(art(dir), 'reviews/01.json'), data); };
+  const refused = (dir, re) => { const res = fixCheck(dir, 1); assert.equal(res.status, 1); assert.equal(res.stdout, ''); assert.match(res.stderr, re); };
+
+  const unreadable = repo();
+  fs.mkdirSync(path.join(art(unreadable), 'reviews'), { recursive: true });
+  fs.writeFileSync(path.join(art(unreadable), 'reviews/01.json'), 'not json');
+  refused(unreadable, /GATE FAILED: round: reviews\/01\.json is not readable/);
+
+  const wrong = repo();
+  writeReview(wrong, { n: 2, head: head(wrong), tree: 't', verdict: 'changes', findings: [] });
+  refused(wrong, /reviews\/01\.json names round 2, not 1/);
+
+  const approve = repo();
+  writeReview(approve, { n: 1, head: head(approve), tree: 't', verdict: 'approve', findings: [] });
+  refused(approve, /reviews\/01\.json says approve, not changes/);
+
+  const malformed = repo();
+  writeReview(malformed, { n: 1, head: head(malformed), tree: 't', verdict: 'changes', findings: [{ id: 'F', severity: 'big', text: 't' }] });
+  refused(malformed, /reviews\/01\.json has a malformed finding/);
+
+  const named = repo();
+  writeReview(named, { n: 1, head: 'HEAD', tree: 't', verdict: 'changes', findings: [] });
+  refused(named, /reviews\/01\.json head HEAD is not a commit/);
+
+  // fixed reads only its own round's review, even when an earlier round is what HEAD stands at.
+  const cross = repo();
+  const first = reviewed(cross, 1, 'changes', [finding('A', 'should', 'round one')]);
+  writeJson(path.join(art(cross), 'reviews/02.json'), { n: 2, head: head(cross), tree: 't', verdict: 'changes', findings: [finding('B', 'should', 'round two')] });
+  git(cross, 'checkout', '-q', first.head);
+  const res = fixCheck(cross, 1);
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /^A should: round one\n/);
+  assert.doesNotMatch(res.stderr, /round two/);
+});
+
+test('rounds-ok prints readable findings even when the review receipt is invalid', () => {
+  const cwd = repo();
+  writeJson(path.join(art(cwd), 'reviews/01.json'), { n: 1, head: head(cwd), tree: 't', verdict: 'invalid', findings: [finding('F1', 'should', 'visible\nfinding')] });
+  const res = roundsOk(cwd);
+  assert.equal(res.status, 1);
+  assert.equal(res.stdout, '');
+  assert.equal(res.stderr, 'F1 should: visible\\nfinding\nGATE FAILED: round 1 failed: reviews/01.json says invalid, not approve or changes\n');
+});
+
+test('rounds-ok prints only well-formed findings from the failing round', () => {
+  const cwd = repo();
+  writeJson(path.join(art(cwd), 'reviews/01.json'), { n: 1, head: head(cwd), tree: 't', verdict: 'changes', findings: [null, finding('F1', 'should', 'visible'), finding('bad', 'unknown', 'hidden')] });
+  writeJson(path.join(art(cwd), 'reviews/02.json'), { n: 2, head: head(cwd), tree: 't', verdict: 'changes', findings: [finding('F2', 'should', 'later')] });
+  const res = roundsOk(cwd);
+  assert.equal(res.status, 1);
+  assert.equal(res.stdout, '');
+  assert.equal(res.stderr, 'F1 should: visible\nGATE FAILED: round 1 failed: reviews/01.json has a malformed finding\n');
+});
+
+test('rounds-ok checks every pairing and the latest receipt, and names only the first failing round', () => {
+  const empty = repo();
+  const pass = roundsOk(empty);
+  ok(pass);
+  assert.equal(pass.stdout, '');
+  assert.equal(pass.stderr, '');
+
+  const cwd = repo();
+  reviewed(cwd, 1);
+  commit(cwd, 'fix1');
+  ok(fixCheck(cwd, 1));
+  reviewed(cwd, 2, 'approve');
+  ok(roundsOk(cwd));
+
+  const write = (dir, rel, data) => writeJson(path.join(art(dir), rel), data);
+  const fail = (dir, re) => { const res = roundsOk(dir); assert.equal(res.status, 1, res.stdout); assert.equal(res.stdout, ''); assert.match(res.stderr.trimEnd(), re); };
+
+  const gap = repo();
+  write(gap, 'review-heads/01.json', { n: 1, head: head(gap), tree: 't' });
+  write(gap, 'reviews/01.json', { n: 1, head: head(gap), tree: 't', verdict: 'approve', findings: [] });
+  write(gap, 'review-heads/03.json', { n: 3, head: head(gap), tree: 't' });
+  write(gap, 'reviews/03.json', { n: 3, head: head(gap), tree: 't', verdict: 'approve', findings: [] });
+  fail(gap, /GATE FAILED: round 2 failed: no review or captured head for round 2$/);
+
+  const noHead = repo();
+  write(noHead, 'reviews/01.json', { n: 1, head: head(noHead), tree: 't', verdict: 'approve', findings: [finding('F1', 'should', 't')] });
+  const noHeadRes = roundsOk(noHead);
+  assert.equal(noHeadRes.status, 1);
+  assert.match(noHeadRes.stderr, /^F1 should: t\n/);
+  assert.match(noHeadRes.stderr.trimEnd(), /GATE FAILED: round 1 failed: reviews\/01\.json has no review-heads\/01\.json$/);
+
+  const noReview = repo();
+  write(noReview, 'review-heads/01.json', { n: 1, head: head(noReview), tree: 't' });
+  fail(noReview, /GATE FAILED: round 1 failed: review-heads\/01\.json has no reviews\/01\.json$/);
+
+  const mismatch = repo();
+  write(mismatch, 'review-heads/01.json', { n: 1, head: head(mismatch), tree: 't' });
+  write(mismatch, 'reviews/01.json', { n: 1, head: '0'.repeat(40), tree: 't', verdict: 'approve', findings: [] });
+  fail(mismatch, /GATE FAILED: round 1 failed: review-heads\/01\.json does not match reviews\/01\.json$/);
+
+  const malformed = repo();
+  write(malformed, 'reviews/01.json', { n: 1, head: head(malformed), tree: 't', verdict: 'maybe', findings: [] });
+  fail(malformed, /GATE FAILED: round 1 failed: reviews\/01\.json says maybe, not approve or changes$/);
+
+  // Two bad rounds: the findings and the summary name round 1 only.
+  const both = repo();
+  write(both, 'review-heads/01.json', { n: 1, head: head(both), tree: 't' });
+  write(both, 'reviews/01.json', { n: 1, head: head(both), tree: 't', verdict: 'changes', findings: [finding('A', 'should', 'one')] });
+  write(both, 'review-heads/02.json', { n: 2, head: '0'.repeat(40), tree: 't' });
+  write(both, 'reviews/02.json', { n: 2, head: head(both), tree: 't', verdict: 'approve', findings: [] });
+  const res = roundsOk(both);
+  assert.equal(res.status, 1);
+  assert.equal(res.stderr.match(/GATE FAILED: /g).length, 1);
+  assert.match(res.stderr.trimEnd(), /GATE FAILED: round 1 failed: review 1 says changes but fixes\/01\.json is missing$/);
+});
+
+test('empty coverage survives saving a review', () => {
+  const cwd = repo();
+  capture(cwd, 1);
+  ok(gate(cwd, ['save-review', 'art', '1'], as('save-review-r1'), JSON.stringify({ verdict: 'approve', findings: [], coverage: [] })));
+  assert.deepEqual(readJson(path.join(art(cwd), 'reviews/01.json')).coverage, []);
+});

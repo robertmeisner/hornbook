@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { GUIDE_DIR } from './guide.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
 
@@ -14,12 +15,15 @@ export const readLedger = (p) => readJson(ledgerFile(p), { files: {}, preexistin
 export const readLocal = (p) => readJson(path.join(stateDir(p), 'local.json'), { entries: [], skipped: [] });
 export const releasePath = (p, id) => path.join(releasesDir(p), id);
 
-const BLOCK_START = '# >>> dev-harness (managed, regenerated on activation)';
-const BLOCK_END = '# <<< dev-harness';
+const BLOCK_START = '# >>> hornbook (managed, regenerated on activation)';
+const BLOCK_END = '# <<< hornbook';
 const OWN_ROOTS = (rel) => rel.match(/^(\.claude\/skills\/[^/]+|\.agents\/skills\/[^/]+|\.archon\/workflows\/harness|\.harness\/bin|\.harness\/rules\/[^/]+)\//)?.[1];
 
+// The project folder a surface's skills live in: claude's own, and .agents/skills for every other surface (codex, agents).
+const skillFolder = (surface) => (surface === 'claude' ? '.claude/skills' : '.agents/skills');
+
 function userSkillHash(surface, name) {
-  const dir = path.join(userHome(), surface === 'claude' ? '.claude/skills' : '.agents/skills', name);
+  const dir = path.join(userHome(), skillFolder(surface), name);
   return exists(dir) ? treeHash(fs.realpathSync(dir)) : null;
 }
 
@@ -39,12 +43,11 @@ function desiredFiles(release, dir, { reuse = true } = {}) {
     const src = path.join(dir, 'skills', name);
     const hash = treeHash(src);
     for (const surface of s.surfaces) {
-      const base = surface === 'claude' ? '.claude/skills' : '.agents/skills';
       if (reuse && s.reuse && userSkillHash(surface, name) === hash) {
         reused[`${surface}:${name}`] = hash;
         continue;
       }
-      add(`${base}/${name}`, `skills/${name}`);
+      add(`${skillFolder(surface)}/${name}`, `skills/${name}`);
     }
   }
   return { files, reused };
@@ -95,7 +98,7 @@ function applyCodexConfig(project, policy, skipped) {
   // Root keys must precede any TOML table, so the block goes first.
   const block = `${BLOCK_START}\ndeveloper_instructions = ${JSON.stringify(policy)}\n${BLOCK_END}\n`;
   if (git(project, 'ls-files', '--error-unmatch', '.codex/config.toml').ok) {
-    if (text !== block + body) skipped.push('.codex/config.toml is tracked; policy not added');
+    skipped.push('.codex/config.toml is tracked; policy not added');
     return null;
   }
   writeFile(file, block + body);
@@ -104,10 +107,8 @@ function applyCodexConfig(project, policy, skipped) {
 }
 
 function stripBlock(text) {
-  const start = text.indexOf(BLOCK_START);
-  const end = text.indexOf(BLOCK_END);
-  if (start < 0 || end < 0) return text;
-  return text.slice(0, start) + text.slice(end + BLOCK_END.length).replace(/^\r?\n/, '');
+  return text.replace(/^# >>> (dev-harness|hornbook) \(managed, regenerated on activation\)\r?\n([\s\S]*?)^# <<< \1\r?\n?/gm,
+    (_, name, body) => body.replace(/^[ \t]*developer_instructions[ \t]*=.*(?:\r?\n|$)/gm, ''));
 }
 
 function applyCodexHook(project, command, skipped) {
@@ -134,16 +135,20 @@ function setGitExclude(project, rel, present) {
   const res = git(project, 'rev-parse', '--git-path', 'info/exclude');
   if (!res.ok) return;
   const file = path.resolve(project, res.stdout.trim());
-  const start = '# >>> dev-harness excludes';
-  const end = '# <<< dev-harness excludes';
+  const start = '# >>> hornbook excludes';
+  const end = '# <<< hornbook excludes';
   let text = exists(file) ? fs.readFileSync(file, 'utf8') : '';
-  const begin = text.indexOf(start), finish = text.indexOf(end);
-  const managed = begin >= 0 && finish >= begin ? text.slice(begin + start.length, finish).trim().split('\n').filter(Boolean) : [];
-  if (begin >= 0 && finish >= begin) text = text.slice(0, begin) + text.slice(finish + end.length).replace(/^\r?\n/, '');
+  const managed = [];
+  text = text.replace(/^# >>> (dev-harness|hornbook) excludes\r?\n([\s\S]*?)^# <<< \1 excludes\r?\n?/gm, (_, name, body) => {
+    const entries = body.split(/\r?\n/);
+    if (entries.at(-1) === '') entries.pop();
+    managed.push(...entries);
+    return '';
+  });
   const lines = text.split(/\r?\n/);
   if (present && !lines.includes(rel) && !managed.includes(rel)) managed.push(rel);
-  if (!present) { const i = managed.indexOf(rel); if (i >= 0) managed.splice(i, 1); }
-  if (managed.length) text = text.replace(/\s*$/, '\n') + `${start}\n${managed.join('\n')}\n${end}\n`;
+  if (!present) for (let i = managed.length - 1; i >= 0; i--) if (managed[i] === rel) managed.splice(i, 1);
+  if (managed.length) text += `${text && !text.endsWith('\n') ? '\n' : ''}${start}\n${managed.join('\n')}\n${end}\n`;
   writeFile(file, text);
 }
 
@@ -154,6 +159,7 @@ function revertEntries(project, entries, warnings, skipHook = false) {
     if (!exists(file) || git(project, 'ls-files', '--error-unmatch', e.file).ok) continue;
     if (e.kind === 'toml-block') {
       const rest = stripBlock(fs.readFileSync(file, 'utf8'));
+      if (/^\s*developer_instructions\s*=/m.test(rest)) continue;
       if (rest.trim() || !e.created) fs.writeFileSync(file, rest);
       else fs.rmSync(file);
       setGitExclude(project, e.file, false);
@@ -215,22 +221,62 @@ export function syncLocal(project) {
   return { id, ...applyLocal(project, readJson(path.join(dir, 'release.json')), dir) };
 }
 
+// The release-level settings file: the retrospective setting and the Jev switch, hashed with the release's content. release.json
+// repeats both for readers, so the two copies must agree.
+export const SETTINGS_FILE = 'harness-settings.json';
+// The Jev marker a build writes when Jev is on: part of the content hash, and the only Jev record of a release built before its
+// release.json carried `jev`.
+export const JEV_MARKER = 'archon/harness/.shared/jev.json';
+const settingsKey = (improvement, jev) => JSON.stringify({ improvement: improvement ?? null, jev: jev === true });
+
+// The settings the content hash covers: the settings file when the release has one, otherwise what its Jev marker says.
+// A release built before the settings file has no file, and hashes as it did then.
+function hashedSettings(dir) {
+  if (exists(path.join(dir, SETTINGS_FILE))) return readJson(path.join(dir, SETTINGS_FILE), {});
+  return { improvement: null, jev: exists(path.join(dir, JEV_MARKER)) };
+}
+
+// The Jev switch a release runs with: its own `jev` field, or for a release built before the field, its hashed marker.
+export function releaseJev(dir, release) {
+  return typeof release.jev === 'boolean' ? release.jev : hashedSettings(dir).jev === true;
+}
+
 // An installed release whose folder passes the content hash: { release, dir }, or { missing } / { mismatch }.
 export function readRelease(project, id) {
   const dir = releasePath(project, id);
   // The id can come from a run's own files, so it must name a folder directly under releases.
   if (!/^[\w+-][\w.+-]*$/.test(id) || !exists(path.join(dir, 'release.json'))) return { missing: true };
   const release = readJson(path.join(dir, 'release.json'));
-  if (treeHash(dir, walk(dir).filter((f) => f !== 'release.json' && f !== 'harness.lock.json')) !== release.content) return { mismatch: true };
+  // A release with the built-in guide leaves its skills/hb-guide out of the hash, as buildRelease does. Older releases
+  // hash every file, including a component's own skill named hb-guide, which has a component entry.
+  const builtInGuide = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
+  const inHash = (f) => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR));
+  if (treeHash(dir, walk(dir).filter(inHash)) !== release.content) return { mismatch: true };
+  // A run is judged by the hashed settings. A release.json whose copy differs from them is no release that was built.
+  const hashed = hashedSettings(dir);
+  // A no-workflows release with neither settings file nor marker has no hashed Jev switch (its legacy content, see build.mjs), so
+  // release.json states it and nothing hashed can check it. Every other release is checked against what its content records.
+  const unhashedJev = Object.keys(release.gates ?? {}).length === 0 && !exists(path.join(dir, SETTINGS_FILE)) && !exists(path.join(dir, JEV_MARKER));
+  if (settingsKey(release.improvement, unhashedJev ? hashed.jev : releaseJev(dir, release)) !== settingsKey(hashed.improvement, hashed.jev)) return { mismatch: true };
   return { release, dir };
 }
+
+const GUIDE_COPY = /^\.(claude|agents)\/skills\/hb-guide\//;
+const GUIDE_FILES = ['SKILL.md', 'guide.md']; // the files of the built-in guide on each surface
 
 // Paths and reused keys where a ledger does not match what activating the release would record.
 export function ledgerProblems(release, dir, ledger) {
   const want = desiredFiles(release, dir, { reuse: false }).files;
+  // A built-in guide is generated, so a baseline may keep the hash of a guide the release no longer carries; its
+  // copies must still be present. A component's own hb-guide is part of the content hash and is compared in full.
+  // shortcut: the content hash leaves the built-in guide out, so no release attests its text; a run's own baseline
+  // ledger keeps the hashes it installed and the gate's drift check holds the worktree to them. A guide changed together
+  // with its ledger therefore passes here, as documentation (no gate reads it), and is visible in review as a diff.
+  const builtIn = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
+  const generated = (rel) => builtIn && GUIDE_COPY.test(rel);
   const out = new Set();
   for (const map of [ledger.files ?? {}, ledger.preexisting ?? {}]) {
-    for (const [rel, h] of Object.entries(map)) if (!want.has(rel) || hashFile(want.get(rel)) !== h) out.add(rel);
+    for (const [rel, h] of Object.entries(map)) if (!want.has(rel) || (!generated(rel) && hashFile(want.get(rel)) !== h)) out.add(rel);
   }
   const reused = ledger.reused ?? {};
   for (const [key, h] of Object.entries(reused)) {
@@ -240,8 +286,21 @@ export function ledgerProblems(release, dir, ledger) {
   }
   for (const rel of want.keys()) {
     if (Object.hasOwn(ledger.files ?? {}, rel) || Object.hasOwn(ledger.preexisting ?? {}, rel)) continue;
-    const m = rel.match(/^\.(claude|agents)\/skills\/([^/]+)\//);
-    if (!m || !Object.hasOwn(reused, `${m[1]}:${m[2]}`)) out.add(rel);
+    // A copy is reused under the surface that owns its folder, so a codex copy in .agents/skills is codex:<name>.
+    const m = rel.match(/^(\.(?:claude|agents)\/skills)\/([^/]+)\//);
+    const s = m && Object.hasOwn(release.skills ?? {}, m[2]) ? release.skills[m[2]] : null;
+    const surface = s?.surfaces.find((x) => skillFolder(x) === m[1]);
+    if (!surface || !Object.hasOwn(reused, `${surface}:${m[2]}`)) out.add(rel);
+  }
+  // The built-in guide's files are required whatever the release folder holds: its folder is outside the content hash,
+  // so a folder that lost them would otherwise pass, and so would a ledger that omits them.
+  if (builtIn) {
+    for (const s of release.skills['hb-guide'].surfaces) {
+      for (const f of GUIDE_FILES) {
+        const rel = `${s === 'claude' ? '.claude' : '.agents'}/skills/hb-guide/${f}`;
+        if (!Object.hasOwn(ledger.files ?? {}, rel) && !Object.hasOwn(ledger.preexisting ?? {}, rel)) out.add(rel);
+      }
+    }
   }
   return [...out];
 }
@@ -358,10 +417,12 @@ export function surfaceFiles(project, ledger = readLedger(project)) {
   return [...new Set(['.archon/workflows/harness', '.harness/bin', ...rules, ...skills, ...owned])].flatMap((r) => walk(path.join(project, r), new Set()).map((f) => `${r}/${f}`));
 }
 
+// One line per reused copy that changed or went missing; hb apply writes the release's own copy into the project.
 export function verifyReused(ledger) {
   return Object.entries(ledger.reused).flatMap(([key, hash]) => {
     const [surface, name] = key.split(':');
-    return userSkillHash(surface, name) !== hash ? [`reused skill changed: ${key}`] : [];
+    return userSkillHash(surface, name) !== hash
+      ? [`reused skill ${skillFolder(surface)}/${name}: your own copy changed or is missing; run hb apply`] : [];
   });
 }
 

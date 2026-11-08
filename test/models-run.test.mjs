@@ -8,6 +8,8 @@ import { toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
 const RUN = 'run-models';
+// The run's start commit: provenance.json names it and Archon recorded it as the checkout baseline, so the run's start is verified.
+const START = '0123456789abcdef0123456789abcdef01234567';
 const platform = `${process.platform}-${process.arch}`;
 const archonTool = { version: 'test', bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } };
 const MODELS = { 'harness-task': { plan: { provider: 'claude', model: 'opus', effort: 'high' }, review: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' } } };
@@ -36,6 +38,16 @@ test('hb tools registers each provider the release uses once, or the harness.jso
   assert.deepEqual(await calls({ provider: 'claude' }), ['provider add claude']);
 });
 
+test('reports each successful provider before a later registration fails', async () => {
+  const { p } = setup({ provider: 'claude', providers: ['claude', 'codex'] });
+  const recorded = [];
+  await assert.rejects(installTools(p, {
+    exec: (_bin, args) => { if (args[2] === 'codex') throw new Error('registration failed'); },
+    onProvider: (provider) => recorded.push(provider),
+  }), /registration failed/);
+  assert.deepEqual(recorded, ['claude']);
+});
+
 const bound = (provider, requested, resolved = null) => ({
   binding: { provider, model: { requested, resolved: { source: 'x', value: resolved } }, effort: 'high' },
   spend: { tokens: { source: 'x', value: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0 } } },
@@ -50,18 +62,19 @@ test('verifyRun records bindings and blocks a mapped node that ran elsewhere or 
       fs.mkdirSync(wt, { recursive: true });
       const art = path.join(root, 'artifacts/runs', RUN);
       writeJson(path.join(art, 'reviews/01.json'), { n: 1, verdict: 'approve' });
+      writeJson(path.join(art, 'provenance.json'), { baseline: START });
       // A fake Archon: the copied node binary prints the run detail and exits before running anything.
       const detail = path.join(root, 'detail.json');
       const shim = path.join(root, 'archon-fixture.cjs');
-      writeFile(shim, `process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);
+      writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);
       process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
-      writeJson(detail, { status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), nodes });
+      writeJson(detail, { events: [{ workflow_run_id: RUN, event_type: 'node_started', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' } } }, { workflow_run_id: RUN, event_type: 'node_completed', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, node_output: JSON.stringify({ verdict: 'approve' }) } }], status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), checkout_baseline: { commit: START }, nodes });
       return verifyRun(p, RUN, 'harness-task');
     };
     const nodes = [
       { nodeId: 'provenance', state: 'completed', execution: { binding: {} } },
       { nodeId: 'plan', state: 'completed' },
-      { nodeId: 'review-r1', state: 'completed', outputPreview: '{"verdict":"approve","findings":[]}', sessionIds: ['s1'], execution: bound('claude', 'opus', 'claude-opus-5-5') },
+      { nodeId: 'review-r1', state: 'completed', outputPreview: '{"verdict":"approve","findings":[]}', sessionIds: ['s1'], execution: { ...bound('claude', 'opus', 'claude-opus-5-5'), attempt: { id: 'attempt-1' } } },
       { nodeId: 'review-r2', state: 'skipped' },
       { nodeId: 'final-gate', state: 'completed', execution: { binding: {} } },
     ];
@@ -75,7 +88,7 @@ test('verifyRun records bindings and blocks a mapped node that ran elsewhere or 
     ]);
     assert.equal(mapped.verdict, 'blocked');
 
-    const codex = nodes.map((n) => (n.nodeId === 'review-r1' ? { ...n, execution: bound('codex', 'gpt-6.1-sol') } : n.nodeId === 'plan' ? { ...n, execution: bound('claude', 'opus') } : n));
+    const codex = nodes.map((n) => (n.nodeId === 'review-r1' ? { ...n, execution: { ...bound('codex', 'gpt-6.1-sol'), attempt: { id: 'attempt-1' } } } : n.nodeId === 'plan' ? { ...n, execution: bound('claude', 'opus') } : n));
     const ok = run({ provider: 'claude', models: MODELS }, codex);
     assert.equal(ok.bindings['review-r1'].resolvedModel, null);
     assert.deepEqual(ok.problems, []);

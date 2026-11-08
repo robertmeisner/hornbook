@@ -1,0 +1,69 @@
+// DH-156: every test process runs with its own home, XDG and hb folders and an empty global Git config (run-suite.mjs), and
+// the runner removes its folder. A probe project that never imports temp-root.mjs proves it through npm test.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { isolatedEnv, testRoot } from './run-suite.mjs';
+
+const repoRoot = path.resolve(import.meta.dirname, '..');
+const { test: testScript } = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')).scripts;
+
+test('testRoot uses HB_TEST_TMP when it is set, otherwise the test-tmp folder of the home', () => {
+  assert.equal(testRoot({ HB_TEST_TMP: 'relative-root' }, '/home/x'), path.resolve('relative-root'));
+  assert.equal(testRoot({}, '/home/x'), path.join('/home/x', '.dev-harness', 'test-tmp'));
+});
+
+test('isolatedEnv puts the home, XDG and hb folders and an empty global Git config under the folder it is given', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-'));
+  const env = isolatedEnv({ PATH: 'kept', HB_TEST_REAL_HOME: 'C:/account', GIT_AUTHOR_NAME: 'person' }, dir);
+  assert.equal(env.PATH, 'kept');
+  assert.equal(env.GIT_AUTHOR_NAME, 'hb tests', 'commits take the test identity, not the person\'s');
+  assert.equal(env.HOME, path.join(dir, 'iso-home'));
+  assert.equal(env.USERPROFILE, env.HOME);
+  assert.equal(env.XDG_CONFIG_HOME, path.join(dir, 'iso-xdg'));
+  assert.equal(env.HB_HOME, path.join(dir, 'iso-hb-home'));
+  assert.equal(fs.readFileSync(env.GIT_CONFIG_GLOBAL, 'utf8'), '');
+  assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
+  assert.equal(env.HB_TEST_TMP, path.dirname(dir));
+  assert.equal(env.HB_TEST_REAL_HOME, 'C:/account', 'a value the environment already sets is kept');
+  for (const d of [env.HOME, env.XDG_CONFIG_HOME, env.HB_HOME]) assert.deepEqual(fs.readdirSync(d), []);
+  assert.ok(isolatedEnv({}, dir).HB_TEST_REAL_HOME, 'the account profile is used when nothing is set');
+});
+
+test('npm test gives a test process that never imports temp-root an isolated environment, and removes its run folder', () => {
+  const probeRoot = fs.mkdtempSync(path.join(TEST_TMP, 'probe-root-'));
+  const project = path.join(TEST_TMP, 'isolation-probe');
+  fs.mkdirSync(path.join(project, 'test'), { recursive: true });
+  fs.writeFileSync(path.join(project, 'package.json'), `${JSON.stringify({ name: 'isolation-probe', version: '0.0.0', type: 'module', scripts: { test: testScript } }, null, 2)}\n`);
+  // The runner and the module it imports, at the paths the repository uses (as npm-test-script.test.mjs copies them).
+  fs.copyFileSync(path.join(repoRoot, 'test', 'run-suite.mjs'), path.join(project, 'test', 'run-suite.mjs'));
+  fs.copyFileSync(path.join(repoRoot, 'test', 'test-root.mjs'), path.join(project, 'test', 'test-root.mjs'));
+  // The probe imports only Node built-ins: it is isolated by the runner, not by temp-root.
+  fs.writeFileSync(path.join(project, 'test', 'env.test.mjs'), `import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+test('the process runs isolated', () => {
+  assert.equal(process.env.GIT_CONFIG_NOSYSTEM, '1');
+  assert.equal(fs.readFileSync(process.env.GIT_CONFIG_GLOBAL, 'utf8'), '');
+  const global = spawnSync('git', ['config', '--global', '--includes', '--list'], { encoding: 'utf8', windowsHide: true });
+  assert.equal(global.stdout, '');
+  for (const k of ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'HB_HOME']) assert.deepEqual(fs.readdirSync(process.env[k]), [], k);
+  assert.equal(path.dirname(process.env.HOME), path.dirname(process.env.GIT_CONFIG_GLOBAL));
+  assert.equal(path.dirname(path.dirname(process.env.HOME)), process.env.HB_TEST_TMP);
+});
+`);
+  const env = { ...process.env, npm_config_update_notifier: 'false', HB_TEST_TMP: probeRoot };
+  for (const k of ['NODE_TEST_CONTEXT', 'NODE_OPTIONS', 'HB_ACTIVE_BUILDS', 'GIT_CONFIG_GLOBAL', 'HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'HB_HOME']) delete env[k];
+  env.HB_TEST_REAL_HOME = process.env.HB_TEST_REAL_HOME;
+  const run = spawnSync('npm test', { cwd: project, encoding: 'utf8', shell: true, env, timeout: 120000, windowsHide: true });
+  const out = `${run.stdout}${run.stderr}`;
+  assert.equal(run.status, 0, out);
+  assert.match(out, /^(?:ℹ|#) pass 1\s*$/m);
+  assert.deepEqual(fs.readdirSync(probeRoot).filter((n) => n.startsWith('run-')), []);
+});

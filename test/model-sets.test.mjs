@@ -16,16 +16,19 @@ const HOME = fs.mkdtempSync(path.join(TEST_TMP, 'home-'));
 process.env.HB_HOME = HOME;
 
 const read = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
+const manifest = loadManifest(REPO);
+// Picks with no effort in the mapping take this repository's archon effort; fixture and explicitly mapped efforts keep theirs.
+const repo = (pick) => ({ ...pick, effort: manifest.archon.effort });
 const OPUS = { provider: 'claude', model: 'opus', effort: 'high' };
 const SOL = { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' };
 const sol = (effort) => ({ ...SOL, effort });
 // The mix set resolved against this repository's workflows; test/models.test.mjs checks the same object.
 const MIX = {
   'harness-adjudicate': { propose: sol('high') },
-  'harness-groom': { draft: OPUS, 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: OPUS },
+  'harness-groom': { draft: repo(OPUS), 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: repo(OPUS) },
   'harness-integrate': {},
   'harness-selftest': {},
-  'harness-task': { plan: OPUS, 'design-review': sol('high'), implement: OPUS, review: sol('high'), fix: OPUS },
+  'harness-task': { plan: repo(OPUS), 'design-review': sol('high'), implement: repo(OPUS), review: sol('high'), fix: repo(OPUS) },
 };
 
 // A copy of the fixture project; modelSet undefined leaves harness.json without the key.
@@ -67,7 +70,6 @@ test('the builder ships claude-only, deepseek-only, mix and openai-only, each wi
 });
 
 test("each set resolves against this repository's workflows; mix gives the mix split and openai-only renders no #hb-claude line", () => {
-  const manifest = loadManifest(REPO);
   const dir = path.join(REPO, 'components/workflows');
   const workflows = Object.fromEntries(fs.readdirSync(dir).filter((w) => fs.existsSync(path.join(dir, w, `${w}.yaml`))).map((w) => [w, read(path.join(dir, w, `${w}.yaml`))]));
   const resolve = (mapping) => resolveModels(mapping, workflows, manifest.archon, manifest.agents);
@@ -76,10 +78,10 @@ test("each set resolves against this repository's workflows; mix gives the mix s
     for (const [w, nodes] of Object.entries(models)) for (const [n, got] of Object.entries(nodes)) assert.deepEqual(got, pick, `${w}.${n}`);
   };
   const claude = resolve(readModelSet('claude-only'));
-  all(OPUS, claude);
+  all(repo(OPUS), claude);
   assert.ok(Object.keys(claude['harness-task']).includes('implement'));
   const openai = resolve(readModelSet('openai-only'));
-  all(SOL, openai);
+  all(repo(SOL), openai);
   for (const w of ['harness-task', 'harness-groom']) {
     const text = applyModels(workflows[w], openai[w], manifest.archon.provider);
     assert.doesNotMatch(text, /#hb-claude/, w);
@@ -114,7 +116,7 @@ test('workflow-models.yaml wins over modelSet, and hb build reports it on stderr
   assert.equal(rel.archon.modelSource, 'workflow-models.yaml');
   assert.deepEqual(rel.archon.models['fixture-flow'], { plan: OPUS, build: OPUS, review: { ...SOL, effort: 'medium' }, 'review-security': OPUS });
 
-  const cli = spawnSync(process.execPath, [path.join(REPO, 'bin/hb.mjs'), 'build'], { cwd: dir, encoding: 'utf8', env: { ...process.env, HB_HOME: HOME } });
+  const cli = spawnSync(process.execPath, [path.join(REPO, 'bin/hb.mjs'), 'build'], { cwd: dir, encoding: 'utf8', env: { ...process.env, HB_HOME: HOME }, windowsHide: true });
   assert.equal(cli.status, 0, cli.stderr);
   assert.equal(JSON.parse(cli.stdout).modelSource, 'workflow-models.yaml');
   assert.match(cli.stderr, /modelSet openai-only ignored: workflow-models\.yaml takes precedence/);

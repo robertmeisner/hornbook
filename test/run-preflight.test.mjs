@@ -1,16 +1,18 @@
 // The run preflight: actor, claim and task-branch release are checked before any Archon process starts.
 import assert from 'node:assert/strict';
 import { execFileSync, execSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { checkTaskBranch, preflightRun, runChildEnv, runWorkflow } from '../src/archon.mjs';
 import { snapshot } from './backlog-helpers.mjs';
 
-// An id no real task uses, because the merge route's temporary folder is named after it.
-const ID = 'T-90417';
+// An id no real task uses, because the merge route's temporary folder is named after it. The pid and the random part
+// keep two runs of this file apart, so their folders never meet even if the redirect below were removed.
+const ID = `T-90417-${process.pid}-${randomBytes(4).toString('hex')}`;
 const BRANCH = `hb/task/${ID}`;
 const ACTOR = 'claude:tester';
 // Two suites on one machine would otherwise share os.tmpdir()/hb-fix-<ID>, and one run's cleanup can delete
@@ -18,7 +20,8 @@ const ACTOR = 'claude:tester';
 const OS_TMP = fs.mkdtempSync(path.join(TEST_TMP, 'os-tmp-'));
 for (const v of ['TMPDIR', 'TMP', 'TEMP']) process.env[v] = OS_TMP;
 const TMP = path.join(os.tmpdir(), `hb-fix-${ID}`);
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+after(() => fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 10 }));
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const ledger = (dir, release) => fs.writeFileSync(path.join(dir, '.harness/ledger.json'), `${JSON.stringify({ release, files: {} })}\n`);
 
 // A copied node binary under tools/archon/ is the stand-in Archon; a --require shim records the child environment.
@@ -112,7 +115,8 @@ test('a stale task branch with no own commits offers release-and-claim-again bef
   assert.match(msg, new RegExp(`origin's ${BRANCH} holds harness rel-A, but this project's active harness is rel-B`));
   assert.match(msg, /has no commits of its own, so release it and claim again/);
   assert.match(msg, /A released task needs the PO's approval again/);
-  assert.match(msg, /A merge keeps the old claim baseline, so the review would also cover commits from before this batch/);
+  assert.match(msg, /A merge keeps the old claim baseline; the commits which came in with the merge are left out of the review:/);
+  assert.doesNotMatch(msg, /would also cover commits from before/);
   assert.ok(msg.indexOf(`hb task ready ${ID}`) < msg.indexOf(`hb task release ${ID}`));
   assert.ok(msg.indexOf(`hb task release ${ID}`) < msg.indexOf(`hb task claim ${ID}`));
   assert.ok(msg.indexOf(`hb task claim ${ID}`) < msg.indexOf(`Or merge origin/main`));
@@ -128,23 +132,18 @@ test('a stale task branch with its own commits gets only the merge route', () =>
 });
 
 test('the printed merge route, run as printed, fixes origin and leaves this checkout alone', () => {
-  fs.rmSync(TMP, { recursive: true, force: true });
-  try {
-    const { root, project } = setup({ ownCommit: true });
-    git(project, 'fetch', '-q', 'origin');
-    git(project, 'worktree', 'add', '-q', '-b', BRANCH, path.join(root, 'wt'), `origin/${BRANCH}`);
-    fs.appendFileSync(path.join(project, 'README.md'), 'uncommitted\n');
-    const state = () => [git(project, 'branch', '--show-current'), git(project, 'status', '--porcelain'), git(project, 'worktree', 'list', '--porcelain')];
-    const before = state();
-    for (const line of commands(refusal(() => stale(project)))) execSync(line, { cwd: project, stdio: 'pipe' });
-    assert.deepEqual(state(), before);
-    assert.match(before[1], /README\.md/);
-    assert.equal(fs.existsSync(TMP), false);
-    assert.doesNotThrow(() => checkTaskBranch(project, ID, { integration: 'main', actor: ACTOR }));
-    assert.ok(git(project, 'ls-remote', 'origin', `refs/heads/${BRANCH}`));
-  } finally {
-    fs.rmSync(TMP, { recursive: true, force: true });
-  }
+  const { root, project } = setup({ ownCommit: true });
+  git(project, 'fetch', '-q', 'origin');
+  git(project, 'worktree', 'add', '-q', '-b', BRANCH, path.join(root, 'wt'), `origin/${BRANCH}`);
+  fs.appendFileSync(path.join(project, 'README.md'), 'uncommitted\n');
+  const state = () => [git(project, 'branch', '--show-current'), git(project, 'status', '--porcelain'), git(project, 'worktree', 'list', '--porcelain')];
+  const before = state();
+  for (const line of commands(refusal(() => stale(project)))) execSync(line, { cwd: project, stdio: 'pipe', windowsHide: true });
+  assert.deepEqual(state(), before);
+  assert.match(before[1], /README\.md/);
+  assert.equal(fs.existsSync(TMP), false);
+  assert.doesNotThrow(() => checkTaskBranch(project, ID, { integration: 'main', actor: ACTOR }));
+  assert.ok(git(project, 'ls-remote', 'origin', `refs/heads/${BRANCH}`));
 });
 
 test('when origin/<integration> does not hold the active release, neither route is offered', () => {
@@ -179,10 +178,14 @@ test('matching releases pass with the task message, the task branch as base and 
   assert.equal(base, BRANCH);
   assert.equal(integration, 'main');
   assert.match(message, new RegExp(`^Backlog task ${ID} \\(version f{12}\\): Stub task`));
+  // The review range line follows the batch baseline line and names the integration branch.
+  assert.match(message, /\nBatch baseline: [0-9a-f]{40}\nReview range: origin\/main\.\.\.HEAD\n/);
   // A named integration branch is returned as it is, and an absent one is refused.
   fx = setup({ integration: 'release' });
   git(fx.project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`, 'main:refs/heads/release');
-  assert.equal(stale(fx.project).integration, 'release');
+  const named = stale(fx.project);
+  assert.equal(named.integration, 'release');
+  assert.match(named.message, /\nReview range: origin\/release\.\.\.HEAD\n/);
 });
 
 test('a --no-worktree run refreshes origin/<integration> before Archon starts', () => {
@@ -275,4 +278,9 @@ test('runWorkflow refuses before any Archon call', async () => {
   const { project } = setup();
   await assert.rejects(runWorkflow(project, 'harness-task', '', { task: ID, actor: ACTOR }), /holds harness rel-A, but this project's active harness is rel-B/);
   await assert.rejects(runWorkflow(project, 'harness-groom', '', { task: ID }), /^Error: name who runs this with --as <host>:<name>/);
+});
+
+test('the task id is unique to this process, so its temporary folder cannot collide', () => {
+  assert.match(ID, new RegExp(`^T-90417-${process.pid}-[0-9a-f]{8}$`));
+  assert.equal(TMP, path.join(os.tmpdir(), `hb-fix-${ID}`));
 });

@@ -10,6 +10,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { runWorkflow, staleRuns } from '../src/archon.mjs';
+import { endTree } from '../components/backlog/lib/process-tree.mjs';
+import { standInSource } from './archon-stand-in.mjs';
+import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -27,59 +30,14 @@ const HELLO_GRANDCHILD = `require('net').connect(${JSON.stringify(PIPE)}).write(
 fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.copyFileSync(process.execPath, bin);
 fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
-spawnSync('git', ['init', '-q', '-b', 'main', p]);
+spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
 fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
 fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
 fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-selftest': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
 
 // Flag files in STATE choose the stand-in's behaviour; argv.jsonl logs every call. Hangs ignore SIGTERM on purpose.
 // The run says hello on PIPE once it is ready; with print.split it writes the rest of its log path when the test says so.
-const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
-  const fs = require('fs'), path = require('path'), os = require('os');
-  const f = (n) => path.join(${JSON.stringify(STATE)}, n), has = (n) => fs.existsSync(f(n));
-  const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-  const hang = () => { process.on('SIGTERM', () => {}); sleep(60000); process.exit(0); };
-  const state = () => JSON.parse(fs.readFileSync(f('state.json'), 'utf8'));
-  const save = (s) => fs.writeFileSync(f('state.json'), JSON.stringify(s));
-  const set = (id, status) => { const s = state(); const r = s.runs.find((x) => x.id === id); if (r) r.status = status; save(s); };
-  const out = (o) => fs.writeSync(1, JSON.stringify(o));
-  const [sub, id] = process.argv.slice(2);
-  fs.appendFileSync(f('argv.jsonl'), JSON.stringify(process.argv.slice(2)) + '\\n');
-  if (sub === 'status') {
-    if (has('status.fail')) process.exit(1);
-    if (has('status.invalid')) { fs.writeSync(1, '{oops'); process.exit(0); }
-    if (has('status.hang')) hang();
-    out({ runs: state().runs.filter((r) => ['running', 'paused'].includes(r.status)) });
-  }
-  if (sub === 'runs') out({ runs: state().runs });
-  if (sub === 'get') { if (has('get.hang')) hang(); out(state().runs.find((r) => r.id === id) ?? {}); }
-  if (sub === 'cancel' && !has('cancel.keep')) { try { process.kill(Number(fs.readFileSync(f('run.pid'), 'utf8'))); } catch {} set(id, 'cancelled'); }
-  if (sub === 'abandon' && !has('abandon.keep')) set(id, 'cancelled');
-  if (sub === 'run') {
-    if (has('ignore-term')) process.on('SIGTERM', () => {});
-    // detached: on Windows libuv's job object would otherwise end the descendant with this process. It runs the real node
-    // outside the temporary folder, so it locks nothing there.
-    if (has('grandchild')) {
-      require('child_process').spawn(${JSON.stringify(process.execPath)}, ['-e', ${JSON.stringify(HELLO_GRANDCHILD)}], { stdio: 'inherit', detached: true, cwd: os.tmpdir(), windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
-    }
-    const owner = has('owner.pid') ? Number(fs.readFileSync(f('owner.pid'), 'utf8')) : process.pid;
-    if (!has('run.unlisted')) { const s = state(); s.runs.push({ id: ${JSON.stringify(UUID)}, workflow_name: process.argv[3], status: 'running', metadata: { execution_owner: { host: os.hostname(), pid: owner } } }); save(s); }
-    const line = 'logs/' + ${JSON.stringify(UUID)} + '.jsonl\\n';
-    if (has('print.split')) fs.writeSync(1, '[stand-in] Started\\nrun log ' + line.slice(0, 20));
-    else if (!has('print.none')) fs.writeSync(1, 'run log ' + line);
-    fs.writeFileSync(f('run.pid'), String(process.pid));
-    if (has('run.completes')) { set(${JSON.stringify(UUID)}, 'completed'); process.exit(0); }
-    const sock = require('net').connect(${JSON.stringify(PIPE)});
-    sock.write(JSON.stringify({ role: 'run', pid: process.pid }) + '\\n');
-    if (has('run.exits')) sock.end(() => process.exit(0));
-    else sock.on('data', () => fs.writeSync(1, line.slice(20)));
-    // The arguments name no script: Node is kept from loading one, and the open connection keeps the run alive.
-    require('module').runMain = () => {};
-    return;
-  }
-  process.exit(0);
-}
-`;
+const SHIM = standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD });
 const shim = path.join(root, 'shim.cjs');
 fs.writeFileSync(shim, SHIM);
 const env = { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
@@ -131,7 +89,11 @@ const peer = async (role) => {
 };
 // Ends a leftover descendant and waits for its connection to close: Windows cannot remove the temporary folder while it runs.
 const end = async (x) => { try { process.kill(x.pid); } catch {} await within(x.closed, `process ${x.pid} to end`); };
-const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid;
+// DH-169: a freed pid can be taken by another program within seconds, so the dead owner is DEAD_PID, which installDeadPid() answers as gone.
+after(installDeadPid());
+const deadPid = () => DEAD_PID;
+// Waits until a pid has ended; Windows reports a killed process as gone only once it has ended, Linux a zombie until it is reaped.
+const gone = (pid) => within(new Promise((resolve) => { const check = () => (alive(pid) ? setTimeout(check, 50) : resolve()); check(); }), `process ${pid} to end`);
 const owner = (pid, host = os.hostname()) => ({ execution_owner: { host, pid } });
 const message = (status) => `hb: run ${UUID} cancelled after SIGINT; Archon reports it ${status}; nothing recorded`;
 
@@ -258,6 +220,19 @@ describe('a signal while the Archon run is alive', () => {
     assert.equal(r.message, message('cancelled'));
     assert.ok(alive(grandchild.pid), 'the descendant still holds the pipe');
   });
+
+  test('a SIGINT that stops the run leaves neither its stand-in Archon nor a grandchild running, even one that ignores SIGTERM', async (t) => {
+    flag('grandchild.tree', 'grandchild.resists');
+    const s = start(t);
+    const run = await peer('run');
+    const grandchild = await peer('grandchild');
+    t.after(() => endTree(grandchild.pid));
+    s.signals.emit('SIGINT');
+    const r = await s.done();
+    assert.equal(r.message, message('cancelled'));
+    assert.ok(!alive(run.pid), 'the stand-in Archon has ended');
+    await gone(grandchild.pid);
+  });
 });
 
 describe('a signal before Archon names the run', () => {
@@ -346,7 +321,7 @@ process.argv = [process.argv[0], hb, ...rest];
 process.stdin.once('data', () => process.emit('SIGTERM'));
 await import(pathToFileURL(hb));
 `);
-  const child = spawn(process.execPath, [wrapper, path.join(ROOT, 'bin/hb.mjs'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' } });
+  const child = spawn(process.execPath, [wrapper, path.join(ROOT, 'bin/hb.mjs'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });
   t.after(async () => end(await peer('grandchild')));
   let stdout = '', stderr = '';
   const named = new Promise((resolve) => child.stderr.on('data', (d) => { stderr += d; if (stderr.includes(`hb: run ${UUID} started`)) resolve(); }));

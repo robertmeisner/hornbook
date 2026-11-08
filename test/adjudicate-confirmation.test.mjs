@@ -14,8 +14,8 @@ const sha = (b) => createHash('sha256').update(b).digest('hex');
 const status = (p, id = 'DH-1') => task(p, ['status', id, '--json']);
 const history = (p, id = 'DH-1') => task(p, ['history', '--task', id, '--json']).history;
 const tip = (p) => git(p, 'ls-remote', 'origin', 'refs/heads/hb/backlog').split(/\s/)[0];
-const blob = (p, ref) => spawnSync('git', ['cat-file', 'blob', ref], { cwd: p }).stdout;
-const gateRun = (p, args, input) => spawnSync(process.execPath, [GATE, ...args], { cwd: p, encoding: 'utf8', input });
+const blob = (p, ref) => spawnSync('git', ['cat-file', 'blob', ref], { cwd: p, windowsHide: true }).stdout;
+const gateRun = (p, args, input) => spawnSync(process.execPath, [GATE, ...args], { cwd: p, encoding: 'utf8', input, windowsHide: true });
 const accept = (f) => ({ disposition: 'accepted', reason: 'the finding is right', evidence: [`evidence/${f.receipt}`] });
 
 function grill(p, findings, as = 'claude:reviewer') {
@@ -127,7 +127,7 @@ describe('harness-adjudicate confirmation', () => {
     const second = clone(p.root, p.remote, 'second');
     // Processes: a confirmation race needs separate programs pushing at the same time.
     const run = (cwd, prop) => new Promise((resolve) => {
-      const child = spawn(process.execPath, [path.join(cwd, '.harness/bin/task.mjs'), 'adjudicate', 'DH-1', '--run', prop.run, '--subject', 'task', '--proposal', prop.file, '--digest', prop.digest, '--artifacts', prop.art, '--as', 'claude:coord'], { cwd, env: { ...process.env, HB_ACTOR: '' } });
+      const child = spawn(process.execPath, [path.join(cwd, '.harness/bin/task.mjs'), 'adjudicate', 'DH-1', '--run', prop.run, '--subject', 'task', '--proposal', prop.file, '--digest', prop.digest, '--artifacts', prop.art, '--as', 'claude:coord'], { cwd, env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });
       let err = '';
       child.stderr.on('data', (x) => (err += x));
       child.on('close', (code) => resolve({ run: prop.run, code, err }));
@@ -158,9 +158,9 @@ function fakeArchon(p, root, run, prop, subject) {
   // Only the copied binary acts as Archon; every other node process is unaffected.
   const shim = path.join(root, 'archon-shim.cjs');
   const argv = path.join(root, 'archon-argv.jsonl');
-  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { const fs = require('fs'); fs.appendFileSync(${JSON.stringify(argv)}, JSON.stringify(process.argv.slice(2)) + '\\n'); process.stdout.write(fs.readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
+  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } const fs = require('fs'); fs.appendFileSync(${JSON.stringify(argv)}, JSON.stringify(process.argv.slice(2)) + '\\n'); process.stdout.write(fs.readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
   const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
-  const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'buffer', env });
+  const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'buffer', env, windowsHide: true });
   detail();
   const started = () => fs.readFileSync(argv, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((a) => a[0] === 'run'); // argv[1] is the resolved 'workflow' path under node
   return { hb, detail, started };

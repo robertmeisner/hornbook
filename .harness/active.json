@@ -1,13 +1,13 @@
 {
-  "release": "dev-harness-0.12.27",
-  "content": "ab060d081bfdcb799eacb363914b7bde929550d4726a37d50fcd9ab926a21e3e",
-  "lockFingerprint": "522af7711c6be5974e9bac7d27e7e25eda80d695fc33d7ec2ed1e47bb208f8b5",
+  "release": "hornbook-0.12.51",
+  "content": "fffebe284b88c5a12de24dd9a21f8b61ee09c6a9e8a6f723b7887a47f7d0ff52",
+  "lockFingerprint": "cfaebd38ebfefabbe9e9259b3751f496d2e82dcf33b759ec3f0c8278373b870e",
   "builder": {
     "version": "0.8.0",
-    "fingerprint": "22f94b3890c401855fdd4529540c1df4be935a4f93ec96b8bf755805e231e011",
-    "revision": "465f8d976a1bd29a0d74780df57e7a1142f231b1"
+    "fingerprint": "7aeee2e3c1ef0e7bd14c393d5e446a203fdc06dc85b373f94c9c901ac04d14d9",
+    "revision": "aaf8d5215dbbc8f883c333921af947c36fe55d46"
   },
-  "previous": "dev-harness-0.12.26",
+  "previous": "dev-harness-0.12.48",
   "history": [
     {
       "release": "dev-harness-0.1.0",
@@ -313,6 +313,174 @@
       "from": "dev-harness-0.12.26",
       "at": "2026-11-06T07:28:47.740Z",
       "scriptHash": "2d6c53d0e82bfb15bf8663702cb5808201c755d552025b552f663da8ed036149"
+    },
+    {
+      "release": "dev-harness-0.12.28",
+      "action": "activate",
+      "from": "dev-harness-0.12.27",
+      "at": "2026-11-06T10:44:34.901Z",
+      "scriptHash": "2d6c53d0e82bfb15bf8663702cb5808201c755d552025b552f663da8ed036149"
+    },
+    {
+      "release": "dev-harness-0.12.29",
+      "action": "activate",
+      "from": "dev-harness-0.12.28",
+      "at": "2026-11-06T14:25:45.099Z",
+      "scriptHash": "a47a39f32ead95e7bfd3fc175756d30f453aa249dad6934c6b39c85d23439463"
+    },
+    {
+      "release": "dev-harness-0.12.30",
+      "action": "activate",
+      "from": "dev-harness-0.12.29",
+      "at": "2026-11-06T17:23:39.786Z",
+      "scriptHash": "24c3c7e55bc1ab266a27bbe2b699d8547770abe11a32bda04858b9b279f419fa"
+    },
+    {
+      "release": "dev-harness-0.12.31",
+      "action": "activate",
+      "from": "dev-harness-0.12.30",
+      "at": "2026-11-06T17:52:29.225Z",
+      "scriptHash": "24c3c7e55bc1ab266a27bbe2b699d8547770abe11a32bda04858b9b279f419fa"
+    },
+    {
+      "release": "dev-harness-0.12.32",
+      "action": "activate",
+      "from": "dev-harness-0.12.31",
+      "at": "2026-11-06T18:17:40.055Z",
+      "scriptHash": "24c3c7e55bc1ab266a27bbe2b699d8547770abe11a32bda04858b9b279f419fa"
+    },
+    {
+      "release": "dev-harness-0.12.33",
+      "action": "activate",
+      "from": "dev-harness-0.12.32",
+      "at": "2026-11-06T22:55:31.306Z",
+      "scriptHash": "24c3c7e55bc1ab266a27bbe2b699d8547770abe11a32bda04858b9b279f419fa"
+    },
+    {
+      "release": "dev-harness-0.12.34",
+      "action": "activate",
+      "from": "dev-harness-0.12.33",
+      "at": "2026-11-07T00:39:48.250Z",
+      "scriptHash": "24c3c7e55bc1ab266a27bbe2b699d8547770abe11a32bda04858b9b279f419fa"
+    },
+    {
+      "release": "dev-harness-0.12.35",
+      "action": "activate",
+      "from": "dev-harness-0.12.34",
+      "at": "2026-11-07T01:40:34.206Z",
+      "scriptHash": "d1b6d127e0678f4e8377100a6988649a472f4e89eab8c80370986e9d4a1f926e"
+    },
+    {
+      "release": "dev-harness-0.12.36",
+      "action": "activate",
+      "from": "dev-harness-0.12.35",
+      "at": "2026-11-07T02:53:17.556Z",
+      "scriptHash": "6a51827a80b68a30da8a6809b4ce6f85da841b141e5512768ed55af58e46b8ef"
+    },
+    {
+      "release": "dev-harness-0.12.37",
+      "action": "activate",
+      "from": "dev-harness-0.12.36",
+      "at": "2026-11-07T04:32:09.907Z",
+      "scriptHash": "6a51827a80b68a30da8a6809b4ce6f85da841b141e5512768ed55af58e46b8ef"
+    },
+    {
+      "release": "dev-harness-0.12.38",
+      "action": "activate",
+      "from": "dev-harness-0.12.37",
+      "at": "2026-11-07T05:24:39.591Z",
+      "scriptHash": "6a51827a80b68a30da8a6809b4ce6f85da841b141e5512768ed55af58e46b8ef"
+    },
+    {
+      "release": "dev-harness-0.12.39",
+      "action": "activate",
+      "from": "dev-harness-0.12.38",
+      "at": "2026-11-07T06:56:22.596Z",
+      "scriptHash": "df6ea6b75cc135f5d32e919fa4498f9315672e73ce25ac1f49aff601181d2f17"
+    },
+    {
+      "release": "dev-harness-0.12.40",
+      "action": "activate",
+      "from": "dev-harness-0.12.39",
+      "at": "2026-11-07T07:38:39.705Z",
+      "scriptHash": "a11a87a0d14a0b888e429dd637c66cfcc179195b549fc415b213cd1a6bf85be3"
+    },
+    {
+      "release": "dev-harness-0.12.41",
+      "action": "activate",
+      "from": "dev-harness-0.12.40",
+      "at": "2026-11-07T09:36:00.281Z",
+      "scriptHash": "a11a87a0d14a0b888e429dd637c66cfcc179195b549fc415b213cd1a6bf85be3"
+    },
+    {
+      "release": "dev-harness-0.12.42",
+      "action": "activate",
+      "from": "dev-harness-0.12.41",
+      "at": "2026-11-07T10:14:09.481Z",
+      "scriptHash": "2cd44ab0650da7c716d381347f5a2c9aae77c72d6e9f112d81e6271db58441aa"
+    },
+    {
+      "release": "dev-harness-0.12.43",
+      "action": "activate",
+      "from": "dev-harness-0.12.42",
+      "at": "2026-11-07T20:19:53.886Z",
+      "scriptHash": "4b0140d4bcdbd0ce0be061d805c464bb7966996deb73b0c9217205c44aa48dcf"
+    },
+    {
+      "release": "dev-harness-0.12.44",
+      "action": "activate",
+      "from": "dev-harness-0.12.43",
+      "at": "2026-11-07T20:23:05.275Z",
+      "scriptHash": "4b0140d4bcdbd0ce0be061d805c464bb7966996deb73b0c9217205c44aa48dcf"
+    },
+    {
+      "release": "dev-harness-0.12.45",
+      "action": "activate",
+      "from": "dev-harness-0.12.44",
+      "at": "2026-11-07T20:23:43.601Z",
+      "scriptHash": "4b0140d4bcdbd0ce0be061d805c464bb7966996deb73b0c9217205c44aa48dcf"
+    },
+    {
+      "release": "dev-harness-0.12.46",
+      "action": "activate",
+      "from": "dev-harness-0.12.45",
+      "at": "2026-11-07T20:38:06.044Z",
+      "scriptHash": "4b0140d4bcdbd0ce0be061d805c464bb7966996deb73b0c9217205c44aa48dcf"
+    },
+    {
+      "release": "dev-harness-0.12.47",
+      "action": "activate",
+      "from": "dev-harness-0.12.46",
+      "at": "2026-11-07T22:01:26.808Z",
+      "scriptHash": "4b0140d4bcdbd0ce0be061d805c464bb7966996deb73b0c9217205c44aa48dcf"
+    },
+    {
+      "release": "dev-harness-0.12.48",
+      "action": "activate",
+      "from": "dev-harness-0.12.47",
+      "at": "2026-11-07T23:47:58.159Z",
+      "scriptHash": "4b0140d4bcdbd0ce0be061d805c464bb7966996deb73b0c9217205c44aa48dcf"
+    },
+    {
+      "release": "dev-harness-0.12.50",
+      "action": "activate",
+      "from": "dev-harness-0.12.48",
+      "at": "2026-11-08T06:36:35.821Z",
+      "scriptHash": "a04de7eadfe1412af816e49714625e38c85b36c889ab95faa121e904d6740dda"
+    },
+    {
+      "release": "dev-harness-0.12.48",
+      "action": "rollback",
+      "from": "dev-harness-0.12.50",
+      "at": "2026-11-08T07:28:31.571Z",
+      "scriptHash": "4b0140d4bcdbd0ce0be061d805c464bb7966996deb73b0c9217205c44aa48dcf"
+    },
+    {
+      "release": "hornbook-0.12.51",
+      "action": "activate",
+      "from": "dev-harness-0.12.48",
+      "at": "2026-11-08T08:21:34.767Z",
+      "scriptHash": "e2f27e4c99c856bb8957dd38b68d1ddbdd109466759281481f455225dc5262b4"
     }
   ]
 }

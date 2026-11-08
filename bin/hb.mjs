@@ -1,16 +1,22 @@
 #!/usr/bin/env node
+import { adoptBacklog, applyProject, printApply } from '../src/apply.mjs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { checkRun, proposalRouteLine, runWorkflow, serve, installTools, updateCostRecord } from '../src/archon.mjs';
+import { archonJson, checkRun, proposalRouteLine, runWorkflow, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { launchDetached } from '../src/detach.mjs';
+import { settleLaunch } from '../src/integrate.mjs';
 import { stepTable } from '../src/costs.mjs';
+import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
-import { doctor, printDoctor } from '../src/doctor.mjs';
+import { doctor, nextSteps, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { spawnSync } from 'node:child_process';
-import { activate, install, readActive, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
+import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
+import { readGuide } from '../src/guide.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
+import { report as buildReport, render as renderReport } from '../src/report.mjs';
 import { exists } from '../src/util.mjs';
 import { upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
@@ -18,7 +24,7 @@ import { validateRelease } from '../src/validate.mjs';
 const USAGE = `hb <command> [--project dir]
 
   init [--local-remote]                 write harness.json for this project
-  apply                                 init if needed, build, install, activate
+  apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   upgrade [component...] [--bump patch|minor|major] [--no-activate]
                                         update pins, build, validate, activate; one step
@@ -30,6 +36,9 @@ const USAGE = `hb <command> [--project dir]
   rollback [--to <release-id>]          return to the previous release
   uninstall                             remove harness-owned content
   doctor [--json]                       report components, drift and blockers
+  report [--since <iso>] [--now <iso>] [--json]
+                                        the status panel: what needs you, what finished, active runs and claims,
+                                        what is ready and the numbers; read only
   clean [--yes] [--json]                list merged run and task branches and finished run worktrees;
                                         --yes removes them; run records and logs are always kept
   tools                                 install pinned tools for the active release
@@ -37,8 +46,11 @@ const USAGE = `hb <command> [--project dir]
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
   component remove|enable|disable <id>
   component set <id> <key> <json>
-  run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree]
-  run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts
+  run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
+                                        --detach starts the run in the background and prints its run id
+  run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
+  run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts;
+                                        a run still going is reported as running and nothing is recorded
   run harness-adjudicate --task ID [--subject task|code] --as host:name
                                         propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
@@ -53,6 +65,9 @@ const USAGE = `hb <command> [--project dir]
                                         at refs/hb/integrate/<run>; --close, by the launch actor, ends a run
                                         that has not pushed, so the task can be launched again. See
                                         docs/workflows.md for the recovery
+  runs report [--days <n>] [--end <date>] [--json]
+                                        report past runs by UTC day and workflow
+  guide                                 print the hb-guide skill for the active release
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
   version`;
@@ -69,39 +84,64 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   if (!exists(script)) { console.error('hb: this project has no backlog component; add it to harness.json and activate'); process.exit(1); }
   if (drift.length) { console.error(`hb: the task script differs from the active release:\n  ${drift.join('\n  ')}`); process.exit(1); }
   // HB_PROJECT pins the script to the project whose release was just verified.
-  const res = spawnSync(process.execPath, [script, ...process.argv.slice(taskAt + 1)], { stdio: 'inherit', cwd: projectDir, env: { ...process.env, HB_PROJECT: projectDir } });
+  const res = spawnSync(process.execPath, [script, ...process.argv.slice(taskAt + 1)], { stdio: 'inherit', cwd: projectDir, env: { ...process.env, HB_PROJECT: projectDir }, windowsHide: true });
   process.exit(res.status ?? 1);
-}
-
-function adoptBacklog(dir) {
-  const script = path.join(dir, '.harness/bin/task.mjs');
-  if (!exists(script)) return null;
-  const res = spawnSync(process.execPath, [script, 'init', '--adopt', '--json'], { cwd: dir, encoding: 'utf8' });
-  return res.status === 0 ? JSON.parse(res.stdout) : { warning: `backlog checkout not set up: ${res.stderr.trim()}` };
 }
 
 const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
+    days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     'no-activate': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
+    detach: { type: 'boolean' }, wait: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
   },
 });
 const [cmd, ...args] = positionals;
 const project = path.resolve(opts.project ?? '.');
 const show = (o) => console.log(JSON.stringify(o, null, 2));
+const toStderr = (line) => console.error(line);
+
+// Strict ISO 8601 for hb report's clocks: the written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
+const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+function isoTime(flag, value) {
+  if (value === undefined) return undefined;
+  const bad = () => new Error(`${flag} must be an ISO 8601 time`);
+  const m = typeof value === 'string' ? ISO.exec(value) : null;
+  const d = m && new Date(value);
+  if (!m || Number.isNaN(d.getTime())) throw bad();
+  const [, y, mo, da, hh, mm, ss, zone] = m;
+  // A date alone is UTC, as ECMAScript reads it; a time without a zone is local, as it reads it; any written zone is
+  // compared in UTC after shifting its offset, so the parts checked are the parts the caller wrote.
+  const zoned = zone !== undefined || hh === undefined;
+  const off = zone && zone !== 'Z' ? (zone[0] === '-' ? -1 : 1) * (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(4, 6))) : 0;
+  const t = new Date(d.getTime() + off * 60000);
+  const parts = zoned ? [t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), t.getUTCHours(), t.getUTCMinutes(), t.getUTCSeconds()]
+    : [t.getFullYear(), t.getMonth() + 1, t.getDate(), t.getHours(), t.getMinutes(), t.getSeconds()];
+  if ([y, mo, da, hh ?? 0, mm ?? 0, ss ?? 0].map(Number).some((v, i) => v !== parts[i])) throw bad();
+  return value;
+}
 
 const commands = {
-  init: () => show(initProject(project, { localRemote: opts['local-remote'] })),
+  runs: () => {
+    if (args.length !== 1 || args[0] !== 'report') throw new Error('usage: hb runs report [--days <n>] [--end <date>] [--json]');
+    const result = report(project, { days: opts.days, end: opts.end });
+    if (opts.json) show(result); else console.log(formatReport(result));
+  },
+  init: () => {
+    const result = initProject(project, { localRemote: opts['local-remote'] });
+    const { items, note } = nextSteps(project, { manifestOnly: true });
+    show({ ...result, nextSteps: items, nextStepsNote: note });
+    printNextSteps(items, note, toStderr);
+  },
   async apply() {
-    if (!exists(path.join(project, 'harness.json'))) initProject(project, {});
-    const built = await buildRelease(project);
-    show({ ...install(project, built.dir, { force: opts.force }), backlog: adoptBacklog(project) });
+    const result = await applyProject(project, { force: opts.force, actor: opts.as });
+    if (opts.json) { show(result); printNextSteps(result.nextSteps, result.nextStepsNote, toStderr); } else printApply(result);
   },
   async build() {
     const b = await buildRelease(project, { bump: opts.bump });
     if (b.modelSetIgnored) console.error(`modelSet ${b.modelSetIgnored} ignored: ${MODELS_FILE} takes precedence`);
+    if (b.guideDiffers) console.error(`hb: ${b.id} is already built and keeps its guide; its guide documents differ. Bump the version (hb build --bump patch) to ship them.`);
     show({ release: b.id, dir: b.dir, unchanged: b.unchanged, modelSource: b.modelSource, sessionFallbacks: b.sessionFallbacks, lockDiff: b.diff });
   },
   async upgrade() {
@@ -143,6 +183,19 @@ const commands = {
     else printDoctor(r);
     if (r.drift.length) process.exitCode = 1;
   },
+  // The status panel. Read only, except the DeepSeek balance snapshot the report itself replaces after a good read.
+  async report() {
+    const now = isoTime('--now', opts.now) ?? new Date().toISOString();
+    const since = isoTime('--since', opts.since) ?? new Date(Date.parse(now) - 86400000).toISOString();
+    if (!exists(path.join(project, '.harness/bin/task.mjs'))) {
+      let release;
+      try { release = readActive(project)?.release; } catch { /* An unreadable record names no current release. */ }
+      if (!release) throw new Error('no backlog and no active harness in this project');
+    }
+    const data = await buildReport(project, { since, now });
+    if (opts.json) show(data);
+    else process.stdout.write(renderReport(data));
+  },
   clean() {
     const r = opts.yes ? cleanRemove(project, { print: opts.json ? undefined : (s) => console.log(s) })
       : { ...cleanPlan(project), removed: [], failed: [] };
@@ -167,25 +220,64 @@ const commands = {
     console.log(`harness.json updated; run hb build to produce a candidate`);
   },
   async run() {
-    await recoverRelease(project);
     const actor = opts.as ?? process.env.HB_ACTOR;
+    const given = (k) => opts[k] !== undefined;
+    // Refusals come before any work: a run is started, checked or waited for, never two of these at once.
+    if (opts.detach && ['check', 'wait', 'digest'].some(given)) throw new Error('--detach starts a new run; it goes with neither --check, --wait nor --digest');
+    if (opts.wait !== undefined) {
+      const bad = ['check', 'digest', 'subject', 'task', 'branch', 'no-worktree'].filter(given);
+      if (bad.length) throw new Error(`--wait <run-id> does not go with ${bad.map((k) => `--${k}`).join(', ')}`);
+      if (!actor) throw new Error('--wait <run-id> needs --as host:name: the actor its receipts are recorded as');
+    }
     if (opts.digest !== undefined && !opts.check) throw new Error('--digest goes with --check <run-id>');
     if (opts.reconcile && !opts.check) throw new Error('--reconcile goes with --check <run-id>');
     if (opts.close && !opts.check) throw new Error('--close goes with --check <run-id>');
     if (opts.subject !== undefined && opts.check) throw new Error('--subject goes with a new run; --check takes the subject from the run');
-    const r = opts.check ? await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close })
-      : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
+    await recoverRelease(project);
+    if (opts.detach) {
+      const d = await launchDetached(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
+      if (d.error) { console.error(`hb: ${d.error}`); process.exitCode = 1; return; }
+      if (d.noWork) return console.log(d.noWork.message);
+      if (args[0] === 'harness-integrate') {
+        const detail = archonJson(project, ['workflow', 'get', d.started.run]);
+        const id = String(detail.user_message ?? '').match(/(?:^|\s)launch=([\w-]+)(?:\s|$)/)?.[1];
+        if (!id) throw new Error('integration run has no launch id; its journal remains unbound');
+        settleLaunch(project, { launch: id }, d.started.run);
+      }
+      const { supervisorPid, ...started } = d.started;
+      return show(started);
+    }
+    const r = opts.wait !== undefined ? await waitRun(project, opts.wait, actor)
+      : opts.check ? await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close })
+        : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
     if (r.status === 'no-work') return console.log(r.message);
-    // A run stopped by a signal was cancelled in Archon; its receipts are not recorded.
-    if (r.verdict === 'cancelled') { console.error(r.message); process.exitCode = r.exitCode; return; }
+    // A run stopped by a signal was cancelled in Archon, or is left running by a wait; its receipts are not recorded.
+    if (r.verdict === 'cancelled' || r.verdict === 'interrupted') { console.error(r.message); process.exitCode = r.exitCode; return; }
+    if (r.verdict === 'stale') { console.error(r.message); process.exitCode = 1; return; }
+    if (r.verdict === 'running') {
+      show({ run: r.run, status: r.status, verdict: 'running', recorded: null });
+      console.error(`hb: run ${r.run} is ${r.status}; nothing is recorded yet; check it again later with: hb run --check ${r.run} --as <you>`);
+      return;
+    }
     const summary = {
       run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: { total: r.tokens.total, run: r.tokens.run },
       spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens }, stopped: r.stopped, recorded: r.recorded,
+      // What the run's retrospective found and filed; it never changes the exit code.
+      retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
+      // What the run's steps suggested; its failure never changes the exit code either.
+      suggestions: r.suggestions ?? null,
     };
     if (r.spend?.unmetered.length) console.error(`unmetered steps: ${r.spend.unmetered.join(', ')}`);
+    // A collection failure goes to stderr; a line goes to stdout, unless stdout already carries the proposal bytes.
+    const suggestionsTo = (print) => {
+      // The sentinel is in the summary only; printing it would put a line after every run's JSON.
+      if (r.suggestions?.line && r.suggestions.line !== 'no suggestions') print(`suggestions: ${r.suggestions.line}`);
+      else if (r.suggestions?.error) console.error(`suggestions: failed: ${r.suggestions.error}`);
+    };
     // The step table and the cost-record outcome go to stderr after the summary; neither changes the exit code.
     const costs = () => {
       console.error(stepTable(r.tokens));
+      if (r.retrospective?.line) console.error(r.retrospective.line);
       const c = updateCostRecord(project);
       if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
       else if (c.error) console.error(`cost record not updated: ${c.error}`);
@@ -196,10 +288,13 @@ const commands = {
       process.stdout.write(r.proposal.bytes);
       console.error(`proposal ${r.proposal.file}\nsha256 ${r.proposal.digest}\nnothing recorded; to confirm: hb run --check ${r.run} --as <coordinator> --digest ${r.proposal.digest}`);
       if (r.proposal.by) console.error(proposalRouteLine(r.proposal.by));
+      suggestionsTo((line) => console.error(line));
       costs();
       return;
     }
     show(summary);
+    suggestionsTo((line) => console.log(line));
+    if (r.recorded?.unchanged) console.error(`already recorded: run ${r.run} was recorded before; this call added nothing`);
     costs();
     const delivery = r.recorded?.delivery;
     if (delivery?.outcome === 'refused') {
@@ -209,6 +304,17 @@ const commands = {
     for (const w of r.ledgerWrites ?? []) console.log(`ledger written during the run: ${w}`);
     if (r.verdict === 'paused') console.log(`paused: open the run in hb ui, then run hb run --check ${r.run} --as <you>`);
     else if (r.verdict !== 'passed') process.exitCode = 1;
+  },
+  // Prints the agent guide the active release carries. The text is the release's copy, not the builder's.
+  async guide() {
+    await recoverRelease(project);
+    const id = readActive(project).release;
+    if (!id) throw new Error('no active release in this project; run hb apply first');
+    const found = readRelease(project, id);
+    if (found.missing) throw new Error(`release ${id} is not installed in ${project}; run hb apply`);
+    // A damaged folder is repaired by moving it aside and rebuilding it: install never replaces a stored release with the same id.
+    if (found.mismatch) throw new Error(`release ${id} fails its content hash: a file in ${releasePath(project, id)} no longer matches the hash it was built with. Move that folder out of .harness/releases (keep it for review), then run hb sync: it rebuilds the release for the current commit from harness.json and harness.lock.json, and checks it against the active release.`);
+    process.stdout.write(readGuide(found.dir));
   },
   async ui() { process.exitCode = await serve(project, opts.port); },
   version: () => show({ builder: builderIdentity(), activeHarness: readActive(project).release }),

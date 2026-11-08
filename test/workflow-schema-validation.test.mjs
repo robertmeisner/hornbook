@@ -11,6 +11,39 @@ import { readJson, writeJson } from '../src/util.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 const local = (name) => path.join(root, 'components', name);
 
+// Walk each output schema by indentation, including objects nested under array items or properties.
+function checkSchemas(yaml) {
+  const lines = yaml.split('\n');
+  const indent = (line) => line.match(/^ */)[0].length;
+  const endOf = (start) => {
+    let end = start + 1;
+    while (end < lines.length && (!lines[end].trim() || indent(lines[end]) > indent(lines[start]))) end++;
+    return end;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s+output_format:\s*$/.test(lines[i])) continue;
+    const end = endOf(i);
+    for (let j = i + 1; j < end; j++) {
+      if (!/^\s+type: object\s*$/.test(lines[j])) continue;
+      const level = indent(lines[j]);
+      let objectEnd = j + 1;
+      while (objectEnd < end && (!lines[objectEnd].trim() || indent(lines[objectEnd]) >= level)) objectEnd++;
+      const siblings = lines.slice(j + 1, objectEnd).filter((line) => indent(line) === level);
+      const properties = siblings.find((line) => /^\s+properties:\s*$/.test(line));
+      const required = siblings.find((line) => /^\s+required:/.test(line));
+      assert.ok(properties && required, 'object must declare properties and required');
+      const propertyStart = lines.indexOf(properties, j + 1);
+      const names = lines.slice(propertyStart + 1, endOf(propertyStart))
+        .filter((line) => indent(line) === level + 2)
+        .map((line) => line.match(/^\s+([\w-]+):/)[1]);
+      const match = required.match(/^\s+required: \[([^\]]*)\]\s*$/);
+      assert.ok(match, 'required must be an inline list');
+      assert.deepEqual(match[1].split(',').map((name) => name.trim()).sort(), names.sort());
+    }
+    i = end - 1;
+  }
+}
+
 test('candidate workflows validate with pinned Archon and all review properties required', async () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'candidate-'));
   writeJson(path.join(dir, 'harness.json'), {
@@ -43,6 +76,11 @@ test('candidate workflows validate with pinned Archon and all review properties 
     assert.equal((text.match(/  - id: review-r[123]\n/g) || []).length, 3);
   };
   check(yaml);
+  for (const name of Object.keys(readJson(path.join(release, 'release.json')).gates)) {
+    checkSchemas(fs.readFileSync(path.join(workflows, name, `${name}.yaml`), 'utf8'));
+  }
+  assert.throws(() => checkSchemas(yaml.replace('required: [verdict, findings, coverage]', 'required: [verdict, findings]')));
+  assert.throws(() => checkSchemas(yaml.replace('required: [receipt, finding, result]', 'required: [receipt, finding]')));
   assert.throws(() => check(yaml.replace('required: [verdict, findings, coverage]', 'required: [verdict, findings]')));
   for (const name of Object.keys(readJson(path.join(release, 'release.json')).gates)) {
     const result = spawnSync(bin, ['validate', 'workflows', name, '--cwd', dir], { encoding: 'utf8', env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, windowsHide: true });

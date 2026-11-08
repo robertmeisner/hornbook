@@ -449,7 +449,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
     } else if (c.kind === 'workflows') {
       // A second workflows component may add workflows but not silently replace one.
       for (const f of content.files) {
-        if (exists(path.join(tmp, 'archon/harness', f))) throw new Error(`${cid}: ${f} is already provided by another workflows component; remove or override that component instead`);
+        if (exists(path.join(tmp, 'archon/harness', f))) throw new Error(`${cid}: ${f} is already provided by another workflows component; choose another path for the new component`);
       }
       copyComponent(content, path.join(tmp, 'archon/harness'));
       workflows = { ...c, shared: { ...workflows?.shared, ...c.shared } };

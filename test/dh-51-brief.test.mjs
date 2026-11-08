@@ -305,6 +305,20 @@ describe('hb brief: the whole project', () => {
     assert.equal(JSON.parse(fs.readFileSync(path.join(project, '.git', 'hb', 'brief.json'), 'utf8')).at, NOW);
   });
 
+  test('rules report committed files despite staged additions and deletions', () => {
+    const { project } = fixtures.empty();
+    fs.writeFileSync(path.join(project, 'CLAUDE.md'), 'committed\n');
+    git(project, 'add', 'CLAUDE.md');
+    git(project, 'commit', '-qm', 'Add rules');
+    fs.writeFileSync(path.join(project, 'AGENTS.md'), 'staged\n');
+    git(project, 'add', 'AGENTS.md');
+    git(project, 'rm', '-q', 'CLAUDE.md');
+    const result = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+    assert.equal(result.rules.agents, false);
+    assert.equal(result.rules.claude, true);
+    assert.match(briefText(result), /CLAUDE\.md committed/);
+  });
+
   test('a project with no backlog reports that part unavailable and still reads the rest', () => {
     const { project } = makeProject();
     fs.rmSync(path.join(project, '.harness/bin'), { recursive: true, force: true });
@@ -452,7 +466,10 @@ describe('hb brief: the whole project', () => {
 
   test('a DONE task with a claim and passing run is excluded even when its branch is missing', () => {
     const { project } = fixtures.claimed();
+    const head = git(project, 'rev-parse', 'origin/main');
+    task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'done-run.json', { run: 'run-done', head, verdict: 'passed' })], { as: 'codex:w1' });
     advance(project, 'DH-1', 'DONE');
+    assert.ok(briefJson(project).runs.some((r) => r.run === 'run-done' && r.verdict === 'passed' && r.head === head));
     git(project, 'update-ref', '-d', 'refs/remotes/origin/hb/task/DH-1');
     const result = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
     assert.equal(result.backlog.stages.DONE, 1);

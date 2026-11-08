@@ -577,6 +577,9 @@ test('skill and manifest: hb-report defines the four reports and Codex installs 
   assert.match(skill, /Decision request.*decision alone.*three lines of context.*options.*recommendation/s);
   for (const rule of ['Essence first', 'units', 'ids where the host supports links', 'No narration of tools or steps', 'No hedging', 'Do not repeat']) assert.ok(skill.includes(rule), rule);
   assert.match(skill, /Always link ids where the host supports links; otherwise give the plain task id, run id or release id\./);
+  assert.match(skill, /backlog script and active harness are both absent.*exits 1 without a panel/s);
+  assert.match(skill, /status-panel shape.*0 running · 0 need you · 0 ready.*### Numbers.*unavailable — Report: no backlog and no active harness in this project/s);
+  assert.match(skill, /zero counts are placeholders, not observed state/);
   assert.ok(skill.includes('hb report'));
   const profile = JSON.parse(fs.readFileSync(path.join(ROOT, 'profiles/default/harness.json'), 'utf8'));
   assert.ok(profile.components.delivery.codexSkills.includes('hb-report'));

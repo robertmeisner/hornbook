@@ -72,9 +72,16 @@ export function codexHookStatus(project, entries, env = process.env, home = user
   const commands = entries.filter((e) => e.kind === 'codex-hook' && typeof e.command === 'string').map((e) => e.command);
   if (!commands.length) return 'no hook';
   let data;
+  const invalidMcpNumber = Symbol('invalid MCP number');
   try {
     const text = fs.readFileSync(path.join(project, '.codex/hooks.json'), 'utf8');
-    data = JSON.parse(text);
+    data = JSON.parse(text, (_key, value, context) => {
+      if (typeof value === 'number' && /^(?:0|[1-9]\d*)$/.test(context.source) && value >= 2 ** 63) {
+        const n = BigInt(context.source);
+        if (n >= 2n ** 63n && n < 2n ** 64n) return invalidMcpNumber;
+      }
+      return value;
+    });
     const tokens = text.match(/"(?:\\.|[^"\\])*"|[{}\[\]:,]/g) ?? [];
     const stack = [];
     for (let i = 0; i < tokens.length; i++) {
@@ -96,10 +103,11 @@ export function codexHookStatus(project, entries, env = process.env, home = user
   const string = (v) => typeof v === 'string';
   const uint = (v) => Number.isSafeInteger(v) && v >= 0;
   const events = ['PreModelRequest', 'PostModelRequest', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'PreCompact', 'PostCompact', 'SessionStart', 'SessionEnd', 'UserPromptSubmit', 'SubagentStart', 'SubagentStop', 'Stop', 'Interrupt'];
+  const validMcpValue = (v) => v !== null && v !== invalidMcpNumber && (typeof v !== 'object' || Object.values(v).every(validMcpValue));
   const validHandler = (h) => {
     if (!object(h) || !optional(h.timeout, uint) || !optional(h.statusMessage, string)) return false;
     if (h.type === 'command') return !(Object.hasOwn(h, 'commandWindows') && Object.hasOwn(h, 'command_windows')) && string(h.command) && optional(h.commandWindows, string) && optional(h.command_windows, string) && (h.async === undefined || typeof h.async === 'boolean') && optional(h.additionalContextLimit, uint);
-    if (h.type === 'mcp_tool') return string(h.server) && string(h.tool) && (h.input === undefined || object(h.input) && !JSON.stringify(h.input).includes('null'));
+    if (h.type === 'mcp_tool') return string(h.server) && string(h.tool) && (h.input === undefined || object(h.input) && validMcpValue(h.input));
     return h.type === 'prompt' || h.type === 'agent';
   };
   if (!object(data) || Object.keys(data).some((k) => !['description', 'hooks'].includes(k)) || !optional(data.description, string) || !object(data.hooks)) return 'hook state unknown';

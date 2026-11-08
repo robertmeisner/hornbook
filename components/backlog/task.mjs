@@ -6,10 +6,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { STATUSES, markerGaps, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
+import { STATUSES, markerGaps, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
-import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathHolders, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathHolders, pathOverlap, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
@@ -1017,6 +1017,79 @@ const commands = {
     print(opts, { ledger: model.commit, tasks }, () => tasks.map(sizeLine).join('\n') || 'no finished tasks');
   },
 
+  // Read only: the ledger's half of `hb report`, from the last fetched ledger in one load. It writes nothing.
+  report(opts) {
+    const model = loadLocal(opts);
+    const now = opts.now ?? new Date().toISOString();
+    const since = opts.since ?? new Date(Date.parse(now) - 86400000).toISOString();
+    const sinceMs = Date.parse(since);
+    const settings = parallelSettings(model.hb);
+    const holders = pathHolders(model);
+    const needsYou = [], done = [], claims = [], next = [];
+    const material = (text) => text.replace(/^material:\s*/i, '').replace(/^owner:\s*/i, '').replace(/\r?\n/g, ' ').trim();
+    // AC #3: one item per reason, tasks in ordinal order and Decision before PO approval before Acceptance.
+    for (const t of byOrdinal(model)) {
+      const d = model.derived(t.id);
+      for (const q of openQuestions(t).filter((x) => x.material)) needsYou.push({ id: t.id, outcome: 'Decision', result: material(q.text) });
+      if (d.stage === 'REFINING') {
+        const ready = d.gates.find((g) => g.into === 'READY');
+        if (ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') needsYou.push({ id: t.id, outcome: 'PO approval', result: t.meta.title });
+      }
+      if (d.stage === 'ACCEPTANCE') needsYou.push({ id: t.id, outcome: 'Acceptance', result: t.meta.title });
+    }
+    // AC #4: the latest owner acceptance in the window, with the count from the verify receipt it binds.
+    for (const t of byOrdinal(model)) {
+      if (model.derived(t.id).stage !== 'DONE') continue;
+      const list = model.receipts.get(t.id) ?? [];
+      const acceptance = list.filter((r) => r.type === 'owner-decision').at(-1);
+      if (acceptance?.outcome !== 'accept' || !(Date.parse(acceptance.at) >= sinceMs)) continue;
+      const verify = list.find((r) => r.type === 'verify' && r.file === acceptance.verify);
+      const m = (verify?.checks ?? []).map((c) => String(c?.source ?? '').match(/(\d+)\s+tests?,\s*(\d+)\s+pass/i)).find(Boolean);
+      done.push({
+        id: t.id, outcome: 'accepted',
+        result: `${m ? `${m[2]}/${m[1]} tests` : 'tests not recorded'}, ${verify?.harness?.release || 'release not recorded'}`,
+        at: acceptance.at, order: acceptance.order,
+      });
+    }
+    done.sort((a, b) => ((Date.parse(b.at) || 0) - (Date.parse(a.at) || 0)) || (b.order - a.order));
+    for (const t of byOrdinal(model)) {
+      const c = model.derived(t.id).claim;
+      if (c) claims.push({ id: t.id, actor: c.actor.id, at: c.at });
+    }
+    // AC #6: every READY task that is not paused, not waiting on a dependency and does not block an active claim or an earlier pick.
+    const picked = [];
+    for (const t of byOrdinal(model)) {
+      const d = model.derived(t.id);
+      if (d.stage !== 'READY' || d.condition === 'PAUSED') continue;
+      const implementing = d.gates.find((g) => g.into === 'IMPLEMENTING');
+      if ((implementing?.reasons ?? []).some((r) => r.startsWith('dependency '))) continue;
+      const paths = t.meta.paths ?? [];
+      if (holders.some((h) => pathOverlap(paths, h.paths, settings.exclusive).blocking.length)) continue;
+      if (picked.some((p) => pathOverlap(paths, model.tasks.get(p).meta.paths ?? [], settings.exclusive).blocking.length)) continue;
+      picked.push(t.id);
+      next.push({ id: t.id, outcome: t.meta.title, result: `ordinal ${t.meta.ordinal ?? null}` });
+    }
+    // AC #7: the newest verify receipt in the window that names a test count.
+    let tests = null;
+    for (const [id, list] of model.receipts) for (const r of list) {
+      if (r.type !== 'verify' || !(Date.parse(r.at) >= sinceMs)) continue;
+      const m = (r.checks ?? []).map((c) => String(c?.source ?? '').match(/(\d+)\s+tests?,\s*(\d+)\s+pass/i)).find(Boolean);
+      if (!m) continue;
+      if (!tests || (Date.parse(r.at) > Date.parse(tests.at)) || (Date.parse(r.at) === Date.parse(tests.at) && r.order > tests.order)) {
+        tests = { at: r.at, order: r.order, task: id, pass: Number(m[2]), total: Number(m[1]), release: r.harness?.release ?? null };
+      }
+    }
+    if (tests) delete tests.order;
+    const data = { ledger: model.commit, now, since, needsYou, done, claims, next, tests };
+    const line = (kind, items) => items.map((i) => `${kind} ${i.id} ${i.outcome}: ${i.result}`);
+    print(opts, data, () => [
+      ...line('needs', needsYou), ...line('done', done),
+      ...claims.map((c) => `claim ${c.id} ${c.actor}: ${c.at}`), ...line('next', next),
+      ...(tests ? [`tests ${tests.task}: ${tests.pass}/${tests.total} ${tests.release ?? ''}`.trimEnd()] : []),
+      `ledger ${model.commit}`, `now ${now}`, `since ${since}`,
+    ].join('\n'));
+  },
+
   show(opts) {
     const model = load(opts);
     const t = task(model, opts._[0]);
@@ -1263,6 +1336,8 @@ const HELP = `usage: task.mjs <command> [args]
   list | show <id> | status <id>       read; add --json for deterministic output, --now <iso>, --ref <ref>
   groom [<id>] | who | history [--actor A] [--task T] | verify
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
+  report [--json] [--since <iso>] [--now <iso>]
+                                       read only: what needs you, what finished, active claims and what is ready, for hb report
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
   record-batch --file batch.json       several receipts in one commit, idempotent per run and node
   findings <id> [--subject task|code]  open material findings an adjudication weighs (read only)

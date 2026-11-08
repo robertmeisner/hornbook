@@ -75,6 +75,7 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
   const mirror = path.join(root, 'scratch');
   const mapped = file => path.join(mirror, path.resolve(file).slice(path.parse(path.resolve(file)).root.length));
   const copied = new Set();
+  const absolutePaths = [];
   async function copyLayer(file) {
     file = path.resolve(file);
     if (copied.has(file)) return;
@@ -88,12 +89,16 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
       await copyLayer(base);
       if (path.isAbsolute(raw.extends)) raw.extends = path.relative(path.dirname(dest), mapped(base));
     }
+    for (const [id, component] of Object.entries(raw.components ?? {})) {
+      if (component?.source?.type === 'local' && path.isAbsolute(component.source.path)) {
+        absolutePaths.push({ dest, id, from: component.source.path });
+      }
+    }
     await fs.writeFile(dest, JSON.stringify(raw));
   }
   await copyLayer(path.join(parentProject, 'harness.json'));
   for (const component of Object.values(manifest.components)) {
     if (component.source.type !== 'local') continue;
-    if (path.isAbsolute(component.source.path)) throw new Error('sandbox: absolute local component cannot be copied safely');
     const from = path.resolve(component.source.baseDir, component.source.path);
     if (from === path.parse(from).root) throw new Error('sandbox: refusing to copy a filesystem root');
     await fs.mkdir(path.dirname(mapped(from)), { recursive: true });
@@ -119,6 +124,18 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
   const guideMatches = !builtInGuide || normalizeGuide(await fs.readFile(path.join(result.dir, guide), 'utf8')) === normalizeGuide(await fs.readFile(path.join(candidate, guide), 'utf8'));
   if (!guideMatches || treeHash(result.dir, files) !== rebuilt.content || !isDeepStrictEqual(rebuiltLock, lock) || !isDeepStrictEqual(rebuilt, release)) {
     throw new Error('sandbox: candidate scratch rebuild metadata or lock mismatch');
+  }
+  // Rewriting follows the fidelity check: absolute paths are part of the parent lock.
+  for (const { dest, id, from } of absolutePaths) {
+    const layer = JSON.parse(await fs.readFile(dest, 'utf8'));
+    const relative = path.relative(path.dirname(dest), mapped(from));
+    layer.components[id].source.path = relative;
+    await fs.writeFile(dest, JSON.stringify(layer));
+    if (lock.components[id]?.source?.path === from) lock.components[id].source.path = relative;
+  }
+  if (absolutePaths.length) {
+    lock.fingerprint = lockFingerprint(lock.components, lock.bases);
+    await fs.writeFile(path.join(project, 'harness.lock.json'), JSON.stringify(lock));
   }
   return project;
 }

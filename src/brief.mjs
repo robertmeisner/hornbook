@@ -127,13 +127,12 @@ function toRecordOf({ project, listing, listErr, backlog, client, fetchErr }) {
   if (!listErr) {
     const receipts = Array.isArray(backlog.runs) ? backlog.runs : [];
     const named = new Set(receipts.map((r) => r.run));
-    const confirmed = new Set(receipts.filter((r) => r.type === 'adjudication').map((r) => r.run));
     const checked = checkedRuns(project);
     for (const r of listing) {
       if (!TERMINAL.has(r.status)) continue;
       if ((r.workflow_name === 'harness-task' || r.workflow_name === 'harness-groom') && !named.has(r.id) && !checked.has(r.id)) {
         out.push({ kind: 'run', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `record: hb run --check ${r.id} --as <you>` });
-      } else if (r.workflow_name === 'harness-adjudicate' && r.status === 'completed' && !confirmed.has(r.id)) {
+      } else if (r.workflow_name === 'harness-adjudicate' && r.status === 'completed' && !named.has(r.id) && !checked.has(r.id)) {
         try {
           if (hasProposal(project, r, client)) out.push({ kind: 'adjudication', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `inspect: hb run --check ${r.id} --as <coordinator>` });
         } catch (e) { unavailable.push(`adjudication ${r.id}: ${firstLine(e.message)}`); }

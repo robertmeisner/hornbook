@@ -697,7 +697,7 @@ const commitAll = (project, message) => {
 };
 const releaseOf = (project) => brief(project, { fetch: false, now: NOW, archon: emptyArchon }).release;
 
-test('an inspected adjudication remains visible until its adjudication receipt is recorded', () => {
+test('an adjudication disappears when inspected or named by any receipt', () => {
   const { project, root } = projectFixture();
   const script = path.join(project, '.harness/bin/task.mjs');
   const backlog = path.join(root, 'brief.json');
@@ -707,15 +707,17 @@ test('an inspected adjudication remains visible until its adjudication receipt i
   const artifacts = path.join(root, 'artifacts/runs/run-adj');
   fs.mkdirSync(artifacts, { recursive: true });
   fs.writeFileSync(path.join(artifacts, 'proposal.json'), '{}');
-  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), JSON.stringify({ run: 'run-adj', verdict: 'passed', at: '2026-01-01T00:00:00Z' }));
   const archon = { runs: () => [{ id: 'run-adj', workflow_name: 'harness-adjudicate', status: 'completed', user_message: 'DH-1', transcript_path: log }] };
   const options = { fetch: false, now: '2026-01-02T00:00:00Z', archon };
   writeBacklog([]);
   const inspected = brief(project, options);
   assert.deepEqual(inspected.runs.toRecord, [{ kind: 'adjudication', run: 'run-adj', workflow: 'harness-adjudicate', task: 'DH-1', status: 'completed', action: 'inspect: hb run --check run-adj --as <coordinator>' }]);
   assert.match(briefText(inspected), /runs to record\n  run-adj harness-adjudicate DH-1 inspect:/);
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), JSON.stringify({ run: 'run-adj', verdict: 'passed', at: '2026-01-01T00:00:00Z' }));
+  assert.deepEqual(brief(project, options).runs.toRecord, []);
+  fs.unlinkSync(path.join(project, '.harness/runs.jsonl'));
   writeBacklog([{ run: 'run-adj', type: 'run' }]);
-  assert.deepEqual(brief(project, options).runs.toRecord, inspected.runs.toRecord);
+  assert.deepEqual(brief(project, options).runs.toRecord, []);
   writeBacklog([{ run: 'run-adj', type: 'adjudication' }]);
   const confirmed = brief(project, options);
   assert.deepEqual(confirmed.runs.toRecord, []);

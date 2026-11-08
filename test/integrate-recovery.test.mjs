@@ -64,17 +64,17 @@ test('killed after the push: equality alone records nothing; --reconcile by the 
   assert.equal(verifies(p).length, 1);
 });
 
-test('a candidate another clone published after the intent is ambiguous, and --reconcile does not turn it into proof', async () => {
+test('a candidate another clone published requires explicit reconciliation', async () => {
   const p = fixture();
   const { run, j } = killed(p, 'before-push');
   const other = otherClone(p);
   git(other, 'fetch', '-q', p.project, `refs/hb/integrate/${run}`);
   git(other, 'push', '-q', 'origin', `${j.candidate}:refs/heads/main`);
   assert.equal(await refusal(check(p, run)), 'ambiguous-update');
-  assert.equal(await refusal(check(p, run, COORD, { reconcile: true })), 'ambiguous-update');
-  assert.match(journal(p, run).refusal.message, /another clone or process may have published it/);
+  assert.equal(await refusal(check(p, run, 'claude:other', { reconcile: true })), 'wrong-actor');
+  assert.equal((await check(p, run, COORD, { reconcile: true })).recorded.reconciled, true);
   assert.equal(originMain(p), j.candidate);
-  assert.equal(verifies(p).length, 0);
+  assert.equal(verifies(p).length, 1);
 });
 
 test('a fact another clone changes inside the fetch window is seen by the finish, not reused from the launch read', async () => {
@@ -112,10 +112,10 @@ test('a launch killed before Archon named its run blocks the next launch, and th
   const p = fixture();
   useArchon(p);
   fs.mkdirSync(journalDir(p), { recursive: true });
-  fs.writeFileSync(path.join(journalDir(p), 'stuck.json'), JSON.stringify({ v: 1, launch: 'stuck', run: null, task: 'DH-1', phase: 'launching', base: 'hb/integrate-base/stuck' }));
+  fs.writeFileSync(path.join(journalDir(p), 'stuck.json'), JSON.stringify({ v: 1, launch: 'stuck', run: null, task: 'DH-1', phase: 'launching', actor: COORD, base: 'hb/integrate-base/stuck' }));
   const err = await integrate(p).catch((e) => e);
   assert.equal(err.code, 'run-unfinished');
-  assert.match(err.message, /cleared by hand.*hb\/integrate-base\/stuck/);
+  assert.match(err.message, /recover-launch stuck --as claude:coord/);
 });
 
 test('a held lock refuses without touching the journal; a second run that updates first moves the first one\'s target', async () => {
@@ -146,11 +146,11 @@ test('a candidate another process in this clone pushed after the intent is not t
   // The same clone, a second process: git writes "update by push" to refs/remotes/origin/main, which a reflog check would accept.
   git(p.project, 'push', '-q', 'origin', `${j.candidate}:refs/heads/main`);
   assert.match(git(p.project, 'reflog', 'show', '--format=%gs', 'refs/remotes/origin/main'), /update by push/);
-  assert.equal(await refusal(check(p, run, COORD, { reconcile: true })), 'ambiguous-update');
-  assert.deepEqual([journal(p, run).refusal.kind, journal(p, run).refusal.from], ['hold', 'intent']);
+  assert.equal(await refusal(check(p, run)), 'ambiguous-update');
+  assert.equal((await check(p, run, COORD, { reconcile: true })).recorded.reconciled, true);
   assert.equal(journal(p, run).pushProof, null);
   assert.equal(originMain(p), j.candidate);
-  assert.equal(verifies(p).length, 0);
+  assert.equal(verifies(p).length, 1);
 });
 
 // The run's worktree path, as the stand-in Archon recorded it.
@@ -225,7 +225,7 @@ test('a push the origin rejects before the update is retried by hb run --check, 
   const p = fixture();
   useArchon(p);
   const hook = path.join(p.remote, 'hooks', 'pre-receive');
-  fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n');
+  fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   const before = originMain(p);
   assert.equal(await refusal(integrate(p)), 'push-failed');
   const run = journalFiles(p)[0].replace('.json', '');

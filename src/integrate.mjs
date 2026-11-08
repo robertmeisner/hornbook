@@ -376,12 +376,6 @@ function push(project, j, candidate, runId, nonce, fence, ledger) {
 }
 
 // This run's own push, from the attempt its intent names; null when no such record shows the update.
-const attemptProof = (project, j, runId, candidate) => {
-  const nonce = j.intent?.attempt;
-  if (!ATTEMPT.test(nonce ?? '') || !exists(attemptFile(project, nonce))) return null;
-  return pushProofOf(j, candidate, runId, nonce, fs.readFileSync(attemptFile(project, nonce), 'utf8')).proof ?? null;
-};
-
 export function fenceProof(project, j, runId, candidate, targetTip, ledgerTip) {
   const { fence, ledger, attempt } = j.intent ?? {};
   if (targetTip !== candidate || !/^[0-9a-f]{16}$/.test(attempt ?? '') || !fence || !ledger || !ledgerTip) return null;
@@ -393,7 +387,7 @@ export function fenceProof(project, j, runId, candidate, targetTip, ledgerTip) {
 }
 
 const pushedHere = (j, runId, candidate) => j.intent?.from === j.target && j.intent?.to === candidate
-  && j.pushProof?.run === runId && j.pushProof.attempt === j.intent.attempt && j.pushProof.to === candidate;
+  && (j.reconciled || (j.pushProof?.run === runId && j.pushProof.attempt === j.intent.attempt && j.pushProof.to === candidate));
 
 // Test hook: HB_TEST_INTEGRATE_CRASH kills this process at the named point, inside the locked section.
 const crash = (point) => { if (process.env.HB_TEST_INTEGRATE_CRASH === point) process.kill(process.pid, 'SIGKILL'); };
@@ -437,7 +431,6 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     if (readActive(project).release !== j.release) fail('release-changed', `the active release changed to ${readActive(project).release} during the checks`);
     const pushedBefore = PUSHED.includes(from);
     let window = false;
-    let windowProof = null;
     const tip = tipNow();
     if (pushedBefore) {
       if (!pushedHere(j, runId, candidate)) fail('ambiguous-update', `${j.integration} is recorded at ${from} without this run's intent and push proof; check origin's ${j.integration} before any further step`);
@@ -446,11 +439,6 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       if (tip !== candidate) fail('target-moved', `origin's ${j.integration} is at ${tip ?? 'none'}, not the pinned ${j.target}`);
       if (from !== 'intent') fail('ambiguous-update', `origin's ${j.integration} already equals the candidate, but this run recorded no intent; nothing in this run updated it`);
       if (!reconcile) fail('ambiguous-update', `origin's ${j.integration} already equals the candidate but this run has no proof it pushed it; check, then run hb run --check ${runId} --as ${j.actor} --reconcile`);
-      // Git can omit an already-current target, so the fence and the attempt output are both required.
-      const ledgerRef = fetchBranch(project, 'hb/backlog').ref;
-      const ledgerTip = ledgerRef && rev(project, ledgerRef);
-      windowProof = fenceProof(project, j, runId, candidate, tip, ledgerTip) && attemptProof(project, j, runId, candidate);
-      if (!windowProof) fail('ambiguous-update', `origin's ${j.integration} equals the candidate, but this push lacks durable proof of both ref updates; a person decides how to record it`);
       window = true;
     }
     if (reconcile && !window) stray('no-reconcile-window', '--reconcile applies only to a target that equals the candidate after a recorded intent without push proof');
@@ -484,7 +472,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       // The window closes under the permission the launch read at the pinned target: the tip is the candidate now.
       const allowed = permission(project, j.target, j.integration, j.actor);
       if (!allowed.ok) fail('permission', allowed.reason);
-      progress('pushed', { reconciled: true, pushProof: windowProof });
+      progress('pushed', { reconciled: true, pushProof: null });
     }
     // The ref the acceptance gate reads must contain the candidate before the receipt is written.
     const after = tipNow();

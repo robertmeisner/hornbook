@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
-import { TEST_TMP } from './temp-root.mjs';
-import { syncLocal, uninstall } from '../src/project.mjs';
-import { writeFile, writeJson } from '../src/util.mjs';
+process.env.HB_TEST_TMP ||= path.join(os.tmpdir(), 'hb-test-tmp');
+const { TEST_TMP } = await import('./temp-root.mjs');
+import { verifyRun } from '../src/archon.mjs';
+import { activate, install, readActive, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
+import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
 
 test('mixed marker blocks preserve user lines and consolidate on sync', () => {
   const p = path.join(TEST_TMP, 'project');
   fs.mkdirSync(p);
-  execFileSync('git', ['init', '-q', p]);
+  execFileSync('git', ['init', '-q', p], { windowsHide: true });
   const dir = path.join(p, '.harness/releases/hornbook-1');
   writeJson(path.join(p, '.harness/active.json'), { release: 'hornbook-1', history: [] });
   writeJson(path.join(dir, 'release.json'), { agents: ['codex'], tools: {} });
@@ -28,6 +31,115 @@ test('mixed marker blocks preserve user lines and consolidate on sync', () => {
   for (const line of ['# user', 'old-entry', 'new-entry']) assert.ok(excludes.includes(line));
   assert.equal((excludes.match(/# >>> hornbook excludes/g) || []).length, 1);
   uninstall(p);
-  assert.ok(fs.readFileSync(exclude, 'utf8').includes('# user'));
-  assert.ok(!fs.readFileSync(exclude, 'utf8').includes('.codex/config.toml'));
+  const afterUninstall = fs.readFileSync(exclude, 'utf8');
+  for (const line of ['# user', 'old-entry', 'new-entry']) assert.ok(afterUninstall.includes(line));
+  assert.ok(!afterUninstall.includes('.codex/config.toml'));
+  assert.ok(!afterUninstall.includes('**/.harness/local.json'));
+});
+
+test('user-owned instructions and tracked config stay unchanged and report the skip', () => {
+  const p = path.join(TEST_TMP, 'owned');
+  fs.mkdirSync(p);
+  execFileSync('git', ['init', '-q', p], { windowsHide: true });
+  const dir = path.join(p, '.harness/releases/hornbook-1');
+  writeJson(path.join(p, '.harness/active.json'), { release: 'hornbook-1', history: [] });
+  writeJson(path.join(dir, 'release.json'), { agents: ['codex'], tools: {} });
+  writeFile(path.join(dir, 'policy.md'), 'policy');
+  const file = path.join(p, '.codex/config.toml');
+  const original = '# >>> dev-harness (managed, regenerated on activation)\ndeveloper_instructions = "managed"\n# <<< dev-harness\ndeveloper_instructions = "mine"\n';
+  writeFile(file, original);
+  writeJson(path.join(p, '.harness/local.json'), { entries: [{ file: '.codex/config.toml', kind: 'toml-block', created: false }] });
+  assert.match(syncLocal(p).skipped.join(), /already sets developer_instructions/);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+  writeFile(file, 'model = "mine"\n');
+  execFileSync('git', ['-C', p, 'add', '-f', '.codex/config.toml'], { windowsHide: true });
+  assert.match(syncLocal(p).skipped.join(), /tracked/);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'model = "mine"\n');
+});
+
+test('storeDir keeps its original folder', () => {
+  assert.equal(storeDir({ HB_HOME: TEST_TMP }), path.join(TEST_TMP, '.dev-harness'));
+});
+
+test('baseline release remains installed, activates, rolls back and verifies run provenance', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  const baseline = '97fe0b6bf2b7fb1cadcc04714055bd4ff1caa8bc';
+  const clone = path.join(TEST_TMP, 'baseline');
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
+  git(TEST_TMP, 'clone', '-q', '--no-hardlinks', root, clone);
+  git(clone, 'checkout', '-q', '--detach', baseline);
+  const profileFile = path.join(clone, 'profiles/default/harness.json');
+  const profile = readJson(profileFile);
+  // Keep the baseline's pinned Archon and local components; offline tests cannot fetch external plugins.
+  for (const key of ['ponytail', 'egm', 'ds', 'shunt', 'workflows']) delete profile.components[key];
+  writeJson(profileFile, profile);
+  const manifestFile = path.join(clone, 'harness.json');
+  const manifest = readJson(manifestFile);
+  delete manifest.components.ds;
+  writeJson(manifestFile, manifest);
+  execFileSync(process.execPath, ['bin/hb.mjs', 'build'], { cwd: clone, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
+  const legacy = `dev-harness-${manifest.version}`;
+  const oldDir = path.join(clone, '.harness/build', legacy);
+  assert.equal(readJson(path.join(oldDir, 'release.json')).name, 'dev-harness');
+  const candidate = path.join(TEST_TMP, 'candidate');
+  git(TEST_TMP, 'clone', '-q', '--no-hardlinks', root, candidate);
+  writeJson(path.join(candidate, 'profiles/default/harness.json'), profile);
+  const newManifest = readJson(path.join(candidate, 'harness.json'));
+  delete newManifest.components.ds;
+  writeJson(path.join(candidate, 'harness.json'), newManifest);
+  execFileSync(process.execPath, ['bin/hb.mjs', 'build'], { cwd: candidate, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
+  const current = `hornbook-${newManifest.version}`;
+  const newDir = path.join(candidate, '.harness/build', current);
+  assert.equal(readJson(path.join(newDir, 'release.json')).name, 'hornbook');
+  const project = path.join(TEST_TMP, 'release-project');
+  fs.mkdirSync(project);
+  git(project, 'init', '-q', '-b', 'main');
+  const config = path.join(project, '.codex/config.toml');
+  const exclude = path.join(project, '.git/info/exclude');
+  writeFile(config, '# outside\n# >>> dev-harness (managed, regenerated on activation)\n# old user\ndeveloper_instructions = "old"\n# <<< dev-harness\n# >>> hornbook (managed, regenerated on activation)\n# new user\ndeveloper_instructions = "new"\n# <<< hornbook\n');
+  writeFile(exclude, '# outside exclude\n# >>> dev-harness excludes\nold-entry\n# <<< dev-harness excludes\n# >>> hornbook excludes\nnew-entry\n# <<< hornbook excludes\n');
+  install(project, oldDir);
+  assert.deepEqual(verify(project), []);
+  const configText = fs.readFileSync(config, 'utf8');
+  for (const line of ['# outside', '# old user', '# new user']) assert.ok(configText.includes(line));
+  assert.equal((configText.match(/developer_instructions/g) ?? []).length, 1);
+  assert.equal((configText.match(/# >>> hornbook /g) ?? []).length, 1);
+  const excludeText = fs.readFileSync(exclude, 'utf8');
+  for (const line of ['# outside exclude', 'old-entry', 'new-entry']) assert.ok(excludeText.includes(line));
+  assert.equal((excludeText.match(/# >>> hornbook excludes/g) ?? []).length, 1);
+  git(project, 'add', '-A');
+  git(project, 'commit', '-qm', 'legacy baseline');
+  const commit = git(project, 'rev-parse', 'HEAD');
+  assert.equal(JSON.parse(git(project, 'show', `${commit}:.harness/ledger.json`)).release, legacy);
+  install(project, newDir);
+  assert.deepEqual(verify(project), []);
+  assert.equal(readActive(project).previous, legacy);
+  assert.ok(readActive(project).history.some((entry) => entry.release === legacy));
+  assert.ok(fs.existsSync(releasePath(project, legacy)) && fs.existsSync(releasePath(project, current)));
+  rollback(project);
+  assert.equal(readActive(project).release, legacy);
+  assert.deepEqual(verify(project), []);
+  activate(project, current);
+  assert.deepEqual(verify(project), []);
+  const wt = path.join(TEST_TMP, 'legacy-worktree');
+  git(project, 'worktree', 'add', '-q', '--detach', wt, commit);
+  const runId = 'legacy-run';
+  const artifacts = path.join(TEST_TMP, 'record/artifacts/runs', runId);
+  writeJson(path.join(artifacts, 'provenance.json'), { release: legacy });
+  const detail = path.join(TEST_TMP, 'record/detail.json');
+  writeJson(detail, { working_path: wt, transcript_path: path.join(TEST_TMP, 'record/logs/run.jsonl'), checkout_baseline: { commit }, status: 'completed', completed_at: 'now', nodes: [] });
+  const shim = path.join(TEST_TMP, 'fake-archon.cjs');
+  writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);
+  const tool = readJson(path.join(newDir, 'release.json')).tools.archon;
+  const binary = path.join(storeDir(), 'tools/archon', tool.version, tool.bin[`${process.platform}-${process.arch}`]);
+  fs.mkdirSync(path.dirname(binary), { recursive: true });
+  fs.copyFileSync(process.execPath, binary);
+  const previous = process.env.NODE_OPTIONS;
+  process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  try {
+    const result = verifyRun(project, runId, 'fixture');
+    assert.ok(!result.problems.some((problem) => /release|ledger/.test(problem)), result.problems.join('\n'));
+  } finally {
+    if (previous === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = previous;
+  }
 });

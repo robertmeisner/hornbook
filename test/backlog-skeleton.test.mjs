@@ -202,6 +202,15 @@ describe('markerGaps', () => {
     assert.deepEqual(markerGaps(moved), [{ title: 'Description', missing: [end(D)] }, { title: 'Scope', missing: [begin(S), end(S)] }]);
   });
 
+  test('a moved END and Description content can produce identical task files', () => {
+    const D = 'SECTION:DESCRIPTION';
+    const moved = without(without(full, begin(S)), end(S)).replace(`${end(D)}\n`, '').replace('## Excluded', `${end(D)}\n\n## Excluded`);
+    const scopeText = full.split('## Scope\n\n')[1].split(`${begin(S)}\n${end(S)}\n`)[0];
+    const content = full.replace(`## Scope\n\n${scopeText}${begin(S)}\n${end(S)}\n\n`, '')
+      .replace(`${begin(D)}\n${end(D)}\n`, `${begin(D)}\n\n## Scope\n\n${scopeText}\n${end(D)}\n`);
+    assert.equal(moved, content);
+  });
+
   test('an END moved before a later heading, with both Scope markers removed, still names Description and Scope', () => {
     const D = 'SECTION:DESCRIPTION';
     const moved = without(without(full, begin(S)), end(S)).replace(`${end(D)}\n`, '').replace('## Excluded', `${end(D)}\n\n## Excluded`);

@@ -830,3 +830,28 @@ test('a failed run list leaves other changes visible and preserves the previous 
   assert.deepEqual(recovered.changed.ended, [{ run: 'run-a', status: 'completed' }]);
   assert.equal(recovered.changed.runsUnavailable, undefined);
 });
+
+test('a failed ledger read leaves other changes visible and preserves the previous ledger', () => {
+  const { project } = makeProject();
+  const script = path.join(project, '.harness/bin/task.mjs');
+  const before = git(project, 'rev-parse', 'HEAD');
+  const writeTask = (fail, stage, ledger) => fs.writeFileSync(script, `
+    if (process.argv[2] === 'list') console.log(JSON.stringify({ tasks: [{ id: 'DH-1', stage: '${stage}' }] }));
+    else ${fail ? "{ console.error('ledger failed'); process.exit(1); }" : `console.log(JSON.stringify({ ledger: '${ledger}', text: 'backlog', runs: [], next: [], claims: [], delegations: [] }));`}
+  `);
+  writeTask(false, 'READY', before);
+  brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+  git(project, 'commit', '--allow-empty', '-qm', 'ledger change');
+  const after = git(project, 'rev-parse', 'HEAD');
+  writeTask(true, 'REVIEW', after);
+  const broken = brief(project, { fetch: false, now: LATER, archon: archon([runRow('new-run', { status: 'running' })]) });
+  assert.equal(broken.changed.ledgerUnavailable, 'backlog ledger: ledger failed');
+  assert.deepEqual(broken.changed.stages, [{ task: 'DH-1', from: 'READY', to: 'REVIEW' }]);
+  assert.deepEqual(broken.changed.started, [{ run: 'new-run', status: 'running' }]);
+  assert.match(briefText(broken), /changed\nunavailable: backlog ledger: ledger failed\n  DH-1 READY → REVIEW\n  run new-run started/);
+  writeTask(false, 'REVIEW', after);
+  const recovered = brief(project, { fetch: false, now: LATER, archon: emptyArchon });
+  assert.equal(recovered.changed.ledgerUnavailable, undefined);
+  assert.equal(recovered.changed.commits.length, 1);
+  assert.match(recovered.changed.commits[0], /ledger change/);
+});

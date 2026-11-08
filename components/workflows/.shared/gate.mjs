@@ -310,15 +310,15 @@ function selectCheck(name, fullCommand, affected, ctx) {
   if (!ctx.changed.length) return full('full: no changed files');
   const globs = [...BUILTIN_FULL, ...(affected.full ?? [])];
   const usesTests = cmd.includes('{tests}');
-  if (usesTests && ctx.uncertain) return full('full: cannot safely map interpolated template');
   for (const { file, status } of ctx.changed) {
     const test = ctx.isTest(file);
     if (status === 'D' && !test) return full(`full: ${file} was deleted`);
     const glob = globs.find((g) => globRe(g).test(file));
     if (glob) return full(`full: ${file} matches ${glob}`);
     if (!SAFE_PATH.test(file)) return full(`full: ${file} has characters the shell would change`);
-    if (usesTests && !test && !ctx.reached.has(file)) return full(`full: no test reaches ${file}`);
+    if (usesTests && !ctx.uncertain && !test && !ctx.reached.has(file)) return full(`full: no test reaches ${file}`);
   }
+  if (usesTests && ctx.uncertain) return full('full: cannot safely map interpolated template');
   const present = ctx.existing.map((c) => c.file);
   const have = new Set(present);
   const tests = usesTests ? ctx.testFiles.filter((t) => [...ctx.reach.get(t)].some((f) => have.has(f))) : null;

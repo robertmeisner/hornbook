@@ -407,6 +407,21 @@ test('an ambiguous template expression falls back to the full check', () => {
   assert.equal(res.status, 0, res.stderr);
   assert.equal(r.entries()[0].tier, 'full');
   assert.equal(r.entries()[0].reason, 'full: cannot safely map interpolated template');
+
+  r.write('package.json', '{"changed":true}\n');
+  let preview = r.gate(['affected', r.git('rev-parse', 'HEAD')]);
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.equal(JSON.parse(preview.stdout)[0].reason, 'full: package.json matches **/package.json');
+  r.write('package.json', FILES['package.json']);
+  fs.unlinkSync(path.join(r.repo, 'src/lib.mjs'));
+  preview = r.gate(['affected', r.git('rev-parse', 'HEAD')]);
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.equal(JSON.parse(preview.stdout)[0].reason, 'full: src/lib.mjs was deleted');
+  r.write('src/lib.mjs', FILES['src/lib.mjs']);
+  r.write('unsafe$.mjs', 'changed\n');
+  preview = r.gate(['affected', r.git('rev-parse', 'HEAD')]);
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.equal(JSON.parse(preview.stdout)[0].reason, 'full: unsafe$.mjs has characters the shell would change');
 });
 
 test('a dynamic import written with a template literal that has no interpolation names its file', () => {

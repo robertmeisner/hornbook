@@ -170,7 +170,7 @@ test('fileSuggestions files one improvement per item, writes the body and the st
     assert.equal(a[a.indexOf('--run') + 1], 'run-1');
     assert.equal(a[a.indexOf('--as') + 1], 'hb:retrospective');
   }
-  assert.equal(improvements(calls)[0][improvements(calls)[0].indexOf('--title') + 1], 'Suggestion: Short one');
+  assert.equal(improvements(calls)[0][improvements(calls)[0].indexOf('--title') + 1], suggestionTitle(items[0]));
   assert.match(improvements(calls)[1][improvements(calls)[1].indexOf('--title') + 1], /^Suggestion: x{72}… \([0-9a-f]{8}\)$/);
   const body = fs.readFileSync(improvements(calls)[0][improvements(calls)[0].indexOf('--body') + 1], 'utf8');
   assert.equal(body, 'Kind: harness\nChange: Short one\nEvidence: file:1\nRun: run-1\nStep: plan');
@@ -184,7 +184,7 @@ test('fileSuggestions files one improvement per item, writes the body and the st
 });
 
 test('suggestionTitle keeps a short change whole and makes two long shared prefixes differ', () => {
-  assert.equal(suggestionTitle({ kind: 'harness', change: 'short' }), 'Suggestion: short');
+  assert.equal(suggestionTitle({ kind: 'harness', change: 'short' }), `Suggestion: short (${crypto.createHash('sha256').update(suggestionCause({ kind: 'harness', change: 'short' })).digest('hex').slice(0, 8)})`);
   const a = suggestionTitle({ kind: 'harness', change: `${'a'.repeat(72)}X` });
   const b = suggestionTitle({ kind: 'harness', change: `${'a'.repeat(72)}Y` });
   assert.match(a, /^Suggestion: a{72}… \([0-9a-f]{8}\)$/);
@@ -211,7 +211,7 @@ test('untrusted suggestion text reaches the runner only as an argv value and bod
   const { calls, runTask } = stub();
   fileSuggestions('/p', recordOf(artifacts), { runTask });
   const call = improvements(calls)[0];
-  assert.equal(call[call.indexOf('--title') + 1], `Suggestion: ${change}`);
+  assert.equal(call[call.indexOf('--title') + 1], suggestionTitle({ kind: 'harness', change }));
   assert.ok(fs.readFileSync(call[call.indexOf('--body') + 1], 'utf8').includes(change));
 });
 
@@ -250,7 +250,7 @@ test('a failed item is retried alone, and a third call runs nothing', () => {
   const artifacts = artifactsOf({ plan: items });
   let failSecond = true;
   const { calls, runTask } = stub((a) => {
-    if (failSecond && a[a.indexOf('--title') + 1] === 'Suggestion: two') throw new Error('task improvement: exited 1');
+    if (failSecond && a[a.indexOf('--title') + 1] === suggestionTitle(items[1])) throw new Error('task improvement: exited 1');
     return { filed: true, task: 'DH-9' };
   });
   const first = fileSuggestions('/p', recordOf(artifacts), { runTask });
@@ -262,7 +262,7 @@ test('a failed item is retried alone, and a third call runs nothing', () => {
   const second = fileSuggestions('/p', recordOf(artifacts), { runTask });
   const retried = improvements(calls.slice(before));
   assert.equal(retried.length, 1);
-  assert.equal(retried[0][retried[0].indexOf('--title') + 1], 'Suggestion: two');
+  assert.equal(retried[0][retried[0].indexOf('--title') + 1], suggestionTitle(items[1]));
   assert.equal(second.failed, 0);
   assert.equal(readJson(path.join(artifacts, 'suggestions.json')).completed, true);
   const after = calls.length;
@@ -358,4 +358,21 @@ test('different kinds with the same short change file separate ideas through the
   const second = run();
   assert.equal(second.filed, 0);
   assert.equal(second.alreadyOpen.length, 4);
+});
+
+
+test('suffix-shaped changes file distinct ideas and retry by cause', () => {
+  const { project } = setup(1);
+  const runner = (args) => task(project, args, { cli: true });
+  const items = [{ kind: 'harness', change: 'Fix the gate (task)', evidence: 'plan' },
+    { kind: 'task', change: 'Fix the gate', evidence: 'plan' }];
+  const run = () => fileSuggestions(project, recordOf(artifactsOf({ plan: items })), { runTask: runner });
+  const first = run();
+  assert.equal(first.filed, 2);
+  assert.deepEqual(first.alreadyOpen, []);
+  assert.deepEqual(first.notes, ['DH-1']);
+  const again = run();
+  assert.equal(again.filed, 0);
+  assert.equal(again.alreadyOpen.length, 2);
+  for (const kind of SUGGESTION_KINDS) assert.match(suggestionTitle({ kind, change: 'short' }), /^Suggestion: short \([a-f0-9]{8}\)$/);
 });

@@ -570,7 +570,7 @@ describe('builds beside runs', { concurrency: true }, () => {
         assert.deepEqual(spend, { usd: 2, tokens: 500, runs: 2, dayUsd: 50, dayTokens: 1500000000 });
         const out = [];
         t.mock.method(console, 'log', (m) => out.push(String(m)));
-        const report = { project: p, active: 'test', previous: null, backlog: { state: 'not installed' }, components: [], warnings: [], drift: [] };
+        const report = { project: p, active: 'test', previous: null, backlog: { state: 'not installed' }, claimReleases: { state: 'unavailable', reason: 'backlog unavailable', guidance: '', claims: [] }, components: [], warnings: [], drift: [] };
         printDoctor({ ...report, spend });
         printDoctor({ ...report, spend: { unavailable: 'Archon is not installed; run: hb tools' } });
         t.mock.restoreAll();

@@ -143,13 +143,17 @@ function toRecordOf({ project, listing, listErr, backlog, client, fetchErr }) {
     const receipts = Array.isArray(backlog.runs) ? backlog.runs : [];
     for (const n of nextOf(backlog)) {
       if (n.stage !== 'IMPLEMENTING' && n.stage !== 'REVIEW') continue;
-      for (const passed of receipts.filter((r) => r.task === n.id && r.type === 'run' && r.verdict === 'passed' && r.head)) {
+      for (const passed of receipts.filter((r) => r.task === n.id && r.type === 'run' && r.verdict === 'passed' && r.head).reverse()) {
         const ref = `refs/remotes/origin/hb/task/${n.id}`;
         if (!git(project, 'rev-parse', '--verify', '--quiet', ref).ok) {
           out.push({ kind: 'task-run', task: n.id, run: passed.run, head: passed.head, note: `hb/task/${n.id} missing on origin` });
+          break;
         } else {
           const comparison = git(project, 'merge-base', '--is-ancestor', passed.head, ref);
-          if (comparison.status === 1) out.push({ kind: 'task-run', task: n.id, run: passed.run, head: passed.head, note: `not on hb/task/${n.id}` });
+          if (comparison.status === 1) {
+            out.push({ kind: 'task-run', task: n.id, run: passed.run, head: passed.head, note: `not on hb/task/${n.id}` });
+            break;
+          }
           else if (!comparison.ok) unavailable.push(`task-run ${passed.run}: cannot compare head with ${ref}: ${firstLine(comparison.stderr)}`);
         }
       }

@@ -84,6 +84,31 @@ test('setup refuses a candidate without its original project manifest', async ()
   assert.deepEqual(await fs.readdir(inputs), ['release']);
 });
 
+test('external candidate uses the matching builder checkout manifest and lock', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'external-'));
+  const source = path.join(inputs, 'source');
+  execFileSync('git', ['clone', '--quiet', '--shared', path.resolve('.'), source], { stdio: 'pipe' });
+  // A dirty builder has no revision in its identity; reproduce the running source in the clone.
+  await fs.cp(path.resolve('src'), path.join(source, 'src'), { recursive: true });
+  await fs.mkdir(path.join(source, 'trial-policy'));
+  await fs.writeFile(path.join(source, 'trial-policy', 'policy.md'), 'trial policy\n');
+  await fs.writeFile(path.join(source, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', components: { policy: { kind: 'policy', source: { type: 'local', path: 'trial-policy' } } } }));
+  await fs.rm(path.join(source, 'harness.lock.json'), { force: true });
+  const script = "import { buildRelease } from './src/build.mjs'; await buildRelease(process.cwd())";
+  execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: source, env: process.env, stdio: 'pipe' });
+  const candidate = path.join(inputs, 'external-release');
+  await fs.cp(path.join(source, '.harness/build/shop-1.0.0'), candidate, { recursive: true });
+  const fixture = path.join(inputs, 'fixture');
+  await fs.mkdir(fixture);
+  await fs.writeFile(path.join(fixture, 'scenarios.json'), JSON.stringify({ version: 3, scenarios: [{ id: 'deliver', actors: { codex: 'codex:shop-arm' } }] }));
+  await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /candidate rebuild, derivation and ledger seeding are not implemented/);
+  const lockFile = path.join(source, 'harness.lock.json');
+  const lock = JSON.parse(await fs.readFile(lockFile, 'utf8'));
+  lock.name = 'different';
+  await fs.writeFile(lockFile, JSON.stringify(lock));
+  await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /source checkout lock mismatch/);
+});
+
 test('setup rejects a changed inherited local component', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'local-component-'));
   const project = path.join(inputs, 'project');

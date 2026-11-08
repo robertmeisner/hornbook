@@ -778,3 +778,25 @@ test('the README and the guide say that a groom run refuses a proposal whose sec
     assert.match(fs.readFileSync(path.join(repoRoot, f), 'utf8').replace(/\s+/g, ' '), /refuses a proposal whose sections do not read back/, f);
   }
 });
+
+test('proposal gate accepts wrapped front matter in parent and split drafts', () => {
+  for (const indicator of ['>', '>-', 'plain']) {
+    const { cwd, art } = gateDir();
+    const wrap = (text) => text.replace(/^title: .*$(?:\n  groom funnel)?/m, 'title: a\n  groom funnel')
+      .replace(/^dependencies:.*(?:\n  - .*)*/m, "dependencies:\n  - DH-1\n  - DH-2")
+      .replace(/^paths:.*(?:\n  - .*|$)*/m, "paths:\n  - src/a\n  - 'src/b c'")
+      .replace(/^environment:.*$(?:\n  beta|\n  alpha\n  beta)?/m, indicator === 'plain' ? 'environment: alpha\n  beta' : `environment: ${indicator}\n  alpha\n  beta`);
+    fs.writeFileSync(path.join(art, 'proposal.md'), wrap(fs.readFileSync(path.join(art, 'proposal.md'), 'utf8')));
+    writeDrafts(art, { '1.md': wrap(draft(art, 1)) });
+    const res = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+    assert.equal(res.status, 0, res.stderr);
+    for (const file of ['proposal.md', 'split/1.md']) {
+      const meta = parseTask(fs.readFileSync(path.join(art, 'rounds/1', file), 'utf8')).meta;
+      assert.equal(meta.title, 'a groom funnel');
+      assert.deepEqual(meta.dependencies, ['DH-1', 'DH-2']);
+      assert.deepEqual(meta.paths, ['src/a', 'src/b c']);
+      assert.equal(meta.environment, `alpha beta${indicator === '>' ? '\n' : ''}`);
+      assert.deepEqual(parseTask(renderTask(meta, {})).meta, meta);
+    }
+  }
+});

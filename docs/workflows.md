@@ -470,7 +470,9 @@ flowchart TD
   dr --> dg["design-gate<br/>gate"]
   dg --> impl["implement<br/>model, Archon loop, up to 3 tries"]
   impl -->|"stop check fails: try again"| impl
-  impl --> verify["verify<br/>gate"]
+  impl --> result["implement-result<br/>script"]
+  result --> verify["verify<br/>gate"]
+  impl --> verify
   verify --> cycle
   subgraph cycle ["review-cycle: up to 3 rounds"]
     head["review-head"] --> review["review<br/>model"]
@@ -491,6 +493,7 @@ flowchart TD
 | `design-review` | model | A fresh reviewer checks the plan against the task and returns `approve`, `changes` or `reject` with findings. |
 | `design-gate` | gate | Fails only when the design review's verdict is `reject` or empty. With `changes`, the run goes on, and the findings go to the implementer. |
 | `implement` | model | The implementer. An Archon loop of up to 3 tries in one session. After each try, it consumes a fresh `implement-status.json` with boolean `complete` and an array of `remaining` strings, then stops only if completion is true, the branch has at least one commit since the run started, counted from the start commit in `provenance.json`, and the project's checks pass. That start commit must equal Archon's checkout baseline for the run, or the run is blocked. The commits check also refuses a merge, rebase, pull or cherry-pick of another branch into the task branch, and a run that carries no integration branch. The stop check runs the checks after completion and commits pass. Its prompt says to work only from the claim baseline while the run is going, and never to push the task branch: for a claimed task, `hb run` tries to publish the branch when the run passes. A refused publish prints `task branch not delivered: <reason>`, and it is retried with `hb run --check <run-id>` once its cause is fixed. It follows the hb-testing skill when it writes or changes tests, running only the checks closest to its change, one at a time, never the full project checks. |
+| `implement-result` | script | Runs after the loop even on failure and reports its last completion diagnostic. |
 | `verify` | gate | Checks again on its own that commits exist — and that they are only the task's own, refusing another branch's merge, rebase, pull or cherry-pick — and that the checks in `harness.json` pass. When the committed tree, the checks and the release are unchanged since the latest passing result and the worktree is clean, it runs nothing and reuses that result, printing `checks key <key> reused from <step>`. Otherwise it runs the checks and writes `checks.json` and `check-<name>.log`. After the `checks key` line it prints `check limit <n> s`, the limit each check has: `checkLimitSeconds` from harness.json, or else 60 minutes or 15 times `testBudget.suiteSeconds` when that is larger. A check that runs past it is ended and fails; `checkLimitSeconds`, not `testBudget`, fails a check on time. After each `pass`, `FAIL` or `reused` line it prints `slow check <name>: <s> s, budget <b> s` for a check over `testBudget.suiteSeconds` and `slow test file <path>: <s> s, budget <b> s` for each test file over `testBudget.fileSeconds`. These lines only report: they never fail the step. |
 | `review-cycle` | rounds | Repeats the nodes below up to 3 times, until the latest review approves the current commit. Fails with `review-cycle stopped: a round failed` when `rounds-ok` fails; otherwise it fails with the limit message if the cycle did not settle. |
 | `review-head` | script | Runs the same commits check before it records HEAD, so every round fails first on another branch's merge, rebase, pull or cherry-pick. Then writes `review-heads/<nn>.json`: the commit and tree the review is about to see. |

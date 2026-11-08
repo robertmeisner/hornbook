@@ -380,6 +380,9 @@ test('numbers: malformed JSON makes the run log unavailable', async () => {
   const { numbers } = await panel(project);
   assert.deepEqual(numbers[0], { id: 'unavailable', outcome: 'Runs', result: 'run log is unreadable' });
   assert.deepEqual(numbers.at(-1), { id: 'Releases', outcome: '0', result: '' });
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), '{broken json\n');
+  const onlyMalformed = await panel(project);
+  assert.deepEqual(onlyMalformed.numbers[0], { id: 'unavailable', outcome: 'Runs', result: 'run log is unreadable' });
 });
 
 test('numbers: an invalid release history makes Releases unavailable', async () => {
@@ -573,7 +576,7 @@ test('skill and manifest: hb-report defines the four reports and Codex installs 
   // A decision request carries the decision, about three lines of context, the options and a recommendation.
   assert.match(skill, /Decision request.*decision alone.*three lines of context.*options.*recommendation/s);
   for (const rule of ['Essence first', 'units', 'ids where the host supports links', 'No narration of tools or steps', 'No hedging', 'Do not repeat']) assert.ok(skill.includes(rule), rule);
-  assert.match(skill, /Link ids where the host supports links; otherwise give the plain task id, run id or release id\./);
+  assert.match(skill, /Always link ids where the host supports links; otherwise give the plain task id, run id or release id\./);
   assert.ok(skill.includes('hb report'));
   const profile = JSON.parse(fs.readFileSync(path.join(ROOT, 'profiles/default/harness.json'), 'utf8'));
   assert.ok(profile.components.delivery.codexSkills.includes('hb-report'));

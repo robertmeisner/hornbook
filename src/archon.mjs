@@ -787,8 +787,8 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
     if (detail.workflow_name === INTEGRATE) throw new Refusal('digest-refused', `--digest confirms only ${ADJUDICATE} runs; ${runId} is ${INTEGRATE}; nothing finished`);
     throw new Error(`--digest confirms only ${ADJUDICATE} runs; ${runId} is ${detail.workflow_name}`);
   }
-  if (ACTIVE.includes(detail.status)) return { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null };
   if (close) return closeIntegrate(project, runId, actor);
+  if (ACTIVE.includes(detail.status)) return { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null };
   if (detail.workflow_name === INTEGRATE) return finishIntegrate(project, runId, actor, { reconcile });
   // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
   const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;

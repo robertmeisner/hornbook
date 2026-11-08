@@ -22,7 +22,7 @@ test('scenario contract maps distinct tasks and evidence', () => {
     assert.equal(s.actors.po, 'human:shop-po');
     assert.match(s.allowedLedger, new RegExp(`Only the task record and receipts for ${s.task}.*Reject other task`));
     for (const rule of [s.evidenceRules.paths.evidence, s.evidenceRules.paths.pass]) {
-      assert.match(rule, /hb\/backlog may advance only for the task record and receipts permitted by allowedLedger/);
+      assert.match(rule, /hb\/backlog is exempt from the task branch restriction and may advance only for the task record and receipts permitted by allowedLedger/);
       assert.match(rule, /unrelated branch changes are forbidden/);
     }
   }
@@ -105,7 +105,7 @@ process.exit(check.status === 0 ? 0 : 1);
   release.tools = { ...release.tools, archon: { version: 'trial', bin: { [`${process.platform}-${process.arch}`]: 'archon' } } };
   fs.writeFileSync(releaseFile, JSON.stringify(release));
   const previous = Object.fromEntries(['TMPDIR', 'TEMP', 'TMP'].map(key => [key, process.env[key]]));
-  let validation, rejected;
+  let validation, rejected, rejectedShell;
   try {
     Object.assign(process.env, { TMPDIR: dir, TEMP: dir, TMP: dir });
     validation = validateRelease(built.dir);
@@ -117,6 +117,13 @@ process.exit(check.status === 0 ? 0 : 1);
     invalidRelease.tools = release.tools;
     fs.writeFileSync(invalidReleaseFile, JSON.stringify(invalidRelease));
     rejected = validateRelease(invalid.dir);
+    fs.writeFileSync(workflow, validSource.replace("printf '%s\\n' \"$ARGUMENTS\"", 'if then'));
+    const invalidShell = await buildRelease(dir, { outDir: path.join(dir, 'invalid-shell') });
+    const shellReleaseFile = path.join(invalidShell.dir, 'release.json');
+    const shellRelease = JSON.parse(fs.readFileSync(shellReleaseFile, 'utf8'));
+    shellRelease.tools = release.tools;
+    fs.writeFileSync(shellReleaseFile, JSON.stringify(shellRelease));
+    rejectedShell = validateRelease(invalidShell.dir);
     fs.writeFileSync(workflow, validSource);
   } finally {
     for (const [key, value] of Object.entries(previous)) {
@@ -125,6 +132,7 @@ process.exit(check.status === 0 ? 0 : 1);
   }
   assert.equal(validation.ok, true, JSON.stringify(validation.results));
   assert.ok(rejected.results.some(r => r.name === 'archon validate echo' && !r.ok), JSON.stringify(rejected.results));
+  assert.ok(rejectedShell.results.some(r => r.name === 'archon validate echo' && !r.ok), JSON.stringify(rejectedShell.results));
   assert.deepEqual(validation.results.filter(r => r.name.startsWith('archon validate')), [{ name: 'archon validate echo', ok: true, detail: '' }]);
   const lock = JSON.parse(fs.readFileSync('harness.lock.json', 'utf8')).components.archon;
   const archon = path.join(process.env.HB_TEST_REAL_HOME, '.dev-harness/tools/archon', lock.version, lock.assets[`${process.platform}-${process.arch}`]?.name ?? '');

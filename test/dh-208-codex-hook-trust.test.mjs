@@ -14,6 +14,7 @@ test('the receipt must match a readable Bash command in the project hook file', 
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, '{');
   assert.equal(codexHookStatus(project, entries), 'hook state unknown');
+  assert.equal(codexHookStatus(project, []), 'hook state unknown');
   const write = (matcher, command) => fs.writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ matcher, hooks: [{ type: 'command', command }] }] } }));
   write('Bash', 'old');
   assert.equal(codexHookStatus(project, entries), 'no hook');
@@ -23,6 +24,14 @@ test('the receipt must match a readable Bash command in the project hook file', 
   assert.equal(codexHookStatus(project, entries, { CODEX_HOME: path.join(TEST_TMP, 'missing') }), 'project hook (needs /hooks trust)');
 });
 
+
+test('an empty recorded command is not an installed Codex hook', () => {
+  const project = path.join(TEST_TMP, 'empty-command');
+  const file = path.join(project, '.codex/hooks.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: '  ' }] }] } }));
+  assert.equal(codexHookStatus(project, [{ kind: 'codex-hook', command: '  ' }], { CODEX_HOME: path.join(TEST_TMP, 'empty-home') }), 'no hook');
+});
 
 test('omitted hook collections are empty', () => {
   const project = path.join(TEST_TMP, 'default-hooks');
@@ -111,10 +120,12 @@ test('approval is bound to the hook path, command, and Codex home', () => {
   const config = path.join(codexHome, 'config.toml');
   const write = (k, h) => fs.writeFileSync(config, `[hooks.state.${JSON.stringify(k)}]\ntrusted_hash = "${h}"\n`);
   write(key, hash);
-  const oldPath = process.env.PATH;
-  process.env.PATH = '';
-  try { assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)'); }
-  finally { if (oldPath === undefined) delete process.env.PATH; else process.env.PATH = oldPath; }
+  if (process.platform !== 'win32') {
+    const oldPath = process.env.PATH;
+    process.env.PATH = '';
+    try { assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)'); }
+    finally { if (oldPath === undefined) delete process.env.PATH; else process.env.PATH = oldPath; }
+  }
   assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)');
   for (const field of ['timeout', 'statusMessage', 'additionalContextLimit', 'commandWindows', 'command_windows']) {
     fs.writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command, [field]: null }] }] } }));

@@ -115,9 +115,10 @@ export function codexHookStatus(project, entries, env = process.env, home = user
   const groups = data.hooks.PreToolUse;
   if (groups === undefined) return 'no hook';
   if (!Array.isArray(groups) || groups.some((g) => !g || typeof g !== 'object' || !Array.isArray(g.hooks) || g.hooks.some((h) => !h || typeof h !== 'object'))) return 'hook state unknown';
+  const effectiveCommand = (h) => process.platform === 'win32' ? (h.commandWindows ?? h.command_windows ?? h.command) : h.command;
   const matches = [];
   groups.forEach((g, i) => g.hooks.forEach((h, j) => {
-    if (g.matcher === 'Bash' && h.type === 'command' && commands.includes(h.command)) matches.push([h, i, j]);
+    if (g.matcher === 'Bash' && h.type === 'command' && commands.includes(effectiveCommand(h))) matches.push([h, i, j]);
   }));
   if (!matches.length) return 'no hook';
   let config;
@@ -146,7 +147,7 @@ export function codexHookStatus(project, entries, env = process.env, home = user
     if (entry === undefined) continue;
     const allowed = ['type', 'command', 'commandWindows', 'command_windows', 'timeout', 'async', 'statusMessage', 'additionalContextLimit'];
     if (Object.keys(handler).some((k) => !allowed.includes(k)) || (handler.timeout !== undefined && (!Number.isSafeInteger(handler.timeout) || handler.timeout < 0)) || (handler.async !== undefined && typeof handler.async !== 'boolean') || (handler.statusMessage !== undefined && typeof handler.statusMessage !== 'string') || (handler.additionalContextLimit !== undefined && (!Number.isSafeInteger(handler.additionalContextLimit) || handler.additionalContextLimit < 0))) { unknown = true; continue; }
-    const command = process.platform === 'win32' ? (handler.commandWindows ?? handler.command_windows ?? handler.command) : handler.command;
+    const command = effectiveCommand(handler);
     if (typeof command !== 'string') { unknown = true; continue; }
     const normalized = { async: handler.async ?? false, command, timeout: Math.max(1, handler.timeout ?? 600), type: 'command' };
     if (handler.statusMessage !== undefined) normalized.statusMessage = handler.statusMessage;

@@ -563,3 +563,23 @@ test('upgrade refuses candidate readers that lose tasks, cannot parse, change st
     assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock, variant);
   }
 });
+
+test('upgrade supplies both readers the complete snapshot even if the active ledger reader drops files', async () => {
+  const { upgrade } = await import('../src/upgrade.mjs');
+  const p = gitProject();
+  fs.copyFileSync(path.join(builder(), 'harness.json'), path.join(p, 'harness.json'));
+  const first = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p, ['new', 'A task'], { as: 'claude:coord' });
+  const ledger = path.join(p, '.harness/releases', first.release, 'bin/lib/ledger.mjs');
+  const text = fs.readFileSync(ledger, 'utf8');
+  fs.writeFileSync(ledger, text.replace('export function readLedger(', 'function originalReadLedger(') + `\nexport function readLedger(...args) { const result = originalReadLedger(...args); return { ...result, files: result.files.filter(([name]) => !name.startsWith('tasks/')) }; }\n`);
+  const state = path.join(p, '.harness/releases', first.release, 'bin/lib/state.mjs');
+  const stateText = fs.readFileSync(state, 'utf8');
+  fs.writeFileSync(state, stateText.replace('export function buildModel(', 'function originalBuildModel(') + `\nexport function buildModel(files, order) { if (![...files.keys()].some((name) => name.startsWith('tasks/'))) throw new Error('missing task input'); return originalBuildModel(files, order); }\n`);
+  const manifest = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+  manifest.policy = { append: ['Changed policy.'] };
+  writeJson(path.join(p, 'harness.json'), manifest);
+  const upgraded = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  assert.equal(upgraded.activated, true);
+});

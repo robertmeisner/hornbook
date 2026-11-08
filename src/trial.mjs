@@ -253,8 +253,13 @@ export function runOfflineTrial(options, data, fixtures) {
     row.reasons.push(...observed.reasons);
     const streams = {};
     for (const [n, launch] of observed.launches.entries()) {
-      const safe = redactEvidence(launch, secrets, env);
-      if (JSON.stringify(safe) !== JSON.stringify(launch)) row.reasons.push('launch evidence obscured by redaction');
+      let metadata = launch;
+      if (launch.kind === 'provider' && launch.parent_id === null && launch.provider === arm) {
+        try { metadata = { ...launch, ...trialInvocation(data.scenarios.find(item => item.id === scenario), arm) }; }
+        catch { row.reasons.push('missing scenario invocation'); }
+      }
+      const safe = redactEvidence(metadata, secrets, env);
+      if (JSON.stringify(safe) !== JSON.stringify(metadata)) row.reasons.push('launch evidence obscured by redaction');
       safe.output = null;
       if (launch.kind === 'provider' && typeof fixture.streams?.[launch.id] === 'string') {
         const retained = retainStream(launch.provider, fixture.streams[launch.id], secrets, env);

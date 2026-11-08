@@ -145,3 +145,19 @@ test('offline handoff retains partial evidence and stops remaining rows', () => 
   assert.equal(JSON.parse(fs.readFileSync(path.join(output, 'handoff.json'))).schema_version, 1);
   for (const file of Object.values(result.rows[0].snapshots)) assert.ok(fs.existsSync(path.join(output, file)));
 });
+
+test('offline handoff retains linked invocation and accounting evidence without claiming coverage', () => {
+  const output = path.join(TEST_TMP, 'complete-handoff');
+  const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
+  const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
+  const scenario = { id: 'refine', instruction: 'Refine SHOP-2.', actors: { claude: 'claude:shop-arm' } };
+  const stream = [{ type: 'assistant', session_id: 'session-one' }, { type: 'result', session_id: 'session-one', total_cost_usd: 0.1, usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\n');
+  const result = runOfflineTrial({ output, scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { env: {}, rows: { 'refine:claude': { snapshots, actions: [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 'session-one' }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }], streams: { p: stream } } } });
+  assert.equal(result.rows[0].complete, false);
+  assert.ok(result.rows[0].reasons.includes('offline fixture does not establish complete launch or scoring evidence'));
+  assert.equal(result.rows[0].launches[0].argv[0], 'claude');
+  assert.ok(result.rows[0].launches[0].prompt.includes('--as claude:shop-arm'));
+  assert.equal(result.rows[0].usage.length, 1);
+  assert.equal(result.rows[0].parent_changed, false);
+  assert.ok(fs.existsSync(path.join(output, result.rows[0].launches[0].output)));
+});

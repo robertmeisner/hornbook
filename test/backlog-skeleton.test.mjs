@@ -417,6 +417,17 @@ describe('save names a section whose marker lines are missing', () => {
     assert.equal(second.stderr, '');
     assert.equal(parseTask(file(p, id)).sections.scope, 'Typed scope.');
     assert.equal(file(p, id).split(begin(S)).length - 1, 1, 'one BEGIN line');
+
+    write(p, id, without(file(p, id), end(S)));
+    const missingEnd = run(p.project, ['save', id], { as: CO });
+    assert.equal(missingEnd.status, 0, missingEnd.stderr);
+    assert.equal(missingEnd.stderr, note('Scope', [end(S)]));
+    write(p, id, file(p, id).replace('Typed scope.\n', `Typed scope.\n${end(S)}\n`));
+    const restored = run(p.project, ['save', id], { as: CO });
+    assert.equal(restored.status, 0, restored.stderr);
+    assert.equal(restored.stderr, '');
+    assert.equal(parseTask(file(p, id)).sections.scope, 'Typed scope.');
+    assert.equal(file(p, id).split(end(S)).length - 1, 1, 'one END line');
   });
 
   test('a complete file gets no note, and save --json prints the object it printed before, with its values', () => {

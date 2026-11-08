@@ -35,6 +35,19 @@ test('omitted hook collections are empty', () => {
   }
 });
 
+test('unknown hook events do not mask the Bash hook status', () => {
+  const project = path.join(TEST_TMP, 'future-event');
+  const file = path.join(project, '.codex/hooks.json');
+  const command = 'rtk hook codex';
+  const entries = [{ kind: 'codex-hook', command }];
+  const env = { CODEX_HOME: path.join(TEST_TMP, 'missing-future-home') };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ hooks: { FutureEvent: [] } }));
+  assert.equal(codexHookStatus(project, entries, env), 'no hook');
+  fs.writeFileSync(file, JSON.stringify({ hooks: { FutureEvent: { arbitrary: true }, PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command }] }] } }));
+  assert.equal(codexHookStatus(project, entries, env), 'project hook (needs /hooks trust)');
+});
+
 test('the receipt matches the command Codex executes on each platform', () => {
   const project = path.join(TEST_TMP, 'platform-project');
   const file = path.join(project, '.codex/hooks.json');

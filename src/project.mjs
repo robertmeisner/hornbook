@@ -98,7 +98,7 @@ function applyCodexConfig(project, policy, skipped) {
   // Root keys must precede any TOML table, so the block goes first.
   const block = `${BLOCK_START}\ndeveloper_instructions = ${JSON.stringify(policy)}\n${BLOCK_END}\n`;
   if (git(project, 'ls-files', '--error-unmatch', '.codex/config.toml').ok) {
-    if (text !== block + body) skipped.push('.codex/config.toml is tracked; policy not added');
+    skipped.push('.codex/config.toml is tracked; policy not added');
     return null;
   }
   writeFile(file, block + body);
@@ -108,7 +108,7 @@ function applyCodexConfig(project, policy, skipped) {
 
 function stripBlock(text) {
   return text.replace(/^# >>> (dev-harness|hornbook) \(managed, regenerated on activation\)\r?\n([\s\S]*?)^# <<< \1\r?\n?/gm,
-    (_, name, body) => body.replace(/^\s*developer_instructions\s*=.*\r?\n/gm, ''));
+    (_, name, body) => body.replace(/^[ \t]*developer_instructions[ \t]*=.*(?:\r?\n|$)/gm, ''));
 }
 
 function applyCodexHook(project, command, skipped) {
@@ -140,13 +140,15 @@ function setGitExclude(project, rel, present) {
   let text = exists(file) ? fs.readFileSync(file, 'utf8') : '';
   const managed = [];
   text = text.replace(/^# >>> (dev-harness|hornbook) excludes\r?\n([\s\S]*?)^# <<< \1 excludes\r?\n?/gm, (_, name, body) => {
-    managed.push(...body.split(/\r?\n/).filter(Boolean));
+    const entries = body.split(/\r?\n/);
+    if (entries.at(-1) === '') entries.pop();
+    managed.push(...entries);
     return '';
   });
   const lines = text.split(/\r?\n/);
   if (present && !lines.includes(rel) && !managed.includes(rel)) managed.push(rel);
   if (!present) { const i = managed.indexOf(rel); if (i >= 0) managed.splice(i, 1); }
-  if (managed.length) text = text.replace(/\s*$/, '\n') + `${start}\n${managed.join('\n')}\n${end}\n`;
+  if (managed.length) text += `${text && !text.endsWith('\n') ? '\n' : ''}${start}\n${managed.join('\n')}\n${end}\n`;
   writeFile(file, text);
 }
 
@@ -157,6 +159,7 @@ function revertEntries(project, entries, warnings, skipHook = false) {
     if (!exists(file) || git(project, 'ls-files', '--error-unmatch', e.file).ok) continue;
     if (e.kind === 'toml-block') {
       const rest = stripBlock(fs.readFileSync(file, 'utf8'));
+      if (/^\s*developer_instructions\s*=/m.test(rest)) continue;
       if (rest.trim() || !e.created) fs.writeFileSync(file, rest);
       else fs.rmSync(file);
       setGitExclude(project, e.file, false);

@@ -83,5 +83,8 @@ export async function cleanupSandbox(sandbox) {
   if (!sandbox || typeof sandbox.root !== 'string' || !path.isAbsolute(sandbox.root)) {
     throw new Error('sandbox: an absolute root is required for cleanup');
   }
+  if (path.resolve(sandbox.root) === path.parse(path.resolve(sandbox.root)).root) {
+    throw new Error('sandbox: refusing to remove a filesystem root');
+  }
   await fs.rm(sandbox.root, { recursive: true, force: true });
 }

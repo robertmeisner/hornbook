@@ -107,3 +107,7 @@ test('setup rejects a changed inherited local component', async () => {
   await fs.writeFile(path.join(component, 'policy.md'), 'changed');
   await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /local component policy does not match/);
 });
+
+test('cleanup refuses a filesystem root', async () => {
+  await assert.rejects(cleanupSandbox({ root: path.parse(path.resolve('.')).root }), /filesystem root/);
+});

@@ -15,8 +15,8 @@ export const readLedger = (p) => readJson(ledgerFile(p), { files: {}, preexistin
 export const readLocal = (p) => readJson(path.join(stateDir(p), 'local.json'), { entries: [], skipped: [] });
 export const releasePath = (p, id) => path.join(releasesDir(p), id);
 
-const BLOCK_START = '# >>> dev-harness (managed, regenerated on activation)';
-const BLOCK_END = '# <<< dev-harness';
+const BLOCK_START = '# >>> hornbook (managed, regenerated on activation)';
+const BLOCK_END = '# <<< hornbook';
 const OWN_ROOTS = (rel) => rel.match(/^(\.claude\/skills\/[^/]+|\.agents\/skills\/[^/]+|\.archon\/workflows\/harness|\.harness\/bin|\.harness\/rules\/[^/]+)\//)?.[1];
 
 // The project folder a surface's skills live in: claude's own, and .agents/skills for every other surface (codex, agents).
@@ -98,7 +98,7 @@ function applyCodexConfig(project, policy, skipped) {
   // Root keys must precede any TOML table, so the block goes first.
   const block = `${BLOCK_START}\ndeveloper_instructions = ${JSON.stringify(policy)}\n${BLOCK_END}\n`;
   if (git(project, 'ls-files', '--error-unmatch', '.codex/config.toml').ok) {
-    if (text !== block + body) skipped.push('.codex/config.toml is tracked; policy not added');
+    skipped.push('.codex/config.toml is tracked; policy not added');
     return null;
   }
   writeFile(file, block + body);
@@ -107,10 +107,8 @@ function applyCodexConfig(project, policy, skipped) {
 }
 
 function stripBlock(text) {
-  const start = text.indexOf(BLOCK_START);
-  const end = text.indexOf(BLOCK_END);
-  if (start < 0 || end < 0) return text;
-  return text.slice(0, start) + text.slice(end + BLOCK_END.length).replace(/^\r?\n/, '');
+  return text.replace(/^# >>> (dev-harness|hornbook) \(managed, regenerated on activation\)\r?\n([\s\S]*?)^# <<< \1\r?\n?/gm,
+    (_, name, body) => body.replace(/^[ \t]*developer_instructions[ \t]*=.*(?:\r?\n|$)/gm, ''));
 }
 
 function applyCodexHook(project, command, skipped) {
@@ -137,16 +135,20 @@ function setGitExclude(project, rel, present) {
   const res = git(project, 'rev-parse', '--git-path', 'info/exclude');
   if (!res.ok) return;
   const file = path.resolve(project, res.stdout.trim());
-  const start = '# >>> dev-harness excludes';
-  const end = '# <<< dev-harness excludes';
+  const start = '# >>> hornbook excludes';
+  const end = '# <<< hornbook excludes';
   let text = exists(file) ? fs.readFileSync(file, 'utf8') : '';
-  const begin = text.indexOf(start), finish = text.indexOf(end);
-  const managed = begin >= 0 && finish >= begin ? text.slice(begin + start.length, finish).trim().split('\n').filter(Boolean) : [];
-  if (begin >= 0 && finish >= begin) text = text.slice(0, begin) + text.slice(finish + end.length).replace(/^\r?\n/, '');
+  const managed = [];
+  text = text.replace(/^# >>> (dev-harness|hornbook) excludes\r?\n([\s\S]*?)^# <<< \1 excludes\r?\n?/gm, (_, name, body) => {
+    const entries = body.split(/\r?\n/);
+    if (entries.at(-1) === '') entries.pop();
+    managed.push(...entries);
+    return '';
+  });
   const lines = text.split(/\r?\n/);
   if (present && !lines.includes(rel) && !managed.includes(rel)) managed.push(rel);
-  if (!present) { const i = managed.indexOf(rel); if (i >= 0) managed.splice(i, 1); }
-  if (managed.length) text = text.replace(/\s*$/, '\n') + `${start}\n${managed.join('\n')}\n${end}\n`;
+  if (!present) for (let i = managed.length - 1; i >= 0; i--) if (managed[i] === rel) managed.splice(i, 1);
+  if (managed.length) text += `${text && !text.endsWith('\n') ? '\n' : ''}${start}\n${managed.join('\n')}\n${end}\n`;
   writeFile(file, text);
 }
 
@@ -157,6 +159,7 @@ function revertEntries(project, entries, warnings, skipHook = false) {
     if (!exists(file) || git(project, 'ls-files', '--error-unmatch', e.file).ok) continue;
     if (e.kind === 'toml-block') {
       const rest = stripBlock(fs.readFileSync(file, 'utf8'));
+      if (/^\s*developer_instructions\s*=/m.test(rest)) continue;
       if (rest.trim() || !e.created) fs.writeFileSync(file, rest);
       else fs.rmSync(file);
       setGitExclude(project, e.file, false);

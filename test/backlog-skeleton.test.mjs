@@ -181,6 +181,15 @@ describe('markerGaps', () => {
     assert.deepEqual(markerGaps(noScope), []);
   });
 
+  test('a heading and its exact hint inside a complete Description are content', () => {
+    const D = 'SECTION:DESCRIPTION';
+    const hint = full.split('## Scope\n\n')[1].split('\n')[0];
+    const inner = full.replace(`${begin(D)}\n`, `${begin(D)}\n## Scope\n\n${hint}\n`);
+    assert.deepEqual(markerGaps(inner), []);
+    const old = `## Description\n\n${begin(D)}\n## Scope\n\n${hint}\n${end(D)}\n`;
+    assert.deepEqual(markerGaps(old), []);
+  });
+
   test('an END moved beneath a later section does not hide the headings it crosses', () => {
     const D = 'SECTION:DESCRIPTION';
     const moved = without(full, begin(S)).replace(`${end(D)}\n`, '').replace('## Implementation Notes', `${end(D)}\n\n## Implementation Notes`);

@@ -74,7 +74,7 @@ export function codexHookStatus(project, entries, env = process.env, home = user
   let data;
   const invalidMcpNumber = Symbol('invalid MCP number');
   try {
-    const text = fs.readFileSync(path.join(project, '.codex/hooks.json'), 'utf8');
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(path.join(project, '.codex/hooks.json')));
     data = JSON.parse(text, (_key, value, context) => {
       if (typeof value === 'number' && /^(?:0|[1-9]\d*)$/.test(context.source) && value >= 2 ** 63) {
         const n = BigInt(context.source);

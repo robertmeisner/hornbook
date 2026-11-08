@@ -9,8 +9,8 @@ This skill is generated from the harness release installed here, so the map belo
 
 ## This release
 
-- Release: `hornbook-0.12.64`.
-- Lock fingerprint: `fc13ce9e728ab94fcbaba4eeec725508e29d6eb2838be67dc60fa9fe73253457`.
+- Release: `hornbook-0.12.66`.
+- Lock fingerprint: `4a9cf83d2d4c836bcec31611ad49d6f2f8ae72178a41836b493c58de448c9393`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -24,9 +24,9 @@ This skill is generated from the harness release installed here, so the map belo
 - `core`: plugin, version local-002a1814a78a, enabled.
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `policy`: policy, version local-f5216abfd65e, enabled.
-- `backlog`: backlog, version local-b292d909f02e, enabled.
+- `backlog`: backlog, version local-71a551110a3c, enabled.
 - `delivery`: plugin, version local-135ba2eedca7, enabled.
-- `workflows`: workflows, version local-eb3a11982964, enabled.
+- `workflows`: workflows, version local-791e422d14a2, enabled.
 
 ### Workflows
 

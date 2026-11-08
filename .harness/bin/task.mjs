@@ -82,7 +82,9 @@ function load(opts) {
   const commit = opts.ref ? git(call.project, ['rev-parse', `${opts.ref}^{commit}`]).out : opts.noFetch || recent() ? tip(call.project) : fetchLedger(call.project);
   if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on origin; run hb task init`);
   const [files, order] = ledgerFiles(readLedger(call.project, commit, cache()));
-  return Object.assign(wrap(buildModel(files, order), commit, opts), { files });
+  const model = buildModel(files, order);
+  if (['list', 'status', 'next', 'claim'].includes(call.cmd) && model.taskErrors.length) throw new Error(model.taskErrors.join('\n'));
+  return Object.assign(wrap(model, commit, opts), { files });
 }
 
 function wrap(model, commit, opts) {
@@ -236,6 +238,7 @@ function write(opts, actor, prepare, saved) {
     last = null;
     const [files, order] = ledgerFiles(readLedger(call.project, base, cache()));
     const model = wrap(buildModel(files, order), base, opts);
+    if (['claim', 'next'].includes(call.cmd) && model.taskErrors.length) throw new Error(model.taskErrors.join('\n'));
     const plan = prepare(model, files);
     if (!plan) return null;
     const changes = new Map(plan.changes);

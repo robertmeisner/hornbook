@@ -166,7 +166,7 @@ export function createStubTree(limits) {
       if (before.stopped) return false;
       actions.push(action);
       const after = simulateTree(actions, limits, false);
-      if (!after.launches.some(item => item.id === action.id)) return false;
+      if (after.stopped || after.launches.length !== before.launches.length + 1) return false;
       execute(after.allowances.find(item => item.id === action.id) ?? null);
       return true;
     },

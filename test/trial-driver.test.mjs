@@ -639,3 +639,20 @@ test('an Archon-only row cannot substitute for the selected provider and its acc
   assert.equal(row.complete, false);
   assert.ok(row.reasons.includes('missing selected provider launch or linked usage'));
 }));
+
+test('omits unverified session and receipt text from all evidence', () => withIsolatedEnvironment(() => {
+  const privateText = 'confidential customer note';
+  const stream = JSON.stringify({ type: 'result', session_id: privateText, usage: { input_tokens: 1, output_tokens: 1 }, total_cost_usd: 0.1 });
+  const retained = retainStream('claude', stream, [], {});
+  assert.ok(!retained.output.includes(privateText));
+  assert.ok(retained.reasons.length);
+  const output = path.join(TEST_TMP, 'unverified-record');
+  const scenario = { id: 'refine', instruction: 'Refine.', actors: { claude: 'claude:shop-arm' } };
+  const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
+  const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
+  const fixture = { snapshots, actions: [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: privateText, version: '1', exit_status: 0, ...trialInvocation(scenario, 'claude') }, { type: 'usage', id: 'p', usd: 0.1, turns: 0 }, { type: 'finish', id: 'p' }], streams: { p: stream }, runs: [{ id: 'run', provider: 'claude', session_id: privateText }], receipts: [{ id: 'receipt', actor: privateText, action: privateText }] };
+  const row = runOfflineTrial({ output, scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { env: {}, rows: { 'refine:claude': fixture } }).rows[0];
+  assert.equal(row.complete, false);
+  assert.ok(!JSON.stringify(row).includes(privateText));
+  for (const file of fs.readdirSync(output)) assert.ok(!fs.readFileSync(path.join(output, file), 'utf8').includes(privateText));
+}));

@@ -72,6 +72,12 @@ test('wrapped front matter preserves values and rejects ambiguous scalars', () =
   }
 });
 
+test('multiline scalar lines ending in a colon are rejected', () => {
+  for (const value of ['>\n  alpha:\n  beta', '>-\n  alpha:\n  beta', 'alpha:\n  beta', 'alpha\n  beta:\n  gamma']) {
+    assert.throws(() => parseTask(`---\ntitle: ${value}\n---\n`), value);
+  }
+});
+
 test('single-line scalars starting with greater-than retain their values', () => {
   for (const value of ['>foo', '> hello', '>+foo', '>2 things']) {
     const meta = parseTask(`---\ntitle: ${value}\n---\n`).meta;

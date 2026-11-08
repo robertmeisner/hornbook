@@ -18,7 +18,7 @@ A report is a status panel, not a conversation: the person reads it to see state
 
 - Essence first: the first line carries the most important fact, and every later line adds state, not story.
 - Numbers carry units: minutes or hours, dollars with the provider that reports them, tokens with `in` and `out`, tests as passed out of total.
-- Give ids where the host supports links, and the task id, run id or release id where it does not.
+- Link ids where the host supports links; otherwise give the plain task id, run id or release id.
 - No narration of tools or steps: say what is true, not what command produced it.
 - No hedging and no adjectives in place of a fact: either you checked, or you say you did not.
 - Do not repeat what the last report said: report the change, and let the panel carry the current state.

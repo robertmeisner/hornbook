@@ -770,6 +770,13 @@ test('a failed origin fetch is visible alongside locally available facts', () =>
   assert.equal(result.backlog.text, 'backlog');
   assert.equal(result.release.id, 'rel-active');
   assert.equal((briefText(result).match(/unavailable: origin fetch:/g) || []).length, 3);
+  backlog.claims = [];
+  fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `console.log(${JSON.stringify(JSON.stringify(backlog))});`);
+  const empty = brief(project, { fetch: true, now: NOW, archon: emptyArchon });
+  assert.deepEqual(empty.staleBranches.entries, []);
+  assert.deepEqual(empty.runs.toRecord.entries, []);
+  assert.match(empty.staleBranches.unavailable, /^origin fetch:/);
+  assert.match(empty.runs.toRecord.unavailable[0], /^origin fetch:/);
   const offline = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
   assert.equal(offline.release.fetchUnavailable, undefined);
   assert.ok(Array.isArray(offline.staleBranches));

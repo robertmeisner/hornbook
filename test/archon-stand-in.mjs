@@ -28,7 +28,7 @@ export function standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD }) {
     if (has('get.hang') || (spend && has('spend.hang'))) hang();
     out(state().runs.find((r) => r.id === id) ?? {});
   }
-  if (sub === 'cancel' && !has('cancel.keep')) { try { process.kill(Number(fs.readFileSync(f('run.pid'), 'utf8'))); } catch {} set(id, 'cancelled'); }
+  if (sub === 'cancel' && !has('cancel.keep')) { if (has('cancel.refuse-live')) { try { process.kill(Number(fs.readFileSync(f('run.pid'), 'utf8')), 0); process.exit(1); } catch {} } else { try { process.kill(Number(fs.readFileSync(f('run.pid'), 'utf8'))); } catch {} } set(id, 'cancelled'); }
   if (sub === 'abandon' && !has('abandon.keep')) set(id, 'cancelled');
   if (sub === 'run') {
     if (has('ignore-term')) process.on('SIGTERM', () => {});

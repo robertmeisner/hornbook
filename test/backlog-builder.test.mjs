@@ -428,6 +428,9 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
 
   assert.match(reviewProblems(reviewNodes, [...reviews, { n: 3, verdict: 'approve' }], events, 'run1').join(), /3 review file\(s\) for 2/);
   assert.match(reviewProblems(reviewNodes, [null, reviews[1]], events, 'run1').join(), /review mismatch/);
+  writeJson(path.join(art, 'reviews/1.json'), null);
+  const blocked = { run: 'run1', workflow: 'harness-task', provenance: { task: 'DH-9' }, problems: ['review mismatch: invalid review file'] };
+  assert.deepEqual(buildBatch(blocked, { actor: 'claude:coord', artifacts: art, status: {} }).batch.receipts.map((r) => r.type), ['run']);
   assert.match(reviewProblems(reviewNodes, [{ n: 1, verdict: 'approve' }, reviews[1]], events, 'run1').join(), /did not output/);
   for (const invalid of [undefined, [], [...events, events[0]], [{ ...events[0], data: { node_output: '{' } }, events[1]], [{ ...events[0], data: { node_output: events[0].data.node_output, node_output_truncated: true } }, events[1]]]) {
     assert.match(reviewProblems(reviewNodes, reviews, invalid, 'run1').join(), /review unconfirmed/);

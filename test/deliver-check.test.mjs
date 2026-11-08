@@ -98,6 +98,10 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
       const why = JSON.stringify(over);
       const r = runCase(over);
       const res = hb('--check', r.run, '--as', 'claude:coord');
+      const json = hb('--check', r.run, '--as', 'claude:coord', '--json');
+      assert.deepEqual(JSON.parse(json.stdout), json.out);
+      assert.ok(json.out.actionable.next_action);
+      assert.ok(json.out.actionable.blockers.length);
       assert.doesNotMatch(res.stderr, /task branch not delivered/, why);
       assert.equal(res.out.verdict, over.status === 'paused' ? 'paused' : 'blocked', why);
       assert.equal(res.out.recorded?.delivery, undefined, why);
@@ -126,6 +130,9 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     task(p, ['release', 'DH-1', '--reason', 'stop'], { as: 'codex:w1' });
     const late = runCase();
     const r7 = hb('--check', late.run, '--as', 'claude:coord');
+    const jsonRefused = hb('--check', late.run, '--as', 'claude:coord', '--json');
+    assert.match(jsonRefused.out.actionable.next_action, /retry/i);
+    assert.match(jsonRefused.out.actionable.blockers.at(-1).message, /Delivery refused/);
     assert.equal(r7.status, 1);
     assert.equal(r7.out.verdict, 'passed');
     assert.match(r7.stderr, /task branch not delivered: DH-1 has no active claim on hb\/task\/DH-1; not pushed/);
@@ -134,6 +141,9 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
     const one = runCase();
     const r9 = hb('--check', one.run, '--as', 'claude:coord');
+    const jsonPassed = hb('--check', one.run, '--as', 'claude:coord', '--json');
+    assert.equal(jsonPassed.out.actionable.next_action, null);
+    assert.deepEqual(JSON.parse(jsonPassed.stdout), jsonPassed.out);
     assert.equal(r9.status, 0, r9.stderr);
     assert.deepEqual(r9.out.recorded.delivery, { branch: 'hb/task/DH-1', from: base, to: one.head, outcome: 'pushed' });
     assert.equal(origin(), one.head);

@@ -1569,7 +1569,7 @@ function fail(e) {
   // A plain message is printed as it is: next's answer starts with its own words.
   out('stderr', e.plain ? `${e.message}\n` : `task: ${e.message}\n`);
   // A refused claim or next points the actor at the state a session reads first; other refusals stay as they were.
-  if (e.refusal && ((call.cmd === 'claim' && /(?: is not READY:| is claimed by | paths overlap )/.test(e.message)) || (call.cmd === 'next' && e.message.startsWith('no task is available')))) out('stderr', 'task: hb brief shows the current claims, runs and next steps\n');
+  if (e.refusal && ((call.cmd === 'claim' && /(?: is not READY:| is claimed by | paths overlap | does not match implementer )/.test(e.message)) || (call.cmd === 'next' && e.message.startsWith('no task is available')))) out('stderr', 'task: hb brief shows the current claims, runs and next steps\n');
   call.status = e.contention ? 75 : 1;
 }
 

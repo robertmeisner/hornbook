@@ -19,7 +19,7 @@ Node 22+, Git and Git Bash on Windows. The programs dev-harness starts run witho
 Install `hb` once on a machine:
 
 ```bash
-npm install -g C:/Users/user/Documents/Projects/dev-harness
+npm install -g <path-to-dev-harness>
 ```
 
 Or call it directly as `node <path>/bin/hb.mjs`.
@@ -280,3 +280,5 @@ Outside the project, the harness uses these locations:
 | `~/.archon` | Archon's database, providers and run artifacts |
 
 Archon's Codex provider also adds a `trust_level` entry for each project to `~/.codex/config.toml`. The harness does not change any other agent settings.
+
+Refresh browser documents with `hb task docs refresh --as <actor>`.

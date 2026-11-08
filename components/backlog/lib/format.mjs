@@ -80,7 +80,7 @@ export function parseYaml(text) {
         const next = lines[++i];
         if (!next.trim()) { block.push(''); continue; }
         const item = next.match(/^\s+-\s+(.*)$/) ?? next.match(/^\s+-$/);
-        if (item && !block.length) items.push(unquote((item[1] ?? '').trim()));
+        if (value === '' && item && !block.length) items.push(unquote((item[1] ?? '').trim()));
         else block.push(next.trim());
       }
       if (block.length) data[key] = block.join(value.startsWith('|') ? '\n' : ' ');

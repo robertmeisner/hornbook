@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { doctor, printDoctor } from '../src/doctor.mjs';
+import { git, makeProject } from './backlog-helpers.mjs';
+
+test('doctor compares cached active claims without changing refs and refresh prunes them', () => {
+  const { project, remote } = makeProject();
+  const write = (file, value) => { const p = path.join(project, file); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, JSON.stringify(value)); };
+  const claims = ['DH-1', 'DH-2', 'DH-3', 'DH-4'].map((task, i) => ({ task, actor: { id: `agent:${i}` }, expires: null, expired: false }));
+  const script = path.join(project, '.harness/bin/task.mjs');
+  fs.writeFileSync(script, `const data = ${JSON.stringify({ list: { ledger: 'tip', tasks: [] }, who: { ledger: 'tip', claims }, verify: { ledger: 'tip', ok: true, problems: [], warnings: [] } })}; console.log(JSON.stringify(data[process.argv[2]]));`);
+  write('.harness/active.json', { release: 'new' });
+  write('.harness/ledger.json', { release: 'old', files: {}, reused: {}, preexisting: {} });
+  git(project, 'add', '-f', '.harness/ledger.json');
+  git(project, 'commit', '-qm', 'old release');
+  git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1', 'HEAD:refs/heads/hb/task/DH-2');
+  write('.harness/ledger.json', { release: 'new', files: {}, reused: {}, preexisting: {} });
+  git(project, 'add', '-f', '.harness/ledger.json');
+  git(project, 'commit', '-qm', 'new release');
+  git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-3');
+  git(project, 'config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main');
+  git(project, 'fetch', '--prune', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
+  git(remote, 'update-ref', 'refs/heads/hb/task/DH-1', git(project, 'rev-parse', 'HEAD'));
+  git(remote, 'update-ref', '-d', 'refs/heads/hb/task/DH-2');
+  const before = git(project, 'show-ref');
+  const report = doctor(project);
+  assert.deepEqual(report.claimReleases.claims.map((c) => c.state), ['stale', 'stale', 'matching', 'unavailable']);
+  assert.equal(report.claimReleases.claims[0].actor, 'agent:0');
+  assert.equal(report.claimReleases.claims[0].branchRelease, 'old');
+  assert.equal(report.claimReleases.claims[0].activeRelease, 'new');
+  assert.equal(git(project, 'show-ref'), before);
+  const lines = []; const log = console.log; console.log = (s) => lines.push(s);
+  try { printDoctor(report); } finally { console.log = log; }
+  assert.match(lines.join('\n'), /claim release stale: DH-1 agent:0/);
+  assert.match(JSON.stringify(report), /git fetch --prune origin/);
+  git(project, 'fetch', '--prune', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
+  assert.deepEqual(doctor(project).claimReleases.claims.map((c) => c.state), ['matching', 'unavailable', 'matching', 'unavailable']);
+  fs.rmSync(path.join(project, '.harness/active.json'));
+  assert.equal(doctor(project).claimReleases.state, 'unavailable');
+  fs.rmSync(script);
+  assert.equal(doctor(project).claimReleases.state, 'unavailable');
+});

@@ -28,7 +28,7 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, fetche
   catch { throw Error('cannot read harness.json'); }
   if (!config || typeof config !== 'object' || Array.isArray(config) ||
       (config.model !== undefined && (typeof config.model !== 'string' || !config.model.trim()))) throw Error('invalid delegation configuration');
-  const provider = config.provider ?? (env.DEEPSEEK_API_KEY ? 'deepseek' : 'codex');
+  const provider = config.provider ?? 'codex';
   if (!['deepseek', 'codex'].includes(provider)) throw Error('invalid delegation provider');
   if (provider === 'codex') throw Error('Codex filesystem isolation is unavailable');
   if (!env.DEEPSEEK_API_KEY) throw Error('DeepSeek credential is unavailable');

@@ -9,7 +9,7 @@ test('delegation sends only named inputs and writes code only on success', async
   const cwd = await fs.mkdtemp(path.join(TEST_TMP, 'delegate-'));
   const env = { DEEPSEEK_API_KEY: 'test-key' };
   try {
-    await fs.writeFile(path.join(cwd, 'harness.json'), '{}');
+    await fs.writeFile(path.join(cwd, 'harness.json'), '{"delegation":{"provider":"deepseek"}}');
     await fs.writeFile(path.join(cwd, 'named'), 'named content');
     await fs.writeFile(path.join(cwd, 'secret'), 'unnamed sentinel');
     let payload;
@@ -30,6 +30,8 @@ test('delegation sends only named inputs and writes code only on success', async
     assert.equal(await fs.readFile(path.join(cwd, 'out'), 'utf8'), 'answer');
     await assert.rejects(run(['bulk-read', '--question', 'x'], { cwd, env, fetcher }), /missing required/);
     await fs.writeFile(path.join(cwd, 'harness.json'), '{"delegation":{"provider":"codex"}}');
+    await assert.rejects(run(['bulk-read', '--question', 'x', '--file', 'named'], { cwd, env, fetcher }), /isolation is unavailable/);
+    await fs.writeFile(path.join(cwd, 'harness.json'), '{}');
     await assert.rejects(run(['bulk-read', '--question', 'x', '--file', 'named'], { cwd, env, fetcher }), /isolation is unavailable/);
     await fs.writeFile(path.join(cwd, 'harness.json'), '{"delegation":{"provider":"deepseek"}}');
     await assert.rejects(run(['bulk-read', '--question', 'x', '--file', 'named'], { cwd, env: {}, fetcher }), /credential is unavailable/);

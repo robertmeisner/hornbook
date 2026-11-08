@@ -58,7 +58,7 @@
       "include": ["ds-principles", "ds-blueprint", "ds-blast-radius", "ds-explain", "ds-plan-loop", "ds-verify-loop", "ds-tdd", "ds-unstick", "ds-sharpen", "ds-ledger", "ds-lessons", "ds-unslop"]
     },
     "core": { "kind": "plugin", "source": { "type": "local", "path": "../../components/core" } },
-    "read-guard": { "kind": "plugin", "source": { "type": "local", "path": "../../components/read-guard" } },
+    "read-guard": { "kind": "plugin", "source": { "type": "local", "path": "../../components/read-guard" }, "codexSkills": ["hb-delegate"] },
     "policy": { "kind": "policy", "source": { "type": "local", "path": "../../components/policy" } },
     "backlog": { "kind": "backlog", "source": { "type": "local", "path": "../../components/backlog" } },
     "delivery": { "kind": "plugin", "source": { "type": "local", "path": "../../components/delivery" }, "codexSkills": ["hb-delivery", "hb-testing", "hb-archon", "hb-report"] },

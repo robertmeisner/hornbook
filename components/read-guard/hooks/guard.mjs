@@ -12,7 +12,7 @@ try {
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
           permissionDecision: 'deny',
-          permissionDecisionReason: `${input.file_path} has ${lines} lines (limit ${MIN_LINES}). Read a range with offset and limit, search with Grep, or delegate to the bulk-reader subagent.`,
+          permissionDecisionReason: `${input.file_path} has ${lines} lines (limit ${MIN_LINES}). Read a range with offset and limit, search with Grep, or use hb-delegate bulk-read.`,
         },
       }));
     }

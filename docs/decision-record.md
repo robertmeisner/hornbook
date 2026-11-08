@@ -68,6 +68,10 @@ Blocking fact: `claude auth status` reports `loggedIn: false`. This desktop sess
 
 **Own tools rule.** Build our own only when upstream cannot run here or the need is thin glue. Label it as inspired, never as the original. Where upstream works, use it.
 
+## Interim inspiration monitoring (DH-249)
+
+Monitor `spotify/portal-ai-plugins`, path `plugins/shunt`, licensed Apache-2.0, at commit `aa252eb21df5bbf32b0beb45f84a2c03341ccad8` for developments in delegated reading and writing. This is an inspiration record, not a claim of measured savings. Transfer it to the inspirations registry through its own task when that registry is available.
+
 ## Proposed changes
 
 | Problem | Change | Evidence and benefit | Trade-offs | Action |

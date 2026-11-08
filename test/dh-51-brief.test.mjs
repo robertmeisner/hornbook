@@ -626,6 +626,10 @@ describe('hb brief: the session start hook and the printed rules', () => {
     const lines = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
     const project = stubProject(`process.stdout.write(${JSON.stringify(`${lines.join('\n')}\n`)});`);
     assert.equal(runHook(hookScript(), project), `POLICY TEXT\n${lines.slice(0, 25).join('\n')}\n${CAP}`);
+    const withBlank = [...lines];
+    withBlank[1] = '';
+    const blankProject = stubProject(`process.stdout.write(${JSON.stringify(`${withBlank.join('\n')}\n`)});`);
+    assert.equal(runHook(hookScript(), blankProject), `POLICY TEXT\n${withBlank.slice(0, 25).join('\n')}\n${CAP}`);
   });
 
   test('a failed summary is one line naming the reason, and the hook still exits 0', () => {

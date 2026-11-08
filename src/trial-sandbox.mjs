@@ -83,11 +83,12 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
     const raw = JSON.parse(await fs.readFile(file, 'utf8'));
     const dest = mapped(file);
     await fs.mkdir(path.dirname(dest), { recursive: true });
-    if (raw.extends && !raw.extends.startsWith('hb:') && !raw.extends.startsWith('git:')) {
-      let base = path.resolve(path.dirname(file), raw.extends);
+    if (raw.extends && !raw.extends.startsWith('git:')) {
+      const builtIn = raw.extends.startsWith('hb:');
+      let base = builtIn ? path.resolve(source, 'profiles', raw.extends.slice(3)) : path.resolve(path.dirname(file), raw.extends);
       if ((await fs.stat(base)).isDirectory()) base = path.join(base, 'harness.json');
       await copyLayer(base);
-      if (path.isAbsolute(raw.extends)) raw.extends = path.relative(path.dirname(dest), mapped(base));
+      if (builtIn || path.isAbsolute(raw.extends)) raw.extends = path.relative(path.dirname(dest), mapped(base));
     }
     for (const [id, component] of Object.entries(raw.components ?? {})) {
       if (component?.source?.type === 'local' && path.isAbsolute(component.source.path)) {

@@ -51,42 +51,44 @@ export function parseYaml(text) {
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (!line.trim() || line.trimStart().startsWith('#')) continue;
-    const m = line.match(/^([A-Za-z_][\w-]*):(?:\s+(.*))?$/);
-    if (!m) throw new Error(`unreadable front matter line: ${line}`);
-    const [, key, raw = ''] = m;
-    const value = raw.trim();
-    if (/^>(?:[+-]\d*|\d+[+-]?)$/.test(value) && value !== '>-') throw new Error(`unsupported folded indicator: ${value}`);
-    const folded = value === '>' || value === '>-';
-    const plainContinuation = value && !/^[\[\"'|>]/.test(value) && /^\s+\S/.test(lines[i + 1] ?? '');
-    if (folded || plainContinuation) {
-      const parts = plainContinuation ? [value] : [];
-      let indent;
-      while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || !lines[i + 1].trim())) {
-        const next = lines[++i];
-        const match = next.match(/^( +)(\S.*)$/);
-        if (!match || (indent !== undefined && match[1].length !== indent) || (plainContinuation ? /:(?:\s|$)|\s#/.test(match[2]) : /:$/.test(match[2])) || match[2].startsWith('#')) throw new Error(`unreadable multiline scalar: ${next}`);
-        indent ??= match[1].length;
-        parts.push(match[2].trimEnd());
-      }
-      if (!parts.length || (plainContinuation && (/^#/.test(value) || /:(?:\s|$)|\s#/.test(raw)))) throw new Error(`unreadable multiline scalar: ${line}`);
-      data[key] = parts.join(' ') + (value === '>' ? '\n' : '');
-    } else if (value === '' || value === '|-' || value === '|') {
-      const items = [];
-      const block = [];
-      // Blank lines belong to the block while indented lines follow them.
-      const continues = (j) => j < lines.length && (/^\s+\S/.test(lines[j]) || (!lines[j].trim() && continues(j + 1)));
-      while (continues(i + 1)) {
-        const next = lines[++i];
-        if (!next.trim()) { block.push(''); continue; }
-        const item = next.match(/^\s+-\s+(.*)$/) ?? next.match(/^\s+-$/);
-        if (value === '' && item && !block.length) items.push(unquote((item[1] ?? '').trim()));
-        else block.push(next.trim());
-      }
-      if (block.length) data[key] = block.join(value.startsWith('|') ? '\n' : ' ');
-      else data[key] = items.length || LIST_FIELDS.has(key) ? items : '';
-    } else if (value.startsWith('[') && value.endsWith(']')) data[key] = splitFlow(value.slice(1, -1));
-    else data[key] = unquote(value);
+    try {
+      if (!line.trim() || line.trimStart().startsWith('#')) continue;
+      const m = line.match(/^([A-Za-z_][\w-]*):(?:\s+(.*))?$/);
+      if (!m) throw new Error(`unreadable front matter line: ${line}`);
+      const [, key, raw = ''] = m;
+      const value = raw.trim();
+      if (/^>(?:[+-]\d*|\d+[+-]?)$/.test(value) && value !== '>-') throw new Error(`unsupported folded indicator: ${value}`);
+      const folded = value === '>' || value === '>-';
+      const plainContinuation = value && !/^[\[\"'|>]/.test(value) && /^\s+\S/.test(lines[i + 1] ?? '');
+      if (folded || plainContinuation) {
+        const parts = plainContinuation ? [value] : [];
+        let indent;
+        while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || !lines[i + 1].trim())) {
+          const next = lines[++i];
+          const match = next.match(/^( +)(\S.*)$/);
+          if (!match || (indent !== undefined && match[1].length !== indent) || (plainContinuation ? /:(?:\s|$)|\s#/.test(match[2]) : /:$/.test(match[2])) || match[2].startsWith('#')) throw new Error(`unreadable multiline scalar: ${next}`);
+          indent ??= match[1].length;
+          parts.push(match[2].trimEnd());
+        }
+        if (!parts.length || (plainContinuation && (/^#/.test(value) || /:(?:\s|$)|\s#/.test(raw)))) throw new Error(`unreadable multiline scalar: ${line}`);
+        data[key] = parts.join(' ') + (value === '>' ? '\n' : '');
+      } else if (value === '' || value === '|-' || value === '|') {
+        const items = [];
+        const block = [];
+        // Blank lines belong to the block while indented lines follow them.
+        const continues = (j) => j < lines.length && (/^\s+\S/.test(lines[j]) || (!lines[j].trim() && continues(j + 1)));
+        while (continues(i + 1)) {
+          const next = lines[++i];
+          if (!next.trim()) { block.push(''); continue; }
+          const item = next.match(/^\s+-\s+(.*)$/) ?? next.match(/^\s+-$/);
+          if (value === '' && item && !block.length) items.push(unquote((item[1] ?? '').trim()));
+          else block.push(next.trim());
+        }
+        if (block.length) data[key] = block.join(value.startsWith('|') ? '\n' : ' ');
+        else data[key] = items.length || LIST_FIELDS.has(key) ? items : '';
+      } else if (value.startsWith('[') && value.endsWith(']')) data[key] = splitFlow(value.slice(1, -1));
+      else data[key] = unquote(value);
+    } catch (e) { e.line = i + 1; e.lineText = lines[i]; throw e; }
   }
   if (data.ordinal !== undefined && data.ordinal !== '') data.ordinal = Number(data.ordinal);
   return data;
@@ -130,7 +132,11 @@ export function parseTask(raw) {
   const text = raw.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
   const m = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   if (!m) throw new Error('task file has no front matter');
-  const meta = parseYaml(m[1]);
+  let meta;
+  try { meta = parseYaml(m[1]); } catch (e) {
+    if (e.line) e.message += ` (line ${e.line + 1}: ${e.lineText})`;
+    throw e;
+  }
   const body = m[2];
   const sections = {};
   for (const [key, s] of Object.entries(SECTIONS)) {

@@ -120,6 +120,8 @@ A teammate who clones the project runs `hb sync`, which sets up their machine to
 
 ## Everyday use
 
+If a task file cannot be parsed, backlog reads and claims fail with its ledger-relative path and, when available, the offending line. `hb doctor` reports the same problem. Repair the named file in `backlog/tasks/`, save it with `hb task save <id> --as <actor>`, and retry; `hb task verify --json` also lists the diagnostic among its problems.
+
 Every command that changes the backlog names who is making the change, with `--as`. A person uses `human:<name>`, and an agent uses `<tool>:<name>`, such as `claude:me` or `codex:worker-1`.
 
 ### The fields of a task

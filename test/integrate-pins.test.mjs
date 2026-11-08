@@ -149,7 +149,7 @@ test('a permission refused for want of an allow entry is retried, but once the e
   const run = journalFiles(p)[0].replace('.json', '');
   // The permission is read before the intent, so nothing was announced and the journal is refused at checked.
   assert.deepEqual([journal(p, run).phase, journal(p, run).refusal.kind, journal(p, run).refusal.from], ['refused', 'retry', 'checked']);
-  moveMain(p, 'harness.json', () => `${JSON.stringify({ name: 'fixture', integration: { allow: [{ branch: 'main', actors: [COORD] }] } }, null, 2)}\n`);
+  moveMain(p, 'harness.json', () => `${JSON.stringify({ name: 'fixture', integration: { allow: [{ target: 'main', actors: [COORD] }] } }, null, 2)}\n`);
   assert.equal(await refusal(check(p, run)), 'target-moved');
   assert.equal(verifies(p).length, 0);
 });

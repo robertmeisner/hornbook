@@ -11,7 +11,7 @@ test('integration permission refuses malformed actor identities', () => {
   const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'ignore', windowsHide: true });
   try {
     git('init');
-    fs.writeFileSync(path.join(dir, 'harness.json'), JSON.stringify({ integration: { allow: [{ branch: 'main', actors: ['bad-actor', 'human:owner'] }] } }));
+    fs.writeFileSync(path.join(dir, 'harness.json'), JSON.stringify({ integration: { allow: [{ target: 'main', actors: ['bad-actor', 'human:owner'] }] } }));
     git('add', 'harness.json');
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'fixture');
     assert.equal(permission(dir, 'HEAD', 'main', 'human:owner').ok, false);

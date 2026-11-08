@@ -112,12 +112,12 @@ export function permission(project, commit, branch, actor) {
   let allow;
   try { allow = JSON.parse(shown.stdout).integration?.allow; } catch { return no(`harness.json at ${commit.slice(0, 12)} is not valid JSON`); }
   if (allow === undefined) return no(`harness.json at ${commit.slice(0, 12)} has no integration.allow`);
-  const words = (e) => [e?.branch, ...(Array.isArray(e?.actors) ? e.actors : [])];
-  if (!Array.isArray(allow) || allow.some((e) => typeof e?.branch !== 'string' || !Array.isArray(e.actors) || words(e).some((w) => typeof w !== 'string' || !w) || e.actors.some((actor) => !ACTOR.test(actor)))) {
-    return no('integration.allow is malformed: expected [{"branch": "<name>", "actors": ["<host>:<name>"]}]');
+  const words = (e) => [e?.target, ...(Array.isArray(e?.actors) ? e.actors : [])];
+  if (!Array.isArray(allow) || allow.some((e) => typeof e?.target !== 'string' || !Array.isArray(e.actors) || words(e).some((w) => typeof w !== 'string' || !w) || e.actors.some((actor) => !ACTOR.test(actor)))) {
+    return no('integration.allow is malformed: expected [{"target": "<name>", "actors": ["<host>:<name>"]}]');
   }
   if (allow.some((e) => words(e).some((w) => /[*?[\]]/.test(w)))) return no('integration.allow uses a pattern; only exact branch and actor names count');
-  const entries = allow.filter((e) => e.branch === branch);
+  const entries = allow.filter((e) => (e.target.startsWith('refs/heads/') ? e.target.slice(11) : e.target) === (branch.startsWith('refs/heads/') ? branch.slice(11) : branch));
   if (!entries.length) return no(`integration.allow has no entry for ${branch}`);
   if (entries.length > 1) return no(`integration.allow has ${entries.length} entries for ${branch}`);
   if (!entries[0].actors.includes(actor)) return no(`integration.allow does not name ${actor} for ${branch}`);

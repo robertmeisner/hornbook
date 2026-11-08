@@ -43,7 +43,7 @@ function dh2Batch(project) {
 // allow: the integration.allow list committed in harness.json on main; null leaves it out.
 // lines: DH-1 changes lines.txt instead of its own file, so a later change on main makes the merged patch differ.
 // batch: DH-1's batch has the DH-2 traits (dh2Batch), so the merged patch can match the reviewed one.
-function build({ allow = [{ branch: 'main', actors: [COORD] }], lines = false, batch = false } = {}) {
+function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, batch = false } = {}) {
   const p = setup(1);
   const { project } = p;
   fs.writeFileSync(path.join(project, 'harness.json'), `${JSON.stringify({ name: 'fixture', ...(allow && { integration: { allow } }) }, null, 2)}\n`);

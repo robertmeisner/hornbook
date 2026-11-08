@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { archonJson, checkRun, proposalRouteLine, runWorkflow, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
-import { settleLaunch } from '../src/integrate.mjs';
+import { recoverLaunch, settleLaunch } from '../src/integrate.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
@@ -55,6 +55,8 @@ const USAGE = `hb <command> [--project dir]
                                         propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
                                         adjudication: print the proposal; with --digest, confirm it
+  run --recover-launch <launch-id> --as host:name
+                                        bind an interrupted integration launch to its unique matching run
   run harness-integrate --task ID --as host:name
                                         merge a VERIFY task in a worktree; the host checks it, updates
                                         the integration branch and records the verify receipt. Only the
@@ -93,7 +95,7 @@ const { values: opts, positionals } = parseArgs({
   options: {
     days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     'no-activate': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
-    detach: { type: 'boolean' }, wait: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
+    detach: { type: 'boolean' }, wait: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
   },
 });
@@ -233,6 +235,10 @@ const commands = {
     if (opts.reconcile && !opts.check) throw new Error('--reconcile goes with --check <run-id>');
     if (opts.close && !opts.check) throw new Error('--close goes with --check <run-id>');
     if (opts.subject !== undefined && opts.check) throw new Error('--subject goes with a new run; --check takes the subject from the run');
+    if (opts['recover-launch'] !== undefined) {
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'close'].some(given)) throw new Error('--recover-launch takes only a launch id and --as');
+      return show(recoverLaunch(project, opts['recover-launch'], actor, () => archonJson(project, ['workflow', 'runs', '--limit', '1000'])));
+    }
     await recoverRelease(project);
     if (opts.detach) {
       const d = await launchDetached(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });

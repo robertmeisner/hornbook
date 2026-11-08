@@ -13,7 +13,7 @@ import { DEEPSEEK, deepseekRelease } from './models.mjs';
 import { ledgerProblems, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceFiles, verifyReused } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
-import { INTEGRATE, Refusal, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, settleLaunch } from './integrate.mjs';
+import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, settleLaunch } from './integrate.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
 
@@ -554,6 +554,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   async function startRun() {
   const log = path.join(project, '.harness', `last-run-${process.pid}.log`);
   let runId = null;
+  let bindingError = null;
   let stop = null;
   let limited = null;
   let poller;
@@ -570,7 +571,10 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         // This process's own run id, so concurrent runs of one workflow are never confused. The carry finds an id split across chunks.
         const text = carry[name] + d.toString();
         carry[name] = text.slice(-120);
-        if (!runId && (runId = text.match(RUN_ID)?.[1] ?? null)) console.error(`hb: run ${runId} started`);
+        if (!runId && (runId = text.match(RUN_ID)?.[1] ?? null)) {
+          if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
+          console.error(`hb: run ${runId} started`);
+        }
         for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
       };
       const exited = () => child.exitCode !== null || child.signalCode !== null;
@@ -635,6 +639,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     clearInterval(poller);
     for (const s of STOP_SIGNALS) if (handlers[s]) signals.off(s, handlers[s]);
   }
+  if (bindingError) throw bindingError;
   if (stop) {
     const { signal } = stop;
     if (launch) cancelLaunch(project, launch, stop.id);

@@ -114,6 +114,15 @@ test('apply refuses missing repository, origin and checks before installation', 
   assert.equal(fs.existsSync(path.join(dir, '.harness')), false);
 });
 
+test('apply refuses a bare repository even when it has an origin and checks', async () => {
+  const dir = path.join(TEST_TMP, 'bare.git');
+  git(TEST_TMP, 'init', '--bare', '-q', dir);
+  git(dir, 'remote', 'add', 'origin', remote);
+  writeJson(path.join(dir, 'harness.json'), { name: 'bare', version: '1.0.0', agents: [], archon: { provider: 'codex', model: 'm', effort: 'low' }, components: {}, checks: { test: 'true' } });
+  await assert.rejects(applyProject(dir), /git init.*hb init --local-remote/);
+  assert.equal(fs.existsSync(path.join(dir, '.harness')), false);
+});
+
 
 test('apply adopts an existing ledger and honors explicit home skill reuse', async () => {
   const dir = path.join(TEST_TMP, 'adopter');

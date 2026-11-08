@@ -25,7 +25,8 @@ function prefix(name) {
 
 export async function applyProject(project, { force, actor, installTools = installPinnedTools, doctor = inspect } = {}) {
   if (!exists(path.join(project, 'harness.json'))) initProject(project, {});
-  if (!git(project, 'rev-parse', '--is-inside-work-tree').ok) throw new Error('not a git work tree; run git init, then hb init --local-remote');
+  const workTree = git(project, 'rev-parse', '--is-inside-work-tree');
+  if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
   if (!git(project, 'remote', 'get-url', 'origin').ok) throw new Error('no origin remote; run hb init --local-remote or git remote add origin');
   const manifest = loadManifest(project);
   if (!Object.keys(manifest.checks ?? {}).length) throw new Error('no checks; set checks in harness.json');

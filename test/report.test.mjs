@@ -355,6 +355,15 @@ test('numbers: an unreadable run log and an absent active record are unavailable
   assert.ok(again.numbers.at(-1).result.length > 0);
 });
 
+test('numbers: a non-object run log entry makes Runs unavailable', async () => {
+  const { project } = quiet();
+  for (const entry of ['null', '42', '[]']) {
+    fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${entry}\n`);
+    const { numbers } = await panel(project);
+    assert.deepEqual(numbers[0], { id: 'unavailable', outcome: 'Runs', result: 'run log is unreadable' });
+  }
+});
+
 test('deepseek: the balance, its change since the snapshot, and the snapshot written after the read', async () => {
   const { project } = fixture();
   const file = path.join(project, '.git/hb/report-balance.json');

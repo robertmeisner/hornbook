@@ -6,14 +6,20 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { buildRelease } from '../src/build.mjs';
-import { parseNodes } from '../src/models.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const local = (name) => path.join(root, 'components', name);
 
-// shortcut: only shipped schema syntax is supported; use a YAML parser if schemas need other forms.
+const pin = readJson(path.join(root, 'harness.lock.json')).components.archon;
+const bin = path.join(process.env.HB_TEST_REAL_HOME, '.dev-harness/tools/archon', pin.version, pin.assets[`${process.platform}-${process.arch}`].name);
+
 function checkSchemas(yaml) {
+  const parsed = spawnSync(bin, ['-e', 'console.log(JSON.stringify(Bun.YAML.parse(await Bun.stdin.text())))'], {
+    input: yaml, encoding: 'utf8', env: { ...process.env, BUN_BE_BUN: '1' }, windowsHide: true,
+  });
+  assert.equal(parsed.status, 0, parsed.stderr);
+  const workflow = JSON.parse(parsed.stdout);
   const check = (schema) => {
     if (!schema || typeof schema !== 'object') return;
     if (schema.type === 'object') {
@@ -22,44 +28,7 @@ function checkSchemas(yaml) {
     }
     for (const value of Object.values(schema)) check(value);
   };
-  const { lines, nodes } = parseNodes(yaml);
-  for (const node of nodes) {
-    const output = node.keys.find((key) => key.name === 'output_format');
-    if (!output) continue;
-    assert.match(lines[output.line], /^ *output_format: *$/);
-    const schema = {};
-    const stack = [{ indent: node.keyIndent, value: schema }];
-    for (const line of lines.slice(output.line + 1)) {
-      if (!line.trim()) continue;
-      const indent = line.match(/^ */)[0].length;
-      if (indent <= node.keyIndent) break;
-      const item = line.trim().match(/^-\s+([\w-]+)$/);
-      if (item && Array.isArray(stack.at(-1).value) && indent >= stack.at(-1).indent) {
-        stack.at(-1).value.push(item[1]);
-        continue;
-      }
-      const entry = line.trim().match(/^([\w-]+):(?:\s+(.*))?$/);
-      assert.ok(entry, `unsupported schema syntax: ${line}`);
-      while (stack.at(-1).indent >= indent) stack.pop();
-      const parent = stack.at(-1).value;
-      const [, key, raw] = entry;
-      assert.ok(!Object.hasOwn(parent, key), `duplicate schema key: ${key}`);
-      if (raw === undefined) {
-        parent[key] = key === 'required' ? [] : {};
-        stack.push({ indent, value: parent[key] });
-      } else if (key === 'required') {
-        assert.match(raw, /^\[(?:[\w-]+(?:,\s*[\w-]+)*)?\]$/);
-        parent[key] = raw.slice(1, -1).split(/,\s*/).filter(Boolean);
-      } else if (raw.startsWith('{')) {
-        assert.match(raw, /^(?:\{ type: (?:string|number|integer|boolean)(?:, enum: \[[-\w, ]+\])? \}|\{ type: array, items: \{ type: string \} \})$/);
-        parent[key] = {};
-      } else {
-        assert.match(raw, /^(?:[\w-]+|'[\w-]+'|"[\w-]+")$/);
-        parent[key] = raw.replace(/^(['"])(.*)\1$/, '$2');
-      }
-    }
-    check(schema);
-  }
+  for (const node of workflow.nodes) check(node.output_format);
 }
 
 test('candidate workflows validate with pinned Archon and all review properties required', async () => {
@@ -77,8 +46,6 @@ test('candidate workflows validate with pinned Archon and all review properties 
   const release = (await buildRelease(dir, { outDir: path.join(dir, 'out') })).dir;
   const workflows = path.join(dir, '.archon/workflows/harness');
   fs.cpSync(path.join(release, 'archon/harness'), workflows, { recursive: true });
-  const pin = readJson(path.join(root, 'harness.lock.json')).components.archon;
-  const bin = path.join(process.env.HB_TEST_REAL_HOME, '.dev-harness/tools/archon', pin.version, pin.assets[`${process.platform}-${process.arch}`].name);
   const receipt = path.join(process.env.ARCHON_HOME, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
   fs.mkdirSync(path.dirname(receipt), { recursive: true });
   fs.copyFileSync(path.join(root, 'test/fixtures/archon/provider-claude/receipt.json'), receipt);
@@ -102,6 +69,9 @@ test('candidate workflows validate with pinned Archon and all review properties 
   assert.throws(() => checkSchemas(yaml.replace('coverage:\n', 'coverage: { type: object }\n')));
   const blockRequired = yaml.replace('required: [receipt, finding, result]', 'required:\n                  - receipt\n                  - finding\n                  - result');
   checkSchemas(blockRequired);
+  const quotedRequired = blockRequired.replace('- receipt', "- 'receipt'").replace('- finding', '- "finding"');
+  checkSchemas(quotedRequired);
+  assert.throws(() => checkSchemas(quotedRequired.replace('                  - result\n', '')));
   assert.throws(() => checkSchemas(blockRequired.replace('                  - result\n', '')));
   const quotedObject = yaml.replace(/type: object/g, "type: 'object'");
   checkSchemas(quotedObject);

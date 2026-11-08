@@ -335,11 +335,14 @@ test('setup creates and seeds a disposable trial project', async () => {
   await fs.mkdir(project);
   await fs.cp(path.resolve('components/policy'), path.join(project, 'policy'), { recursive: true });
   await fs.cp(path.resolve('components/backlog'), path.join(project, 'backlog-component'), { recursive: true });
+  await fs.mkdir(path.join(project, 'flows', 'sample'), { recursive: true });
+  await fs.writeFile(path.join(project, 'flows', 'sample', 'sample.yaml'), 'name: sample\nprovider: {{provider}}\nnodes:\n  - id: gate # hb:gate\n    bash: true\n  - id: review\n    depends_on: [gate]\n    context: fresh\n    prompt: Review\n');
+  await fs.writeFile(path.join(project, 'workflow-models.yaml'), 'default: codex/terra high\n');
   await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({
     extends: 'hb:default', name: 'shop', version: '1.0.0', agents: ['codex'],
     archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] },
     components: {
-      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, delivery: null, workflows: null,
+      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, delivery: null, workflows: { kind: 'workflows', source: { type: 'local', path: 'flows' }, shared: {} },
       policy: { kind: 'policy', source: { type: 'local', path: path.join(project, 'policy') } },
       backlog: { kind: 'backlog', source: { type: 'local', path: 'backlog-component' } },
     },
@@ -349,6 +352,12 @@ test('setup creates and seeds a disposable trial project', async () => {
   const sandbox = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'deliver', arm: 'codex', tempRoot: inputs });
   try {
     assert.notEqual(sandbox.parent.id, sandbox.derived.id);
+    const flow = await fs.readFile(path.join(sandbox.project, '.archon/workflows/harness/sample/sample.yaml'), 'utf8');
+    assert.match(flow, /^    provider: codex$/m);
+    assert.match(flow, /^    model: "terra"$/m);
+    assert.match(flow, /^    effort: high$/m);
+    const release = JSON.parse(await fs.readFile(path.join(sandbox.project, '.harness', 'releases', sandbox.derived.id, 'release.json'), 'utf8'));
+    assert.deepEqual(release.archon.models.sample.review, { provider: 'codex', model: 'terra', effort: 'high' });
     const { loadManifest } = await import('../src/manifest.mjs');
     const derivedManifest = JSON.parse(await fs.readFile(path.join(sandbox.project, 'harness.json'), 'utf8'));
     const parentManifest = JSON.parse(await fs.readFile(derivedManifest.extends, 'utf8'));
@@ -396,6 +405,20 @@ test('setup creates and seeds a disposable trial project', async () => {
       assert.equal(gapTask('history', '--task', 'SHOP-4').history.length, 0);
       assert.equal(gapTask('history', '--task', 'SHOP-5').history.filter(row => row.type === 'delegation').length, 1);
     } finally { await cleanupSandbox(gap); }
+    await fs.rm(path.join(project, 'workflow-models.yaml'));
+    const manifest = JSON.parse(await fs.readFile(path.join(project, 'harness.json'), 'utf8'));
+    manifest.version = '1.0.1';
+    await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify(manifest));
+    const unmappedCandidate = (await buildRelease(project)).dir;
+    const fixture = path.join(inputs, 'fixture');
+    await fs.cp(path.resolve('fixtures/shop-api'), fixture, { recursive: true });
+    await fs.writeFile(path.join(fixture, 'workflow-models.yaml'), 'default: codex/fixture high\n');
+    const unmapped = await setupSandbox({ candidate: unmappedCandidate, source: path.resolve('.'), fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs });
+    try {
+      await assert.rejects(fs.access(path.join(unmapped.project, 'workflow-models.yaml')), { code: 'ENOENT' });
+      const release = JSON.parse(await fs.readFile(path.join(unmapped.project, '.harness', 'releases', unmapped.derived.id, 'release.json'), 'utf8'));
+      assert.notEqual(release.archon.modelSource, "workflow-models.yaml");
+    } finally { await cleanupSandbox(unmapped); }
 
   } finally { await cleanupSandbox(sandbox); }
 });

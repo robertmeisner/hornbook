@@ -172,6 +172,9 @@ async function prepareProject({ root, source, fixture, manifest, lock, parentPro
     components: { 'trial-workflows': { kind: 'workflows', source: { type: 'local', path: 'workflows' } } },
   }, null, 2));
   await fs.writeFile(path.join(project, 'harness.lock.json'), JSON.stringify(lock));
+  await fs.rm(path.join(project, 'workflow-models.yaml'), { force: true });
+  try { await fs.copyFile(path.join(parentProject, 'workflow-models.yaml'), path.join(project, 'workflow-models.yaml')); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
   const buildUrl = pathToFileURL(path.join(path.resolve(source), 'src/build.mjs')).href;
   const projectUrl = pathToFileURL(path.join(path.resolve(source), 'src/project.mjs')).href;
   const script = `import { buildRelease } from ${JSON.stringify(buildUrl)}; import { install } from ${JSON.stringify(projectUrl)}; const r = await buildRelease(process.argv[1]); install(process.argv[1], r.dir); process.stdout.write(JSON.stringify(r))`;

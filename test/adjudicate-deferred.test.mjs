@@ -93,6 +93,15 @@ describe('deferred findings', () => {
     confirm(p, propose(p, 'code', 'defer-int', defer), 'claude:coord', { subject: 'code' });
     assert.match(gate(p, 'DH-1', 'ACCEPTANCE').reasons.join(), /integration recheck: .*#I1 \(deferred\)/);
     confirm(p, propose(p, 'code', 'accept-int', (f) => ({ ...accept(f), evidence: [`${integrated}:src/extra.txt:1`] })), 'claude:coord', { subject: 'code' });
+    assert.match(gate(p, 'DH-1', 'ACCEPTANCE').reasons.join(), /accepted integration findings need independent repair evidence/);
+    const source = history(p).filter((r) => r.type === 'recheck').at(-1).receipt;
+    fs.writeFileSync(path.join(p, 'src/extra.txt'), 'repaired\n');
+    git(p, 'add', 'src/extra.txt');
+    git(p, 'commit', '-qm', 'repair integration');
+    git(p, 'push', '-q', 'origin', 'main');
+    const repaired = git(p, 'rev-parse', 'HEAD');
+    task(p, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'repair.json', { subject: 'code', head: repaired, findings: [], coverage: [{ receipt: source, finding: 'I1', result: 'resolved' }] })], { as: 'claude:reviewer' });
+    task(p, ['record', 'DH-1', 'verify', '--file', writeJsonFile(tmp(), 'v2.json', { integrated: repaired, integration: 'main', range: { base: before, head: repaired }, reviewedHead: head, checks: [] })], { as: 'claude:coord' });
     assert.equal(status(p).stage, 'ACCEPTANCE');
   });
 });

@@ -9,8 +9,8 @@ This skill is generated from the harness release installed here, so the map belo
 
 ## This release
 
-- Release: `dev-harness-0.12.48`.
-- Lock fingerprint: `d481f1948ccfc4ef59888eaad99e83d05068e586ca020b7c989c3251289c8ddd`.
+- Release: `dev-harness-0.12.50`.
+- Lock fingerprint: `3fc16fd2a81c67237172dd79acec39146eeb88e1933efeb54e13d26b83524364`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -23,10 +23,10 @@ This skill is generated from the harness release installed here, so the map belo
 - `shunt`: plugin, version aa252eb21df5, disabled.
 - `core`: plugin, version local-6e55714aa67e, enabled.
 - `read-guard`: plugin, version local-2d83f7831a25, enabled.
-- `policy`: policy, version local-7986e7ed2550, enabled.
-- `backlog`: backlog, version local-4b0140d4bcdb, enabled.
-- `delivery`: plugin, version local-83e6303f1368, enabled.
-- `workflows`: workflows, version local-88bf4e1fb057, enabled.
+- `policy`: policy, version local-95b3fdfd55b3, enabled.
+- `backlog`: backlog, version local-a04de7eadfe1, enabled.
+- `delivery`: plugin, version local-706ec1924c41, enabled.
+- `workflows`: workflows, version local-48ebee184f4c, enabled.
 
 ### Workflows
 
@@ -60,7 +60,7 @@ Every top-level `hb` command, as this release prints its usage:
 hb <command> [--project dir]
 
   init [--local-remote]                 write harness.json for this project
-  apply                                 init if needed, build, install, activate
+  apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   upgrade [component...] [--bump patch|minor|major] [--no-activate]
                                         update pins, build, validate, activate; one step
@@ -72,6 +72,9 @@ hb <command> [--project dir]
   rollback [--to <release-id>]          return to the previous release
   uninstall                             remove harness-owned content
   doctor [--json]                       report components, drift and blockers
+  report [--since <iso>] [--now <iso>] [--json]
+                                        the status panel: what needs you, what finished, active runs and claims,
+                                        what is ready and the numbers; read only
   clean [--yes] [--json]                list merged run and task branches and finished run worktrees;
                                         --yes removes them; run records and logs are always kept
   tools                                 install pinned tools for the active release
@@ -88,6 +91,8 @@ hb <command> [--project dir]
                                         propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
                                         adjudication: print the proposal; with --digest, confirm it
+  runs report [--days <n>] [--end <date>] [--json]
+                                        report past runs by UTC day and workflow
   guide                                 print the hb-guide skill for the active release
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
@@ -105,20 +110,20 @@ Run `hb doctor` first. When it ends with a `Next steps` list, do every step mark
 3. Run the workflow the stage calls for with `hb run <workflow> --task <id> --as <host>:<name>`. A workflow runs its stages in order and stops at each gate. `hb-delivery` lists the stages in order, from refinement through owner acceptance.
 4. Receipts are the files under `receipts/<id>/` on the `hb/backlog` ledger, which this project sees as `backlog/`. Each run's artifacts are in its folder under `artifacts/runs/<run-id>/` in the project's Archon workspace, and `hb ui` shows every run with its nodes. Read them there; do not edit them.
 5. A refused command names the missing gate, such as a check that has not passed or a review that has not been recorded. Supply that gate and run the command again. Never work around a refusal: do not edit receipts, write to `backlog/` or `.harness/` by hand, or reach the same stage by another route.
-6. Generated paths are not yours to edit: `.claude/skills/hb-*`, `.agents/skills/hb-*`, `.archon/workflows/harness`, `.harness/`, `harness.lock.json`. Change the component source and build a new release instead.
+6. Generated paths are not yours to edit: `.claude/skills/hb-*`, `.agents/skills/hb-*`, `.archon/workflows/harness`, `.harness/`, `harness.lock.json`. Change only the project's own component source and build a new release instead.
 7. Use the other harness skills when their work applies: `hb-delivery` for backlog work, `hb-testing` when you write or review tests, and `hb-archon` when you create, change or validate workflows. This guide does not repeat them.
 
 ## Improving the harness
 
 There are two routes. Use the local route first; use the upstream route when the fix belongs in the harness itself and every project should get it.
 
-**Local route.** Make the change through a normal project task: change a component (its workflows, grooming rules or skills), an override, or the policy in `harness.json`, and record the reasoning in the task. Then build a candidate with `hb build --bump patch`, check it with `hb validate .harness/build/<release-id>`, and install and activate it with `hb install .harness/build/<release-id>` and `hb activate <release-id>`. `hb upgrade` does the build, validation and activation in one step. Activate only when no workflow run is in progress. After activation, run `hb doctor` and a short workflow run to confirm the change works.
+**Local route.** Make the change through a normal project task: change the project's own components, workflows or skills, or the policy in `harness.json`, and record the reasoning in the task. Then build a candidate with `hb build --bump patch`, check it with `hb validate .harness/build/<release-id>`, and install and activate it with `hb install .harness/build/<release-id>` and `hb activate <release-id>`. `hb upgrade` does the build, validation and activation in one step. Activate only when no workflow run is in progress. After activation, run `hb doctor` and a short workflow run to confirm the change works.
 
 **Upstream route.** The builder version is in the map above. The `release.json` field `builder` holds that builder's fingerprint and revision, and the report should cite the builder version and both of those. The public repository is not published yet, so the upstream route ends with the report until it is:
 - Write a short report: what happened, the command that refused or the run that blocked, the release id, the run id and its receipts, and the proposed fix with its root cause in the upstream source and a minimal reproduction.
 - Once the public repository exists, open a GitHub issue or pull request following its `CONTRIBUTING` file. Keep the proposal small, and do not mention this project's workarounds.
 - Show the project's owner the exact text and patch before anything is published under their account. Publishing is their decision.
-- While the fix is pending, a local override may bridge the gap. Mark it temporary in the task notes, and remove it once a release with the upstream fix is active.
+- While the fix is pending, a temporary workaround in the project's own components may bridge the gap. Mark it temporary in the task notes, and remove it once a release with the upstream fix is active.
 
 ## When something refuses or blocks
 

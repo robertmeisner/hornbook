@@ -370,6 +370,7 @@ function receiptProblem(data, n, { strings = ['head', 'tree'], verdict, findings
   for (const k of strings) if (typeof data[k] !== 'string') return `has no string ${k}`;
   if (verdict && !verdict.includes(data.verdict)) return `says ${data.verdict}, not ${verdict.join(' or ')}`;
   if (!findings) return null;
+  if (data.coverage !== undefined && (!Array.isArray(data.coverage) || data.coverage.some((c) => !c || typeof c.receipt !== 'string' || !c.receipt || typeof c.finding !== 'string' || !c.finding || !['resolved', 'unresolved'].includes(c.result)))) return 'has malformed coverage';
   if (!Array.isArray(data.findings)) return 'has no findings array';
   for (const f of data.findings) {
     if (!f || typeof f !== 'object' || typeof f.id !== 'string' || !SEVERITIES.has(f.severity) || typeof f.text !== 'string') return 'has a malformed finding';
@@ -404,7 +405,7 @@ function saveReview(outDir, raw) {
   const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
   if (captured.head !== now || captured.tree !== tree) die(`round: review head ${n} was captured at ${captured.head}, but HEAD is ${now}`);
   const out = JSON.parse(stdin());
-  const review = { n, head: now, tree, verdict: out.verdict, findings: out.findings ?? [] };
+  const review = { n, head: now, tree, verdict: out.verdict, findings: out.findings ?? [], ...(out.coverage !== undefined && { coverage: out.coverage }) };
   const bad = receiptProblem(review, n, { verdict: ['approve', 'changes'], findings: true });
   if (bad) die(`round: the review output ${bad}`);
   writeJson(file(n), review);

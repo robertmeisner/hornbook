@@ -113,7 +113,7 @@ export function permission(project, commit, branch, actor) {
   try { allow = JSON.parse(shown.stdout).integration?.allow; } catch { return no(`harness.json at ${commit.slice(0, 12)} is not valid JSON`); }
   if (allow === undefined) return no(`harness.json at ${commit.slice(0, 12)} has no integration.allow`);
   const words = (e) => [e?.branch, ...(Array.isArray(e?.actors) ? e.actors : [])];
-  if (!Array.isArray(allow) || allow.some((e) => typeof e?.branch !== 'string' || !Array.isArray(e.actors) || words(e).some((w) => typeof w !== 'string' || !w))) {
+  if (!Array.isArray(allow) || allow.some((e) => typeof e?.branch !== 'string' || !Array.isArray(e.actors) || words(e).some((w) => typeof w !== 'string' || !w) || e.actors.some((actor) => !ACTOR.test(actor)))) {
     return no('integration.allow is malformed: expected [{"branch": "<name>", "actors": ["<host>:<name>"]}]');
   }
   if (allow.some((e) => words(e).some((w) => /[*?[\]]/.test(w)))) return no('integration.allow uses a pattern; only exact branch and actor names count');

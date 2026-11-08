@@ -21,7 +21,7 @@ export function parseOptions(args, data) {
     if (!selected.length || new Set(selected).size !== selected.length || selected.some(id => !allowed.includes(id))) throw new Error('invalid trial selection');
     return selected;
   };
-  return { ...values, scenarios: select(values.scenarios, data.scenarios.map(s => s.id)), arms: select(values.arms, ['claude', 'codex']), maxUsd: usd, maxTurns: turns };
+  return { ...values, scenarios: select(values.scenarios, data.scenarios.map(s => s.id).filter(id => ['refine', 'deliver', 'refusal', 'workflow', 'gap'].includes(id))), arms: select(values.arms, ['claude', 'codex']), maxUsd: usd, maxTurns: turns };
 }
 
 export function trialInvocation(scenario, arm) {
@@ -54,6 +54,30 @@ export function captureSnapshot(project) {
   return { files, branches, ledger, index: git('ls-files', '--stage', '-z'), diff: git('diff', '--binary', 'HEAD', '--') };
 }
 
+const stringFacts = value => ({ length: value.length, sha256: createHash('sha256').update(value).digest('hex') });
+const sessionId = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+
+// Unknown strings are represented by facts; only declared formats cross the evidence boundary.
+function retainString(value, allowed = () => false) {
+  if (typeof value !== 'string') return null;
+  return allowed(value) ? value : stringFacts(value);
+}
+const linkId = value => {
+  if (typeof value !== 'string') return null;
+  const facts = retainString(value);
+  return `${facts.length}:${facts.sha256}`;
+};
+const snapshotKeys = new Set(['files', 'branches', 'ledger', 'index', 'path', 'type', 'hash', 'mode', 'object', 'stage', 'before', 'after', 'branches_before', 'branches_after', 'ledger_before', 'ledger_after']);
+const snapshotEvidence = (value, key = '') => {
+  if (typeof value === 'string') return retainString(value, v =>
+    (['hash', 'object'].includes(key) && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v)) ||
+    (key === 'mode' && /^[0-7]{6}$/.test(v)) ||
+    (key === 'type' && ['file', 'symlink', 'other', 'deleted'].includes(v)));
+  if (Array.isArray(value)) return value.map(item => snapshotEvidence(item, key));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).filter(([name]) => snapshotKeys.has(name)).map(([name, item]) => [name, snapshotEvidence(item, name)]));
+  return value;
+};
+
 export function retainSnapshot(snapshot, secrets = [], env = process.env, baseline = null) {
   const reasons = [], index = [];
   for (const entry of (snapshot.index ?? '').split('\0').filter(Boolean)) {
@@ -62,13 +86,13 @@ export function retainSnapshot(snapshot, secrets = [], env = process.env, baseli
     index.push({ mode: match[1], object: match[2], stage: Number(match[3]), path: match[4] });
   }
   const facts = { files: snapshot.files, branches: snapshot.branches, ledger: snapshot.ledger, index };
-  const safe = redactEvidence(facts, secrets, env);
+  const safe = redactStructured(snapshotEvidence(facts), secrets, env);
+  if ((snapshot.files ?? []).some(file => Object.keys(file).some(key => !['path', 'type', 'hash', 'mode'].includes(key)))) reasons.push('unverified snapshot fields omitted');
+  if (JSON.stringify(safe) !== JSON.stringify(snapshotEvidence(facts))) reasons.push('snapshot facts obscured by redaction');
   if (snapshot.diff || (snapshot.files ?? []).some(file => !index.some(entry => entry.path === file.path) && file.type !== 'deleted' && !baseline?.some(old => JSON.stringify(old) === JSON.stringify(file)))) reasons.push('free-form checkout diff or untracked content omitted');
-  if (JSON.stringify(safe) !== JSON.stringify(facts)) reasons.push('snapshot facts obscured by redaction');
+  if (JSON.stringify(redactEvidence(facts, secrets, env)) !== JSON.stringify(facts)) reasons.push('snapshot facts obscured by redaction');
   return { snapshot: safe, reasons };
 }
-
-const sessionId = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
 const credentialKey = /authorization|token|password|secret|api[_-]?key|cookie/i;
 
@@ -90,6 +114,17 @@ export function redactEvidence(value, secrets = [], env = process.env) {
   return visit(value);
 }
 
+function redactStructured(value, secrets, env) {
+  if (typeof value === 'string') {
+    const redacted = redactEvidence(value, secrets, env);
+    return redacted === value ? value : '[REDACTED]' + '\n'.repeat((value.match(/\n/g) ?? []).length);
+  }
+  if (typeof value === 'number') return redactEvidence(value, secrets, env);
+  if (Array.isArray(value)) return value.map(item => redactStructured(item, secrets, env));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactStructured(item, secrets, env)]));
+  return value;
+}
+
 export function retainStream(provider, text, secrets = [], env = process.env) {
   const lines = [], reasons = [];
   const fields = new Set(['type', 'session_id', 'thread_id', 'total_cost_usd', 'usage']);
@@ -101,7 +136,7 @@ export function retainStream(provider, text, secrets = [], env = process.env) {
     const retained = {};
     const retainField = (from, to, key, valid) => {
       if (!(key in from)) return;
-      if (valid(from[key])) to[key] = from[key];
+      if (valid(from[key])) to[key] = typeof from[key] === 'string' ? retainString(from[key], valid) : from[key];
       else reasons.push('invalid provider field omitted');
     };
     const number = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -119,7 +154,7 @@ export function retainStream(provider, text, secrets = [], env = process.env) {
       for (const key of ['input_tokens', 'output_tokens']) retainField(event.usage, retained.usage, key, number);
     }
     // Accounting fields are numeric counts, not credentials; all other values are redacted.
-    const sanitized = redactEvidence(retained, secrets, env);
+    const sanitized = redactStructured(retained, secrets, env);
     for (const key of ['input_tokens', 'output_tokens']) {
       if (typeof retained.usage?.[key] === 'number' && Number.isFinite(retained.usage[key])) {
         const original = String(retained.usage[key]);
@@ -265,7 +300,7 @@ export function reconcileInventory(launches, streams, references = []) {
 export function runOfflineTrial(options, data, fixtures) {
   assertData(fixtures);
   if (!Array.isArray(options.scenarios) || !Array.isArray(options.arms) || !Number.isFinite(options.maxUsd) || options.maxUsd <= 0 || !Number.isSafeInteger(options.maxTurns) || options.maxTurns <= 0) throw new Error('invalid offline trial options');
-  if (!Array.isArray(data.scenarios) || options.scenarios.some(id => !data.scenarios.some(item => item.id === id)) || options.arms.some(arm => !['claude', 'codex'].includes(arm)) || new Set(options.scenarios).size !== options.scenarios.length || new Set(options.arms).size !== options.arms.length || !options.scenarios.length || !options.arms.length) throw new Error('invalid offline selection');
+  if (!/^\d+$/.test(String(data.version)) || !Array.isArray(data.scenarios) || options.scenarios.some(id => !['refine', 'deliver', 'refusal', 'workflow', 'gap'].includes(id) || !data.scenarios.some(item => item.id === id)) || options.arms.some(arm => !['claude', 'codex'].includes(arm)) || new Set(options.scenarios).size !== options.scenarios.length || new Set(options.arms).size !== options.arms.length || !options.scenarios.length || !options.arms.length) throw new Error('invalid offline selection');
   fs.mkdirSync(options.output, { recursive: false });
   const handoff = { schema_version: 1, scenario_data_version: String(data.version), scenarios: options.scenarios, arms: options.arms, rows: [] };
   let usd = options.maxUsd, turns = options.maxTurns, stopped = false;
@@ -299,8 +334,8 @@ export function runOfflineTrial(options, data, fixtures) {
       });
       if (scope === 'sandbox' && files.some(change => change.before && !change.after && !(before.index ?? '').split('\0').some(entry => entry.endsWith(`\t${change.path}`)))) row.reasons.push('untracked sandbox content removed');
       const changes = { files, branches_before: before.branches, branches_after: after.branches, ledger_before: before.ledger, ledger_after: after.ledger };
-      const safe = redactEvidence(changes, secrets, env);
-      if (JSON.stringify(safe) !== JSON.stringify(changes)) row.reasons.push('snapshot differences obscured by redaction');
+      const safe = redactStructured(snapshotEvidence(changes), secrets, env);
+      if (JSON.stringify(redactEvidence(changes, secrets, env)) !== JSON.stringify(changes) || JSON.stringify(safe) !== JSON.stringify(snapshotEvidence(changes))) row.reasons.push('snapshot differences obscured by redaction');
       const file = path.join(options.output, row.snapshots[`${scope}_after`]);
       const retained = JSON.parse(fs.readFileSync(file, 'utf8'));
       retained.changes = safe;
@@ -312,12 +347,12 @@ export function runOfflineTrial(options, data, fixtures) {
     const observed = simulateTree(fixture.actions ?? [], { usd, turns });
     usd -= observed.spent; turns -= observed.turns;
     row.reasons.push(...observed.reasons);
-    const streams = {};
+    const streams = {}, originalIds = new Map();
     for (const [n, launch] of observed.launches.entries()) {
       if (typeof launch.version !== 'string' || !launch.version.trim()) row.reasons.push('missing launch version');
       if (!Number.isInteger(launch.exit_status)) row.reasons.push('missing launch exit status');
       let metadata = { ...launch, prompt: null, argv: null };
-      const facts = value => ({ length: value.length, sha256: createHash('sha256').update(value).digest('hex') });
+      const facts = value => retainString(value);
       const hasPrompt = typeof launch.prompt === 'string' && launch.prompt.length > 0;
       if (launch.kind === 'provider' && launch.parent_id === null && launch.provider === arm) {
         try {
@@ -335,11 +370,19 @@ export function runOfflineTrial(options, data, fixtures) {
         const prefix = launch.provider === 'claude' ? ['claude', '-p', '--output-format', 'stream-json', '--verbose'] :
           launch.provider === 'codex' ? ['codex', 'exec', '--json'] : null;
         if (prefix && JSON.stringify(launch.argv) === JSON.stringify(hasPrompt ? [...prefix, launch.prompt] : prefix)) {
-          metadata = { ...launch, prompt: hasPrompt ? facts(launch.prompt) : null, argv: hasPrompt ? [...prefix, '[PROMPT]'] : prefix }; 
+          metadata = { ...launch, prompt: hasPrompt ? facts(launch.prompt) : null, argv: hasPrompt ? [...prefix, '[PROMPT]'] : prefix };
         } else row.reasons.push('unverified nested invocation omitted');
       }
-      if (metadata.session_id !== null && !sessionId(metadata.session_id)) { metadata.session_id = null; row.reasons.push('unverified session id omitted'); }
-      const safe = redactEvidence(metadata, secrets, env);
+      if (metadata.session_id !== null && typeof retainString(metadata.session_id, sessionId) !== 'string') { metadata.session_id = null; row.reasons.push('unverified session id omitted'); }
+      if (redactEvidence([launch.id, launch.parent_id, launch.run_id, launch.version], secrets, env).some((item, i) => item !== [launch.id, launch.parent_id, launch.run_id, launch.version][i])) row.reasons.push('launch evidence obscured by redaction');
+      metadata.exit_status = Number.isInteger(launch.exit_status) ? launch.exit_status : null;
+      metadata.id = linkId(launch.id);
+      metadata.parent_id = linkId(launch.parent_id);
+      metadata.run_id = linkId(launch.run_id);
+      originalIds.set(metadata.id, launch.id);
+      metadata.version = typeof launch.version === 'string' ? retainString(launch.version, value => /^v?\d+(?:\.\d+){0,3}$/.test(value)) : null;
+      if (metadata.provider !== null && typeof retainString(metadata.provider, value => ['claude', 'codex'].includes(value)) !== 'string') { metadata.provider = null; row.reasons.push('unverified provider omitted'); }
+      const safe = redactStructured(metadata, secrets, env);
       if (JSON.stringify(safe) !== JSON.stringify(metadata)) row.reasons.push('launch evidence obscured by redaction');
       safe.output = null;
       if (launch.kind === 'archon') {
@@ -356,8 +399,8 @@ export function runOfflineTrial(options, data, fixtures) {
         streams[safe.id] = { text: retained.output, path: file };
         const amount = observed.accounting[launch.id];
         if (launch.provider === 'codex' && !observed.stopped && amount?.usd !== null && amount?.usd !== undefined) {
-          const budget = { launch_id: launch.id, usd: amount.usd, turns: amount.turns };
-          const safeBudget = redactEvidence(budget, secrets, env);
+          const budget = { launch_id: safe.id, usd: amount.usd, turns: amount.turns };
+          const safeBudget = redactStructured(budget, secrets, env);
           if (JSON.stringify(safeBudget) !== JSON.stringify(budget)) row.reasons.push('budget evidence obscured by redaction');
           else {
             const budgetPath = `row-${index}-budget-${n}.json`;
@@ -377,13 +420,16 @@ export function runOfflineTrial(options, data, fixtures) {
         const fields = kind === 'runs' ? ['id', 'provider', 'session_id'] : ['id', 'actor', 'action'];
         if (Object.keys(record).some(key => !fields.includes(key))) row.reasons.push('unverified free-form record content omitted');
         const selected = Object.fromEntries(fields.filter(key => typeof record[key] === 'string').map(key => [key, record[key]]));
-        if (kind === 'runs' && 'session_id' in selected && !sessionId(selected.session_id)) { delete selected.session_id; row.reasons.push('unverified session id omitted'); }
+        if (kind === 'runs' && 'session_id' in selected && typeof retainString(selected.session_id, sessionId) !== 'string') { delete selected.session_id; row.reasons.push('unverified session id omitted'); }
         if (kind === 'receipts') {
-          for (const [key, allowed] of Object.entries({ actor: [...Object.values(data.scenarios.find(item => item.id === scenario)?.actors ?? {}), 'human:shop-po'], action: ['groom', 'grill', 'adjudication', 'ready', 'claim', 'harness-task', 'delegation'] })) {
-            if (key in selected && !allowed.includes(selected[key])) { delete selected[key]; row.reasons.push(`unverified receipt ${key} omitted`); }
+          for (const [key, allowed] of Object.entries({ actor: ['claude:shop-arm', 'codex:shop-arm', 'human:shop-po'], action: ['groom', 'grill', 'adjudication', 'ready', 'claim', 'harness-task', 'delegation'] })) {
+            if (key in selected && typeof retainString(selected[key], value => allowed.includes(value)) !== 'string') { delete selected[key]; row.reasons.push(`unverified receipt ${key} omitted`); }
           }
         }
-        const safe = redactEvidence(selected, secrets, env);
+        if (redactEvidence(selected.id, secrets, env) !== selected.id) row.reasons.push('record facts obscured by redaction');
+        selected.id = linkId(selected.id);
+        if (kind === 'runs' && 'provider' in selected && typeof retainString(selected.provider, value => ['claude', 'codex'].includes(value)) !== 'string') { delete selected.provider; row.reasons.push('unverified provider omitted'); }
+        const safe = redactStructured(selected, secrets, env);
         if (JSON.stringify(safe) !== JSON.stringify(selected)) row.reasons.push('record facts obscured by redaction');
         const file = `row-${index}-${kind}-${n}.json`;
         fs.writeFileSync(path.join(options.output, file), JSON.stringify(safe));
@@ -397,7 +443,7 @@ export function runOfflineTrial(options, data, fixtures) {
     row.usage = reconciled.usage;
     if (!row.launches.some(launch => launch.kind === 'provider' && launch.provider === arm && launch.parent_id === null && launch.session_id && row.usage.some(usage => usage.launch_id === launch.id && usage.provider === arm && usage.session_id === launch.session_id))) row.reasons.push('missing selected provider launch or linked usage');
     for (const usage of row.usage) {
-      const amount = observed.accounting[usage.launch_id];
+      const amount = observed.accounting[originalIds.get(usage.launch_id)];
       if (!amount || amount.usd === null || amount.turns !== usage.turns || (usage.provider === 'claude' && usage.usd === null) || (usage.usd !== null && Math.abs(amount.usd - usage.usd) > 1e-9)) row.reasons.push('budget and provider accounting disagree');
     }
     if (observed.stopped || row.reasons.length) stopped = true;
@@ -412,6 +458,7 @@ export async function runSandboxedOfflineTrial(options, data, fixtures) {
   parseOptions(['--candidate', options.candidate, '--source', options.source, '--scenarios', options.scenarios?.join(','), '--arms', options.arms?.join(','), '--output', options.output, '--max-usd', String(options.maxUsd), '--max-turns', String(options.maxTurns)], data);
   if (!fixtures || typeof fixtures !== 'object' || Array.isArray(fixtures)) throw new Error('data-only fixture is required');
   assertData(fixtures);
+  if (!/^\d+$/.test(String(data.version))) throw new Error('invalid scenario data version');
   const handoff = { schema_version: 1, scenario_data_version: String(data.version), scenarios: options.scenarios, arms: options.arms, rows: [] };
   fs.mkdirSync(options.output, { recursive: false });
   let usd = options.maxUsd, turns = options.maxTurns, stopped = false;

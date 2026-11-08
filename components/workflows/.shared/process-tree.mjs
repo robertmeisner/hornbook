@@ -50,6 +50,17 @@ export async function endTree(target, { graceMs = 3000 } = {}) {
   } catch { /* the caller's stop goes on whatever happened here */ }
 }
 
+// Calls start() once file exists, or at once when file is empty (DH-224). A test names the file its started process writes
+// once it is ready, so a deadline that start() sets cannot run out while that process is still starting. After ceilingMs
+// without the file, start() is called anyway. Returns a function that cancels a call still waiting.
+export function whenReady(file, start, ceilingMs = 60000) {
+  if (!file) { start(); return () => {}; }
+  const end = performance.now() + ceilingMs;
+  const poll = () => (fs.existsSync(file) || performance.now() >= end ? start() : (t = setTimeout(poll, 20)));
+  let t = setTimeout(poll, 0);
+  return () => clearTimeout(t);
+}
+
 // spawnSync with stdout and stderr in temporary files, so no descendant can hold a pipe the call waits on. On Linux the
 // process group is ended on a timeout or a kill, before the output is read. Output over maxBuffer is an ENOBUFS error,
 // as spawnSync reports it. shortcut: a running child's output file is not capped while it runs, only after it ends.

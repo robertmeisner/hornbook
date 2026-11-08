@@ -68,7 +68,7 @@ export function collectSuggestions(record) {
 export const suggestionCause = (item) => `suggestion:${normalizeCause(`${item.kind} ${item.change}`)}:${crypto.createHash('sha256').update(JSON.stringify([item.kind, item.change])).digest('hex')}`;
 
 export function suggestionTitle(item) {
-  if (item.change.length <= 72) return `Suggestion: ${item.change}`;
+  if (item.change.length <= 72) return `Suggestion: ${item.change}${item.kind === 'harness' ? '' : ` (${item.kind})`}`;
   const hash = crypto.createHash('sha256').update(suggestionCause(item)).digest('hex').slice(0, 8);
   return `Suggestion: ${item.change.slice(0, 72)}… (${hash})`;
 }

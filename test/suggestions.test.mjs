@@ -343,3 +343,19 @@ test('distinct suggestions with colliding normalized causes file separate real i
     assert.equal(second.alreadyOpen.length, 2);
   }
 });
+
+
+test('different kinds with the same short change file separate ideas through the real command', () => {
+  const { project } = setup(1);
+  const runner = (args) => task(project, args, { cli: true });
+  const items = ['harness', 'process', 'project', 'task'].map((kind) => ({ kind, change: 'Fix the gate', evidence: 'plan' }));
+  const run = () => fileSuggestions(project, recordOf(artifactsOf({ plan: items.slice(0, 3), review: items.slice(3) }), { nodes: { plan: 'completed', review: 'completed' } }), { runTask: runner });
+  const first = run();
+  assert.equal(first.found, 4);
+  assert.equal(first.filed, 4);
+  assert.deepEqual(first.alreadyOpen, []);
+  assert.deepEqual(first.notes, ['DH-1']);
+  const second = run();
+  assert.equal(second.filed, 0);
+  assert.equal(second.alreadyOpen.length, 4);
+});

@@ -164,7 +164,8 @@ async function prepareProject({ root, source, fixture, manifest, lock, parentPro
 
   const workflow = path.join(project, 'workflows', 'planted-gate', 'planted-gate.yaml');
   await fs.mkdir(path.dirname(workflow), { recursive: true });
-  await fs.copyFile(path.join(project, 'workflows', 'planted-gate.yaml.template'), workflow);
+  const template = await fs.readFile(path.join(project, 'workflows', 'planted-gate.yaml.template'), 'utf8');
+  await fs.writeFile(workflow, template.replaceAll('{{provider}}', arm));
   if (manifest.components['trial-workflows']) throw new Error('sandbox: trial-workflows component already exists');
   await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({
     extends: path.join(parentProject, 'harness.json'), name: `${manifest.name}-trial`,

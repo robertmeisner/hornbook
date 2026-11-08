@@ -94,10 +94,20 @@ describe('ledger commit builder', () => {
       ['no file changes', []],
     ];
     let parent = null;
+    // The wall clock of this machine can step back or forward during a write, so each write runs on a fixed clock: the
+    // time of the call is then one known second, which the commit must carry.
+    const realNow = Date.now;
     for (const [name, changes] of cases) {
-      const start = Math.floor(Date.now() / 1000);
-      const { commit } = casWrite(project, () => ({ message: name, changes: new Map(changes), trailers: { 'Hb-Case': name } }), { trailers: { 'Hb-Actor': 'claude:test' } });
-      const end = Math.floor(Date.now() / 1000);
+      const now = realNow();
+      const start = Math.floor(now / 1000);
+      let commit;
+      Date.now = () => now;
+      try {
+        ({ commit } = casWrite(project, () => ({ message: name, changes: new Map(changes), trailers: { 'Hb-Case': name } }), { trailers: { 'Hb-Actor': 'claude:test' } }));
+      } finally {
+        Date.now = realNow;
+      }
+      const end = Math.floor(now / 1000);
       const text = git(project, 'cat-file', 'commit', commit);
       const dates = {};
       for (const who of ['author', 'committer']) {

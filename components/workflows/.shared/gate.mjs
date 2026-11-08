@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { STOP_SIGNALS, endTree } from './process-tree.mjs';
+import { STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 
 const SHARED = '.archon/workflows/harness/.shared';
 // Every process the gate starts hides its console window on Windows (DH-152); the caller's options pass through unchanged.
@@ -110,6 +110,10 @@ const drained = (streams, ms) => new Promise((resolve) => {
 // exit, not for its output to close. A check whose own process has already exited keeps its status, and the first exit
 // (or failure to start) settles the result; the limit owns the end once it starts.
 function runCheck(name, command, env, seconds) {
+  // Test seam (DH-224): with HB_TEST_CHECK_READY naming a folder, the limit starts once the check has written
+  // <folder>/<name>.ready, so a check that is still starting under load is not ended before it has recorded itself.
+  const readyFile = process.env.HB_TEST_CHECK_READY ? path.join(process.env.HB_TEST_CHECK_READY, `${name}.ready`) : '';
+  if (readyFile) fs.rmSync(readyFile, { force: true });
   return new Promise((resolve) => {
     const child = spawn(command, [], { shell: true, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env });
     running = child;
@@ -120,7 +124,8 @@ function runCheck(name, command, env, seconds) {
     let timedOut = false;
     let ended = false;
     let timer;
-    const deadline = Date.now() + seconds * 1000;
+    let deadline;
+    let cancelReady = () => {};
     const take = (stream) => (d) => {
       parts[stream].push(d);
       size[stream] += d.length;
@@ -131,6 +136,7 @@ function runCheck(name, command, env, seconds) {
     const settle = async (status, error) => {
       if (ended) return;
       ended = true;
+      cancelReady();
       clearTimeout(timer);
       if (running === child) running = null;
       await drained([child.stdout, child.stderr], DRAIN_MS);
@@ -150,8 +156,9 @@ function runCheck(name, command, env, seconds) {
       await exitedWithin(child, 5000);
       if (!exited(child)) die(`check ${name} (pid ${child.pid}) did not exit after its tree was ended; no further check runs`);
     };
-    const arm = () => { timer = setTimeout(() => (Date.now() < deadline ? arm() : limit()), Math.min(Math.max(deadline - Date.now(), 0), TIMER_MAX)); };
-    arm();
+    // A monotonic clock: a step of the wall clock neither ends a check early nor extends its limit.
+    const arm = () => { timer = setTimeout(() => (performance.now() < deadline ? arm() : limit()), Math.min(Math.max(deadline - performance.now(), 0), TIMER_MAX)); };
+    cancelReady = whenReady(readyFile, () => { if (ended) return; deadline = performance.now() + seconds * 1000; arm(); });
     child.on('error', (e) => settle(null, e));
     child.on('exit', (code) => settle(code));
   });

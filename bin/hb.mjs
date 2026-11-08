@@ -259,6 +259,40 @@ const commands = {
     const r = opts.wait !== undefined ? await waitRun(project, opts.wait, actor)
       : opts.check ? await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close })
         : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
+    if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
+    if (opts.check && opts.json) {
+      const reference = { kind: 'run', value: r.artifacts && exists(path.join(r.artifacts, 'run-record.json')) ? `${r.run}:run-record.json` : r.run };
+      const references = r.run ? [reference] : [];
+      if (r.proposal && r.artifacts && exists(path.join(r.artifacts, 'proposal.json'))) references.push({ kind: 'run', value: `${r.run}:proposal.json` });
+      const delivery = r.recorded?.delivery;
+      const blockers = (r.problems ?? []).map((message) => ({ message, references }));
+      if (['failed', 'blocked'].includes(r.verdict) && !blockers.length) blockers.push({ message: `Run status is ${r.status}; no problem details recorded`, references });
+      if (r.verdict === 'paused') blockers.push({ message: 'Run is paused', references });
+      if (delivery?.outcome === 'refused') blockers.push({ message: `Delivery refused: ${delivery.reason}`, references });
+      const check = `hb run --check ${r.run} --as <you>`;
+      const next_action = r.verdict === 'running' ? `Check again later: ${check}`
+        : r.verdict === 'paused' ? `Resolve the pause in the run, then check again: ${check}`
+          : delivery?.outcome === 'refused' ? `Inspect the delivery refusal and retry: ${check}`
+            : r.proposal ? `Inspect the proposal and confirm it: ${check} --digest ${r.proposal.digest}`
+              : r.verdict === 'passed' ? null : `Inspect the run evidence, then check again: ${check}`;
+      const summary = { run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates,
+        ...(r.tokens && { tokens: { total: r.tokens.total, run: r.tokens.run } }),
+        ...(r.spend !== undefined && { spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens } }),
+        stopped: r.stopped, recorded: r.recorded, retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
+        suggestions: r.suggestions ?? null,
+        ...(r.proposal && { proposal: { text: r.proposal.bytes.toString('utf8'), digest: r.proposal.digest, ...(r.proposal.by && { by: r.proposal.by }) } }),
+        actionable: { blockers, next_action, references } };
+      show(summary);
+      if (r.verdict !== 'running' && r.tokens) {
+        console.error(stepTable(r.tokens));
+        if (r.retrospective?.line) console.error(r.retrospective.line);
+        const c = updateCostRecord(project);
+        if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
+        else if (c.error) console.error(`cost record not updated: ${c.error}`);
+      }
+      if (delivery?.outcome === 'refused' || !['passed', 'paused', 'running'].includes(r.verdict)) process.exitCode = r.exitCode ?? 1;
+      return;
+    }
     if (opts.close) return show(r);
     if (r.status === 'no-work') return console.log(r.message);
     // A run stopped by a signal was cancelled in Archon, or is left running by a wait; its receipts are not recorded.
@@ -345,6 +379,7 @@ if (!handler) {
   try {
     await handler();
   } catch (err) {
+    if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
     console.error(`hb: ${err.message}`);
     process.exitCode = 1;
   }

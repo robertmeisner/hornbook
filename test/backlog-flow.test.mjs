@@ -3,9 +3,32 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { clone, commitOnTaskBranch, fixtures, gate, git, makeProject, refine, run, task, tmp, viaProgram, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, commitOnTaskBranch, fixtures, gate, git, link, makeProject, refine, run, task, tmp, viaProgram, writeJsonFile } from './backlog-helpers.mjs';
 
 describe('backlog flow', () => {
+  test('status exposes the next gate and missing evidence', () => {
+    const { project } = fixtures.tasks(1);
+    const status = task(project, ['status', 'DH-1', '--json']);
+    assert.equal(status.actionable.next_action.includes('READY'), true);
+    assert.ok(status.actionable.blockers.length);
+    assert.ok(status.actionable.blockers.some((b) => b.references.length === 0));
+  });
+
+  test('parent status follows child blockers and a pause cites its receipt', () => {
+    const { project } = fixtures.tasks(2);
+    link(project, 'DH-2', 'DH-1');
+    task(project, ['pause', 'DH-2', '--reason', 'hold'], { as: 'claude:coord' });
+    const child = task(project, ['status', 'DH-2', '--json']);
+    assert.match(child.actionable.next_action, /PO, owner or delegated human.*resume/);
+    assert.match(child.actionable.next_action, /hb task resume DH-2 --channel "<channel>" --as <actor>/);
+    const pause = child.actionable.blockers.find((b) => /paused.*hold/.test(b.message));
+    assert.match(pause.references[0].value, new RegExp(`^${child.ledger}:receipts/DH-2/`));
+    const parent = task(project, ['status', 'DH-1', '--json']);
+    assert.match(parent.actionable.next_action, /children DH-2/);
+    assert.ok(parent.actionable.blockers.some((b) => /DH-2:.*paused/.test(b.message)));
+    assert.deepEqual(parent.gates, []);
+  });
+
   // A process: one full flow of real pushes goes through the program end to end.
   test('review, verify and owner acceptance take the task to DONE, and a reject returns to the named stage', () => viaProgram(() => {
     const { project } = fixtures.claimed();
@@ -17,6 +40,9 @@ describe('backlog flow', () => {
     assert.match(gate(project, 'DH-1', 'VERIFY').reasons.join(), /review by an implementer/);
     task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'r1.json', { base, head, findings: [{ id: 'R1', severity: 'should', text: 'fix' }] })], { as: 'claude:reviewer' });
     const review = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
+    const blocked = task(project, ['status', 'DH-1', '--json']);
+    const finding = blocked.actionable.blockers.find((b) => b.message.includes(`${review}#R1`));
+    assert.deepEqual(finding.references, [{ kind: 'ledger', value: `${blocked.ledger}:${review}` }]);
     task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions: [{ receipt: review, finding: 'R1', disposition: 'accepted' }] })], { as: 'claude:coord' });
     head = commitOnTaskBranch(project, 'DH-1');
     assert.match(gate(project, 'DH-1', 'VERIFY').reasons.join(), /not covered by a review or recheck/);
@@ -90,6 +116,7 @@ describe('backlog flow', () => {
     fs.writeFileSync(md, '# Backlog\n\n## DH-1: Old work\n\n- **Outcome:** it shipped.\n\n**R1.** reviewed.\n\n## DH-2: Current work\n\n- **Outcome:** in flight.\n');
     const base = git(project, 'rev-parse', 'HEAD');
     task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IMPLEMENTING', '--claim', `DH-2=claude:coord,hb/task/DH-2,${base}`, '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+    assert.equal(task(project, ['status', 'DH-1', '--json']).actionable.next_action, null);
     const list = task(project, ['list', '--json']).tasks;
     assert.deepEqual(list.map((t) => [t.id, t.stage]), [['DH-1', 'DONE'], ['DH-2', 'IMPLEMENTING']]);
     assert.match(task(project, ['show', 'DH-1', '--json']).sections.notes, /\*\*R1\.\*\* reviewed\./);

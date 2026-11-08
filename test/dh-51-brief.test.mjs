@@ -374,9 +374,10 @@ describe('hb brief: the whole project', () => {
     const result = brief(project, { fetch: false, now: LATER, archon: archon([
       runRow('run-fast', { started_at: middle, completed_at: LATER }),
       runRow('run-old', { started_at: '1999-01-01T00:00:00Z', completed_at: NOW }),
+      runRow('run-late-end', { started_at: '1999-01-01T00:00:00Z', completed_at: middle }),
     ]) });
-    assert.deepEqual(result.changed.started, [{ run: 'run-fast', status: 'completed' }, { run: 'run-old', status: 'completed' }]);
-    assert.deepEqual(result.changed.ended, [{ run: 'run-fast', status: 'completed' }]);
+    assert.deepEqual(result.changed.started, [{ run: 'run-fast', status: 'completed' }]);
+    assert.deepEqual(result.changed.ended, [{ run: 'run-fast', status: 'completed' }, { run: 'run-late-end', status: 'completed' }]);
     assert.match(briefText(result), /run run-fast started[\s\S]*run run-fast ended completed/);
   });
 

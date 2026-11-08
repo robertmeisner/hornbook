@@ -219,9 +219,9 @@ function changedOf(project, { at, ledger, stages, runs }) {
     for (const [run, r] of Object.entries(runs)) {
       const old = prev.runs[run];
       if (!old) {
-        out.started.push({ run, status: r.status });
-        if (TERMINAL.has(r.status) && Date.parse(r.startedAt) > Date.parse(prev.at)
-          && Date.parse(r.completedAt) > Date.parse(prev.at) && Date.parse(r.completedAt) <= Date.parse(at)) {
+        const started = Date.parse(r.startedAt);
+        if (!Number.isFinite(started) || (started > Date.parse(prev.at) && started <= Date.parse(at))) out.started.push({ run, status: r.status });
+        if (TERMINAL.has(r.status) && Date.parse(r.completedAt) > Date.parse(prev.at) && Date.parse(r.completedAt) <= Date.parse(at)) {
           out.ended.push({ run, status: r.status });
         }
       }

@@ -104,3 +104,21 @@ test('literal blocks keep dash-prefixed lines as text', () => {
   assert.equal(meta.title, '- alpha\nbeta');
   assert.deepEqual(parseTask(renderTask(meta, {})).meta, meta);
 });
+
+test('task diagnostics distinguish missing metadata from a malformed line', async () => {
+  const { buildModel } = await import('../components/backlog/lib/state.mjs');
+  const files = new Map([
+    ['tasks/no-front.md', 'broken'],
+    ['tasks/no-id.md', '---\ntitle: missing\n---\n'],
+    ['tasks/bad.md', '---\nid: X-1\nbad line\n---\n'],
+    ['tasks/good.md', '---\nid: X-2\nstatus: DONE\n---\n'],
+  ]);
+  const model = buildModel(files, new Map());
+  assert.deepEqual(model.taskErrors, [
+    'tasks/bad.md: unreadable front matter line: bad line (line 3: bad line)',
+    'tasks/no-front.md: task file has no front matter',
+    'tasks/no-id.md: no id',
+  ]);
+  assert.deepEqual(model.errors, model.taskErrors);
+  assert.equal(model.tasks.get('X-2').meta.status, 'DONE');
+});

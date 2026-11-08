@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { clone, commitOnTaskBranch, fixtures, gate, git, makeProject, refine, task, tmp, viaProgram, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, commitOnTaskBranch, fixtures, gate, git, makeProject, refine, run, task, tmp, viaProgram, writeJsonFile } from './backlog-helpers.mjs';
 
 describe('backlog flow', () => {
   // A process: one full flow of real pushes goes through the program end to end.
@@ -97,4 +97,30 @@ describe('backlog flow', () => {
     assert.match(task(project, ['migrate', md, '--stage', 'DH-1=DONE', '--stage', 'DH-2=IDEA'], { as: 'claude:coord', fail: true }), /migrate runs once/);
   });
 
+});
+
+test('malformed task refuses backlog reads and claims until repaired', () => {
+  const { project } = fixtures.tasks(1);
+  const wt = path.join(project, 'backlog');
+  const file = path.join(wt, 'tasks', 'broken.md');
+  fs.writeFileSync(file, '---\nid: DH-99\nbad line\n---\n');
+  git(wt, 'add', 'tasks/broken.md');
+  git(wt, 'commit', '-qm', 'broken task');
+  git(wt, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+  for (const args of [['list'], ['status', 'DH-1'], ['next'], ['claim', 'DH-1']]) {
+    for (const json of [false, true]) {
+      const result = run(project, [...args, ...(json ? ['--json'] : [])], { as: 'claude:coord', env: { HB_FETCH_WINDOW: '60' } });
+      assert.notEqual(result.status, 0);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, /tasks\/broken\.md:.*line 3: bad line/);
+    }
+  }
+  const verify = task(project, ['verify', '--json'], { anyExit: true });
+  assert.ok(verify.problems.some((p) => /tasks\/broken\.md:.*line 3: bad line/.test(p)));
+  assert.equal(task(project, ['who', '--json']).claims.length, 0);
+  fs.writeFileSync(file, '---\nid: DH-99\ntitle: repaired\nstatus: DONE\n---\n');
+  git(wt, 'add', 'tasks/broken.md');
+  git(wt, 'commit', '-qm', 'repair task');
+  git(wt, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+  assert.ok(task(project, ['list', '--json']).tasks.some((t) => t.id === 'DH-99'));
 });

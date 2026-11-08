@@ -59,6 +59,7 @@ export function buildModel(files, order) {
   const tasks = new Map();
   const receipts = new Map();
   const errors = [];
+  const taskErrors = [];
   const versions = new Set();
   let config = {}, hb = {};
   let seq = order.size;
@@ -83,10 +84,14 @@ export function buildModel(files, order) {
         list.push({ ...data, file: name, order: pos.index, commit: pos.commit, hash: sha256(text) });
         receipts.set(data.task, list);
       }
-    } catch (e) { errors.push(`${name}: ${e.message}`); }
+    } catch (e) {
+      const diagnostic = `${name}: ${e.message}`;
+      errors.push(diagnostic);
+      if (/^tasks\/[^/]+\.md$/.test(name)) taskErrors.push(diagnostic);
+    }
   }
   for (const list of receipts.values()) list.sort((a, b) => a.order - b.order);
-  return { tasks, receipts, errors, versions, config, hb, ...linkTasks(tasks) };
+  return { tasks, receipts, errors, taskErrors, versions, config, hb, ...linkTasks(tasks) };
 }
 
 // Parent links from `parent_task_id`. A link to a missing task, a link on a parent loop and a link into one are dropped,

@@ -324,3 +324,5 @@ establish live coverage or approval for spending.
 Offline stubs use declarative observations; executable callbacks are refused.
 
 Offline evidence represents unverified checkout paths, branch text and other free-form strings by length and SHA-256; launch and record links encode those facts. Provider session IDs and receipt fields must match their declared formats. Prompt text is retained only as length and SHA-256.
+
+If a backlog task file is malformed, `hb task list`, `status`, and `next` refuse to use the incomplete ledger, and `hb doctor` reports the file. Repair the named `backlog/tasks/*.md` file and save it with `hb task save <id> --as <actor>`, then run the command again.

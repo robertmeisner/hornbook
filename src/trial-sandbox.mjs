@@ -112,7 +112,9 @@ async function rebuildCandidate({ root, source, parentProject, manifest, release
   } catch (error) { throw new Error(`sandbox: candidate scratch rebuild failed: ${error.message}`, { cause: error }); }
   const rebuilt = JSON.parse(await fs.readFile(path.join(result.dir, 'release.json'), 'utf8'));
   const rebuiltLock = JSON.parse(await fs.readFile(path.join(result.dir, 'harness.lock.json'), 'utf8'));
-  if (!isDeepStrictEqual(rebuiltLock, lock) || !isDeepStrictEqual(rebuilt, release)) {
+  const builtInGuide = rebuilt.skills?.['hb-guide'] && !rebuilt.skills['hb-guide'].component;
+  const files = walk(result.dir).filter(f => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR)));
+  if (treeHash(result.dir, files) !== rebuilt.content || !isDeepStrictEqual(rebuiltLock, lock) || !isDeepStrictEqual(rebuilt, release)) {
     throw new Error('sandbox: candidate scratch rebuild metadata or lock mismatch');
   }
 }

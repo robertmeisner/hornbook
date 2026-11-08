@@ -267,6 +267,16 @@ test('rounds-ok prints readable findings even when the review receipt is invalid
   assert.equal(res.stderr, 'F1 should: visible\\nfinding\nGATE FAILED: round 1 failed: reviews/01.json says invalid, not approve or changes\n');
 });
 
+test('rounds-ok prints only well-formed findings from the failing round', () => {
+  const cwd = repo();
+  writeJson(path.join(art(cwd), 'reviews/01.json'), { n: 1, head: head(cwd), tree: 't', verdict: 'changes', findings: [null, finding('F1', 'should', 'visible'), finding('bad', 'unknown', 'hidden')] });
+  writeJson(path.join(art(cwd), 'reviews/02.json'), { n: 2, head: head(cwd), tree: 't', verdict: 'changes', findings: [finding('F2', 'should', 'later')] });
+  const res = roundsOk(cwd);
+  assert.equal(res.status, 1);
+  assert.equal(res.stdout, '');
+  assert.equal(res.stderr, 'F1 should: visible\nGATE FAILED: round 1 failed: reviews/01.json has a malformed finding\n');
+});
+
 test('rounds-ok checks every pairing and the latest receipt, and names only the first failing round', () => {
   const empty = repo();
   const pass = roundsOk(empty);

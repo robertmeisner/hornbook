@@ -323,6 +323,8 @@ describe('the docs define the fields and say where text goes', () => {
     for (const f of FIELDS) {
       assert.ok(defined(fieldsPart, f), `guide defines ${f} with an example`);
       assert.ok(defined(backlog, f), `hb-delivery defines ${f} with an example`);
+      const fieldLine = (text) => text.split('\n').find((line) => line.trimStart().startsWith(`- **${f}:**`)).trim();
+      assert.equal(fieldLine(fieldsPart), fieldLine(backlog), `${f} has the same definition and example`);
     }
     assert.match(fieldsPart, /READY requires the nine fields/);
     assert.match(backlog, /READY requires the nine fields/);

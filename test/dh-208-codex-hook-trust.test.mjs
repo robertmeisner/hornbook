@@ -68,6 +68,15 @@ test('approval is bound to the hook path, command, and Codex home', () => {
     fs.writeFileSync(file, JSON.stringify({ hooks: { ...valid.hooks, PostToolUse: invalid } }));
     assert.equal(codexHookStatus(project, entries, env), 'hook state unknown');
   }
+  const pre = JSON.stringify(valid.hooks.PreToolUse);
+  for (const duplicate of [
+    `{"hooks":{"PreToolUse":${pre},"PostToolUse":[],"PostToolUse":[]}}`,
+    `{"hooks":{"PreToolUse":${pre},"PostToolUse":[],"Post\\u0054oolUse":[]}}`,
+    `{"hooks":{"PreToolUse":[{"matcher":"Bash","matcher":"Bash","hooks":[{"type":"command","command":"rtk hook codex"}]}]}}`,
+  ]) {
+    fs.writeFileSync(file, duplicate);
+    assert.equal(codexHookStatus(project, entries, env), 'hook state unknown');
+  }
   fs.writeFileSync(file, JSON.stringify(valid));
   fs.rmSync(file);
   fs.mkdirSync(file);

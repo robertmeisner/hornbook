@@ -166,8 +166,8 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
     const fetched = fetchBranch(project, meta.integration);
     if (!fetched.ref) throw new Refusal('no-origin-target', `origin has no readable ${meta.integration}${fetched.error ? `: ${fetched.error}` : ''}`);
     const open = journals(project).find((x) => x.j.task === task && blocking(x.j));
-    // A launch killed before Archon named its run leaves its journal at launching; no command clears it, so the message says how.
-    const stuck = open?.j.phase === 'launching' ? `; a launch killed before Archon named its run is cleared by hand: find its run in Archon (none should exist), then delete ${open.file} and branch ${open.j.base}` : '';
+    // An unbound journal blocks new launches until its run can be identified.
+    const stuck = open?.j.phase === 'launching' ? `; recover it with hb run --recover-launch ${open.j.launch} --as ${open.j.actor}` : '';
     if (open) throw new Refusal('run-unfinished', `${task} has an unfinished integration ${open.j.run ?? open.j.launch} at ${open.j.phase}${open.j.refusal ? ` (${open.j.refusal.code})` : ''}${stuck}`, open.file);
     const active = (listRuns().runs ?? []).filter((r) => r.workflow_name === INTEGRATE && UNFINISHED_RUN.includes(r.status) && String(r.user_message ?? '').trim().split(' ')[0] === task);
     if (active.length) throw new Refusal('run-unfinished', `Archon has an unfinished ${INTEGRATE} run for ${task}: ${active.map((r) => r.id).join(', ')}`);
@@ -193,30 +193,64 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
   });
 }
 
+// Bind as soon as Archon names the run; its base remains until the run settles.
+export function bindLaunch(project, launch, runId) {
+  if (!/^[\w-]+$/.test(runId ?? '') || !/^[\w-]+$/.test(launch.launch ?? '')) throw new Refusal('ambiguous-launch', 'invalid launch or run id');
+  const from = fileOf(project, launch.launch);
+  const to = fileOf(project, runId);
+  if (!exists(from)) {
+    if (exists(to) && readJson(to).launch === launch.launch) return to;
+    throw new Refusal('no-journal', `no unbound journal for launch ${launch.launch}`);
+  }
+  if (exists(to)) throw new Refusal('ambiguous-launch', `run ${runId} already has a journal`);
+  const j = readJson(from);
+  save(from, { ...j, run: runId, phase: 'running' });
+  fs.renameSync(from, to);
+  return to;
+}
+
+// Recovery binds only a unique exact-message match; an absent match is not proof that a launcher cannot still start.
+export function recoverLaunch(project, launchId, actor, listRuns) {
+  if (!/^[\w-]+$/.test(launchId ?? '')) throw new Refusal('no-journal', 'invalid launch id');
+  const file = fileOf(project, launchId);
+  if (!exists(file)) throw new Refusal('no-journal', `no unbound journal for ${launchId}`);
+  const initial = readJson(file);
+  return withLock(path.join(lockDir(project), `task-${sha256(initial.task).slice(0, 16)}.lock`), () => {
+    if (!exists(file)) throw new Refusal('no-journal', `launch ${launchId} was already bound`);
+    const j = readJson(file);
+    if (actor !== j.actor) throw new Refusal('wrong-actor', `only ${j.actor} may recover launch ${launchId}`);
+    const listing = listRuns();
+    if (!Array.isArray(listing?.runs)) throw new Refusal('ambiguous-launch', 'Archon did not return a run list');
+    const matches = listing.runs.filter((r) => r.workflow_name === INTEGRATE && String(r.user_message ?? '').trim() === j.message);
+    if (matches.length !== 1) throw new Refusal('ambiguous-launch', `${matches.length} runs match launch ${launchId}; its journal remains pending`);
+    return { launch: launchId, run: matches[0].id, journal: bindLaunch(project, j, matches[0].id) };
+  });
+}
+
 // After the Archon process ends: bind the journal to the run Archon named, or drop it when no run started, or keep it
 // for a person when the run cannot be told. The per-launch base branch is deleted once the run's worktree is cut.
 export function settleLaunch(project, launch, runId, count) {
   const file = fileOf(project, launch.launch);
-  const j = readJson(file);
   if (runId) {
-    save(file, { ...j, run: runId, phase: 'running' });
-    fs.renameSync(file, fileOf(project, runId));
+    const bound = bindLaunch(project, launch, runId);
+    const j = readJson(bound);
     git(project, 'branch', '-D', j.base);
-    return fileOf(project, runId);
+    return bound;
   }
+  const j = readJson(file);
   if (!count) {
     fs.rmSync(file, { force: true });
     git(project, 'branch', '-D', j.base);
     throw new Refusal('no-run', `Archon started no ${INTEGRATE} run with this launch's message; nothing to finish`);
   }
-  refuse('ambiguous-launch', `${count} new ${INTEGRATE} runs carry this launch's message; abandon the extra runs in Archon, then remove the journal`, { file, j });
+  refuse('ambiguous-launch', `${count} new ${INTEGRATE} runs carry this launch's message; resolve the duplicate runs in Archon, then use --recover-launch`, { file, j });
 }
 
 // A run named only after a signal is bound and closed; a run never named is kept for a person.
 export function cancelLaunch(project, launch, runId) {
   if (!runId) {
     const file = fileOf(project, launch.launch);
-    mark('ambiguous-launch', 'stopped before Archon named the run; check Archon for a run with this message, abandon it, then remove the journal', { file, j: readJson(file) });
+    mark('ambiguous-launch', 'stopped before Archon named the run; use --recover-launch after checking Archon', { file, j: readJson(file) });
     return;
   }
   const file = settleLaunch(project, launch, runId);

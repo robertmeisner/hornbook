@@ -620,6 +620,11 @@ describe('hb brief: the session start hook and the printed rules', () => {
     const data = JSON.parse(result.stdout);
     assert.match(JSON.stringify(data.runs), /unavailable/i);
     assert.equal(data.backlog.stages.READY, 1);
+    const invalid = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'brief', '--project', project, '--no-fetch', '--now', 'not-a-date'], {
+      encoding: 'utf8', env: { ...process.env, HOME: tmp(), ARCHON_HOME: tmp() }, windowsHide: true,
+    });
+    assert.notEqual(invalid.status, 0);
+    assert.match(invalid.stderr, /--now must be an ISO 8601 time/);
   });
 
   test('the short form is capped at 25 lines', () => {

@@ -168,13 +168,13 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-278 | 3 | groom, adjudicate | 5m | 1.02M | 0.87M | 0.15M | 7k | – |
 | DH-279 | 2 | groom, adjudicate | 4m | 0.81M | 0.67M | 0.14M | 5k | – |
 | DH-280 | 1 | groom | 4m | 0.95M | 0.80M | 0.15M | 7k | – |
-| DH-294 | 5 | groom, adjudicate, task | 22m | 8.91M | 8.32M | 0.59M | 38k | – |
+| DH-294 | 18 | groom, adjudicate, task | 1h 26m | 22.41M | 20.75M | 1.67M | 91k | – |
 | DH-295 | 1 | groom | 3m | 0.98M | 0.76M | 0.22M | 7k | – |
 | DH-303 | 6 | groom, adjudicate, task | 32m | 10.47M | 9.71M | 0.76M | 38k | – |
-| DH-304 | 3 | groom, adjudicate, task | 33m | 2.86M | 2.56M | 0.30M | 13k | – |
+| DH-304 | 12 | groom, adjudicate, task, integrate | 1h 36m | 32.09M | 30.66M | 1.43M | 72k | – |
 | DH-305 | 6 | groom, adjudicate, task | 21m | 5.31M | 4.70M | 0.62M | 24k | – |
-| (no task) | 25 | selftest | 1h 02m | – | – | – | – | – |
-| **Total** | 803 | selftest, task, adjudicate, groom | 79h 49m | 1010.36M | 921.29M | 89.07M | 4739k | $244.83 |
+| (no task) | 26 | selftest | 1h 06m | – | – | – | – | – |
+| **Total** | 826 | selftest, task, adjudicate, groom, integrate | 82h 00m | 1053.10M | 961.82M | 91.28M | 4850k | $244.83 |
 
 ## Size per task
 
@@ -282,6 +282,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-236 | M | 4,906 | 5 | 4 | 5 | 5 | 8 | 94 | 8 | 4 | 1 | 8 | 1h 03m | 0.93M | – |
 | DH-245 | M | 4,672 | 5 | 3 | 7 | 7 | 41 | 92 | 17 | 2 | 2 | 7 | 32m | 0.80M | – |
 | DH-260 | L | 5,842 | 7 | 4 | 11 | 0 | 0 | 0 | 0 | 2 | 1 | 14 | 1h 11m | 1.33M | – |
+| DH-294 | M | 4,032 | 5 | 4 | 5 | 5 | 53 | 223 | 5 | 3 | 5 | 18 | 1h 26m | 1.67M | – |
 | DH-303 | L | 4,392 | 5 | 3 | 9 | 183 | 6,575 | 9,973 | 4,142 | 3 | 3 | 6 | 32m | 0.76M | – |
 | DH-305 | L | 3,003 | 4 | 4 | 9 | 8 | 95 | 69 | 4 | 2 | 3 | 6 | 21m | 0.62M | – |
 
@@ -290,7 +291,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | Class | Tasks | Run text | Files | Lines | Runs | Time | Non-cached | USD |
 |---|---|---|---|---|---|---|---|---|
 | S | 6 | 3,277 | 3 | 50 | 8 | 51m | 0.92M | – |
-| M | 21 | 7,496 | 5 | 172 | 12 | 1h 30m | 1.62M | $10.94 |
+| M | 22 | 7,338 | 5 | 177 | 12 | 1h 30m | 1.62M | $10.94 |
 | L | 52 | 14,082 | 15 | 893 | 10 | 1h 34m | 1.42M | $13.98 |
 | XL | 25 | 19,450 | 17 | 1,073 | 22 | 3h 12m | 2.58M | $25.08 |
 
@@ -1101,6 +1102,29 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | a32ce71a | 2026-11-08 21:06 | harness-task | DH-294 | failed | 5m | 1.01M | 0.91M | 0.10M | 5k | – |
 | 11b8acee | 2026-11-08 21:12 | harness-task | DH-294 | failed | 11m | 5.87M | 5.70M | 0.16M | 18k | – |
 | 9877603a | 2026-11-08 21:27 | harness-selftest | (no task) | completed | 2m | – | – | – | – | – |
+| b7e3dcff | 2026-11-08 21:31 | harness-selftest | (no task) | completed | 4m | – | – | – | – | – |
+| 2b064e05 | 2026-11-08 21:36 | harness-task | DH-304 | failed | 29m | 21.11M | 20.62M | 0.49M | 29k | – |
+| 78c23ac4 | 2026-11-08 21:36 | harness-task | DH-294 | failed | 5m | 0.55M | 0.47M | 0.08M | 4k | – |
+| 901a6c5c | 2026-11-08 21:43 | harness-task | DH-294 | failed | 7m | 1.14M | 1.04M | 0.10M | 6k | – |
+| 93493af2 | 2026-11-08 21:53 | harness-adjudicate | DH-294 | completed | 1m | 0.12M | 0.10M | 0.02M | 1k | – |
+| 0d438dd8 | 2026-11-08 21:56 | harness-task | DH-294 | cancelled | 4m | – | – | – | – | – |
+| 2f38a852 | 2026-11-08 22:02 | harness-task | DH-294 | failed | 9m | 3.57M | 3.43M | 0.14M | 12k | – |
+| c6c99c13 | 2026-11-08 22:06 | harness-adjudicate | DH-304 | completed | 1m | 0.13M | 0.11M | 0.02M | 1k | – |
+| 93e1dcd1 | 2026-11-08 22:08 | harness-task | DH-304 | completed | 6m | 1.51M | 1.38M | 0.13M | 6k | – |
+| e2e3d71a | 2026-11-08 22:14 | harness-adjudicate | DH-294 | completed | 0m | 0.08M | 0.07M | 0.01M | 1k | – |
+| 0252c006 | 2026-11-08 22:16 | harness-integrate | DH-304 | failed | 0m | – | – | – | – | – |
+| cd813879 | 2026-11-08 22:17 | harness-task | DH-294 | completed | 15m | 3.55M | 3.31M | 0.24M | 10k | – |
+| 97b0b5a0 | 2026-11-08 22:33 | harness-adjudicate | DH-294 | completed | 1m | 0.10M | 0.08M | 0.02M | 1k | – |
+| 326eb743 | 2026-11-08 22:36 | harness-task | DH-294 | completed | 10m | 1.82M | 1.64M | 0.17M | 7k | – |
+| 249def23 | 2026-11-08 22:39 | harness-adjudicate | DH-304 | completed | 2m | 0.13M | 0.10M | 0.04M | 1k | – |
+| 5a043650 | 2026-11-08 22:43 | harness-task | DH-304 | cancelled | 4m | – | – | – | – | – |
+| 8f0f920f | 2026-11-08 22:44 | harness-task | DH-304 | cancelled | 3m | – | – | – | – | – |
+| 0af2e3fa | 2026-11-08 22:45 | harness-task | DH-304 | completed | 13m | 5.00M | 4.69M | 0.31M | 17k | – |
+| 6150201b | 2026-11-08 22:47 | harness-adjudicate | DH-294 | completed | 1m | 0.13M | 0.11M | 0.02M | 1k | – |
+| f70fb7a9 | 2026-11-08 22:48 | harness-task | DH-294 | completed | 7m | 1.08M | 0.94M | 0.14M | 5k | – |
+| 9536552d | 2026-11-08 22:49 | harness-adjudicate | DH-294 | completed | 1m | 0.10M | 0.08M | 0.02M | 1k | – |
+| f23c1ee8 | 2026-11-08 22:52 | harness-task | DH-294 | completed | 6m | 1.26M | 1.17M | 0.10M | 5k | – |
+| 4d8f1a0d | 2026-11-08 22:59 | harness-task | DH-304 | completed | 7m | 1.35M | 1.20M | 0.15M | 5k | – |
 
 <!-- hb:costs:end -->
 

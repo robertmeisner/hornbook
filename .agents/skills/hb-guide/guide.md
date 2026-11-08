@@ -237,9 +237,9 @@ For automation, `hb task status APP-1 --json` and `hb run --check <run-id> --as 
 Run-check JSON is one object on stdout; progress and diagnostics remain on stderr. For example, a running check returns `"actionable": { "blockers": [], "next_action": "Check again later: hb run --check ...", "references": [{ "kind": "run", "value": "<run-id>" }] }`. A passed adjudication inspection includes `proposal.text` and `proposal.digest`, and its action gives the digest confirmation command. Confirmation verifies the original proposal bytes, not the JSON text. Checking is not read-only: a finished check can record receipts, deliver a passing claimed task branch, file retrospective suggestions and update the cost record; a running check records nothing, and an adjudication inspection records no decision. JSON retains the same exit codes and delivery and confirmation behavior as the ordinary check.
 
 
-**Stopping a run.** `hb run` prints `hb: run <id> started` on stderr as soon as Archon names the run. Ctrl+C or SIGTERM (also SIGHUP, and SIGBREAK on Windows) cancels that run in Archon, abandons it if Archon still shows it running, stops the Archon process, records nothing and exits with 128 plus the signal number: 130 for Ctrl+C, 143 for SIGTERM. You can also cancel the run by its id in `hb ui`; `hb run` then ends with status `cancelled`, verdict `blocked` and exit code 1. A forced kill, such as `kill -9` or ending the process tree, gives `hb run` no chance to react and leaves the run marked running. The next `hb run` in the project then prints `hb: run <id> (<workflow>) is marked running but its owner, process <pid> on this machine, has gone; release it with: "<archon>" workflow abandon <id>`. It abandons nothing itself; run that command once you have checked the run is yours to release.
+**Stopping a run.** Use the run ID in `hb ui`, or run the pinned Archon binary with `workflow cancel <run-id>`. Interrupting the launcher or a wait does not cancel the run.
 
-**What a stop ends.** Before it cancels the run, `hb run` ends the process tree of its Archon process: on Linux every process in that process group, and on Windows the process and each descendant still linked to it. The tree ends before the cancel, and the cancel finishes before `hb run` exits. A timed call (a `run` with a timeout, or a Jev call) ends the process it started, and what that process started, at its timeout; a gate's Jev call also ends with the gate's stop. Limits: a process that leaves its group on purpose on Linux, or whose parent has already exited on Windows, is not reached; the descendants of a timed call are not reached on Windows; a process killed with `kill -9`, a power loss, or a `--detach` supervisor killed by hand on Linux leaves its Archon process running; `archon serve`, which you stop yourself, is not stopped by `hb`.
+**What a stop ends.** When a spend limit is reached, the supervisor ends its Archon process tree before cancelling the run. On Linux this reaches the process group; on Windows it reaches linked descendants. A process that leaves its group on Linux, or whose parent has exited on Windows, may escape. A supervisor killed by hand can leave Archon running.
 
 ### Weighing findings
 
@@ -327,10 +327,10 @@ A malformed argument, for example `--as` with no value, prints `task: <message>`
 
 ### Starting a run in the background, and waiting for it
 
-A command an assistant runs may end before a long run does. `hb run <workflow> ... --detach` starts the run under a supervisor process, waits until Archon has named the run and confirmed it, and prints a JSON summary with the run id, its status, the log path and the `hb run --wait` command, then exits 0. The run and its supervisor go on without the command. The supervisor appends one launch line to `.harness/runs.jsonl` once Archon names the run, writes a heartbeat to the launch's log every 30 seconds, and enforces the spend limits as a foreground run does, so a detached run that reaches a limit stops after the command has returned, with the reason in `runs.jsonl`.
+A command an assistant runs may end before a long run does. `hb run <workflow> ...` starts the run under a supervisor process, waits until Archon has named the run and confirmed it, and prints a JSON summary with the run id, its status, the log path and the `hb run --wait` command, then exits 0. The run and its supervisor go on without the command. The supervisor appends one launch line to `.harness/runs.jsonl` once Archon names the run, writes a heartbeat to the launch's log every 30 seconds, and enforces the spend limits, so a detached run that reaches a limit stops after the command has returned, with the reason in `runs.jsonl`.
 
 ```bash
-hb run harness-task --task APP-1 --as codex:worker-1 --detach
+hb run harness-task --task APP-1 --as codex:worker-1
 hb run --wait <run-id> --as claude:me
 hb run --check <run-id> --as claude:me
 ```
@@ -340,7 +340,7 @@ hb run --check <run-id> --as claude:me
 - **Interrupting.** Ctrl+C or SIGTERM ends the wait within the time of one status read (at most 10 seconds) and prints that the run keeps going. It cancels nothing. Waiting or checking later picks the run up with the same result.
 - **Stale.** A run Archon still shows as running whose owner process on this machine has gone is reported as `stale`, with the `workflow abandon` command. The wait ends there, nothing is recorded, and nothing is abandoned for you.
 - **Unsupervised, or supervision unknown.** A progress line says so when the run's supervisor has stopped (its heartbeat is older than 90 seconds), when no detached supervisor started the run, or when the run was launched on another machine or its log cannot be read. Then the run's spend limit is not enforced here, and nothing is cancelled. A supervisor whose spend checks fail or go stale is reported the same way as "spend limit NOT enforced".
-- **Not confirmed.** A `--detach` launch that is not confirmed exits 1 with one message: the reason (Archon exited before it named a run; no confirmation within 60 seconds; or the run named is another workflow), the log path, and that the run may have started. When Archon has named the run, the message gives the `--wait` command. hb never retries a launch and never picks another run.
+- **Not confirmed.** A launch that is not confirmed exits 1 with one message: the reason (Archon exited before it named a run; no confirmation within 60 seconds; or the run named is another workflow), the log path, and that the run may have started. When Archon has named the run, the message gives the `--wait` command. hb never retries a launch and never picks another run.
 - **Receipts.** Only a `--wait` or `--check` that finds the run ended records receipts, once, under the run's record lock. A detached run nobody waits for or checks is not recorded, and `hb clean` keeps its worktree until a check records it.
 - **Recovery.** The run id and the log are kept. If the command that waited is lost, `hb run --wait <run-id> --as <you>` (or `--check` once it has ended) picks the run up. Recovery after a machine shutdown is not promised: then `hb run --check <run-id>` says what Archon records, and `workflow abandon` releases a run Archon still shows as running.
 
@@ -421,7 +421,8 @@ hb upgrade
 1. It re-resolves each component to its pin and refuses a moved release, as above.
 2. It builds a new release.
 3. It checks the release in a throwaway project, with real Claude Code and Archon validation. A release that pins no Archon tool fails this check with "the release pins no Archon tool".
-4. Only if the check passes, it makes the new release active.
+4. It reads one frozen backlog commit with both the active and candidate readers, checking every task and its derived stage against the same repository refs and Git history. A missing reader, unreadable or missing task, or changed stage refuses the upgrade and restores the manifest and lock. An existing ledger requires a usable active reader; a project without a ledger can install its first release.
+5. Only if the checks pass, it makes the new release active.
 
 Review the changes, then commit and push.
 
@@ -777,7 +778,7 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 - **Tamper-evident, not tamper-proof.** Agents can edit files, so the harness detects and reports changes to its records but cannot prevent them. Names such as `--as claude:me` are declared by whoever runs the command.
 - **Workflows never approve for you.** Archon cannot tell who clicked a button, so approvals come from you directly.
 - **Not tested on Linux and macOS.** It is developed and tested on Windows.
-- **Detached runs survive the command, not a machine restart.** A `--detach` run whose supervisor stopped is reported as unsupervised, and nothing cancels it. A supervisor killed with `kill -9`, or by hand on Linux, leaves its Archon process running, because nothing is left to end it. Recovery after a shutdown is not promised; `--wait` and `--check` report what Archon records. Interrupting a wait cancels nothing.
+- **Detached runs survive the command, not a machine restart.** A run whose supervisor stopped is reported as unsupervised, and nothing cancels it. A supervisor killed with `kill -9`, or by hand on Linux, leaves its Archon process running, because nothing is left to end it. Recovery after a shutdown is not promised; `--wait` and `--check` report what Archon records. Interrupting a wait cancels nothing.
 - **Records are written once, under a lock, and a lock is reclaimed only from a dead local holder.** A record lock (`refs/hb/record/<run-id>`) left by a process that is gone is reclaimed by the next call that finds it, and the run is then recorded once. A lock held by a live process, by another machine, or unreadable is never removed; its caller refuses after 60 seconds, records nothing and says so. Nothing else is locked: a run that is not waited for or checked is not recorded at all.
 - **Same commands, not yet identical protections.** Some protections, such as the large-file read guard, run only in Claude Code today. `docs/capabilities.md` lists, per tool, what is enforced, what is only guidance, and what is unavailable.
 

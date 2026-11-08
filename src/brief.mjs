@@ -290,6 +290,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     at: now, ledger: backlog.unavailable ? null : backlog.ledger, stages: stages.unavailable ? null : stages,
     runs: listErr ? null : runMapOf(listing),
   }));
+  if (backlog.unavailable && !changed.unavailable) changed.ledgerUnavailable = `backlog ledger: ${backlog.unavailable}`;
   if (stages.unavailable && !changed.unavailable) changed.stagesUnavailable = `task stages: ${stages.unavailable}`;
   if (listErr && !changed.unavailable) changed.runsUnavailable = `Archon runs: ${listErr}`;
   return {
@@ -334,7 +335,7 @@ function staleRows(stale) {
 function changedRows(changed) {
   const unavailable = unavailableRows(changed);
   if (unavailable) return unavailable;
-  const warning = [changed.stagesUnavailable, changed.runsUnavailable].filter(Boolean).map((reason) => `unavailable: ${reason}`);
+  const warning = [changed.ledgerUnavailable, changed.stagesUnavailable, changed.runsUnavailable].filter(Boolean).map((reason) => `unavailable: ${reason}`);
   if (changed.first) return [...warning, '  first brief in this checkout'];
   return [
     ...warning,

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { archonProjects, todaySpend } from './archon.mjs';
@@ -67,7 +68,7 @@ function codexTrusted(project, env = process.env) {
 }
 
 // Reconcile the local receipt with the project file before reporting the hook.
-export function codexHookStatus(project, entries) {
+export function codexHookStatus(project, entries, env = process.env, home = userHome(env)) {
   const commands = entries.filter((e) => e.kind === 'codex-hook' && typeof e.command === 'string').map((e) => e.command);
   if (!commands.length) return 'no hook';
   let data;
@@ -77,8 +78,41 @@ export function codexHookStatus(project, entries) {
   const groups = data.hooks.PreToolUse;
   if (groups === undefined) return 'no hook';
   if (!Array.isArray(groups) || groups.some((g) => !g || typeof g !== 'object' || !Array.isArray(g.hooks) || g.hooks.some((h) => !h || typeof h !== 'object'))) return 'hook state unknown';
-  return groups.some((g) => g.matcher === 'Bash' && g.hooks.some((h) => h.type === 'command' && commands.includes(h.command)))
-    ? 'project hook (trust state unknown)' : 'no hook';
+  const matches = [];
+  groups.forEach((g, i) => g.hooks.forEach((h, j) => {
+    if (g.matcher === 'Bash' && h.type === 'command' && commands.includes(h.command)) matches.push([h, i, j]);
+  }));
+  if (!matches.length) return 'no hook';
+  let config;
+  try { config = fs.readFileSync(path.join(env.CODEX_HOME || path.join(home, '.codex'), 'config.toml'), 'utf8'); }
+  catch (e) { return e.code === 'ENOENT' ? 'project hook (needs /hooks trust)' : 'project hook (trust state unknown)'; }
+  // Python's standard TOML parser handles quoted keys and rejects malformed configuration.
+  const parsed = spawnSync('python3', ['-c', 'import sys,tomllib,json; print(json.dumps(tomllib.loads(sys.stdin.read()), default=str))'], { input: config, encoding: 'utf8', windowsHide: true });
+  let state;
+  try { if (parsed.status !== 0) throw new Error(); const hooks = JSON.parse(parsed.stdout).hooks; if (hooks !== undefined && (!hooks || typeof hooks !== 'object' || Array.isArray(hooks))) throw new Error(); state = hooks?.state ?? {}; }
+  catch { return 'project hook (trust state unknown)'; }
+  if (!state || typeof state !== 'object' || Array.isArray(state)) return 'project hook (trust state unknown)';
+  const hookFile = path.resolve(project, '.codex/hooks.json');
+  let unknown = false;
+  for (const [handler, i, j] of matches) {
+    const key = `${hookFile}:pre_tool_use:${i}:${j}`;
+    const entry = state[key];
+    if (entry === undefined) continue;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || (entry.trusted_hash !== undefined && typeof entry.trusted_hash !== 'string')) { unknown = true; continue; }
+    const allowed = ['type', 'command', 'commandWindows', 'command_windows', 'timeout', 'async', 'statusMessage', 'additionalContextLimit'];
+    if (Object.keys(handler).some((k) => !allowed.includes(k)) || (handler.timeout !== undefined && (!Number.isSafeInteger(handler.timeout) || handler.timeout < 0)) || (handler.async !== undefined && typeof handler.async !== 'boolean') || (handler.statusMessage !== undefined && typeof handler.statusMessage !== 'string') || (handler.additionalContextLimit !== undefined && (!Number.isSafeInteger(handler.additionalContextLimit) || handler.additionalContextLimit < 0))) { unknown = true; continue; }
+    const command = process.platform === 'win32' ? (handler.commandWindows ?? handler.command_windows ?? handler.command) : handler.command;
+    if (typeof command !== 'string') { unknown = true; continue; }
+    const normalized = { async: handler.async ?? false, command, timeout: Math.max(1, handler.timeout ?? 600), type: 'command' };
+    if (handler.statusMessage !== undefined) normalized.statusMessage = handler.statusMessage;
+    if (handler.additionalContextLimit !== undefined && handler.additionalContextLimit !== 2500) normalized.additionalContextLimit = handler.additionalContextLimit;
+    const sortedHandler = Object.fromEntries(Object.entries(normalized).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+    const identity = { event_name: 'pre_tool_use', hooks: [sortedHandler], matcher: 'Bash' };
+    const hash = 'sha256:' + createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+    if (entry.trusted_hash !== undefined && !/^sha256:[0-9a-f]{64}$/.test(entry.trusted_hash)) { unknown = true; continue; }
+    if (entry.trusted_hash === hash) return 'project hook (trusted)';
+  }
+  return unknown ? 'project hook (trust state unknown)' : 'project hook (needs /hooks trust)';
 }
 
 // The RTK that the user's Claude hook runs: its executable (a bare rtk resolves on PATH) and its version.
@@ -382,7 +416,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
         row.active = hook.active;
         report.warnings.push(...hook.warnings);
         row.exercised = rtk.reason ? `${rtk.value} (${rtk.reason})` : rtk.value;
-        row.active += `, codex: ${codexHookStatus(project, local.entries)}`;
+        row.active += `, codex: ${codexHookStatus(project, local.entries, env, home)}`;
       }
       if (id === 'archon') row.authenticated = `codex ${authState.codex}, claude ${authState.claude}`;
     } else if (c.kind === 'plugin' && c.enabled) {

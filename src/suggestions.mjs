@@ -65,12 +65,12 @@ export function collectSuggestions(record) {
   return { items, found, steps, ignored };
 }
 
-export const suggestionCause = (item) => `suggestion:${normalizeCause(`${item.kind} ${item.change}`)}:${crypto.createHash('sha256').update(JSON.stringify([item.kind, item.change])).digest('hex')}`;
+export const suggestionCause = (item) => `suggestion:${normalizeCause(`${item.kind} ${item.change}`)}`;
 
 export function suggestionTitle(item) {
+  if (item.change.length <= 72) return `Suggestion: ${item.change}`;
   const hash = crypto.createHash('sha256').update(suggestionCause(item)).digest('hex').slice(0, 8);
-  const change = item.change.length <= 72 ? item.change : `${item.change.slice(0, 72)}…`;
-  return `Suggestion: ${change} (${hash})`;
+  return `Suggestion: ${item.change.slice(0, 72)}… (${hash})`;
 }
 
 // No Cause: line: hb task improvement appends its own.

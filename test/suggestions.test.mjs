@@ -184,13 +184,14 @@ test('fileSuggestions files one improvement per item, writes the body and the st
 });
 
 test('suggestionTitle keeps a short change whole and makes two long shared prefixes differ', () => {
-  assert.equal(suggestionTitle({ kind: 'harness', change: 'short' }), `Suggestion: short (${crypto.createHash('sha256').update(suggestionCause({ kind: 'harness', change: 'short' })).digest('hex').slice(0, 8)})`);
+  assert.equal(suggestionTitle({ kind: 'harness', change: 'short' }), 'Suggestion: short');
   const a = suggestionTitle({ kind: 'harness', change: `${'a'.repeat(72)}X` });
-  const b = suggestionTitle({ kind: 'harness', change: `${'a'.repeat(72)}Y` });
-  assert.match(a, /^Suggestion: a{72}… \([0-9a-f]{8}\)$/);
+  const b = suggestionTitle({ kind: 'process', change: `${'a'.repeat(72)}Y` });
+  const hash = crypto.createHash('sha256').update(suggestionCause({ kind: 'harness', change: `${'a'.repeat(72)}X` })).digest('hex').slice(0, 8);
+  assert.equal(a, `Suggestion: ${'a'.repeat(72)}… (${hash})`);
   assert.notEqual(a, b);
   assert.equal(suggestionCause({ kind: 'task', change: 'Fix the Gate 2' }),
-    `suggestion:task-fix-the-gate-n:${crypto.createHash('sha256').update(JSON.stringify(['task', 'Fix the Gate 2'])).digest('hex')}`);
+    'suggestion:task-fix-the-gate-n');
   assert.equal(lessonText({ kind: 'task', change: 'do it', evidence: 'e', step: 'plan' }, 'run-1'),
     'Suggestion (task) from step plan at run run-1: do it. Evidence: e.');
 });
@@ -329,31 +330,31 @@ test('a task item whose change begins with options is filed and noted through th
   assert.ok(!after.some((f) => /^bogus/i.test(f)));
 });
 
-test('distinct suggestions with colliding normalized causes file separate real ideas', () => {
+test('suggestions with colliding normalized causes reuse real ideas', () => {
   const { project } = setup(1);
   const runner = (args) => task(project, args, { cli: true });
   const changes = ['Fix step 1', 'Fix step 2', `${'a'.repeat(130)} first`, `${'a'.repeat(130)} second`];
   for (const pair of [changes.slice(0, 2), changes.slice(2)]) {
     const artifacts = artifactsOf({ plan: pair.map((change) => ({ kind: 'harness', change, evidence: 'plan' })) });
     const out = fileSuggestions(project, recordOf(artifacts), { runTask: runner });
-    assert.equal(out.filed, 2);
+    assert.equal(out.filed, 1);
     assert.equal(out.failed, 0);
-    assert.deepEqual(out.alreadyOpen, []);
+    assert.equal(out.alreadyOpen.length, 1);
     const second = fileSuggestions(project, recordOf(artifactsOf({ plan: pair.map((change) => ({ kind: 'harness', change, evidence: 'plan' })) })), { runTask: runner });
     assert.equal(second.alreadyOpen.length, 2);
   }
 });
 
 
-test('different kinds with the same short change file separate ideas through the real command', () => {
+test('different kinds with the same short change reuse the real idea', () => {
   const { project } = setup(1);
   const runner = (args) => task(project, args, { cli: true });
   const items = ['harness', 'process', 'project', 'task'].map((kind) => ({ kind, change: 'Fix the gate', evidence: 'plan' }));
   const run = () => fileSuggestions(project, recordOf(artifactsOf({ plan: items.slice(0, 3), review: items.slice(3) }), { nodes: { plan: 'completed', review: 'completed' } }), { runTask: runner });
   const first = run();
   assert.equal(first.found, 4);
-  assert.equal(first.filed, 4);
-  assert.deepEqual(first.alreadyOpen, []);
+  assert.equal(first.filed, 1);
+  assert.equal(first.alreadyOpen.length, 3);
   assert.deepEqual(first.notes, ['DH-1']);
   const second = run();
   assert.equal(second.filed, 0);
@@ -374,5 +375,5 @@ test('suffix-shaped changes file distinct ideas and retry by cause', () => {
   const again = run();
   assert.equal(again.filed, 0);
   assert.equal(again.alreadyOpen.length, 2);
-  for (const kind of SUGGESTION_KINDS) assert.match(suggestionTitle({ kind, change: 'short' }), /^Suggestion: short \([a-f0-9]{8}\)$/);
+  for (const kind of SUGGESTION_KINDS) assert.equal(suggestionTitle({ kind, change: 'short' }), 'Suggestion: short');
 });

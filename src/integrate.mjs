@@ -325,14 +325,14 @@ function pushProofOf(j, candidate, runId, nonce, text) {
 }
 
 // Runs this run's push of the candidate, with its output written to the attempt's own file.
-function push(project, j, candidate, runId, nonce) {
+function push(project, j, candidate, runId, nonce, fence, ledger) {
   const dst = `refs/heads/${j.integration}`;
   const file = attemptFile(project, nonce);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const fd = fs.openSync(file, 'w');
   let res;
   try {
-    res = spawnSync('git', ['push', '--porcelain', 'origin', `--force-with-lease=${dst}:${j.target}`, `${candidate}:${dst}`], { cwd: project, stdio: ['ignore', fd, fd] });
+    res = spawnSync('git', ['push', '--porcelain', '--atomic', 'origin', `--force-with-lease=${dst}:${j.target}`, `--force-with-lease=refs/heads/hb/backlog:${ledger}`, `${candidate}:${dst}`, `${fence}:refs/heads/hb/backlog`], { cwd: project, stdio: ['ignore', fd, fd] });
   } finally { fs.closeSync(fd); }
   const text = fs.readFileSync(file, 'utf8');
   const { proof, flag, out } = pushProofOf(j, candidate, runId, nonce, text);
@@ -348,11 +348,18 @@ const attemptProof = (project, j, runId, candidate) => {
   return pushProofOf(j, candidate, runId, nonce, fs.readFileSync(attemptFile(project, nonce), 'utf8')).proof ?? null;
 };
 
-// A phase after the push counts only with the intent this run recorded and its push proof. A reconciled proof is one
-// read from the attempt file by attemptProof(); a phase written by hand, or equality alone, is not.
-const pushedHere = (j, runId, candidate) => j.intent?.from === j.target && j.intent?.to === candidate
-  && j.pushProof?.run === runId && j.pushProof.attempt === j.intent.attempt && j.pushProof.from === j.target && j.pushProof.to === candidate;
+export function fenceProof(project, j, runId, candidate, targetTip, ledgerTip) {
+  const { fence, ledger, attempt } = j.intent ?? {};
+  if (targetTip !== candidate || !/^[0-9a-f]{16}$/.test(attempt ?? '') || !fence || !ledger || !ledgerTip) return null;
+  const commit = git(project, 'show', '-s', '--format=%P%n%T%n%s', fence);
+  const tree = git(project, 'rev-parse', `${ledger}^{tree}`);
+  const [parents, fenceTree, subject] = commit.stdout.trim().split('\n');
+  if (!commit.ok || !tree.ok || parents !== ledger || fenceTree !== tree.stdout.trim() || subject !== `Integration fence ${attempt}` || !isAncestor(project, fence, ledgerTip)) return null;
+  return { run: runId, fence, from: j.target, to: candidate };
+}
 
+const pushedHere = (j, runId, candidate) => j.intent?.from === j.target && j.intent?.to === candidate
+  && j.pushProof?.run === runId && j.pushProof.attempt === j.intent.attempt && j.pushProof.to === candidate;
 
 // Test hook: HB_TEST_INTEGRATE_CRASH kills this process at the named point, inside the locked section.
 const crash = (point) => { if (process.env.HB_TEST_INTEGRATE_CRASH === point) process.kill(process.pid, 'SIGKILL'); };
@@ -404,10 +411,11 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       if (tip !== candidate) fail('target-moved', `origin's ${j.integration} is at ${tip ?? 'none'}, not the pinned ${j.target}`);
       if (from !== 'intent') fail('ambiguous-update', `origin's ${j.integration} already equals the candidate, but this run recorded no intent; nothing in this run updated it`);
       if (!reconcile) fail('ambiguous-update', `origin's ${j.integration} already equals the candidate but this run has no proof it pushed it; check, then run hb run --check ${runId} --as ${j.actor} --reconcile`);
-      // Equality alone is not proof, and neither is a reflog entry or another clone's push: only the attempt record of this
-      // run's own push, written by git for the intent's nonce, counts. Without it a person decides how to record the update.
-      windowProof = attemptProof(project, j, runId, candidate);
-      if (!windowProof) fail('ambiguous-update', `origin's ${j.integration} equals the candidate, but this run left no record that its own push updated it (no attempt record for ${j.intent?.attempt ?? 'its intent'}), so another clone or process may have published it; a person decides how to record it`);
+      // Git can omit an already-current target, so the fence and the attempt output are both required.
+      const ledgerRef = fetchBranch(project, 'hb/backlog').ref;
+      const ledgerTip = ledgerRef && rev(project, ledgerRef);
+      windowProof = fenceProof(project, j, runId, candidate, tip, ledgerTip) && attemptProof(project, j, runId, candidate);
+      if (!windowProof) fail('ambiguous-update', `origin's ${j.integration} equals the candidate, but this push lacks durable proof of both ref updates; a person decides how to record it`);
       window = true;
     }
     if (reconcile && !window) stray('no-reconcile-window', '--reconcile applies only to a target that equals the candidate after a recorded intent without push proof');
@@ -420,20 +428,21 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     if (!pushedBefore && !window && show.derived.stage !== 'VERIFY') fail('task-changed', `${j.task} is at ${show.derived.stage}, not VERIFY`);
     const range = freshRead(project, ['integration-check', j.task, '--base', j.target, '--head', candidate, '--json'], fail);
     if (!range.ok) fail('range-differs', range.problems.join('; '));
+    if (show.ledger !== range.ledger) fail('ledger-unreadable', 'the ledger advanced during validation; retry the check');
     if (!pushedBefore && !window) {
       // The target is read again just before the intent, and the permission is read from that tip: a moved target refuses.
       const before = tipNow();
       if (before !== j.target) fail('target-moved', `origin's ${j.integration} is at ${before ?? 'none'}, not the pinned ${j.target}, before the update`);
       const allowed = permission(project, before, j.integration, j.actor);
       if (!allowed.ok) fail('permission', allowed.reason);
-      // The intent names the attempt's nonce before the push starts, so the attempt's own record can be found after a crash.
       const nonce = randomBytes(8).toString('hex');
-      progress('intent', { intent: { at: now(), from: j.target, to: candidate, attempt: nonce } });
+      const prepared = freshRead(project, ['integration-fence', '--base', range.ledger, '--attempt', nonce, '--json'], fail);
+      progress('intent', { intent: { at: now(), from: j.target, to: candidate, attempt: nonce, ledger: range.ledger, fence: prepared.fence } });
       crash('before-push');
-      const pushed = push(project, j, candidate, runId, nonce);
+      const pushed = push(project, j, candidate, runId, nonce, prepared.fence, range.ledger);
       crash('after-push');
-      if (pushed.ambiguous) fail('ambiguous-update', `git reports ${j.integration} already up to date (${pushed.ambiguous}); this run cannot prove it pushed it`);
-      if (pushed.error) fail(tipNow() === j.target ? 'push-failed' : 'target-moved', `the push of ${candidate.slice(0, 12)} to ${j.integration} failed: ${pushed.error}`);
+      if (pushed.ambiguous) fail('ambiguous-update', `the target was already current: ${pushed.ambiguous}`);
+      if (pushed.error) fail(tipNow() === j.target ? 'push-failed' : 'target-moved', `the atomic push failed: ${pushed.error}`);
       progress('pushed', { pushProof: pushed.proof });
     }
     if (window) {

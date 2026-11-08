@@ -211,7 +211,11 @@ export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
   if (workflow === 'harness-task' && detail.status !== 'paused') {
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
     let events;
-    try { events = archonJson(project, ['workflow', 'get', runId, '--verbose', '--events'], STATUS_READ_MS).events; } catch { /* unavailable evidence */ }
+    try {
+      const evidence = archonJson(project, ['workflow', 'get', runId, '--verbose', '--events'], STATUS_READ_MS);
+      // Archon 0.13.2 listRunEvents requests all rows; listWorkflowEvents has no limit or pagination.
+      if (!evidence.truncated && !evidence.has_more && !evidence.next_page && !evidence.next_cursor) events = evidence.events;
+    } catch { /* unavailable evidence */ }
     problems.push(...reviewProblems(detail.nodes ?? [], reviews, events, runId));
   }
   if (workflow === 'harness-groom') problems.push(...roundProblems(detail.nodes ?? [], artifacts, detail.status).map((p) => `round mismatch: round ${p.round}: ${p.problem}`));

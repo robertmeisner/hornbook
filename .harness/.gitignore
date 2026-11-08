@@ -1,5 +1,7 @@
 build/
 releases/
+ui.json
+providers.json
 pending.json
 local.json
 runs.jsonl

@@ -319,6 +319,8 @@ describe('hb brief: the whole project', () => {
     assert.equal(result.rules.agents, false);
     assert.equal(result.rules.claude, true);
     assert.match(briefText(result), /CLAUDE\.md committed/);
+    fs.writeFileSync(path.join(project, 'harness.json'), '{invalid');
+    assert.match(briefText(brief(project, { fetch: false, now: NOW, archon: emptyArchon })), /rules\nunavailable: harness\.json:/);
   });
 
   test('a project with no backlog reports that part unavailable and still reads the rest', () => {

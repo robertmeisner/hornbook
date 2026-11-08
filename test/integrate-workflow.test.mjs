@@ -13,8 +13,8 @@ import { permission, withLock } from '../src/integrate.mjs';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const YAML = fs.readFileSync(path.join(ROOT, 'components/workflows/harness-integrate/harness-integrate.yaml'), 'utf8');
 const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
-const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8' }).stdout.trim();
-const gate = (cwd, ...a) => spawnSync(process.execPath, [GATE, ...a], { cwd, encoding: 'utf8' });
+const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }).stdout.trim();
+const gate = (cwd, ...a) => spawnSync(process.execPath, [GATE, ...a], { cwd, encoding: 'utf8', windowsHide: true });
 
 test('the workflow has gate and script nodes only, no model, and only the provider token at the top', () => {
   assert.doesNotMatch(YAML, /^\s+(prompt|model|command|loop|output_format):/m);
@@ -130,7 +130,7 @@ test('the lock is exclusive, released on a throw, and taken over only from a pro
   fs.writeFileSync(file, JSON.stringify({ pid: 1, host: 'elsewhere', at: 'x' }));
   assert.throws(() => withLock(file, () => 1), (e) => e.code === 'lock-held' && /elsewhere/.test(e.message));
   // A holder process that was killed is taken over.
-  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { windowsHide: true });
   await new Promise((r) => child.on('spawn', r));
   fs.writeFileSync(file, JSON.stringify({ pid: child.pid, host: os.hostname(), at: 'x' }));
   assert.throws(() => withLock(file, () => 1), (e) => e.code === 'lock-held');

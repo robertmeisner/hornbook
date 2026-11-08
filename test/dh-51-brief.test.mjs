@@ -367,6 +367,19 @@ describe('hb brief: the whole project', () => {
     assert.match(text, /new DH-2 IDEA\n {2}run run-b2 started\n {2}run run-a1 ended completed/);
   });
 
+  test('a run completed between briefs is reported as both started and ended', () => {
+    const { project } = fixtures.empty();
+    brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+    const middle = new Date(Date.parse(NOW) + 60000).toISOString();
+    const result = brief(project, { fetch: false, now: LATER, archon: archon([
+      runRow('run-fast', { started_at: middle, completed_at: LATER }),
+      runRow('run-old', { started_at: '1999-01-01T00:00:00Z', completed_at: NOW }),
+    ]) });
+    assert.deepEqual(result.changed.started, [{ run: 'run-fast', status: 'completed' }, { run: 'run-old', status: 'completed' }]);
+    assert.deepEqual(result.changed.ended, [{ run: 'run-fast', status: 'completed' }]);
+    assert.match(briefText(result), /run run-fast started[\s\S]*run run-fast ended completed/);
+  });
+
   test('without fetching, the backlog part reads the ledger ref already known; fetching reads origin', () => {
     const { project, root, remote } = fixtures.empty();
     const writer = clone(root, remote, 'brief-writer');

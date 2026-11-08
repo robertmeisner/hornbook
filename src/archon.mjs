@@ -209,7 +209,9 @@ export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
   }
   if (workflow === 'harness-task' && detail.status !== 'paused') {
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
-    problems.push(...reviewProblems(detail.nodes ?? [], reviews));
+    let events;
+    try { events = archonJson(project, ['workflow', 'get', runId, '--verbose', '--events'], STATUS_READ_MS).events; } catch { /* unavailable evidence */ }
+    problems.push(...reviewProblems(detail.nodes ?? [], reviews, events, runId));
   }
   if (workflow === 'harness-groom') problems.push(...roundProblems(detail.nodes ?? [], artifacts, detail.status).map((p) => `round mismatch: round ${p.round}: ${p.problem}`));
   // The start commit a harness-task run builds on is checked against Archon's record; a paused run is blocked as well.
@@ -904,14 +906,33 @@ export function sessionProblems(nodes, sessions) {
 
 // Review files are written inside the run, where an implementer node could forge one, so each must
 // match a completed review node and the verdict Archon recorded for it.
-export function reviewProblems(nodes, reviews) {
+export function reviewProblems(nodes, reviews, events, runId) {
   const done = nodes.filter((n) => /^review-r\d+$/.test(n.nodeId) && n.state === 'completed');
   const problems = [];
   if (done.length !== reviews.length) problems.push(`review mismatch: ${reviews.length} review file(s) for ${done.length} completed review node(s)`);
+  if (new Set(reviews.map((r) => r.n)).size !== reviews.length) problems.push('review mismatch: duplicate review files');
   for (const r of reviews) {
     const node = done.find((n) => n.nodeId === `review-r${r.n}`);
     if (!node) problems.push(`review mismatch: review ${r.n} has no completed review-r${r.n} node`);
-    else if (!String(node.outputPreview ?? '').includes(`"verdict":"${r.verdict}"`)) problems.push(`review mismatch: review ${r.n} says ${r.verdict}, which node review-r${r.n} did not output`);
+    else {
+      const matches = Array.isArray(events) ? events.filter((e) => e.event_type === 'node_completed' && e.step_name === node.nodeId) : [];
+      const failures = Array.isArray(events) ? events.filter((e) => e.event_type === 'node_failed' && e.step_name === node.nodeId) : [];
+      const starts = Array.isArray(events) ? events.filter((e) => e.event_type === 'node_started' && e.step_name === node.nodeId) : [];
+      const unidentified = Array.isArray(events) && events.some((e) => e.event_type === 'node_completed' && (typeof e.step_name !== 'string' || e.workflow_run_id !== runId));
+      let verdict;
+      try {
+        const e = matches[0];
+        const data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
+        const output = data.node_output;
+        // Archon 0.13.2 persists at most 32 KiB of node output.
+        if (matches.length === 1 && starts.length <= 1 && failures.length === 0 && !unidentified && e.workflow_run_id === runId && typeof output === 'string' && Buffer.byteLength(output) < 32768 && !data.node_output_truncated && !data.node_output_spill_path && !/"(?:[^"\\]|\\.)*\\(?:[^"\\]|\\.)*"\s*:/.test(output) && (output.match(/"verdict"\s*:/g) ?? []).length === 1) {
+          const value = JSON.parse(output);
+          if (value && !Array.isArray(value) && typeof value === 'object' && ['approve', 'changes'].includes(value.verdict)) verdict = value.verdict;
+        }
+      } catch { /* malformed or absent evidence */ }
+      if (!verdict) problems.push(`review unconfirmed: cannot confirm output of ${node.nodeId}`);
+      else if (verdict !== r.verdict) problems.push(`review mismatch: review ${r.n} says ${r.verdict}, which node review-r${r.n} did not output`);
+    }
   }
   return problems;
 }
@@ -1046,7 +1067,7 @@ function recordRun(project, record, actor, trustedId) {
   const { batch } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree, delivery });
   if (!batch) return { skipped: `${record.workflow} records no backlog receipts` };
   // Review files that do not match Archon's review nodes are not evidence; only the run itself is recorded.
-  const mismatch = record.workflow === 'harness-task' && record.problems.some((p) => p.startsWith('review mismatch:'));
+  const mismatch = record.workflow === 'harness-task' && record.problems.some((p) => p.startsWith('review mismatch:') || p.startsWith('review unconfirmed:'));
   if (mismatch) batch.receipts = batch.receipts.filter((r) => r.type === 'run');
   const file = path.join(record.artifacts, 'receipts-batch.json');
   writeJsonAtomic(file, batch);

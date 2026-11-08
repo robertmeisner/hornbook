@@ -53,7 +53,7 @@ function project() {
   };
   let n = 0;
   // A run whose worktree is a real git worktree of the project, cut from `from`, with one commit unless `commit` is false.
-  const runCase = ({ from = 'origin/hb/task/DH-1', commit = true, provenance = 'DH-1', message = 'DH-1', status = 'completed', nodes = {} } = {}) => {
+  const runCase = ({ from = 'origin/hb/task/DH-1', commit = true, provenance = 'DH-1', message = 'DH-1', status = 'completed', nodes = {}, output = '{\"verdict\":\"approve\"}' } = {}) => {
     n += 1;
     const run = `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     const wt = path.join(root, `wt-${n}`);
@@ -74,6 +74,7 @@ function project() {
     const states = { ...Object.fromEntries(GATES.map((g) => [g, 'completed'])), 'review-r1': 'completed', ...nodes };
     fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt, checkout_baseline: { commit: git(p, 'rev-parse', from) },
       transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, runs: [],
+      events: [{ workflow_run_id: run, event_type: 'node_completed', step_name: 'review-r1', data: { node_output: output } }],
       nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}' } : {}) })) }));
     return { run, head };
   };
@@ -104,6 +105,12 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
       const written = receipts(r.run);
       assert.equal(written.length > 0, over.status !== 'paused', `${why} records receipts unless paused`);
       assert.ok(written.every((x) => !('delivery' in x)), why);
+    }
+    for (const output of ['{"verdict":"changes"}', '{']) {
+      const run = runCase({ output });
+      const result = hb('--check', run.run, '--as', 'claude:coord');
+      assert.equal(result.out.verdict, 'blocked');
+      assert.ok(receipts(run.run).every((r) => r.type === 'run'));
     }
     // #7: a released claim is not written to.
     task(p, ['release', 'DH-1', '--reason', 'stop'], { as: 'codex:w1' });

@@ -310,31 +310,30 @@ describe('stale runs', () => {
   }
 });
 
-test('hb run prints the cancel message, no summary, and exits 128 plus the signal number, even when a descendant keeps a pipe', async (t) => {
+test('a normal launch returns while the run continues and cancellation by ID stops it', async (t) => {
   flag('grandchild');
-  // The wrapper delivers SIGTERM through process.emit when the test writes to its stdin: Windows cannot send a child a
-  // catchable SIGTERM.
-  const wrapper = path.join(root, 'wrapper.mjs');
-  fs.writeFileSync(wrapper, `import { pathToFileURL } from 'node:url';
-const [hb, ...rest] = process.argv.slice(2);
-process.argv = [process.argv[0], hb, ...rest];
-process.stdin.once('data', () => process.emit('SIGTERM'));
-await import(pathToFileURL(hb));
-`);
-  const child = spawn(process.execPath, [wrapper, path.join(ROOT, 'bin/hb.mjs'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });
-  t.after(async () => end(await peer('grandchild')));
-  let stdout = '', stderr = '';
-  const named = new Promise((resolve) => child.stderr.on('data', (d) => { stderr += d; if (stderr.includes(`hb: run ${UUID} started`)) resolve(); }));
-  child.stdout.on('data', (d) => { stdout += d; });
-  await within(named, 'the started line', 30000);
-  child.stdin.end('stop\n');
-  const code = await new Promise((resolve) => {
-    const limit = setTimeout(() => { child.kill(); resolve('hung'); }, 30000);
-    child.on('close', (c) => { clearTimeout(limit); resolve(c); });
+  t.after(async () => {
+    for (const name of ['grandchild.pid', 'run.pid']) {
+      const file = path.join(STATE, name);
+      if (fs.existsSync(file)) await endTree(Number(fs.readFileSync(file, 'utf8')), { graceMs: 0 });
+    }
   });
-  assert.equal(code, 143, stderr);
-  assert.equal(stdout, '');
-  assert.match(stderr, new RegExp(`hb: run ${UUID} started`));
-  assert.match(stderr, new RegExp(`hb: run ${UUID} cancelled after SIGTERM; Archon reports it cancelled; nothing recorded`));
-  assert.ok(!fs.existsSync(path.join(p, '.harness/runs.jsonl')));
+  const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { stderr += d; });
+  const code = await within(new Promise((resolve) => child.on('close', resolve)), 'the launcher to exit');
+  assert.equal(code, 0, stderr);
+  const result = JSON.parse(stdout);
+  assert.equal(result.run, UUID);
+  assert.match(result.log, /last-run-/);
+  assert.match(result.wait, new RegExp(`hb run --wait ${UUID}`));
+  const run = await peer('run');
+  assert.ok(alive(run.pid), 'the run survives its launcher');
+  assert.equal(calls('cancel').length, 0);
+  const cancelled = spawnSync(bin, ['workflow', 'cancel', UUID], { env: process.env, windowsHide: true });
+  assert.equal(cancelled.status, 0, String(cancelled.stderr));
+  await within(run.closed, 'the cancelled run to end');
+  assert.deepEqual(calls('cancel'), [['cancel', UUID]]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'))).runs[0].status, 'cancelled');
 });

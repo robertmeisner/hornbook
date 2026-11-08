@@ -112,7 +112,7 @@ function checkedRuns(project) {
 // An adjudication can be inspected only when its artifacts folder holds the proposal.
 function hasProposal(project, row, client) {
   const detail = row.transcript_path || !client.get ? row : client.get(row.id);
-  if (!detail?.transcript_path) return false;
+  if (!detail?.transcript_path) throw new Error('missing transcript_path');
   try { fs.statSync(path.join(runArtifacts(detail, row.id), 'proposal.json')); return true; }
   catch (e) { if (e.code === 'ENOENT') return false; throw e; }
 }

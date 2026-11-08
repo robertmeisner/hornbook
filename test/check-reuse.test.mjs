@@ -218,7 +218,7 @@ test('harness-task: the stop check always runs, verify and final-gate reuse, rev
   assert.notEqual(noFixLiteral, src);
   assert.ok(workflowProblems(noFixLiteral).length >= 3);
   assert.ok(workflowProblems(noFixLiteral).every((p) => /^fix-r\d: /.test(p)));
-  const reusingStop = editLine('until_bash: {', 'checks "$ARTIFACTS_DIR" implement', 'checks "$ARTIFACTS_DIR" implement --reuse');
+  const reusingStop = editLine('until_bash: (', 'checks "$ARTIFACTS_DIR" implement', 'checks "$ARTIFACTS_DIR" implement --reuse');
   assert.notEqual(reusingStop, src);
   assert.deepEqual(workflowProblems(reusingStop), ['implement: the stop check must not reuse']);
 });

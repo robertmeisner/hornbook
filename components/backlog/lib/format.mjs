@@ -69,7 +69,7 @@ export function parseYaml(text) {
         indent ??= match[1].length;
         parts.push(match[2].trimEnd());
       }
-      if (!parts.length || (plainContinuation && (/^#/.test(value) || /:\s|\s#/.test(value)))) throw new Error(`unreadable multiline scalar: ${line}`);
+      if (!parts.length || (plainContinuation && (/^#/.test(value) || /:\s|\s#/.test(raw)))) throw new Error(`unreadable multiline scalar: ${line}`);
       data[key] = parts.join(' ') + (value === '>' ? '\n' : '');
     } else if (value === '' || value === '|-' || value === '|') {
       const items = [];

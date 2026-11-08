@@ -85,6 +85,7 @@ test('single-line scalars starting with greater-than retain their values', () =>
 
 test('plain scalar continuation reads as a single value', () => {
   assert.equal(parseTask('---\ntitle: a\n  groom funnel\n---\n').meta.title, 'a groom funnel');
+  assert.throws(() => parseTask('---\ntitle: alpha: \n  beta\n---\n'));
 });
 
 test('literal blocks keep dash-prefixed lines as text', () => {

@@ -283,7 +283,35 @@ export function proposeSet(model, actor, n, { max, exclusive }) {
     }
   }
   const reason = tasks.length ? null : free === 0 ? `parallel.max ${max} reached; in flight: ${inFlight.join(', ') || 'none'}` : 'no task qualifies';
-  return { max, inFlight, free, reason, tasks, skipped };
+  // With nothing proposed, every unfinished task says why it was passed over; a proposal keeps its own skipped list.
+  return { max, inFlight, free, reason, tasks, skipped: tasks.length ? skipped : passedOver(model, actor, exclusive, { capped: true }) };
+}
+
+// A refusal names its task: claim and the reason lines print it with the id first; skipped in a proposal keeps its own text.
+export const withId = (id, msg) => (msg.startsWith(`${id} `) || msg.startsWith(`${id}:`) ? msg : `${id}: ${msg}`);
+
+// Why each unfinished task (before VERIFY) was not picked, in proposal order: { id, reason }, the reason starting with the
+// id. A READY task that passed every check gets 'no free slot' when the cap is full. Runs only when nothing is picked.
+// refused maps a task to the refusal its claim plan gave in next, which the claim checks alone do not show.
+export function passedOver(model, actor, exclusive, { refused = new Map(), capped = false } = {}) {
+  const holders = pathHolders(model);
+  const check = (t) => {
+    try { claimChecks(model, t, actor, holders, exclusive); return null; } catch (e) { if (!e.refusal) throw e; return withId(t.id, e.message); }
+  };
+  const lines = [];
+  for (const { task: t } of proposalOrder(model)) {
+    const { id } = t;
+    const d = model.derived(id);
+    if (STAGE[d.stage] >= STAGE.VERIFY) continue;
+    const ready = d.gates.find((g) => g.into === 'READY');
+    let reason;
+    if (model.children.has(id)) reason = check(t);
+    else if (d.claim) reason = `${id} is claimed by ${d.claim.actor.id} since ${d.claim.at}`;
+    else if (!ready.ok) reason = `${id} is ${d.stage}, not READY: ${ready.reasons[0]}${ready.reasons.length > 1 ? `, and ${ready.reasons.length - 1} more` : ''}`;
+    else reason = check(t) ?? (refused.has(id) ? withId(id, refused.get(id)) : capped && d.stage === 'READY' ? 'no free slot' : `${id} is ${d.stage} with no active claim`);
+    lines.push({ id, reason });
+  }
+  return lines;
 }
 
 export function leaseOf(list, valid, legacy, hb, now) {

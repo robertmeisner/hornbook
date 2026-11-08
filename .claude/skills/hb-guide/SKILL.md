@@ -9,8 +9,8 @@ This skill is generated from the harness release installed here, so the map belo
 
 ## This release
 
-- Release: `dev-harness-0.12.42`.
-- Lock fingerprint: `ff54737e4ba85eb8aafb85c671969394bdfbbcb3ee353177a1df6263ae92414a`.
+- Release: `dev-harness-0.12.48`.
+- Lock fingerprint: `d481f1948ccfc4ef59888eaad99e83d05068e586ca020b7c989c3251289c8ddd`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -24,8 +24,8 @@ This skill is generated from the harness release installed here, so the map belo
 - `core`: plugin, version local-6e55714aa67e, enabled.
 - `read-guard`: plugin, version local-2d83f7831a25, enabled.
 - `policy`: policy, version local-7986e7ed2550, enabled.
-- `backlog`: backlog, version local-2cd44ab0650d, enabled.
-- `delivery`: plugin, version local-5f3e55d92b8c, enabled.
+- `backlog`: backlog, version local-4b0140d4bcdb, enabled.
+- `delivery`: plugin, version local-83e6303f1368, enabled.
 - `workflows`: workflows, version local-88bf4e1fb057, enabled.
 
 ### Workflows
@@ -97,6 +97,8 @@ hb <command> [--project dir]
 ## Working in this project
 
 Load this skill before you start work, and again whenever a command refuses or a run blocks. The steps below take a task from start to finish.
+
+Run `hb doctor` first. When it ends with a `Next steps` list, do every step marked `agent` yourself. Each step marked `you` needs the person at the machine: pass it on with about three sentences saying what is missing, why this project needs it and what changes when they act, and never do it for them. When doctor's note says no provider CLI is installed, only the backlog commands, `hb build`, `hb install`, `hb activate` and the project's own checks work until the provider and agent steps are done.
 
 1. Read the task with `hb task show <id>` for its sections, and `hb task status <id>` for its stage and the gate it waits at. Find work with `hb task next`, or take a named task with `hb task claim <id> --as <host>:<name>`. Every write names you with `--as <host>:<name>`.
 2. Work only on the task's own branch, `hb/task/<id>`, in its own worktree. Do not commit to the integration branch or to `hb/backlog` by hand.

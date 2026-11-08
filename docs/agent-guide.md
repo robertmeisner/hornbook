@@ -15,6 +15,8 @@ This skill is generated from the harness release installed here, so the map belo
 
 Load this skill before you start work, and again whenever a command refuses or a run blocks. The steps below take a task from start to finish.
 
+Run `hb doctor` first. When it ends with a `Next steps` list, do every step marked `agent` yourself. Each step marked `you` needs the person at the machine: pass it on with about three sentences saying what is missing, why this project needs it and what changes when they act, and never do it for them. When doctor's note says no provider CLI is installed, only the backlog commands, `hb build`, `hb install`, `hb activate` and the project's own checks work until the provider and agent steps are done.
+
 1. Read the task with `hb task show <id>` for its sections, and `hb task status <id>` for its stage and the gate it waits at. Find work with `hb task next`, or take a named task with `hb task claim <id> --as <host>:<name>`. Every write names you with `--as <host>:<name>`.
 2. Work only on the task's own branch, `hb/task/<id>`, in its own worktree. Do not commit to the integration branch or to `hb/backlog` by hand.
 3. Run the workflow the stage calls for with `hb run <workflow> --task <id> --as <host>:<name>`. A workflow runs its stages in order and stops at each gate. `hb-delivery` lists the stages in order, from refinement through owner acceptance.

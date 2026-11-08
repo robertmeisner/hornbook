@@ -290,6 +290,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     at: now, ledger: backlog.unavailable ? null : backlog.ledger, stages: stages.unavailable ? null : stages,
     runs: listErr ? null : runMapOf(listing),
   }));
+  if (stages.unavailable && !changed.unavailable) changed.stagesUnavailable = `task stages: ${stages.unavailable}`;
   return {
     release, runs, staleBranches, backlog, changed,
     spend: part(() => spendOf(project)),
@@ -332,8 +333,10 @@ function staleRows(stale) {
 function changedRows(changed) {
   const unavailable = unavailableRows(changed);
   if (unavailable) return unavailable;
-  if (changed.first) return ['  first brief in this checkout'];
+  const warning = changed.stagesUnavailable ? [`unavailable: ${changed.stagesUnavailable}`] : [];
+  if (changed.first) return [...warning, '  first brief in this checkout'];
   return [
+    ...warning,
     ...changed.commits.map((c) => `  ledger ${c}`),
     ...changed.stages.map((s) => (s.from === null ? `  new ${s.task} ${s.to}` : `  ${s.task} ${s.from} → ${s.to}`)),
     ...changed.started.map((r) => `  run ${String(r.run).slice(0, 8)} started`),

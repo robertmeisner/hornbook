@@ -96,22 +96,24 @@ test('the candidate gate refuses a fast-forward, an extra commit and an altered 
 
 test('integration.allow needs one exact entry for the branch that names the actor', () => {
   const { dir, commit } = repo();
+  const initial = git(dir, 'rev-parse', 'HEAD');
   const at = (manifest) => commit('harness.json', typeof manifest === 'string' ? manifest : JSON.stringify(manifest), 'manifest');
   const allow = (list) => at({ name: 'x', integration: { allow: list } });
   const ok = (sha, actor = 'claude:coord') => permission(dir, sha, 'main', actor);
-  assert.deepEqual(ok(allow([{ branch: 'main', actors: ['claude:coord'] }])), { ok: true, reason: 'integration.allow names claude:coord for main' });
+  assert.deepEqual(ok(allow([{ target: 'refs/heads/main', actors: ['claude:coord'] }])), { ok: true, reason: 'integration.allow names claude:coord for main' });
+  assert.deepEqual(ok(allow([{ target: 'main', actors: ['claude:coord'] }])), { ok: true, reason: 'integration.allow names claude:coord for main' });
   const cases = [
-    [git(dir, 'rev-parse', 'HEAD~1'), /harness\.json is missing|has no integration\.allow/],
+    [initial, /harness\.json is missing|has no integration\.allow/],
     [at({ name: 'x' }), /has no integration\.allow/],
     [at('{ not json'), /is not valid JSON/],
-    [allow({ branch: 'main' }), /malformed/],
-    [allow([{ branch: 'main', actors: 'claude:coord' }]), /malformed/],
-    [allow([{ branch: 'main', actors: [''] }]), /malformed/],
-    [allow([{ branch: 'release', actors: ['claude:coord'] }]), /no entry for main/],
-    [allow([{ branch: 'main', actors: ['claude:other'] }]), /does not name claude:coord/],
-    [allow([{ branch: 'main', actors: ['claude:coord'] }, { branch: 'main', actors: ['claude:coord'] }]), /2 entries for main/],
-    [allow([{ branch: 'ma*', actors: ['claude:coord'] }]), /pattern/],
-    [allow([{ branch: 'main', actors: ['claude:*'] }]), /pattern/],
+    [allow({ target: 'main' }), /malformed/],
+    [allow([{ target: 'main', actors: 'claude:coord' }]), /malformed/],
+    [allow([{ target: 'main', actors: [''] }]), /malformed/],
+    [allow([{ target: 'release', actors: ['claude:coord'] }]), /no entry for main/],
+    [allow([{ target: 'main', actors: ['claude:other'] }]), /does not name claude:coord/],
+    [allow([{ target: 'main', actors: ['claude:coord'] }, { target: 'main', actors: ['claude:coord'] }]), /2 entries for main/],
+    [allow([{ target: 'ma*', actors: ['claude:coord'] }]), /pattern/],
+    [allow([{ target: 'main', actors: ['claude:*'] }]), /pattern/],
   ];
   for (const [sha, why] of cases) {
     const r = ok(sha);

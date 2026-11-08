@@ -21,7 +21,7 @@ function project() {
   const dir = path.join(root, 'p');
   git(root, 'clone', '-q', remote, dir);
   for (const [k, v] of [['user.name', 't'], ['user.email', 't@example.com'], ['commit.gpgsign', 'false']]) git(dir, 'config', k, v);
-  fs.writeFileSync(path.join(dir, 'harness.json'), JSON.stringify({ integration: { allow: [{ branch: 'main', actors: [COORD] }] } }));
+  fs.writeFileSync(path.join(dir, 'harness.json'), JSON.stringify({ integration: { allow: [{ target: 'main', actors: [COORD] }] } }));
   git(dir, 'add', '-A');
   git(dir, 'commit', '-qm', 'base');
   const target = git(dir, 'rev-parse', 'HEAD');

@@ -136,6 +136,8 @@ export function codexHookStatus(project, entries, env = process.env, home = user
     if (state === null || typeof state !== 'object' || Array.isArray(state)) throw new Error();
     if (Object.values(state).some((entry) => !object(entry) || (entry.enabled !== undefined && typeof entry.enabled !== 'boolean') || (entry.trusted_hash !== undefined && typeof entry.trusted_hash !== 'string') || (entry.trusted_content_hash !== undefined && typeof entry.trusted_content_hash !== 'string'))) throw new Error();
   } catch { return 'project hook (trust state unknown)'; }
+  // Codex 0.167.0 hashes the normalized handler and keys trust by file, event and positions.
+  // https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/hooks/src/engine/discovery.rs
   const hookFile = path.resolve(project, '.codex/hooks.json');
   let unknown = false;
   for (const [handler, i, j] of matches) {

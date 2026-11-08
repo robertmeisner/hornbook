@@ -406,6 +406,10 @@ describe('hb brief: the whole project', () => {
     assert.equal(releaseOf(project).pushed, 'no upstream');
     fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ files: { 'missing.txt': 'abc' }, preexisting: {}, reused: {} }));
     assert.equal(releaseOf(project).drift, 1);
+    fs.writeFileSync(path.join(project, '.harness/ledger.json'), '{');
+    const unreadable = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+    assert.ok(unreadable.release.drift.unavailable);
+    assert.match(briefText(unreadable), /drift: unavailable: .+/);
     fs.rmSync(activeFile(project));
     assert.deepEqual(releaseOf(project), { unavailable: 'no active harness in this project' });
   });

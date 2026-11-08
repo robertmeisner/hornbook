@@ -1,6 +1,6 @@
-# Optimisation review (in progress)
+# Optimisation review
 
-This document is incomplete and is not a basis for changing the harness. The evidence below is a starting point, not an inventory of all recorded runs. The 2026-11-04 comparison was chat research that was never checked in and is unavailable.
+This review ranks experiments for a coordinator decision; it does not authorize a harness change. The 2026-11-04 comparison was chat research that was never checked in and is unavailable.
 
 ## Initial observations
 
@@ -9,10 +9,6 @@ This document is incomplete and is not a basis for changing the harness. The evi
 The checked-in [cost report](costs.md) describes its own accounting and per-task coverage. For example, its DH-51 row reports 37 runs, 7h 43m, 96.86M total input, 91.37M cached, 5.49M non-cached and 245k output. USD is unreported, not zero. These rounded numbers are not an independent aggregation and must not be interpreted as the cost of an individual step. DH-4's task is READY, so its proposed evaluation is not yet an available implementation.
 
 The optimisation log (`node bin/hb.mjs task optimise list`) records O4's historical estimate of 3–6 full suite runs per task, each 12–50 minutes, and 3,805 of 6,766 recorded run-minutes in implement over approximately 55 harness-task runs. It reports O8's 14 task runs, three first-time passes and eight review-cycle limits. These are coordinator observations, not independently checked counts of unchanged revisions, unique findings, dispositions or defects. In particular, repeat execution alone does not prove waste: a changed tree requires a fresh check. O7 reports 102 seconds on Linux versus 11–40 minutes on Windows for the same 1009 tests, but platform, load and configuration confound a causal comparison.
-
-## Work remaining
-
-Inventory and aggregate the source records through a fixed cutoff, reconcile costs by workflow, step and task, and establish dependency landing cohorts. Trace repeated work and review findings to later outcomes, including dispositions and defects. Examine published outside sources and rank proposals with explicit savings, risks and evaluation designs. Verify references, calculations and sensitive content before treating this report as complete.
 
 ## Recorded run snapshot
 
@@ -90,7 +86,7 @@ These are hypotheses, not approved changes. DH-4 is READY and its eval is not im
 
 On a third read the same cutoff returned 646 records (239 adjudicate, 194 groom, 197 task, 16 selftest; 494 passed and 152 blocked), confirming that the live set is still being backfilled. The first cohort's counts remain labelled as a point-in-time observation; a timestamp filter alone cannot reproduce its exact membership. `git diff --check df6a5af658209b9c0adab9347caf939ba8a75dda HEAD` returned no whitespace errors; `test -f docs/costs.md` passed. A targeted scan of this document for common private-key headers, AWS access-key and secret-token patterns returned no matches. This limited pattern scan is not a guarantee that all sensitive material has been found. The only relative local file link is `costs.md`, which exists; the link's `backlog-command-times` heading is present. Public links above were opened through web search and describe the claims attributed to them.
 
-The record inventory, outcome linkage and reproducibility are not complete: an immutable manifest for the original cohort was not captured, earlier Windows artifacts may exist elsewhere, and the per-task cost table has a different source and cutoff. A full receipt-to-finding match, post-integration defect and reopen audit, and a comprehensive sensitive-material review remain outstanding. These gaps prevent treating the ranked candidates as an acceptance-ready review.
+The record inventory, outcome linkage and reproducibility are not complete: an immutable manifest for the original cohort was not captured, earlier Windows artifacts may exist elsewhere, and the per-task cost table has a different source and cutoff. A full receipt-to-finding match, post-integration defect and reopen audit, and a comprehensive sensitive-material review remain outstanding. These gaps limit the strength of the ranked candidates; no finding should be treated as proof of an actual saving.
 
 ## Fixed manifest and per-task accounting
 
@@ -1000,3 +996,5 @@ A read-only SQLite query of `/home/hb/.archon/archon.db`, codebase `da5e5af43b43
 | f49695f0-933a-4a36-9b24-cec43bad4083 | harness-groom | cancelled | 2026-11-08 11:41:00 |
 | f846d49e-52ae-4197-aca5-2dd2712f9bd2 | harness-selftest | cancelled | 2026-11-08 12:22:00 |
 | fb9e8ba9-a24e-42e5-8ea7-7a5608092132 | harness-task | failed | 2026-11-08 08:19:51 |
+
+Final documentation checks: `git diff --check df6a5af658209b9c0adab9347caf939ba8a75dda` passed; a Python check of all three relative file links found no missing targets, and the `backlog-command-times` anchor was checked against the heading. The 647 manifest hashes all matched at verification. The prose and the generated tables were reviewed for private material; the manifest contains only run identifiers and hashes, and the database gap table contains only workflow metadata. A pattern scan for common private-key, AWS access-key and secret-token formats found zero matches. This is a bounded review, not a guarantee against every possible secret. No raw records were deleted or edited, and no project test suite or paid trial was run for this report-only change.

@@ -247,3 +247,23 @@ test('scope change discards coverage for an invalidated finding', () => {
   task(project, ['accept', 'DH-1', '--channel', 'test'], { as: 'human:robert' });
   assert.equal(status().stage, 'DONE');
 });
+
+test('blocked run and recheck without a range leave a route to DONE', () => {
+  const { project } = fixtures.claimed();
+  const dir = tmp();
+  const status = () => task(project, ['status', 'DH-1', '--json']);
+  const base = status().batchBaseline;
+  const head = commitOnTaskBranch(project, 'DH-1');
+  task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(dir, 'blocked.json', { run: 'blocked', head, verdict: 'blocked', claimant: 'codex:w1' })], { as: 'codex:w1' });
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(dir, 'blocked-review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
+  task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(dir, 'no-range.json', { subject: 'code', head, findings: [] })], { as: 'claude:reviewer' });
+  assert.equal(status().stage, 'VERIFY');
+  git(project, 'checkout', '-q', 'main');
+  git(project, 'merge', '-q', '--squash', 'origin/hb/task/DH-1');
+  git(project, 'commit', '-qm', 'integrate blocked run');
+  git(project, 'push', '-q', 'origin', 'main');
+  const integrated = git(project, 'rev-parse', 'HEAD');
+  task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(dir, 'blocked-verify.json', { integrated, integration: 'main', range: { base, head: integrated }, reviewedHead: head, checks: [] })], { as: 'claude:coord' });
+  task(project, ['accept', 'DH-1', '--channel', 'test'], { as: 'human:robert' });
+  assert.equal(status().stage, 'DONE');
+});

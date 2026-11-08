@@ -449,4 +449,8 @@ test('verification before a later acceptance attests descendant repair heads', (
   assert.ok(verify.repairedIntegrationHeads.includes(repaired));
   assert.equal(status(project).stage, 'DONE');
   assert.equal(deriveTask(buildModel(files, order), 'DH-1', { repo: null, ledgerOnly: true }).stage, 'DONE');
+  delete verify.repairedTaskHeads;
+  delete verify.repairedIntegrationHeads;
+  files.set(history.filter((r) => r.type === 'verify').at(-1).receipt, JSON.stringify(verify));
+  assert.notEqual(deriveTask(buildModel(files, order), 'DH-1', { repo: null, ledgerOnly: true }).stage, 'DONE');
 });

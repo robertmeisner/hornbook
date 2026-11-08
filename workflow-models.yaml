@@ -1,14 +1,13 @@
-# haiku-writes-terra-checks (Robert, 2026-11-05/06): Claude Haiku writes, Codex gpt-6.1-terra checks at xhigh, its top level.
-# Haiku steps run at max, except implement and fix, which take harness.json archon.effort (high): the builder requires
-# a loop step to use archon.effort (max there breaks the model-set tests), and fix continues the implement session only at the same effort.
-# Project-level until DH-115 ships the named set with a set-level default effort; then "modelSet" replaces this file.
-default: claude/haiku
-harness-task.plan: claude/haiku max
-harness-task.fix: claude/haiku
-harness-groom.draft: claude/haiku max
-harness-groom.synthesize: claude/haiku max
+# terra-only (Robert, 2026-11-08: "we burn through deepseek budget quickly", "lets use terra only soon"; earlier
+# "Terra Ultra + Deepseek flash"): every AI step on OpenAI Codex gpt-6.1-terra, writers at high and the review steps
+# (design review, review, both grills, adjudication) at xhigh. implement is a loop node and fix continues its session,
+# so both keep harness.json archon.effort (high). Codex steps get no Claude skills or plugins until DH-11/DH-34 ship
+# one plugin per tool; see the guide's "What guards a Codex step".
+default: codex/gpt-6.1-terra high
+harness-task.implement: codex/gpt-6.1-terra
+harness-task.fix: codex/gpt-6.1-terra
 harness-task.design-review: codex/gpt-6.1-terra xhigh
 harness-task.review: codex/gpt-6.1-terra xhigh
-harness-groom.grill-risk: codex/gpt-6.1-terra xhigh
 harness-groom.grill-structure: codex/gpt-6.1-terra xhigh
+harness-groom.grill-risk: codex/gpt-6.1-terra xhigh
 harness-adjudicate.propose: codex/gpt-6.1-terra xhigh

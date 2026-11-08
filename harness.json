@@ -1,6 +1,6 @@
 {
   "name": "dev-harness",
-  "version": "0.12.42",
+  "version": "0.12.48",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -23,5 +23,8 @@
     "file_to": "project"
   },
   "modelSet": null,
-  "jev": true
+  "jev": true,
+  "limits": {
+    "dayTokens": 2500000000
+  }
 }

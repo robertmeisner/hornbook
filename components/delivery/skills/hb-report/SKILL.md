@@ -5,7 +5,7 @@ description: Report to a person in the status-panel shape. Use for every progres
 
 # Reporting to a person
 
-A report is a status panel, not a conversation: the person reads it to see state and decide, and it says the essence first. Build it from `hb report` and never by assembling the facts by hand: the command reads the ledger, the run log, the active release history and Archon's runs, and the panel stays right when the project moves. When the backlog script and active harness are both absent, `hb report` exits 1 without a panel. In that case, use the status-panel shape with `**0 running · 0 need you · 0 ready**`, then a `### Numbers` block with `- unavailable — Report: no backlog and no active harness in this project`. These zero counts are placeholders, not observed state; do not invent facts. When the command returns a panel with unavailable parts, keep those items in the report.
+A report is a status panel, not a conversation: the person reads it to see state and decide, and it says the essence first. Build it from `hb report` and never by assembling the facts by hand: the command reads the ledger, the run log, the active release history and Archon's runs, and the panel stays right when the project moves. When the backlog script and active harness are both absent, `hb report` exits 1 without a panel. In that case, use the status-panel shape with `**0 running · 0 need you · 0 ready (counts unknown)**`, then a `### Numbers` block with `- unavailable — Report: no backlog and no active harness in this project`. These zero counts are placeholders, not observed state; do not invent facts. When the command returns a panel with unavailable parts, keep those items in the report.
 
 ## The four report types
 

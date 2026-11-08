@@ -23,7 +23,7 @@ export const REFUSALS = {
   'candidate-changed': 'final', 'evidence-missing': 'final', 'checks-altered': 'final', 'check-failed': 'retry', 'release-changed': 'final',
   'task-changed': 'final', 'target-moved': 'final', 'range-differs': 'retry', permission: 'retry', 'lock-held': 'retry', 'push-failed': 'retry',
   'ambiguous-update': 'hold', 'not-contained': 'hold', 'receipt-refused': 'hold', 'reconciled-already': 'final', 'no-reconcile-window': 'retry',
-  'ledger-unreadable': 'retry', 'run-active': 'retry', 'digest-refused': 'final', 'already-finished': 'final', 'close-refused': 'final',
+  'acceptance-blocked': 'retry', 'ledger-unreadable': 'retry', 'run-active': 'retry', 'digest-refused': 'final', 'already-finished': 'final', 'close-refused': 'final',
   closed: 'final',
 };
 // Refusals that leave the journal alone: no journal exists, another process owns it, or it is already final.
@@ -494,11 +494,11 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     }
     progress('recorded', { receipt: batch });
     const stage = taskScript(project, ['status', j.task, '--json']).stage;
+    if (stage !== 'ACCEPTANCE') fail('acceptance-blocked', `${j.task} is at ${stage} after the verify receipt, not ACCEPTANCE; resolve the blocking conditions and retry`);
     progress('done', { stage });
     return {
       ...record, journal: at.file,
       recorded: { task: j.task, integration: j.integration, candidate, receipts: 1, status: stage, reconciled: j.reconciled, checks: checks.map((c) => `${c.name} ${c.exitCode}`) },
-      problems: [...record.problems, ...(stage === 'ACCEPTANCE' ? [] : [`${j.task} is at ${stage} after the verify receipt, not ACCEPTANCE`])],
     };
   });
 }

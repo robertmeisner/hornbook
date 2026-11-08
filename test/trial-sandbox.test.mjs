@@ -207,3 +207,25 @@ test('setup rejects extra locked components even when the lock fingerprint is va
   await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /lock components do not match manifest/);
   assert.deepEqual(await fs.readdir(inputs), ['project']);
 });
+
+
+test('setup refuses a lock whose pinned commit names a different source', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'source-mismatch-'));
+  const project = path.join(inputs, 'project');
+  const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
+  await fs.mkdir(candidate, { recursive: true });
+  const { treeHash } = await import('../src/util.mjs');
+  const { lockFingerprint } = await import('../src/resolve.mjs');
+  const { builderIdentity } = await import('../src/build.mjs');
+  const commit = 'a'.repeat(40);
+  const source = { type: 'git', url: '/source', commit };
+  const components = { remote: { kind: 'policy', source: { ...source, url: '/different' }, version: commit.slice(0, 12), commit, tag: null } };
+  const lock = { components, fingerprint: lockFingerprint(components) };
+  const release = { content: treeHash(candidate), lockFingerprint: lock.fingerprint, builder: builderIdentity() };
+  await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', components: { remote: { kind: 'policy', source } } }));
+  await fs.writeFile(path.join(project, 'harness.lock.json'), JSON.stringify(lock));
+  await fs.writeFile(path.join(candidate, 'harness.lock.json'), JSON.stringify(lock));
+  await fs.writeFile(path.join(candidate, 'release.json'), JSON.stringify(release));
+  await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /source mismatch for remote/);
+  assert.deepEqual(await fs.readdir(inputs), ['project']);
+});

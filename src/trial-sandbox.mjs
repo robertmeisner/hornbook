@@ -1,0 +1,36 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+
+/**
+ * Prepare one trial participant. Capture evidence outside root before awaiting
+ * cleanupSandbox. Candidate must be a release directory; source must be the
+ * matching builder checkout. Setup rejects until release verification and
+ * ledger seeding are implemented, so a caller cannot start an unverified arm.
+ */
+export async function setupSandbox({ candidate, source, fixture, scenario, arm, tempRoot } = {}) {
+  for (const [name, value] of Object.entries({ candidate, source, fixture, scenario, arm })) {
+    if (typeof value !== 'string' || !value.trim()) throw new Error(`sandbox: ${name} is required`);
+  }
+  for (const [name, value] of Object.entries({ candidate, source, fixture })) {
+    let stat;
+    try { stat = await fs.stat(value); } catch (error) { throw new Error(`sandbox: ${name} is unavailable: ${error.message}`); }
+    if (!stat.isDirectory()) throw new Error(`sandbox: ${name} must be a directory`);
+  }
+  const root = await fs.mkdtemp(path.join(path.resolve(tempRoot ?? os.tmpdir()), 'hb-trial-'));
+  try {
+    throw new Error('sandbox: candidate verification and ledger seeding are not implemented');
+  } catch (error) {
+    try { await fs.rm(root, { recursive: true, force: true }); }
+    catch (cleanup) { throw new AggregateError([error, cleanup], `sandbox setup failed and cleanup failed: ${cleanup.message}`); }
+    throw error;
+  }
+}
+
+/** Remove a sandbox after its evidence has been captured outside its root. */
+export async function cleanupSandbox(sandbox) {
+  if (!sandbox || typeof sandbox.root !== 'string' || !path.isAbsolute(sandbox.root)) {
+    throw new Error('sandbox: an absolute root is required for cleanup');
+  }
+  await fs.rm(sandbox.root, { recursive: true, force: true });
+}

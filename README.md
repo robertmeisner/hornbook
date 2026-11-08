@@ -316,4 +316,4 @@ are refused: descendant observation and enforcement have not been established.
 The offline simulator retains redacted partial accounting evidence; it does not
 establish live coverage or approval for spending.
 
-Offline stub callbacks must return plain values synchronously. Async functions and thenables stop observation; arbitrary JavaScript side effects already scheduled by a callback cannot be cancelled.
+Offline stubs use declarative observations; executable callbacks are refused.

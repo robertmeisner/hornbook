@@ -344,3 +344,42 @@ test('retains a structured Git index without treating a clean checkout as incomp
   assert.deepEqual(retained.snapshot.index, [{ mode: '100644', object: 'a'.repeat(40), stage: 0, path: 'tracked' }]);
   assert.ok(retainSnapshot(snapshot, ['tracked'], {}).reasons.includes('snapshot facts obscured by redaction'));
 });
+
+test('sandboxed offline runner rejects executable fixtures before setup', async () => {
+  let executed = false;
+  await assert.rejects(runSandboxedOfflineTrial({ candidate: 'candidate', source: 'source', scenarios: ['refine'], arms: ['claude'], output: path.join(TEST_TMP, 'executable-fixture'), maxUsd: 1, maxTurns: 2 }, data, () => { executed = true; }), /data-only fixture/);
+  assert.equal(executed, false);
+});
+
+test('declarative observations reject executable properties without running them', () => {
+  let executed = false;
+  const action = { type: 'launch', get id() { executed = true; return 'p'; } };
+  assert.throws(() => simulateTree([action], { usd: 1, turns: 2 }), /data-only fixture/);
+  assert.throws(() => simulateTree([() => { executed = true; }], { usd: 1, turns: 2 }), /data-only fixture/);
+  assert.equal(executed, false);
+});
+
+test('declarative stub admission stops nested launches at either cap', () => {
+  for (const usage of [{ usd: 1, turns: 0 }, { usd: 0, turns: 2 }]) {
+    const result = simulateTree([
+      { type: 'launch', id: 'p', kind: 'provider', provider: 'claude' },
+      { type: 'launch', id: 'a', parent_id: 'p', kind: 'archon' },
+      { type: 'usage', id: 'p', ...usage },
+      { type: 'launch', id: 'later', parent_id: 'a', kind: 'provider', provider: 'codex' },
+      { type: 'terminate_ack', confirmed: true },
+    ], { usd: 1, turns: 2 });
+    assert.deepEqual(result.allowances, [{ id: 'p', usd: 1, turns: 2 }]);
+    assert.deepEqual(result.launches.map(item => item.id), ['p', 'a']);
+    assert.ok(result.reasons.includes('trial cap reached'));
+    assert.equal(result.terminated, true);
+    const withoutAck = simulateTree([{ type: 'coverage_lost' }], { usd: 1, turns: 2 });
+    assert.ok(withoutAck.reasons.includes('termination not confirmed'));
+  }
+});
+
+test('duplicate stub launch identifiers stop admission', () => {
+  const result = simulateTree([{ type: 'launch', id: 'a', kind: 'archon' }, { type: 'launch', id: 'a', kind: 'archon' }], { usd: 2, turns: 2 });
+  assert.equal(result.launches.length, 1);
+  assert.ok(result.reasons.includes('invalid launch link'));
+});
+

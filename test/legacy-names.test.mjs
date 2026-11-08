@@ -84,25 +84,73 @@ test('baseline release remains installed, activates, rolls back and verifies run
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
   git(TEST_TMP, 'clone', '-q', '--no-hardlinks', root, clone);
   git(clone, 'checkout', '-q', '--detach', baseline);
-  const profileFile = path.join(clone, 'profiles/default/harness.json');
-  const profile = readJson(profileFile);
-  // Keep the baseline's pinned Archon and local components; offline tests cannot fetch external plugins.
-  for (const key of ['ponytail', 'egm', 'ds', 'shunt', 'workflows']) delete profile.components[key];
-  writeJson(profileFile, profile);
-  const manifestFile = path.join(clone, 'harness.json');
-  const manifest = readJson(manifestFile);
-  delete manifest.components.ds;
-  writeJson(manifestFile, manifest);
+  const manifest = readJson(path.join(clone, 'harness.json'));
+  const lock = readJson(path.join(clone, 'harness.lock.json'));
+  const cache = path.join(storeDir(), 'cache/git');
+  for (const id of ['ponytail', 'egm']) {
+    const snapshot = path.join(cache, lock.components[id].commit);
+    fs.cpSync(path.join(clone, '.claude/skills', `hb-${id}`), snapshot, { recursive: true });
+    writeFile(path.join(snapshot, '.hb-complete'), '');
+  }
+  // The installed Ponytail manifest has an overlay; restore the pinned upstream bytes before the hash check.
+  writeFile(path.join(cache, lock.components.ponytail.commit, '.claude-plugin/plugin.json'), `{
+  "name": "ponytail",
+  "version": "5.3.3",
+  "description": "Lazy senior dev mode. Forces the simplest, shortest solution that actually works: YAGNI, stdlib first, no unrequested abstractions.",
+  "author": {
+    "name": "Dietrich Gebert",
+    "url": "https://github.com/DietrichGebert"
+  },
+  "hooks": [
+    "./hooks/claude-codex-hooks.json",
+    "./hooks/claude-band.json"
+  ],
+  "types": "./hooks/band/types.d.ts",
+  "userConfig": {
+    "ledger": {
+      "type": "boolean",
+      "title": "Task board",
+      "description": "After every turn, write this task's row (cost, turns, agent time, tokens, reuse, tests) to ~/.config/ponytail/band/<project>.csv for the board.",
+      "default": true
+    },
+    "webhookUrl": {
+      "type": "string",
+      "title": "Webhook URL",
+      "description": "Optional: an https address that gets this task's row as JSON after every turn (a team board, n8n, a sheet script). Empty: nothing leaves this machine.",
+      "default": ""
+    },
+    "webhookToken": {
+      "type": "string",
+      "title": "Webhook token",
+      "sensitive": true,
+      "description": "Optional: sent to the webhook as a Bearer token. Kept in the system keychain, never in a settings file or a repo."
+    },
+    "sendNames": {
+      "type": "boolean",
+      "title": "Send task names",
+      "default": true,
+      "description": "Send each task's name (its name in the Claude Code sidebar, or its first prompt) to the webhook. Off: the board shows the task without a name."
+    }
+  }
+}
+`);
+  const ds = path.join(cache, lock.components.ds.commit);
+  for (const skill of lock.components.ds.include) {
+    fs.cpSync(path.join(clone, '.agents/skills', skill), path.join(ds, 'skills', skill), { recursive: true });
+  }
+  writeFile(path.join(ds, '.hb-complete'), '');
   execFileSync(process.execPath, ['bin/hb.mjs', 'build'], { cwd: clone, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
+  assert.equal(git(clone, 'diff', '--', 'harness.json', 'profiles/default/harness.json'), '');
+  const builtLock = readJson(path.join(clone, 'harness.lock.json'));
+  for (const id of ['ponytail', 'egm', 'ds']) {
+    assert.equal(builtLock.components[id].treeSha256, lock.components[id].treeSha256);
+  }
   const legacy = `dev-harness-${manifest.version}`;
   const oldDir = path.join(clone, '.harness/build', legacy);
   assert.equal(readJson(path.join(oldDir, 'release.json')).name, 'dev-harness');
   const candidate = path.join(TEST_TMP, 'candidate');
   git(TEST_TMP, 'clone', '-q', '--no-hardlinks', root, candidate);
-  writeJson(path.join(candidate, 'profiles/default/harness.json'), profile);
   const newManifest = readJson(path.join(candidate, 'harness.json'));
-  delete newManifest.components.ds;
-  writeJson(path.join(candidate, 'harness.json'), newManifest);
   execFileSync(process.execPath, ['bin/hb.mjs', 'build'], { cwd: candidate, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
   const current = `hornbook-${newManifest.version}`;
   const newDir = path.join(candidate, '.harness/build', current);

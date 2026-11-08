@@ -738,3 +738,17 @@ test('the README and the guide say that a groom run refuses a proposal whose sec
     assert.match(fs.readFileSync(path.join(repoRoot, f), 'utf8').replace(/\s+/g, ' '), /refuses a proposal whose sections do not read back/, f);
   }
 });
+
+test('proposal gate accepts wrapped front matter in parent and split drafts', () => {
+  for (const indicator of ['>', '>-', 'plain']) {
+    const { cwd, art } = gateDir();
+    const wrap = (text) => text.replace(/^title: .*$/m, 'title: a\n  groom funnel')
+      .replace(/^dependencies:.*$/m, "dependencies:\n  - DH-1\n  - DH-2")
+      .replace(/^paths:.*(?:\n  - .*|$)*/m, "paths:\n  - src/a\n  - 'src/b c'")
+      .replace(/^environment:.*$/m, indicator === 'plain' ? 'environment: alpha\n  beta' : `environment: ${indicator}\n  alpha\n  beta`);
+    fs.writeFileSync(path.join(art, 'proposal.md'), wrap(fs.readFileSync(path.join(art, 'proposal.md'), 'utf8')));
+    writeDrafts(art, { '1.md': wrap(draft(art, 1)) });
+    const res = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+    assert.equal(res.status, 0, res.stderr);
+  }
+});

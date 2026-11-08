@@ -144,7 +144,7 @@ function buildReportFixture() {
     line('r-old', 'blocked', 'rel-an', AT(-2)), { run: 'r-noat', verdict: 'paused', release: 'rel-an' },
   ];
   fs.mkdirSync(path.join(project, '.harness'), { recursive: true });
-  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${lines.map((l) => JSON.stringify(l)).join('\n')}\nnot json at all\n`);
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`);
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({
     release: 'rel-6',
     history: [
@@ -362,6 +362,14 @@ test('numbers: a non-object run log entry makes Runs unavailable', async () => {
     const { numbers } = await panel(project);
     assert.deepEqual(numbers[0], { id: 'unavailable', outcome: 'Runs', result: 'run log is unreadable' });
   }
+});
+
+test('numbers: malformed JSON makes the run log unavailable', async () => {
+  const { project } = quiet();
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ at: AT(1), verdict: 'passed' })}\n{broken json\n`);
+  const { numbers } = await panel(project);
+  assert.deepEqual(numbers[0], { id: 'unavailable', outcome: 'Runs', result: 'run log is unreadable' });
+  assert.deepEqual(numbers.at(-1), { id: 'Releases', outcome: '0', result: '' });
 });
 
 test('numbers: an invalid release history makes Releases unavailable', async () => {

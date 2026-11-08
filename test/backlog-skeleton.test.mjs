@@ -1,5 +1,5 @@
 // DH-162: hb task new writes the full form, every section with one hint line and its marker lines, and the docs define
-// each field. The save cases are in backlog-skeleton-save.test.mjs. Fixtures are built once per name and copied per test.
+// each field. Most save cases are in backlog-skeleton-save.test.mjs. Fixtures are built once per name and copied per test.
 import { before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -279,6 +279,19 @@ describe('markerGaps', () => {
     assert.deepEqual(markerGaps(lower), [{ title: 'Scope', missing: [begin(S), end(S)] }]);
     assert.deepEqual(markerGaps(full.replace('## Scope', '## Range')), []);
   });
+});
+
+test('save names a missing Scope BEGIN even when Description contains that marker', () => {
+  const p = fixtures.tasks(0);
+  const id = newTask(p, 'Embedded marker');
+  const scope = begin('SECTION:HB_SCOPE');
+  const description = begin('SECTION:DESCRIPTION');
+  const edited = without(file(p, id), scope).replace(`${description}\n`, `${description}\n${scope}\n`);
+  write(p, id, edited);
+  const res = run(p.project, ['save', id], { as: CO });
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stderr, `note: section Scope lacks ${scope} under its heading, so its text may not be read\n`);
+  assert.equal(file(p, id).replace(/^status: .*$/m, 'status: IDEA'), edited);
 });
 
 describe('the docs define the fields and say where text goes', () => {

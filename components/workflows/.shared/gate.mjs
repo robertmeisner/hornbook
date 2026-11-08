@@ -817,7 +817,7 @@ function integrateMerge(message) {
   if (git('status', '--porcelain').stdout.trim()) die('the worktree is not clean');
   if (git('merge-base', '--is-ancestor', reviewed, target).status === 0) die(`the target already contains ${reviewed}`);
   const res = spawnSync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-edit', '--no-verify', '-m', `Integrate ${task} (${reviewed.slice(0, 12)})`, reviewed],
-    { encoding: 'utf8', env: { ...process.env, ...IDENTITY } });
+    { encoding: 'utf8', env: { ...process.env, ...IDENTITY }, windowsHide: true });
   if (res.status !== 0) {
     git('merge', '--abort');
     die(`merging ${reviewed} into ${target} failed: ${(res.stdout + res.stderr).trim().split('\n').slice(-3).join(' ')}`);

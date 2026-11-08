@@ -13,8 +13,8 @@ const readState = (f, d) => { try { return JSON.parse(fs.readFileSync(at(f), 'ut
 const out = (o) => fs.writeSync(1, JSON.stringify(o));
 const env = { ...process.env };
 delete env.NODE_OPTIONS;
-const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8', env });
-const node = (cwd, ...a) => spawnSync(process.execPath, [GATE, ...a], { cwd, encoding: 'utf8', env });
+const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8', env, windowsHide: true });
+const node = (cwd, ...a) => spawnSync(process.execPath, [GATE, ...a], { cwd, encoding: 'utf8', env, windowsHide: true });
 
 const args = process.argv.slice(2);
 fs.appendFileSync(at('argv.jsonl'), `${JSON.stringify(args)}\n`);

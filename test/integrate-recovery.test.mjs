@@ -15,7 +15,7 @@ const lockFile = (p) => path.join(p.project, '.harness/integration/locks', `${sh
 
 // hb in a child process that runs alongside others: its exit status and stderr, without blocking the test's event loop.
 const cli = (p, args) => new Promise((resolve) => {
-  const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', p.project], { env: process.env });
+  const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', p.project], { env: process.env, windowsHide: true });
   let stderr = '';
   child.stderr.on('data', (d) => { stderr += d; });
   child.on('close', (status) => resolve({ status, stderr }));

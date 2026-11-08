@@ -121,7 +121,7 @@ export function otherClone(p) {
   return c;
 }
 // The backlog hook that moves DH-1 (test/fixtures/integrate/move-task.mjs), run on another clone.
-export const moveTaskIn = (dir) => spawnSync(process.execPath, [path.join(ROOT, 'test/fixtures/integrate/move-task.mjs'), dir], { encoding: 'utf8' });
+export const moveTaskIn = (dir) => spawnSync(process.execPath, [path.join(ROOT, 'test/fixtures/integrate/move-task.mjs'), dir], { encoding: 'utf8', windowsHide: true });
 
 export const journalDir = (p) => path.join(p.project, '.harness/integration');
 export const journalFiles = (p) => (fs.existsSync(journalDir(p)) ? fs.readdirSync(journalDir(p)).filter((f) => /^[\w-]+\.json$/.test(f)) : []);
@@ -137,5 +137,5 @@ export function verifies(p) {
 
 // hb itself, in a child process, for exit codes and process termination.
 export function hb(p, args, env = {}) {
-  return spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', p.project], { encoding: 'utf8', env: { ...process.env, ...env } });
+  return spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', p.project], { encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true });
 }

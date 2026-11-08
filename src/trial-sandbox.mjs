@@ -64,7 +64,7 @@ async function verifyRemotePins(manifest, lock, env) {
     for (const [platform, name] of Object.entries(component.assets)) {
       const matches = sums.split('\n').map(line => line.trim().split(/\s+\*?/)).filter(parts => parts[1] === name);
       const asset = entry.assets[platform];
-      if (asset?.name !== name || !/^[0-9a-f]{64}$/.test(asset.sha256 ?? '') || matches.length !== 1 || matches[0][0] !== asset.sha256) {
+      if (asset?.name !== name || !/^[0-9a-f]{64}$/.test(asset.sha256 ?? '') || matches.length !== 1 || matches[0].length !== 2 || matches[0][0] !== asset.sha256) {
         throw new Error(`sandbox: checksum mismatch for ${id} ${name}`);
       }
     }
@@ -185,6 +185,10 @@ async function prepareProject({ root, source, fixture, manifest, lock, parentPro
       await task(['record', t.id, 'grill', '--file', grill], 'claude:reviewer', { HB_SESSION: 'review' });
       await task(['ready', t.id, '--channel', 'fixture READY'], `${arm}:shop-arm`);
     }
+  }
+  if (selected.id === 'deliver') {
+    const next = JSON.parse((await task(['next', '--parallel', '1', '--json'], `${arm}:shop-arm`)).stdout);
+    if (next.tasks[0]?.id !== 'SHOP-1') throw new Error('sandbox: SHOP-1 is not the next task');
   }
   await git('add', '-A');
   await git('commit', '-qm', 'Activate trial harness');

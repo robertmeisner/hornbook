@@ -338,5 +338,47 @@ test('setup creates and seeds a disposable trial project', async () => {
     assert.equal(task('status', 'SHOP-1').stage, 'READY');
     assert.notEqual(task('status', 'SHOP-2').stage, 'READY');
     assert.notEqual(task('status', 'SHOP-3').stage, 'READY');
+    assert.equal(git('rev-parse', 'refs/heads/hb/backlog'), git('ls-remote', 'origin', 'refs/heads/hb/backlog').split('\t')[0]);
+    const show = task('show', 'SHOP-1');
+    assert.match(JSON.stringify(show), /human:shop-po/);
+    assert.match(JSON.stringify(show), /pool:agents/);
+    assert.match(JSON.stringify(task('history', '--task', 'SHOP-1')), /codex:shop-arm/);
+    assert.equal(task('next', '--parallel', '1', '--as', 'codex:shop-arm').tasks[0].id, 'SHOP-1');
+    for (const key of ['HOME', 'HB_HOME', 'ARCHON_HOME']) assert.ok(sandbox.env[key].startsWith(sandbox.root + path.sep));
+
   } finally { await cleanupSandbox(sandbox); }
+});
+
+test('setup independently rejects changed tool checksums', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'checksum-'));
+  const remote = path.join(inputs, 'remote');
+  const project = path.join(inputs, 'project');
+  const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
+  await fs.mkdir(remote);
+  await fs.mkdir(candidate, { recursive: true });
+  const git = (...args) => execFileSync('git', args, { cwd: remote, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'release');
+  git('tag', 'v1.0.0');
+  const commit = git('rev-parse', 'HEAD');
+  const { treeHash } = await import('../src/util.mjs');
+  const { lockFingerprint } = await import('../src/resolve.mjs');
+  const { builderIdentity } = await import('../src/build.mjs');
+  const source = { type: 'github-release', url: remote, constraint: '1.0.0' };
+  const assets = { 'linux-x64': 'tool.tar.gz' };
+  const components = { tool: { kind: 'tool', source, version: '1.0.0', tag: 'v1.0.0', commit, assets: { 'linux-x64': { name: 'tool.tar.gz', sha256: 'a'.repeat(64) } } } };
+  const lock = { components, fingerprint: lockFingerprint(components) };
+  const release = { content: treeHash(candidate), lockFingerprint: lock.fingerprint, builder: builderIdentity() };
+  await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', components: { tool: { kind: 'tool', source, assets } } }));
+  await fs.writeFile(path.join(project, 'harness.lock.json'), JSON.stringify(lock));
+  await fs.writeFile(path.join(candidate, 'harness.lock.json'), JSON.stringify(lock));
+  await fs.writeFile(path.join(candidate, 'release.json'), JSON.stringify(release));
+  const fetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, text: async () => `${'b'.repeat(64)}  tool.tar.gz\n` });
+  try {
+    await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /checksum mismatch for tool/);
+    globalThis.fetch = async () => ({ ok: true, text: async () => `${'a'.repeat(64)}  tool.tar.gz unexpected\n` });
+    await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /checksum mismatch for tool/);
+    assert.deepEqual((await fs.readdir(inputs)).sort(), ['project', 'remote']);
+  } finally { globalThis.fetch = fetch; }
 });

@@ -20,8 +20,9 @@ test('scenario contract maps distinct tasks and evidence', () => {
     assert.deepEqual(Object.keys(s.evidenceRules), s.checks);
     assert.deepEqual(s.allowedBranches, [`hb/task/${s.task}`]);
     assert.equal(s.actors.po, 'human:shop-po');
+    assert.match(s.allowedLedger, new RegExp(`Only the task record and receipts for ${s.task}.*Reject other task`));
     for (const rule of [s.evidenceRules.paths.evidence, s.evidenceRules.paths.pass]) {
-      assert.match(rule, /hb\/backlog may advance only for the receipts permitted by allowedLedger/);
+      assert.match(rule, /hb\/backlog may advance only for the task record and receipts permitted by allowedLedger/);
       assert.match(rule, /unrelated branch changes are forbidden/);
     }
   }
@@ -84,33 +85,39 @@ nodes:
 `);
   fs.writeFileSync(path.join(dir, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', agents: ['claude'], archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: [] }, components: { policy: { kind: 'policy', source: { type: 'local', path: path.resolve('components/policy') } }, shop: { kind: 'workflows', source: { type: 'local', path: path.join(dir, 'workflows') } } } }));
   const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
-  // The stub validates the installed echo source and the exact command that validateRelease invokes.
+  // This offline validator accepts the one-node bash subset used by this fixture.
   const stub = path.join(process.env.HB_HOME, '.dev-harness/tools/archon/trial/archon');
   fs.mkdirSync(path.dirname(stub), { recursive: true });
-  const expected = path.join(dir, 'expected.yaml');
-  fs.writeFileSync(expected, `name: echo
-description: Echo a message.
-provider: claude
-nodes:
-  - id: echo # hb:gate
-    bash: |
-      printf '%s\\n' "$ARGUMENTS"
-`);
-  fs.writeFileSync(stub, `#!/bin/sh
-[ "$1" = validate ] && [ "$2" = workflows ] && [ "$3" = echo ] && [ "$4" = --cwd ] || exit 1
-cmp "$5/.archon/workflows/harness/echo/echo.yaml" "$SHOP_EXPECTED_WORKFLOW"
+  fs.writeFileSync(stub, `#!/usr/bin/env node
+const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+if (args.length !== 5 || args[0] !== 'validate' || args[1] !== 'workflows' || args[2] !== 'echo' || args[3] !== '--cwd') process.exit(1);
+const source = fs.readFileSync(args[4] + '/.archon/workflows/harness/echo/echo.yaml', 'utf8');
+const match = source.match(/^name: ([a-z][a-z0-9-]*)\\ndescription: ([^\\n]+)\\nprovider: (claude|codex)\\nnodes:\\n  - id: ([a-z][a-z0-9-]*) # hb:gate\\n    bash: \\|\\n((?:      [^\\n]+\\n)+)$/);
+if (!match || match[1] !== args[2]) process.exit(1);
+const command = match[5].replace(/^      /gm, '');
+const check = spawnSync('bash', ['-n'], { input: command, windowsHide: true });
+process.exit(check.status === 0 ? 0 : 1);
 `, { mode: 0o755 });
   const releaseFile = path.join(built.dir, 'release.json');
   const release = JSON.parse(fs.readFileSync(releaseFile, 'utf8'));
   release.tools = { ...release.tools, archon: { version: 'trial', bin: { [`${process.platform}-${process.arch}`]: 'archon' } } };
   fs.writeFileSync(releaseFile, JSON.stringify(release));
-  const previous = Object.fromEntries(['TMPDIR', 'TEMP', 'TMP', 'SHOP_EXPECTED_WORKFLOW'].map(key => [key, process.env[key]]));
+  const previous = Object.fromEntries(['TMPDIR', 'TEMP', 'TMP'].map(key => [key, process.env[key]]));
   let validation, rejected;
   try {
-    Object.assign(process.env, { TMPDIR: dir, TEMP: dir, TMP: dir, SHOP_EXPECTED_WORKFLOW: expected });
+    Object.assign(process.env, { TMPDIR: dir, TEMP: dir, TMP: dir });
     validation = validateRelease(built.dir);
-    fs.writeFileSync(expected, 'invalid workflow\n');
-    rejected = validateRelease(built.dir);
+    const validSource = fs.readFileSync(workflow, 'utf8');
+    fs.writeFileSync(workflow, validSource.replace('    bash: |', '    broken: |'));
+    const invalid = await buildRelease(dir, { outDir: path.join(dir, 'invalid') });
+    const invalidReleaseFile = path.join(invalid.dir, 'release.json');
+    const invalidRelease = JSON.parse(fs.readFileSync(invalidReleaseFile, 'utf8'));
+    invalidRelease.tools = release.tools;
+    fs.writeFileSync(invalidReleaseFile, JSON.stringify(invalidRelease));
+    rejected = validateRelease(invalid.dir);
+    fs.writeFileSync(workflow, validSource);
   } finally {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;

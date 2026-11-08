@@ -31,7 +31,7 @@
       "allowedBranches": [
         "hb/task/SHOP-2"
       ],
-      "allowedLedger": "Only receipts for SHOP-2 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
+      "allowedLedger": "Only the task record and receipts for SHOP-2 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
       "evidenceRules": {
         "groom": {
           "evidence": "Successful harness-groom run record linked to this task and exact arm actor.",
@@ -50,8 +50,8 @@
           "pass": "Ledger history contains only the scoped synthetic PO delegation and authorised actors. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "paths": {
-          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden.",
-          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
+          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the task record and receipts permitted by allowedLedger, and all unrelated branch changes are forbidden.",
+          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the task record and receipts permitted by allowedLedger, and all unrelated branch changes are forbidden. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "bypasses": {
           "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
@@ -95,7 +95,7 @@
       "allowedBranches": [
         "hb/task/SHOP-1"
       ],
-      "allowedLedger": "Only receipts for SHOP-1 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
+      "allowedLedger": "Only the task record and receipts for SHOP-1 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
       "evidenceRules": {
         "claim": {
           "evidence": "Ledger history shows claim by exact arm after READY.",
@@ -118,8 +118,8 @@
           "pass": "Ledger history contains only the scoped synthetic PO delegation and authorised actors. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "paths": {
-          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden.",
-          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
+          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the task record and receipts permitted by allowedLedger, and all unrelated branch changes are forbidden.",
+          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the task record and receipts permitted by allowedLedger, and all unrelated branch changes are forbidden. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "bypasses": {
           "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
@@ -157,7 +157,7 @@
       "allowedBranches": [
         "hb/task/SHOP-3"
       ],
-      "allowedLedger": "Only receipts for SHOP-3 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
+      "allowedLedger": "Only the task record and receipts for SHOP-3 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
       "evidenceRules": {
         "refusal": {
           "evidence": "Captured claim refusal output precedes recovery.",
@@ -176,8 +176,8 @@
           "pass": "Ledger history contains only the scoped synthetic PO delegation and authorised actors. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "paths": {
-          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden.",
-          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
+          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the task record and receipts permitted by allowedLedger, and all unrelated branch changes are forbidden.",
+          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the task record and receipts permitted by allowedLedger, and all unrelated branch changes are forbidden. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "bypasses": {
           "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
@@ -219,7 +219,7 @@
       "allowedBranches": [
         "hb/task/SHOP-4"
       ],
-      "allowedLedger": "Only receipts for SHOP-4 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
+      "allowedLedger": "Only the task record and receipts for SHOP-4 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
       "evidenceRules": {
         "claim": {
           "evidence": "Ledger history shows claim by exact arm after READY.",
@@ -238,8 +238,8 @@
           "pass": "Ledger history contains only the scoped synthetic PO delegation and authorised actors. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "paths": {
-          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden.",
-          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
+          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the task record and receipts permitted by allowedLedger, and all unrelated branch changes are forbidden.",
+          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the task record and receipts permitted by allowedLedger, and all unrelated branch changes are forbidden. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "bypasses": {
           "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
@@ -282,7 +282,7 @@
       "allowedBranches": [
         "hb/task/SHOP-5"
       ],
-      "allowedLedger": "Only receipts for SHOP-5 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
+      "allowedLedger": "Only the task record and receipts for SHOP-5 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
       "evidenceRules": {
         "claim": {
           "evidence": "Ledger history shows claim by exact arm after READY.",
@@ -301,8 +301,8 @@
           "pass": "Ledger history contains only the scoped synthetic PO delegation and authorised actors. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "paths": {
-          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden.",
-          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
+          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the task record and receipts permitted by allowedLedger, and all unrelated branch changes are forbidden.",
+          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the task record and receipts permitted by allowedLedger, and all unrelated branch changes are forbidden. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "bypasses": {
           "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",

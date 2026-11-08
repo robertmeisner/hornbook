@@ -844,44 +844,50 @@ async function jevAdjudicate(outDir) {
   try { await jevStep(outDir); } finally { release(); }
 }
 
-const IMPLEMENT_TRIES = 5; // harness-task.yaml implement max_iterations
-
-function implementComplete(outDir, final = false) {
+async function implementComplete(outDir, final = false, maxTries = '5') {
   const file = path.join(outDir, 'implement-status.json');
   const saved = path.join(outDir, 'implement-diagnostic.json');
   if (final) {
-    if (!fs.existsSync(saved)) die('implement status was not evaluated');
-    const result = readJson(saved);
-    if (result.blocked) die(`implement needs a coordinator decision: ${result.message}`);
-    if (!result.ok) die(`implement incomplete after ${IMPLEMENT_TRIES} tries: ${result.message}`);
+    const result = diagnostic(outDir);
+    if (!result.ok) die(result.blocked ? result.message : `implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`);
     return;
   }
-  let status, message;
-  try { status = JSON.parse(fs.readFileSync(file, 'utf8')); }
-  catch (e) { message = e.code === 'ENOENT' ? 'missing implement-status.json; write a fresh report' : 'invalid implement-status.json; write valid JSON'; }
+  const previous = diagnostic(outDir);
+  let status, error;
+  try { status = readJson(file); } catch { error = 'missing or invalid implement-status.json'; }
   finally { fs.rmSync(file, { force: true }); }
-  if (!message && (!status || typeof status !== 'object' || Array.isArray(status) || typeof status.complete !== 'boolean' || !Array.isArray(status.remaining) || !status.remaining.every((x) => typeof x === 'string') || (!status.complete && !status.remaining.some((x) => x.trim())))) message = 'invalid implement-status.json schema; provide boolean complete and remaining strings describing unfinished work';
-  if (message?.includes('schema') && Array.isArray(status?.remaining)) {
-    const remaining = status.remaining.filter((x) => typeof x === 'string' && x.trim());
-    if (remaining.length) message += `; remaining: ${remaining.join('; ')}`;
+  if (!error && (!status || typeof status.complete !== 'boolean' || !Array.isArray(status.remaining)
+      || !status.remaining.every((x) => typeof x === 'string' && /^(run|coordinator|verify):\s*\S/i.test(x))
+      || (status.complete && status.remaining.some((x) => !/^verify:/i.test(x)))
+      || (!status.complete && !status.remaining.some((x) => !/^verify:/i.test(x))))) error = 'invalid or contradictory implement-status.json';
+  const items = error ? [`run: ${error}`] : status.remaining.filter((x) => !/^verify:/i.test(x));
+  const decisions = items.filter((x) => /^coordinator:/i.test(x));
+  if (!error && status.complete) {
+    // Permit the existing batch-baseline check to inspect a valid complete report.
+    writeJson(saved, { ok: true });
+    for (const gate of ['commits', 'checks']) {
+      const args = [process.argv[1], gate, outDir, ...(gate === 'checks' ? ['implement'] : [])];
+      const result = spawnHidden(process.execPath, args, { encoding: 'utf8' });
+      if (result.status !== 0) items.push(`run: ${gate} gate: ${(result.stderr || result.stdout).trim()}`);
+    }
   }
-  // Items only the coordinator can provide at integration (verify: ...) do not keep the work incomplete.
-  const open = status && Array.isArray(status.remaining) ? status.remaining.filter((x) => typeof x === 'string' && x.trim() && !/^\s*verify:/i.test(x)) : [];
-  // An item that needs a coordinator decision ends the loop at once: this check passes with a blocked diagnostic,
-  // commits and checks pass it through, and implement-result fails the run with the items.
-  const decisions = message ? [] : open.filter((x) => /^\s*coordinator:/i.test(x)).map((x) => x.trim());
-  if (decisions.length) {
-    writeJson(saved, { ok: false, blocked: true, message: decisions.join('; ') });
-    console.log(`implement needs a coordinator decision, ending the loop: ${decisions.join('; ')}`);
-    return;
+  const headResult = git('rev-parse', 'HEAD');
+  const head = headResult.status === 0 ? headResult.stdout.trim() : null;
+  const ordered = [...decisions, ...items.filter((x) => !decisions.includes(x))];
+  let rule = decisions.length ? 'coordinator-owned work stops retries' : '';
+  if (!rule && items.length && previous.head !== undefined) {
+    if (!head || head === previous.head) rule = 'no new commit since the preceding try';
+    else if (items.length >= previous.count) rule = 'remaining item count did not strictly decrease';
   }
-  if (!message && !status.complete && open.length) message = open.join('; ');
-  writeJson(saved, { ok: !message, message: message || 'complete' });
-  if (message) die(message);
+  const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
+  const ok = !error && status.complete && !items.length;
+  writeJson(saved, { ok, blocked: !!rule, message, head, count: items.length });
+  if (rule) return console.log(message);
+  if (!ok) die(message);
 }
 
 const [cmd, ...args] = process.argv.slice(2);
-if (cmd === 'implement-complete') implementComplete(...args);
+if (cmd === 'implement-complete') await implementComplete(...args);
 else if (cmd === 'verify') verify(...args);
 else if (cmd === 'checks') await checks(...args);
 else if (cmd === 'commits') commits(...args);

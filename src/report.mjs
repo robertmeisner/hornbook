@@ -209,6 +209,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   let active = null, releasesError = null;
   try { active = JSON.parse(fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8')); } catch (e) { releasesError = e.code === 'ENOENT' ? 'no active release record' : e.message; }
   if (!releasesError && !active?.release) releasesError = 'no active release record';
+  if (!releasesError && active.history != null && (!Array.isArray(active.history) || active.history.some((h) => !h || typeof h !== 'object' || Array.isArray(h)))) releasesError = 'active release history is unreadable';
   if (releasesError) numbers.push(unavailable('Releases', releasesError));
   else {
     const history = (Array.isArray(active.history) ? active.history : [])

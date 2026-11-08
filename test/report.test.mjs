@@ -364,6 +364,13 @@ test('numbers: a non-object run log entry makes Runs unavailable', async () => {
   }
 });
 
+test('numbers: an invalid release history makes Releases unavailable', async () => {
+  const { project } = quiet();
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'r', history: [null] }));
+  const { numbers } = await panel(project);
+  assert.deepEqual(numbers.at(-1), { id: 'unavailable', outcome: 'Releases', result: 'active release history is unreadable' });
+});
+
 test('deepseek: the balance, its change since the snapshot, and the snapshot written after the read', async () => {
   const { project } = fixture();
   const file = path.join(project, '.git/hb/report-balance.json');

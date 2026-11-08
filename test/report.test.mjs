@@ -377,6 +377,21 @@ test('deepseek: a failed read leaves the snapshot and no key reaches the output'
   assert.ok(!render(data).includes('sk-test-never-printed'));
 });
 
+test('deepseek: an invalid response total leaves the previous snapshot unchanged', async () => {
+  const { project } = quiet();
+  const file = path.join(project, '.git/hb/report-balance.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const before = JSON.stringify({ at: AT(1), total: '10.41', currency: 'USD' });
+  fs.writeFileSync(file, before);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ balance_infos: [{ total_balance: 'bad', currency: 'USD' }] }) });
+  try {
+    const data = await report(project, { now: NOW(), since: SINCE(), runs: async () => ({ runs: [] }), env: KEYED });
+    assert.deepEqual(data.numbers.find((i) => i.outcome === 'DeepSeek'), { id: 'unavailable', outcome: 'DeepSeek', result: 'DeepSeek balance is unreadable' });
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('json: the same object keys and item shapes as the panel, status without Markdown', async () => {
   const { project } = fixture();
   const data = await panel(project);

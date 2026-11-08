@@ -383,6 +383,18 @@ test('a literal inside a template expression does not hide a reaching test', () 
   assert.ok(r.entries()[0].tests.includes('test/interpolated.test.mjs'));
 });
 
+test('a regular expression with quotes does not hide a reaching literal', () => {
+  const r = makeRepo();
+  r.write('test/regex.test.mjs', 'const r = /"[\\/]/; const file = "src/lib.mjs";');
+  r.git('add', 'test/regex.test.mjs');
+  r.git('commit', '-qm', 'add reaching test');
+  r.git('update-ref', 'refs/remotes/origin/main', r.git('rev-parse', 'HEAD'));
+  task(r, { 'src/lib.mjs': 'export const v = 2;\n' });
+  const res = r.checks(['implement', '--affected']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(r.entries()[0].tests, ['test/a.test.mjs', 'test/d.test.mjs', 'test/f.test.mjs', 'test/regex.test.mjs']);
+});
+
 test('an unrelated interpolated template does not reach every file', () => {
   const r = makeRepo();
   r.write('test/unrelated.test.mjs', 'const x = `hello ${name}`;');

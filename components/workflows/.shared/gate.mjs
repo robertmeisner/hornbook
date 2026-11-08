@@ -270,6 +270,18 @@ function namedBy(file, text, files) {
       const c = text[i++];
       if (c === '/' && text[i] === '/') { i++; while (i < text.length && text[i] !== '\n') i++; }
       else if (c === '/' && text[i] === '*') { i++; while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++; i += 2; }
+      // shortcut: slash after a closing expression may be division or a regex statement; use a parser if that distinction is needed.
+      else if (c === '/' && /(?:^|[=(:,!&|?;{}\[+*%~<>^-]|\b(?:return|throw|case|yield|await|typeof|void|delete|in|of))\s*$/.test(text.slice(0, i - 1))) {
+        let inClass = false;
+        while (i < text.length) {
+          const ch = text[i++];
+          if (ch === '\\') i++;
+          else if (ch === '[') inClass = true;
+          else if (ch === ']') inClass = false;
+          else if (ch === '/' && !inClass) break;
+          else if (ch === '\n' || ch === '\r') break;
+        }
+      }
       else if (c === "'" || c === '"' || c === '`') {
         let value = '', interpolated = false;
         while (i < text.length) {

@@ -174,8 +174,9 @@ function attestCoverage(model, id, fields, actor, earlier = [], type) {
     const { branch: _branch, ...rest } = fields;
     const branchHead = model.refs.get(`refs/remotes/origin/hb/task/${id}`);
     const head = fields.head;
-    const branch = typeof head === 'string' && /^[0-9a-f]{40,64}$/.test(head) && branchHead && git(call.project, ['rev-parse', '--verify', `${head}^{commit}`], { allowFail: true }).out === head && git(call.project, ['merge-base', '--is-ancestor', head, branchHead], { allowFail: true }).ok;
-    fields = { ...rest, ...(branch && { branch: true }) };
+    const known = typeof head === 'string' && /^[0-9a-f]{40,64}$/.test(head) && branchHead && git(call.project, ['rev-parse', '--verify', `${head}^{commit}`], { allowFail: true }).out === head;
+    const ancestry = known && git(call.project, ['merge-base', '--is-ancestor', head, branchHead], { allowFail: true });
+    fields = { ...rest, ...([0, 1].includes(ancestry?.status) && { branch: ancestry.ok }) };
   }
   if (fields.coverage === undefined) return fields;
   if (!Array.isArray(fields.coverage)) throw new Error('coverage must be a list');

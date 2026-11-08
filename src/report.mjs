@@ -66,7 +66,7 @@ function providerOf(project, release) {
   let models;
   try { models = JSON.parse(fs.readFileSync(path.join(project, '.harness/releases', String(release), 'release.json'), 'utf8'))?.archon?.models; } catch { return 'Unknown'; }
   const picks = Object.values(models ?? {}).flatMap((w) => Object.values(w ?? {}));
-  if (!picks.length) return 'Unknown';
+  if (!picks.length || picks.some((p) => !p || typeof p.provider !== 'string' || typeof p.model !== 'string' || !p.model.trim())) return 'Unknown';
   if (picks.every((p) => p && onDeepseek(p))) return 'DeepSeek';
   if (picks.every((p) => p?.provider === 'codex')) return 'Codex';
   if (picks.every((p) => p?.provider === 'claude')) return 'Anthropic';

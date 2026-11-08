@@ -282,6 +282,14 @@ test('numbers: the windowed runs and provider-native spend', async () => {
   ]);
 });
 
+test('numbers: malformed release model entries are Unknown', async () => {
+  const { project } = fixture();
+  releaseFixture(project, 'rel-an', { flow: { step: { provider: 'claude' } } });
+  const { numbers } = await panel(project);
+  assert.deepEqual(numbers.find((i) => i.id === 'Unknown'), { id: 'Unknown', outcome: '100 in / 20 out', result: '4' });
+  assert.ok(!numbers.some((i) => i.id === 'Anthropic'));
+});
+
 test('numbers: --since includes and excludes a Done item and window runs', async () => {
   const { project } = fixture();
   const included = await panel(project, { since: AT(4) });

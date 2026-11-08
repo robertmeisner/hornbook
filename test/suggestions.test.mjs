@@ -1,5 +1,6 @@
 // DH-111: hb build gives every block prompt a suggestion channel, and hb files what the steps suggest.
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -188,7 +189,8 @@ test('suggestionTitle keeps a short change whole and makes two long shared prefi
   const b = suggestionTitle({ kind: 'harness', change: `${'a'.repeat(72)}Y` });
   assert.match(a, /^Suggestion: a{72}… \([0-9a-f]{8}\)$/);
   assert.notEqual(a, b);
-  assert.equal(suggestionCause({ kind: 'task', change: 'Fix the Gate 2' }), 'suggestion:task-fix-the-gate-n');
+  assert.equal(suggestionCause({ kind: 'task', change: 'Fix the Gate 2' }),
+    `suggestion:task-fix-the-gate-n:${crypto.createHash('sha256').update(JSON.stringify(['task', 'Fix the Gate 2'])).digest('hex')}`);
   assert.equal(lessonText({ kind: 'task', change: 'do it', evidence: 'e', step: 'plan' }, 'run-1'),
     'Suggestion (task) from step plan at run run-1: do it. Evidence: e.');
 });
@@ -325,4 +327,19 @@ test('a task item whose change begins with options is filed and noted through th
     assert.equal(fs.readFileSync(path.join(tasksDir, file), 'utf8'), text, `${file} changed`);
   }
   assert.ok(!after.some((f) => /^bogus/i.test(f)));
+});
+
+test('distinct suggestions with colliding normalized causes file separate real ideas', () => {
+  const { project } = setup(1);
+  const runner = (args) => task(project, args, { cli: true });
+  const changes = ['Fix step 1', 'Fix step 2', `${'a'.repeat(130)} first`, `${'a'.repeat(130)} second`];
+  for (const pair of [changes.slice(0, 2), changes.slice(2)]) {
+    const artifacts = artifactsOf({ plan: pair.map((change) => ({ kind: 'harness', change, evidence: 'plan' })) });
+    const out = fileSuggestions(project, recordOf(artifacts), { runTask: runner });
+    assert.equal(out.filed, 2);
+    assert.equal(out.failed, 0);
+    assert.deepEqual(out.alreadyOpen, []);
+    const second = fileSuggestions(project, recordOf(artifactsOf({ plan: pair.map((change) => ({ kind: 'harness', change, evidence: 'plan' })) })), { runTask: runner });
+    assert.equal(second.alreadyOpen.length, 2);
+  }
 });

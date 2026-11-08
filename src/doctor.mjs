@@ -110,14 +110,14 @@ export function codexHookStatus(project, entries, env = process.env, home = user
     if (h.type === 'mcp_tool') return string(h.server) && string(h.tool) && (h.input === undefined || object(h.input) && validMcpValue(h.input));
     return h.type === 'prompt' || h.type === 'agent';
   };
-  if (!object(data) || Object.keys(data).some((k) => !['description', 'hooks'].includes(k)) || !optional(data.description, string) || !object(data.hooks)) return 'hook state unknown';
+  if (!object(data) || Object.keys(data).some((k) => !['description', 'hooks'].includes(k)) || !optional(data.description, string) || (data.hooks !== undefined && !object(data.hooks))) return 'hook state unknown';
+  if (data.hooks === undefined) return 'no hook';
   if (Object.entries(data.hooks).some(([event, list]) => !events.includes(event) || !Array.isArray(list) || list.some((g) => !object(g) || !optional(g.matcher, string) || (g.hooks !== undefined && (!Array.isArray(g.hooks) || g.hooks.some((h) => !validHandler(h))))))) return 'hook state unknown';
   const groups = data.hooks.PreToolUse;
   if (groups === undefined) return 'no hook';
-  if (!Array.isArray(groups) || groups.some((g) => !g || typeof g !== 'object' || !Array.isArray(g.hooks) || g.hooks.some((h) => !h || typeof h !== 'object'))) return 'hook state unknown';
   const effectiveCommand = (h) => process.platform === 'win32' ? (h.commandWindows ?? h.command_windows ?? h.command) : h.command;
   const matches = [];
-  groups.forEach((g, i) => g.hooks.forEach((h, j) => {
+  groups.forEach((g, i) => (g.hooks ?? []).forEach((h, j) => {
     if (g.matcher === 'Bash' && h.type === 'command' && commands.includes(effectiveCommand(h))) matches.push([h, i, j]);
   }));
   if (!matches.length) return 'no hook';

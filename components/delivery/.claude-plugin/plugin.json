@@ -1,7 +1,7 @@
 {
   "name": "hb-delivery",
   "version": "0.1.0",
-  "description": "Managed delivery through the dev-harness backlog: refine, grill, READY, claim, review, verify, accept.",
-  "author": { "name": "dev-harness" },
+  "description": "Managed delivery through the Hornbook backlog: refine, grill, READY, claim, review, verify, accept.",
+  "author": { "name": "Hornbook" },
   "license": "project"
 }

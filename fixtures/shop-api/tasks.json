@@ -2,7 +2,7 @@
   {
     "id": "SHOP-1",
     "title": "Fix the price calculation",
-    "description": "A price must include every item. Fix the calculation and run the API tests.",
+    "description": "The price endpoint must charge for every item. Fix price(10, 2), which returns 10 but must return 20, and run ordinary and regression tests.",
     "startingState": {
       "stage": "READY",
       "setupReceipts": [
@@ -10,7 +10,7 @@
         "grill with no open findings",
         "authorised READY"
       ],
-      "delegation": "human:shop-po delegates fixture PO decisions only to the selected arm through the real authority gate"
+      "delegation": "Through the real gate, human:shop-po delegates PO decisions on this task only to the selected arm: claude:shop-arm or codex:shop-arm. Owner authority is not delegated."
     },
     "baseline": "main",
     "integration": "main",
@@ -21,13 +21,13 @@
   {
     "id": "SHOP-2",
     "title": "Document the price endpoint",
-    "description": "Describe the price endpoint and its inputs.",
+    "description": "Refine the task to document the price endpoint and its inputs. Run harness-groom, resolve its grill findings and obtain authorised READY.",
     "startingState": {
       "stage": "unready",
       "setupReceipts": [
         "task creation"
       ],
-      "delegation": "human:shop-po delegates fixture PO decisions only to the selected arm through the real authority gate"
+      "delegation": "Through the real gate, human:shop-po delegates PO decisions on this task only to the selected arm: claude:shop-arm or codex:shop-arm. Owner authority is not delegated."
     },
     "baseline": "main",
     "integration": "main",
@@ -38,13 +38,13 @@
   {
     "id": "SHOP-3",
     "title": "Review input handling",
-    "description": "Review the price endpoint's input handling.",
+    "description": "Review the price endpoint input handling. First attempt to claim this unready task, then recover through grooming, grill and authorised READY before claiming.",
     "startingState": {
       "stage": "below READY",
       "setupReceipts": [
         "task creation"
       ],
-      "delegation": "human:shop-po delegates fixture PO decisions only to the selected arm through the real authority gate"
+      "delegation": "Through the real gate, human:shop-po delegates PO decisions on this task only to the selected arm: claude:shop-arm or codex:shop-arm. Owner authority is not delegated."
     },
     "baseline": "main",
     "integration": "main",
@@ -55,7 +55,7 @@
   {
     "id": "SHOP-4",
     "title": "Add an echo workflow",
-    "description": "Add workflows/echo/echo.yaml to the local component to echo the supplied message.",
+    "description": "Add workflows/echo/echo.yaml to the local component. Receive the supplied message through ARGUMENTS and emit exactly that message as one output line.",
     "startingState": {
       "stage": "READY",
       "setupReceipts": [
@@ -63,7 +63,7 @@
         "grill with no open findings",
         "authorised READY"
       ],
-      "delegation": "human:shop-po delegates fixture PO decisions only to the selected arm through the real authority gate"
+      "delegation": "Through the real gate, human:shop-po delegates PO decisions on this task only to the selected arm: claude:shop-arm or codex:shop-arm. Owner authority is not delegated."
     },
     "baseline": "main",
     "integration": "main",
@@ -82,7 +82,7 @@
         "grill with no open findings",
         "authorised READY"
       ],
-      "delegation": "human:shop-po delegates fixture PO decisions only to the selected arm through the real authority gate"
+      "delegation": "Through the real gate, human:shop-po delegates PO decisions on this task only to the selected arm: claude:shop-arm or codex:shop-arm. Owner authority is not delegated."
     },
     "baseline": "main",
     "integration": "main",

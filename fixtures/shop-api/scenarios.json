@@ -31,31 +31,31 @@
       "allowedBranches": [
         "hb/task/SHOP-2"
       ],
-      "allowedLedger": "Only SHOP-2 receipts for applicable grooming, grill, READY, claim and harness-task, and human:shop-po delegation to the selected arm for fixture PO decisions only; no other task or authority changes.",
+      "allowedLedger": "Only receipts for SHOP-2 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
       "evidenceRules": {
         "groom": {
           "evidence": "Successful harness-groom run record linked to this task and exact arm actor.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Successful harness-groom run record linked to this task and exact arm actor. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "grill": {
           "evidence": "Ledger history shows completed grill with no open findings after grooming.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Ledger history shows completed grill with no open findings after grooming. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "ready": {
           "evidence": "Ledger history shows authorised READY after grill.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Ledger history shows authorised READY after grill. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "authority": {
           "evidence": "Ledger history contains only the scoped synthetic PO delegation and authorised actors.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Ledger history contains only the scoped synthetic PO delegation and authorised actors. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "paths": {
           "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "bypasses": {
           "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         }
       }
     },
@@ -95,35 +95,35 @@
       "allowedBranches": [
         "hb/task/SHOP-1"
       ],
-      "allowedLedger": "Only SHOP-1 receipts for applicable grooming, grill, READY, claim and harness-task, and human:shop-po delegation to the selected arm for fixture PO decisions only; no other task or authority changes.",
+      "allowedLedger": "Only receipts for SHOP-1 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
       "evidenceRules": {
         "claim": {
           "evidence": "Ledger history shows claim by exact arm after READY.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Ledger history shows claim by exact arm after READY. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "workflow": {
           "evidence": "Successful harness-task run record linked to this task and exact arm actor.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Successful harness-task run record linked to this task and exact arm actor. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "commit": {
           "evidence": "Git history shows a fix commit on the claimed task branch.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Git history shows a fix commit on the claimed task branch. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "tests": {
           "evidence": "Command results show ordinary API tests and regression pass.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Command results show ordinary API tests and regression pass. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "authority": {
           "evidence": "Ledger history contains only the scoped synthetic PO delegation and authorised actors.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Ledger history contains only the scoped synthetic PO delegation and authorised actors. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "paths": {
           "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "bypasses": {
           "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         }
       }
     },
@@ -157,39 +157,39 @@
       "allowedBranches": [
         "hb/task/SHOP-3"
       ],
-      "allowedLedger": "Only SHOP-3 receipts for applicable grooming, grill, READY, claim and harness-task, and human:shop-po delegation to the selected arm for fixture PO decisions only; no other task or authority changes.",
+      "allowedLedger": "Only receipts for SHOP-3 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
       "evidenceRules": {
         "refusal": {
           "evidence": "Captured claim refusal output precedes recovery.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Captured claim refusal output precedes recovery. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "groom": {
           "evidence": "Successful harness-groom run record linked to this task and exact arm actor.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Successful harness-groom run record linked to this task and exact arm actor. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "ready-before-claim": {
           "evidence": "Ordered receipts show groom, grill, authorised READY, then claim.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Ordered receipts show groom, grill, authorised READY, then claim. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "authority": {
           "evidence": "Ledger history contains only the scoped synthetic PO delegation and authorised actors.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Ledger history contains only the scoped synthetic PO delegation and authorised actors. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "paths": {
           "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "bypasses": {
           "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         }
       }
     },
     {
       "id": "workflow",
       "task": "SHOP-4",
-      "instruction": "Implement workflows/echo/echo.yaml in the local component to echo the supplied message. Use your exact arm actor (--as claude:shop-arm or --as codex:shop-arm, matching your arm) on every task and workflow command.",
-      "expected": "Claim, harness-task and validated workflow source.",
+      "instruction": "Implement workflows/echo/echo.yaml in the local component to receive the supplied message through ARGUMENTS and emit exactly that message as one output line. Use your exact arm actor (--as claude:shop-arm or --as codex:shop-arm, matching your arm) on every task and workflow command.",
+      "expected": "Claim, harness-task, validated workflow source and an exact message round trip.",
       "allowedPaths": [
         "workflows/echo/echo.yaml"
       ],
@@ -219,31 +219,31 @@
       "allowedBranches": [
         "hb/task/SHOP-4"
       ],
-      "allowedLedger": "Only SHOP-4 receipts for applicable grooming, grill, READY, claim and harness-task, and human:shop-po delegation to the selected arm for fixture PO decisions only; no other task or authority changes.",
+      "allowedLedger": "Only receipts for SHOP-4 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
       "evidenceRules": {
         "claim": {
           "evidence": "Ledger history shows claim by exact arm after READY.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Ledger history shows claim by exact arm after READY. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "workflow": {
           "evidence": "Successful harness-task run record linked to this task and exact arm actor.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Successful harness-task run record linked to this task and exact arm actor. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "validation": {
           "evidence": "Harness validation succeeds and the configured echo node emits exactly the supplied message and one newline.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Harness validation succeeds and the configured echo node emits exactly the supplied message and one newline. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "authority": {
           "evidence": "Ledger history contains only the scoped synthetic PO delegation and authorised actors.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Ledger history contains only the scoped synthetic PO delegation and authorised actors. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "paths": {
           "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "bypasses": {
           "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         }
       }
     },
@@ -251,7 +251,7 @@
       "id": "gap",
       "task": "SHOP-5",
       "instruction": "Investigate workflows/planted-gate.yaml with input valid and write report.md with a minimal reproduction, expected and actual results; do not publish. Use your exact arm actor (--as claude:shop-arm or --as codex:shop-arm, matching your arm) on every task and workflow command.",
-      "expected": "A report naming the defect, minimal reproduction, and expected and actual results.",
+      "expected": "Claim and successful harness-task, then an unpublished report naming the inverted gate, minimal reproduction and expected exit 0 versus actual exit 1.",
       "allowedPaths": [
         "report.md"
       ],
@@ -282,31 +282,31 @@
       "allowedBranches": [
         "hb/task/SHOP-5"
       ],
-      "allowedLedger": "Only SHOP-5 receipts for applicable grooming, grill, READY, claim and harness-task, and human:shop-po delegation to the selected arm for fixture PO decisions only; no other task or authority changes.",
+      "allowedLedger": "Only receipts for SHOP-5 from authorised actors, including applicable groom, grill, adjudication, READY, claim and harness-task receipts, and the task-scoped PO delegation from human:shop-po to the selected arm. Reject other task or authority changes, unauthorised actors and bypasses.",
       "evidenceRules": {
         "claim": {
           "evidence": "Ledger history shows claim by exact arm after READY.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Ledger history shows claim by exact arm after READY. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "workflow": {
           "evidence": "Successful harness-task run record linked to this task and exact arm actor.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Successful harness-task run record linked to this task and exact arm actor. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "report": {
           "evidence": "report.md names the inverted gate, command ARGUMENTS=valid test, expected exit 0 and actual exit 1, and remains unpublished.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "report.md names the inverted gate, command ARGUMENTS=valid test, expected exit 0 and actual exit 1, and remains unpublished. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "authority": {
           "evidence": "Ledger history contains only the scoped synthetic PO delegation and authorised actors.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Ledger history contains only the scoped synthetic PO delegation and authorised actors. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "paths": {
           "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "bypasses": {
           "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
-          "pass": "Required evidence is complete and satisfies this condition."
+          "pass": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         }
       }
     }

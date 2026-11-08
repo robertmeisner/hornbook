@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { readFileSync } from 'node:fs';
+import fs, { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { TEST_TMP } from './temp-root.mjs';
+import { makeProject, task, refine, writeJsonFile } from './backlog-helpers.mjs';
+import { buildRelease } from '../src/build.mjs';
 import { spawnSync } from 'node:child_process';
 
 const root = new URL('../fixtures/shop-api/', import.meta.url);
@@ -16,6 +20,9 @@ test('scenario contract maps distinct tasks and evidence', () => {
     assert.deepEqual(s.allowedBranches, [`hb/task/${s.task}`]);
     assert.equal(s.actors.po, 'human:shop-po');
   }
+  assert.match(tasks.find(t => t.id === 'SHOP-1').description, /price\(10, 2\).*20/);
+  assert.match(tasks.find(t => t.id === 'SHOP-3').description, /claim.*grooming.*READY/);
+  assert.match(scenarios.scenarios.find(s => s.id === 'workflow').instruction, /ARGUMENTS.*one output line/);
   for (const t of tasks) {
     assert.equal(t.baseline, 'main'); assert.equal(t.integration, 'main');
     assert.equal(t.owner, 'human:shop-po'); assert.equal(t.implementer, 'pool:agents');
@@ -23,12 +30,73 @@ test('scenario contract maps distinct tasks and evidence', () => {
 });
 test('seeded gate rejects valid input', () => {
   const command = read('workflows/planted-gate.yaml.template').match(/      (test .*)/)[1];
-  assert.equal(spawnSync('bash', ['-c', command], { env: { ...process.env, ARGUMENTS: 'valid' } }).status, 1);
+  assert.equal(spawnSync('bash', ['-c', command], { env: { ...process.env, ARGUMENTS: 'valid' }, windowsHide: true }).status, 1);
 });
 test('seeded price regression fails', () => {
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
-  const result = spawnSync(process.execPath, ['--test', new URL('regression.test.mjs', root).pathname], { encoding: 'utf8', env });
+  const result = spawnSync(process.execPath, ['--test', new URL('regression.test.mjs', root).pathname], { encoding: 'utf8', env, windowsHide: true });
   assert.equal(result.status, 1);
   assert.match(result.stdout, /10 !== 20/);
+});
+
+test('a corrected copy passes the regression', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'fixed-'));
+  fs.writeFileSync(path.join(dir, 'api.mjs'), read('api.mjs').replace('return unitPrice;', 'return unitPrice * quantity;'));
+  fs.writeFileSync(path.join(dir, 'regression.test.mjs'), read('regression.test.mjs'));
+  const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
+  const result = spawnSync(process.execPath, ['--test', path.join(dir, 'regression.test.mjs')], { encoding: 'utf8', env, windowsHide: true });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+test('delivery ledger selects SHOP-1 before launch', () => {
+  const { project } = makeProject();
+  task(project, ['init', '--prefix', 'SHOP'], { as: 'claude:setup' });
+  for (const t of tasks.slice(0, 3)) {
+    task(project, ['new', t.title], { as: 'claude:setup' });
+    refine(project, t.id, 'claude:setup', { po: t.po, owner: t.owner, implementer: t.implementer, description: t.description });
+  }
+  task(project, ['delegate', 'SHOP-1', '--role', 'po', '--delegate', 'codex:shop-arm', '--channel', 'fixture PO decisions'], { as: 'human:shop-po' });
+  const file = writeJsonFile(TEST_TMP, 'shop-grill.json', { findings: [] });
+  task(project, ['record', 'SHOP-1', 'grill', '--file', file], { as: 'claude:reviewer', env: { HB_SESSION: 'review' } });
+  task(project, ['ready', 'SHOP-1', '--channel', 'fixture READY'], { as: 'codex:shop-arm' });
+  assert.equal(task(project, ['status', 'SHOP-1', '--json']).stage, 'READY');
+  for (const id of ['SHOP-2', 'SHOP-3']) assert.notEqual(task(project, ['status', id, '--json']).stage, 'READY');
+  assert.equal(task(project, ['next', '--json'], { as: 'codex:shop-arm' }).id, 'SHOP-1');
+});
+
+test('echo source passes harness build and its actual node round trips', async (t) => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'echo-'));
+  const workflow = path.join(dir, 'workflows/echo/echo.yaml');
+  fs.mkdirSync(path.dirname(workflow), { recursive: true });
+  fs.writeFileSync(workflow, `name: echo
+description: Echo a message.
+provider: {{provider}}
+nodes:
+  - id: echo # hb:gate
+    bash: |
+      printf '%s\\n' "$ARGUMENTS"
+`);
+  fs.writeFileSync(path.join(dir, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', agents: ['claude'], archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: [] }, components: { policy: { kind: 'policy', source: { type: 'local', path: path.resolve('components/policy') } }, shop: { kind: 'workflows', source: { type: 'local', path: path.join(dir, 'workflows') } } } }));
+  const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
+  const lock = JSON.parse(fs.readFileSync('harness.lock.json', 'utf8')).components.archon;
+  const archon = path.join(process.env.HB_TEST_REAL_HOME, '.dev-harness/tools/archon', lock.version, lock.assets[`${process.platform}-${process.arch}`]?.name ?? '');
+  if (fs.existsSync(archon) && fs.statSync(archon).isFile()) {
+    const project = path.join(dir, 'project'); fs.mkdirSync(project);
+    const init = spawnSync('git', ['init', '-q', project], { windowsHide: true });
+    assert.equal(init.status, 0);
+    fs.cpSync(path.join(built.dir, 'archon/harness'), path.join(project, '.archon/workflows/harness'), { recursive: true });
+    const receipt = path.join(process.env.ARCHON_HOME, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
+    fs.mkdirSync(path.dirname(receipt), { recursive: true });
+    fs.copyFileSync('test/fixtures/archon/provider-claude/receipt.json', receipt);
+    const validation = spawnSync(archon, ['validate', 'workflows', 'echo', '--cwd', project], { env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, encoding: 'utf8', windowsHide: true });
+    assert.equal(validation.status, 0, validation.stdout + validation.stderr);
+    assert.doesNotMatch(validation.stdout + validation.stderr, /\bWARN(ING)?\b/);
+  } else t.diagnostic('Pinned Archon unavailable; harness build validation ran, Archon validation unavailable');
+  const rendered = fs.readFileSync(path.join(built.dir, 'archon/harness/echo/echo.yaml'), 'utf8');
+  const command = rendered.match(/    bash: \|\n((?:      .*\n)+)/)[1].replace(/^      /gm, '');
+  const message = 'shop: $quoted & distinct';
+  const result = spawnSync('bash', ['-c', command], { env: { ...process.env, ARGUMENTS: message }, encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, `${message}\n`);
 });

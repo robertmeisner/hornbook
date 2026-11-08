@@ -150,6 +150,8 @@ hb uninstall
 
 `hb rollback` needs the earlier release in `.harness/releases`. In a fresh clone, go back through git history instead.
 
+`hb doctor`, `hb apply` and `hb init` end with a `Next steps` list when the project is missing something it needs. Each item says what is missing, why the project needs it, who does it (`you` for a person at the machine, `agent` for an agent), the exact command, and how to check it worked. `hb doctor --json` carries the list as `nextSteps` with a `nextStepsNote` string or `null`; `hb apply` and `hb init` print the list on stderr and add the two fields to their JSON.
+
 `hb guide` prints the agent guide of the active release: its map of this installation (release, components, workflows, checks, commands and roles), the route for improving the harness, and the recovery steps for a refused gate or a blocked run. Every build also ships that guide as the generated `hb-guide` skill for Claude Code and Codex, so agents load it before they work. `hb guide` exits 1 and names the missing step when no release is active or the release has no guide.
 
 Every workflow run leaves a branch and a worktree behind. To see what can go, and then remove it:

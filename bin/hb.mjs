@@ -7,7 +7,7 @@ import { stepTable } from '../src/costs.mjs';
 import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
-import { doctor, printDoctor } from '../src/doctor.mjs';
+import { doctor, nextSteps, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { spawnSync } from 'node:child_process';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
@@ -92,6 +92,7 @@ const { values: opts, positionals } = parseArgs({
 const [cmd, ...args] = positionals;
 const project = path.resolve(opts.project ?? '.');
 const show = (o) => console.log(JSON.stringify(o, null, 2));
+const toStderr = (line) => console.error(line);
 
 // Strict ISO 8601 for hb report's clocks: the written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
@@ -114,11 +115,19 @@ function isoTime(flag, value) {
 }
 
 const commands = {
-  init: () => show(initProject(project, { localRemote: opts['local-remote'] })),
+  init: () => {
+    const result = initProject(project, { localRemote: opts['local-remote'] });
+    const { items, note } = nextSteps(project, { manifestOnly: true });
+    show({ ...result, nextSteps: items, nextStepsNote: note });
+    printNextSteps(items, note, toStderr);
+  },
   async apply() {
     if (!exists(path.join(project, 'harness.json'))) initProject(project, {});
     const built = await buildRelease(project);
-    show({ ...install(project, built.dir, { force: opts.force }), backlog: adoptBacklog(project) });
+    const result = { ...install(project, built.dir, { force: opts.force }), backlog: adoptBacklog(project) };
+    const { items, note } = nextSteps(project);
+    show({ ...result, nextSteps: items, nextStepsNote: note });
+    printNextSteps(items, note, toStderr);
   },
   async build() {
     const b = await buildRelease(project, { bump: opts.bump });

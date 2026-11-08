@@ -427,3 +427,12 @@ test('inventory refuses attributable Codex spend without budget evidence', () =>
   assert.equal(result.usage[0].usd, null);
   assert.ok(result.reasons.includes('missing budget evidence'));
 });
+
+
+test('sandbox setup baseline retains untracked hashes and detects subsequent changes', () => {
+  const file = { path: '.harness/build/file', type: 'file', hash: 'abc' };
+  const snapshot = { files: [file], branches: [], ledger: [], index: '', diff: '' };
+  assert.deepEqual(retainSnapshot(snapshot, [], {}, snapshot.files).reasons, []);
+  assert.equal(retainSnapshot(snapshot, [], {}, snapshot.files).snapshot.files[0].hash, 'abc');
+  assert.ok(retainSnapshot({ ...snapshot, files: [{ ...file, hash: 'def' }] }, [], {}, snapshot.files).reasons.length);
+});

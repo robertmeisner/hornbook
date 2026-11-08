@@ -44,7 +44,8 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, log, timing,
   };
   const fd = fs.openSync(log, 'a');
-  const child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env: prep.env, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
+  // The supervisor's own queries keep the person's GIT_CONFIG_GLOBAL; only its run child gets the harness (runEnvOf).
+  const child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env: { ...prep.env, HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig }, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
   fs.closeSync(fd);
   let exit = null;
   child.on('exit', (code, signal) => { exit = { code, signal }; });
@@ -102,6 +103,12 @@ function readAsync(bin, args, env, timeout) {
   });
 }
 
+// The environment of the run child: GIT_CONFIG_GLOBAL is the harness the launch named, and the helper name is dropped.
+export function runEnvOf(env) {
+  const { HB_RUN_GIT_CONFIG_GLOBAL: gitConfig, ...rest } = env;
+  return gitConfig ? { ...rest, GIT_CONFIG_GLOBAL: gitConfig } : rest;
+}
+
 const readStdin = () => new Promise((resolve, reject) => {
   let text = '';
   process.stdin.setEncoding('utf8');
@@ -116,7 +123,8 @@ export async function supervise() {
   const spec = JSON.parse(await readStdin());
   const { project, bin, token, launch, workflow, args, log, limits, dayBefore, ledgerBefore, timing } = spec;
   const out = (text) => fs.writeSync(1, text);
-  const env = process.env;
+  const env = runEnvOf(process.env);
+  delete process.env.HB_RUN_GIT_CONFIG_GLOBAL;
   const plain = archonEnv();
   let runId = null;
   let limited = null;

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runMessage } from '../components/backlog/lib/format.mjs';
+import { harnessGitConfig, personalFiles, precheck } from './archon-gitconfig.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { capStop, dayRefusal, daySpend, overLimit, releaseLimits, runSpend } from './limits.mjs';
@@ -485,6 +486,8 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   let pre;
   try {
     pre = preflightRun(project, workflow, message, { noWorktree, task, actor });
+    // Refused before any Archon process starts: a personal file that Archon's harness would copy would break Git's reads.
+    precheck(personalFiles(process.env));
   } catch (err) {
     const r = recordRefusal(project, err, { workflow, task, runTask: filer(project) });
     if (r.line) console.error(r.line);
@@ -503,12 +506,13 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   const dayBefore = daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
+  const gitConfig = harnessGitConfig(process.env);
   // The branch name ends in digits (clean recognises it) and differs for two launches in one millisecond by process id.
   const where = noWorktree ? ['--no-worktree'] : ['--branch', branch ?? branchName(workflow), '--base', pre.base];
   // Workflow nodes only read this project's backlog; the task script refuses writes to the ledger HB_READONLY names.
   const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
   return {
-    message: pre.message, integration: pre.integration, bin, plain, env: runChildEnv(env, origin, pre.integration),
+    message: pre.message, integration: pre.integration, bin, plain, env: runChildEnv(env, origin, pre.integration), gitConfig,
     limits, dayBefore, where, before, ledgerBefore: ledgerTip(project),
   };
 }
@@ -516,7 +520,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
 export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, signals = process, queryTimeout = 60000, pollMs = 15000, lock } = {}) {
   const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, queryTimeout });
   if (prep.noWork) return prep.noWork;
-  const { bin, plain, env, limits, dayBefore, where, before, ledgerBefore } = prep;
+  const { bin, plain, env, gitConfig, limits, dayBefore, where, before, ledgerBefore } = prep;
   const log = path.join(project, '.harness', `last-run-${process.pid}.log`);
   let runId = null;
   let stop = null;
@@ -526,7 +530,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   let code;
   try {
     code = await new Promise((resolve, reject) => {
-      const child = spawn(bin, ['workflow', 'run', workflow, ...where, prep.message], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
+      const child = spawn(bin, ['workflow', 'run', workflow, ...where, prep.message], { cwd: project, env: { ...env, GIT_CONFIG_GLOBAL: gitConfig }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
       const out = fs.createWriteStream(log);
       const carry = { stdout: '', stderr: '' };
       const tail = (name) => (d) => {

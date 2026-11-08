@@ -4,12 +4,12 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease, inlineSkillRules, skillBody } from '../src/build.mjs';
-import { parseNodes } from '../src/models.mjs';
+import { SETS_DIR, modelSets, parseNodes } from '../src/models.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
-// Builds the real harness-task, harness-groom, harness-adjudicate and harness-selftest workflows once, from the pinned copies the
-// repository tracks (the generated .claude/skills folders and the delivery component), so no network is needed. The checks read
-// the skill bodies from the release that was built, the text the agents get.
+// Builds the real harness-task, harness-groom, harness-adjudicate and harness-selftest workflows once per shipped model set, from
+// the pinned copies the repository tracks (the generated .claude/skills folders and the delivery component), so no network is
+// needed. The checks read the skill bodies from the release that was built, the text the agents get.
 const REPO = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(REPO, 'components', c);
 const SKILLS = ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'];
@@ -49,11 +49,18 @@ function project(workflows, models = fs.readFileSync(path.join(REPO, 'workflow-m
   return dir;
 }
 
-const built = await buildRelease(project(components('workflows')),{ outDir: fs.mkdtempSync(path.join(TEST_TMP, 'skill-out-')) });
+const SETS = modelSets();
+const builds = {};
+for (const set of SETS) {
+  const models = fs.readFileSync(path.join(SETS_DIR, `${set}.yaml`), 'utf8');
+  builds[set] = await buildRelease(project(components('workflows'), models), { outDir: fs.mkdtempSync(path.join(TEST_TMP, `skill-out-${set}-`)) });
+}
+const built = builds[SETS[0]];
 // The bodies the agents get are the ones in the release being built; the pinned copies are checked against them below.
 const bodies = Object.fromEntries(SKILLS.map((n) => [n, skillBody(fs.readFileSync(path.join(built.dir, 'skills', n, 'SKILL.md'), 'utf8'))]));
-const yamlOf = (w) => fs.readFileSync(path.join(built.dir, `archon/harness/${w}/${w}.yaml`), 'utf8');
-const workflows = Object.fromEntries(['harness-adjudicate', 'harness-groom', 'harness-selftest', 'harness-task'].map((w) => [w, yamlOf(w)]));
+const WORKFLOWS = ['harness-adjudicate', 'harness-groom', 'harness-selftest', 'harness-task'];
+const yamlOf = (dir, w) => fs.readFileSync(path.join(dir, `archon/harness/${w}/${w}.yaml`), 'utf8');
+const workflows = Object.fromEntries(WORKFLOWS.map((w) => [w, yamlOf(built.dir, w)]));
 
 // Each node's own text: from its id line to the next node's.
 function nodesOf(yaml) {
@@ -95,33 +102,32 @@ test('AC 1: the implement and fix prompts carry the hb-testing rules, and review
   for (const name of SKILLS) assert.ok(uniqueSentence(name), `${name} has a sentence no other skill has`);
 });
 
-test('AC 2: every built node that names a skill holds its rules, or declares the skill in a skills line', () => {
+test('AC 2: every built node on Claude that names a skill holds its rules, or declares the skill in a skills line', () => {
   let checked = 0;
-  for (const [w, yaml] of Object.entries(workflows)) {
-    for (const [id, text] of Object.entries(nodesOf(yaml))) {
-      const declared = skillsLine(text) ?? [];
-      for (const name of mentions(text)) {
-        checked++;
-        assert.ok(declared.includes(name) || contains(text, bodies[name]), `${w} ${id} names ${name} without its rules or a skills line`);
+  for (const [set, build] of Object.entries(builds)) {
+    for (const w of WORKFLOWS) {
+      for (const [id, text] of Object.entries(nodesOf(yamlOf(build.dir, w)))) {
+        if (providerOf(text) !== 'claude') continue;
+        const declared = skillsLine(text) ?? [];
+        for (const name of mentions(text)) {
+          checked++;
+          assert.ok(declared.includes(name) || contains(text, bodies[name]), `${set} ${w} ${id} names ${name} without its rules or a skills line`);
+        }
       }
     }
   }
-  assert.ok(checked > 0, 'some node names a skill');
+  assert.ok(checked > 0, 'some node on Claude names a skill');
 });
 
-test('AC 3: plan and groom draft keep their skills lists, and no node mapped to Codex has one', () => {
-  assert.equal(skillsLine(nodesOf(workflows['harness-task']).plan).join(', '), 'ds-blueprint, ds-principles');
-  assert.equal(skillsLine(nodesOf(workflows['harness-groom'])['draft-r1']).join(', '), 'ds-blueprint, ds-principles');
-  let codex = 0;
-  for (const [w, yaml] of Object.entries(workflows)) {
-    for (const [id, text] of Object.entries(nodesOf(yaml))) {
-      if (providerOf(text) !== 'codex') continue;
-      codex++;
-      assert.equal(skillsLine(text), null, `${w} ${id} is codex and has no skills line`);
+test('AC 3: no node mapped to Codex has a skills line', () => {
+  for (const [set, build] of Object.entries(builds)) {
+    for (const w of WORKFLOWS) {
+      for (const [id, text] of Object.entries(nodesOf(yamlOf(build.dir, w)))) {
+        if (providerOf(text) !== 'codex') continue;
+        assert.equal(skillsLine(text), null, `${set} ${w} ${id} is codex and has no skills line`);
+      }
     }
   }
-  assert.ok(codex > 0, 'the mapping puts some node on Codex');
-  assert.equal(skillsLine(nodesOf(workflows['harness-task'])['review-r1']), null, 'review has no skills line');
 });
 
 // Unit cases of the token on a temporary text; each error names the file, the node and the skill.

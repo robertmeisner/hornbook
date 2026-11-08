@@ -239,17 +239,19 @@ export function runOfflineTrial(options, data, fixtures) {
     const fixture = fixtures.rows?.[`${scenario}:${arm}`];
     if (stopped) { row.reasons.push('trial stopped before row'); continue; }
     if (!fixture) { row.reasons.push('missing offline fixture'); stopped = true; continue; }
-    const snapshots = {};
+    const snapshots = {}, snapshotComplete = {};
     for (const name of Object.keys(row.snapshots)) {
       if (!fixture.snapshots?.[name]) { row.reasons.push(`missing ${name} snapshot`); continue; }
       const retained = retainSnapshot(fixture.snapshots[name], secrets, env);
       row.reasons.push(...retained.reasons);
+      snapshotComplete[name] = retained.reasons.length === 0;
       const file = `row-${index}-${name}.json`;
       fs.writeFileSync(path.join(options.output, file), JSON.stringify(retained.snapshot));
       row.snapshots[name] = file;
       snapshots[name] = fixture.snapshots[name];
     }
-    if (snapshots.parent_before && snapshots.parent_after) row.parent_changed = JSON.stringify(snapshots.parent_before) !== JSON.stringify(snapshots.parent_after);
+    if (snapshotComplete.parent_before && snapshotComplete.parent_after) row.parent_changed = JSON.stringify(snapshots.parent_before) !== JSON.stringify(snapshots.parent_after);
+    else row.reasons.push('parent snapshot incomplete');
     const observed = simulateTree(fixture.actions ?? [], { usd, turns });
     usd -= observed.spent; turns -= observed.turns;
     row.reasons.push(...observed.reasons);

@@ -147,7 +147,7 @@ export function reconcileStream(provider, text, launchId, source, budgetUsd = nu
   for (const line of text.split('\n').filter(Boolean)) {
     try { events.push(JSON.parse(line)); } catch { reasons.push('malformed provider event'); }
   }
-  let session = null, terminal = 0, turns = 0, input = 0, output = 0, usd = null;
+  let session = null, terminal = 0, turns = 0, input = 0, output = 0, usd = null, threads = 0, turnOpen = false;
   let usageKnown = false;
   const setSession = id => {
     if (typeof id !== 'string' || !id) reasons.push('missing session id');
@@ -159,6 +159,7 @@ export function reconcileStream(provider, text, launchId, source, budgetUsd = nu
     if (!event || typeof event !== 'object' || Array.isArray(event)) { reasons.push('invalid provider event'); continue; }
     if (provider === 'claude') {
       if (event.session_id !== undefined) setSession(event.session_id);
+      if (terminal) reasons.push('event after result');
       if (event.type === 'assistant') turns++;
       else if (event.type === 'result') {
         terminal++;
@@ -167,18 +168,24 @@ export function reconcileStream(provider, text, launchId, source, budgetUsd = nu
         } else reasons.push('missing result usage');
       } else if (!['system', 'user', 'stream_event', 'rate_limit_event'].includes(event.type)) reasons.push('unsupported provider event');
     } else if (provider === 'codex') {
-      if (event.type === 'thread.started') setSession(event.thread_id);
-      else if (event.type === 'turn.completed') {
+      if (event.type === 'thread.started') { threads++; setSession(event.thread_id); }
+      else if (event.type === 'turn.started') {
+        if (turnOpen) reasons.push('duplicate turn start');
+        turnOpen = true;
+      } else if (event.type === 'turn.completed') {
+        if (!turnOpen) reasons.push('unlinked completed turn');
+        turnOpen = false;
         turns++;
         if (number(event.usage?.input_tokens) && number(event.usage?.output_tokens)) {
           input += event.usage.input_tokens; output += event.usage.output_tokens; usageKnown = true;
         } else reasons.push('missing turn usage');
-      } else if (!['turn.started', 'item.started', 'item.updated', 'item.completed'].includes(event.type)) reasons.push('unsupported provider event');
+      } else if (!['item.started', 'item.updated', 'item.completed'].includes(event.type)) reasons.push('unsupported provider event');
     } else reasons.push('unknown provider');
   }
   if (!session) reasons.push('missing session id');
   if (provider === 'claude' && terminal !== 1) reasons.push('missing or duplicate result');
-  if (provider === 'codex' && !turns) reasons.push('missing completed turn');
+  if (provider === 'codex' && (!turns || turnOpen)) reasons.push('missing completed turn');
+  if (provider === 'codex' && threads !== 1) reasons.push('missing or duplicate thread start');
   if (provider === 'codex' && budgetUsd !== null) {
     if (number(budgetUsd)) usd = budgetUsd; else reasons.push('invalid budget usage');
   }

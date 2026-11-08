@@ -125,14 +125,15 @@ const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);
 function toRecordOf({ project, listing, listErr, backlog, client }) {
   const out = [];
   if (!listErr) {
-    // A receipt names a run, or a counting runs.jsonl line does; either way the run must not be offered again.
-    const named = new Set(Array.isArray(backlog.runs) ? backlog.runs.map((r) => r.run) : []);
+    const receipts = Array.isArray(backlog.runs) ? backlog.runs : [];
+    const named = new Set(receipts.map((r) => r.run));
+    const confirmed = new Set(receipts.filter((r) => r.type === 'adjudication').map((r) => r.run));
     const checked = checkedRuns(project);
     for (const r of listing) {
-      if (!TERMINAL.has(r.status) || named.has(r.id) || checked.has(r.id)) continue;
-      if (r.workflow_name === 'harness-task' || r.workflow_name === 'harness-groom') {
+      if (!TERMINAL.has(r.status)) continue;
+      if ((r.workflow_name === 'harness-task' || r.workflow_name === 'harness-groom') && !named.has(r.id) && !checked.has(r.id)) {
         out.push({ kind: 'run', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `record: hb run --check ${r.id} --as <you>` });
-      } else if (r.workflow_name === 'harness-adjudicate' && r.status === 'completed' && hasProposal(project, r, client)) {
+      } else if (r.workflow_name === 'harness-adjudicate' && r.status === 'completed' && !confirmed.has(r.id) && hasProposal(project, r, client)) {
         out.push({ kind: 'adjudication', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `inspect: hb run --check ${r.id} --as <coordinator>` });
       }
     }

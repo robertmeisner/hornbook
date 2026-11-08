@@ -184,7 +184,7 @@ describe('hb task brief: the backlog part', () => {
       'backlog',
       'stages: 1 — READY 1',
       'next: 1 — DH-1 claim: hb task claim DH-1 --as <you>',
-      'plan: 2 — claim DH-1; parallel DH-1; refine none',
+      'plan: 1 — claim DH-1; parallel DH-1; refine none',
       'decisions: 0',
       'claims: 0',
       'delegations: 0',
@@ -304,6 +304,23 @@ describe('hb brief: the whole project', () => {
     assert.deepEqual(result.backlog, { unavailable: 'no backlog in this project' });
     assert.deepEqual(result.staleBranches, { unavailable: 'no backlog in this project' });
     assert.match(briefText(result), /unavailable: no backlog in this project/);
+  });
+
+  test('runs to record preserves available facts and reports each missing source', () => {
+    const { project } = fixtures.claimed();
+    const head = git(project, 'rev-parse', 'origin/main');
+    task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'partial.json', { run: 'run-missing', head, verdict: 'passed' })], { as: 'codex:w1' });
+    git(project, 'update-ref', '-d', 'refs/remotes/origin/hb/task/DH-1');
+    const broken = brief(project, { fetch: false, now: NOW, archon: { runs: () => { throw new Error('offline'); } } });
+    assert.deepEqual(broken.runs.toRecord, { entries: [{ kind: 'task-run', task: 'DH-1', run: 'run-missing', head, note: 'hb/task/DH-1 missing on origin' }], unavailable: ['Archon runs: offline'] });
+    assert.match(briefText(broken), /runs to record\nunavailable: Archon runs: offline\n  DH-1 hb\/task\/DH-1 missing on origin/);
+
+    const other = makeProject().project;
+    fs.rmSync(path.join(other, '.harness/bin'), { recursive: true, force: true });
+    const missing = brief(other, { fetch: false, now: NOW, archon: archon([runRow('run-new')]) });
+    assert.equal(missing.runs.toRecord.entries[0].run, 'run-new');
+    assert.deepEqual(missing.runs.toRecord.unavailable, ['backlog receipts: no backlog in this project']);
+    assert.match(briefText(missing), /runs to record\nunavailable: backlog receipts: no backlog in this project\n  run-new harness-task/);
   });
 
   test('the next brief reports the ledger commits, new tasks, and the runs that started and ended since the last one', () => {

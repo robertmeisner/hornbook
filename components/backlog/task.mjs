@@ -577,7 +577,7 @@ export function briefOf(model) {
     .map(({ task, r }) => ({ run: r.run, task: r.task ?? task, type: r.type, verdict: r.verdict ?? null, head: r.head ?? null }));
 
   const stagesShown = Object.entries(stages).filter(([, n]) => n > 0).map(([s, n]) => `${s} ${n}`);
-  const planCount = plan.claim.length + plan.parallel.length + plan.refine.length;
+  const planCount = new Set([...plan.claim, ...plan.parallel, ...plan.refine]).size;
   const planText = `claim ${ids(plan.claim)}; parallel ${ids(plan.parallel)}; refine ${ids(plan.refine)}`;
   const shortLine = (part, entries, count = entries.length) => `${part}: ${count}${count ? ` — ${entries.slice(0, 3).join('; ')}` : ''}`;
   const text = [

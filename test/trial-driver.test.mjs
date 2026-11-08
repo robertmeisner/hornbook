@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseOptions, reconcileStream, redactEvidence } from '../src/trial.mjs';
+import { parseOptions, reconcileStream, redactEvidence, simulateTree, retainStream } from '../src/trial.mjs';
 
 const data = { scenarios: [{ id: 'refine' }, { id: 'deliver' }] };
 const args = ['--candidate', 'release', '--source', 'source', '--scenarios', 'all', '--arms', 'claude,codex', '--output', 'out', '--max-usd', '1', '--max-turns', '2'];
@@ -29,4 +29,34 @@ test('redacts credential fields and supplied multiline secrets', () => {
   assert.equal(value.text, 'before [REDACTED]\n after');
   assert.equal(value.authorization, '[REDACTED]');
   assert.equal(value.nested.API_KEY, '[REDACTED]');
+});
+
+
+test('offline observations serialize paid work and stop at a trial cap', () => {
+  const result = simulateTree([
+    { type: 'launch', id: 'a', kind: 'provider', provider: 'claude' },
+    { type: 'launch', id: 'b', kind: 'archon', parent_id: 'a', run_id: 'run' },
+    { type: 'usage', id: 'a', usd: 0.4, turns: 1 },
+    { type: 'finish', id: 'a' },
+    { type: 'launch', id: 'c', kind: 'provider', provider: 'codex', parent_id: 'b' },
+    { type: 'usage', id: 'c', usd: 0.6, turns: 1 },
+    { type: 'terminate_ack', confirmed: true },
+    { type: 'launch', id: 'd', kind: 'provider', provider: 'claude' },
+  ], { usd: 1, turns: 9 });
+  assert.deepEqual(result.allowances, [{ id: 'a', usd: 1, turns: 9 }, { id: 'c', usd: 0.6, turns: 8 }]);
+  assert.deepEqual(result.launches.map(l => l.id), ['a', 'b', 'c']);
+  assert.equal(result.terminated, true);
+  assert.ok(result.reasons.includes('trial cap reached'));
+  assert.ok(simulateTree([{ type: 'coverage_lost' }], { usd: 1, turns: 1 }).reasons.includes('termination not confirmed'));
+});
+
+
+test('retained streams omit free text and retain numeric usage for accounting', () => {
+  const event = { type: 'result', session_id: 'session', total_cost_usd: 0.2, usage: { input_tokens: 12, output_tokens: 4, api_key: 'hidden' }, transcript: 'hidden' };
+  const retained = retainStream('claude', JSON.stringify(event), ['hidden'], {});
+  assert.ok(!retained.output.includes('hidden'));
+  assert.equal(JSON.parse(retained.output).usage.input_tokens, 12);
+  assert.ok(retained.reasons.some(reason => reason.includes('omitted')));
+  assert.ok(retainStream('claude', JSON.stringify({ ...event, session_id: 'hidden' }), ['hidden'], {}).output.includes('[REDACTED]'));
+  assert.ok(retainStream('claude', JSON.stringify(event), ['12'], {}).reasons.includes('usage obscured by redaction'));
 });

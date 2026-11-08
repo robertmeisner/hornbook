@@ -32,11 +32,80 @@ export function redactEvidence(value, secrets = [], env = process.env) {
   };
   const visit = item => {
     if (typeof item === 'string') return redact(item);
+    if (typeof item === 'number' && redact(String(item)) !== String(item)) return redact(String(item));
     if (Array.isArray(item)) return item.map(visit);
     if (item && typeof item === 'object') return Object.fromEntries(Object.entries(item).map(([key, value]) => [key, credentialKey.test(key) ? placeholder(String(value ?? '')) : visit(value)]));
     return item;
   };
   return visit(value);
+}
+
+export function retainStream(provider, text, secrets = [], env = process.env) {
+  const lines = [], reasons = [];
+  const fields = new Set(['type', 'session_id', 'thread_id', 'total_cost_usd', 'usage']);
+  for (const line of text.split('\n').filter(Boolean)) {
+    let event;
+    try { event = JSON.parse(line); } catch { reasons.push('malformed provider event omitted'); continue; }
+    if (!event || typeof event !== 'object' || Array.isArray(event)) { reasons.push('invalid provider event omitted'); continue; }
+    if (Object.keys(event).some(key => !fields.has(key))) reasons.push('unverified free-form provider content omitted');
+    const retained = {};
+    for (const key of ['type', 'session_id', 'thread_id', 'total_cost_usd']) if (key in event) retained[key] = event[key];
+    if (event.usage && typeof event.usage === 'object') {
+      if (Object.keys(event.usage).some(key => !['input_tokens', 'output_tokens'].includes(key))) reasons.push('unverified usage fields omitted');
+      retained.usage = {};
+      for (const key of ['input_tokens', 'output_tokens']) if (key in event.usage) retained.usage[key] = event.usage[key];
+    }
+    // Accounting fields are numeric counts, not credentials; all other values are redacted.
+    const sanitized = redactEvidence(retained, secrets, env);
+    for (const key of ['input_tokens', 'output_tokens']) {
+      if (typeof retained.usage?.[key] === 'number' && Number.isFinite(retained.usage[key])) {
+        const original = String(retained.usage[key]);
+        if (redactEvidence(original, secrets, env) === original) sanitized.usage[key] = retained.usage[key];
+        else reasons.push('usage obscured by redaction');
+      }
+    }
+    for (const key of ['type', 'session_id', 'thread_id', 'total_cost_usd']) {
+      if (key in retained && sanitized[key] !== retained[key]) reasons.push('required provider evidence obscured by redaction');
+    }
+    lines.push(JSON.stringify(sanitized));
+  }
+  const output = lines.map(line => `${line}\n`).join('');
+  const parsed = reconcileStream(provider, output, 'retained', 'retained');
+  reasons.push(...parsed.reasons);
+  return { output, reasons };
+}
+
+// This interpreter accepts data only; it cannot execute a provider or a process.
+export function simulateTree(actions, limits) {
+  const launches = [], allowances = [], reasons = [];
+  let spent = 0, turns = 0, active = null, stopped = false, terminated = false;
+  const stop = reason => { reasons.push(reason); stopped = true; };
+  for (const action of actions) {
+    if (!action || typeof action !== 'object') { stop('invalid observation'); continue; }
+    if (action.type === 'terminate_ack') { if (stopped && action.confirmed === true) terminated = true; continue; }
+    if (stopped) continue;
+    if (action.type === 'coverage_lost') { stop('observation coverage lost'); continue; }
+    if (action.type === 'launch') {
+      if (!action.id || launches.some(launch => launch.id === action.id) || !['provider', 'archon'].includes(action.kind) || (action.parent_id != null && !launches.some(launch => launch.id === action.parent_id))) { stop('invalid launch link'); continue; }
+      if (action.kind === 'provider') {
+        if (active) { stop('concurrent paid launch'); continue; }
+        if (!['claude', 'codex'].includes(action.provider)) { stop('unknown provider'); continue; }
+        allowances.push({ id: action.id, usd: limits.usd - spent, turns: limits.turns - turns });
+        active = action.id;
+      }
+      launches.push({ id: action.id, parent_id: action.parent_id ?? null, kind: action.kind, run_id: action.run_id ?? null, provider: action.provider ?? null, session_id: action.session_id ?? null, output: action.output ?? null });
+    } else if (action.type === 'usage') {
+      if (!active || action.id !== active || !Number.isFinite(action.usd) || action.usd < 0 || !Number.isSafeInteger(action.turns) || action.turns < 0) { stop('lost accounting'); continue; }
+      spent += action.usd; turns += action.turns;
+      if (spent >= limits.usd || turns >= limits.turns) stop('trial cap reached');
+    } else if (action.type === 'finish') {
+      if (action.id !== active) { stop('unlinked finish'); continue; }
+      active = null;
+    } else stop('unsupported observation');
+  }
+  if (active && !stopped) stop('missing provider finish');
+  if (stopped && !terminated) reasons.push('termination not confirmed');
+  return { launches, allowances, spent, turns, stopped, terminated, reasons };
 }
 
 // Parse provider accounting without accepting terminal events twice.

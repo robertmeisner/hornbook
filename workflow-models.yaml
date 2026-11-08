@@ -3,11 +3,14 @@
 # (design review, review, both grills, adjudication) at xhigh. implement is a loop node and fix continues its session,
 # so both keep harness.json archon.effort (high). Codex steps get no Claude skills or plugins until DH-11/DH-34 ship
 # one plugin per tool; see the guide's "What guards a Codex step".
+# 2026-11-08 (coordinator, speed duty DH-191, optimisation O8): review and grill steps drop from xhigh to high, because xhigh
+# reviews raised a new should-level edge case every round and most builds ended at the 3-round limit; adjudication stays
+# xhigh. Measured as O10; set them back to xhigh here if first-pass rates do not improve.
 default: codex/gpt-6.1-terra high
 harness-task.implement: codex/gpt-6.1-terra
 harness-task.fix: codex/gpt-6.1-terra
-harness-task.design-review: codex/gpt-6.1-terra xhigh
-harness-task.review: codex/gpt-6.1-terra xhigh
-harness-groom.grill-structure: codex/gpt-6.1-terra xhigh
-harness-groom.grill-risk: codex/gpt-6.1-terra xhigh
+harness-task.design-review: codex/gpt-6.1-terra high
+harness-task.review: codex/gpt-6.1-terra high
+harness-groom.grill-structure: codex/gpt-6.1-terra high
+harness-groom.grill-risk: codex/gpt-6.1-terra high
 harness-adjudicate.propose: codex/gpt-6.1-terra xhigh

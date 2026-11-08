@@ -10,7 +10,7 @@ export const sources = [
 ];
 
 export function refused(line) {
-  const cleaned = scrub(line.replace(/<(?:secret|email)>/g, ''));
+  const cleaned = scrub(line.replace(/<(secret|email)>/g, '<literal-$1>'));
   return cleaned.includes('<secret>') || cleaned.includes('<email>') || /(?:\b[A-Za-z]:[\\/](?!\.\.\.(?:[\\/]|$|[\s`]))[^\s'"`<>|\\/]+|\\\\[^\s\\]+\\[^\s\\]+|(?:\/Users\/|\/home\/|\/c\/Users\/)[^\s/]+)/i.test(line);
 }
 

@@ -9,7 +9,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 
 const archon = process.env.HB_TEST_REAL_ARCHON;
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 
 // A one-node bash workflow that prints HEAD, a bare origin with main, and a local-only branch one commit behind it.
 function project() {
@@ -44,7 +44,7 @@ const worktreeOf = (proj, branch) => {
 test('real Archon cuts the run worktree at --from, and refuses a --base that origin does not have', { skip: !archon && 'set HB_TEST_REAL_ARCHON to the Archon binary' }, () => {
   const { proj, one, two } = project();
   // The invocation hb uses: --base names the integration branch (on origin), --from the per-launch base (local only).
-  const ok = spawnSync(archon, ['workflow', 'run', 'probe', '--branch', 'probe-from', '--base', 'main', '--from', 'local-base', 'probe'], { cwd: proj, encoding: 'utf8', timeout: 240000 });
+  const ok = spawnSync(archon, ['workflow', 'run', 'probe', '--branch', 'probe-from', '--base', 'main', '--from', 'local-base', 'probe'], { cwd: proj, encoding: 'utf8', timeout: 240000, windowsHide: true });
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   const wt = worktreeOf(proj, 'probe-from');
   assert.ok(wt, 'Archon created a worktree for the branch');
@@ -52,7 +52,7 @@ test('real Archon cuts the run worktree at --from, and refuses a --base that ori
   assert.notEqual(one, two);
   git(proj, 'worktree', 'remove', '--force', wt);
   // A --base naming a branch origin lacks does not start: that is why the per-launch base is passed as --from.
-  const refused = spawnSync(archon, ['workflow', 'run', 'probe', '--branch', 'probe-base', '--base', 'local-base', 'probe'], { cwd: proj, encoding: 'utf8', timeout: 240000 });
+  const refused = spawnSync(archon, ['workflow', 'run', 'probe', '--branch', 'probe-base', '--base', 'local-base', 'probe'], { cwd: proj, encoding: 'utf8', timeout: 240000, windowsHide: true });
   assert.notEqual(refused.status, 0);
   assert.match(refused.stdout + refused.stderr, /not found on remote 'origin'/);
   assert.equal(worktreeOf(proj, 'probe-base'), null);

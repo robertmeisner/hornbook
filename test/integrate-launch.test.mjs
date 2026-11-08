@@ -11,7 +11,7 @@ import { journals, launchIntegrate, settleLaunch } from '../src/integrate.mjs';
 import { settleFailedLaunch } from '../src/archon.mjs';
 import { sha256 } from '../src/util.mjs';
 
-const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const COORD = 'claude:coord';
 
 function project() {

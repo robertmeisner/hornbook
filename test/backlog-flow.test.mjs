@@ -20,7 +20,7 @@ describe('backlog flow', () => {
     task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions: [{ receipt: review, finding: 'R1', disposition: 'accepted' }] })], { as: 'claude:coord' });
     head = commitOnTaskBranch(project, 'DH-1');
     assert.match(gate(project, 'DH-1', 'VERIFY').reasons.join(), /not covered by a review or recheck/);
-    task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head, findings: [] })], { as: 'claude:reviewer' });
+    task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head, findings: [], coverage: [{ receipt: review, finding: 'R1', result: 'resolved' }] })], { as: 'claude:reviewer' });
     assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'VERIFY');
     // Integrate with unrelated main changes in between: patch-ids still match.
     git(project, 'checkout', '-q', 'main');

@@ -57,7 +57,7 @@ function releaseOf(project) {
     pushed = sha && git(project, 'merge-base', '--is-ancestor', sha, up).status === 0 ? 'pushed' : 'not pushed';
   }
   let drift;
-  try { drift = verify(project).length; } catch { drift = null; }
+  try { drift = verify(project).length; } catch (e) { drift = { unavailable: firstLine(e.message) }; }
   return { id, committed, pushed, drift };
 }
 
@@ -321,7 +321,7 @@ function releaseRows(release) {
   const unavailable = unavailableRows(release);
   if (unavailable) return unavailable;
   return [...(release.fetchUnavailable ? [`unavailable: ${release.fetchUnavailable}`] : []), `  ${release.id}`, `  activation ${release.committed ? 'committed' : 'has uncommitted changes'}`, `  ${release.pushed}`,
-    `  drift: ${release.drift === null ? 'unavailable' : release.drift === 0 ? 'none' : `${release.drift} entries`}`];
+    `  drift: ${release.drift?.unavailable ? `unavailable: ${release.drift.unavailable}` : release.drift === 0 ? 'none' : `${release.drift} entries`}`];
 }
 
 function activeRows(active) {

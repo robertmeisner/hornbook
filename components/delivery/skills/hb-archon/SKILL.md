@@ -29,6 +29,7 @@ The harness uses three Archon node types (the 0.13.2 validator also accepts `com
 - inner node `<id>` becomes `<id>-r1` … `<id>-rN`;
 - after each round a `<cycle>-check-rN` bash node (`trigger_rule: all_done`) prints `settled` or `open` from `until_bash`;
 - a later round's first node waits on the previous check and the loop's own `depends_on`, and runs only `when: "$<cycle>-check-r(N-1).output == 'open'"`;
+- the optional `guard_bash` and `continue_after` keys are set together or not at all (`hb_rounds needs both guard_bash and continue_after`, enforced in `expandRounds`), and `continue_after` must name an inner node (`continue_after names no inner node: <id>`). With them, each check and the final `<cycle>` node start with `if ! <guard_bash>; then … exit 1; fi`, and a later round's first node also depends on `<continue_after>-r(N-1)`. `harness-task` uses them so a failed `fix-check` or round check stops the loop;
 - a final `<cycle>` node prints `<cycle> settled` or fails with `<cycle> reached its limit of N rounds without settling`;
 - `{{round}}` in an inner node becomes the round number (`save-review … {{round}}` in `harness-task.yaml`). Outside `hb_rounds` it is an unknown token and fails the build (enforced: test `a build fails on {{round}} outside an hb_rounds block`).
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -30,7 +30,8 @@ function gate(cwd, args, caller = {}, input = '') {
 }
 const as = (node, run = 'run1') => ({ WORKFLOW_ID: run, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: run, path: node }) });
 
-// load-task records the task with its size; only size.budget matters to the gate.
+// load-task records the task with its size; only size.budget matters to the gate. The save-review cases need real
+// commits, so every gate folder is a git repository with one commit.
 function gateDir(budget = 20000) {
   const cwd = tmp('hb-gate-');
   fs.mkdirSync(path.join(cwd, '.harness/bin/lib'), { recursive: true });
@@ -38,6 +39,12 @@ function gateDir(budget = 20000) {
   fs.mkdirSync(path.join(cwd, 'art'));
   for (const f of ['task.json', 'proposal.md']) fs.copyFileSync(path.join(FIXTURE, f), path.join(cwd, 'art', f));
   writeJson(path.join(cwd, 'art/task.json'), { ...readJson(path.join(FIXTURE, 'task.json')), size: { budget } });
+  const git = (...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 't');
+  git('config', 'user.email', 't@t');
+  git('add', '-A');
+  git('commit', '-qm', 'base');
   return { cwd, art: path.join(cwd, 'art') };
 }
 
@@ -120,9 +127,11 @@ test('gate save-grill and save-synthesis print what they saved and refuse a wron
 
 test('gate save-review numbers the file by its round and refuses repeats, gaps and wrong callers', () => {
   const { cwd, art } = gateDir();
-  writeJson(path.join(art, 'review-head.json'), { head: 'h', tree: 't' });
+  const capture = (dir, n) => assert.equal(gate(dir, ['head', 'art', String(n)], as(`review-head-r${n}`)).status, 0);
   const review = JSON.stringify({ verdict: 'changes', findings: [] });
+  capture(cwd, 1);
   assert.equal(gate(cwd, ['save-review', 'art', '1'], as('save-review-r1'), review).status, 0);
+  capture(cwd, 2);
   const res = gate(cwd, ['save-review', 'art', '2'], as('save-review-r2'), review);
   assert.equal(res.status, 0, res.stderr);
   assert.equal(readJson(path.join(art, 'reviews/02.json')).n, 2);
@@ -131,7 +140,7 @@ test('gate save-review numbers the file by its round and refuses repeats, gaps a
   assert.deepEqual(snapshot(art), before);
 
   const fresh = gateDir();
-  writeJson(path.join(fresh.art, 'review-head.json'), { head: 'h', tree: 't' });
+  capture(fresh.cwd, 1);
   refused(gate(fresh.cwd, ['save-review', 'art', '2'], as('save-review-r2'), review), /GATE FAILED: round: review 1 is not saved/);
   assert.ok(!fs.existsSync(path.join(fresh.art, 'reviews')));
   assert.equal(gate(fresh.cwd, ['save-review', 'art', '1'], as('save-review-r1'), review).status, 0);

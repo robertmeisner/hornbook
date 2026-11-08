@@ -111,7 +111,8 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
 
   // Running: Archon's in-flight runs for this checkout first, newest start first, then the active claims.
   const running = [];
-  const listed = await runs(project, env);
+  let listed = await runs(project, env);
+  if (!listed?.error && (!Array.isArray(listed?.runs) || listed.runs.some((r) => !r || typeof r !== 'object' || Array.isArray(r)))) listed = { error: "Archon's run list is unreadable" };
   if (listed?.error) running.push(unavailable('Runs', listed.error));
   else {
     const checkout = normPath(path.dirname(commonDir(project) ?? path.join(project, '.git')));

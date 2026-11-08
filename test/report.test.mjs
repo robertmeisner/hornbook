@@ -258,6 +258,16 @@ test('running: an unreadable run list is an unavailable item and the claims stil
   assert.ok(running.some((i) => i.id === 'DH-5'));
 });
 
+test('running: malformed run list entries are unavailable and claims still print', async () => {
+  const { project } = fixture();
+  for (const entry of [null, 42, []]) {
+    const { running, numbers } = await panel(project, { runs: async () => ({ runs: [entry] }) });
+    assert.deepEqual(running[0], { id: 'unavailable', outcome: 'Runs', result: "Archon's run list is unreadable" });
+    assert.ok(running.some((i) => i.id === 'DH-5'));
+    assert.equal(numbers.find((i) => i.id === 'Anthropic').outcome, '$0.00 partial');
+  }
+});
+
 test('next: every ready task in ordinal order, a claim and an earlier pick blocking their path', async () => {
   const { project } = fixture();
   const { next } = await panel(project);

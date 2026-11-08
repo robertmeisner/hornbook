@@ -58,10 +58,10 @@ import { makeProject, git, task } from './backlog-helpers.mjs';
     const ledger = git(path.join(project, 'backlog'), 'rev-parse', 'HEAD');
     assert.match(task(project, ['docs', 'refresh', '--commit', 'no-such-ref'], { as: 'test:actor', fail: true }), /no-such-ref/);
     assert.equal(git(path.join(project, 'backlog'), 'rev-parse', 'HEAD'), ledger);
-    fs.writeFileSync(path.join(project, 'README.md'), ['token=abcdefghijklmnop', 'a@example.com', '/home/alice/file', 'cat C:\\Users\\alice\\file', '~/a@example.com', '~/token=abcdefghijklmnop', '~/nested/a@example.com', '~/nested/token=abcdefghijklmnop', '//server/share/private'].join('\n'));
+    fs.writeFileSync(path.join(project, 'README.md'), ['token=abcdefghijklmnop', 'a@example.com', '/home/alice/file', 'cat C:\\Users\\alice\\file', '~/a@example.com', '~/token=abcdefghijklmnop', '~/nested/a@example.com', '~/nested/token=abcdefghijklmnop', '//server/share/private', 'Run cat `//profiles/default`.'].join('\n'));
     git(project, 'add', 'README.md'); git(project, 'commit', '-qm', 'sensitive');
     const refusal = task(project, ['docs', 'refresh'], { as: 'test:actor', fail: true });
-    for (let i = 1; i <= 9; i++) assert.ok(refusal.includes(`README.md:${i}`));
+    for (let i = 1; i <= 10; i++) assert.ok(refusal.includes(`README.md:${i}`));
     assert.equal(git(path.join(project, 'backlog'), 'rev-parse', 'HEAD'), ledger);
     fs.writeFileSync(path.join(project, 'README.md'), 'rounds/1/split/\nnpm test\n[guide](docs/guide.md)\n');
     git(project, 'add', 'README.md'); git(project, 'commit', '-qm', 'safe');
@@ -78,7 +78,7 @@ import { makeProject, git, task } from './backlog-helpers.mjs';
 });
 
 test('copy rule refuses sensitive lines and accepts relative lines', () => {
-  for (const line of ['token=abcdefghijklmnop', 'token=<secret>', 'a@example.com', '/home/alice/file', 'cat C:\\Users\\alice\\file', '~/nested/a@example.com', '~/nested/token=abcdefghijklmnop', '//server/share/private', 'cat //server/share/file', 'Run `cat //profiles/default`.']) assert.equal(refused(line), true, line);
+  for (const line of ['token=abcdefghijklmnop', 'token=<secret>', 'a@example.com', '/home/alice/file', 'cat C:\\Users\\alice\\file', '~/nested/a@example.com', '~/nested/token=abcdefghijklmnop', '//server/share/private', 'cat //server/share/file', 'Run `cat //profiles/default`.', 'Run cat `//profiles/default`.']) assert.equal(refused(line), true, line);
   for (const line of ['rounds/1/split/', 'npm test', '[guide](docs/guide.md)', 'C:/...', '~/.dev-harness', 'https://example.com/docs/guide', '`//profiles/default`']) assert.equal(refused(line), false, line);
 });
 

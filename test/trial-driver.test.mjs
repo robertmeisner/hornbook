@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
-import { parseOptions, trialInvocation, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory, captureSnapshot, retainSnapshot, runOfflineTrial, createStubTree } from '../src/trial.mjs';
+import { parseOptions, trialInvocation, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory, captureSnapshot, retainSnapshot, runOfflineTrial, createStubTree, runSandboxedOfflineTrial } from '../src/trial.mjs';
 
 const data = { scenarios: [{ id: 'refine' }, { id: 'deliver' }] };
 const args = ['--candidate', 'release', '--source', 'source', '--scenarios', 'all', '--arms', 'claude,codex', '--output', 'out', '--max-usd', '1', '--max-turns', '2'];
@@ -214,4 +214,13 @@ test('duplicate stub launch identifiers cannot run a second callback', () => {
   assert.equal(tree.launch({ id: 'a', kind: 'archon' }, () => count++), false);
   assert.equal(count, 1);
   assert.ok(tree.result().reasons.includes('invalid launch link'));
+});
+
+
+test('sandboxed offline runner validates before setup or output creation', async () => {
+  const output = path.join(TEST_TMP, 'invalid-sandbox-run');
+  let invoked = false;
+  await assert.rejects(runSandboxedOfflineTrial({ candidate: 'candidate', source: 'source', scenarios: ['refine'], arms: ['claude'], output, maxUsd: 0, maxTurns: 2 }, data, () => { invoked = true; }), /invalid trial limits/);
+  assert.equal(invoked, false);
+  assert.equal(fs.existsSync(output), false);
 });

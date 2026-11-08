@@ -65,7 +65,7 @@ export function collectSuggestions(record) {
   return { items, found, steps, ignored };
 }
 
-export const suggestionCause = (item) => `suggestion:${normalizeCause(`${item.kind} ${item.change}`)}`;
+export const suggestionCause = (item) => `suggestion:${normalizeCause(`${item.kind} ${item.change}`)}:${crypto.createHash('sha256').update(JSON.stringify([item.kind, item.change])).digest('hex')}`;
 
 export function suggestionTitle(item) {
   if (item.change.length <= 72) return `Suggestion: ${item.change}`;

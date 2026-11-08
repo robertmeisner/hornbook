@@ -18,7 +18,16 @@ git('init', '-q');
 git('config', 'user.name', 'Test');
 git('config', 'user.email', 'test@example.invalid');
 git('commit', '--allow-empty', '-qm', 'initial');
-const run = (...args) => spawnSync(process.execPath, [gate, 'implement-complete', artifacts, ...args], { cwd: repo, encoding: 'utf8', windowsHide: true });
+const baseline = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8', windowsHide: true }).stdout.trim();
+git('update-ref', 'refs/remotes/origin/main', baseline);
+const workflow = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
+const loop = workflow.match(/until_bash: (.+)/)[1];
+const final = workflow.match(/- id: implement-result[\s\S]*?      (node .+final .+)/)[1].replace('{{implementMaxTries}}', '7');
+const installed = path.join(repo, '.archon/workflows/harness/.shared');
+fs.mkdirSync(installed, { recursive: true });
+fs.copyFileSync(gate, path.join(installed, 'gate.mjs'));
+fs.cpSync('components/workflows/.shared', installed, { recursive: true, force: false });
+const run = (...args) => spawnSync('bash', ['-c', args.length ? final : loop], { cwd: repo, env: { ...process.env, ARTIFACTS_DIR: artifacts, HB_INTEGRATION_BRANCH: 'main' }, encoding: 'utf8', windowsHide: true });
 const report = (complete, remaining) => fs.writeFileSync(path.join(artifacts, 'implement-status.json'), JSON.stringify({ complete, remaining }));
 const clear = () => fs.rmSync(path.join(artifacts, 'implement-diagnostic.json'), { force: true });
 const commit = () => git('commit', '--allow-empty', '-qm', 'progress');
@@ -58,4 +67,39 @@ test('invalid and contradictory fresh reports never pass the final gate', () => 
     assert.match(run('final', '7').stderr, /implement incomplete after 7 tries/);
     assert.equal(fs.existsSync(path.join(artifacts, 'implement-status.json')), false);
   }
+});
+
+test('workflow blocks later stages and reports the configured exhaustion limit', () => {
+  assert.match(workflow, /- id: implement-result[\s\S]*?trigger_rule: all_done/);
+  assert.match(workflow, /- id: verify[^\n]*\n    depends_on: \[implement, implement-result\]/);
+  assert.match(workflow, /- id: review-cycle\n    depends_on: \[verify\]/);
+  clear();
+  report(false, ['run: unfinished']);
+  assert.equal(run().status, 1);
+  assert.match(run('final').stderr, /implement incomplete after 7 tries:.*run: unfinished/);
+});
+
+test('workflow commands retry failed completion gates and recover', () => {
+  clear();
+  fs.writeFileSync(path.join(artifacts, 'provenance.json'), '{}');
+  const config = (command) => fs.writeFileSync(path.join(installed, 'checks.json'), JSON.stringify({ test: command }));
+  config('node -e "process.exit(1)"');
+  report(true, []);
+  assert.equal(run().status, 1);
+  let diagnostic = JSON.parse(fs.readFileSync(path.join(artifacts, 'implement-diagnostic.json')));
+  assert.equal(diagnostic.count, 2);
+  assert.match(diagnostic.message, /commits gate/);
+  assert.match(diagnostic.message, /checks gate/);
+  fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ baseline }));
+  commit();
+  report(true, []);
+  assert.equal(run().status, 1);
+  diagnostic = JSON.parse(fs.readFileSync(path.join(artifacts, 'implement-diagnostic.json')));
+  assert.equal(diagnostic.count, 1);
+  assert.match(diagnostic.message, /checks gate/);
+  config('node -e "process.exit(0)"');
+  commit();
+  report(true, []);
+  assert.equal(run().status, 0);
+  assert.equal(run('final').status, 0);
 });

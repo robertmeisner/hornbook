@@ -32,15 +32,21 @@ test('completion validates and consumes each fresh report', () => {
   run();
   assert.match(run('final').stderr, /schema.*finish tests/);
   run();
-  assert.match(run('final').stderr, /implement incomplete after 3 tries: missing/);
+  assert.match(run('final').stderr, /implement incomplete after 5 tries: missing/);
   write('{"complete":false,"remaining":["finish tests"]}');
   run();
-  assert.match(run('final').stderr, /implement incomplete after 3 tries: finish tests/);
+  assert.match(run('final').stderr, /implement incomplete after 5 tries: finish tests/);
+  // Items that only the coordinator can provide at integration do not keep the work incomplete.
+  write('{"complete":false,"remaining":["verify: three full-suite passes","Verify: Windows suite"]}');
+  assert.equal(run().status, 0);
+  write('{"complete":false,"remaining":["verify: three full-suite passes","finish the parser"]}');
+  assert.match(run().stderr, /finish the parser/);
+  assert.doesNotMatch(run('final').stderr, /three full-suite passes/);
 });
 
 test('workflow consumes status before gates and preserves bounded repair scope', () => {
   const yaml = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
-  assert.match(yaml, /fresh_context: false\s+max_iterations: 3/);
+  assert.match(yaml, /fresh_context: false\s+max_iterations: 5/);
   assert.match(yaml, /until_bash:.*implement-complete.*&&.*commits.*&&.*checks/);
   assert.match(yaml, /trigger_rule: all_done[\s\S]*implement-complete "\$ARTIFACTS_DIR" final/);
   assert.match(yaml, /depends_on: \[implement, implement-result\]/);
@@ -78,7 +84,7 @@ test('built workflow retains completion and repair instructions', async () => {
   }));
   const release = await buildRelease(project, { outDir: path.join(project, 'out') });
   const yaml = fs.readFileSync(path.join(release.dir, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
-  assert.match(yaml, /fresh_context: false\s+max_iterations: 3/);
+  assert.match(yaml, /fresh_context: false\s+max_iterations: 5/);
   assert.match(yaml, /until_bash:.*implement-complete.*&&.*commits.*&&.*checks/);
   assert.match(yaml, /fresh \$ARTIFACTS_DIR\/implement-status.json/);
   assert.match(yaml, /Implement required behaviour that review reports missing within the task scope and paths, even when it is outside the review diff/);

@@ -410,30 +410,34 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
   assert.equal(batch.proposal.expectVersion, 'v0');
   assert.equal(buildBatch({ ...record, status: 'failed' }, { actor: 'claude:coord', artifacts: art, status: {} }).batch.proposal, undefined, 'a run that did not settle keeps the evidence but changes no task');
   const reviewNodes = [{ nodeId: 'review-r1', state: 'completed' }, { nodeId: 'review-r2', state: 'completed' }];
-  const events = reviewNodes.map((n, i) => ({ workflow_run_id: 'run1', event_type: 'node_completed', step_name: n.nodeId, data: { node_output: JSON.stringify({ findings: 'x'.repeat(300), verdict: i ? 'approve' : 'changes' }) } }));
+  const events = reviewNodes.map((n, i) => ({ workflow_run_id: 'run1', event_type: 'node_completed', step_name: n.nodeId, data: { attempt: { id: n.nodeId }, node_output: JSON.stringify({ findings: 'x'.repeat(300), verdict: i ? 'approve' : 'changes' }) } }));
+  const starts = reviewNodes.map((n) => ({ workflow_run_id: 'run1', event_type: 'node_started', step_name: n.nodeId, data: { attempt: { id: n.nodeId } } }));
+  const check = (nodes, reviews, events, run) => reviewProblems(nodes, reviews, Array.isArray(events) ? [...events, ...starts] : events, run);
   const reviews = [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }];
-  assert.deepEqual(reviewProblems(reviewNodes, reviews, events, 'run1'), []);
-  const withOutput = (output) => [{ ...events[0], data: { node_output: output } }, events[1]];
+  assert.deepEqual(check(reviewNodes, reviews, events, 'run1'), []);
+  const withOutput = (output) => [{ ...events[0], data: { ...events[0].data, node_output: output } }, events[1]];
+  assert.match(check(reviewNodes, reviews, [{ ...events[0], data: { ...events[0].data, attempt: { id: 'old' } } }, events[1]], 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, [{ ...events[0], data: { node_output: events[0].data.node_output } }, events[1]], 'run1').join(), /review unconfirmed/);
   const valid = JSON.stringify({ findings: [{ text: 'quoted "verdict": example', 'file\\name': 'a' }], verdict: 'changes' });
-  assert.deepEqual(reviewProblems(reviewNodes, reviews, withOutput(valid), 'run1'), []);
-  assert.match(reviewProblems(reviewNodes, reviews, withOutput('{"verdict":"changes","ver\\u0064ict":"approve"}'), 'run1').join(), /review unconfirmed/);
-  assert.match(reviewProblems(reviewNodes, reviews, { events }, 'run1').join(), /review unconfirmed/);
-  assert.match(reviewProblems(reviewNodes.map((n) => ({ ...n, outputPreview: '{"verdict":"approve"}' })), reviews, undefined, 'run1').join(), /review unconfirmed/);
-  assert.match(reviewProblems(reviewNodes, reviews, [...events, null], 'run1').join(), /review unconfirmed/);
-  assert.match(reviewProblems(reviewNodes, reviews, events.map(({ workflow_run_id, ...e }) => e), undefined).join(), /review unconfirmed/);
-  assert.match(reviewProblems(reviewNodes, reviews, [...events, { workflow_run_id: 'run1', event_type: 'node_failed' }], 'run1').join(), /review unconfirmed/);
-  assert.match(reviewProblems(reviewNodes, reviews, [...events, { workflow_run_id: 'run1', event_type: 'node_started', step_name: 'review-r1' }, { workflow_run_id: 'run1', event_type: 'node_started', step_name: 'review-r1' }], 'run1').join(), /review unconfirmed/);
-  assert.match(reviewProblems(reviewNodes, reviews, [{ ...events[0], data: { ...events[0].data, node_output_spill_path: '/spill' } }, events[1]], 'run1').join(), /review unconfirmed/);
-  assert.match(reviewProblems(reviewNodes, reviews, withOutput(JSON.stringify({ findings: 'x'.repeat(32768), verdict: 'changes' })), 'run1').join(), /review unconfirmed/);
+  assert.deepEqual(check(reviewNodes, reviews, withOutput(valid), 'run1'), []);
+  assert.match(check(reviewNodes, reviews, withOutput('{"verdict":"changes","ver\\u0064ict":"approve"}'), 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, { events }, 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes.map((n) => ({ ...n, outputPreview: '{"verdict":"approve"}' })), reviews, undefined, 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, [...events, null], 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, events.map(({ workflow_run_id, ...e }) => e), undefined).join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, [...events, { workflow_run_id: 'run1', event_type: 'node_failed' }], 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, [...events, { workflow_run_id: 'run1', event_type: 'node_started', step_name: 'review-r1' }, { workflow_run_id: 'run1', event_type: 'node_started', step_name: 'review-r1' }], 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, [{ ...events[0], data: { ...events[0].data, node_output_spill_path: '/spill' } }, events[1]], 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, withOutput(JSON.stringify({ findings: 'x'.repeat(32768), verdict: 'changes' })), 'run1').join(), /review unconfirmed/);
 
-  assert.match(reviewProblems(reviewNodes, [...reviews, { n: 3, verdict: 'approve' }], events, 'run1').join(), /3 review file\(s\) for 2/);
-  assert.match(reviewProblems(reviewNodes, [null, reviews[1]], events, 'run1').join(), /review mismatch/);
+  assert.match(check(reviewNodes, [...reviews, { n: 3, verdict: 'approve' }], events, 'run1').join(), /3 review file\(s\) for 2/);
+  assert.match(check(reviewNodes, [null, reviews[1]], events, 'run1').join(), /review mismatch/);
   writeJson(path.join(art, 'reviews/1.json'), null);
   const blocked = { run: 'run1', workflow: 'harness-task', provenance: { task: 'DH-9' }, problems: ['review mismatch: invalid review file'] };
   assert.deepEqual(buildBatch(blocked, { actor: 'claude:coord', artifacts: art, status: {} }).batch.receipts.map((r) => r.type), ['run']);
-  assert.match(reviewProblems(reviewNodes, [{ n: 1, verdict: 'approve' }, reviews[1]], events, 'run1').join(), /did not output/);
+  assert.match(check(reviewNodes, [{ n: 1, verdict: 'approve' }, reviews[1]], events, 'run1').join(), /did not output/);
   for (const invalid of [undefined, [], [...events, events[0]], [{ ...events[0], data: { node_output: '{' } }, events[1]], [{ ...events[0], data: { node_output: events[0].data.node_output, node_output_truncated: true } }, events[1]]]) {
-    assert.match(reviewProblems(reviewNodes, reviews, invalid, 'run1').join(), /review unconfirmed/);
+    assert.match(check(reviewNodes, reviews, invalid, 'run1').join(), /review unconfirmed/);
   }
 });
 

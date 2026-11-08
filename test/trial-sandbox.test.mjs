@@ -318,9 +318,10 @@ test('setup creates and seeds a disposable trial project', async () => {
   await fs.cp(path.resolve('components/policy'), path.join(project, 'policy'), { recursive: true });
   await fs.cp(path.resolve('components/backlog'), path.join(project, 'backlog-component'), { recursive: true });
   await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({
-    name: 'shop', version: '1.0.0', agents: ['codex'],
+    extends: 'hb:default', name: 'shop', version: '1.0.0', agents: ['codex'],
     archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] },
     components: {
+      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, delivery: null, workflows: null,
       policy: { kind: 'policy', source: { type: 'local', path: path.join(project, 'policy') } },
       backlog: { kind: 'backlog', source: { type: 'local', path: 'backlog-component' } },
     },
@@ -331,6 +332,9 @@ test('setup creates and seeds a disposable trial project', async () => {
   try {
     assert.notEqual(sandbox.parent.id, sandbox.derived.id);
     const { loadManifest } = await import('../src/manifest.mjs');
+    const derivedManifest = JSON.parse(await fs.readFile(path.join(sandbox.project, 'harness.json'), 'utf8'));
+    const parentManifest = JSON.parse(await fs.readFile(derivedManifest.extends, 'utf8'));
+    assert.ok(path.resolve(path.dirname(derivedManifest.extends), parentManifest.extends).startsWith(sandbox.root + path.sep));
     const policy = loadManifest(sandbox.project).components.policy.source;
     assert.ok(path.resolve(policy.baseDir, policy.path).startsWith(sandbox.root + path.sep));
     assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/harness/planted-gate/planted-gate.yaml'), 'utf8'), /test "\$ARGUMENTS" != valid/);

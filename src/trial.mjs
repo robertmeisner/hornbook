@@ -108,7 +108,7 @@ export function retainStream(provider, text, secrets = [], env = process.env) {
     retainField(event, retained, 'type', value => typeof value === 'string');
     for (const key of ['session_id', 'thread_id']) {
       if (typeof event[key] === 'string' && redactEvidence(event[key], secrets, env) !== event[key]) reasons.push('required provider evidence obscured by redaction');
-      if (typeof event[key] === 'string' && redactEvidence(event[key], secrets, env) !== event[key]) retained[key] = redactEvidence(event[key], secrets, env);
+      if (typeof event[key] === 'string' && redactEvidence(event[key], secrets, env) !== event[key]) retained[key] = '[REDACTED]' + '\n'.repeat((event[key].match(/\n/g) ?? []).length);
       else retainField(event, retained, key, sessionId);
     }
     retainField(event, retained, 'total_cost_usd', number);

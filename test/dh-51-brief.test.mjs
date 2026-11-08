@@ -634,7 +634,8 @@ describe('hb brief: the session start hook and the printed rules', () => {
     const { project } = fixtures.ready();
     const refused = run(project, ['claim', 'DH-1'], { as: 'human:robert' });
     assert.equal(refused.status, 1);
-    assert.ok(refused.stderr.endsWith(`${POINTER}\n`), refused.stderr);
+    assert.match(refused.stderr, /does not match implementer|this task is for agents/);
+    assert.ok(!refused.stderr.includes(POINTER), refused.stderr);
     const claimed = fixtures.claimed().project;
     const plan = fixtures.plan().project;
     const refining = fixtures.refining().project;

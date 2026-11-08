@@ -14,7 +14,7 @@ New here? Start with the [guide](docs/guide.md). Design: [docs/decision-record.m
 
 ## Requirements
 
-Node 22+, Git and Git Bash on Windows. The programs dev-harness starts run without a command window on Windows. Agent CLIs are optional per surface: Claude Code, Codex. Archon and RTK are pinned downloads handled by `hb tools`.
+Node 22+, Git and Git Bash on Windows. The programs dev-harness starts run without a command window on Windows. Agent CLIs are optional per surface: Claude Code, Codex. Archon and RTK are pinned downloads handled by `hb apply`.
 
 Install `hb` once on a machine:
 
@@ -30,7 +30,6 @@ Or call it directly as `node <path>/bin/hb.mjs`.
 cd your-project
 hb init --local-remote
 hb apply
-hb tools
 git add -A
 git commit -m "Add dev harness"
 git push
@@ -38,7 +37,7 @@ git push
 
 `--local-remote` is only for repositories with no remote; Archon worktrees need one. Skip it if you have `origin`.
 
-`hb apply` writes `harness.json`, which you own, and detects your test commands into `checks`. A project with no checks fails its gates until you set some in `harness.json`. Commit the generated paths: Archon worktrees contain tracked files only. `.codex/config.toml` and `.codex/hooks.json` are machine-local and stay out of git.
+`hb apply` writes `harness.json`, which you own, and detects your test commands into `checks`. If no checks are detected, set them in `harness.json` and run `hb apply` again. Commit the generated paths: Archon worktrees contain tracked files only. `.codex/config.toml` and `.codex/hooks.json` are machine-local and stay out of git.
 
 Teammates install `hb`, clone, and run `hb sync`. It rebuilds the release that matches the clone's commit, installs the tools and adds the machine-local entries. Plugins load after they accept the Claude Code workspace trust dialog, because Claude Code skips repository plugins in folders it does not trust. Codex needs the project trusted, and `/hooks` review for the RTK hook.
 
@@ -148,7 +147,7 @@ hb uninstall
 
 `hb rollback` needs the earlier release in `.harness/releases`. In a fresh clone, go back through git history instead.
 
-`hb doctor`, `hb apply` and `hb init` end with a `Next steps` list when the project is missing something it needs. Each item says what is missing, why the project needs it, who does it (`you` for a person at the machine, `agent` for an agent), the exact command, and how to check it worked. `hb doctor --json` carries the list as `nextSteps` with a `nextStepsNote` string or `null`; `hb apply` and `hb init` print the list on stderr and add the two fields to their JSON.
+`hb doctor` and `hb init` end with a `Next steps` list when the project is missing something it needs. Each item says what is missing, why the project needs it, who does it (`you` for a person at the machine, `agent` for an agent), the exact command, and how to check it worked. `hb doctor --json` carries the list as `nextSteps` with a `nextStepsNote` string or `null`; `hb init` prints the list on stderr and adds the two fields to its JSON. `hb apply` ends with the manual steps and includes them in its JSON output.
 
 `hb guide` prints the agent guide of the active release: its map of this installation (release, components, workflows, checks, commands and roles), the route for improving the harness, and the recovery steps for a refused gate or a blocked run. Every build also ships that guide as the generated `hb-guide` skill for Claude Code and Codex, so agents load it before they work. `hb guide` exits 1 and names the missing step when no release is active or the release has no guide.
 
@@ -195,6 +194,8 @@ Edit a task's file in `backlog/tasks/`, then `save` it. State is derived from re
 An accepted code blocker or should remains open for repair. An independent review or recheck must explicitly mark each source receipt and finding resolved on a newer descendant head; the recorder checks Git ancestry. The task can return to REVIEW without owner rejection, and verification and owner acceptance must follow the repair evidence. Older receipts can be supplemented by a new recheck. See [Weighing findings](docs/guide.md#weighing-findings).
 
 Releasing a claim on finished work keeps the work. If the task was at VERIFY, ACCEPTANCE or DONE by the receipts recorded before the release, it keeps its stage and every review, verify and acceptance; only the claim ends. Releasing unfinished work returns the task to the pool, and it needs a new PO decision before it is claimed again. That new claim restarts a stale task branch: when origin's `hb/task/<ID>` has no commits of its own (none outside `origin/<integration>`), it is moved to the current integration head, which becomes the claim baseline, and a `note:` on stderr names both heads; a branch with commits of its own is left where it is and keeps the first claim's baseline. No write may quietly move a task back: a write that would is refused, naming the task and both stages, unless it records new code review evidence, is an owner `reject`, a `scope-change`, a new task version, or a release of unfinished work, or the task depends on a reopened task (`dependency reopened`), is a parent whose children changed (`children changed`) or is a parent of a reopened child (`child reopened`). Those print a note on stderr instead. Add `--dry-run` to any write to see the files, receipts, refs and stage changes it would make, without writing to the backlog or pushing anything; with `--json` it prints `{ dryRun, command, ledger, unchanged, files, receipts, refs, stages }`, described in [docs/guide.md](docs/guide.md). After each write, `backlog/` moves to the ledger tip and keeps your other unsaved edits. If an unsaved file also changed on the ledger, the checkout stays put and a note names the file. To update it, copy your edit of the file aside, run `git -C backlog checkout -- <file>` and `git -C backlog merge --ff-only refs/remotes/origin/hb/backlog`, then reapply the edit and save.
+
+The run message includes the title line, Description, Scope, Excluded, paths, permissions, environment, dependencies, Acceptance Criteria, Definition of Done and Implementation Plan with labels and list numbering; other fields, Open Questions and Notes do not count.
 
 A task's run text, the message `hb run` hands a workflow, has a size budget of 20,000 characters, or `maxRunChars` in the ledger's `hb.json` (a new ledger writes `"maxRunChars": 20000`). `hb task show <id> --json` reports the task's `size`, `hb task ready` refuses to approve a task over the budget and names its three largest sections, and `hb task groom` lists each unfinished task over it under the rule `over-budget`. `harness-groom` adds a `SIZE` blocker to an over-budget draft, so the round does not settle. A task that cannot fit is split: the drafter writes a short parent and complete child drafts, and the coordinator creates each child with `hb task new`, sets its `parent_task_id` and grooms it.
 

@@ -526,7 +526,7 @@ async function roundSizes(outDir, n) {
   const files = [['proposal.md', 'proposal'], ...draftNames(path.join(dir, 'split')).map((f) => [`split/${f}`, `split ${parseInt(f, 10)}`])];
   return files.map(([name, label]) => {
     const p = parseTask(fs.readFileSync(path.join(dir, name), 'utf8'));
-    return { name, label, size: taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, sections: p.sections, paths: p.meta.paths, integration: p.meta.integration }, { maxRunChars }) };
+    return { name, label, size: taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, meta: p.meta, sections: p.sections, paths: p.meta.paths, integration: p.meta.integration }, { maxRunChars }) };
   });
 }
 

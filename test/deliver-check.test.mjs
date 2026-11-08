@@ -138,5 +138,22 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
       assert.equal(origin(), one.head);
       assert.equal(origin('DH-2'), dh2);
     }
+    // Initial verification and rechecks use the same recorded evidence, including when the preview looks approving.
+    for (const [output, verdict, diagnosis] of [
+      [JSON.stringify({ findings: 'x'.repeat(300), verdict: 'approve' }), 'passed', null],
+      ['{"verdict":"changes"}', 'blocked', /review mismatch/],
+      ['{', 'blocked', /review unconfirmed/],
+    ]) {
+      const run = runCase({ output });
+      for (const args of [['harness-task', '--task', 'DH-1', '--as', 'codex:w1'], ['--check', run.run, '--as', 'claude:coord']]) {
+        const result = hb(...args);
+        assert.ok(result.out, `${args.join(' ')}: ${result.stderr} ${result.stdout}`);
+        assert.equal(result.out.verdict, verdict, args.join(' '));
+        if (diagnosis) {
+          assert.match(result.out.problems.join(' '), diagnosis);
+          assert.ok(receipts(run.run).every((r) => r.type === 'run'));
+        } else assert.ok(receipts(run.run).some((r) => r.type === 'review'));
+      }
+    }
   });
 });

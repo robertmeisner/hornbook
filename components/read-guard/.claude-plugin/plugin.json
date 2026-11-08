@@ -2,5 +2,5 @@
   "name": "read-guard",
   "version": "1.0.0",
   "description": "Inspired by Spotify Shunt, with no Portal or AiKA dependency: stops unbounded reads of large files and offers a cheap reading subagent.",
-  "author": { "name": "dev-harness" }
+  "author": { "name": "Hornbook" }
 }

@@ -676,9 +676,8 @@ export const finalRun = (record) => record.status === 'completed' || record.stat
 // The one path that verifies a finished run and records its receipts, for hb run, --check and --wait. It runs under the
 // run's record lock, so concurrent calls record once: the second one verifies and writes a batch that adds nothing.
 async function verifyAndRecord(project, runId, workflow, { actor, trustedId, records = true, digest, lock, filingExec } = {}) {
-  // The record lock covers the verdict, receipts, step rows and suggestion filing. DH-32's retrospective runs after the lock is
-  // released, so a slow filing never makes a concurrent check wait; it runs for a recording and a confirmed adjudication,
-  // never on an adjudication inspection. afterRun itself skips a run that has not finished.
+  // Suggestions share the record lock so concurrent checks cannot file or note the same item twice.
+  // The retrospective runs after release, including for confirmed adjudications but not inspections.
   const { result, record, retro, stepsError, suggestions } = await withRecordLock(project, runId, () => {
     const record = verifyRun(project, runId, workflow);
     if (workflow === ADJUDICATE) {

@@ -321,7 +321,7 @@ test('setup creates and seeds a disposable trial project', async () => {
     name: 'shop', version: '1.0.0', agents: ['codex'],
     archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] },
     components: {
-      policy: { kind: 'policy', source: { type: 'local', path: 'policy' } },
+      policy: { kind: 'policy', source: { type: 'local', path: path.join(project, 'policy') } },
       backlog: { kind: 'backlog', source: { type: 'local', path: 'backlog-component' } },
     },
   }));
@@ -330,6 +330,9 @@ test('setup creates and seeds a disposable trial project', async () => {
   const sandbox = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'deliver', arm: 'codex', tempRoot: inputs });
   try {
     assert.notEqual(sandbox.parent.id, sandbox.derived.id);
+    const { loadManifest } = await import('../src/manifest.mjs');
+    const policy = loadManifest(sandbox.project).components.policy.source;
+    assert.ok(path.resolve(policy.baseDir, policy.path).startsWith(sandbox.root + path.sep));
     assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/harness/planted-gate/planted-gate.yaml'), 'utf8'), /test "\$ARGUMENTS" != valid/);
     const git = (...args) => execFileSync('git', args, { cwd: sandbox.project, env: sandbox.env, encoding: 'utf8' }).trim();
     assert.equal(git('log', '--reverse', '--format=%s', 'main').split('\n')[0], 'Initial trial fixture');

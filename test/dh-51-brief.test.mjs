@@ -872,6 +872,9 @@ test('a failed ledger comparison is reported and retried from the previous ledge
   const broken = brief(project, { fetch: false, now: LATER, archon: emptyArchon });
   assert.match(broken.changed.ledgerUnavailable, /^backlog ledger comparison:/);
   assert.match(briefText(broken), /changed\nunavailable: backlog ledger comparison:/);
+  writeTask('another-missing-ledger');
+  const stillBroken = brief(project, { fetch: false, now: LATER, archon: emptyArchon });
+  assert.match(stillBroken.changed.ledgerUnavailable, /^backlog ledger comparison:/);
   writeTask(after);
   const recovered = brief(project, { fetch: false, now: LATER, archon: emptyArchon });
   assert.equal(recovered.changed.ledgerUnavailable, undefined);

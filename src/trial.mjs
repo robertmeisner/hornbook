@@ -152,6 +152,28 @@ export function reconcileStream(provider, text, launchId, source, budgetUsd = nu
   return { usage: { launch_id: launchId, provider, session_id: session, turns, input_tokens: usageKnown ? input : null, output_tokens: usageKnown ? output : null, usd, sources: [source] }, reasons };
 }
 
+export function reconcileInventory(launches, streams, references = []) {
+  const reasons = [], usage = [], keys = new Set(), ids = new Set();
+  for (const launch of launches) {
+    if (!launch.id || ids.has(launch.id)) reasons.push('duplicate or missing launch id');
+    ids.add(launch.id);
+    if (launch.parent_id != null && !launches.some(parent => parent.id === launch.parent_id)) reasons.push('missing parent launch');
+    if (launch.kind !== 'provider') continue;
+    const stream = streams[launch.id];
+    if (!stream || typeof stream.text !== 'string' || typeof stream.path !== 'string') { reasons.push('missing provider stream'); continue; }
+    const parsed = reconcileStream(launch.provider, stream.text, launch.id, stream.path, stream.usd ?? null);
+    reasons.push(...parsed.reasons);
+    if (!parsed.usage.session_id || launch.session_id !== parsed.usage.session_id) reasons.push('unlinked provider session');
+    const key = `${launch.provider}\0${parsed.usage.session_id}`;
+    if (keys.has(key)) reasons.push('duplicate provider session');
+    else { keys.add(key); usage.push(parsed.usage); }
+  }
+  for (const ref of references) {
+    if (!keys.has(`${ref.provider}\0${ref.session_id}`)) reasons.push('unlinked session reference');
+  }
+  return { usage, reasons };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const data = JSON.parse(fs.readFileSync(new URL('../fixtures/shop-api/scenarios.json', import.meta.url), 'utf8'));

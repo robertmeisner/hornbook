@@ -1,12 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { treeHash, walk, git } from './util.mjs';
-import { builderIdentity } from './build.mjs';
+import { treeHash, walk } from './util.mjs';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { execFile } from 'node:child_process';
 import { lockFingerprint, resolveComponent } from './resolve.mjs';
-import { loadManifest, parseGitRef } from './manifest.mjs';
+import { parseGitRef } from './manifest.mjs';
 import { GUIDE_DIR } from './guide.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -25,12 +24,15 @@ async function verifyTag(id, source, entry, env) {
   if (actual !== entry.commit) throw new Error(`sandbox: tag mismatch for ${id}`);
 }
 
-async function verifyRemotePins(manifest, lock, env) {
+async function verifyBases(lock, env) {
   for (const [ref, entry] of Object.entries(lock.bases ?? {})) {
     const source = parseGitRef(ref.slice(4));
     if (entry.tag || source.constraint) await verifyTag(ref, source, entry, env);
     else if (!/^[0-9a-f]{40}$/.test(entry.commit ?? '')) throw new Error(`sandbox: invalid base commit for ${ref}`);
   }
+}
+
+async function verifyRemotePins(manifest, lock, env) {
   for (const [id, component] of Object.entries(manifest.components)) {
     if (component.source.type === 'local') continue;
     const entry = lock.components[id];
@@ -78,6 +80,8 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
   try { root = await fs.mkdtemp(path.join(path.resolve(tempRoot ?? os.tmpdir()), 'hb-trial-')); }
   catch (error) { throw new Error(`sandbox: cannot create temporary root: ${error.message}`, { cause: error }); }
   try {
+    const env = { ...process.env, HOME: path.join(root, 'home'), HB_HOME: path.join(root, 'hb-home'), ARCHON_HOME: path.join(root, 'archon-home') };
+    await Promise.all([env.HOME, env.HB_HOME, env.ARCHON_HOME].map(dir => fs.mkdir(dir, { recursive: true })));
     let release, lock;
     try {
       release = JSON.parse(await fs.readFile(path.join(candidate, 'release.json'), 'utf8'));
@@ -93,11 +97,18 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     try {
       const version = JSON.parse(await fs.readFile(path.join(source, 'package.json'), 'utf8')).version;
       const files = walk(source).filter(f => /^(bin|src)\/|^package\.json$/.test(f));
-      const head = git(source, 'rev-parse', 'HEAD');
-      const clean = head.ok && git(source, 'status', '--porcelain', '--', 'bin', 'src', 'package.json').stdout.trim() === '';
-      sourceIdentity = { version, fingerprint: treeHash(source, files), revision: clean ? head.stdout.trim() : null };
+      let revision = null;
+      try {
+        const head = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: source, env });
+        const status = await execFileAsync('git', ['status', '--porcelain', '--', 'bin', 'src', 'package.json'], { cwd: source, env });
+        if (!status.stdout.trim()) revision = head.stdout.trim();
+      } catch {}
+      sourceIdentity = { version, fingerprint: treeHash(source, files), revision };
     } catch (error) { throw new Error(`sandbox: cannot identify source builder: ${error.message}`); }
-    if (!isDeepStrictEqual(sourceIdentity, release.builder) || !isDeepStrictEqual(sourceIdentity, builderIdentity())) {
+    const builderUrl = new URL('./build.mjs', import.meta.url).href;
+    const identityScript = `import { builderIdentity } from ${JSON.stringify(builderUrl)}; process.stdout.write(JSON.stringify(builderIdentity()))`;
+    const runningIdentity = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', identityScript], { env })).stdout);
+    if (!isDeepStrictEqual(sourceIdentity, release.builder) || !isDeepStrictEqual(sourceIdentity, runningIdentity)) {
       throw new Error('sandbox: candidate, source and running builder identities differ');
     }
     // A release does not carry its manifest: only a project build directory identifies its source project.
@@ -113,7 +124,14 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
       parentLock = JSON.parse(await fs.readFile(path.join(parentProject, 'harness.lock.json'), 'utf8'));
     } catch (error) { throw new Error(`sandbox: candidate project manifest or lock unavailable: ${error.message}`); }
     if (!isDeepStrictEqual(parentLock, lock)) throw new Error('sandbox: candidate project lock mismatch');
-    const manifest = loadManifest(parentProject);
+    await verifyBases(lock, env);
+    let manifest;
+    try {
+      const moduleUrl = new URL('./manifest.mjs', import.meta.url).href;
+      const script = `import { loadManifest } from ${JSON.stringify(moduleUrl)}; process.stdout.write(JSON.stringify(loadManifest(process.argv[1])))`;
+      const result = await execFileAsync(process.execPath, ['--input-type=module', '-e', script, parentProject], { env });
+      manifest = JSON.parse(result.stdout);
+    } catch (error) { throw new Error(`sandbox: cannot load candidate manifest: ${error.message}`, { cause: error }); }
     for (const [id, component] of Object.entries(manifest.components)) {
       if (component.source.type !== 'local') continue;
       const actual = await resolveComponent(id, component);
@@ -121,8 +139,6 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
         throw new Error(`sandbox: local component ${id} does not match candidate lock`);
       }
     }
-    const env = { ...process.env, HOME: path.join(root, 'home'), HB_HOME: path.join(root, 'hb-home'), ARCHON_HOME: path.join(root, 'archon-home') };
-    await Promise.all([env.HOME, env.HB_HOME, env.ARCHON_HOME].map(dir => fs.mkdir(dir, { recursive: true })));
     await verifyRemotePins(manifest, lock, env);
     let scenarios;
     try { scenarios = JSON.parse(await fs.readFile(path.join(fixture, 'scenarios.json'), 'utf8')); }

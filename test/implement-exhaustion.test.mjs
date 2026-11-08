@@ -65,7 +65,10 @@ test('unfinished tries require both a new commit and fewer items', () => {
   assert.equal(run().status, 1);
   commit();
   report(false, ['run: one']);
-  assert.match(run().stdout, /remaining item count did not strictly decrease; run: one/);
+  // a new commit is progress even when the remaining count stays the same (DH-294 run 11b8acee was stopped wrongly)
+  const progressed = run();
+  assert.equal(progressed.status, 1);
+  assert.doesNotMatch(progressed.stdout, /no new commit|did not strictly decrease/);
 });
 
 test('invalid and contradictory fresh reports never pass the final gate', () => {

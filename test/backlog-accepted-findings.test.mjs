@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildModel, deriveTask } from '../components/backlog/lib/state.mjs';
+import { buildModel, countedReceipts, deriveTask } from '../components/backlog/lib/state.mjs';
 import { commitOnTaskBranch, fixtures, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 test('a later integration finding blocks ledger-only acceptance', () => {
@@ -181,4 +181,13 @@ test('a branch recheck finding prevents finished release without Git', () => {
   task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'recheck.json', { subject: 'code', head: newer, findings: [{ id: 'F1', severity: 'blocker', text: 'broken' }] })], { as: 'claude:reviewer' });
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'REVIEW');
   assert.equal(task(project, ['release', 'DH-1', '--reason', 'unfinished', '--json'], { as: 'claude:coord' }).finished, false);
+  const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
+  const names = git(project, 'ls-tree', '-r', '--name-only', 'origin/hb/backlog').split('\n');
+  const files = new Map(names.map((name) => [name, git(project, 'show', `origin/hb/backlog:${name}`)]));
+  const source = history.filter((r) => r.type === 'recheck').at(-1).receipt;
+  const legacy = JSON.parse(files.get(source));
+  delete legacy.branch;
+  files.set(source, JSON.stringify(legacy));
+  const model = buildModel(files, new Map(history.map((r, index) => [r.receipt, { index }])));
+  assert.equal(countedReceipts(model, 'DH-1').finished.size, 0);
 });

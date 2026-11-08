@@ -316,7 +316,7 @@ export function runOfflineTrial(options, data, fixtures) {
           if (launch.prompt !== expected.prompt || JSON.stringify(launch.argv) !== JSON.stringify(expected.argv)) row.reasons.push('missing or mismatched scenario invocation');
           else metadata = launch;
         } catch { row.reasons.push('missing or mismatched scenario invocation'); }
-      }
+      } else row.reasons.push('unverified nested invocation omitted');
       const safe = redactEvidence(metadata, secrets, env);
       if (JSON.stringify(safe) !== JSON.stringify(metadata)) row.reasons.push('launch evidence obscured by redaction');
       safe.output = null;

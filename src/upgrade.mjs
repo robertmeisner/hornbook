@@ -17,6 +17,7 @@ async function checkLedger(project, active, candidate) {
   if (!active.release) throw new Error('existing backlog has no active reader; restore the previous release before upgrading');
   const load = async (dir, label) => {
     try {
+      for (const file of ['bin/lib/state.mjs', 'bin/lib/ledger.mjs']) if (!exists(path.join(dir, file))) throw new Error(`missing ${file}`);
       const state = await import(pathToFileURL(path.join(dir, 'bin/lib/state.mjs')).href);
       const ledger = await import(pathToFileURL(path.join(dir, 'bin/lib/ledger.mjs')).href);
       if (typeof state.buildModel !== 'function' || typeof state.deriveTask !== 'function' || typeof ledger.readLedger !== 'function') throw new Error('incompatible reader API');

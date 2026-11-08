@@ -18,6 +18,8 @@ test('a later integration finding blocks ledger-only acceptance', () => {
   const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
   const names = git(project, 'ls-tree', '-r', '--name-only', 'origin/hb/backlog').split('\n');
   const files = new Map(names.map((name) => [name, git(project, 'show', `origin/hb/backlog:${name}`)]));
+  const recheck = history.filter((r) => r.type === 'recheck').at(-1).receipt;
+  assert.equal(JSON.parse(files.get(recheck)).branch, false);
   const order = new Map(history.map((r, index) => [r.receipt, { index }]));
   const state = deriveTask(buildModel(files, order), 'DH-1', { repo: null, ledgerOnly: true });
   assert.notEqual(state.stage, 'DONE');

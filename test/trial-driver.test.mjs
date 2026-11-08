@@ -397,3 +397,25 @@ test('a malformed Codex turn leaves total usage unknown', () => {
   assert.equal(result.usage.input_tokens, null);
   assert.equal(result.usage.output_tokens, null);
 });
+
+test('Codex handoff cites attributable budget evidence and refuses obscured amounts', () => withIsolatedEnvironment(() => {
+  const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
+  const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
+  const scenario = { id: 'refine', instruction: 'Work.', actors: { codex: 'codex:shop-arm' } };
+  const actions = [{ type: 'launch', id: 'p', kind: 'provider', provider: 'codex', session_id: 't', version: '1', exit_status: 0 }, { type: 'usage', id: 'p', usd: 0.25, turns: 1 }, { type: 'finish', id: 'p' }];
+  const stream = [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.started' }, { type: 'turn.completed', usage: { input_tokens: 2, output_tokens: 3 } }].map(JSON.stringify).join('\n');
+  for (const [name, secrets, expected] of [['visible', [], 0.25], ['obscured', ['0.25'], null]]) {
+    const output = path.join(TEST_TMP, `budget-${name}`);
+    const row = runOfflineTrial({ output, scenarios: ['refine'], arms: ['codex'], maxUsd: 1, maxTurns: 3 }, { version: 3, scenarios: [scenario] }, { secrets, rows: { 'refine:codex': { snapshots, actions, streams: { p: stream }, runs: [{ id: 'run', provider: 'codex', session_id: 't' }], receipts: [{ id: 'receipt', actor: 'codex:shop-arm', action: 'claim' }] } } }).rows[0];
+    assert.equal(row.usage[0].usd, expected);
+    if (expected !== null) {
+      assert.equal(row.complete, true);
+      assert.equal(row.usage[0].sources.length, 2);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(output, row.usage[0].sources[1]), 'utf8')).usd, expected);
+    } else {
+      assert.equal(row.complete, false);
+      assert.ok(row.reasons.includes('budget evidence obscured by redaction'));
+      assert.ok(!fs.readdirSync(output).some(file => fs.readFileSync(path.join(output, file), 'utf8').includes('0.25')));
+    }
+  }
+}));

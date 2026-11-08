@@ -317,7 +317,7 @@ function evidenceOf(project, j) {
 // so a test can change a task fact at an exact point.
 const hook = (point, cwd) => {
   const cmd = process.env[`HB_TEST_INTEGRATE_HOOK_${point.toUpperCase().replaceAll('-', '_')}`];
-  if (cmd) spawnSync(cmd, { shell: true, cwd, stdio: 'ignore' });
+  if (cmd) spawnSync(cmd, { shell: true, cwd, stdio: 'ignore', windowsHide: true });
 };
 
 // The release's checks, run by the host in a fresh detached worktree at the candidate.
@@ -331,7 +331,7 @@ function hostChecks(project, at, candidate) {
   try {
     return Object.entries(j.checks).map(([name, command]) => {
       const t = performance.now();
-      const res = spawnSync(command, { shell: true, cwd: wt, encoding: 'utf8', maxBuffer: 1 << 28 });
+      const res = spawnSync(command, { shell: true, cwd: wt, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
       return { name, command, exitCode: res.status ?? 1, durationMs: Math.round(performance.now() - t), outputSha256: sha256(`${res.stdout ?? ''}${res.stderr ?? ''}`) };
     });
   } finally {
@@ -366,7 +366,7 @@ function push(project, j, candidate, runId, nonce, fence, ledger) {
   const fd = fs.openSync(file, 'w');
   let res;
   try {
-    res = spawnSync('git', ['push', '--porcelain', '--atomic', 'origin', `--force-with-lease=${dst}:${j.target}`, `--force-with-lease=refs/heads/hb/backlog:${ledger}`, `${candidate}:${dst}`, `${fence}:refs/heads/hb/backlog`], { cwd: project, stdio: ['ignore', fd, fd] });
+    res = spawnSync('git', ['push', '--porcelain', '--atomic', 'origin', `--force-with-lease=${dst}:${j.target}`, `--force-with-lease=refs/heads/hb/backlog:${ledger}`, `${candidate}:${dst}`, `${fence}:refs/heads/hb/backlog`], { cwd: project, stdio: ['ignore', fd, fd], windowsHide: true });
   } finally { fs.closeSync(fd); }
   const text = fs.readFileSync(file, 'utf8');
   const { proof, flag, out } = pushProofOf(j, candidate, runId, nonce, text);

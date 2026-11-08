@@ -162,12 +162,15 @@ test('when origin/<integration> does not hold the active release, neither route 
   }
 });
 
-test('a task whose integration branch origin lacks is refused before start, in both run modes', () => {
-  const fix = "origin has no release; push that branch or correct the task's integration field, then run again";
+test('a task whose integration branch origin lacks can start in both run modes', () => {
   for (const noWorktree of [false, true]) {
     const { project } = setup({ integration: 'release' });
+    git(project, 'push', '-q', 'origin', `main:refs/heads/${BRANCH}`);
     const opts = { task: ID, actor: ACTOR, ...(noWorktree && { noWorktree: true }) };
-    assert.equal(refusal(() => preflightRun(project, 'harness-task', '', opts)), fix, String(noWorktree));
+    const result = preflightRun(project, 'harness-task', '', opts);
+    assert.equal(result.integration, 'release', String(noWorktree));
+    assert.match(result.message, /\nIntegration: release\n/);
+    assert.equal(result.base, BRANCH);
   }
 });
 
@@ -182,7 +185,7 @@ test('matching releases pass with the task message, the task branch as base and 
   assert.match(message, /\nBatch baseline: [0-9a-f]{40}\nIntegration: main\nReview range: origin\/main\.\.\.HEAD\n/);
   // The Paths block follows Excluded and lists one path per line, or (none).
   assert.match(message, /\nExcluded:\n[\s\S]*?\n\nPaths:\n(?:\(none\)|[^\n]+(?:\n[^\n]+)*)\n\nAcceptance criteria:\n/);
-  // A named integration branch is returned as it is, and an absent one is refused.
+  // A named integration branch is returned as it is.
   fx = setup({ integration: 'release' });
   git(fx.project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`, 'main:refs/heads/release');
   const named = stale(fx.project);

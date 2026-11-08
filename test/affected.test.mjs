@@ -292,6 +292,20 @@ test('a dynamic import written with a template literal that has no interpolation
   assert.deepEqual(r.entries()[0].tests, ['test/f.test.mjs', 'test/h.test.mjs']);
 });
 
+test('extensionless imports separated by comments select every reaching test', () => {
+  const r = makeRepo();
+  r.write('test/b.test.mjs', "import { v } from /* comment */ '../src/lib';\n");
+  r.git('add', '-A');
+  r.git('commit', '-qm', 'baseline');
+  const base = r.git('rev-parse', 'HEAD');
+  task(r, { 'src/lib.mjs': 'export const v = 2;\n' });
+  const res = r.gate(['affected', base]);
+  assert.equal(res.status, 0, res.stderr);
+  const selection = JSON.parse(res.stdout)[0];
+  assert.equal(selection.tier, 'affected');
+  assert.deepEqual(selection.tests, ['test/a.test.mjs', 'test/b.test.mjs', 'test/d.test.mjs', 'test/f.test.mjs']);
+});
+
 test('{files} takes the quoted changed files and {base} the merge base, and a command without placeholders runs as written', () => {
   const filesCmd = "node -e \"console.log('FILES', process.argv.slice(1).join(' '), '{base}')\" {files}";
   const r = makeRepo({ commands: { test: filesCmd } });

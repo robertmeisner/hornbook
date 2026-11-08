@@ -448,8 +448,8 @@ export function preflightRun(project, workflow, message, { noWorktree, task, act
     if (!status.claim || status.claim.actor.id !== actor) throw refused(`${task} must be claimed by ${actor} before a run (claim: ${status.claim?.actor.id ?? 'none'})`, 'claim-missing');
     const show = taskScript(project, ['show', task, '--json']);
     integration = show.meta.integration || 'main';
-    // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
-    if (fetchBranch(project, integration).missing) throw new Error(`origin has no ${integration}; push that branch or correct the task's integration field, then run again`);
+    // A failed fetch leaves selection to the gate's merge-base fallback.
+    fetchBranch(project, integration);
     if (!noWorktree) checkTaskBranch(project, task, { integration, actor });
     message = runMessage({ id: show.id, version: show.version, title: show.meta.title, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, paths: show.meta.paths, notes: message });
     base = `hb/task/${task}`;

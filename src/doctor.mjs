@@ -112,7 +112,7 @@ export function codexHookStatus(project, entries, env = process.env, home = user
   };
   if (!object(data) || Object.keys(data).some((k) => !['description', 'hooks'].includes(k)) || !optional(data.description, string) || (data.hooks !== undefined && !object(data.hooks))) return 'hook state unknown';
   if (data.hooks === undefined) return 'no hook';
-  if (Object.entries(data.hooks).some(([event, list]) => !events.includes(event) || !Array.isArray(list) || list.some((g) => !object(g) || !optional(g.matcher, string) || (g.hooks !== undefined && (!Array.isArray(g.hooks) || g.hooks.some((h) => !validHandler(h))))))) return 'hook state unknown';
+  if (Object.entries(data.hooks).some(([event, list]) => events.includes(event) && (!Array.isArray(list) || list.some((g) => !object(g) || !optional(g.matcher, string) || (g.hooks !== undefined && (!Array.isArray(g.hooks) || g.hooks.some((h) => !validHandler(h)))))))) return 'hook state unknown';
   const groups = data.hooks.PreToolUse;
   if (groups === undefined) return 'no hook';
   const effectiveCommand = (h) => process.platform === 'win32' ? (h.commandWindows ?? h.command_windows ?? h.command) : h.command;

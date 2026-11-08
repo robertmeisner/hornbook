@@ -15,7 +15,7 @@ const sections = {
   description: 'Why.\n\nMore about it.', scope: 's', excluded: 'nothing else',
   acceptance: [{ text: 'first' }, { text: 'second' }, { text: 'third' }], dod: [{ text: 'done' }], plan: '1. one\n2. two',
 };
-const STUB = { id: 'T-1', version: 'f'.repeat(64), meta: { title: 'Stub task' }, sections };
+const STUB = { id: 'T-1', version: 'f'.repeat(64), meta: { title: 'Stub task', paths: ['src/a.mjs', 'docs/b.md'], permissions: 'Local edits only.', environment: 'Local Node 22.', dependencies: ['DH-1', 'DH-2'] }, sections };
 
 // The removed taskMessage of src/archon.mjs, kept as the expected value.
 function oldTaskMessage(show, status, extra, integration = 'main') {
@@ -23,6 +23,9 @@ function oldTaskMessage(show, status, extra, integration = 'main') {
   const list = (items) => items.map((i, n) => `${n + 1}. ${i.text}`).join('\n');
   return [`Backlog task ${show.id} (version ${show.version.slice(0, 12)}): ${show.meta.title}`,
     `Batch baseline: ${status.batchBaseline}\nReview range: origin/${integration}...HEAD`, `Outcome:\n${s.description}`, `Scope:\n${s.scope}`, `Excluded:\n${s.excluded}`,
+    `Paths (the only files and folders this task may change):\n- src/a.mjs\n- docs/b.md`,
+    `Permissions (what this task may do beyond editing its paths and running the project's checks): Local edits only.`,
+    `Environment (where the acceptance checks run): Local Node 22.`, `Dependencies (tasks this one builds on): DH-1, DH-2`,
     `Acceptance criteria:\n${list(s.acceptance)}`, `Definition of done:\n${list(s.dod)}`, `Plan:\n${s.plan}`, extra ? `Coordinator notes: ${extra}` : ''].filter(Boolean).join('\n\n');
 }
 
@@ -61,13 +64,20 @@ test('taskSize measures the run message with a 40-character baseline and names t
   assert.equal(size.budget, 20000);
   assert.equal(size.over, false);
   assert.deepEqual(size.largest, [
-    { section: 'Acceptance Criteria', chars: 'Acceptance criteria:\n1. first\n2. second\n3. third'.length },
-    { section: 'Description', chars: 'Outcome:\nWhy.\n\nMore about it.'.length },
-    { section: 'Definition of Done', chars: 'Definition of done:\n1. done'.length },
+    { section: 'Permissions', chars: "Permissions (what this task may do beyond editing its paths and running the project's checks): Local edits only.".length },
+    { section: 'Paths', chars: 'Paths (the only files and folders this task may change):\n- src/a.mjs\n- docs/b.md'.length },
+    { section: 'Environment', chars: 'Environment (where the acceptance checks run): Local Node 22.'.length },
   ]);
   assert.equal(taskSize(STUB, { maxRunChars: size.chars }).over, false);
   assert.deepEqual(taskSize(STUB, { maxRunChars: size.chars - 1 }), { ...size, budget: size.chars - 1, over: true });
   for (const bad of [0, -1, 1.5, '20000', null]) assert.throws(() => taskSize(STUB, { maxRunChars: bad }), { message: 'hb.json maxRunChars must be a positive integer' }, String(bad));
+});
+
+test('empty and invalid metadata produce labelled none blocks', () => {
+  for (const meta of [{}, { paths: [], permissions: '', environment: '', dependencies: [] }, { paths: 'a', dependencies: 'DH-1' }]) {
+    const message = runMessage({ ...STUB, meta }, { batchBaseline: '0'.repeat(40), integration: 'main' });
+    assert.match(message, /Paths \(the only files and folders this task may change\): none\n\nPermissions \(what this task may do beyond editing its paths and running the project's checks\): none\n\nEnvironment \(where the acceptance checks run\): none\n\nDependencies \(tasks this one builds on\): none/);
+  }
 });
 
 test('taskSize measures the integration branch the message names: the flat field, then meta, and main when empty', () => {
@@ -77,13 +87,13 @@ test('taskSize measures the integration branch the message names: the flat field
   // The range line names the branch, so a longer branch name adds exactly its extra characters.
   assert.equal(branch - main, 'hb/task/DH-2'.length - 'main'.length);
   assert.equal(branch, runMessage(STUB, { batchBaseline: '0'.repeat(40), integration: 'hb/task/DH-2' }).length);
-  assert.equal(chars({ ...STUB, meta: { title: 'Stub task', integration: 'hb/task/DH-2' } }), branch);
+  assert.equal(chars({ ...STUB, meta: { ...STUB.meta, integration: 'hb/task/DH-2' } }), branch);
   // New tasks are written with an empty integration; that is sized as main, which preflightRun sends.
   assert.equal(chars({ ...STUB, integration: '' }), main);
-  assert.equal(chars({ ...STUB, meta: { title: 'Stub task', integration: '' } }), main);
+  assert.equal(chars({ ...STUB, meta: { ...STUB.meta, integration: '' } }), main);
   // A flat field that is present wins over meta, as ?? reads it, and an empty one still sizes as main.
-  assert.equal(chars({ ...STUB, integration: 'main', meta: { title: 'Stub task', integration: 'hb/task/DH-2' } }), main);
-  assert.equal(chars({ ...STUB, integration: '', meta: { title: 'Stub task', integration: 'hb/task/DH-2' } }), main);
+  assert.equal(chars({ ...STUB, integration: 'main', meta: { ...STUB.meta, integration: 'hb/task/DH-2' } }), main);
+  assert.equal(chars({ ...STUB, integration: '', meta: { ...STUB.meta, integration: 'hb/task/DH-2' } }), main);
 });
 
 // Sets maxRunChars on the ledger with a plain commit, as a person editing hb.json would.
@@ -158,6 +168,18 @@ test('groom reports over-budget for an unfinished task over the budget, not at i
   const done = fixtures.at('DONE');
   setBudget(done, 1);
   assert.deepEqual(overBudget(done.project), []);
+});
+
+test('long permissions trigger ready and groom budget checks', () => {
+  const p = fixtures.tasks(1);
+  refine(p.project, 'DH-1', 'claude:coord', { permissions: 'p'.repeat(20000) });
+  const { chars, largest } = sizeOf(p.project);
+  assert.ok(chars > 20000);
+  assert.equal(largest[0].section, 'Permissions');
+  const ready = run(p.project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:robert' });
+  assert.equal(ready.status, 1);
+  assert.match(ready.stderr, /Permissions \d+/);
+  assert.ok(task(p.project, ['groom', '--json']).findings.some((f) => f.rule === 'over-budget'));
 });
 
 // A task whose run message is exactly `chars` long, with the given criteria, plan steps and paths (the paths in meta).

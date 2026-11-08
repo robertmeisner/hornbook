@@ -311,6 +311,16 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const ledger = readLedger(project);
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project) };
   const steps = nextSteps(project, { probe, env });
+  const manualFile = active.release && path.join(releasePath(project, active.release), 'release.json');
+  const manualRelease = manualFile && exists(manualFile) ? readJson(manualFile) : null;
+  const agents = manualRelease?.agents ?? [];
+  const providers = manualRelease?.archon?.providers ?? (manualRelease?.archon?.provider ? [manualRelease.archon.provider] : []);
+  report.manual = [
+    ...(agents.includes('claude') ? ["Accept the Claude Code workspace trust prompt."] : []),
+    ...(agents.includes('codex') ? ['Trust the Codex project and approve hooks with /hooks.'] : []),
+    ...providers.map((p) => `Sign in to ${p}.`),
+    'Commit the project instruction files.',
+  ];
   report.nextSteps = steps.items;
   report.nextStepsNote = steps.note;
   try { report.spend = spend(); } catch (e) { report.spend = { unavailable: e.message.split('\n')[0].trim() }; }
@@ -416,4 +426,8 @@ export function printDoctor(r) {
   for (const d of r.drift) console.log(`drift ${d}`);
   if (!r.drift.length) console.log('drift none');
   printNextSteps(r.nextSteps ?? [], r.nextStepsNote ?? null);
+  if (r.manual?.length) {
+    console.log('Manual steps:');
+    for (const step of r.manual) console.log(`  ${step}`);
+  }
 }

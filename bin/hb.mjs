@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { adoptBacklog, applyProject, printApply } from '../src/apply.mjs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { checkRun, proposalRouteLine, runWorkflow, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
@@ -21,7 +22,7 @@ import { validateRelease } from '../src/validate.mjs';
 const USAGE = `hb <command> [--project dir]
 
   init [--local-remote]                 write harness.json for this project
-  apply                                 init if needed, build, install, activate
+  apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   upgrade [component...] [--bump patch|minor|major] [--no-activate]
                                         update pins, build, validate, activate; one step
@@ -72,13 +73,6 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   process.exit(res.status ?? 1);
 }
 
-function adoptBacklog(dir) {
-  const script = path.join(dir, '.harness/bin/task.mjs');
-  if (!exists(script)) return null;
-  const res = spawnSync(process.execPath, [script, 'init', '--adopt', '--json'], { cwd: dir, encoding: 'utf8', windowsHide: true });
-  return res.status === 0 ? JSON.parse(res.stdout) : { warning: `backlog checkout not set up: ${res.stderr.trim()}` };
-}
-
 const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
   options: {
@@ -106,12 +100,8 @@ const commands = {
     printNextSteps(items, note, toStderr);
   },
   async apply() {
-    if (!exists(path.join(project, 'harness.json'))) initProject(project, {});
-    const built = await buildRelease(project);
-    const result = { ...install(project, built.dir, { force: opts.force }), backlog: adoptBacklog(project) };
-    const { items, note } = nextSteps(project);
-    show({ ...result, nextSteps: items, nextStepsNote: note });
-    printNextSteps(items, note, toStderr);
+    const result = await applyProject(project, { force: opts.force, actor: opts.as });
+    if (opts.json) { show(result); printNextSteps(result.nextSteps, result.nextStepsNote, toStderr); } else printApply(result);
   },
   async build() {
     const b = await buildRelease(project, { bump: opts.bump });

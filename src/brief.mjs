@@ -121,7 +121,7 @@ const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);
 
 // Finished runs not yet written down, and passing task runs whose head is not on the task branch (#8).
-function toRecordOf({ project, listing, listErr, backlog, client }) {
+function toRecordOf({ project, listing, listErr, backlog, client, fetchErr }) {
   const out = [];
   const unavailable = [];
   if (!listErr) {
@@ -156,6 +156,7 @@ function toRecordOf({ project, listing, listErr, backlog, client }) {
       }
     }
   }
+  if (fetchErr) unavailable.push(fetchErr);
   if (listErr) unavailable.push(`Archon runs: ${listErr}`);
   if (backlog.unavailable) unavailable.push(`backlog receipts: ${backlog.unavailable}`);
   return unavailable.length ? { entries: out, unavailable } : out;
@@ -268,19 +269,22 @@ function defaultArchon(project) {
 
 export function brief(project, { fetch = true, now = new Date().toISOString(), archon } = {}) {
   // One origin fetch, so release and branch facts read what the remote holds; a failure only affects those parts.
-  if (fetch) git(project, 'fetch', '-q', 'origin');
+  const fetched = fetch ? git(project, 'fetch', '-q', 'origin') : null;
+  const fetchErr = fetched && !fetched.ok ? `origin fetch: ${firstLine(fetched.stderr) || `git exited ${fetched.status}`}` : null;
   const client = archon ?? defaultArchon(project);
   const backlog = part(() => backlogOf(project, { fetch, now }));
   let listing = null, listErr = null;
   try { listing = runList(client); } catch (e) { listErr = firstLine(e.message); }
   const release = part(() => releaseOf(project));
   const active = release.unavailable ? null : release.id;
+  if (fetchErr && !release.unavailable) release.fetchUnavailable = fetchErr;
   const runs = {
     active: listErr ? { unavailable: listErr }
       : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status)).map((r) => activeRow(r, now)),
-    toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client })),
+    toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr })),
   };
-  const staleBranches = backlog.unavailable ? { unavailable: backlog.unavailable } : part(() => staleOf(project, backlog, active));
+  let staleBranches = backlog.unavailable ? { unavailable: backlog.unavailable } : part(() => staleOf(project, backlog, active));
+  if (fetchErr && Array.isArray(staleBranches)) staleBranches = { entries: staleBranches, unavailable: fetchErr };
   const stages = part(() => stagesOf(project));
   const changed = part(() => changedOf(project, {
     at: now, ledger: backlog.unavailable ? null : backlog.ledger, stages: stages.unavailable ? null : stages,
@@ -301,7 +305,7 @@ const unavailableRows = (value) => (value?.unavailable ? [`unavailable: ${value.
 function releaseRows(release) {
   const unavailable = unavailableRows(release);
   if (unavailable) return unavailable;
-  return [`  ${release.id}`, `  activation ${release.committed ? 'committed' : 'has uncommitted changes'}`, `  ${release.pushed}`,
+  return [...(release.fetchUnavailable ? [`unavailable: ${release.fetchUnavailable}`] : []), `  ${release.id}`, `  activation ${release.committed ? 'committed' : 'has uncommitted changes'}`, `  ${release.pushed}`,
     `  drift: ${release.drift === null ? 'unavailable' : release.drift === 0 ? 'none' : `${release.drift} entries`}`];
 }
 
@@ -320,9 +324,9 @@ function toRecordRows(toRecord) {
 }
 
 function staleRows(stale) {
-  const unavailable = unavailableRows(stale);
-  if (unavailable) return unavailable;
-  return stale.map((s) => `  ${s.task} ${s.branch} holds ${s.release ?? 'no readable release'}; active ${s.active ?? 'none'}; ${s.note}`);
+  if (stale?.unavailable && !stale.entries) return unavailableRows(stale);
+  const entries = Array.isArray(stale) ? stale : stale.entries;
+  return [...(stale.unavailable ? [`unavailable: ${stale.unavailable}`] : []), ...entries.map((s) => `  ${s.task} ${s.branch} holds ${s.release ?? 'no readable release'}; active ${s.active ?? 'none'}; ${s.note}`)];
 }
 
 function changedRows(changed) {

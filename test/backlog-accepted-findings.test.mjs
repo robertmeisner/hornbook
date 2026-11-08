@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildModel, deriveTask } from '../components/backlog/lib/state.mjs';
-import { fixtures, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, fixtures, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 test('a later integration finding blocks ledger-only acceptance', () => {
   const { project } = fixtures.at('DONE');
@@ -22,4 +22,24 @@ test('a later integration finding blocks ledger-only acceptance', () => {
   const state = deriveTask(buildModel(files, order), 'DH-1', { repo: null, ledgerOnly: true });
   assert.notEqual(state.stage, 'DONE');
   assert.ok(state.open.code.some((f) => f.finding === 'I1'));
+});
+
+
+test('a later unresolved recheck reopens an accepted finding', () => {
+  const { project } = fixtures.claimed();
+  const t = tmp();
+  const status = () => task(project, ['status', 'DH-1', '--json']);
+  const base = status().batchBaseline;
+  const first = commitOnTaskBranch(project, 'DH-1');
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'review.json', { base, head: first, findings: [{ id: 'F1', severity: 'blocker', text: 'broken' }] })], { as: 'claude:reviewer' });
+  const source = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
+  task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'accepted.json', { subject: 'code', dispositions: [{ receipt: source, finding: 'F1', disposition: 'accepted' }] })], { as: 'claude:coord' });
+  const recheck = (head, result) => task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, `${result}.json`, { subject: 'code', head, findings: [], coverage: [{ receipt: source, finding: 'F1', result }] })], { as: 'claude:reviewer' });
+  recheck(commitOnTaskBranch(project, 'DH-1'), 'resolved');
+  assert.equal(status().stage, 'VERIFY');
+  recheck(commitOnTaskBranch(project, 'DH-1'), 'unresolved');
+  const state = status();
+  assert.equal(state.stage, 'REVIEW');
+  assert.equal(state.repairs.find((r) => r.receipt === source && r.finding === 'F1').repair, null);
+  assert.match(JSON.stringify(state.gates), /accepted findings need independent repair evidence/);
 });

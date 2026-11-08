@@ -97,6 +97,7 @@ test('candidate workflows validate with pinned Archon and all review properties 
   assert.throws(() => checkSchemas(yaml.replace('coverage:\n', 'coverage: { type: object }\n')));
   const quotedObject = yaml.replace(/type: object/g, "type: 'object'");
   checkSchemas(quotedObject);
+  assert.throws(() => checkSchemas(yaml.replace('type: object', 'type: [object')));
   assert.throws(() => checkSchemas(quotedObject.replace('required: [receipt, finding, result]', 'required: [receipt, finding]')));
   assert.throws(() => check(yaml.replace('required: [verdict, findings, coverage]', 'required: [verdict, findings]')));
   for (const name of Object.keys(readJson(path.join(release, 'release.json')).gates)) {

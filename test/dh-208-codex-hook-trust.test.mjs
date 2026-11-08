@@ -24,6 +24,17 @@ test('the receipt must match a readable Bash command in the project hook file', 
 });
 
 
+test('omitted hook collections are empty', () => {
+  const project = path.join(TEST_TMP, 'default-hooks');
+  const file = path.join(project, '.codex/hooks.json');
+  const entries = [{ kind: 'codex-hook', command: 'rtk hook codex' }];
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (const hooks of [{}, { hooks: { PreToolUse: [{ matcher: 'Bash' }] } }]) {
+    fs.writeFileSync(file, JSON.stringify(hooks));
+    assert.equal(codexHookStatus(project, entries), 'no hook');
+  }
+});
+
 test('the receipt matches the command Codex executes on each platform', () => {
   const project = path.join(TEST_TMP, 'platform-project');
   const file = path.join(project, '.codex/hooks.json');

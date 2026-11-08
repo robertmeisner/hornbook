@@ -544,7 +544,7 @@ test('the proposal size line ends with the class, and an XL proposal gets a SPLI
 });
 
 test('a proposal under 6,000 characters that is XL only by its 16 paths gets class XL and a SPLIT nit', () => {
-  const paths = Array.from({ length: 16 }, (_, i) => `src/file-${i}.mjs`);
+  const paths = Array.from({ length: 16 }, (_, i) => `${i ? 'src' : 'test'}/file-${i}.mjs`);
   const r = roundFrom(proposalOf(SMALL, paths));
   const chars = measure(SMALL, paths);
   assert.ok(chars < 6000, String(chars));
@@ -609,6 +609,46 @@ test('the harness-groom drafter and synthesis prompts state the size budget and 
     'Write the split drafts again in every round that still splits; the previous round\'s are in $ARTIFACTS_DIR/rounds/<n-1>/split/',
   ]) assert.ok(draftPrompt.includes(s), s);
   assert.ok(synthPrompt.includes('A finding that needs more text in the task says what can be shortened or replaced.'));
+});
+
+test('the harness-groom drafter and grills name covering tests and docs in paths, and split work too large for one build', () => {
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
+  const part = (from, to) => yaml.slice(yaml.indexOf(from), yaml.indexOf(to));
+  const draftPrompt = part('- id: draft', '- id: check-proposal');
+  for (const s of [
+    'include each existing test file and fixture that exercises them and must change with them',
+    'search the test folder for the functions, modules, messages, configuration, workflow prompts, CLI options and output the plan changes',
+    'a matching test that needs no change stays out.',
+    'When the change is visible to people, also include docs/guide.md and README.md.',
+    'more than 6 acceptance criteria or more than 6 plan steps, unless the task\'s notes record a coordinator decision to keep it whole.',
+    'If the task cannot fit, or the split rule above applies, split it:',
+    'every front-matter list written inline',
+  ]) assert.ok(draftPrompt.includes(s), s);
+  const risk = part('- id: grill-risk', '- id: save-grills');
+  const first = risk.slice(risk.indexOf('this is the first round'), risk.indexOf('this is a recheck'));
+  assert.ok(first.includes('an existing test or fixture that must change but is missing from paths, or a missing docs/guide.md or README.md for a change people see, is a should finding.'));
+  assert.ok(risk.includes('Add a new finding only if it is a blocker.'), 'the recheck rule is unchanged');
+  const structure = part('- id: grill-structure', '- id: grill-risk');
+  assert.ok(structure.includes('source changes whose paths lack the tests that cover them, is a should finding.'));
+});
+
+test('gate proposal refuses a proposal or split draft whose paths name source files but no test file', () => {
+  const withPaths = (text, paths) => { const t = parseTask(text); return renderTask({ ...t.meta, paths }, t.sections); };
+  const run = (mutate) => {
+    const { cwd, art } = gateDir();
+    mutate(art);
+    return { res: gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')), art };
+  };
+  const proposalFile = (art) => path.join(art, 'proposal.md');
+  let { res, art } = run((a) => fs.writeFileSync(proposalFile(a), withPaths(fs.readFileSync(proposalFile(a), 'utf8'), ['src/archon.mjs', 'README.md'])));
+  refused(res, /GATE FAILED: proposal\.md: paths name source files \(src\/archon\.mjs\) but no test file/);
+  assert.ok(!fs.existsSync(path.join(art, 'rounds')), 'nothing is written');
+  ({ res } = run((a) => writeDrafts(a, { '1.md': withPaths(draft(a, 1), ['lib/x.py']) })));
+  refused(res, /GATE FAILED: split\/1\.md: paths name source files \(lib\/x\.py\) but no test file/);
+  for (const paths of [['docs/guide.md', 'README.md'], ['src/a.mjs', 'src/a.test.mjs'], ['src/a.go', 'tests/a.txt'], []]) {
+    ({ res } = run((a) => fs.writeFileSync(proposalFile(a), withPaths(fs.readFileSync(proposalFile(a), 'utf8'), paths))));
+    assert.equal(res.status, 0, `${paths}: ${res.stderr}`);
+  }
 });
 
 test('task-fields states the size classes and the split decision, and the drafter decides before it drafts', () => {

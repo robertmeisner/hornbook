@@ -118,7 +118,7 @@ export function retainStream(provider, text, secrets = [], env = process.env) {
 
 // This interpreter accepts data only; it cannot execute a provider or a process.
 export function simulateTree(actions, limits) {
-  const launches = [], allowances = [], reasons = [];
+  const launches = [], allowances = [], reasons = [], accounting = {};
   let spent = 0, turns = 0, active = null, stopped = false, terminated = false;
   const stop = reason => { reasons.push(reason); stopped = true; };
   for (const action of actions) {
@@ -133,11 +133,13 @@ export function simulateTree(actions, limits) {
         if (!['claude', 'codex'].includes(action.provider)) { stop('unknown provider'); continue; }
         allowances.push({ id: action.id, usd: limits.usd - spent, turns: limits.turns - turns });
         active = action.id;
+        accounting[active] = { usd: 0, turns: 0 };
       }
       launches.push({ id: action.id, parent_id: action.parent_id ?? null, kind: action.kind, run_id: action.run_id ?? null, provider: action.provider ?? null, session_id: action.session_id ?? null, output: action.output ?? null });
     } else if (action.type === 'usage') {
       if (!active || action.id !== active || !Number.isFinite(action.usd) || action.usd < 0 || !Number.isSafeInteger(action.turns) || action.turns < 0) { stop('lost accounting'); continue; }
       spent += action.usd; turns += action.turns;
+      accounting[active].usd += action.usd; accounting[active].turns += action.turns;
       if (spent >= limits.usd || turns >= limits.turns) stop('trial cap reached');
     } else if (action.type === 'finish') {
       if (action.id !== active) { stop('unlinked finish'); continue; }
@@ -146,7 +148,7 @@ export function simulateTree(actions, limits) {
   }
   if (active && !stopped) stop('missing provider finish');
   if (stopped && !terminated) reasons.push('termination not confirmed');
-  return { launches, allowances, spent, turns, stopped, terminated, reasons };
+  return { launches, allowances, accounting, spent, turns, stopped, terminated, reasons };
 }
 
 // Parse provider accounting without accepting terminal events twice.
@@ -275,6 +277,10 @@ export function runOfflineTrial(options, data, fixtures) {
     const reconciled = reconcileInventory(row.launches, streams, fixture.references ?? []);
     row.reasons.push(...reconciled.reasons);
     row.usage = reconciled.usage;
+    for (const usage of row.usage) {
+      const amount = observed.accounting[usage.launch_id];
+      if (!amount || amount.turns !== usage.turns || (usage.provider === 'claude' && usage.usd === null) || (usage.usd !== null && Math.abs(amount.usd - usage.usd) > 1e-9)) row.reasons.push('budget and provider accounting disagree');
+    }
     row.reasons.push('offline fixture does not establish complete launch or scoring evidence');
     if (observed.stopped || row.reasons.length) stopped = true;
     row.complete = row.reasons.length === 0;

@@ -415,6 +415,8 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
   const check = (nodes, reviews, events, run) => reviewProblems(nodes, reviews, Array.isArray(events) ? [...events, ...starts] : events, run);
   const reviews = [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }];
   assert.deepEqual(check(reviewNodes, reviews, events, 'run1'), []);
+  assert.deepEqual(check(reviewNodes.map((n) => ({ ...n, attempt: { id: 'stale' } })), reviews, events, 'run1'), [], 'only the execution attempt identifies the completed node');
+  assert.match(check(reviewNodes.map((n) => ({ ...n, attempt: n.execution.attempt, execution: {} })), reviews, events, 'run1').join(), /review unconfirmed/, 'a top-level attempt cannot establish identity');
   const withOutput = (output) => [{ ...events[0], data: { ...events[0].data, node_output: output } }, events[1]];
   assert.match(check(reviewNodes, reviews, [{ ...events[0], data: { ...events[0].data, attempt: { id: 'old' } } }, events[1]], 'run1').join(), /review unconfirmed/);
   assert.match(check(reviewNodes, reviews, [{ ...events[0], data: { node_output: events[0].data.node_output } }, events[1]], 'run1').join(), /review unconfirmed/);

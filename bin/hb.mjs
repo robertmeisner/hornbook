@@ -94,7 +94,7 @@ const project = path.resolve(opts.project ?? '.');
 const show = (o) => console.log(JSON.stringify(o, null, 2));
 const toStderr = (line) => console.error(line);
 
-// Strict ISO 8601 for hb report's clocks: the written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
+// The written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
 function isoTime(flag, value) {
   if (value === undefined) return undefined;
@@ -303,7 +303,8 @@ const commands = {
   async ui() { process.exitCode = await serve(project, opts.port); },
   // Read only: the state a new session needs. Every part either answers or says why it could not.
   brief() {
-    const result = brief(project, { fetch: !opts['no-fetch'], ...(opts.now && { now: opts.now }) });
+    const now = isoTime('--now', opts.now);
+    const result = brief(project, { fetch: !opts['no-fetch'], ...(now && { now }) });
     if (opts.json) show(result);
     else console.log(briefText(result));
   },

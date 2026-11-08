@@ -68,6 +68,11 @@ test('approval is bound to the hook path, command, and Codex home', () => {
     fs.writeFileSync(file, JSON.stringify({ hooks: { ...valid.hooks, PostToolUse: invalid } }));
     assert.equal(codexHookStatus(project, entries, env), 'hook state unknown');
   }
+  for (const [number, expected] of [['9223372036854775808', 'hook state unknown'], ['18446744073709551615', 'hook state unknown'], ['9223372036854775807', 'project hook (trusted)'], ['9223372036854775808.0', 'project hook (trusted)']]) {
+    const hook = { hooks: { ...valid.hooks, PostToolUse: [{ hooks: [{ type: 'mcp_tool', server: 's', tool: 't', input: { nested: [{ n: 'NUMBER' }] } }] }] } };
+    fs.writeFileSync(file, JSON.stringify(hook).replace('"NUMBER"', number));
+    assert.equal(codexHookStatus(project, entries, env), expected);
+  }
   const pre = JSON.stringify(valid.hooks.PreToolUse);
   for (const duplicate of [
     `{"hooks":{"PreToolUse":${pre},"PostToolUse":[],"PostToolUse":[]}}`,

@@ -238,7 +238,8 @@ export function reconcileInventory(launches, streams, references = []) {
     if (launch.kind !== 'provider') continue;
     const stream = streams[launch.id];
     if (!stream || typeof stream.text !== 'string' || typeof stream.path !== 'string') { reasons.push('missing provider stream'); continue; }
-    const parsed = reconcileStream(launch.provider, stream.text, launch.id, stream.path, stream.usd ?? null);
+    if (launch.provider === 'codex' && stream.usd != null && !stream.budgetPath) reasons.push('missing budget evidence');
+    const parsed = reconcileStream(launch.provider, stream.text, launch.id, stream.path, stream.budgetPath ? stream.usd ?? null : null);
     if (launch.provider === 'codex' && parsed.usage.usd !== null && stream.budgetPath) parsed.usage.sources.push(stream.budgetPath);
     reasons.push(...parsed.reasons);
     if (!parsed.usage.session_id || launch.session_id !== parsed.usage.session_id) reasons.push('unlinked provider session');

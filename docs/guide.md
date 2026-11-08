@@ -811,3 +811,11 @@ Doctor compares active claims against the active release using local origin-trac
 Run `hb task docs refresh --as <actor>` to copy the project documents from the current commit into the backlog browser. Use `--commit <ref>` to select a commit and `--dry-run` to preview. Edit the source files, then refresh again.
 
 Grooming proposes a parent and complete inline-list child drafts when criteria or plan steps exceed 10 (L or XL by that measure), independent of characters and paths, unless Implementation Notes record a coordinator decision to keep the task whole. Smaller tasks retain the split decision and budget rules.
+
+### Trial driver
+
+`node src/trial.mjs --candidate <release-dir> --source <candidate-source-dir> --scenarios all --arms claude,codex --output <artifact-dir> --max-usd <amount> --max-turns <n>` validates the selected scenarios, arms and positive limits, then refuses live launches. Scenario and arm lists may be comma-separated subsets. A comparison requires all five scenarios and both arms. The offline simulator records redacted partial evidence and flags incomplete accounting; simulated limits do not establish a hard limit on live descendants. Live coverage and spending remain pending independent enforcement and owner approval.
+
+Offline stubs use declarative observations; executable callbacks are refused.
+
+Offline evidence represents unverified checkout paths, branch text and other free-form strings by length and SHA-256; launch and record links encode those facts. Provider session IDs and receipt fields must match their declared formats. Prompt text is retained only as length and SHA-256.

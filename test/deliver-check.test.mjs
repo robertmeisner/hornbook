@@ -147,10 +147,14 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     assert.equal(r9.status, 0, r9.stderr);
     assert.deepEqual(r9.out.recorded.delivery, { branch: 'hb/task/DH-1', from: base, to: one.head, outcome: 'pushed' });
     assert.equal(origin(), one.head);
-    // #6: provenance names DH-2 while hb's message names DH-1, both at the end of a run and on --check.
+    // #6: provenance names DH-2 while hb's message names DH-1, on the first check and on recheck.
     const dh2 = origin('DH-2');
     const mixed = runCase({ provenance: 'DH-2' });
-    for (const args of [['harness-task', '--task', 'DH-1', '--as', 'codex:w1'], ['--check', mixed.run, '--as', 'claude:coord']]) {
+    const mixedLaunch = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    assert.equal(mixedLaunch.status, 0, mixedLaunch.stderr);
+    assert.equal(mixedLaunch.out.run, mixed.run);
+    assert.equal(origin(), one.head);
+    for (const args of [['--check', mixed.run, '--as', 'codex:w1'], ['--check', mixed.run, '--as', 'claude:coord']]) {
       const r = hb(...args);
       assert.equal(r.status, 1, args.join(' '));
       assert.equal(r.out.verdict, 'passed');
@@ -165,7 +169,10 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
       ['{', 'blocked', /review unconfirmed/],
     ]) {
       const run = runCase({ output });
-      for (const args of [['harness-task', '--task', 'DH-1', '--as', 'codex:w1'], ['--check', run.run, '--as', 'claude:coord']]) {
+      const launched = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+      assert.equal(launched.status, 0, launched.stderr);
+      assert.equal(launched.out.run, run.run);
+      for (const args of [['--check', run.run, '--as', 'codex:w1'], ['--check', run.run, '--as', 'claude:coord']]) {
         const result = hb(...args);
         assert.ok(result.out, `${args.join(' ')}: ${result.stderr} ${result.stdout}`);
         assert.equal(result.out.verdict, verdict, args.join(' '));

@@ -178,7 +178,10 @@ describe('hb run with harness-adjudicate', () => {
     const { hb, started } = fakeArchon(p, root, run, prop, 'code');
     const r = hb('harness-adjudicate', '--task', 'DH-1', '--as', 'claude:coord');
     assert.equal(r.status, 0, err(r));
-    assert.ok(r.stdout.equals(prop.bytes));
+    assert.equal(JSON.parse(r.stdout.toString()).run, run);
+    const proposal = hb('--check', run, '--as', 'claude:coord');
+    assert.equal(proposal.status, 0, err(proposal));
+    assert.ok(proposal.stdout.equals(prop.bytes));
     const [args] = started();
     assert.equal(args.at(-1), 'DH-1 code');
     assert.equal(args[args.indexOf('--base') + 1], git(p, 'branch', '--show-current').trim(), 'the base is the current branch');

@@ -53,12 +53,31 @@ test('hb exits non-zero with the refusal code and the journal path', () => {
   const p = fixture();
   useArchon(p, 'noop');
   const r = hb(p, ['run', 'harness-integrate', '--task', 'DH-1', '--as', 'claude:coord']);
-  assert.equal(r.status, 1);
-  assert.match(r.stderr, /hb: integrate refused \[already-integrated\]: .*; journal .*\.harness[\\/]integration[\\/].*\.json/);
+  assert.equal(r.status, 0, r.stderr);
+  const run = JSON.parse(r.stdout).run;
+  assert.deepEqual(journalFiles(p), [`${run}.json`]);
+  assert.equal(journal(p, run).run, run);
+  const checked = hb(p, ['run', '--check', run, '--as', 'claude:coord']);
+  assert.equal(checked.status, 1);
+  assert.match(checked.stderr, /hb: integrate refused \[already-integrated\]: .*; journal .*\.harness[\\/]integration[\\/].*\.json/);
   const other = hb(p, ['run', 'harness-integrate', '--task', 'DH-1', '--as', 'codex:w1']);
   assert.equal(other.status, 1);
   assert.match(other.stderr, /integrate refused \[not-authorized\]: codex:w1 is not the coordinator/);
   assert.match(hb(p, ['run', 'harness-selftest', '--reconcile', '--as', 'claude:coord']).stderr, /--reconcile goes with --check/);
+});
+
+test('a default integration launch with a mismatched message stays pending and gives recovery', () => {
+  const p = fixture();
+  const st = useArchon(p, 'message');
+  const r = hb(p, ['run', 'harness-integrate', '--task', 'DH-1', '--as', COORD]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /does not carry the pinned launch message/);
+  const files = journalFiles(p);
+  assert.equal(files.length, 1);
+  const launch = files[0].replace('.json', '');
+  assert.match(r.stderr, new RegExp(`--recover-launch ${launch} --as ${COORD}`));
+  assert.equal(journal(p, launch).run, null);
+  assert.equal(runs(st).length, 1);
 });
 
 test('--digest on a harness-integrate run is refused by name before anything finishes; the journal and the checks are untouched', async () => {

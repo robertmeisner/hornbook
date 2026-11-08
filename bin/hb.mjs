@@ -2,10 +2,10 @@
 import { adoptBacklog, applyProject, printApply } from '../src/apply.mjs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { archonJson, checkRun, proposalRouteLine, runWorkflow, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { archonJson, checkRun, proposalRouteLine, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { launchDetached } from '../src/detach.mjs';
-import { recoverLaunch, settleLaunch } from '../src/integrate.mjs';
+import { recoverLaunch } from '../src/integrate.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
@@ -48,7 +48,7 @@ const USAGE = `hb <command> [--project dir]
   component remove|enable|disable <id>
   component set <id> <key> <json>
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
-                                        --detach starts the run in the background and prints its run id
+                                        starts in the background and prints its run id (--detach is optional)
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
   run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts;
                                         a run still going is reported as running and nothing is recorded
@@ -243,22 +243,15 @@ const commands = {
       return show(recoverLaunch(project, opts['recover-launch'], actor, () => archonJson(project, ['workflow', 'runs', '--limit', '1000'])));
     }
     await recoverRelease(project);
-    if (opts.detach) {
+    if (opts.wait === undefined && !opts.check) {
       const d = await launchDetached(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
       if (d.error) { console.error(`hb: ${d.error}`); process.exitCode = 1; return; }
       if (d.noWork) return console.log(d.noWork.message);
-      if (args[0] === 'harness-integrate') {
-        const detail = archonJson(project, ['workflow', 'get', d.started.run]);
-        const id = String(detail.user_message ?? '').match(/(?:^|\s)launch=([\w-]+)(?:\s|$)/)?.[1];
-        if (!id) throw new Error('integration run has no launch id; its journal remains unbound');
-        settleLaunch(project, { launch: id }, d.started.run);
-      }
       const { supervisorPid, ...started } = d.started;
       return show(started);
     }
     const r = opts.wait !== undefined ? await waitRun(project, opts.wait, actor)
-      : opts.check ? await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close })
-        : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
+      : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close });
     if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
     if (opts.check && opts.json) {
       const reference = { kind: 'run', value: r.artifacts && exists(path.join(r.artifacts, 'run-record.json')) ? `${r.run}:run-record.json` : r.run };

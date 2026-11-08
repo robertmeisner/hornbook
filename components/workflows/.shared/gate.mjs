@@ -263,7 +263,7 @@ function namedBy(file, text, files) {
     if (m[1] === '`' && m[2].includes('${')) continue;
     const t = resolveRel(file, decodeLiteral(m[2])); if (t) out.add(t);
   }
-  let i = 0;
+  let i = 0, uncertain = false;
   function scan(expression = false) {
     let depth = 0, afterControl = false;
     const parens = [];
@@ -271,11 +271,10 @@ function namedBy(file, text, files) {
       const c = text[i++];
       const regexAfterControl = afterControl;
       if (!/\s/.test(c)) afterControl = false;
-      if (c === '(') parens.push(/\b(?:if|while|for|with|switch|catch)\s*$/.test(text.slice(0, i - 1)));
+      if (c === '(') parens.push(/\b(?:if|while|for|with|switch|catch)\s*$/.test(text.slice(0, i - 1).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ')));
       if (c === ')') afterControl = parens.pop() ?? false;
       if (c === '/' && text[i] === '/') { i++; while (i < text.length && text[i] !== '\n') i++; }
       else if (c === '/' && text[i] === '*') { i++; while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++; i += 2; }
-      // shortcut: other slash ambiguities require a parser to distinguish division from regex statements.
       else if (c === '/' && (regexAfterControl || /(?:^|[=(:,!&|?;{}\[+*%~<>^-]|\b(?:return|throw|case|yield|await|typeof|void|delete|in|of|else))\s*$/.test(text.slice(0, i - 1)))) {
         let inClass = false;
         while (i < text.length) {
@@ -287,6 +286,7 @@ function namedBy(file, text, files) {
           else if (ch === '\n' || ch === '\r') break;
         }
       }
+      else if (c === '/') { uncertain = true; }
       else if (c === "'" || c === '"' || c === '`') {
         let value = '', interpolated = false;
         while (i < text.length) {
@@ -302,7 +302,7 @@ function namedBy(file, text, files) {
     }
   }
   scan();
-  return [...out];
+  return uncertain ? null : [...out];
 }
 
 // The selection's inputs for one base: the changed files, the test files and what each test reaches (itself included).
@@ -319,17 +319,19 @@ function contextFor(base, affected, status) {
     if (!memo.has(f)) memo.set(f, SOURCE.test(f) && isFile(f) ? namedBy(f, fs.readFileSync(f, 'utf8'), files) : []);
     return memo.get(f);
   };
+  let uncertain = false;
   const reach = new Map(testFiles.map((t) => {
     const seen = new Set([t]);
     const stack = [t];
     while (stack.length) {
       const targets = named(stack.pop());
+      if (!targets) { uncertain = true; continue; }
       for (const g of targets) if (!seen.has(g)) { seen.add(g); stack.push(g); }
     }
     return [t, seen];
   }));
   const reached = new Set([...reach.values()].flatMap((s) => [...s]));
-  return { base, blocked: null, changed, existing: changed.filter((c) => fs.existsSync(c.file)), isTest, testFiles, reach, reached };
+  return { base, blocked: null, uncertain, changed, existing: changed.filter((c) => fs.existsSync(c.file)), isTest, testFiles, reach, reached };
 }
 
 // The tier and reason of one check (DH-55 Scope 2). ctx.blocked is the reason an affected run cannot start narrowing.
@@ -341,6 +343,7 @@ function selectCheck(name, fullCommand, affected, ctx) {
   if (!ctx.changed.length) return full('full: no changed files');
   const globs = [...BUILTIN_FULL, ...(affected.full ?? [])];
   const usesTests = cmd.includes('{tests}');
+  if (usesTests && ctx.uncertain) return full('full: ambiguous JavaScript syntax');
   for (const { file, status } of ctx.changed) {
     const test = ctx.isTest(file);
     if (status === 'D' && !test) return full(`full: ${file} was deleted`);

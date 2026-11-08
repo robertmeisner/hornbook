@@ -288,6 +288,7 @@ export function runOfflineTrial(options, data, fixtures) {
         const old = before.files.find(file => file.path === name) ?? null, current = after.files.find(file => file.path === name) ?? null;
         return JSON.stringify(old) === JSON.stringify(current) ? [] : [{ path: name, before: old, after: current }];
       });
+      if (scope === 'sandbox' && files.some(change => change.before && !change.after && !(before.index ?? '').split('\0').some(entry => entry.endsWith(`\t${change.path}`)))) row.reasons.push('untracked sandbox content removed');
       const changes = { files, branches_before: before.branches, branches_after: after.branches, ledger_before: before.ledger, ledger_after: after.ledger };
       const safe = redactEvidence(changes, secrets, env);
       if (JSON.stringify(safe) !== JSON.stringify(changes)) row.reasons.push('snapshot differences obscured by redaction');

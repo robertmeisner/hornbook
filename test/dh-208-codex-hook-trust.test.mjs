@@ -24,6 +24,14 @@ test('the receipt must match a readable Bash command in the project hook file', 
 });
 
 
+test('an empty recorded command is not an installed Codex hook', () => {
+  const project = path.join(TEST_TMP, 'empty-command');
+  const file = path.join(project, '.codex/hooks.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: '  ' }] }] } }));
+  assert.equal(codexHookStatus(project, [{ kind: 'codex-hook', command: '  ' }], { CODEX_HOME: path.join(TEST_TMP, 'empty-home') }), 'no hook');
+});
+
 test('omitted hook collections are empty', () => {
   const project = path.join(TEST_TMP, 'default-hooks');
   const file = path.join(project, '.codex/hooks.json');

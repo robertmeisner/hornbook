@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.52 57b2ac46c8ada0055d97e74d5835cc3c349e6fdc1e6bf1202bf6c05209655ce6
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.53 3f17ac8870d24019bc5b4442204ddab565d95e31fde33010c233d14ef24e0005
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
 
   - id: plan
@@ -59,7 +59,7 @@ nodes:
     depends_on: [design-gate]
     loop:
       fresh_context: false
-      max_iterations: 3
+      max_iterations: 5
       until_bash: node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" && node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" implement
       prompt: |
         Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/implement.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
@@ -179,7 +179,7 @@ nodes:
 
         While this run is going, work only from the claim baseline; do not merge, rebase, pull or cherry-pick another branch into the task branch, the coordinator integrates afterwards.
 
-        At the end of every try write a fresh $ARTIFACTS_DIR/implement-status.json containing {"complete": boolean, "remaining": ["..."]}. Set complete true only when the committed branch meets every acceptance criterion; otherwise describe the remaining work in the array. Write it even if commits or checks fail.
+        At the end of every try write a fresh $ARTIFACTS_DIR/implement-status.json containing {"complete": boolean, "remaining": ["..."]}. Set complete true only when the committed branch meets every acceptance criterion; otherwise describe the remaining work in the array. Prefix with "verify:" an item that is only verification evidence the coordinator produces at integration (several full-suite passes, another platform, live provider runs, a release); when every remaining item has that prefix, set complete true. Write it even if commits or checks fail.
 
         The deliverable of this stage is a commit on this branch. Edit the files now and commit before you end your turn. A reply without a commit fails this stage. If a command fails, fix the command and continue.
 
@@ -686,7 +686,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.52 57b2ac46c8ada0055d97e74d5835cc3c349e6fdc1e6bf1202bf6c05209655ce6
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.53 3f17ac8870d24019bc5b4442204ddab565d95e31fde33010c233d14ef24e0005
       node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

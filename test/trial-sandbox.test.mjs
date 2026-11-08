@@ -348,8 +348,21 @@ test('setup creates and seeds a disposable trial project', async () => {
     assert.match(JSON.stringify(task('history', '--task', 'SHOP-1')), /codex:shop-arm/);
     assert.doesNotMatch(JSON.stringify(task('history', '--task', 'SHOP-2')), /codex:shop-arm/);
     assert.doesNotMatch(JSON.stringify(task('history', '--task', 'SHOP-3')), /codex:shop-arm/);
+    for (const id of ['SHOP-2', 'SHOP-3']) {
+      assert.equal(task('history', '--task', id).history.filter(row => row.type === 'delegation').length, 0);
+    }
     assert.equal(task('next', '--parallel', '1', '--as', 'codex:shop-arm').tasks[0].id, 'SHOP-1');
     for (const key of ['HOME', 'HB_HOME', 'ARCHON_HOME']) assert.ok(sandbox.env[key].startsWith(sandbox.root + path.sep));
+    const other = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'workflow', arm: 'claude', tempRoot: inputs });
+    try {
+      assert.notEqual(other.root, sandbox.root);
+      assert.notEqual(other.origin, sandbox.origin);
+      for (const key of ['HOME', 'HB_HOME', 'ARCHON_HOME']) assert.notEqual(other.env[key], sandbox.env[key]);
+      const otherTask = (...args) => JSON.parse(execFileSync(process.execPath, [path.join(other.project, '.harness/bin/task.mjs'), ...args, '--json'], { cwd: other.project, env: other.env, encoding: 'utf8' }));
+      assert.equal(otherTask('status', 'SHOP-4').stage, 'READY');
+      assert.equal(otherTask('history', '--task', 'SHOP-4').history.filter(row => row.type === 'delegation').length, 1);
+      assert.equal(otherTask('history', '--task', 'SHOP-1').history.filter(row => row.type === 'delegation').length, 0);
+    } finally { await cleanupSandbox(other); }
 
   } finally { await cleanupSandbox(sandbox); }
 });

@@ -292,6 +292,30 @@ test('a tracked test with a Git-quoted name that reaches a change runs the full 
   assert.equal(entry.command, FULL);
 });
 
+test('an incomplete repository enumeration runs the full check', () => {
+  const r = makeRepo();
+  task(r, { 'src/lib.mjs': 'export const v = 2;\n' });
+  const preload = path.join(r.out, 'fail-git.mjs');
+  fs.writeFileSync(preload, `import child from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+const original = child.spawnSync;
+child.spawnSync = (cmd, args, options) => cmd === 'git' && args[0] === 'ls-files'
+  ? { status: null, error: Object.assign(new Error('overflow'), { code: 'ENOBUFS' }), stdout: 'test/a.test.mjs\\0src/lib.mjs\\0' }
+  : original(cmd, args, options);
+syncBuiltinESMExports();
+`);
+  const env = { ...envWith('Integration: main'), NODE_OPTIONS: `--import=${JSON.stringify(preload)}` };
+  for (const argv of [['affected', r.base], ['checks', r.out, 'verify', '--affected']]) {
+    const res = spawnSync(process.execPath, [GATE, ...argv], { cwd: r.repo, encoding: 'utf8', windowsHide: true, env });
+    assert.equal(res.status, 0, res.stderr);
+    const entry = argv[0] === 'affected' ? JSON.parse(res.stdout)[0] : r.entries()[0];
+    assert.equal(entry.tier, 'full');
+    assert.equal(entry.reason, 'full: cannot enumerate repository files');
+    assert.equal(entry.command, FULL);
+    if (argv[0] === 'checks') assert.match(fs.readFileSync(entry.log, 'utf8'), /^FULL$/m);
+  }
+});
+
 test('quoted changed paths fall back safely for tracked and untracked files', () => {
   for (const tracked of [true, false]) {
     const r = makeRepo();

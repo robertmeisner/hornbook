@@ -210,7 +210,9 @@ const isDir = (f) => { try { return fs.statSync(f).isDirectory(); } catch { retu
 
 // The existing repository files, tracked or untracked and not ignored, sorted (one git call: each call is a process start).
 function repoFiles() {
-  return [...new Set((git('ls-files', '-z', '-co', '--exclude-standard').stdout ?? '').split('\0').filter(Boolean))].filter(isFile).sort();
+  const result = git('ls-files', '-z', '-co', '--exclude-standard');
+  if (result.status !== 0) return null;
+  return [...new Set(result.stdout.split('\0').filter(Boolean))].filter(isFile).sort();
 }
 
 // The untracked files of a porcelain status that lists every file (--untracked-files=all).
@@ -267,6 +269,7 @@ function namedBy(file, text, files) {
 function contextFor(base, affected, untracked) {
   const changed = changesFrom(base, untracked) ?? [];
   const files = repoFiles();
+  if (!files) return { base, blocked: 'full: cannot enumerate repository files' };
   const testRes = (affected?.tests ?? []).map(globRe);
   const isTest = (f) => testRes.some((re) => re.test(f));
   const testFiles = files.filter(isTest);

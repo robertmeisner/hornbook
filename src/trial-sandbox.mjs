@@ -115,7 +115,8 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
   const builtInGuide = rebuilt.skills?.['hb-guide'] && !rebuilt.skills['hb-guide'].component;
   const files = walk(result.dir).filter(f => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR)));
   const guide = path.join(GUIDE_DIR, 'SKILL.md');
-  const guideMatches = !builtInGuide || (await fs.readFile(path.join(result.dir, guide), 'utf8')) === (await fs.readFile(path.join(candidate, guide), 'utf8'));
+  const normalizeGuide = text => text.replace(/(### Project checks\n\n)([\s\S]*?)(\n### Backlog and task roles)/, (_, before, checks, after) => before + checks.trimEnd().split('\n').sort().join('\n') + '\n' + after);
+  const guideMatches = !builtInGuide || normalizeGuide(await fs.readFile(path.join(result.dir, guide), 'utf8')) === normalizeGuide(await fs.readFile(path.join(candidate, guide), 'utf8'));
   if (!guideMatches || treeHash(result.dir, files) !== rebuilt.content || !isDeepStrictEqual(rebuiltLock, lock) || !isDeepStrictEqual(rebuilt, release)) {
     throw new Error('sandbox: candidate scratch rebuild metadata or lock mismatch');
   }

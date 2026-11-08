@@ -302,7 +302,7 @@ test('an integration past its update intent cannot be closed; a run still going 
   const dbFile = path.join(st.state, 'db.json');
   const db = JSON.parse(fs.readFileSync(dbFile, 'utf8'));
   db.details[open].status = 'running';
-  fs.writeFileSync(dbFile, JSON.stringify(db));
+  fs.writeFileSync(`${dbFile}.${process.pid}.tmp`, JSON.stringify(db)); fs.renameSync(`${dbFile}.${process.pid}.tmp`, dbFile);
   assert.equal(await refusal(Promise.resolve().then(() => closeIntegrate(q.project, open, COORD))), 'run-active');
   const closed = hb(q, ['run', '--check', open, '--as', COORD, '--close']);
   assert.notEqual(closed.status, 0);

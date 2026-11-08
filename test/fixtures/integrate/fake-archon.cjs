@@ -24,7 +24,7 @@ const [sub, ...rest] = args;
 if (path.basename(process.argv[1] ?? '') === 'project' && sub === 'list') out({ projects: [] });
 else if (sub === 'runs') out({ runs: db.runs });
 else if (sub === 'status') out({ runs: [] });
-else if (sub === 'get') out(db.details[rest[0]]);
+else if (sub === 'get') out(db.details[rest[0]] ?? {});
 else if (sub === 'run') {
   const name = rest[0];
   const flag = (f) => rest[rest.indexOf(f) + 1];
@@ -82,7 +82,9 @@ else if (sub === 'run') {
     else if (mode !== 'quiet') process.stdout.write(`log: ${STATE}/arch/logs/${id}.jsonl\n`);
   }
 }
-const tmp = at(`db-${process.pid}.tmp`);
-fs.writeFileSync(tmp, JSON.stringify(db));
-fs.renameSync(tmp, at('db.json'));
+if (sub === 'run') {
+  const tmp = at(`db-${process.pid}.tmp`);
+  fs.writeFileSync(tmp, JSON.stringify(db));
+  fs.renameSync(tmp, at('db.json'));
+}
 process.exit(0);

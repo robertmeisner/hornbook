@@ -88,6 +88,13 @@ test('launch pins the task, target, release and checks in a journal and a base b
   assert.deepEqual(saved.checks, { test: 'node --version' });
   assert.deepEqual(saved.permissionAtLaunch, { ok: true, reason: `integration.allow names ${COORD} for main` });
   assert.equal(git(p.dir, 'rev-parse', `hb/integrate-base/${j.launch}`), p.target);
+  fs.writeFileSync(path.join(p.dir, 'later.txt'), 'later\n');
+  git(p.dir, 'add', 'later.txt');
+  git(p.dir, 'commit', '-qm', 'move target');
+  git(p.dir, 'push', '-q', 'origin', 'main');
+  assert.notEqual(git(p.dir, 'rev-parse', 'origin/main'), p.target);
+  assert.equal(git(p.dir, 'rev-parse', `hb/integrate-base/${j.launch}`), p.target);
+  assert.equal(JSON.parse(fs.readFileSync(j.file, 'utf8')).target, p.target);
   assert.equal(code(() => launch(p)), 'run-unfinished');
   // Bound to the run Archon named: renamed, and the per-launch base is gone.
   settleLaunch(p.dir, j, 'run-1', 1);

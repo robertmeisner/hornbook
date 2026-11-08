@@ -1,6 +1,6 @@
 // DH-111: a final run's step suggestions are filed once; a paused, cancelled or inspected run files nothing.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -21,7 +21,14 @@ const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex'
 // The stand-in task script: logs each call and answers from .harness/stub.json; exit 1 when it says so.
 // 'exit1' fails every improvement; 'exit1-title' fails only the one whose --title is stub.failTitle.
 const TASK_STUB = `import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 const stub = JSON.parse(fs.readFileSync(new URL('../stub.json', import.meta.url), 'utf8'));
+if (stub.requireLock && ['improvement', 'lesson'].includes(process.argv[2])) {
+  requireLock();
+}
+function requireLock() {
+  if (spawnSync('git', ['show-ref', '--verify', '--quiet', 'refs/hb/record/${RUN}']).status !== 0) process.exit(1);
+}
 fs.appendFileSync(new URL('../calls.jsonl', import.meta.url), JSON.stringify(process.argv.slice(2)) + '\\n');
 const answer = stub[process.argv[2]];
 const at = process.argv.indexOf('--title');
@@ -298,6 +305,7 @@ test('a paused check files nothing; the later completed check files the whole ru
   assert.equal(stateOf(s).completed, true);
   assert.equal(filings(s.p).length, 3);
   assert.equal(calls(s.p).filter((a) => a[0] === 'lesson').length, 1);
+  assert.equal(stateOf(s).completed, true);
 });
 
 test('one failing improvement among successes is counted alone and blocks completed', () => {
@@ -385,4 +393,20 @@ test('a run stopped by a signal files nothing', async (t) => {
       else process.env[k] = saved[k];
     }
   }
+});
+
+
+test('concurrent checks file and note a suggestion once', async () => {
+  const s = stage({ stub: { improvement: IMPROVEMENT, lesson: {}, requireLock: true }, suggestions: { implement: [TWO[1]] } });
+  const run = () => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [HB, 'run', '--check', RUN, '--as', 'claude:tester', '--project', s.p], {
+      cwd: s.p, env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, stdio: 'ignore',
+    });
+    child.on('error', reject);
+    child.on('close', resolve);
+  });
+  assert.deepEqual(await Promise.all([run(), run()]), [0, 0]);
+  assert.equal(filings(s.p).length, 1);
+  assert.equal(calls(s.p).filter((a) => a[0] === 'lesson').length, 1);
+  assert.equal(stateOf(s).completed, true);
 });

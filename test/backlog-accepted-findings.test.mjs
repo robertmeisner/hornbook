@@ -138,6 +138,14 @@ test('successive branch repairs stay finished without Git', () => {
   const files = new Map(names.map((name) => [name, git(project, 'show', `origin/hb/backlog:${name}`)]));
   const order = new Map(history.map((r, index) => [r.receipt, { index }]));
   assert.equal(deriveTask(buildModel(files, order), 'DH-1', { repo: null, ledgerOnly: true }).stage, 'DONE');
+  const adjudicationFile = history.filter((r) => r.type === 'adjudication').at(-1).receipt;
+  const adjudication = JSON.parse(files.get(adjudicationFile));
+  assert.equal(adjudication.repairEvidenceRule, 1);
+  delete adjudication.repairEvidenceRule;
+  files.set(adjudicationFile, JSON.stringify(adjudication));
+  assert.equal(deriveTask(buildModel(files, order), 'DH-1', { repo: null, ledgerOnly: true }).repairs.length, 0);
+  adjudication.repairEvidenceRule = 1;
+  files.set(adjudicationFile, JSON.stringify(adjudication));
   const verifyFile = history.filter((r) => r.type === 'verify').at(-1).receipt;
   const verify = JSON.parse(files.get(verifyFile));
   assert.ok(verify.repairedTaskHeads.length >= 2);

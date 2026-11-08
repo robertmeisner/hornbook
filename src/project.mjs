@@ -147,7 +147,7 @@ function setGitExclude(project, rel, present) {
   });
   const lines = text.split(/\r?\n/);
   if (present && !lines.includes(rel) && !managed.includes(rel)) managed.push(rel);
-  if (!present) { const i = managed.indexOf(rel); if (i >= 0) managed.splice(i, 1); }
+  if (!present) for (let i = managed.length - 1; i >= 0; i--) if (managed[i] === rel) managed.splice(i, 1);
   if (managed.length) text += `${text && !text.endsWith('\n') ? '\n' : ''}${start}\n${managed.join('\n')}\n${end}\n`;
   writeFile(file, text);
 }

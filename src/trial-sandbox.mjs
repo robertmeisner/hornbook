@@ -3,10 +3,61 @@ import path from 'node:path';
 import os from 'node:os';
 import { treeHash, walk, git } from './util.mjs';
 import { builderIdentity } from './build.mjs';
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import { execFile } from 'node:child_process';
 import { lockFingerprint, resolveComponent } from './resolve.mjs';
-import { loadManifest } from './manifest.mjs';
+import { loadManifest, parseGitRef } from './manifest.mjs';
 import { GUIDE_DIR } from './guide.mjs';
+
+const execFileAsync = promisify(execFile);
+
+async function verifyTag(id, source, entry, env) {
+  if (!entry?.tag || !/^[0-9a-f]{40}$/.test(entry.commit ?? '')) {
+    throw new Error(`sandbox: ${id} has no locked tag or commit`);
+  }
+  const url = source.url ?? `https://github.com/${source.repo}`;
+  let stdout;
+  try {
+    ({ stdout } = await execFileAsync('git', ['ls-remote', '--tags', url, `refs/tags/${entry.tag}`, `refs/tags/${entry.tag}^{}`], { env }));
+  } catch (error) { throw new Error(`sandbox: cannot verify tag for ${id}: ${error.message}`, { cause: error }); }
+  const refs = new Map(stdout.trim().split('\n').filter(Boolean).map(line => line.split(/\s+/).reverse()));
+  const actual = refs.get(`refs/tags/${entry.tag}^{}`) ?? refs.get(`refs/tags/${entry.tag}`);
+  if (actual !== entry.commit) throw new Error(`sandbox: tag mismatch for ${id}`);
+}
+
+async function verifyRemotePins(manifest, lock, env) {
+  for (const [ref, entry] of Object.entries(lock.bases ?? {})) {
+    const source = parseGitRef(ref.slice(4));
+    if (entry.tag || source.constraint) await verifyTag(ref, source, entry, env);
+    else if (!/^[0-9a-f]{40}$/.test(entry.commit ?? '')) throw new Error(`sandbox: invalid base commit for ${ref}`);
+  }
+  for (const [id, component] of Object.entries(manifest.components)) {
+    if (component.source.type === 'local') continue;
+    const entry = lock.components[id];
+    if (!entry) throw new Error(`sandbox: missing lock entry for ${id}`);
+    if (component.source.commit) {
+      if (entry.commit !== component.source.commit || entry.tag) throw new Error(`sandbox: commit mismatch for ${id}`);
+      continue;
+    }
+    await verifyTag(id, component.source, entry, env);
+    if (component.kind !== 'tool') continue;
+    const url = component.source.url ?? `https://github.com/${component.source.repo}`;
+    let sums;
+    try {
+      const response = await fetch(`${url}/releases/download/${entry.tag}/${component.checksums ?? 'checksums.txt'}`);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      sums = await response.text();
+    } catch (error) { throw new Error(`sandbox: cannot verify checksums for ${id}: ${error.message}`, { cause: error }); }
+    if (!isDeepStrictEqual(Object.keys(entry.assets ?? {}).sort(), Object.keys(component.assets ?? {}).sort())) throw new Error(`sandbox: asset mismatch for ${id}`);
+    for (const [platform, name] of Object.entries(component.assets)) {
+      const matches = sums.split('\n').map(line => line.trim().split(/\s+\*?/)).filter(parts => parts[1] === name);
+      const asset = entry.assets[platform];
+      if (asset?.name !== name || !/^[0-9a-f]{64}$/.test(asset.sha256 ?? '') || matches.length !== 1 || matches[0][0] !== asset.sha256) {
+        throw new Error(`sandbox: checksum mismatch for ${id} ${name}`);
+      }
+    }
+  }
+}
 
 /**
  * Prepare one trial participant. Capture evidence outside root before awaiting
@@ -70,6 +121,9 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
         throw new Error(`sandbox: local component ${id} does not match candidate lock`);
       }
     }
+    const env = { ...process.env, HOME: path.join(root, 'home'), HB_HOME: path.join(root, 'hb-home'), ARCHON_HOME: path.join(root, 'archon-home') };
+    await Promise.all([env.HOME, env.HB_HOME, env.ARCHON_HOME].map(dir => fs.mkdir(dir, { recursive: true })));
+    await verifyRemotePins(manifest, lock, env);
     let scenarios;
     try { scenarios = JSON.parse(await fs.readFile(path.join(fixture, 'scenarios.json'), 'utf8')); }
     catch (error) { throw new Error(`sandbox: cannot read fixture scenarios: ${error.message}`); }

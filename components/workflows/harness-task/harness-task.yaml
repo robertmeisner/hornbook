@@ -50,7 +50,7 @@ nodes:
     depends_on: [design-gate]
     loop:
       fresh_context: false
-      max_iterations: 3
+      max_iterations: 5
       until_bash: node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" && node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" implement
       prompt: |
         Read and follow .archon/workflows/harness/.shared/policy.md first.
@@ -77,7 +77,7 @@ nodes:
 
         While this run is going, work only from the claim baseline; do not merge, rebase, pull or cherry-pick another branch into the task branch, the coordinator integrates afterwards.
 
-        At the end of every try write a fresh $ARTIFACTS_DIR/implement-status.json containing {"complete": boolean, "remaining": ["..."]}. Set complete true only when the committed branch meets every acceptance criterion; otherwise describe the remaining work in the array. Write it even if commits or checks fail.
+        At the end of every try write a fresh $ARTIFACTS_DIR/implement-status.json containing {"complete": boolean, "remaining": ["..."]}. Set complete true only when the committed branch meets every acceptance criterion; otherwise describe the remaining work in the array. Prefix with "verify:" an item that is only verification evidence the coordinator produces at integration (several full-suite passes, another platform, live provider runs, a release); when every remaining item has that prefix, set complete true. Write it even if commits or checks fail.
 
         The deliverable of this stage is a commit on this branch. Edit the files now and commit before you end your turn. A reply without a commit fails this stage. If a command fails, fix the command and continue.
 

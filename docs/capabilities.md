@@ -30,7 +30,7 @@ Environment tested: Windows 11, Node 24, Claude Code 2.1.312, Codex CLI 0.165.0,
 | Pin integrity | Enforced | Tamper check on rebuild and update; release tree hash on activate | Lock and release tests |
 | Tamper resistance against an agent in a run | Guided | Tamper-evident only: agents have full access; the host check is the verdict | Design decision |
 | User files never overwritten | Enforced | Ledger ownership, preflight collision refusal | `install preserves user content`, `a collision refuses` tests |
-| Retry limits | Enforced | Archon `max_iterations: 3`; one fix pass | Runs `b00ec8b6`, `7c1dedf6` stopped at the limit |
+| Retry limits | Enforced | Archon `max_iterations: 5`; one fix pass | Runs `b00ec8b6`, `7c1dedf6` stopped at the limit |
 | Implementer must produce work | Enforced | `gate.mjs commits` in the loop condition, before every review round, and in verify and final gate | Run `7c1dedf6`; `test/check-reuse.test.mjs` |
 | Builds never merge other branches | Enforced | `gate.mjs commits` reads `HB_INTEGRATION_BRANCH`, which `hb run` takes from the task's `integration` field, and refuses a merge, a rebase or fast-forward pull from `origin/<integration>`, a cherry-pick of one of its commits, and a run with no integration branch | `test/gate-commits.test.mjs` |
 | A build's own push cannot fail the commit check | Enforced | `gate.mjs commits` counts the commits since the run started, from the start commit in `provenance.json`, not from origin's task branch | `test/gate-commits.test.mjs` |

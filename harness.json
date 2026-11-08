@@ -27,5 +27,15 @@
   "limits": {
     "dayTokens": 2500000000
   },
-  "implementMaxTries": 7
+  "implementMaxTries": 7,
+  "integration": {
+    "allow": [
+      {
+        "target": "hb/task/DH-2",
+        "actors": [
+          "claude:dh-coordinator"
+        ]
+      }
+    ]
+  }
 }

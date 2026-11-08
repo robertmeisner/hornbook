@@ -135,6 +135,30 @@ test('a coordinator item ends the implement loop at once and fails the run with 
   assert.doesNotMatch(verify.stdout, /passed through/);
 });
 
+test('failed completion gates count separately and a later fresh report can recover', () => {
+  clear();
+  fs.writeFileSync(path.join(dir, 'provenance.json'), '{}');
+  config('node -e "process.exit(1)"');
+  write('{"complete":true,"remaining":[]}');
+  assert.equal(run().status, 1);
+  const first = JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8'));
+  assert.equal(first.count, 2);
+  assert.match(first.message, /commits gate/);
+  assert.match(first.message, /checks gate/);
+  fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify({ baseline }));
+  git('commit', '--allow-empty', '-qm', 'repair commits');
+  write('{"complete":true,"remaining":[]}');
+  assert.equal(run().status, 1);
+  const second = JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8'));
+  assert.equal(second.count, 1);
+  assert.match(second.message, /checks gate/);
+  config('node -e "process.exit(0)"');
+  git('commit', '--allow-empty', '-qm', 'repair checks');
+  write('{"complete":true,"remaining":[]}');
+  assert.equal(run().status, 0);
+  assert.equal(run('final').status, 0);
+});
+
 test('built workflow retains completion and repair instructions', async () => {
   const project = path.join(TEST_TMP, 'project');
   fs.mkdirSync(project);

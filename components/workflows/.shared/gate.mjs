@@ -357,18 +357,121 @@ function untouched(outDir) {
   console.log('backlog untouched');
 }
 
-function head(outDir) {
-  writeJson(path.join(outDir, 'review-head.json'), { head: git('rev-parse', 'HEAD').stdout.trim(), tree: git('rev-parse', 'HEAD^{tree}').stdout.trim() });
+const page = (n) => String(n).padStart(2, '0');
+const SEVERITIES = new Set(['blocker', 'should', 'nit']);
+const oneLine = (s) => String(s).replace(/\r?\n/g, '\\n');
+const roundFile = (outDir, dir, n) => path.join(outDir, dir, `${page(n)}.json`);
+
+// A receipt of round n is well formed when it names that round, carries the named string fields and, when asked,
+// a known verdict and findings that each carry an id, a severity and text. Returns null or a reason.
+function receiptProblem(data, n, { strings = ['head', 'tree'], verdict, findings = false } = {}) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return 'is not an object';
+  if (data.n !== n) return `names round ${data.n}, not ${n}`;
+  for (const k of strings) if (typeof data[k] !== 'string') return `has no string ${k}`;
+  if (verdict && !verdict.includes(data.verdict)) return `says ${data.verdict}, not ${verdict.join(' or ')}`;
+  if (!findings) return null;
+  if (!Array.isArray(data.findings)) return 'has no findings array';
+  for (const f of data.findings) {
+    if (!f || typeof f !== 'object' || typeof f.id !== 'string' || !SEVERITIES.has(f.severity) || typeof f.text !== 'string') return 'has a malformed finding';
+  }
+  return null;
+}
+
+// A name that is not a full commit id is refused, so HEAD and other names cannot stand in for the reviewed commit.
+function commitOf(head) {
+  const res = git('rev-parse', '--verify', `${head}^{commit}`);
+  return res.status === 0 && res.stdout.trim() === head ? head : null;
+}
+
+function head(outDir, raw) {
+  const n = roundCall('review-head', raw);
+  const file = roundFile(outDir, 'review-heads', n);
+  if (fs.existsSync(file)) die(`round: review head ${n} is already saved`);
+  writeJson(file, { n, head: git('rev-parse', 'HEAD').stdout.trim(), tree: git('rev-parse', 'HEAD^{tree}').stdout.trim() });
 }
 
 function saveReview(outDir, raw) {
   const n = roundCall('save-review', raw);
-  const file = (k) => path.join(outDir, 'reviews', `${String(k).padStart(2, '0')}.json`);
+  const file = (k) => roundFile(outDir, 'reviews', k);
   if (fs.existsSync(file(n))) die(`round: review ${n} is already saved`);
   if (n > 1 && !fs.existsSync(file(n - 1))) die(`round: review ${n - 1} is not saved`);
+  const headFile = roundFile(outDir, 'review-heads', n);
+  if (!fs.existsSync(headFile)) die(`round: review head ${n} is not captured`);
+  const captured = readJson(headFile);
+  const problem = receiptProblem(captured, n);
+  if (problem) die(`round: review-heads/${page(n)}.json ${problem}`);
+  const now = git('rev-parse', 'HEAD').stdout.trim();
+  const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
+  if (captured.head !== now || captured.tree !== tree) die(`round: review head ${n} was captured at ${captured.head}, but HEAD is ${now}`);
   const out = JSON.parse(stdin());
-  writeJson(file(n), { n, ...readJson(path.join(outDir, 'review-head.json')), verdict: out.verdict, findings: out.findings ?? [] });
-  console.log(`review ${n}: ${out.verdict}, ${(out.findings ?? []).length} finding(s)`);
+  const review = { n, head: now, tree, verdict: out.verdict, findings: out.findings ?? [] };
+  const bad = receiptProblem(review, n, { verdict: ['approve', 'changes'], findings: true });
+  if (bad) die(`round: the review output ${bad}`);
+  writeJson(file(n), review);
+  console.log(`review ${n}: ${review.verdict}, ${review.findings.length} finding(s)`);
+}
+
+// Fails when this round's fix left HEAD where the review saw it; the findings and the summary stay in stderr's tail.
+function fixed(outDir, raw) {
+  const n = roundCall('fix-check', raw);
+  const receipt = roundFile(outDir, 'fixes', n);
+  fs.rmSync(receipt, { force: true });
+  const reviewFile = roundFile(outDir, 'reviews', n);
+  if (!fs.existsSync(reviewFile)) die(`round: review ${n} is not saved`);
+  let review;
+  try { review = readJson(reviewFile); } catch (e) { die(`round: reviews/${page(n)}.json is not readable: ${e.message}`); }
+  const problem = receiptProblem(review, n, { verdict: ['changes'], findings: true });
+  if (problem) die(`round: reviews/${page(n)}.json ${problem}`);
+  if (!commitOf(review.head)) die(`round: reviews/${page(n)}.json head ${review.head} is not a commit`);
+  const now = git('rev-parse', 'HEAD').stdout.trim();
+  if (now === review.head) {
+    for (const f of review.findings) console.error(`${oneLine(f.id)} ${f.severity}: ${oneLine(f.text)}`);
+    die(`round ${n}: fix-r${n} committed nothing; HEAD is still ${review.head}; findings in reviews/${page(n)}.json`);
+  }
+  writeJson(receipt, { n, reviewed: review.head, head: now, tree: git('rev-parse', 'HEAD^{tree}').stdout.trim() });
+  console.log(`round ${n}: fix moved HEAD from ${review.head} to ${now}`);
+}
+
+// Every round's evidence must agree, and a fix must have moved HEAD; an unreadable or malformed file fails closed.
+function roundsOk(outDir) {
+  const nums = (dir) => {
+    const p = path.join(outDir, dir);
+    return fs.existsSync(p) ? fs.readdirSync(p).filter((f) => /^\d{2,}\.json$/.test(f)).map((f) => Number(f.slice(0, f.indexOf('.')))) : [];
+  };
+  const reviews = nums('reviews');
+  const max = Math.max(0, ...reviews, ...nums('review-heads'));
+  const latest = Math.max(0, ...reviews);
+  const now = git('rev-parse', 'HEAD').stdout.trim();
+  const failRound = (n, review, reason) => {
+    if (Array.isArray(review?.findings)) for (const f of review.findings) {
+      if (f && typeof f.id === 'string' && SEVERITIES.has(f.severity) && typeof f.text === 'string') console.error(`${oneLine(f.id)} ${f.severity}: ${oneLine(f.text)}`);
+    }
+    die(`round ${n} failed: ${reason}`);
+  };
+  const read = (dir, n, opts, review, onOk) => {
+    const rel = `${dir}/${page(n)}.json`;
+    let data;
+    try { data = readJson(path.join(outDir, dir, `${page(n)}.json`)); } catch (e) { failRound(n, review, `${rel} is not readable: ${e.message}`); }
+    const problem = receiptProblem(data, n, opts);
+    if (problem) failRound(n, dir === 'reviews' ? data : review, `${rel} ${problem}`);
+    return onOk(data);
+  };
+  for (let n = 1; n <= max; n++) {
+    const hasReview = reviews.includes(n);
+    const hasHead = nums('review-heads').includes(n);
+    if (!hasReview && !hasHead) failRound(n, null, `no review or captured head for round ${n}`);
+    const review = hasReview ? read('reviews', n, { verdict: ['approve', 'changes'], findings: true }, null, (d) => d) : null;
+    const captured = hasHead ? read('review-heads', n, {}, review, (d) => d) : null;
+    if (!captured) failRound(n, review, `reviews/${page(n)}.json has no review-heads/${page(n)}.json`);
+    if (!review) failRound(n, null, `review-heads/${page(n)}.json has no reviews/${page(n)}.json`);
+    if (captured.head !== review.head || captured.tree !== review.tree) failRound(n, review, `review-heads/${page(n)}.json does not match reviews/${page(n)}.json`);
+    if (review.verdict !== 'changes') continue;
+    if (!nums('fixes').includes(n)) failRound(n, review, `review ${n} says changes but fixes/${page(n)}.json is missing`);
+    const fix = read('fixes', n, { strings: ['reviewed', 'head', 'tree'] }, review, (d) => d);
+    if (fix.reviewed !== review.head) failRound(n, review, `fixes/${page(n)}.json was made from ${fix.reviewed}, not review head ${review.head}`);
+    if (fix.head === fix.reviewed) failRound(n, review, `fixes/${page(n)}.json did not move HEAD from ${fix.reviewed}`);
+    if (n === latest && fix.head !== now) failRound(n, review, `fixes/${page(n)}.json head ${fix.head} is not the current HEAD ${now}`);
+  }
 }
 
 // Quiet exit code for until_bash: the latest review approved the current HEAD.
@@ -651,6 +754,8 @@ else if (cmd === 'provenance') provenance(...args);
 else if (cmd === 'untouched') untouched(...args);
 else if (cmd === 'head') head(...args);
 else if (cmd === 'save-review') saveReview(...args);
+else if (cmd === 'fixed') fixed(...args);
+else if (cmd === 'rounds-ok') roundsOk(...args);
 else if (cmd === 'approved') approved(...args);
 else if (cmd === 'load-task') await loadTask(args[0], args.slice(1).join(' '));
 else if (cmd === 'proposal') await proposal(...args);

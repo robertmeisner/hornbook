@@ -713,6 +713,10 @@ test('an adjudication disappears when inspected or named by any receipt', () => 
   const inspected = brief(project, options);
   assert.deepEqual(inspected.runs.toRecord, [{ kind: 'adjudication', run: 'run-adj', workflow: 'harness-adjudicate', task: 'DH-1', status: 'completed', action: 'inspect: hb run --check run-adj --as <coordinator>' }]);
   assert.match(briefText(inspected), /runs to record\n  run-adj harness-adjudicate DH-1 inspect:/);
+  for (const entry of [{ run: 'run-adj', verdict: 'paused', at: NOW }, { run: 'run-adj', verdict: 'passed', at: null }]) {
+    fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), JSON.stringify(entry));
+    assert.deepEqual(brief(project, options).runs.toRecord, inspected.runs.toRecord);
+  }
   fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), JSON.stringify({ run: 'run-adj', verdict: 'passed', at: '2026-01-01T00:00:00Z' }));
   assert.deepEqual(brief(project, options).runs.toRecord, []);
   fs.unlinkSync(path.join(project, '.harness/runs.jsonl'));

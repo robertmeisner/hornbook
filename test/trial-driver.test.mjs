@@ -372,3 +372,20 @@ test('duplicate stub launch identifiers stop admission', () => {
   assert.ok(result.reasons.includes('invalid launch link'));
 });
 
+
+test('nested Archon launches retain linked metadata evidence', () => withIsolatedEnvironment(() => {
+  const output = path.join(TEST_TMP, 'nested-archon-evidence');
+  const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
+  const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
+  const scenario = { id: 'refine', instruction: 'Work.', actors: { claude: 'claude:shop-arm' } };
+  const actions = [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 's', version: '1', exit_status: 0 }, { type: 'launch', id: 'a', parent_id: 'p', kind: 'archon', run_id: 'run', version: '1', exit_status: 0 }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }];
+  const stream = [{ type: 'assistant', session_id: 's' }, { type: 'result', session_id: 's', total_cost_usd: 0.1, usage: { input_tokens: 1, output_tokens: 2 } }].map(JSON.stringify).join('\n');
+  const row = runOfflineTrial({ output, scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 3 }, { version: 3, scenarios: [scenario] }, { rows: { 'refine:claude': { snapshots, actions, streams: { p: stream }, runs: [{ id: 'run', provider: 'claude', session_id: 's' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] } } }).rows[0];
+  const nested = row.launches.find(item => item.id === 'a');
+  assert.equal(nested.parent_id, 'p');
+  assert.ok(nested.output);
+  const retained = JSON.parse(fs.readFileSync(path.join(output, nested.output), 'utf8'));
+  assert.equal(retained.run_id, 'run');
+  assert.equal(retained.version, '1');
+  assert.equal(retained.exit_status, 0);
+}));

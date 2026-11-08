@@ -24,6 +24,7 @@ test('scenario contract maps distinct tasks and evidence', () => {
     for (const rule of [s.evidenceRules.paths.evidence, s.evidenceRules.paths.pass]) {
       assert.match(rule, /hb\/backlog is exempt from the task branch restriction and may advance only for the task record and receipts permitted by allowedLedger/);
       assert.match(rule, /compare the pre-arm and post-arm task branch trees against allowedPaths/);
+      assert.match(rule, /inspect every introduced commit against its parent.*even if later reverted/);
       assert.match(rule, /newly created.*recorded main\/claim baseline/);
       assert.match(rule, /remains absent.*no task branch changes/);
       assert.match(rule, /unrelated branch changes are forbidden/);
@@ -97,16 +98,29 @@ const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
 if (args.length !== 5 || args[0] !== 'validate' || args[1] !== 'workflows' || args[2] !== 'echo' || args[3] !== '--cwd') process.exit(1);
 const source = fs.readFileSync(args[4] + '/.archon/workflows/harness/echo/echo.yaml', 'utf8');
-// shortcut: accept only this fixture's simple YAML subset; use a full parser for broader workflow forms.
-const lines = source.split('\\n');
-const name = lines[0]?.match(/^name: ([a-z][a-z0-9-]*)$/)?.[1];
-const description = lines[1]?.match(/^description: ([A-Za-z][A-Za-z0-9 .-]*)$/)?.[1];
-const provider = lines[2]?.match(/^provider: (claude|codex)$/)?.[1];
-const node = lines[4]?.match(/^  - id: ([a-z][a-z0-9-]*) # hb:gate$/)?.[1];
-if (name !== args[2] || !description || !provider || lines[3] !== 'nodes:' || !node || lines[5] !== '    bash: |' || lines.at(-1) !== '') process.exit(1);
-const body = lines.slice(6, -1);
-if (!body.length || body.some(line => !/^      [^\\x00-\\x1f]+$/.test(line))) process.exit(1);
-const command = body.map(line => line.slice(6)).join('\\n');
+// shortcut: parse only this fixture's YAML grammar; use a full YAML parser for broader workflow forms.
+function parse(source) {
+  const lines = source.split('\\n');
+  function scalar(line, prefix) {
+    if (!line?.startsWith(prefix)) throw Error('expected ' + prefix);
+    const value = line.slice(prefix.length);
+    if (!value || [...value].some(c => !'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .-'.includes(c))) throw Error('invalid plain scalar');
+    return value;
+  }
+  const name = scalar(lines[0], 'name: ');
+  const description = scalar(lines[1], 'description: ');
+  const provider = scalar(lines[2], 'provider: ');
+  if (lines[3] !== 'nodes:' || !lines[4]?.endsWith(' # hb:gate')) throw Error('invalid nodes');
+  const id = scalar(lines[4].slice(0, -10), '  - id: ');
+  if (lines[5] !== '    bash: |' || lines.at(-1) !== '') throw Error('invalid block');
+  const body = lines.slice(6, -1);
+  if (!body.length || body.some(line => !line.startsWith('      ') || !line.slice(6).trim() || [...line].some(c => c.charCodeAt(0) < 32))) throw Error('invalid block content');
+  return { name, description, provider, id, command: body.map(line => line.slice(6)).join('\\n') };
+}
+let parsed;
+try { parsed = parse(source); } catch { process.exit(1); }
+if (parsed.name !== args[2] || !['claude', 'codex'].includes(parsed.provider)) process.exit(1);
+const command = parsed.command;
 const check = spawnSync('bash', ['-n'], { input: command, windowsHide: true });
 process.exit(check.status === 0 ? 0 : 1);
 `, { mode: 0o755 });

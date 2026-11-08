@@ -53,6 +53,13 @@ test('approval is bound to the hook path, command, and Codex home', () => {
   fs.rmdirSync(config);
   write(key, hash);
   const valid = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const alias of ['commandWindows', 'command_windows']) {
+    const handler = { type: 'command', command, [alias]: 'windows command' };
+    fs.writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [handler] }] } }));
+    assert.notEqual(codexHookStatus(project, entries, env), 'hook state unknown');
+  }
+  fs.writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command, commandWindows: 'win', command_windows: 'win' }] }] } }));
+  assert.equal(codexHookStatus(project, entries, env), 'hook state unknown');
   for (const invalid of ['invalid', [{ hooks: [{ type: 'command', command: 3 }] }]]) {
     fs.writeFileSync(file, JSON.stringify({ hooks: { ...valid.hooks, PostToolUse: invalid } }));
     assert.equal(codexHookStatus(project, entries, env), 'hook state unknown');

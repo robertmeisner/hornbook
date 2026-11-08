@@ -67,3 +67,18 @@ test('setup rejects a candidate when the source builder cannot be identified', a
   await assert.rejects(setupSandbox({ candidate, source: inputs, fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /cannot identify source builder/);
   assert.deepEqual(await fs.readdir(inputs), ['release']);
 });
+
+test('setup refuses a candidate without its original project manifest', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'provenance-'));
+  const candidate = path.join(inputs, 'release');
+  await fs.mkdir(candidate);
+  const { treeHash } = await import('../src/util.mjs');
+  const { lockFingerprint } = await import('../src/resolve.mjs');
+  const { builderIdentity } = await import('../src/build.mjs');
+  const lock = { components: {}, fingerprint: lockFingerprint({}) };
+  const release = { content: treeHash(candidate), lockFingerprint: lock.fingerprint, builder: builderIdentity() };
+  await fs.writeFile(path.join(candidate, 'release.json'), JSON.stringify(release));
+  await fs.writeFile(path.join(candidate, 'harness.lock.json'), JSON.stringify(lock));
+  await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /original project/);
+  assert.deepEqual(await fs.readdir(inputs), ['release']);
+});

@@ -219,7 +219,8 @@ process.stdin.resume();`;
   const artifacts = path.join(root, 'arch', 'artifacts', 'runs', UUID);
   fs.mkdirSync(artifacts, { recursive: true });
   run.sock.write('complete');
-  await until(() => JSON.parse(fs.readFileSync(stateFile, 'utf8')).runs[0].status === 'completed', 'the run to complete');
+  // the stand-in Archon rewrites the state file while the test polls it, so a partial read means not yet
+  await until(() => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')).runs[0].status === 'completed'; } catch { return false; } }, 'the run to complete');
   const check = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', '--check', UUID, '--as', 'test:me', '--project', p], { encoding: 'utf8', env: process.env, windowsHide: true });
   assert.equal(check.status, 1, check.stderr);
   const summary = JSON.parse(check.stdout);

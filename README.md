@@ -14,7 +14,7 @@ New here? Start with the [guide](docs/guide.md). Design: [docs/decision-record.m
 
 ## Requirements
 
-Node 22+, Git and Git Bash on Windows. The programs dev-harness starts run without a command window on Windows. Agent CLIs are optional per surface: Claude Code, Codex. Archon and RTK are pinned downloads handled by `hb tools`.
+Node 22+, Git and Git Bash on Windows. The programs dev-harness starts run without a command window on Windows. Agent CLIs are optional per surface: Claude Code, Codex. Archon and RTK are pinned downloads handled by `hb apply`.
 
 Install `hb` once on a machine:
 
@@ -30,7 +30,6 @@ Or call it directly as `node <path>/bin/hb.mjs`.
 cd your-project
 hb init --local-remote
 hb apply
-hb tools
 git add -A
 git commit -m "Add dev harness"
 git push
@@ -38,7 +37,7 @@ git push
 
 `--local-remote` is only for repositories with no remote; Archon worktrees need one. Skip it if you have `origin`.
 
-`hb apply` writes `harness.json`, which you own, and detects your test commands into `checks`. A project with no checks fails its gates until you set some in `harness.json`. Commit the generated paths: Archon worktrees contain tracked files only. `.codex/config.toml` and `.codex/hooks.json` are machine-local and stay out of git.
+`hb apply` writes `harness.json`, which you own, and detects your test commands into `checks`. If no checks are detected, set them in `harness.json` and run `hb apply` again. Commit the generated paths: Archon worktrees contain tracked files only. `.codex/config.toml` and `.codex/hooks.json` are machine-local and stay out of git.
 
 Teammates install `hb`, clone, and run `hb sync`. It rebuilds the release that matches the clone's commit, installs the tools and adds the machine-local entries. Plugins load after they accept the Claude Code workspace trust dialog, because Claude Code skips repository plugins in folders it does not trust. Codex needs the project trusted, and `/hooks` review for the RTK hook.
 
@@ -148,7 +147,7 @@ hb uninstall
 
 `hb rollback` needs the earlier release in `.harness/releases`. In a fresh clone, go back through git history instead.
 
-`hb doctor`, `hb apply` and `hb init` end with a `Next steps` list when the project is missing something it needs. Each item says what is missing, why the project needs it, who does it (`you` for a person at the machine, `agent` for an agent), the exact command, and how to check it worked. `hb doctor --json` carries the list as `nextSteps` with a `nextStepsNote` string or `null`; `hb apply` and `hb init` print the list on stderr and add the two fields to their JSON.
+`hb doctor` and `hb init` end with a `Next steps` list when the project is missing something it needs. Each item says what is missing, why the project needs it, who does it (`you` for a person at the machine, `agent` for an agent), the exact command, and how to check it worked. `hb doctor --json` carries the list as `nextSteps` with a `nextStepsNote` string or `null`; `hb init` prints the list on stderr and adds the two fields to its JSON. `hb apply` ends with the manual steps and includes them in its JSON output.
 
 `hb guide` prints the agent guide of the active release: its map of this installation (release, components, workflows, checks, commands and roles), the route for improving the harness, and the recovery steps for a refused gate or a blocked run. Every build also ships that guide as the generated `hb-guide` skill for Claude Code and Codex, so agents load it before they work. `hb guide` exits 1 and names the missing step when no release is active or the release has no guide.
 

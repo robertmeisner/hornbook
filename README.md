@@ -318,3 +318,13 @@ Task front matter accepts inline lists or indented block lists of scalar values.
 Refresh browser documents with `hb task docs refresh --as <actor>`.
 
 Grooming proposes a parent and complete inline-list child drafts when criteria or plan steps exceed 10 (L or XL by that measure), independent of characters and paths, unless Implementation Notes record a coordinator decision to keep the task whole. Smaller tasks retain the split decision and budget rules.
+
+The trial driver in `src/trial.mjs` validates scenario and arm selections and
+positive trial-wide USD and turn limits. Live provider and Archon trial launches
+are refused: descendant observation and enforcement have not been established.
+The offline simulator retains redacted partial accounting evidence; it does not
+establish live coverage or approval for spending.
+
+Offline stubs use declarative observations; executable callbacks are refused.
+
+Offline evidence represents unverified checkout paths, branch text and other free-form strings by length and SHA-256; launch and record links encode those facts. Provider session IDs and receipt fields must match their declared formats. Prompt text is retained only as length and SHA-256.

@@ -45,6 +45,24 @@ test('approval is bound to the hook path, command, and Codex home', () => {
   assert.equal(codexHookStatus(project, entries, env), 'project hook (needs /hooks trust)');
   write(key, 'sha256:' + '0'.repeat(64));
   assert.equal(codexHookStatus(project, entries, env), 'project hook (needs /hooks trust)');
+  fs.writeFileSync(config, `[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = "unrecognized"\n`);
+  assert.equal(codexHookStatus(project, entries, env), 'project hook (trust state unknown)');
+  fs.rmSync(config);
+  fs.mkdirSync(config);
+  assert.equal(codexHookStatus(project, entries, env), 'project hook (trust state unknown)');
+  fs.rmdirSync(config);
+  write(key, hash);
+  const valid = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const invalid of ['invalid', [{ hooks: [{ type: 'command', command: 3 }] }]]) {
+    fs.writeFileSync(file, JSON.stringify({ hooks: { ...valid.hooks, PostToolUse: invalid } }));
+    assert.equal(codexHookStatus(project, entries, env), 'hook state unknown');
+  }
+  fs.writeFileSync(file, JSON.stringify(valid));
+  fs.rmSync(file);
+  fs.mkdirSync(file);
+  assert.equal(codexHookStatus(project, entries, env), 'hook state unknown');
+  fs.rmdirSync(file);
+  fs.writeFileSync(file, JSON.stringify(valid));
   fs.writeFileSync(config, '[invalid');
   assert.equal(codexHookStatus(project, entries, env), 'project hook (trust state unknown)');
 });
@@ -60,12 +78,25 @@ test('doctor exposes the same hook status in text and JSON', () => {
   write('.harness/releases/test/release.json', { id: 'test', components: { rtk: { kind: 'tool', version: '1' } }, tools: { rtk: { version: '1', bin: { 'linux-x64': 'rtk', 'darwin-arm64': 'rtk', 'win32-x64': 'rtk.exe' } } }, plugins: [], skills: {} });
   write('.harness/local.json', { entries: [{ kind: 'codex-hook', command: 'rtk hook codex' }], skipped: [] });
   write('.codex/hooks.json', { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'rtk hook codex' }] }] } });
-  const report = doctor(project, { home: TEST_TMP, env: { ...process.env, CODEX_HOME: path.join(TEST_TMP, 'absent-home') }, external: { auth: () => ({ claude: true, codex: true }), plugins: () => [], projects: () => [], spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 5, dayTokens: 1000 }) } });
+  const codexHome = path.join(TEST_TMP, 'report-codex');
+  fs.mkdirSync(codexHome, { recursive: true });
+  const key = `${path.join(project, '.codex/hooks.json')}:pre_tool_use:0:0`;
+  const identity = '{"event_name":"pre_tool_use","hooks":[{"async":false,"command":"rtk hook codex","timeout":600,"type":"command"}],"matcher":"Bash"}';
+  const hash = 'sha256:' + createHash('sha256').update(identity).digest('hex');
+  fs.writeFileSync(path.join(codexHome, 'config.toml'), `[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = "${hash}"\n`);
+  const getReport = (home) => doctor(project, { home: TEST_TMP, env: { ...process.env, CODEX_HOME: home }, external: { auth: () => ({ claude: true, codex: true }), plugins: () => [], projects: () => [], spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 5, dayTokens: 1000 }) } });
+  const absent = getReport(path.join(TEST_TMP, 'absent-home'));
+  assert.match(JSON.stringify(absent), /codex: project hook \(needs \/hooks trust\)/);
+  const report = getReport(codexHome);
   const row = report.components.find((c) => c.id === 'rtk');
-  assert.match(JSON.stringify(report), /codex: project hook \(needs \/hooks trust\)/);
+  assert.match(JSON.stringify(report), /codex: project hook \(trusted\)/);
   const output = [];
   const log = console.log;
   console.log = (...args) => output.push(args.join(' '));
   try { printDoctor(report); } finally { console.log = log; }
   assert.ok(output.join('\n').includes(row.active));
+  output.length = 0;
+  console.log = (...args) => output.push(args.join(' '));
+  try { printDoctor(absent); } finally { console.log = log; }
+  assert.ok(output.join('\n').includes(absent.components.find((c) => c.id === 'rtk').active));
 });

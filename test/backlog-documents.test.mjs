@@ -71,10 +71,10 @@ import { makeProject, git, task } from './backlog-helpers.mjs';
     assert.ok(refusal.includes('README.md:13'));
     for (let i = 1; i <= 18; i++) assert.ok(refusal.includes(`README.md:${i}`));
     assert.equal(git(path.join(project, 'backlog'), 'rev-parse', 'HEAD'), ledger);
-    fs.writeFileSync(path.join(project, 'README.md'), 'rounds/1/split/\ncat docs/home/alice/file\nnpm test\n[guide](docs/guide.md)\n');
+    fs.writeFileSync(path.join(project, 'README.md'), 'rounds/1/split/\ncat docs/home/alice/file\ngit clone ssh://example.com/project\nnpm test\n[guide](docs/guide.md)\n');
     git(project, 'add', 'README.md'); git(project, 'commit', '-qm', 'safe');
     task(project, ['docs', 'refresh'], { as: 'test:actor' });
-    assert.ok(fs.readFileSync(path.join(dir, 'doc-9 - README.md'), 'utf8').endsWith('rounds/1/split/\ncat docs/home/alice/file\nnpm test\n[guide](docs/guide.md)\n'));
+    assert.ok(fs.readFileSync(path.join(dir, 'doc-9 - README.md'), 'utf8').endsWith('rounds/1/split/\ncat docs/home/alice/file\ngit clone ssh://example.com/project\nnpm test\n[guide](docs/guide.md)\n'));
     assert.equal(fs.readFileSync(path.join(dir, 'doc-1 - Guide.md'), 'utf8'), first);
     assert.throws(() => documents(project, 'no-such-ref', new Map(), new Date().toISOString()), /no-such-ref/);
     fs.unlinkSync(path.join(project, 'README.md')); git(project, 'add', '-A'); git(project, 'commit', '-qm', 'missing');
@@ -89,7 +89,7 @@ test('copy rule refuses sensitive lines and accepts relative lines', () => {
   assert.equal(refused('The Git suffix `//profiles/default` is standalone.'), true);
   assert.equal(refused('git:owner/repo@0.12//profiles/default'), false);
   for (const line of ['token=abcdefghijklmnop', 'token=<secret>', 'a@example.com', '/home/alice/file', 'cat /Users/alice/file', 'cat /c/Users/alice/file', 'export PATH=/usr/bin:/home/alice/bin', 'cat C:\\Users\\alice\\file', '~/nested/a@example.com', '~/nested/token=abcdefghijklmnop', '//server/share/private', 'cat //server/share/file', 'cat <//server/share/private', 'echo secret >//server/share/private', 'cat |//server/share/private', 'true;//server/share/private', 'true&&//server/share/private', '`//profiles/default`', 'Run `cat //profiles/default`.', 'Run cat `//profiles/default`.']) assert.equal(refused(line), true, line);
-  for (const line of ['rounds/1/split/', 'cat docs/home/alice/file', 'docs/Users/alice/file', 'docs/c/Users/alice/file', 'npm test', '[guide](docs/guide.md)', 'C:/...', '~/.dev-harness', 'https://example.com/docs/guide']) assert.equal(refused(line), false, line);
+  for (const line of ['rounds/1/split/', 'cat docs/home/alice/file', 'docs/Users/alice/file', 'docs/c/Users/alice/file', 'npm test', '[guide](docs/guide.md)', 'C:/...', '~/.dev-harness', 'https://example.com/docs/guide', 'git clone ssh://example.com/project', 'git clone git+ssh://example.com/project']) assert.equal(refused(line), false, line);
 });
 
 test('repository sources pass the copy rule at HEAD', () => {

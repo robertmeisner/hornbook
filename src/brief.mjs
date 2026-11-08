@@ -228,7 +228,7 @@ function spendOf(project) {
 }
 
 function rulesOf(project, backlog) {
-  const tracked = (rel) => git(project, 'ls-files', '--error-unmatch', rel).ok;
+  const tracked = (rel) => git(project, 'cat-file', '-e', `HEAD:${rel}`).ok;
   let policyAppend = 0;
   try {
     const manifest = readJson(path.join(project, 'harness.json'), {});

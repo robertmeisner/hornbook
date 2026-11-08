@@ -34,7 +34,7 @@ async function defaultBalance(env = process.env) {
     if (!res.ok) return { error: `DeepSeek balance answered HTTP ${res.status}` };
     const body = await res.json();
     const first = Array.isArray(body?.balance_infos) ? body.balance_infos[0] : null;
-    if (first?.total_balance === undefined || typeof first.currency !== 'string') return { error: 'DeepSeek balance is unreadable' };
+    if (typeof first?.total_balance !== 'string' || !first.total_balance.trim() || !Number.isFinite(Number(first.total_balance)) || typeof first.currency !== 'string') return { error: 'DeepSeek balance is unreadable' };
     return { total: first.total_balance, currency: first.currency };
   } catch (e) {
     return { error: `DeepSeek balance failed: ${e.message}` };

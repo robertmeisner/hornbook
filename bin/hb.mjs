@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 import { checkRun, proposalRouteLine, runWorkflow, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { stepTable } from '../src/costs.mjs';
+import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
@@ -52,6 +53,8 @@ const USAGE = `hb <command> [--project dir]
                                         propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
                                         adjudication: print the proposal; with --digest, confirm it
+  runs report [--days <n>] [--end <date>] [--json]
+                                        report past runs by UTC day and workflow
   guide                                 print the hb-guide skill for the active release
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
@@ -83,7 +86,7 @@ function adoptBacklog(dir) {
 const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
+    days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     'no-activate': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
     detach: { type: 'boolean' }, wait: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, yes: { type: 'boolean' },
@@ -115,6 +118,11 @@ function isoTime(flag, value) {
 }
 
 const commands = {
+  runs: () => {
+    if (args.length !== 1 || args[0] !== 'report') throw new Error('usage: hb runs report [--days <n>] [--end <date>] [--json]');
+    const result = report(project, { days: opts.days, end: opts.end });
+    if (opts.json) show(result); else console.log(formatReport(result));
+  },
   init: () => {
     const result = initProject(project, { localRemote: opts['local-remote'] });
     const { items, note } = nextSteps(project, { manifestOnly: true });

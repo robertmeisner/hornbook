@@ -364,6 +364,7 @@ export function runOfflineTrial(options, data, fixtures) {
     const reconciled = reconcileInventory(row.launches, streams, references);
     row.reasons.push(...reconciled.reasons);
     row.usage = reconciled.usage;
+    if (!row.launches.some(launch => launch.kind === 'provider' && launch.provider === arm && launch.parent_id === null && launch.session_id && row.usage.some(usage => usage.launch_id === launch.id && usage.provider === arm && usage.session_id === launch.session_id))) row.reasons.push('missing selected provider launch or linked usage');
     for (const usage of row.usage) {
       const amount = observed.accounting[usage.launch_id];
       if (!amount || amount.usd === null || amount.turns !== usage.turns || (usage.provider === 'claude' && usage.usd === null) || (usage.usd !== null && Math.abs(amount.usd - usage.usd) > 1e-9)) row.reasons.push('budget and provider accounting disagree');

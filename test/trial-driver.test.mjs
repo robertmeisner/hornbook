@@ -574,3 +574,13 @@ test('a tracked parent edit remains proven when its free-form diff is omitted', 
   assert.notEqual(retained.changes.files[0].before.hash, retained.changes.files[0].after.hash);
   assert.ok(!JSON.stringify(retained).includes('private after'));
 }));
+
+test('an Archon-only row cannot substitute for the selected provider and its accounting', () => withIsolatedEnvironment(() => {
+  const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
+  const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
+  const scenario = { id: 'refine', instruction: 'Refine.', actors: { claude: 'claude:shop-arm' } };
+  const fixture = { snapshots, actions: [{ type: 'launch', id: 'archon', kind: 'archon', version: '1', exit_status: 0 }], runs: [{ id: 'run' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] };
+  const row = runOfflineTrial({ output: path.join(TEST_TMP, 'archon-only'), scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 2 }, { version: 3, scenarios: [scenario] }, { rows: { 'refine:claude': fixture } }).rows[0];
+  assert.equal(row.complete, false);
+  assert.ok(row.reasons.includes('missing selected provider launch or linked usage'));
+}));

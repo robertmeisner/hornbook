@@ -119,7 +119,9 @@ test('apply refuses a bare repository even when it has an origin and checks', as
   git(TEST_TMP, 'init', '--bare', '-q', dir);
   git(dir, 'remote', 'add', 'origin', remote);
   writeJson(path.join(dir, 'harness.json'), { name: 'bare', version: '1.0.0', agents: [], archon: { provider: 'codex', model: 'm', effort: 'low' }, components: {}, checks: { test: 'true' } });
-  await assert.rejects(applyProject(dir), /git init.*hb init --local-remote/);
+  let installed = false;
+  await assert.rejects(applyProject(dir, { installTools: async () => { installed = true; } }), /git init.*hb init --local-remote/);
+  assert.equal(installed, false);
   assert.equal(fs.existsSync(path.join(dir, '.harness')), false);
 });
 

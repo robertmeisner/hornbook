@@ -51,7 +51,7 @@ export function standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD }) {
     const sock = require('net').connect(${JSON.stringify(PIPE)});
     sock.write(JSON.stringify({ role: 'run', pid: process.pid }) + '\\n');
     if (has('run.exits')) sock.end(() => process.exit(0));
-    else sock.on('data', () => fs.writeSync(1, line.slice(20)));
+    else sock.on('data', () => { if (has('complete.on.signal')) { set(${JSON.stringify(UUID)}, 'completed'); sock.end(() => process.exit(0)); } else fs.writeSync(1, line.slice(20)); });
     // The arguments name no script: Node is kept from loading one, and the open connection keeps the run alive.
     require('module').runMain = () => {};
     return;

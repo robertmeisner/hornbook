@@ -239,7 +239,7 @@ Run-check JSON is one object on stdout; progress and diagnostics remain on stder
 
 **Stopping a run.** Use the run ID in `hb ui`, or run the pinned Archon binary with `workflow cancel <run-id>`. Interrupting the launcher or a wait does not cancel the run.
 
-**What a stop ends.** Before it cancels the run, `hb run` ends the process tree of its Archon process: on Linux every process in that process group, and on Windows the process and each descendant still linked to it. The tree ends before the cancel, and the cancel finishes before `hb run` exits. A timed call (a `run` with a timeout, or a Jev call) ends the process it started, and what that process started, at its timeout; a gate's Jev call also ends with the gate's stop. Limits: a process that leaves its group on purpose on Linux, or whose parent has already exited on Windows, is not reached; the descendants of a timed call are not reached on Windows; a process killed with `kill -9`, a power loss, or a `--detach` supervisor killed by hand on Linux leaves its Archon process running; `archon serve`, which you stop yourself, is not stopped by `hb`.
+**What a stop ends.** When a spend limit is reached, the supervisor ends its Archon process tree before cancelling the run. On Linux this reaches the process group; on Windows it reaches linked descendants. A process that leaves its group on Linux, or whose parent has exited on Windows, may escape. A supervisor killed by hand can leave Archon running.
 
 ### Weighing findings
 
@@ -327,7 +327,7 @@ A malformed argument, for example `--as` with no value, prints `task: <message>`
 
 ### Starting a run in the background, and waiting for it
 
-A command an assistant runs may end before a long run does. `hb run <workflow> ...` starts the run under a supervisor process, waits until Archon has named the run and confirmed it, and prints a JSON summary with the run id, its status, the log path and the `hb run --wait` command, then exits 0. The run and its supervisor go on without the command. The supervisor appends one launch line to `.harness/runs.jsonl` once Archon names the run, writes a heartbeat to the launch's log every 30 seconds, and enforces the spend limits as a foreground run does, so a detached run that reaches a limit stops after the command has returned, with the reason in `runs.jsonl`.
+A command an assistant runs may end before a long run does. `hb run <workflow> ...` starts the run under a supervisor process, waits until Archon has named the run and confirmed it, and prints a JSON summary with the run id, its status, the log path and the `hb run --wait` command, then exits 0. The run and its supervisor go on without the command. The supervisor appends one launch line to `.harness/runs.jsonl` once Archon names the run, writes a heartbeat to the launch's log every 30 seconds, and enforces the spend limits, so a detached run that reaches a limit stops after the command has returned, with the reason in `runs.jsonl`.
 
 ```bash
 hb run harness-task --task APP-1 --as codex:worker-1
@@ -777,7 +777,7 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 - **Tamper-evident, not tamper-proof.** Agents can edit files, so the harness detects and reports changes to its records but cannot prevent them. Names such as `--as claude:me` are declared by whoever runs the command.
 - **Workflows never approve for you.** Archon cannot tell who clicked a button, so approvals come from you directly.
 - **Not tested on Linux and macOS.** It is developed and tested on Windows.
-- **Detached runs survive the command, not a machine restart.** A `--detach` run whose supervisor stopped is reported as unsupervised, and nothing cancels it. A supervisor killed with `kill -9`, or by hand on Linux, leaves its Archon process running, because nothing is left to end it. Recovery after a shutdown is not promised; `--wait` and `--check` report what Archon records. Interrupting a wait cancels nothing.
+- **Detached runs survive the command, not a machine restart.** A run whose supervisor stopped is reported as unsupervised, and nothing cancels it. A supervisor killed with `kill -9`, or by hand on Linux, leaves its Archon process running, because nothing is left to end it. Recovery after a shutdown is not promised; `--wait` and `--check` report what Archon records. Interrupting a wait cancels nothing.
 - **Records are written once, under a lock, and a lock is reclaimed only from a dead local holder.** A record lock (`refs/hb/record/<run-id>`) left by a process that is gone is reclaimed by the next call that finds it, and the run is then recorded once. A lock held by a live process, by another machine, or unreadable is never removed; its caller refuses after 60 seconds, records nothing and says so. Nothing else is locked: a run that is not waited for or checked is not recorded at all.
 - **Same commands, not yet identical protections.** Some protections, such as the large-file read guard, run only in Claude Code today. `docs/capabilities.md` lists, per tool, what is enforced, what is only guidance, and what is unavailable.
 

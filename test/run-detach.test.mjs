@@ -2,7 +2,7 @@
 // supervisor enforces the spend limit, and a launch that is not confirmed fails with one reason and no retry.
 import { after, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -171,6 +171,40 @@ ${fs.readFileSync(log, 'utf8')}`);
     await sleep(400);
     assert.equal(fs.statSync(r.started.log).size, size, 'the supervisor has exited: no heartbeat follows the cancel');
   });
+});
+
+test('a default CLI launch survives its session and a later check records completion', async (t) => {
+  t.after(cleanup);
+  flag('complete.on.signal');
+  const child = spawn(process.execPath, [path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });
+  t.after(() => { if (child.exitCode === null) child.kill(); });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { stderr += d; });
+  let timer;
+  const code = await Promise.race([new Promise((resolve, reject) => { child.on('error', reject); child.on('close', resolve); }), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('launcher did not exit')), 5000); })]).finally(() => clearTimeout(timer));
+  assert.equal(code, 0, stderr);
+  const result = JSON.parse(stdout);
+  assert.equal(result.run, UUID);
+  assert.match(result.wait, new RegExp(`hb run --wait ${UUID}`));
+  const run = await peer('run');
+  started.push(run.pid);
+  assert.ok(alive(run.pid));
+  const stateFile = path.join(STATE, 'state.json');
+  const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  state.runs[0].transcript_path = path.join(root, 'arch', 'logs', `${UUID}.jsonl`);
+  state.runs[0].working_path = p;
+  fs.writeFileSync(stateFile, JSON.stringify(state));
+  const artifacts = path.join(root, 'arch', 'artifacts', 'runs', UUID);
+  fs.mkdirSync(artifacts, { recursive: true });
+  run.sock.write('complete');
+  await until(() => JSON.parse(fs.readFileSync(stateFile, 'utf8')).runs[0].status === 'completed', 'the run to complete');
+  const check = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', '--check', UUID, '--as', 'test:me', '--project', p], { encoding: 'utf8', env: process.env, windowsHide: true });
+  const summary = JSON.parse(check.stdout);
+  assert.equal(summary.run, UUID);
+  assert.equal(summary.status, 'completed');
+  assert.notEqual(summary.verdict, 'running');
+  assert.ok(fs.existsSync(path.join(artifacts, 'run-record.json')));
 });
 
 // The pid a stand-in process wrote to its file in STATE: a bounded wait, so a missing pid fails the case.

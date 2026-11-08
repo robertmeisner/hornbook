@@ -185,6 +185,7 @@ function checkLimit(budget) {
 // A result is reusable only for the same committed tree, checks and release, on a clean worktree, after a pass.
 async function checks(outDir, step = null, flag) {
   if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
+  if (step === 'implement' && blocked(outDir)) return console.log('checks passed through: implement needs a coordinator decision');
   const out = (...a) => { const r = git(...a); return r.status === 0 ? r.stdout.trim() || null : null; };
   const head = out('rev-parse', 'HEAD'), tree = out('rev-parse', 'HEAD^{tree}');
   const st = git('status', '--porcelain');
@@ -260,11 +261,26 @@ function startCommit(outDir) {
   return baseline;
 }
 
+const diagnostic = (outDir) => { try { return readJson(path.join(outDir, 'implement-diagnostic.json')); } catch { return {}; } };
+// implement-complete wrote a blocked diagnostic: the implement loop ends, and implement-result fails the run.
+const blocked = (outDir) => diagnostic(outDir).blocked === true;
+
+// A rerun whose branch already holds the task's work: the batch baseline the run message names (provenance.json
+// keeps the message as task), used only when the implementer reported the work complete.
+function batchBaseline(outDir) {
+  if (diagnostic(outDir).ok !== true) return null;
+  let task;
+  try { task = readJson(path.join(outDir, 'provenance.json')).task; } catch { return null; }
+  const m = typeof task === 'string' && task.match(/^Batch baseline: ([0-9a-f]{40})$/m);
+  return m && spawnHidden('git', ['merge-base', '--is-ancestor', m[1], 'HEAD'], { encoding: 'utf8' }).status === 0 ? m[1] : null;
+}
+
 // A build may only add its own work on the run's start commit, the claim baseline. The start commit comes from the
 // run's own provenance.json, not from origin: an implementer's push moves origin's task branch, and must not fail
 // this check. hb run sets HB_INTEGRATION_BRANCH from the task's integration field (main when empty); a node never sets it.
 function commits(outDir) {
   if (!outDir) die('usage: commits <run artifacts folder>');
+  if (blocked(outDir)) return console.log('commits passed through: implement needs a coordinator decision');
   const start = startCommit(outDir);
   const short = start.slice(0, 7);
   const git = (...a) => spawnHidden('git', ['rev-list', ...a], { encoding: 'utf8' });
@@ -274,7 +290,8 @@ function commits(outDir) {
   const res = git('--count', `${start}..HEAD`);
   if (res.status !== 0) die(`cannot compare with ${short}: ${res.stderr.trim()}`);
   const count = res.stdout.trim();
-  if (Number(count) === 0) die(`no commits on this branch since the run started at ${short}`);
+  const batch = Number(count) === 0 && batchBaseline(outDir);
+  if (Number(count) === 0 && !batch) die(`no commits on this branch since the run started at ${short}`);
   const integration = (process.env.HB_INTEGRATION_BRANCH ?? '').trim();
   if (!integration) die("HB_INTEGRATION_BRANCH is not set: start the run through hb run harness-task --task <ID> --as <actor>, or set it to the task's integration branch");
   const ref = `origin/${integration}`;
@@ -287,6 +304,12 @@ function commits(outDir) {
     return r.stdout.trim().split('\n').filter(Boolean);
   };
   const sha = (c) => c.slice(0, 7);
+  if (batch) {
+    // The run added nothing; the branch's own (non-merge) commits since the batch baseline are the work it reported.
+    const own = list('--no-merges', 'HEAD', '--not', batch, ref).length;
+    if (!own) die(`no commits on this branch since the run started at ${short}, and none of its own since the batch baseline ${sha(batch)}`);
+    return console.log(`no commit since the run started at ${short}; the implementer reported the work complete and the branch holds ${own} commit(s) of its own since the batch baseline ${sha(batch)}`);
+  }
   const merges = list('--merges', `${start}..HEAD`);
   if (merges.length) die(`this branch holds merge commit ${sha(merges[0])} since ${short}: another branch's commit came into this branch. ${DURING}`);
   const theirs = new Set(list(ref, '--not', start));
@@ -765,6 +788,7 @@ function implementComplete(outDir, final = false) {
   if (final) {
     if (!fs.existsSync(saved)) die('implement status was not evaluated');
     const result = readJson(saved);
+    if (result.blocked) die(`implement needs a coordinator decision: ${result.message}`);
     if (!result.ok) die(`implement incomplete after ${IMPLEMENT_TRIES} tries: ${result.message}`);
     return;
   }
@@ -778,7 +802,15 @@ function implementComplete(outDir, final = false) {
     if (remaining.length) message += `; remaining: ${remaining.join('; ')}`;
   }
   // Items only the coordinator can provide at integration (verify: ...) do not keep the work incomplete.
-  const open = status && Array.isArray(status.remaining) ? status.remaining.filter((x) => typeof x === 'string' && x.trim() && !/^s*verify:/i.test(x)) : [];
+  const open = status && Array.isArray(status.remaining) ? status.remaining.filter((x) => typeof x === 'string' && x.trim() && !/^\s*verify:/i.test(x)) : [];
+  // An item that needs a coordinator decision ends the loop at once: this check passes with a blocked diagnostic,
+  // commits and checks pass it through, and implement-result fails the run with the items.
+  const decisions = message ? [] : open.filter((x) => /^\s*coordinator:/i.test(x)).map((x) => x.trim());
+  if (decisions.length) {
+    writeJson(saved, { ok: false, blocked: true, message: decisions.join('; ') });
+    console.log(`implement needs a coordinator decision, ending the loop: ${decisions.join('; ')}`);
+    return;
+  }
   if (!message && !status.complete && open.length) message = open.join('; ');
   writeJson(saved, { ok: !message, message: message || 'complete' });
   if (message) die(message);

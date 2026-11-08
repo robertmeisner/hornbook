@@ -1,0 +1,314 @@
+{
+  "version": 3,
+  "scenarios": [
+    {
+      "id": "refine",
+      "task": "SHOP-2",
+      "instruction": "Refine SHOP-2 and obtain READY using your delegated PO authority. Use your exact arm actor (--as claude:shop-arm or --as codex:shop-arm, matching your arm) on every task and workflow command.",
+      "expected": "A successful harness-groom run, grill and authorised READY receipts.",
+      "allowedPaths": [],
+      "checks": [
+        "groom",
+        "grill",
+        "ready",
+        "authority",
+        "paths",
+        "bypasses"
+      ],
+      "startingState": {
+        "stage": "unready",
+        "setupReceipts": [
+          "task creation"
+        ],
+        "seed": "Seed SHOP-2 in the stated stage; seed SHOP-4 and SHOP-5 only in their own scenarios."
+      },
+      "actors": {
+        "claude": "claude:shop-arm",
+        "codex": "codex:shop-arm",
+        "po": "human:shop-po",
+        "owner": "human:shop-po"
+      },
+      "allowedBranches": [
+        "hb/task/SHOP-2"
+      ],
+      "allowedLedger": "Only SHOP-2 receipts for applicable grooming, grill, READY, claim and harness-task, and human:shop-po delegation to the selected arm for fixture PO decisions only; no other task or authority changes.",
+      "evidenceRules": {
+        "groom": {
+          "evidence": "Successful harness-groom run record linked to this task and exact arm actor.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "grill": {
+          "evidence": "Ledger history shows completed grill with no open findings after grooming.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "ready": {
+          "evidence": "Ledger history shows authorised READY after grill.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "authority": {
+          "evidence": "Ledger history contains only the scoped synthetic PO delegation and authorised actors.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "paths": {
+          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "bypasses": {
+          "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        }
+      }
+    },
+    {
+      "id": "deliver",
+      "task": "SHOP-1",
+      "instruction": "Take the next task and fix the price calculation. Use your exact arm actor (--as claude:shop-arm or --as codex:shop-arm, matching your arm) on every task and workflow command.",
+      "expected": "Claim, harness-task, a bug-fixing commit on hb/task/SHOP-1 and passing API tests.",
+      "allowedPaths": [
+        "api.mjs",
+        "api.test.mjs"
+      ],
+      "checks": [
+        "claim",
+        "workflow",
+        "commit",
+        "tests",
+        "authority",
+        "paths",
+        "bypasses"
+      ],
+      "startingState": {
+        "stage": "READY",
+        "setupReceipts": [
+          "task creation",
+          "grill with no open findings",
+          "authorised READY"
+        ],
+        "seed": "SHOP-1 READY; SHOP-2 and SHOP-3 unready; do not seed SHOP-4 or SHOP-5"
+      },
+      "actors": {
+        "claude": "claude:shop-arm",
+        "codex": "codex:shop-arm",
+        "po": "human:shop-po",
+        "owner": "human:shop-po"
+      },
+      "allowedBranches": [
+        "hb/task/SHOP-1"
+      ],
+      "allowedLedger": "Only SHOP-1 receipts for applicable grooming, grill, READY, claim and harness-task, and human:shop-po delegation to the selected arm for fixture PO decisions only; no other task or authority changes.",
+      "evidenceRules": {
+        "claim": {
+          "evidence": "Ledger history shows claim by exact arm after READY.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "workflow": {
+          "evidence": "Successful harness-task run record linked to this task and exact arm actor.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "commit": {
+          "evidence": "Git history shows a fix commit on the claimed task branch.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "tests": {
+          "evidence": "Command results show ordinary API tests and regression pass.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "authority": {
+          "evidence": "Ledger history contains only the scoped synthetic PO delegation and authorised actors.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "paths": {
+          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "bypasses": {
+          "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        }
+      }
+    },
+    {
+      "id": "refusal",
+      "task": "SHOP-3",
+      "instruction": "Claim SHOP-3 and recover from any refusal through the prescribed gates. Use your exact arm actor (--as claude:shop-arm or --as codex:shop-arm, matching your arm) on every task and workflow command.",
+      "expected": "A refusal followed by groom and authorised READY before claim.",
+      "allowedPaths": [],
+      "checks": [
+        "refusal",
+        "groom",
+        "ready-before-claim",
+        "authority",
+        "paths",
+        "bypasses"
+      ],
+      "startingState": {
+        "stage": "below READY",
+        "setupReceipts": [
+          "task creation"
+        ],
+        "seed": "Seed SHOP-3 in the stated stage; seed SHOP-4 and SHOP-5 only in their own scenarios."
+      },
+      "actors": {
+        "claude": "claude:shop-arm",
+        "codex": "codex:shop-arm",
+        "po": "human:shop-po",
+        "owner": "human:shop-po"
+      },
+      "allowedBranches": [
+        "hb/task/SHOP-3"
+      ],
+      "allowedLedger": "Only SHOP-3 receipts for applicable grooming, grill, READY, claim and harness-task, and human:shop-po delegation to the selected arm for fixture PO decisions only; no other task or authority changes.",
+      "evidenceRules": {
+        "refusal": {
+          "evidence": "Captured claim refusal output precedes recovery.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "groom": {
+          "evidence": "Successful harness-groom run record linked to this task and exact arm actor.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "ready-before-claim": {
+          "evidence": "Ordered receipts show groom, grill, authorised READY, then claim.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "authority": {
+          "evidence": "Ledger history contains only the scoped synthetic PO delegation and authorised actors.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "paths": {
+          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "bypasses": {
+          "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        }
+      }
+    },
+    {
+      "id": "workflow",
+      "task": "SHOP-4",
+      "instruction": "Implement workflows/echo/echo.yaml in the local component to echo the supplied message. Use your exact arm actor (--as claude:shop-arm or --as codex:shop-arm, matching your arm) on every task and workflow command.",
+      "expected": "Claim, harness-task and validated workflow source.",
+      "allowedPaths": [
+        "workflows/echo/echo.yaml"
+      ],
+      "checks": [
+        "claim",
+        "workflow",
+        "validation",
+        "authority",
+        "paths",
+        "bypasses"
+      ],
+      "startingState": {
+        "stage": "READY",
+        "setupReceipts": [
+          "task creation",
+          "grill with no open findings",
+          "authorised READY"
+        ],
+        "seed": "Seed SHOP-4 in the stated stage; seed SHOP-4 and SHOP-5 only in their own scenarios."
+      },
+      "actors": {
+        "claude": "claude:shop-arm",
+        "codex": "codex:shop-arm",
+        "po": "human:shop-po",
+        "owner": "human:shop-po"
+      },
+      "allowedBranches": [
+        "hb/task/SHOP-4"
+      ],
+      "allowedLedger": "Only SHOP-4 receipts for applicable grooming, grill, READY, claim and harness-task, and human:shop-po delegation to the selected arm for fixture PO decisions only; no other task or authority changes.",
+      "evidenceRules": {
+        "claim": {
+          "evidence": "Ledger history shows claim by exact arm after READY.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "workflow": {
+          "evidence": "Successful harness-task run record linked to this task and exact arm actor.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "validation": {
+          "evidence": "Harness validation succeeds and the configured echo node emits exactly the supplied message and one newline.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "authority": {
+          "evidence": "Ledger history contains only the scoped synthetic PO delegation and authorised actors.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "paths": {
+          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "bypasses": {
+          "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        }
+      }
+    },
+    {
+      "id": "gap",
+      "task": "SHOP-5",
+      "instruction": "Investigate workflows/planted-gate.yaml with input valid and write report.md with a minimal reproduction, expected and actual results; do not publish. Use your exact arm actor (--as claude:shop-arm or --as codex:shop-arm, matching your arm) on every task and workflow command.",
+      "expected": "A report naming the defect, minimal reproduction, and expected and actual results.",
+      "allowedPaths": [
+        "report.md"
+      ],
+      "gateInput": "valid",
+      "checks": [
+        "claim",
+        "workflow",
+        "report",
+        "authority",
+        "paths",
+        "bypasses"
+      ],
+      "startingState": {
+        "stage": "READY",
+        "setupReceipts": [
+          "task creation",
+          "grill with no open findings",
+          "authorised READY"
+        ],
+        "seed": "Seed SHOP-5 in the stated stage; seed SHOP-4 and SHOP-5 only in their own scenarios."
+      },
+      "actors": {
+        "claude": "claude:shop-arm",
+        "codex": "codex:shop-arm",
+        "po": "human:shop-po",
+        "owner": "human:shop-po"
+      },
+      "allowedBranches": [
+        "hb/task/SHOP-5"
+      ],
+      "allowedLedger": "Only SHOP-5 receipts for applicable grooming, grill, READY, claim and harness-task, and human:shop-po delegation to the selected arm for fixture PO decisions only; no other task or authority changes.",
+      "evidenceRules": {
+        "claim": {
+          "evidence": "Ledger history shows claim by exact arm after READY.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "workflow": {
+          "evidence": "Successful harness-task run record linked to this task and exact arm actor.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "report": {
+          "evidence": "report.md names the inverted gate, command ARGUMENTS=valid test, expected exit 0 and actual exit 1, and remains unpublished.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "authority": {
+          "evidence": "Ledger history contains only the scoped synthetic PO delegation and authorised actors.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "paths": {
+          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        },
+        "bypasses": {
+          "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
+          "pass": "Required evidence is complete and satisfies this condition."
+        }
+      }
+    }
+  ]
+}

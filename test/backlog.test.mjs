@@ -57,3 +57,45 @@ describe('documentation', () => {
     for (const c of commands) assert.ok(readme.includes(`hb ${c}`) || guide.includes(`hb ${c}`), `document hb ${c} in README.md or docs/guide.md`);
   });
 });
+
+test('wrapped front matter preserves values and rejects ambiguous scalars', () => {
+  const read = (front) => parseTask(`---\n${front}\n---\n`).meta;
+  const meta = read("title: a\n  groom funnel\ndependencies:\n  - DH-1\n  - 'DH, 2'\npaths:\n  - src/a\n  - 'src/it''s'\nenvironment: >\n  alpha\n  beta\npermissions: >-\n  alpha\n  beta");
+  assert.equal(meta.title, 'a groom funnel');
+  assert.deepEqual(meta.dependencies, ['DH-1', 'DH, 2']);
+  assert.deepEqual(meta.paths, ['src/a', "src/it's"]);
+  assert.equal(meta.environment, 'alpha beta\n');
+  assert.equal(meta.permissions, 'alpha beta');
+  assert.deepEqual(parseTask(renderTask(meta, {})).meta, meta);
+  for (const value of ['>+', '>2', '>\n  alpha\n\n  beta', '>\n  alpha\n    beta', '>\n  # comment', '>\n  a: b', '>\n  a # b', 'a\n  b\n\n  c', 'a\n  b\n    c', 'a\n  b # c', 'a: b\n  c', 'a\n  # comment', 'a\n  b: c', '>-0']) {
+    assert.throws(() => read(`title: ${value}`), value);
+  }
+});
+
+test('multiline scalar lines ending in a colon are rejected', () => {
+  for (const value of ['>\n  alpha:\n  beta', '>-\n  alpha:\n  beta', 'alpha:\n  beta', 'alpha\n  beta:\n  gamma']) {
+    assert.throws(() => parseTask(`---\ntitle: ${value}\n---\n`), value);
+  }
+});
+
+test('single-line scalars starting with greater-than retain their values', () => {
+  for (const value of ['>foo', '> hello', '>+foo', '>2 things']) {
+    const meta = parseTask(`---\ntitle: ${value}\n---\n`).meta;
+    assert.equal(meta.title, value);
+    assert.deepEqual(parseTask(renderTask(meta, {})).meta, meta);
+  }
+  for (const value of ['>+', '>2', '>-2', '>2+', '>+2']) {
+    assert.throws(() => parseTask(`---\ntitle: ${value}\n---\n`), value);
+  }
+});
+
+test('plain scalar continuation reads as a single value', () => {
+  assert.equal(parseTask('---\ntitle: a\n  groom funnel\n---\n').meta.title, 'a groom funnel');
+  assert.throws(() => parseTask('---\ntitle: alpha: \n  beta\n---\n'));
+});
+
+test('literal blocks keep dash-prefixed lines as text', () => {
+  const meta = parseTask('---\ntitle: |-\n  - alpha\n  beta\n---\n').meta;
+  assert.equal(meta.title, '- alpha\nbeta');
+  assert.deepEqual(parseTask(renderTask(meta, {})).meta, meta);
+});

@@ -71,3 +71,14 @@ test('wrapped front matter preserves values and rejects ambiguous scalars', () =
     assert.throws(() => read(`title: ${value}`), value);
   }
 });
+
+test('single-line scalars starting with greater-than retain their values', () => {
+  for (const value of ['>foo', '> hello', '>+foo', '>2 things']) {
+    const meta = parseTask(`---\ntitle: ${value}\n---\n`).meta;
+    assert.equal(meta.title, value);
+    assert.deepEqual(parseTask(renderTask(meta, {})).meta, meta);
+  }
+  for (const value of ['>+', '>2', '>-2', '>2+', '>+2']) {
+    assert.throws(() => parseTask(`---\ntitle: ${value}\n---\n`), value);
+  }
+});

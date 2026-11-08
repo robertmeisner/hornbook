@@ -56,7 +56,7 @@ export function parseYaml(text) {
     if (!m) throw new Error(`unreadable front matter line: ${line}`);
     const [, key, raw = ''] = m;
     const value = raw.trim();
-    if (value.startsWith('>') && value !== '>' && value !== '>-') throw new Error(`unsupported folded indicator: ${value}`);
+    if (/^>(?:[+-]\d*|\d+[+-]?)$/.test(value) && value !== '>-') throw new Error(`unsupported folded indicator: ${value}`);
     const folded = value === '>' || value === '>-';
     const plainContinuation = value && !/^[\[\"'|>]/.test(value) && /^\s+\S/.test(lines[i + 1] ?? '');
     if (folded || plainContinuation) {

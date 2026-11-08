@@ -118,7 +118,7 @@ export function codexHookStatus(project, entries, env = process.env, home = user
   const effectiveCommand = (h) => process.platform === 'win32' ? (h.commandWindows ?? h.command_windows ?? h.command) : h.command;
   const matches = [];
   groups.forEach((g, i) => (g.hooks ?? []).forEach((h, j) => {
-    if (g.matcher === 'Bash' && h.type === 'command' && commands.includes(effectiveCommand(h))) matches.push([h, i, j]);
+    if (g.matcher === 'Bash' && h.type === 'command' && effectiveCommand(h).trim() && commands.includes(effectiveCommand(h))) matches.push([h, i, j]);
   }));
   if (!matches.length) return 'no hook';
   let config;

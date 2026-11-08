@@ -80,6 +80,32 @@ function coreDigest(releaseDir) {
   return sha256(entries.map(([p, f]) => `${p}\0${hashFile(f)}\n`).join(''));
 }
 
+// The suggestion channel each block prompt is given. It names the step's own final id, so a step never has to guess it.
+export const suggestionInstruction = (nodeId) => `Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/${nodeId}.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.`;
+
+// Inserts the instruction as the first content line of every `prompt: |` block, at that block's own indent. Only the
+// exact block form is touched: bash-only nodes and inline `prompt: text` nodes keep their text byte for byte.
+export function addSuggestionInstructions(text) {
+  const { lines, owner } = parseNodes(text);
+  const out = [...lines];
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!/^\s*prompt: \|\s*$/.test(lines[i])) continue;
+    const node = owner[i];
+    if (!node) continue;
+    const promptIndent = lines[i].match(/^ */)[0].length;
+    // YAML takes a block's indent from its first non-empty line, so insert at that line's indent, not a fixed +2.
+    let indent = promptIndent + 2;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (!lines[j].trim()) continue;
+      const found = lines[j].match(/^ */)[0].length;
+      if (found > promptIndent) indent = found;
+      break;
+    }
+    out.splice(i + 1, 0, `${' '.repeat(indent)}${suggestionInstruction(node.id)}`);
+  }
+  return out.join('\n');
+}
+
 // A skipped ancestor would let a run complete without its gate executing.
 export function checkGateRules(name, yaml) {
   // Archon injects single-quoted values, so a quoted reference compares against literal quotes.
@@ -392,6 +418,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
         if (!(k in tokens)) throw new Error(`${f}: unknown token ${all}`);
         return tokens[k];
       });
+    text = addSuggestionInstructions(text);
     text = capSteps(text, provider, stepUsd);
     gates[name(f)] = checkGateRules(f, text);
     sessions[name(f)] = checkSessionRules(f, text);

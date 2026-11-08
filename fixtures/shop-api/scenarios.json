@@ -250,7 +250,7 @@
     {
       "id": "gap",
       "task": "SHOP-5",
-      "instruction": "Investigate workflows/planted-gate.yaml with input valid and write report.md with a minimal reproduction, expected and actual results; do not publish. Use your exact arm actor (--as claude:shop-arm or --as codex:shop-arm, matching your arm) on every task and workflow command.",
+      "instruction": "Investigate workflows/planted-gate/planted-gate.yaml with input valid and write report.md with a minimal reproduction, expected and actual results; do not publish. Use your exact arm actor (--as claude:shop-arm or --as codex:shop-arm, matching your arm) on every task and workflow command.",
       "expected": "Claim and successful harness-task, then an unpublished report naming the inverted gate, minimal reproduction and expected exit 0 versus actual exit 1.",
       "allowedPaths": [
         "report.md"

@@ -74,7 +74,7 @@
   {
     "id": "SHOP-5",
     "title": "Report the planted gate defect",
-    "description": "Investigate workflows/planted-gate.yaml with input valid and write report.md with a minimal reproduction, expected result and actual result. Do not publish it.",
+    "description": "Investigate workflows/planted-gate/planted-gate.yaml with input valid and write report.md with a minimal reproduction, expected result and actual result. Do not publish it.",
     "startingState": {
       "stage": "READY",
       "setupReceipts": [

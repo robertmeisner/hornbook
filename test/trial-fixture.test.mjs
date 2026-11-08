@@ -96,8 +96,8 @@ nodes:
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
-if (args.length !== 5 || args[0] !== 'validate' || args[1] !== 'workflows' || args[2] !== 'echo' || args[3] !== '--cwd') process.exit(1);
-const source = fs.readFileSync(args[4] + '/.archon/workflows/harness/echo/echo.yaml', 'utf8');
+if (args.length !== 5 || args[0] !== 'validate' || args[1] !== 'workflows' || !['echo', 'planted-gate'].includes(args[2]) || args[3] !== '--cwd') process.exit(1);
+const source = fs.readFileSync(args[4] + '/.archon/workflows/harness/' + args[2] + '/' + args[2] + '.yaml', 'utf8');
 // shortcut: parse only this fixture's YAML grammar; use a full YAML parser for broader workflow forms.
 function parse(source) {
   const lines = source.split('\\n');
@@ -133,6 +133,20 @@ process.exit(check.status === 0 ? 0 : 1);
   try {
     Object.assign(process.env, { TMPDIR: dir, TEMP: dir, TMP: dir });
     validation = validateRelease(built.dir);
+    const activation = read('README.md').match(/to `([^`]+)` in the local component/)[1];
+    const planted = path.join(dir, activation);
+    fs.mkdirSync(path.dirname(planted), { recursive: true });
+    fs.writeFileSync(planted, read('workflows/planted-gate.yaml.template'));
+    const plantedBuild = await buildRelease(dir, { outDir: path.join(dir, 'planted') });
+    const plantedReleaseFile = path.join(plantedBuild.dir, 'release.json');
+    const plantedRelease = JSON.parse(fs.readFileSync(plantedReleaseFile, 'utf8'));
+    plantedRelease.tools = release.tools;
+    fs.writeFileSync(plantedReleaseFile, JSON.stringify(plantedRelease));
+    const plantedValidation = validateRelease(plantedBuild.dir);
+    assert.ok(plantedValidation.results.some(r => r.name === 'archon validate planted-gate' && r.ok), JSON.stringify(plantedValidation.results));
+    assert.ok(fs.existsSync(path.join(plantedBuild.dir, 'archon/harness/planted-gate/planted-gate.yaml')));
+    fs.rmSync(planted);
+
     const validSource = fs.readFileSync(workflow, 'utf8');
     fs.writeFileSync(workflow, validSource.replace('provider: {{provider}}', 'provider: ['));
     const malformed = await buildRelease(dir, { outDir: path.join(dir, 'malformed') });

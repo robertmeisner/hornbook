@@ -1,13 +1,13 @@
 {
-  "release": "hornbook-0.12.55",
-  "content": "8a23aa51e53ac2ac82c1efd62bbaad23f2b05efc40abca4a75fce5fed1405acb",
-  "lockFingerprint": "07df9879df3d57779fbae9a7e4ad398535bc651bb77177ef549a4a860ec18d08",
+  "release": "hornbook-0.12.56",
+  "content": "8b6ef3fc2427a1d4e052bef90e5cc6b5a858365dc68deed01b11fb71e950ba3f",
+  "lockFingerprint": "cfc0899b8584b044453d8c9c9469e5cc2e1c8e61c714a2b1751ad5aea146b8de",
   "builder": {
     "version": "0.8.0",
     "fingerprint": "7aeee2e3c1ef0e7bd14c393d5e446a203fdc06dc85b373f94c9c901ac04d14d9",
-    "revision": "fa834818f3989be2631426aebbc2906ecce23ee6"
+    "revision": "22b2ce585799f240403450d8e31b8276fd4ce6c1"
   },
-  "previous": "hornbook-0.12.54",
+  "previous": "hornbook-0.12.55",
   "history": [
     {
       "release": "dev-harness-0.1.0",
@@ -508,6 +508,13 @@
       "action": "activate",
       "from": "hornbook-0.12.54",
       "at": "2026-11-08T12:19:01.466Z",
+      "scriptHash": "e2f27e4c99c856bb8957dd38b68d1ddbdd109466759281481f455225dc5262b4"
+    },
+    {
+      "release": "hornbook-0.12.56",
+      "action": "activate",
+      "from": "hornbook-0.12.55",
+      "at": "2026-11-08T12:25:48.571Z",
       "scriptHash": "e2f27e4c99c856bb8957dd38b68d1ddbdd109466759281481f455225dc5262b4"
     }
   ]

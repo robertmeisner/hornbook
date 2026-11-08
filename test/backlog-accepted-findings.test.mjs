@@ -123,3 +123,37 @@ test('successive branch repairs stay finished without Git', () => {
   assert.equal(deriveTask(buildModel(files, order), 'DH-1', { repo: null, ledgerOnly: true }).stage, 'DONE');
   assert.equal(task(project, ['release', 'DH-1', '--reason', 'finished', '--json'], { as: 'claude:coord' }).finished, true);
 });
+
+test('successive integration repairs stay finished without Git', () => {
+  const { project } = fixtures.at('DONE');
+  const t = tmp();
+  git(project, 'checkout', '-q', 'main');
+  git(project, 'pull', '-q', 'origin', 'main');
+  const reviewedHead = task(project, ['status', 'DH-1', '--json']).reviewedHead;
+  const before = git(project, 'rev-parse', 'HEAD');
+  const advance = (content) => {
+    fs.writeFileSync(path.join(project, 'integration-repair.txt'), content);
+    git(project, 'add', 'integration-repair.txt');
+    git(project, 'commit', '-qm', content);
+    git(project, 'push', '-q', 'origin', 'main');
+    return git(project, 'rev-parse', 'HEAD');
+  };
+  const findings = ['A', 'B'].map((id) => ({ id, severity: 'blocker', text: id }));
+  task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'finding.json', { subject: 'code', head: advance('finding'), findings })], { as: 'claude:reviewer' });
+  const source = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'recheck').at(-1).receipt;
+  task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions: findings.map(({ id }) => ({ receipt: source, finding: id, disposition: 'accepted' })) })], { as: 'claude:coord' });
+  let integrated;
+  for (const finding of ['A', 'B']) {
+    integrated = advance(`repair ${finding}`);
+    task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head: integrated, findings: [], coverage: [{ receipt: source, finding, result: 'resolved' }] })], { as: 'claude:reviewer' });
+  }
+  task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'v.json', { integrated, integration: 'main', range: { base: before, head: integrated }, reviewedHead, checks: [] })], { as: 'claude:coord' });
+  task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'DONE');
+  const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
+  const names = git(project, 'ls-tree', '-r', '--name-only', 'origin/hb/backlog').split('\n');
+  const files = new Map(names.map((name) => [name, git(project, 'show', `origin/hb/backlog:${name}`)]));
+  const order = new Map(history.map((r, index) => [r.receipt, { index }]));
+  assert.equal(deriveTask(buildModel(files, order), 'DH-1', { repo: null, ledgerOnly: true }).stage, 'DONE');
+  assert.equal(task(project, ['release', 'DH-1', '--reason', 'finished', '--json'], { as: 'claude:coord' }).finished, true);
+});

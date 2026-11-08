@@ -3,7 +3,8 @@
 // writes a heartbeat and a spend-check line to its log while the run goes, and enforces the spend limits. Nothing here
 // records receipts: a later hb run --wait or --check does that.
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
+import net from 'node:net';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,6 +16,34 @@ import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 const HERE = fileURLToPath(import.meta.url);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const CONFIRM_MS = 60000;
+const endpoint = (token) => process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
+const proof = (token, challenge, status) => createHmac('sha256', token).update(`${challenge}:${status}`).digest('hex');
+
+// A live connection, rather than a PID, identifies the supervisor even if an old PID has been reused.
+export async function cancelDetached(project, run) {
+  let lines;
+  try { lines = fs.readFileSync(path.join(project, '.harness', 'runs.jsonl'), 'utf8').split('\n').map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter((line) => line?.launch && line.run === run); }
+  catch { throw new Error('no launch journal for this run'); }
+  if (lines.length !== 1 || lines[0].host !== os.hostname() || !/^[a-f0-9]{24}$/.test(lines[0].token)) throw new Error('supervisor ownership is missing, ambiguous or remote');
+  const { token } = lines[0];
+  const challenge = randomBytes(24).toString('hex');
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection(endpoint(token));
+    let response = '';
+    const timer = setTimeout(() => socket.destroy(new Error('supervisor acknowledgement timed out')), 45000);
+    socket.on('connect', () => socket.write(JSON.stringify({ run, challenge }) + '\n'));
+    socket.on('data', (data) => { response += data; if (response.length > 4096) socket.destroy(new Error('invalid supervisor acknowledgement')); });
+    socket.on('error', (err) => { clearTimeout(timer); reject(new Error(`cannot confirm supervisor cancellation: ${err.message}`)); });
+    socket.on('end', () => {
+      clearTimeout(timer);
+      try {
+        const result = JSON.parse(response);
+        if (result.proof !== proof(token, challenge, result.status) || result.status !== 'cancelled') throw new Error('cancellation was not confirmed');
+        resolve({ run, status: result.status });
+      } catch (err) { reject(new Error(`cannot confirm supervisor cancellation: ${err.message}`)); }
+    });
+  });
+}
 // The timing of the supervisor and the confirmation; the tests shorten them.
 const TIMING = { confirmMs: CONFIRM_MS, pollMs: 250, heartbeatMs: 30000, spendMs: 15000, readMs: 10000 };
 
@@ -133,6 +162,26 @@ export async function supervise() {
   let limited = null;
   let ending = null;
   let carry = '';
+  const clients = [];
+  const server = net.createServer((socket) => {
+    let input = '';
+    socket.setTimeout(5000, () => socket.destroy());
+    socket.on('error', () => {});
+    socket.on('data', (chunk) => {
+      input += chunk;
+      if (input.length > 4096) return socket.destroy();
+      if (!input.includes('\n')) return;
+      try {
+        const request = JSON.parse(input);
+        if (!runId || request.run !== runId || !/^[a-f0-9]{48}$/.test(request.challenge)) return socket.destroy();
+        socket.removeAllListeners('data');
+        socket.setTimeout(0);
+        clients.push({ socket, challenge: request.challenge });
+        ending ??= endTree(child);
+      } catch { socket.destroy(); }
+    });
+  });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(endpoint(token), resolve); });
   const beat = () => out(`heartbeat ${token} ${new Date().toISOString()}\n`);
   out(`supervisor-pid ${process.pid}\n`);
   beat();
@@ -161,7 +210,7 @@ export async function supervise() {
       limited = checkSpend(project, { runId, workflow, detail, limits, dayBefore });
       if (!limited) return;
       out(`hb: stopped: ${limited}\n`);
-      ending = endTree(child);
+      ending ??= endTree(child);
     } finally { reading = false; }
   }, timing.spendMs);
   const finish = async (code) => {
@@ -170,8 +219,13 @@ export async function supervise() {
     for (const c of reads) endTree(c, { graceMs: 0 });
     // The run is cancelled once the Archon process tree has ended, so Archon never sees a live process of this run's.
     await ending;
-    if (limited && runId) out(`hb: run ${runId} cancelled after its spend stop; Archon reports it ${cancelRun(bin, project, runId, plain, timing.readMs) ?? 'without a status'}\n`);
-    process.exit(code ?? 1);
+    const status = (limited || clients.length) && runId ? cancelRun(bin, project, runId, plain, timing.readMs) : null;
+    if (limited) out(`hb: run ${runId} cancelled after its spend stop; Archon reports it ${status ?? 'without a status'}\n`);
+    for (const { socket, challenge } of clients) socket.end(JSON.stringify({ status, proof: proof(token, challenge, status) }));
+    server.close();
+    if (process.platform !== 'win32') { try { fs.unlinkSync(endpoint(token)); } catch {} }
+    if (clients.length) setTimeout(() => process.exit(code ?? 1), 100).unref();
+    else process.exit(code ?? 1);
   };
   child.on('error', (e) => { out(`hb: cannot start Archon: ${e.message}\n`); finish(1); });
   child.on('exit', (code) => setTimeout(() => finish(code), 200));

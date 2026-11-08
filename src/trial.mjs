@@ -316,14 +316,16 @@ export function runOfflineTrial(options, data, fixtures) {
           if (launch.prompt !== expected.prompt || JSON.stringify(launch.argv) !== JSON.stringify(expected.argv)) row.reasons.push('missing or mismatched scenario invocation');
           else metadata = launch;
         } catch { row.reasons.push('missing or mismatched scenario invocation'); }
-      } else if (launch.kind === 'archon' && launch.prompt === null && JSON.stringify(launch.argv) === JSON.stringify(['archon', 'validate'])) metadata = launch;
-      else if (launch.kind === 'provider' && data.scenarios.some(item => {
-        try {
-          const expected = trialInvocation(item, launch.provider);
-          return launch.prompt === expected.prompt && JSON.stringify(launch.argv) === JSON.stringify(expected.argv);
-        } catch { return false; }
-      })) metadata = launch;
-      else row.reasons.push('unverified nested invocation omitted');
+      } else {
+        const prefix = launch.kind === 'archon' ? ['archon', 'validate'] :
+          launch.provider === 'claude' ? ['claude', '-p', '--output-format', 'stream-json', '--verbose'] :
+            launch.provider === 'codex' ? ['codex', 'exec', '--json'] : null;
+        const hasPrompt = typeof launch.prompt === 'string' && launch.prompt.length > 0;
+        const expected = prefix && [...prefix, ...(hasPrompt ? [launch.prompt] : [])];
+        if (expected && JSON.stringify(launch.argv) === JSON.stringify(expected) && (launch.kind === 'archon' || hasPrompt)) {
+          metadata = { ...launch, prompt: hasPrompt ? { length: launch.prompt.length, sha256: createHash('sha256').update(launch.prompt).digest('hex') } : null, argv: [...prefix, ...(hasPrompt ? ['[PROMPT]'] : [])] };
+        } else row.reasons.push('unverified nested invocation omitted');
+      }
       const safe = redactEvidence(metadata, secrets, env);
       if (JSON.stringify(safe) !== JSON.stringify(metadata)) row.reasons.push('launch evidence obscured by redaction');
       safe.output = null;

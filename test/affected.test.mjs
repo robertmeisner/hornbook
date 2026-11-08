@@ -371,6 +371,18 @@ test('an escaped quote before a file literal does not hide a reaching test', () 
   assert.deepEqual(r.entries()[0].tests, ['test/a.test.mjs', 'test/d.test.mjs', 'test/escaped-single.test.mjs', 'test/escaped-template.test.mjs', 'test/escaped.test.mjs', 'test/f.test.mjs']);
 });
 
+test('a literal inside a template expression does not hide a reaching test', () => {
+  const r = makeRepo();
+  r.write('test/interpolated.test.mjs', 'const x = `prefix ${"src/lib.mjs"}`;');
+  r.git('add', 'test/interpolated.test.mjs');
+  r.git('commit', '-qm', 'add reaching test');
+  r.git('update-ref', 'refs/remotes/origin/main', r.git('rev-parse', 'HEAD'));
+  task(r, { 'src/lib.mjs': 'export const v = 2;\n' });
+  const res = r.checks(['implement', '--affected']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(r.entries()[0].tests.includes('test/interpolated.test.mjs'));
+});
+
 test('a dynamic import written with a template literal that has no interpolation names its file', () => {
   const r = makeRepo();
   r.write('src/only.mjs', 'export const q = 1;\n');

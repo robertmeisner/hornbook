@@ -253,6 +253,8 @@ function literalTargets(from, value, files) {
 const SPECIFIER = /\b(?:from|import|require)(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))*\(?(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))*(['"`])(\.\.?\/[^'"`\n]*)\1/g;
 const LITERAL = /'((?:\\[^\n]|[^'\\\n])*)'|"((?:\\[^\n]|[^"\\\n])*)"|`((?:\\[^\n]|[^`\\\n])*)`/g;
 function namedBy(file, text, files) {
+  // Interpolated templates can contain nested expressions; conservatively reach every file.
+  if (text.includes('${')) return files;
   const out = new Set();
   for (const m of text.matchAll(SPECIFIER)) {
     if (m[1] === '`' && m[2].includes('${')) continue;

@@ -712,3 +712,19 @@ test('retained field kinds validate or replace untrusted text', () => withIsolat
     if (kind === 'path' || kind === 'branch' || kind === 'version') assert.ok(evidence.includes(facts(value).sha256), kind);
   }
 }));
+
+test('missing snapshot fields and orphan streams stop accounting', () => {
+  const clean = { files: [], branches: [], ledger: [], index: '', diff: '' };
+  for (const field of ['files', 'branches', 'ledger', 'index', 'diff']) {
+    const invalid = { ...clean }; delete invalid[field];
+    assert.ok(retainSnapshot(invalid, [], {}).reasons.includes('invalid snapshot fields'));
+  }
+  const snapshots = { sandbox_before: clean, sandbox_after: clean, parent_before: {}, parent_after: {} };
+  const output = path.join(TEST_TMP, 'missing-snapshot-fields');
+  const result = runOfflineTrial({ output, scenarios: ['refine'], arms: ['claude', 'codex'], maxUsd: 1, maxTurns: 2 }, { version: 3, scenarios: [{ id: 'refine' }] }, { rows: { 'refine:claude': { snapshots, actions: [], streams: { orphan: 'private content' } } } });
+  assert.equal(result.rows[0].parent_changed, null);
+  assert.ok(result.rows[0].reasons.includes('parent snapshot incomplete'));
+  assert.ok(result.rows[0].reasons.includes('unlinked provider stream'));
+  assert.ok(result.rows[1].reasons.includes('trial stopped before row'));
+  assert.ok(!fs.readFileSync(path.join(output, fs.readdirSync(output).find(name => name.includes('-orphan-'))), 'utf8').includes('private content'));
+});

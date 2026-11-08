@@ -98,6 +98,19 @@ test('retained streams omit free text and retain numeric usage for accounting', 
   assert.ok(retainStream('claude', JSON.stringify(event), ['12'], {}).reasons.includes('usage obscured by redaction'));
 });
 
+test('malformed retained fields cannot carry nested free-form content', () => {
+  for (const event of [
+    { type: { text: 'private prose' }, session_id: 's' },
+    { type: 'result', session_id: ['private prose'], thread_id: { text: 'private prose' }, total_cost_usd: { text: 'private prose' } },
+    { type: 'result', usage: { input_tokens: { text: 'private prose' }, output_tokens: ['private prose'] } },
+    { type: 'result', usage: [{ text: 'private prose' }] },
+  ]) {
+    const retained = retainStream('claude', JSON.stringify(event), [], {});
+    assert.ok(!retained.output.includes('private prose'));
+    assert.ok(retained.reasons.includes('invalid provider field omitted'));
+  }
+});
+
 
 test('run references link to sessions without double counting', () => {
   const text = [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.started' }, { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 2 } }].map(JSON.stringify).join('\n');

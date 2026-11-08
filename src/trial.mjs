@@ -23,6 +23,14 @@ export function parseOptions(args, data) {
   return { ...values, scenarios: select(values.scenarios, data.scenarios.map(s => s.id)), arms: select(values.arms, ['claude', 'codex']), maxUsd: usd, maxTurns: turns };
 }
 
+export function trialInvocation(scenario, arm) {
+  const actor = scenario.actors?.[arm];
+  if (!['claude', 'codex'].includes(arm) || actor !== `${arm}:shop-arm` || typeof scenario.instruction !== 'string' || !scenario.instruction) throw new Error('invalid scenario invocation');
+  const prompt = `${scenario.instruction} Use --as ${actor} on every task and workflow command.`;
+  const argv = arm === 'claude' ? ['claude', '-p', '--output-format', 'stream-json', '--verbose', prompt] : ['codex', 'exec', '--json', prompt];
+  return { actor, prompt, argv };
+}
+
 export function captureSnapshot(project) {
   const git = (...args) => execFileSync('git', args, { cwd: project, encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
   const hash = value => createHash('sha256').update(value).digest('hex');

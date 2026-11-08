@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
-import { parseOptions, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory, captureSnapshot, retainSnapshot, runOfflineTrial } from '../src/trial.mjs';
+import { parseOptions, trialInvocation, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory, captureSnapshot, retainSnapshot, runOfflineTrial } from '../src/trial.mjs';
 
 const data = { scenarios: [{ id: 'refine' }, { id: 'deliver' }] };
 const args = ['--candidate', 'release', '--source', 'source', '--scenarios', 'all', '--arms', 'claude,codex', '--output', 'out', '--max-usd', '1', '--max-turns', '2'];
@@ -12,6 +12,19 @@ test('validates trial selections and caps at the boundary', () => {
   assert.deepEqual(parseOptions(args, data).scenarios, ['refine', 'deliver']);
   for (const invalid of [args.slice(0, -2), [...args.slice(0, -1), '0'], [...args.slice(0, 5), 'unknown', ...args.slice(6)]]) {
     assert.throws(() => parseOptions(invalid, data));
+  }
+});
+
+
+test('builds provider invocation from the selected scenario and exact actor', () => {
+  const scenario = { instruction: 'Perform the task.', actors: { claude: 'claude:shop-arm', codex: 'codex:shop-arm' } };
+  for (const arm of ['claude', 'codex']) {
+    const invocation = trialInvocation(scenario, arm);
+    assert.equal(invocation.actor, `${arm}:shop-arm`);
+    assert.ok(invocation.prompt.includes(scenario.instruction));
+    assert.ok(invocation.prompt.includes(`--as ${invocation.actor}`));
+    assert.deepEqual(invocation.argv.slice(0, -1), arm === 'claude' ? ['claude', '-p', '--output-format', 'stream-json', '--verbose'] : ['codex', 'exec', '--json']);
+    assert.equal(invocation.argv.at(-1), invocation.prompt);
   }
 });
 

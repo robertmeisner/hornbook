@@ -20,9 +20,9 @@ export function testConcurrency({ cores, active }) {
 }
 
 // Every run gets the limit right after --test; several runs add the cap before the file pattern.
-export function suiteArgs({ cores, active }) {
+export function suiteArgs({ cores, active, timeoutMs = TEST_TIMEOUT_MS }) {
   const cap = testConcurrency({ cores, active });
-  return ['--test', `--test-timeout=${TEST_TIMEOUT_MS}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), 'test/**/*.test.mjs'];
+  return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), 'test/**/*.test.mjs'];
 }
 
 // A suite killed by a signal, or one that cannot start, fails the run.

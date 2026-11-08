@@ -227,9 +227,8 @@ export function recoverLaunch(project, launchId, actor, listRuns) {
   });
 }
 
-// After the Archon process ends: bind the journal to the run Archon named, or drop it when no run started, or keep it
-// for a person when the run cannot be told. The per-launch base branch is deleted once the run's worktree is cut.
-export function settleLaunch(project, launch, runId, count) {
+// Bind a named run, remove a launch proven not to have started, or retain an ambiguous launch.
+export function settleLaunch(project, launch, runId, count, notStarted = false) {
   const file = fileOf(project, launch.launch);
   if (runId) {
     const bound = bindLaunch(project, launch, runId);
@@ -238,12 +237,12 @@ export function settleLaunch(project, launch, runId, count) {
     return bound;
   }
   const j = readJson(file);
-  if (!count) {
+  if (notStarted) {
     fs.rmSync(file, { force: true });
     git(project, 'branch', '-D', j.base);
     throw new Refusal('no-run', `Archon started no ${INTEGRATE} run with this launch's message; nothing to finish`);
   }
-  refuse('ambiguous-launch', `${count} new ${INTEGRATE} runs carry this launch's message; resolve the duplicate runs in Archon, then use --recover-launch`, { file, j });
+  refuse('ambiguous-launch', `${count} new ${INTEGRATE} runs carry this launch's message; check Archon, then use --recover-launch`, { file, j });
 }
 
 // A run named only after a signal is bound and closed; a run never named is kept for a person.

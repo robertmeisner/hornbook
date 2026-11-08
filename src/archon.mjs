@@ -553,7 +553,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
 
 export function settleFailedLaunch(project, launch, workflow, error) {
   try {
-    if (launch.started === false || error?.syscall?.startsWith('spawn')) return settleLaunch(project, launch, null, 0);
+    if (launch.started === false || error?.syscall?.startsWith('spawn')) return settleLaunch(project, launch, null, 0, true);
     const ids = archonJson(project, ['workflow', 'runs', '--limit', '1000']).runs
       .filter((r) => r.workflow_name === workflow && String(r.user_message ?? '').trim() === launch.message).map((r) => r.id);
     settleLaunch(project, launch, ids.length === 1 ? ids[0] : null, ids.length);

@@ -128,7 +128,7 @@ function stage({ status = 'completed', workflow = 'harness-check', stub, suggest
 const checkRun = (s, extra = {}) => spawnSync(process.execPath, [HB, 'run', '--check', RUN, '--as', 'claude:tester', '--project', s.p, ...(extra.args ?? [])], {
   cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
 });
-// A plain `hb run` (no --check): hb starts the workflow, waits for it and records it in one call.
+// A plain `hb run` starts the workflow; a later check records it.
 const runNow = (s) => spawnSync(process.execPath, [HB, 'run', 'harness-check', 'check the release', '--as', 'claude:tester', '--project', s.p], {
   cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
 });
@@ -349,9 +349,14 @@ test('malicious-looking suggestion text changes neither the verdict nor the exit
   assert.match(call[call.indexOf('--cause') + 1], /^suggestion:harness-rm-rf/);
 });
 
-test('a plain hb run, not --check, files its suggestions too', () => {
+test('a plain hb run files its suggestions on a later check', () => {
   const s = stage({ suggestions: { implement: TWO, 'final-gate': [{ kind: 'process', change: 'Run checks earlier', evidence: 'step implement' }] } });
-  const res = runNow(s);
+  const launch = runNow(s);
+  assert.equal(launch.status, 0, launch.stderr);
+  assert.equal(read(launch).summary.run, RUN);
+  assert.equal(stateOf(s), null);
+  assert.deepEqual(filings(s.p), []);
+  const res = checkRun(s);
   assert.equal(res.status, 0, res.stderr);
   const out = read(res);
   assert.equal(out.summary.verdict, 'passed');

@@ -33,7 +33,7 @@ else if (sub === 'run') {
   const project = process.cwd();
   const journals = path.join(project, '.harness/integration');
   const seen = (fs.existsSync(journals) ? fs.readdirSync(journals) : []).filter((f) => /^[\w-]+\.json$/.test(f))
-    .some((f) => JSON.parse(fs.readFileSync(path.join(journals, f), 'utf8')).message === message);
+    .some((f) => { try { return JSON.parse(fs.readFileSync(path.join(journals, f), 'utf8')).message === message; } catch { return false; } });
   fs.appendFileSync(at('seen.jsonl'), `${JSON.stringify({ journalSeen: seen, branch: flag('--branch'), base: flag('--base'), from: flag('--from') })}\n`);
   const make = () => {
     db.n += 1;
@@ -82,5 +82,7 @@ else if (sub === 'run') {
     else if (mode !== 'quiet') process.stdout.write(`log: ${STATE}/arch/logs/${id}.jsonl\n`);
   }
 }
-fs.writeFileSync(at('db.json'), JSON.stringify(db));
+const tmp = at(`db-${process.pid}.tmp`);
+fs.writeFileSync(tmp, JSON.stringify(db));
+fs.renameSync(tmp, at('db.json'));
 process.exit(0);

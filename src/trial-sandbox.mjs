@@ -122,7 +122,14 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
   const files = walk(result.dir).filter(f => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR)));
   const guide = path.join(GUIDE_DIR, 'SKILL.md');
   const normalizeGuide = text => text.replace(/(### Project checks\n\n)([\s\S]*?)(\n### Backlog and task roles)/, (_, before, checks, after) => before + checks.trimEnd().split('\n').sort().join('\n') + '\n' + after);
-  const guideMatches = !builtInGuide || normalizeGuide(await fs.readFile(path.join(result.dir, guide), 'utf8')) === normalizeGuide(await fs.readFile(path.join(candidate, guide), 'utf8'));
+  let guideMatches = true;
+  if (builtInGuide) {
+    const rebuiltGuide = path.join(result.dir, GUIDE_DIR), candidateGuide = path.join(candidate, GUIDE_DIR);
+    const rebuiltFiles = walk(rebuiltGuide, new Set()), candidateFiles = walk(candidateGuide, new Set());
+    guideMatches = isDeepStrictEqual(rebuiltFiles, candidateFiles) && rebuiltFiles.includes('SKILL.md') &&
+      treeHash(rebuiltGuide, rebuiltFiles.filter(f => f !== 'SKILL.md')) === treeHash(candidateGuide, candidateFiles.filter(f => f !== 'SKILL.md')) &&
+      normalizeGuide(await fs.readFile(path.join(result.dir, guide), 'utf8')) === normalizeGuide(await fs.readFile(path.join(candidate, guide), 'utf8'));
+  }
   if (!guideMatches || treeHash(result.dir, files) !== rebuilt.content || !isDeepStrictEqual(rebuiltLock, lock) || !isDeepStrictEqual(rebuilt, release)) {
     throw new Error('sandbox: candidate scratch rebuild metadata or lock mismatch');
   }

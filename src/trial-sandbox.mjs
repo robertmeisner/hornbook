@@ -120,13 +120,83 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
   if (!guideMatches || treeHash(result.dir, files) !== rebuilt.content || !isDeepStrictEqual(rebuiltLock, lock) || !isDeepStrictEqual(rebuilt, release)) {
     throw new Error('sandbox: candidate scratch rebuild metadata or lock mismatch');
   }
+  return project;
+}
+
+async function prepareProject({ root, source, fixture, manifest, lock, parentProject, env, arm, selected }) {
+  const project = path.join(root, 'project');
+  const origin = path.join(root, 'origin.git');
+  await fs.cp(fixture, project, { recursive: true });
+  const git = (...args) => execFileAsync('git', args, { cwd: project, env });
+  await git('init', '-q', '-b', 'main');
+  await git('config', 'user.name', 'Trial setup');
+  await git('config', 'user.email', 'trial@example.invalid');
+  await git('add', '-A');
+  await git('commit', '-qm', 'Initial trial fixture');
+  await execFileAsync('git', ['init', '-q', '--bare', '-b', 'main', origin], { env });
+  await git('remote', 'add', 'origin', origin);
+  await git('push', '-q', '-u', 'origin', 'main');
+
+  const workflow = path.join(project, 'workflows', 'planted-gate', 'planted-gate.yaml');
+  await fs.mkdir(path.dirname(workflow), { recursive: true });
+  await fs.copyFile(path.join(project, 'workflows', 'planted-gate.yaml.template'), workflow);
+  if (manifest.components['trial-workflows']) throw new Error('sandbox: trial-workflows component already exists');
+  await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({
+    extends: path.join(parentProject, 'harness.json'), name: `${manifest.name}-trial`,
+    components: { 'trial-workflows': { kind: 'workflows', source: { type: 'local', path: 'workflows' } } },
+  }, null, 2));
+  await fs.writeFile(path.join(project, 'harness.lock.json'), JSON.stringify(lock));
+  const buildUrl = pathToFileURL(path.join(path.resolve(source), 'src/build.mjs')).href;
+  const projectUrl = pathToFileURL(path.join(path.resolve(source), 'src/project.mjs')).href;
+  const script = `import { buildRelease } from ${JSON.stringify(buildUrl)}; import { install } from ${JSON.stringify(projectUrl)}; const r = await buildRelease(process.argv[1]); install(process.argv[1], r.dir); process.stdout.write(JSON.stringify(r))`;
+  const result = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', script, project], { cwd: project, env })).stdout);
+  const derived = JSON.parse(await fs.readFile(path.join(result.dir, 'release.json'), 'utf8'));
+  const taskScript = path.join(project, '.harness', 'bin', 'task.mjs');
+  const task = (args, as = 'claude:trial-setup', extraEnv = {}) => execFileAsync(process.execPath, [taskScript, ...args, '--as', as], { cwd: project, env: { ...env, HB_ACTOR: '', HB_SESSION: '', ...extraEnv } });
+  await task(['init', '--prefix', 'SHOP']);
+  const tasks = JSON.parse(await fs.readFile(path.join(fixture, 'tasks.json'), 'utf8'));
+  const count = Math.max(3, Number(selected.task?.split('-')[1]));
+  if (!Array.isArray(tasks) || !Number.isInteger(count) || count > tasks.length) throw new Error('sandbox: invalid fixture tasks');
+  for (const t of tasks.slice(0, count)) {
+    await task(['new', t.title, '--description', t.description]);
+    const dir = path.join(project, 'backlog', 'tasks');
+    const file = (await fs.readdir(dir)).find(name => name.toLowerCase().startsWith(`${t.id.toLowerCase()} - `));
+    if (!file) throw new Error(`sandbox: task ${t.id} was not created`);
+    const taskFile = path.join(dir, file);
+    let text = await fs.readFile(taskFile, 'utf8');
+    const fields = { po: t.po, owner: t.owner, coordinator: 'claude:trial-setup', implementer: t.implementer, baseline: t.baseline, integration: t.integration, environment: 'local', permissions: 'none' };
+    for (const [key, value] of Object.entries(fields)) text = text.replace(new RegExp(`^${key}:.*$`, 'm'), `${key}: ${value}`);
+    text = text.replace(/^paths:.*$/m, 'paths: [.]');
+    const body = (marker, content) => `<!-- ${marker}:BEGIN -->\n${content}\n<!-- ${marker}:END -->`;
+    text = text.replace(/\n## [\s\S]*$/, '\n') + [
+      `## Description\n\n${body('SECTION:DESCRIPTION', t.description)}`,
+      `## Scope\n\n${body('SECTION:HB_SCOPE', t.description)}`,
+      `## Excluded\n\n${body('SECTION:HB_EXCLUDED', 'Other changes.')}`,
+      `## Acceptance Criteria\n\n${body('AC', '- [ ] #1 Complete the described task.')}`,
+      `## Definition of Done\n\n${body('DOD', '- [ ] #1 Verify the result.')}`,
+      `## Implementation Plan\n\n${body('SECTION:PLAN', '1. Complete the described task.')}`,
+    ].join('\n\n') + '\n';
+    await fs.writeFile(taskFile, text);
+    await task(['save', t.id]);
+    await task(['delegate', t.id, '--role', 'po', '--delegate', `${arm}:shop-arm`, '--channel', 'fixture PO decisions'], 'human:shop-po');
+    if (t.startingState.stage === 'READY') {
+      const grill = path.join(root, 'grill.json');
+      await fs.writeFile(grill, JSON.stringify({ findings: [] }));
+      await task(['record', t.id, 'grill', '--file', grill], 'claude:reviewer', { HB_SESSION: 'review' });
+      await task(['ready', t.id, '--channel', 'fixture READY'], `${arm}:shop-arm`);
+    }
+  }
+  await git('add', '-A');
+  await git('commit', '-qm', 'Activate trial harness');
+  await git('push', '-q', 'origin', 'main', 'hb/backlog');
+  return { project, origin, derived: { id: derived.id, content: derived.content, builder: derived.builder } };
 }
 
 /**
  * Prepare one trial participant. Capture evidence outside root before awaiting
  * cleanupSandbox. Candidate must be a release directory; source must be the
- * matching builder checkout. Setup rejects until release verification and
- * ledger seeding are implemented, so a caller cannot start an unverified arm.
+ * matching builder checkout. Returns root, project, origin, isolated env, and
+ * parent and derived identities; live trial integration remains unverified.
  */
 export async function setupSandbox({ candidate, source, fixture, scenario, arm, tempRoot } = {}) {
   for (const [name, value] of Object.entries({ candidate, source, fixture, scenario, arm })) {
@@ -212,8 +282,11 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     if (!selected || !['claude', 'codex'].includes(arm) || selected.actors?.[arm] !== `${arm}:shop-arm`) {
       throw new Error('sandbox: unknown scenario or arm');
     }
-    await rebuildCandidate({ root, source, parentProject, candidate, manifest, release, lock, env });
-    throw new Error('sandbox: candidate rebuild, derivation and ledger seeding are not implemented');
+    const scratch = await rebuildCandidate({ root, source, parentProject, candidate, manifest, release, lock, env });
+    try { await fs.access(path.join(fixture, 'tasks.json')); }
+    catch { throw new Error('sandbox: candidate rebuild, derivation and ledger seeding are not implemented'); }
+    const prepared = await prepareProject({ root, source, fixture, manifest, lock, parentProject: scratch, env, arm, selected });
+    return { root, ...prepared, env, parent: { id: release.id, content: release.content, builder: release.builder } }; 
   } catch (error) {
     try { await fs.rm(root, { recursive: true, force: true }); }
     catch (cleanup) { throw new AggregateError([error, cleanup], `sandbox setup failed and cleanup failed: ${cleanup.message}`); }

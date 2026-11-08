@@ -211,10 +211,11 @@ describe('markerGaps', () => {
     assert.equal(moved, content);
   });
 
-  test('an END moved before a later heading, with both Scope markers removed, still names Description and Scope', () => {
+  test('an END moved before a later heading with both Scope markers removed is indistinguishable from content', () => {
     const D = 'SECTION:DESCRIPTION';
     const moved = without(without(full, begin(S)), end(S)).replace(`${end(D)}\n`, '').replace('## Excluded', `${end(D)}\n\n## Excluded`);
-    assert.deepEqual(markerGaps(moved), [{ title: 'Description', missing: [end(D)] }, { title: 'Scope', missing: [begin(S), end(S)] }]);
+    // The identical-bytes case above is content under the coordinator's decision.
+    assert.deepEqual(markerGaps(moved), []);
   });
 
   test('a duplicate Scope heading after a moved END is checked too, so its missing markers are still named', () => {

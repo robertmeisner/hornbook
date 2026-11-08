@@ -44,8 +44,10 @@ async function verifyRemotePins(manifest, lock, env) {
     if (component.source.type === 'local') continue;
     const entry = lock.components[id];
     if (!entry) throw new Error(`sandbox: missing lock entry for ${id}`);
+    const source = Object.fromEntries(['type', 'repo', 'url', 'path', 'constraint', 'commit'].filter(key => component.source[key] !== undefined).map(key => [key, component.source[key]]));
+    if (!isDeepStrictEqual(source, entry.source)) throw new Error(`sandbox: source mismatch for ${id}`);
     if (component.source.commit) {
-      if (entry.commit !== component.source.commit || entry.tag) throw new Error(`sandbox: commit mismatch for ${id}`);
+      if (!/^[0-9a-f]{40}$/.test(component.source.commit) || entry.commit !== component.source.commit || entry.tag) throw new Error(`sandbox: commit mismatch for ${id}`);
       continue;
     }
     await verifyTag(id, component.source, entry, env);

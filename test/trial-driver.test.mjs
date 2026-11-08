@@ -436,3 +436,98 @@ test('sandbox setup baseline retains untracked hashes and detects subsequent cha
   assert.equal(retainSnapshot(snapshot, [], {}, snapshot.files).snapshot.files[0].hash, 'abc');
   assert.ok(retainSnapshot({ ...snapshot, files: [{ ...file, hash: 'def' }] }, [], {}, snapshot.files).reasons.length);
 });
+
+test('real sandbox setup retains a complete linked offline handoff after cleanup', async () => {
+  const inputs = fs.mkdtempSync(path.join(TEST_TMP, 'real-driver-'));
+  const source = path.join(inputs, 'source');
+  const project = path.join(inputs, 'project');
+  const root = path.dirname(new URL('../package.json', import.meta.url).pathname);
+  fs.mkdirSync(source);
+  for (const name of ['src', 'bin', 'profiles', 'components', 'fixtures', 'docs', 'package.json', 'README.md']) fs.cpSync(path.join(root, name), path.join(source, name), { recursive: true });
+  const sourceGit = (...args) => execFileSync('git', args, { cwd: source, windowsHide: true, stdio: 'pipe' });
+  sourceGit('init', '-q');
+  sourceGit('add', '.');
+  sourceGit('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'builder fixture');
+  fs.mkdirSync(project);
+  for (const name of ['policy', 'backlog']) fs.cpSync(path.join(root, 'components', name), path.join(project, name), { recursive: true });
+  fs.mkdirSync(path.join(project, 'flows', 'sample'), { recursive: true });
+  fs.writeFileSync(path.join(project, 'flows', 'sample', 'sample.yaml'), 'name: sample\nprovider: {{provider}}\nnodes:\n  - id: gate # hb:gate\n    bash: true\n');
+  fs.writeFileSync(path.join(project, 'harness.json'), JSON.stringify({ extends: 'hb:default', name: 'shop', version: '1.0.0', agents: ['codex'], archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] }, components: { archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, delivery: null, workflows: { kind: 'workflows', source: { type: 'local', path: 'flows' }, shared: {} }, policy: { kind: 'policy', source: { type: 'local', path: 'policy' } }, backlog: { kind: 'backlog', source: { type: 'local', path: 'backlog' } } } }));
+  const script = `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    import { execFileSync } from 'node:child_process';
+    import { buildRelease } from './src/build.mjs';
+    import { runSandboxedOfflineTrial } from './src/trial.mjs';
+    const [project, inputs] = process.argv.slice(1);
+    const candidate = (await buildRelease(project)).dir;
+    const git = (...args) => execFileSync('git', args, { cwd: project, windowsHide: true, stdio: 'pipe' });
+    git('init', '-q'); git('add', '-f', '.');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture');
+    const scenarios = JSON.parse(fs.readFileSync(new URL('./fixtures/shop-api/scenarios.json', import.meta.url), 'utf8'));
+    const stream = [{ type: 'thread.started', thread_id: 'trial-thread' }, { type: 'turn.started' }, { type: 'turn.completed', usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\\n');
+    const result = await runSandboxedOfflineTrial({ candidate, source: process.cwd(), output: path.join(inputs, 'evidence'), tempRoot: inputs, scenarios: ['deliver'], arms: ['codex'], maxUsd: 1, maxTurns: 5 }, scenarios, { rows: { 'deliver:codex': { actions: [{ type: 'launch', id: 'p', kind: 'provider', provider: 'codex', session_id: 'trial-thread', version: 'v1', exit_status: 0 }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }], streams: { p: stream }, runs: [{ id: 'run', provider: 'codex', session_id: 'trial-thread' }], receipts: [{ id: 'receipt', actor: 'codex:shop-arm', action: 'claim' }] } } });
+    process.stdout.write(JSON.stringify(result));
+  `;
+  const output = path.join(inputs, 'evidence');
+  const result = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script, project, inputs], { cwd: source, env: { PATH: process.env.PATH }, encoding: 'utf8', windowsHide: true }));
+  const row = result.rows[0];
+  assert.equal(row.complete, true, JSON.stringify(row.reasons));
+  assert.equal(row.parent_changed, false);
+  for (const file of [...Object.values(row.snapshots), ...row.launches.map(launch => launch.output), ...row.usage.flatMap(usage => usage.sources), ...row.runs.map(run => run.path), ...row.receipts.map(receipt => receipt.path)]) assert.ok(fs.statSync(path.join(output, file)).isFile());
+  assert.ok(JSON.parse(fs.readFileSync(path.join(output, row.snapshots.sandbox_before))).files.some(file => file.path.startsWith('.harness/build/')));
+  assert.deepEqual(fs.readdirSync(inputs).filter(name => name.startsWith('hb-trial-')), []);
+});
+
+test('validation descendants link usage and invalid session links stop the handoff', () => withIsolatedEnvironment(() => {
+  const scenario = { id: 'deliver', instruction: 'Deliver SHOP-1.', actors: { claude: 'claude:shop-arm' } };
+  const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
+  const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
+  const stream = id => [{ type: 'assistant', session_id: id }, { type: 'result', session_id: id, total_cost_usd: 0.1, usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\n');
+  const actions = [{ type: 'launch', id: 'root', kind: 'provider', provider: 'claude', session_id: 'outer', version: '1', exit_status: 0 }, { type: 'usage', id: 'root', usd: 0.1, turns: 1 }, { type: 'finish', id: 'root' }, { type: 'launch', id: 'validate', parent_id: 'root', kind: 'archon', run_id: 'validation', version: '1', exit_status: 0 }, { type: 'launch', id: 'nested', parent_id: 'validate', kind: 'provider', provider: 'claude', session_id: 'inner', version: '1', exit_status: 0 }, { type: 'usage', id: 'nested', usd: 0.1, turns: 1 }, { type: 'finish', id: 'nested' }];
+  for (const valid of [true, false]) {
+    const output = path.join(TEST_TMP, `validation-${valid}`);
+    const fixture = { snapshots, actions, streams: { root: stream('outer'), nested: stream('inner') }, runs: [{ id: 'validation', provider: 'claude', session_id: valid ? 'inner' : 'missing' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] };
+    const row = runOfflineTrial({ output, scenarios: ['deliver'], arms: ['claude'], maxUsd: 2, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'deliver:claude': fixture } }).rows[0];
+    assert.equal(row.complete, valid, JSON.stringify(row.reasons));
+    assert.equal(row.launches.find(launch => launch.id === 'nested').parent_id, 'validate');
+    assert.equal(row.usage.length, 2);
+    for (const usage of row.usage) {
+      const launch = row.launches.find(item => item.id === usage.launch_id);
+      assert.equal(usage.session_id, launch.session_id);
+      assert.ok(usage.sources.every(file => fs.statSync(path.join(output, file)).isFile()));
+    }
+    if (!valid) assert.ok(row.reasons.includes('unlinked session reference'));
+  }
+}));
+
+test('secret-bearing evidence is omitted or redacted and makes the row incomplete', () => withIsolatedEnvironment(() => {
+  const secret = 'multiline-private\nvalue';
+  const scenario = { id: 'deliver', instruction: `Deliver ${secret}`, actors: { claude: 'claude:shop-arm' } };
+  const snapshot = { files: [{ path: secret, type: 'file', hash: 'hash' }], branches: [], ledger: [], index: '', diff: '' };
+  const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
+  const stream = [{ type: 'assistant', session_id: 's', transcript: secret }, { type: 'result', session_id: 's', total_cost_usd: 0.1, usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\n');
+  const output = path.join(TEST_TMP, 'sensitive-evidence');
+  const row = runOfflineTrial({ output, scenarios: ['deliver'], arms: ['claude'], maxUsd: 2, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { secrets: [secret], rows: { 'deliver:claude': { snapshots, actions: [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 's', version: secret, exit_status: 0 }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }], streams: { p: stream }, runs: [{ id: 'run', provider: 'claude', session_id: 's', transcript: secret }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: secret }] } } }).rows[0];
+  assert.equal(row.complete, false);
+  assert.ok(row.reasons.some(reason => reason.includes('obscured')));
+  assert.ok(row.reasons.some(reason => reason.includes('omitted')));
+  for (const file of fs.readdirSync(output)) {
+    const content = fs.readFileSync(path.join(output, file), 'utf8');
+    assert.ok(!content.includes('multiline-private'));
+    assert.ok(!content.includes('value'));
+  }
+}));
+
+test('removing a setup file after the sandbox baseline makes evidence incomplete', () => withIsolatedEnvironment(() => {
+  const before = { files: [{ path: '.harness/build/file', type: 'file', hash: 'abc' }], branches: [], ledger: [], index: '', diff: '' };
+  const after = { ...before, files: [] };
+  const clean = { ...before, files: [] };
+  const snapshots = { sandbox_before: before, sandbox_after: after, parent_before: clean, parent_after: clean };
+  const stream = [{ type: 'assistant', session_id: 's' }, { type: 'result', session_id: 's', total_cost_usd: 0.1, usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\n');
+  const fixture = { snapshots, actions: [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 's', version: '1', exit_status: 0 }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }], streams: { p: stream }, runs: [{ id: 'run', provider: 'claude', session_id: 's' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] };
+  const scenario = { id: 'deliver', instruction: 'Deliver.', actors: { claude: 'claude:shop-arm' } };
+  const row = runOfflineTrial({ output: path.join(TEST_TMP, 'deleted-baseline'), scenarios: ['deliver'], arms: ['claude'], maxUsd: 2, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'deliver:claude': fixture } }).rows[0];
+  assert.equal(row.complete, false);
+  assert.ok(row.reasons.includes('untracked sandbox content removed'));
+}));

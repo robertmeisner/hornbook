@@ -53,3 +53,17 @@ test('setup rejects a damaged candidate or lock before starting an arm', async (
   await assert.rejects(setupSandbox(args), /candidate lock fingerprint mismatch/);
   assert.deepEqual((await fs.readdir(inputs)).sort(), ['release']);
 });
+
+test('setup rejects a candidate when the source builder cannot be identified', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'builder-'));
+  const candidate = path.join(inputs, 'release');
+  await fs.mkdir(candidate);
+  const { treeHash } = await import('../src/util.mjs');
+  const { lockFingerprint } = await import('../src/resolve.mjs');
+  const lock = { components: {}, fingerprint: lockFingerprint({}) };
+  const release = { content: treeHash(candidate), lockFingerprint: lock.fingerprint };
+  await fs.writeFile(path.join(candidate, 'release.json'), JSON.stringify(release));
+  await fs.writeFile(path.join(candidate, 'harness.lock.json'), JSON.stringify(lock));
+  await assert.rejects(setupSandbox({ candidate, source: inputs, fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /cannot identify source builder/);
+  assert.deepEqual(await fs.readdir(inputs), ['release']);
+});

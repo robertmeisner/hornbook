@@ -1,7 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { treeHash, walk } from './util.mjs';
+import { treeHash, walk, git } from './util.mjs';
+import { builderIdentity } from './build.mjs';
+import { isDeepStrictEqual } from 'node:util';
 import { lockFingerprint } from './resolve.mjs';
 import { GUIDE_DIR } from './guide.mjs';
 
@@ -35,7 +37,18 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     const builtInGuide = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
     const files = walk(candidate).filter(f => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR)));
     if (treeHash(candidate, files) !== release.content) throw new Error('sandbox: candidate release content mismatch');
-    throw new Error('sandbox: candidate verification and ledger seeding are not implemented');
+    let sourceIdentity;
+    try {
+      const version = JSON.parse(await fs.readFile(path.join(source, 'package.json'), 'utf8')).version;
+      const files = walk(source).filter(f => /^(bin|src)\/|^package\.json$/.test(f));
+      const head = git(source, 'rev-parse', 'HEAD');
+      const clean = head.ok && git(source, 'status', '--porcelain', '--', 'bin', 'src', 'package.json').stdout.trim() === '';
+      sourceIdentity = { version, fingerprint: treeHash(source, files), revision: clean ? head.stdout.trim() : null };
+    } catch (error) { throw new Error(`sandbox: cannot identify source builder: ${error.message}`); }
+    if (!isDeepStrictEqual(sourceIdentity, release.builder) || !isDeepStrictEqual(sourceIdentity, builderIdentity())) {
+      throw new Error('sandbox: candidate, source and running builder identities differ');
+    }
+    throw new Error('sandbox: candidate rebuild, derivation and ledger seeding are not implemented');
   } catch (error) {
     try { await fs.rm(root, { recursive: true, force: true }); }
     catch (cleanup) { throw new AggregateError([error, cleanup], `sandbox setup failed and cleanup failed: ${cleanup.message}`); }

@@ -33,7 +33,8 @@ test('a plain run merges, checks on the host, updates main by compare-and-swap a
   assert.equal(j.target, before);
   assert.equal(j.reviewedHead, reviewed);
   assert.equal(j.actor, COORD);
-  assert.deepEqual(j.intent, { at: j.intent.at, from: before, to: candidate, attempt: j.intent.attempt });
+  assert.deepEqual(j.intent, { at: j.intent.at, from: before, to: candidate, attempt: j.intent.attempt, ledger: j.intent.ledger, fence: j.intent.fence });
+  assert.equal(git(p.project, 'rev-parse', `${j.intent.fence}^`), j.intent.ledger);
   assert.match(j.intent.attempt, /^[0-9a-f]{16}$/);
   assert.equal(j.pushProof.attempt, j.intent.attempt);
   assert.equal(j.pushProof.from, before);

@@ -22,7 +22,7 @@ test('provider accounting rejects malformed and duplicate terminal events', () =
   const stream = [assistant, result].map(JSON.stringify).join('\n');
   assert.deepEqual(reconcileStream('claude', stream, 'l', 'stream.jsonl').usage, { launch_id: 'l', provider: 'claude', session_id: 's', turns: 1, input_tokens: 4, output_tokens: 2, usd: 0.1, sources: ['stream.jsonl'] });
   assert.ok(reconcileStream('claude', `${stream}\n${JSON.stringify(result)}\n{`, 'l', 'stream').reasons.length);
-  const codex = [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.completed', usage: { input_tokens: 3, output_tokens: 1 } }].map(JSON.stringify).join('\n');
+  const codex = [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.started' }, { type: 'turn.completed', usage: { input_tokens: 3, output_tokens: 1 } }].map(JSON.stringify).join('\n');
   assert.equal(reconcileStream('codex', codex, 'l', 'stream').usage.usd, null);
   assert.equal(reconcileStream('codex', codex, 'l', 'stream', 0.2).usage.usd, 0.2);
 });
@@ -67,7 +67,7 @@ test('retained streams omit free text and retain numeric usage for accounting', 
 
 
 test('run references link to sessions without double counting', () => {
-  const text = [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 2 } }].map(JSON.stringify).join('\n');
+  const text = [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.started' }, { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 2 } }].map(JSON.stringify).join('\n');
   const launch = { id: 'p', kind: 'provider', provider: 'codex', session_id: 't', parent_id: null };
   const streams = { p: { text, path: 'p.jsonl' } };
   const refs = [{ provider: 'codex', session_id: 't' }, { provider: 'codex', session_id: 't' }];
@@ -98,4 +98,13 @@ test('snapshots detect untracked files, branch heads, and ledger changes', () =>
   const retained = retainSnapshot(after, ['sensitive content'], {});
   assert.ok(!JSON.stringify(retained).includes('sensitive content'));
   assert.ok(retained.reasons.length);
+});
+
+
+test('conflicting and repeated provider terminal events make accounting incomplete', () => {
+  const line = value => JSON.stringify(value);
+  const duplicate = [{ type: 'thread.started', thread_id: 't' }, { type: 'thread.started', thread_id: 't' }, { type: 'turn.started' }, { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } }, { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } }].map(line).join('\n');
+  const reasons = reconcileStream('codex', duplicate, 'l', 'stream').reasons;
+  assert.ok(reasons.includes('missing or duplicate thread start'));
+  assert.ok(reasons.includes('unlinked completed turn'));
 });

@@ -121,6 +121,12 @@ test('successive branch repairs stay finished without Git', () => {
   const files = new Map(names.map((name) => [name, git(project, 'show', `origin/hb/backlog:${name}`)]));
   const order = new Map(history.map((r, index) => [r.receipt, { index }]));
   assert.equal(deriveTask(buildModel(files, order), 'DH-1', { repo: null, ledgerOnly: true }).stage, 'DONE');
+  const verifyFile = history.filter((r) => r.type === 'verify').at(-1).receipt;
+  const verify = JSON.parse(files.get(verifyFile));
+  assert.ok(verify.repairedTaskHeads.length >= 2);
+  delete verify.repairedTaskHeads;
+  files.set(verifyFile, JSON.stringify(verify));
+  assert.notEqual(deriveTask(buildModel(files, order), 'DH-1', { repo: null, ledgerOnly: true }).stage, 'DONE');
   assert.equal(task(project, ['release', 'DH-1', '--reason', 'finished', '--json'], { as: 'claude:coord' }).finished, true);
 });
 
@@ -155,5 +161,11 @@ test('successive integration repairs stay finished without Git', () => {
   const files = new Map(names.map((name) => [name, git(project, 'show', `origin/hb/backlog:${name}`)]));
   const order = new Map(history.map((r, index) => [r.receipt, { index }]));
   assert.equal(deriveTask(buildModel(files, order), 'DH-1', { repo: null, ledgerOnly: true }).stage, 'DONE');
+  const verifyFile = history.filter((r) => r.type === 'verify').at(-1).receipt;
+  const verify = JSON.parse(files.get(verifyFile));
+  assert.ok(verify.repairedIntegrationHeads.length >= 2);
+  delete verify.repairedIntegrationHeads;
+  files.set(verifyFile, JSON.stringify(verify));
+  assert.notEqual(deriveTask(buildModel(files, order), 'DH-1', { repo: null, ledgerOnly: true }).stage, 'DONE');
   assert.equal(task(project, ['release', 'DH-1', '--reason', 'finished', '--json'], { as: 'claude:coord' }).finished, true);
 });

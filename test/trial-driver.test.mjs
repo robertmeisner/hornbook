@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
-import { parseOptions, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory, captureSnapshot, retainSnapshot } from '../src/trial.mjs';
+import { parseOptions, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory, captureSnapshot, retainSnapshot, runOfflineTrial } from '../src/trial.mjs';
 
 const data = { scenarios: [{ id: 'refine' }, { id: 'deliver' }] };
 const args = ['--candidate', 'release', '--source', 'source', '--scenarios', 'all', '--arms', 'claude,codex', '--output', 'out', '--max-usd', '1', '--max-turns', '2'];
@@ -107,4 +107,18 @@ test('conflicting and repeated provider terminal events make accounting incomple
   const reasons = reconcileStream('codex', duplicate, 'l', 'stream').reasons;
   assert.ok(reasons.includes('missing or duplicate thread start'));
   assert.ok(reasons.includes('unlinked completed turn'));
+});
+
+
+test('offline handoff retains partial evidence and stops remaining rows', () => {
+  const output = path.join(TEST_TMP, 'handoff');
+  const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
+  const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
+  const result = runOfflineTrial({ output, scenarios: ['refine', 'deliver'], arms: ['claude'], maxUsd: 1, maxTurns: 2 }, { version: 3, scenarios: [{ id: 'refine' }, { id: 'deliver' }] }, { rows: { 'refine:claude': { snapshots, actions: [{ type: 'coverage_lost' }] } } });
+  assert.equal(result.rows.length, 2);
+  assert.equal(result.rows[0].complete, false);
+  assert.ok(result.rows[0].reasons.includes('observation coverage lost'));
+  assert.ok(result.rows[1].reasons.includes('trial stopped before row'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(output, 'handoff.json'))).schema_version, 1);
+  for (const file of Object.values(result.rows[0].snapshots)) assert.ok(fs.existsSync(path.join(output, file)));
 });

@@ -214,6 +214,62 @@ export function reconcileInventory(launches, streams, references = []) {
   return { usage, reasons };
 }
 
+// Offline fixtures are data, not executable provider or observer adapters.
+export function runOfflineTrial(options, data, fixtures) {
+  if (!Array.isArray(options.scenarios) || !Array.isArray(options.arms) || !Number.isFinite(options.maxUsd) || options.maxUsd <= 0 || !Number.isSafeInteger(options.maxTurns) || options.maxTurns <= 0) throw new Error('invalid offline trial options');
+  if (!Array.isArray(data.scenarios) || options.scenarios.some(id => !data.scenarios.some(item => item.id === id)) || options.arms.some(arm => !['claude', 'codex'].includes(arm)) || new Set(options.scenarios).size !== options.scenarios.length || new Set(options.arms).size !== options.arms.length || !options.scenarios.length || !options.arms.length) throw new Error('invalid offline selection');
+  fs.mkdirSync(options.output, { recursive: false });
+  const handoff = { schema_version: 1, scenario_data_version: String(data.version), scenarios: options.scenarios, arms: options.arms, rows: [] };
+  let usd = options.maxUsd, turns = options.maxTurns, stopped = false;
+  const secrets = fixtures.secrets ?? [], env = fixtures.env ?? {};
+  for (const scenario of options.scenarios) for (const arm of options.arms) {
+    const row = { scenario, arm, actor: `${arm}:shop-arm`, complete: false, reasons: [], parent_changed: null, snapshots: { sandbox_before: null, sandbox_after: null, parent_before: null, parent_after: null }, launches: [], usage: [], runs: [], receipts: [] };
+    handoff.rows.push(row);
+    const index = handoff.rows.length - 1;
+    const fixture = fixtures.rows?.[`${scenario}:${arm}`];
+    if (stopped) { row.reasons.push('trial stopped before row'); continue; }
+    if (!fixture) { row.reasons.push('missing offline fixture'); stopped = true; continue; }
+    const snapshots = {};
+    for (const name of Object.keys(row.snapshots)) {
+      if (!fixture.snapshots?.[name]) { row.reasons.push(`missing ${name} snapshot`); continue; }
+      const retained = retainSnapshot(fixture.snapshots[name], secrets, env);
+      row.reasons.push(...retained.reasons);
+      const file = `row-${index}-${name}.json`;
+      fs.writeFileSync(path.join(options.output, file), JSON.stringify(retained.snapshot));
+      row.snapshots[name] = file;
+      snapshots[name] = fixture.snapshots[name];
+    }
+    if (snapshots.parent_before && snapshots.parent_after) row.parent_changed = JSON.stringify(snapshots.parent_before) !== JSON.stringify(snapshots.parent_after);
+    const observed = simulateTree(fixture.actions ?? [], { usd, turns });
+    usd -= observed.spent; turns -= observed.turns;
+    row.reasons.push(...observed.reasons);
+    const streams = {};
+    for (const [n, launch] of observed.launches.entries()) {
+      const safe = redactEvidence(launch, secrets, env);
+      if (JSON.stringify(safe) !== JSON.stringify(launch)) row.reasons.push('launch evidence obscured by redaction');
+      safe.output = null;
+      if (launch.kind === 'provider' && typeof fixture.streams?.[launch.id] === 'string') {
+        const retained = retainStream(launch.provider, fixture.streams[launch.id], secrets, env);
+        row.reasons.push(...retained.reasons);
+        const file = `row-${index}-launch-${n}.jsonl`;
+        fs.writeFileSync(path.join(options.output, file), retained.output);
+        safe.output = file;
+        streams[safe.id] = { text: retained.output, path: file };
+      }
+      row.launches.push(safe);
+    }
+    if (!row.launches.length) row.reasons.push('missing observed launch');
+    const reconciled = reconcileInventory(row.launches, streams, fixture.references ?? []);
+    row.reasons.push(...reconciled.reasons);
+    row.usage = reconciled.usage;
+    row.reasons.push('offline fixture does not establish complete launch or scoring evidence');
+    if (observed.stopped || row.reasons.length) stopped = true;
+    row.complete = row.reasons.length === 0;
+  }
+  fs.writeFileSync(path.join(options.output, 'handoff.json'), JSON.stringify(handoff, null, 2));
+  return handoff;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const data = JSON.parse(fs.readFileSync(new URL('../fixtures/shop-api/scenarios.json', import.meta.url), 'utf8'));

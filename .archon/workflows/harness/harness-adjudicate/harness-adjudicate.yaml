@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.47 7228df4516f84a41328dfae59accd0f023cf8fc4cac0ba98a132f217eb099e3a
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.48 4294be55c49116cde0a0b09ac2f1234b2fa6bfe31852fe38fea2364e4ec6d213
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-adjudicate "$ARGUMENTS"
 
   - id: load
@@ -23,9 +23,9 @@ nodes:
       node .archon/workflows/harness/.shared/gate.mjs jev-adjudicate "$ARTIFACTS_DIR"
 
   - id: propose
-    provider: claude
-    model: "deepseek-flash"
-    effort: high
+    provider: codex
+    model: "gpt-6.1-terra"
+    effort: xhigh
     depends_on: [propose-jev]
     when: "$propose-jev.output == 'agent'"
     context: fresh
@@ -48,7 +48,6 @@ nodes:
             additionalProperties: false
       required: [findings]
       additionalProperties: false
-    maxBudgetUsd: 10
     prompt: |
       You have no earlier context and you decide nothing: you propose, and the coordinator decides. Read $ARTIFACTS_DIR/selection.json. It lists every open blocker and should finding for this task and subject, each with its source receipt, finding id, severity, text and, for code, the head it was found at. The source receipts are copied under $ARTIFACTS_DIR/evidence/receipts/ and the task is in $ARTIFACTS_DIR/evidence/task.json. The task file itself is also copied under $ARTIFACTS_DIR/evidence/ by its ledger path, for example evidence/tasks/<file>.md.
 
@@ -84,7 +83,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.47 7228df4516f84a41328dfae59accd0f023cf8fc4cac0ba98a132f217eb099e3a
+      node .archon/workflows/harness/.shared/gate.mjs verify dev-harness-0.12.48 4294be55c49116cde0a0b09ac2f1234b2fa6bfe31852fe38fea2364e4ec6d213
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs check-adjudication "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

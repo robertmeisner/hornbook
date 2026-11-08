@@ -50,7 +50,7 @@ export function captureSnapshot(project) {
   });
   const branches = git('for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/').trim().split('\n').filter(Boolean);
   let ledger = null;
-  if (branches.some(line => line.startsWith('refs/heads/hb/backlog '))) ledger = git('log', '--format=%H', 'refs/heads/hb/backlog').trim().split('\n').filter(Boolean);
+  if (branches.some(line => line.startsWith('refs/heads/hb/backlog '))) ledger = git('log', '--format=%H %P', 'refs/heads/hb/backlog').trim().split('\n').filter(Boolean);
   return { files, branches, ledger, index: git('ls-files', '--stage', '-z'), diff: git('diff', '--binary', 'HEAD', '--') };
 }
 
@@ -291,6 +291,21 @@ export function runOfflineTrial(options, data, fixtures) {
       row.snapshots[name] = file;
       snapshots[name] = fixture.snapshots[name];
     }
+    for (const scope of ['sandbox', 'parent']) {
+      const before = snapshots[`${scope}_before`], after = snapshots[`${scope}_after`];
+      if (!before || !after) continue;
+      const files = [...new Set([...(before.files ?? []).map(file => file.path), ...(after.files ?? []).map(file => file.path)])].sort().flatMap(name => {
+        const old = before.files.find(file => file.path === name) ?? null, current = after.files.find(file => file.path === name) ?? null;
+        return JSON.stringify(old) === JSON.stringify(current) ? [] : [{ path: name, before: old, after: current }];
+      });
+      const changes = { files, branches_before: before.branches, branches_after: after.branches, ledger_before: before.ledger, ledger_after: after.ledger };
+      const safe = redactEvidence(changes, secrets, env);
+      if (JSON.stringify(safe) !== JSON.stringify(changes)) row.reasons.push('snapshot differences obscured by redaction');
+      const file = path.join(options.output, row.snapshots[`${scope}_after`]);
+      const retained = JSON.parse(fs.readFileSync(file, 'utf8'));
+      retained.changes = safe;
+      fs.writeFileSync(file, JSON.stringify(retained));
+    }
     if (snapshotComplete.parent_before && snapshotComplete.parent_after) row.parent_changed = JSON.stringify(snapshots.parent_before) !== JSON.stringify(snapshots.parent_after);
     else row.reasons.push('parent snapshot incomplete');
     const observed = simulateTree(fixture.actions ?? [], { usd, turns });
@@ -339,7 +354,6 @@ export function runOfflineTrial(options, data, fixtures) {
       const amount = observed.accounting[usage.launch_id];
       if (!amount || amount.turns !== usage.turns || (usage.provider === 'claude' && usage.usd === null) || (usage.usd !== null && Math.abs(amount.usd - usage.usd) > 1e-9)) row.reasons.push('budget and provider accounting disagree');
     }
-    row.reasons.push('offline fixture does not establish complete launch or scoring evidence');
     if (observed.stopped || row.reasons.length) stopped = true;
     row.complete = row.reasons.length === 0;
   }

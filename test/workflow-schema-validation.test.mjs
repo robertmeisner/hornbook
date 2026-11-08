@@ -22,7 +22,7 @@ test('candidate workflows validate with pinned Archon and all review properties 
       skills: skillsComponent(path.join(dir, 'skills')),
     },
   });
-  assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0);
+  assert.equal(spawnSync('git', ['init', '-q', dir], { windowsHide: true }).status, 0);
   const release = (await buildRelease(dir, { outDir: path.join(dir, 'out') })).dir;
   const workflows = path.join(dir, '.archon/workflows/harness');
   fs.cpSync(path.join(release, 'archon/harness'), workflows, { recursive: true });
@@ -45,7 +45,7 @@ test('candidate workflows validate with pinned Archon and all review properties 
   check(yaml);
   assert.throws(() => check(yaml.replace('required: [verdict, findings, coverage]', 'required: [verdict, findings]')));
   for (const name of Object.keys(readJson(path.join(release, 'release.json')).gates)) {
-    const result = spawnSync(bin, ['validate', 'workflows', name, '--cwd', dir], { encoding: 'utf8', env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' } });
+    const result = spawnSync(bin, ['validate', 'workflows', name, '--cwd', dir], { encoding: 'utf8', env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, windowsHide: true });
     assert.equal(result.status, 0, `${name}: ${result.stdout} ${result.stderr} ${result.error ?? ''}`);
   }
 });

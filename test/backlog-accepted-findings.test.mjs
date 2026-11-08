@@ -224,7 +224,8 @@ test('a branch recheck finding prevents finished release without Git', () => {
     };
     const first = commitOnTaskBranch(project, 'DH-1');
     gate('head', 1);
-    gate('save-review', 1, { verdict: 'changes', findings: [{ id: 'A', severity: 'should', text: 'a' }, { id: 'B', severity: 'blocker', text: 'b' }] });
+    gate('save-review', 1, { verdict: 'changes', findings: [{ id: 'A', severity: 'should', text: 'a' }, { id: 'B', severity: 'blocker', text: 'b' }], coverage: [] });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(artifacts, 'reviews/01.json'))).coverage, []);
     const second = commitOnTaskBranch(project, 'DH-1');
     gate('head', 2);
     gate('save-review', 2, { verdict: 'approve', findings: [], coverage: ['A', 'B'].map((finding) => ({ receipt: 'run:r1:review-r1', finding, result: 'resolved' })) });
@@ -235,6 +236,7 @@ test('a branch recheck finding prevents finished release without Git', () => {
     task(project, ['record-batch', '--file', file], { as: 'claude:coord' });
     const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
     const source = history.find((r) => r.actor.id === 'archon:r1:review-r1').receipt;
+    assert.deepEqual(JSON.parse(git(project, 'show', `origin/hb/backlog:${source}`)).coverage, []);
     const target = history.find((r) => r.actor.id === 'archon:r1:review-r2').receipt;
     const receipt = JSON.parse(git(project, 'show', `origin/hb/backlog:${target}`));
     assert.deepEqual(receipt.coverage, ['A', 'B'].map((finding) => ({ receipt: source, finding, result: 'resolved', sourceHead: first, head: second, branch: true })));

@@ -313,6 +313,10 @@ describe('stale runs', () => {
 test('a normal launch returns while the run continues and cancellation by ID stops it', async (t) => {
   flag('grandchild');
   t.after(async () => {
+    for (const name of fs.readdirSync(path.join(p, '.harness')).filter((f) => f.startsWith('last-run-'))) {
+      const pid = fs.readFileSync(path.join(p, '.harness', name), 'utf8').match(/supervisor-pid (\d+)/)?.[1];
+      if (pid) await endTree(Number(pid), { graceMs: 0 });
+    }
     for (const name of ['grandchild.pid', 'run.pid']) {
       const file = path.join(STATE, name);
       if (fs.existsSync(file)) await endTree(Number(fs.readFileSync(file, 'utf8')), { graceMs: 0 });

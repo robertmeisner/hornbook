@@ -81,6 +81,11 @@ const started = [];
 const cleanup = async () => {
   // The pids the stand-in wrote to STATE are ended too, so a case that fails before it finds them still leaves nothing.
   for (const name of fs.existsSync(STATE) ? fs.readdirSync(STATE) : []) if (name.endsWith('.pid')) started.push(Number(fs.readFileSync(path.join(STATE, name), 'utf8')));
+  const logs = path.join(p, '.harness');
+  for (const name of fs.readdirSync(logs).filter((f) => f.startsWith('last-run-'))) {
+    const pid = fs.readFileSync(path.join(logs, name), 'utf8').match(/supervisor-pid (\d+)/)?.[1];
+    if (pid) started.push(Number(pid));
+  }
   for (const pid of started.splice(0)) await endTree(pid);
   for (const x of peers) x.sock.destroy();
   peers.length = 0;

@@ -344,7 +344,7 @@ test('malicious-looking suggestion text changes neither the verdict nor the exit
   const call = filings(malicious.p)[0];
   assert.ok(call, 'the text reached the task script');
   assert.equal(call[call.indexOf('--title') + 1], suggestionTitle({ kind: 'harness', change: text }), 'the text is one argv value, not a shell command');
-  assert.ok(call[call.indexOf('--title') + 1].startsWith(`Suggestion: ${text} (`));
+  assert.equal(call[call.indexOf('--title') + 1], `Suggestion: ${text}`);
   assert.ok(fs.readFileSync(call[call.indexOf('--body') + 1], 'utf8').includes(text), 'the body holds the text as data');
   assert.match(call[call.indexOf('--cause') + 1], /^suggestion:harness-rm-rf/);
 });

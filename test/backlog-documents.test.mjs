@@ -78,7 +78,7 @@ import { makeProject, git, task } from './backlog-helpers.mjs';
 });
 
 test('copy rule refuses sensitive lines and accepts relative lines', () => {
-  for (const line of ['token=abcdefghijklmnop', 'token=<secret>', 'a@example.com', '/home/alice/file', 'cat C:\\Users\\alice\\file', '~/nested/a@example.com', '~/nested/token=abcdefghijklmnop', '//server/share/private', 'cat //server/share/file']) assert.equal(refused(line), true, line);
+  for (const line of ['token=abcdefghijklmnop', 'token=<secret>', 'a@example.com', '/home/alice/file', 'cat C:\\Users\\alice\\file', '~/nested/a@example.com', '~/nested/token=abcdefghijklmnop', '//server/share/private', 'cat //server/share/file', 'Run `cat //profiles/default`.']) assert.equal(refused(line), true, line);
   for (const line of ['rounds/1/split/', 'npm test', '[guide](docs/guide.md)', 'C:/...', '~/.dev-harness', 'https://example.com/docs/guide', '`//profiles/default`']) assert.equal(refused(line), false, line);
 });
 

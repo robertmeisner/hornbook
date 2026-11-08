@@ -915,10 +915,10 @@ export function reviewProblems(nodes, reviews, events, runId) {
     const node = done.find((n) => n.nodeId === `review-r${r.n}`);
     if (!node) problems.push(`review mismatch: review ${r.n} has no completed review-r${r.n} node`);
     else {
-      const matches = Array.isArray(events) ? events.filter((e) => e.event_type === 'node_completed' && e.step_name === node.nodeId) : [];
-      const failures = Array.isArray(events) ? events.filter((e) => e.event_type === 'node_failed' && e.step_name === node.nodeId) : [];
-      const starts = Array.isArray(events) ? events.filter((e) => e.event_type === 'node_started' && e.step_name === node.nodeId) : [];
-      const unidentified = Array.isArray(events) && events.some((e) => e.event_type === 'node_completed' && (typeof e.step_name !== 'string' || e.workflow_run_id !== runId));
+      const matches = Array.isArray(events) ? events.filter((e) => e?.event_type === 'node_completed' && e.step_name === node.nodeId) : [];
+      const failures = Array.isArray(events) ? events.filter((e) => e?.event_type === 'node_failed' && e.step_name === node.nodeId) : [];
+      const starts = Array.isArray(events) ? events.filter((e) => e?.event_type === 'node_started' && e.step_name === node.nodeId) : [];
+      const unidentified = typeof runId !== 'string' || !runId || (Array.isArray(events) && events.some((e) => !e || (['node_started', 'node_failed', 'node_completed'].includes(e.event_type) && (typeof e.step_name !== 'string' || !e.step_name || e.workflow_run_id !== runId))));
       let verdict;
       try {
         const e = matches[0];

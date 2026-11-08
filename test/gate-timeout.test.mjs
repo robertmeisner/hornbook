@@ -16,6 +16,9 @@ const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
 const SHARED = '.archon/workflows/harness/.shared';
 const LIMIT = 2;
 const LIMIT_TEXT = `timed out after ${LIMIT} s`;
+// A gate run fails in time when it returns before any process the checks leave holds for 120 s. The bound has room for
+// eight checks that start slowly under the suite's own load, since each limit starts only once its check is ready.
+const GATE_MS = 90000;
 // Windows starts a grandchild for the tree case. Linux runs the check's own process alone: a child of a timed-out check
 // keeps running there until it ends or the run stops (DH-166 Open Questions).
 const TREE = WINDOWS ? 'tree' : 'sleep';
@@ -24,6 +27,8 @@ const CHECK = `const fs = require('fs');
 const { spawn } = require('child_process');
 const [mode, prefix, token] = process.argv.slice(2);
 const HOLD = 'setTimeout(() => {}, 120000)';
+// The gate starts the limit once this file exists (HB_TEST_CHECK_READY): the check has recorded what the test reads.
+const ready = () => fs.writeFileSync(prefix + '.ready', '');
 fs.appendFileSync(prefix + '.runs', 'run\\n');
 fs.appendFileSync(prefix + '.own', process.pid + '\\n');
 if (mode === 'tree' || mode === 'sleep') {
@@ -31,13 +36,16 @@ if (mode === 'tree' || mode === 'sleep') {
     const gc = spawn(process.execPath, ['-e', HOLD, token], { stdio: 'ignore', windowsHide: true });
     fs.appendFileSync(prefix + '.grandchild', gc.pid + '\\n');
   }
+  ready();
   setTimeout(() => {}, 120000);
 } else if (mode === 'loop') {
   fs.writeSync(1, 'started\\n');
+  ready();
   for (;;) {}
 } else if (mode === 'stubborn') {
   // Exits with 0 once the gate's stop has begun (Windows cannot catch the stop, so it ends by force with another status).
   process.on('SIGTERM', () => setTimeout(() => process.exit(0), 500));
+  ready();
   setTimeout(() => {}, 120000);
 } else if (mode === 'probe') {
   // Runs as the check after the timed-out one: records whether that check's own process and its grandchild still run
@@ -50,6 +58,7 @@ if (mode === 'tree' || mode === 'sleep') {
   const own = state(Number(last(watched + '.own')));
   const grand = fs.existsSync(watched + '.grandchild') ? state(Number(last(watched + '.grandchild'))) : 'none';
   fs.writeFileSync(prefix + '.seen', 'own ' + own + '\\ngrandchild ' + grand + '\\n');
+  ready();
 } else if (mode === 'leak') {
   // Exits at once, but its grandchild holds the output open: the gate must not wait for that output to close. The
   // grandchild is detached, because on Windows a child without it dies with this process and holds nothing open.
@@ -140,14 +149,14 @@ describe('a check past its limit is ended and recorded as failed', () => {
     const files = ['stdout', 'stderr'].map((n) => path.join(dir, `${n}-${runs}.txt`));
     runs += 1;
     const fds = files.map((f) => fs.openSync(f, 'w'));
-    const began = Date.now();
+    const began = performance.now();
     let r;
     try {
-      r = spawnSync(process.execPath, [GATE, 'checks', out, ...step], { cwd: repo, stdio: ['ignore', ...fds], windowsHide: true, timeout: 30000 });
+      r = spawnSync(process.execPath, [GATE, 'checks', out, ...step], { cwd: repo, env: { ...process.env, HB_TEST_CHECK_READY: dir }, stdio: ['ignore', ...fds], windowsHide: true, timeout: GATE_MS });
     } finally {
       for (const fd of fds) fs.closeSync(fd);
     }
-    return { status: r.status, ms: Date.now() - began, stdout: fs.readFileSync(files[0], 'utf8'), stderr: fs.readFileSync(files[1], 'utf8') };
+    return { status: r.status, ms: Math.round(performance.now() - began), stdout: fs.readFileSync(files[0], 'utf8'), stderr: fs.readFileSync(files[1], 'utf8') };
   };
   const entries = () => JSON.parse(fs.readFileSync(path.join(out, 'checks.json'), 'utf8'));
   const entry = (name) => entries().find((e) => e.name === name);
@@ -200,7 +209,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
 
   test('a1: a check past its limit is recorded as timed out, and the gate fails in time', () => {
     assert.equal(first.status, 1, first.stderr);
-    assert.ok(first.ms < 30000, `the gate took ${first.ms} ms`);
+    assert.ok(first.ms < GATE_MS, `the gate took ${first.ms} ms`);
     const tree = entry('tree');
     assert.equal(tree.exitCode, null);
     assert.equal(tree.timedOut, true);

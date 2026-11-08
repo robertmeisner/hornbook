@@ -4,7 +4,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DETACHED, endTree, runTimed } from './process-tree.mjs';
+import { DETACHED, endTree, runTimed, whenReady } from './process-tree.mjs';
 
 export const ALIAS = 'jev-latest';
 // An estimate, not a token count. Jev documents a limit of 32,000 tokens for the shared state plus the longest
@@ -65,11 +65,17 @@ export function callJevAsync(route, requestFile, env = process.env, { timeout = 
     const settle = (res) => {
       if (settled) return;
       settled = true;
+      cancelReady();
       clearTimeout(timer);
       track(null);
       resolve({ ...answerOf(res, timeout), started: true });
     };
-    const timer = setTimeout(() => { c.stdout.destroy(); endTree(c, { graceMs: 0 }); settle({ error: { code: 'ETIMEDOUT' } }); }, timeout);
+    let timer;
+    // Test seam (DH-224): with HB_TEST_JEV_READY naming a file the launcher or its descendant writes, the timeout starts
+    // once that file exists, so a launcher still starting under load is not ended before the test can see what it started.
+    const cancelReady = whenReady(env.HB_TEST_JEV_READY, () => {
+      if (!settled) timer = setTimeout(() => { c.stdout.destroy(); endTree(c, { graceMs: 0 }); settle({ error: { code: 'ETIMEDOUT' } }); }, timeout);
+    });
     c.stdout.on('data', (d) => {
       size += d.length;
       if (size > 1 << 28) {

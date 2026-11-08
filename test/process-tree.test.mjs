@@ -28,9 +28,9 @@ setTimeout(() => {}, 120000);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Polls for a condition a started process reaches on its own; the limit only turns a missing event into a failure.
 async function until(check, what, ms = 10000) {
-  const end = Date.now() + ms;
+  const end = performance.now() + ms;
   while (!check()) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    if (performance.now() > end) throw new Error(`timed out waiting for ${what}`);
     await sleep(50);
   }
 }
@@ -94,9 +94,9 @@ describe('timed calls end their process', () => {
     const script = `const hold = ${JSON.stringify(HOLD)}; require('child_process').spawn(process.execPath, ['-e', hold, process.argv[1]], { stdio: 'inherit', windowsHide: true }); setTimeout(() => {}, 120000);`;
     const file = pidFile('grandchild-4');
     t.after(async () => { if (fs.existsSync(file)) await endTree(Number(fs.readFileSync(file, 'utf8'))); });
-    const began = Date.now();
+    const began = performance.now();
     const r = run(process.execPath, ['-e', script, file], { timeout: 4000, allowFail: true });
-    assert.ok(Date.now() - began < 20000, `run() returned after ${Date.now() - began} ms`);
+    assert.ok(Math.round(performance.now() - began) < 20000, `run() returned after ${Math.round(performance.now() - began)} ms`);
     assert.equal(r.ok, false);
     assert.equal(r.status, null, 'the root was ended by the timeout');
     if (!WINDOWS) await gone(await pidOf(file));
@@ -119,12 +119,13 @@ describe('timed calls end their process', () => {
     t.after(async () => {
       if (fs.existsSync(file) && fs.readFileSync(file, 'utf8').length > 0) await endTree(Number(fs.readFileSync(file, 'utf8')));
     });
-    const env = { ...process.env, HB_JEV_LAUNCHER: DESCENDANT_LAUNCHER, PIDFILE: file };
+    // The timeout starts once the descendant has written its pid (HB_TEST_JEV_READY), so it is a descendant the timeout ends.
+    const env = { ...process.env, HB_JEV_LAUNCHER: DESCENDANT_LAUNCHER, PIDFILE: file, HB_TEST_JEV_READY: file };
     const request = path.join(root, 'request-8.json');
     fs.writeFileSync(request, '{}');
-    const began = Date.now();
+    const began = performance.now();
     const res = await callJevAsync('decide', request, env, { timeout: 2000 });
-    assert.ok(Date.now() - began < 20000, `callJevAsync settled after ${Date.now() - began} ms`);
+    assert.ok(Math.round(performance.now() - began) < 20000, `callJevAsync settled after ${Math.round(performance.now() - began)} ms`);
     assert.equal(res.cause, 'Jev did not answer within 2000 ms');
     const descendant = await pidOf(file);
     if (!WINDOWS) await gone(descendant);

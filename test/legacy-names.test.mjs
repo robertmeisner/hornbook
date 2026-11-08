@@ -37,6 +37,21 @@ test('mixed marker blocks preserve user lines and consolidate on sync', () => {
   assert.ok(!afterUninstall.includes('**/.harness/local.json'));
 });
 
+test('uninstall removes duplicate managed excludes and the empty block', () => {
+  const p = path.join(TEST_TMP, 'duplicates');
+  fs.mkdirSync(p);
+  execFileSync('git', ['init', '-q', p], { windowsHide: true });
+  const dir = path.join(p, '.harness/releases/hornbook-1');
+  writeJson(path.join(p, '.harness/active.json'), { release: 'hornbook-1', history: [] });
+  writeJson(path.join(dir, 'release.json'), { agents: [], tools: {} });
+  const exclude = path.join(p, '.git/info/exclude');
+  const user = '# user line\n';
+  writeFile(exclude, `${user}# >>> dev-harness excludes\n**/.harness/local.json\n# <<< dev-harness excludes\n# >>> hornbook excludes\n**/.harness/local.json\n# <<< hornbook excludes\n`);
+  syncLocal(p);
+  uninstall(p);
+  assert.equal(fs.readFileSync(exclude, 'utf8'), user);
+});
+
 test('user-owned instructions and tracked config stay unchanged and report the skip', () => {
   const p = path.join(TEST_TMP, 'owned');
   fs.mkdirSync(p);

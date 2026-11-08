@@ -170,10 +170,14 @@ export function simulateTree(actions, limits, final = true) {
 // interface never starts a process and cannot enable live execution.
 export function createStubTree(limits) {
   const actions = [];
+  const interrupted = Symbol('stub tree stopped');
+  let depth = 0;
   return {
     observe(action) {
       actions.push(action);
-      return simulateTree(actions, limits);
+      const result = simulateTree(actions, limits);
+      if (depth && result.stopped) throw interrupted;
+      return result;
     },
     launch(launch, execute) {
       const action = { ...launch, type: 'launch' };
@@ -181,7 +185,11 @@ export function createStubTree(limits) {
       if (before.stopped) return false;
       actions.push(action);
       const after = simulateTree(actions, limits, false);
-      if (after.stopped || after.launches.length !== before.launches.length + 1) return false;
+      if (after.stopped || after.launches.length !== before.launches.length + 1) {
+        if (depth && after.stopped) throw interrupted;
+        return false;
+      }
+      depth++;
       try {
         if (Object.prototype.toString.call(execute) === '[object AsyncFunction]') throw new Error('async stub');
         const value = execute(after.allowances.find(item => item.id === action.id) ?? null);
@@ -190,9 +198,12 @@ export function createStubTree(limits) {
           throw new Error('thenable stub');
         }
         return true;
-      } catch {
-        actions.push({ type: 'coverage_lost' });
+      } catch (error) {
+        if (error !== interrupted) actions.push({ type: 'coverage_lost' });
+        if (depth > 1) throw interrupted;
         return false;
+      } finally {
+        depth--;
       }
     },
     result() { return simulateTree(actions, limits); },

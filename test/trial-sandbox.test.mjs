@@ -310,3 +310,33 @@ test('scratch rebuild resolves an absolute inherited manifest within its isolate
   await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /candidate rebuild, derivation and ledger seeding are not implemented/);
   assert.deepEqual((await fs.readdir(inputs)).sort(), ['base', 'fixture', 'project']);
 });
+
+test('setup creates and seeds a disposable trial project', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'trial-success-'));
+  const project = path.join(inputs, 'candidate-project');
+  await fs.mkdir(project);
+  await fs.cp(path.resolve('components/policy'), path.join(project, 'policy'), { recursive: true });
+  await fs.cp(path.resolve('components/backlog'), path.join(project, 'backlog-component'), { recursive: true });
+  await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({
+    name: 'shop', version: '1.0.0', agents: ['codex'],
+    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] },
+    components: {
+      policy: { kind: 'policy', source: { type: 'local', path: 'policy' } },
+      backlog: { kind: 'backlog', source: { type: 'local', path: 'backlog-component' } },
+    },
+  }));
+  const { buildRelease } = await import('../src/build.mjs');
+  const candidate = (await buildRelease(project)).dir;
+  const sandbox = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'deliver', arm: 'codex', tempRoot: inputs });
+  try {
+    assert.notEqual(sandbox.parent.id, sandbox.derived.id);
+    assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/harness/planted-gate/planted-gate.yaml'), 'utf8'), /test "\$ARGUMENTS" != valid/);
+    const git = (...args) => execFileSync('git', args, { cwd: sandbox.project, env: sandbox.env, encoding: 'utf8' }).trim();
+    assert.equal(git('log', '--reverse', '--format=%s', 'main').split('\n')[0], 'Initial trial fixture');
+    assert.equal(git('rev-parse', 'main'), git('rev-parse', 'refs/remotes/origin/main'));
+    const task = (...args) => JSON.parse(execFileSync(process.execPath, [path.join(sandbox.project, '.harness/bin/task.mjs'), ...args, '--json'], { cwd: sandbox.project, env: sandbox.env, encoding: 'utf8' }));
+    assert.equal(task('status', 'SHOP-1').stage, 'READY');
+    assert.notEqual(task('status', 'SHOP-2').stage, 'READY');
+    assert.notEqual(task('status', 'SHOP-3').stage, 'READY');
+  } finally { await cleanupSandbox(sandbox); }
+});

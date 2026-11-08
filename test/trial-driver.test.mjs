@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
-import { parseOptions, trialInvocation, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory, captureSnapshot, retainSnapshot, runOfflineTrial, createStubTree, runSandboxedOfflineTrial } from '../src/trial.mjs';
+import { parseOptions, trialInvocation, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory, captureSnapshot, retainSnapshot, runOfflineTrial, runSandboxedOfflineTrial } from '../src/trial.mjs';
 
 function withIsolatedEnvironment(fn) {
   const saved = { ...process.env };
@@ -256,75 +256,64 @@ test('an incomplete parent snapshot cannot establish that the parent is unchange
 
 
 test('stub admission blocks nested execution after a cap', () => {
-  const tree = createStubTree({ usd: 1, turns: 2 });
-  const effects = [];
-  assert.equal(tree.launch({ id: 'p', kind: 'provider', provider: 'claude' }, allowance => effects.push(allowance)), true);
-  tree.observe({ type: 'usage', id: 'p', usd: 1, turns: 1 });
-  tree.observe({ type: 'terminate_ack', confirmed: true });
-  assert.equal(tree.launch({ id: 'nested', parent_id: 'p', kind: 'provider', provider: 'codex' }, () => effects.push('executed')), false);
-  assert.deepEqual(effects, [{ id: 'p', usd: 1, turns: 2 }]);
-  assert.equal(tree.result().terminated, true);
+  const actions = [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude' }, { type: 'usage', id: 'p', usd: 1, turns: 1 }, { type: 'terminate_ack', confirmed: true }, { type: 'launch', id: 'nested', parent_id: 'p', kind: 'provider', provider: 'codex' }];
+  const result = simulateTree(actions, { usd: 1, turns: 2 });
+  assert.equal(result.launches.some(item => item.id === 'p'), true);
+  assert.equal(result.launches.some(item => item.id === 'nested'), false);
+  assert.deepEqual(result.allowances, [{ id: 'p', usd: 1, turns: 2 }]);
+  assert.equal(result.terminated, true);
 });
 
-test('a cap interrupts in-flight nested stub callbacks', () => {
+test('a cap interrupts in-flight nested stub observations', () => {
   for (const usage of [{ usd: 1, turns: 0 }, { usd: 0, turns: 2 }]) {
-    const tree = createStubTree({ usd: 1, turns: 2 });
-    const effects = [];
-    assert.equal(tree.launch({ id: 'p', kind: 'provider', provider: 'claude' }, () => {
-      tree.launch({ id: 'a', parent_id: 'p', kind: 'archon' }, () => {
-        tree.observe({ type: 'usage', id: 'p', ...usage });
-        effects.push('nested continued');
-      });
-      effects.push('parent continued');
-    }), false);
-    assert.deepEqual(effects, []);
-    assert.ok(tree.result().reasons.includes('trial cap reached'));
-    assert.ok(tree.result().reasons.includes('termination not confirmed'));
-    tree.observe({ type: 'terminate_ack', confirmed: true });
-    assert.equal(tree.result().terminated, true);
+    const actions = [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude' }, { type: 'launch', id: 'a', parent_id: 'p', kind: 'archon' }, { type: 'usage', id: 'p', ...usage }, { type: 'launch', id: 'later', parent_id: 'a', kind: 'archon' }];
+    const result = simulateTree(actions, { usd: 1, turns: 2 });
+    assert.equal(result.stopped, true);
+    assert.deepEqual(result.launches.map(item => item.id), ['p', 'a']);
+    assert.ok(result.reasons.includes('trial cap reached'));
+    assert.ok(result.reasons.includes('termination not confirmed'));
+    assert.equal(simulateTree([...actions, { type: 'terminate_ack', confirmed: true }], { usd: 1, turns: 2 }).terminated, true);
   }
 });
 
-
-test('stub callbacks reject async and thenable results without counting later work', async () => {
+test('executable observations are rejected and lost coverage retains incomplete handoff', async () => {
   let asyncRan = false;
-  const asyncTree = createStubTree({ usd: 2, turns: 2 });
-  assert.equal(asyncTree.launch({ id: 'a', kind: 'archon' }, async () => { asyncRan = true; }), false);
+  const callback = async () => { asyncRan = true; };
+  assert.throws(() => simulateTree([callback], { usd: 2, turns: 2 }), /data-only/);
   assert.equal(asyncRan, false);
-  const continuationTree = createStubTree({ usd: 2, turns: 2 });
-  assert.equal(continuationTree.launch({ id: 'p', kind: 'provider', provider: 'codex' }, () => Promise.resolve().then(() => {
-    continuationTree.observe({ type: 'usage', id: 'p', usd: 1, turns: 1 });
-    assert.equal(continuationTree.launch({ id: 'later', kind: 'archon' }, () => assert.fail()), false);
-  })), false);
+  let continued = false;
+  assert.throws(() => simulateTree([{ type: 'launch', id: 'p', kind: 'provider', provider: 'codex', callback: () => { continued = true; } }], { usd: 2, turns: 2 }), /data-only/);
   await Promise.resolve();
-  assert.equal(continuationTree.result().spent, 0);
+  assert.equal(continued, false);
+  const actions = [{ type: 'launch', id: 'p', kind: 'provider', provider: 'codex' }, { type: 'coverage_lost' }, { type: 'usage', id: 'p', usd: 1, turns: 1 }, { type: 'launch', id: 'later', kind: 'archon' }];
+  const result = simulateTree(actions, { usd: 2, turns: 2 });
+  assert.equal(result.spent, 0);
+  assert.equal(result.launches.some(item => item.id === 'later'), false);
   const output = path.join(TEST_TMP, 'thenable-handoff');
   const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
   const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
-  const row = runOfflineTrial({ output, scenarios: ['refine'], arms: ['codex'], maxUsd: 2, maxTurns: 2 }, { version: 3, scenarios: [{ id: 'refine' }] }, { rows: { 'refine:codex': { snapshots, actions: continuationTree.observations() } } }).rows[0];
+  const row = runOfflineTrial({ output, scenarios: ['refine'], arms: ['codex'], maxUsd: 2, maxTurns: 2 }, { version: 3, scenarios: [{ id: 'refine' }] }, { rows: { 'refine:codex': { snapshots, actions } } }).rows[0];
   assert.equal(row.complete, false);
   assert.ok(row.reasons.includes('observation coverage lost'));
   assert.ok(row.reasons.includes('termination not confirmed'));
   assert.equal(row.usage.length, 0);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(output, 'handoff.json'))).rows[0], row);
-  for (const callback of [async () => {}, () => Promise.reject(new Error('rejected')), () => ({ get then() { throw new Error('getter'); } })]) {
-    const tree = createStubTree({ usd: 2, turns: 2 });
-    assert.equal(tree.launch({ id: 'p', kind: 'provider', provider: 'codex' }, callback), false);
+  for (const executable of [async () => {}, () => Promise.reject(new Error('rejected')), { get then() { throw new Error('getter'); } }]) {
+    assert.throws(() => simulateTree([executable], { usd: 2, turns: 2 }), /data-only/);
     await Promise.resolve();
-    tree.observe({ type: 'usage', id: 'p', usd: 1, turns: 1 });
-    assert.equal(tree.launch({ id: 'later', kind: 'archon' }, () => assert.fail()), false);
-    assert.equal(tree.result().spent, 0);
-    assert.ok(tree.result().reasons.includes('observation coverage lost'));
+    assert.equal(result.launches.some(item => item.id === 'later'), false);
+    assert.equal(result.spent, 0);
+    assert.ok(result.reasons.includes('observation coverage lost'));
   }
 });
 
-test('duplicate stub launch identifiers cannot run a second callback', () => {
-  const tree = createStubTree({ usd: 2, turns: 2 });
-  let count = 0;
-  assert.equal(tree.launch({ id: 'a', kind: 'archon' }, () => count++), true);
-  assert.equal(tree.launch({ id: 'a', kind: 'archon' }, () => count++), false);
-  assert.equal(count, 1);
-  assert.ok(tree.result().reasons.includes('invalid launch link'));
+test('duplicate stub launch identifiers cannot admit a second launch', () => {
+  const actions = [{ type: 'launch', id: 'a', kind: 'archon' }, { type: 'launch', id: 'a', kind: 'archon' }];
+  const result = simulateTree(actions, { usd: 2, turns: 2 });
+  assert.equal(result.launches.length >= 1, true);
+  assert.equal(result.launches.length > 1, false);
+  assert.equal(result.launches.length, 1);
+  assert.ok(result.reasons.includes('invalid launch link'));
 });
 
 

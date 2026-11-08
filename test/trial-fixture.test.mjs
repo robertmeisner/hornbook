@@ -24,6 +24,8 @@ test('scenario contract maps distinct tasks and evidence', () => {
     for (const rule of [s.evidenceRules.paths.evidence, s.evidenceRules.paths.pass]) {
       assert.match(rule, /hb\/backlog is exempt from the task branch restriction and may advance only for the task record and receipts permitted by allowedLedger/);
       assert.match(rule, /compare the pre-arm and post-arm task branch trees against allowedPaths/);
+      assert.match(rule, /newly created.*recorded main\/claim baseline/);
+      assert.match(rule, /remains absent.*no task branch changes/);
       assert.match(rule, /unrelated branch changes are forbidden/);
     }
   }

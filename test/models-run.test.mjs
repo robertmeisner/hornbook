@@ -38,6 +38,16 @@ test('hb tools registers each provider the release uses once, or the harness.jso
   assert.deepEqual(await calls({ provider: 'claude' }), ['provider add claude']);
 });
 
+test('reports each successful provider before a later registration fails', async () => {
+  const { p } = setup({ provider: 'claude', providers: ['claude', 'codex'] });
+  const recorded = [];
+  await assert.rejects(installTools(p, {
+    exec: (_bin, args) => { if (args[2] === 'codex') throw new Error('registration failed'); },
+    onProvider: (provider) => recorded.push(provider),
+  }), /registration failed/);
+  assert.deepEqual(recorded, ['claude']);
+});
+
 const bound = (provider, requested, resolved = null) => ({
   binding: { provider, model: { requested, resolved: { source: 'x', value: resolved } }, effort: 'high' },
   spend: { tokens: { source: 'x', value: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0 } } },

@@ -94,7 +94,7 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     const log = progress();
     const sig = new EventEmitter();
     const started = Date.now();
-    const wait = waitRun(p, UUID, 'claude:wait', { signals: sig, ...FAST, say: log.say });
+    const wait = waitRun(p, UUID, 'claude:wait', { signals: sig, ...FAST, readMs: 500, say: log.say });
     await log.next(/status not read/);
     sig.emit('SIGINT');
     const r = await wait;

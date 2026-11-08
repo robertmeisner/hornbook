@@ -167,6 +167,7 @@ describe('hb task brief: the backlog part', () => {
     const b = briefJson(project);
     assert.deepEqual(b.plan, { claim: ['DH-1', 'DH-3', 'DH-5', 'DH-6', 'DH-7'], parallel: ['DH-1', 'DH-3', 'DH-6', 'DH-7'], refine: ['DH-8'] });
     assert.match(b.text, /(?:^|\n)plan\n {2}claim DH-1, DH-3, DH-5, DH-6, DH-7\n {2}parallel DH-1, DH-3, DH-6, DH-7\n {2}refine DH-8/);
+    assert.ok(b.short.includes('plan: 6 — claim DH-1, DH-3, DH-5, DH-6, DH-7; parallel DH-1, DH-3, DH-6, DH-7; refine DH-8'));
   });
 
   test('the plan refines the first five refining tasks and stops there', () => {
@@ -336,18 +337,20 @@ describe('hb brief: the whole project', () => {
       runRow('run-a1', { user_message: 'Backlog task DH-1', status: 'running', current_step_name: 'step', started_at: NOW }),
     ]) });
     assert.deepEqual(first.changed, { first: true });
+    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
     task(project, ['new', 'Second task'], { as: 'claude:coord' });
     const second = brief(project, { fetch: false, now: LATER, archon: archon([
       runRow('run-a1', { user_message: 'Backlog task DH-1', status: 'completed' }),
       runRow('run-b2', { user_message: 'Backlog task DH-2', status: 'pending', started_at: LATER }),
     ]) });
-    assert.equal(second.changed.commits.length, 1);
+    assert.equal(second.changed.commits.length, 2);
     assert.match(second.changed.commits[0], /^[0-9a-f]+ New DH-2$/);
-    assert.deepEqual(second.changed.stages, [{ task: 'DH-2', from: null, to: 'IDEA' }]);
+    assert.deepEqual(second.changed.stages, [{ task: 'DH-1', from: 'READY', to: 'IMPLEMENTING' }, { task: 'DH-2', from: null, to: 'IDEA' }]);
+    assert.match(briefText(second), /DH-1 READY → IMPLEMENTING/);
     assert.deepEqual(second.changed.started, [{ run: 'run-b2', status: 'pending' }]);
     assert.deepEqual(second.changed.ended, [{ run: 'run-a1', status: 'completed' }]);
     const text = briefText(second);
-    assert.match(text, /changed\n {2}ledger [0-9a-f]+ New DH-2\n {2}new DH-2 IDEA\n {2}run run-b2 started\n {2}run run-a1 ended completed/);
+    assert.match(text, /new DH-2 IDEA\n {2}run run-b2 started\n {2}run run-a1 ended completed/);
   });
 
   test('without fetching, the backlog part reads the ledger ref already known; fetching reads origin', () => {
@@ -447,6 +450,17 @@ describe('hb brief: the whole project', () => {
     assert.ok(!briefText(result).includes('run-adj-none'));
   });
 
+  test('a DONE task with a claim and passing run is excluded even when its branch is missing', () => {
+    const { project } = fixtures.claimed();
+    advance(project, 'DH-1', 'DONE');
+    git(project, 'update-ref', '-d', 'refs/remotes/origin/hb/task/DH-1');
+    const result = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+    assert.equal(result.backlog.stages.DONE, 1);
+    assert.deepEqual(result.backlog.claims, []);
+    assert.deepEqual(result.staleBranches, []);
+    assert.deepEqual(result.runs.toRecord, []);
+  });
+
   test('a passing run whose head is missing from origin is named for its task branch', () => {
     const { project } = fixtures.claimed();
     const head = git(project, 'rev-parse', 'origin/main');
@@ -543,6 +557,25 @@ describe('hb brief: the session start hook and the printed rules', () => {
     assert.equal(runHook(hookScript(), project), `POLICY TEXT\n${short}\n${CAP}`);
   });
 
+  test('a large real backlog retains next, plan and decisions in the hook', () => {
+    const { project } = fixtures.plan();
+    const b = briefJson(project);
+    assert.ok(b.text.split('\n').length > 25);
+    const output = runHook(hookScript(), project);
+    for (const part of ['next:', 'plan:', 'decisions:']) assert.ok(output.split('\n').some((line) => line.startsWith(part)));
+  });
+
+  test('CLI succeeds with Archon absent', () => {
+    const { project } = fixtures.ready();
+    const result = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'brief', '--project', project, '--no-fetch', '--json'], {
+      encoding: 'utf8', env: { ...process.env, HOME: tmp(), ARCHON_HOME: tmp() },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const data = JSON.parse(result.stdout);
+    assert.match(JSON.stringify(data.runs), /unavailable/i);
+    assert.equal(data.backlog.stages.READY, 1);
+  });
+
   test('the short form is capped at 25 lines', () => {
     const lines = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
     const project = stubProject(`process.stdout.write(${JSON.stringify(`${lines.join('\n')}\n`)});`);
@@ -565,6 +598,21 @@ describe('hb brief: the session start hook and the printed rules', () => {
     const refused = run(project, ['claim', 'DH-1'], { as: 'human:robert' });
     assert.equal(refused.status, 1);
     assert.ok(refused.stderr.endsWith(`${POINTER}\n`), refused.stderr);
+    const claimed = fixtures.claimed().project;
+    const plan = fixtures.plan().project;
+    const refining = fixtures.refining().project;
+    const empty = fixtures.empty().project;
+    for (const [p, args, actor, reason] of [
+      [claimed, ['claim', 'DH-1'], 'codex:w2', /claimed by/],
+      [plan, ['claim', 'DH-5'], 'codex:w2', /overlap/],
+      [refining, ['claim', 'DH-1'], 'codex:w2', /not READY/],
+      [empty, ['next'], 'codex:w2', /no task is available/],
+    ]) {
+      const result = run(p, args, { as: actor });
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, reason);
+      assert.ok(result.stderr.endsWith(`${POINTER}\n`), result.stderr);
+    }
     const missing = run(project, ['show', 'DH-404']);
     assert.equal(missing.status, 1);
     assert.equal(missing.stderr, 'task: no task DH-404\n');

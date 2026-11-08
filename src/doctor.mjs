@@ -125,9 +125,8 @@ export function codexHookStatus(project, entries, env = process.env, home = user
   catch (e) { return e.code === 'ENOENT' ? 'project hook (needs /hooks trust)' : 'project hook (trust state unknown)'; }
   // Python's standard TOML parser validates the entire config before any approval is used.
   const args = ['-c', "import sys,json,tomllib; print(json.dumps(tomllib.loads(sys.stdin.read()), default=str))"];
-  const options = { input: config, encoding: 'utf8', windowsHide: true };
-  let parser = spawnSync(process.platform === 'win32' ? 'python' : 'python3', args, options);
-  if (parser.error && process.platform !== 'win32') parser = spawnSync('/usr/bin/python3', args, options);
+  let parser = spawnSync(process.platform === 'win32' ? 'python' : 'python3', args, { input: config, encoding: 'utf8', windowsHide: true });
+  if (parser.error && process.platform !== 'win32') parser = spawnSync('/usr/bin/python3', args, { input: config, encoding: 'utf8', windowsHide: true });
   let state;
   try {
     if (parser.status !== 0) throw new Error();

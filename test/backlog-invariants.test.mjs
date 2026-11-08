@@ -2,7 +2,7 @@
 // Set HB_PROP_SEED to replay or explore other seeds; a failure names the seed, the sequence and its steps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { commitOnTaskBranch, fixtures, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, commitOnTaskBranch, fixtures, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { parseTask, renderTask, taskVersion } from '../components/backlog/lib/format.mjs';
 import { buildModel, countedReceipts, deriveTask, guardInput, stageGuard } from '../components/backlog/lib/state.mjs';
 
@@ -266,4 +266,30 @@ test('blocked run and recheck without a range leave a route to DONE', () => {
   task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(dir, 'blocked-verify.json', { integrated, integration: 'main', range: { base, head: integrated }, reviewedHead: head, checks: [] })], { as: 'claude:coord' });
   task(project, ['accept', 'DH-1', '--channel', 'test'], { as: 'human:robert' });
   assert.equal(status().stage, 'DONE');
+});
+
+
+test('rejection to REFINING can be delivered again', () => {
+  const { project } = fixtures.claimed();
+  const dir = tmp();
+  advance(project, 'DH-1', 'DONE');
+  task(project, ['reject', 'DH-1', '--to', 'REFINING', '--reason', 'start again', '--channel', 'test'], { as: 'human:robert' });
+  task(project, ['record', 'DH-1', 'draft', '--file', writeJsonFile(dir, 'draft.json', {})], { as: 'claude:coord' });
+  task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(dir, 'grill.json', { findings: [] })], { as: 'claude:reviewer' });
+  task(project, ['ready', 'DH-1', '--channel', 'test'], { as: 'human:robert' });
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  commitOnTaskBranch(project, 'DH-1', 'src/reopened.txt');
+  advance(project, 'DH-1', 'VERIFY');
+  const before = task(project, ['status', 'DH-1', '--json']);
+  const head = git(project, 'rev-parse', 'origin/hb/task/DH-1');
+  git(project, 'checkout', '-q', 'main');
+  git(project, 'merge', '-q', '--squash', 'origin/hb/task/DH-1');
+  git(project, 'commit', '-qm', 'integrate again');
+  git(project, 'push', '-q', 'origin', 'main');
+  const integrated = git(project, 'rev-parse', 'HEAD');
+  task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(dir, 'v.json', { integrated, integration: 'main', range: { base: before.batchBaseline, head: integrated }, reviewedHead: head, checks: [] })], { as: 'claude:coord' });
+  const after = task(project, ['status', 'DH-1', '--json']);
+  assert.equal(after.stage, 'ACCEPTANCE', JSON.stringify(after.gates));
+  task(project, ['accept', 'DH-1', '--channel', 'test'], { as: 'human:robert' });
+  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'DONE');
 });

@@ -77,3 +77,10 @@ for (const doc of DOCS) {
     assert.doesNotMatch(text, /gate\.mjs commits "origin\//, `${doc} does not pass an origin ref to the commits check`);
   });
 }
+
+test('review output can identify individual finding coverage', () => {
+  const review = node(YAML, 'review');
+  assert.match(review, /coverage:\s*\n\s*type: array/);
+  assert.match(review, /result: \{ type: string, enum: \[resolved, unresolved\] \}/);
+  assert.match(review, /required: \[receipt, finding, result\]/);
+});

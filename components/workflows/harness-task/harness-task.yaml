@@ -123,6 +123,16 @@ nodes:
                     text: { type: string }
                   required: [id, severity, text]
                   additionalProperties: false
+              coverage:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    receipt: { type: string }
+                    finding: { type: string }
+                    result: { type: string, enum: [resolved, unresolved] }
+                  required: [receipt, finding, result]
+                  additionalProperties: false
             required: [verdict, findings]
             additionalProperties: false
           prompt: |

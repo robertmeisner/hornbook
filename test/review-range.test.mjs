@@ -59,12 +59,12 @@ test('the first review walks the merges since the batch baseline with --remerge-
   assert.match(first, /do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes\./);
   assert.match(first, /A re-review that continues this session does not repeat the merge walk\./);
   assert.doesNotMatch(again, /--remerge-diff|rev-list|merge walk/);
-  assert.match(again, /give the verdict on the whole change at HEAD within the review range/);
+  assert.match(again, /review only the new commits for blocker defects they introduce/);
 });
 
 test('a review with no range, or one that cannot read its range or walk, is never an approval', () => {
   assert.match(first, /If the message names no review range, review the diff against the merge base with \$BASE_BRANCH and read no merges\./);
-  assert.match(first, /If a range or the merge walk cannot be read \(the message names no batch baseline, or git rejects a command\), the verdict cannot be approve: give verdict changes with a should finding that says what could not be read\./);
+  assert.match(first, /If a range or the merge walk cannot be read \(the message names no batch baseline, or git rejects a command\), the verdict cannot be approve: give verdict changes with a blocker finding that says what could not be read, because the change was not seen\./);
 });
 
 test('the fix reads the range and limits repairs to missing task behaviour or merge defects', () => {

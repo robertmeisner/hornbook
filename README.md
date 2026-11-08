@@ -109,6 +109,8 @@ To re-resolve each component to its pin, build, validate and activate in one ste
 hb upgrade
 ```
 
+Before installing a candidate, `hb upgrade` compares every task and its derived stage in one frozen backlog snapshot using both releases’ readers. A missing or incompatible reader, unreadable task, or changed stage refuses the upgrade and restores the manifest and lock; an existing ledger requires an active reader. A project without a ledger can install its first release.
+
 The same steps one by one:
 
 ```bash

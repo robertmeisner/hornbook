@@ -493,3 +493,31 @@ test('hb upgrade sees harness.json edits and restores the files after a failed v
   assert.equal(passed.activated, true);
   assert.equal((await upgrade(p, { validate: () => { throw new Error('must not validate'); } })).upToDate, true);
 });
+
+test('upgrade checks an existing ledger with both release readers and restores files on refusal', async () => {
+  const { upgrade } = await import('../src/upgrade.mjs');
+  const { readActive } = await import('../src/project.mjs');
+  const p = gitProject();
+  fs.copyFileSync(path.join(builder(), 'harness.json'), path.join(p, 'harness.json'));
+  const first = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p, ['new', 'A task'], { as: 'claude:coord' });
+  const m = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+  m.policy = { append: ['A changed policy.'] };
+  writeJson(path.join(p, 'harness.json'), m);
+  const second = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  assert.equal(second.activated, true);
+  assert.equal(second.previous, first.release);
+  const changed = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+  changed.policy.append.push('Another change.');
+  writeJson(path.join(p, 'harness.json'), changed);
+  const before = fs.readFileSync(path.join(p, 'harness.json'));
+  const lock = fs.readFileSync(path.join(p, 'harness.lock.json'));
+  const activeFile = path.join(p, '.harness/active.json');
+  const active = readActive(p);
+  writeJson(activeFile, { ...active, release: null });
+  await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), /existing backlog has no active reader/);
+  assert.equal(readActive(p).release, null);
+  assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before);
+  assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock);
+});

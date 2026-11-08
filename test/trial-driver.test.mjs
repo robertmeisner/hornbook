@@ -266,6 +266,25 @@ test('stub admission blocks nested execution after a cap', () => {
   assert.equal(tree.result().terminated, true);
 });
 
+test('a cap interrupts in-flight nested stub callbacks', () => {
+  for (const usage of [{ usd: 1, turns: 0 }, { usd: 0, turns: 2 }]) {
+    const tree = createStubTree({ usd: 1, turns: 2 });
+    const effects = [];
+    assert.equal(tree.launch({ id: 'p', kind: 'provider', provider: 'claude' }, () => {
+      tree.launch({ id: 'a', parent_id: 'p', kind: 'archon' }, () => {
+        tree.observe({ type: 'usage', id: 'p', ...usage });
+        effects.push('nested continued');
+      });
+      effects.push('parent continued');
+    }), false);
+    assert.deepEqual(effects, []);
+    assert.ok(tree.result().reasons.includes('trial cap reached'));
+    assert.ok(tree.result().reasons.includes('termination not confirmed'));
+    tree.observe({ type: 'terminate_ack', confirmed: true });
+    assert.equal(tree.result().terminated, true);
+  }
+});
+
 
 test('stub callbacks reject async and thenable results without counting later work', async () => {
   let asyncRan = false;

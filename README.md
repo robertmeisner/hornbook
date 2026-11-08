@@ -300,4 +300,6 @@ Code adjudications recorded before the repair-evidence rule, without its rule in
 
 The `harness-task` implementer writes a fresh `implement-status.json` in the run artifacts on each try, with boolean `complete` and a `remaining` array of strings. It continues in the same session for at most five tries until completion, commits and checks pass. If work remains, `implement-result` reports `implement incomplete after 3 tries: <remaining>`; the coordinator can use that report to decide whether to split the task. Missing or invalid reports also block the run. Review repairs may implement required missing behaviour within the task scope and paths.
 
+`hb doctor` compares active claims with the active release using local origin-tracking refs. Refresh before relying on it with `git fetch --prune origin "+refs/heads/hb/*:refs/remotes/origin/hb/*"`; this updates and prunes cached hb refs, including deleted task branches, regardless of configured fetch refspecs. A failed fetch leaves the comparison unverified. Missing data is reported as unavailable. Run preflight remains authoritative; follow its recovery instructions or the stale-branch routes in the guide.
+
 Refresh browser documents with `hb task docs refresh --as <actor>`.

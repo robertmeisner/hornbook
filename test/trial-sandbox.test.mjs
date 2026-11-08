@@ -82,3 +82,28 @@ test('setup refuses a candidate without its original project manifest', async ()
   await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /original project/);
   assert.deepEqual(await fs.readdir(inputs), ['release']);
 });
+
+test('setup rejects a changed inherited local component', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'local-component-'));
+  const project = path.join(inputs, 'project');
+  const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
+  const component = path.join(inputs, 'component');
+  await fs.mkdir(candidate, { recursive: true });
+  await fs.mkdir(component);
+  await fs.writeFile(path.join(component, 'policy.md'), 'original');
+  const { loadManifest } = await import('../src/manifest.mjs');
+  const { resolveComponent, lockFingerprint } = await import('../src/resolve.mjs');
+  const { treeHash } = await import('../src/util.mjs');
+  const { builderIdentity } = await import('../src/build.mjs');
+  await fs.writeFile(path.join(inputs, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', components: { policy: { kind: 'policy', source: { type: 'local', path: 'component' } } } }));
+  await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({ extends: '../harness.json' }));
+  const manifest = loadManifest(project);
+  const components = { policy: await resolveComponent('policy', manifest.components.policy) };
+  const lock = { components, fingerprint: lockFingerprint(components) };
+  const release = { content: treeHash(candidate), lockFingerprint: lock.fingerprint, builder: builderIdentity() };
+  await fs.writeFile(path.join(candidate, 'release.json'), JSON.stringify(release));
+  await fs.writeFile(path.join(candidate, 'harness.lock.json'), JSON.stringify(lock));
+  await fs.writeFile(path.join(project, 'harness.lock.json'), JSON.stringify(lock));
+  await fs.writeFile(path.join(component, 'policy.md'), 'changed');
+  await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /local component policy does not match/);
+});

@@ -4,7 +4,8 @@ import os from 'node:os';
 import { treeHash, walk, git } from './util.mjs';
 import { builderIdentity } from './build.mjs';
 import { isDeepStrictEqual } from 'node:util';
-import { lockFingerprint } from './resolve.mjs';
+import { lockFingerprint, resolveComponent } from './resolve.mjs';
+import { loadManifest } from './manifest.mjs';
 import { GUIDE_DIR } from './guide.mjs';
 
 /**
@@ -61,6 +62,14 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
       parentLock = JSON.parse(await fs.readFile(path.join(parentProject, 'harness.lock.json'), 'utf8'));
     } catch (error) { throw new Error(`sandbox: candidate project manifest or lock unavailable: ${error.message}`); }
     if (!isDeepStrictEqual(parentLock, lock)) throw new Error('sandbox: candidate project lock mismatch');
+    const manifest = loadManifest(parentProject);
+    for (const [id, component] of Object.entries(manifest.components)) {
+      if (component.source.type !== 'local') continue;
+      const actual = await resolveComponent(id, component);
+      if (!isDeepStrictEqual(actual, lock.components[id])) {
+        throw new Error(`sandbox: local component ${id} does not match candidate lock`);
+      }
+    }
     throw new Error('sandbox: candidate rebuild, derivation and ledger seeding are not implemented');
   } catch (error) {
     try { await fs.rm(root, { recursive: true, force: true }); }

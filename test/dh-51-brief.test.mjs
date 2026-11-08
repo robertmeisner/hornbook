@@ -855,3 +855,25 @@ test('a failed ledger read leaves other changes visible and preserves the previo
   assert.equal(recovered.changed.commits.length, 1);
   assert.match(recovered.changed.commits[0], /ledger change/);
 });
+
+test('a failed ledger comparison is reported and retried from the previous ledger', () => {
+  const { project } = makeProject();
+  const script = path.join(project, '.harness/bin/task.mjs');
+  const before = git(project, 'rev-parse', 'HEAD');
+  const writeTask = (ledger) => fs.writeFileSync(script, `
+    if (process.argv[2] === 'list') console.log(JSON.stringify({ tasks: [] }));
+    else console.log(JSON.stringify({ ledger: '${ledger}', text: 'backlog', runs: [], next: [], claims: [], delegations: [] }));
+  `);
+  writeTask(before);
+  brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+  git(project, 'commit', '--allow-empty', '-qm', 'ledger comparison recovery');
+  const after = git(project, 'rev-parse', 'HEAD');
+  writeTask('missing-ledger');
+  const broken = brief(project, { fetch: false, now: LATER, archon: emptyArchon });
+  assert.match(broken.changed.ledgerUnavailable, /^backlog ledger comparison:/);
+  assert.match(briefText(broken), /changed\nunavailable: backlog ledger comparison:/);
+  writeTask(after);
+  const recovered = brief(project, { fetch: false, now: LATER, archon: emptyArchon });
+  assert.equal(recovered.changed.ledgerUnavailable, undefined);
+  assert.match(recovered.changed.commits[0], /ledger comparison recovery/);
+});

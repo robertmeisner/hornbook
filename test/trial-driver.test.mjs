@@ -115,6 +115,15 @@ test('retained streams omit free text and retain numeric usage for accounting', 
   assert.ok(retainStream('claude', JSON.stringify(event), ['12'], {}).reasons.includes('usage obscured by redaction'));
 });
 
+test('redacted invalid session identifiers cannot retain surrounding prose', () => {
+  for (const key of ['session_id', 'thread_id']) {
+    const retained = retainStream('claude', JSON.stringify({ type: 'result', [key]: 'customer private note XYZ' }), ['XYZ'], {});
+    assert.ok(!retained.output.includes('customer private note'));
+    assert.ok(retained.reasons.includes('required provider evidence obscured by redaction'));
+  }
+});
+
+
 test('malformed retained fields cannot carry nested free-form content', () => {
   for (const event of [
     { type: { text: 'private prose' }, session_id: '00000000-0000-4000-8000-000000000009' },

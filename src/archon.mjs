@@ -1040,6 +1040,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
       claimant: status.claim?.actor.id ?? null, implementers: ['implement', 'fix'].map((n) => `archon:${record.run}:${n}`).concat(Object.keys(record.nodes ?? {}).filter((n) => /^fix-r\d+$/.test(n)).map((n) => `archon:${record.run}:${n}`)),
       ...(delivery ? { delivery } : {}), tokens: record.tokens,
       ...(record.spend && { spend: { usd: record.spend.usd, tokens: record.spend.tokens } }), stopped: record.stopped ?? null });
+    if (record.problems?.some((p) => p.startsWith('review mismatch:') || p.startsWith('review unconfirmed:'))) return { id, batch };
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
     reviews.forEach((r, i) => {
       const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings };
@@ -1085,14 +1086,11 @@ function recordRun(project, record, actor, trustedId) {
   const reviews = readDir(path.join(record.artifacts, 'reviews'));
   let head = wt && exists(wt) ? git(wt, 'rev-parse', 'HEAD').stdout.trim() : null;
   let tree = head ? git(wt, 'rev-parse', `${head}^{tree}`).stdout.trim() : null;
-  if (!head && reviews.length) ({ head, tree } = readJson(path.join(record.artifacts, 'reviews', reviews.at(-1))));
+  if (!head && reviews.length) ({ head, tree } = readJson(path.join(record.artifacts, 'reviews', reviews.at(-1)), null) ?? {});
   const delivery = record.workflow === 'harness-task' && record.status === 'completed' && record.verdict === 'passed'
     ? deliver(project, trustedId, id, status, head) : undefined;
   const { batch } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree, delivery });
   if (!batch) return { skipped: `${record.workflow} records no backlog receipts` };
-  // Review files that do not match Archon's review nodes are not evidence; only the run itself is recorded.
-  const mismatch = record.workflow === 'harness-task' && record.problems.some((p) => p.startsWith('review mismatch:') || p.startsWith('review unconfirmed:'));
-  if (mismatch) batch.receipts = batch.receipts.filter((r) => r.type === 'run');
   const file = path.join(record.artifacts, 'receipts-batch.json');
   writeJsonAtomic(file, batch);
   const written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);

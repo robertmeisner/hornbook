@@ -47,7 +47,7 @@ From [docs/incidents/2026-11-08-builds-stopped-finishing.md](docs/incidents/2026
 1. **Measure outcomes.** A release is judged by real builds, not only by tests and the self-test: track each release's build pass rate, and stop new builds when it falls (DH-248 builds the canary and the alarm).
 2. **An agent that cannot finish stops the line.** When an implementer reports a `coordinator:` item, the task is never relaunched unchanged. The coordinator fixes the task first, and changes the acceptance criteria themselves when they are the problem; implementers treat criteria as binding over notes.
 3. **Gate on defects, not opinions.** Only blocker findings, each citing file:line and how it fails, stop a build. Should and nit findings go to adjudication.
-4. **Small tasks.** Work over 6 acceptance criteria or 6 plan steps is split before READY.
+4. **Small tasks.** Work over 6 acceptance criteria or 6 plan steps is split before READY unless the coordinator records a keep-whole decision with its reason.
 5. **One change at a time, measured.** A change to gates, prompts or review rules is checked on real runs before the next one stacks on it.
 6. **Automation reports failure.** Every retry loop the coordinator runs has a limit and raises an alert; nothing retries silently.
 7. **Re-check behaviour after a model change**, not only the tests.

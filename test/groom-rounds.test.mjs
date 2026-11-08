@@ -509,6 +509,30 @@ const padTo = (chars, sections = BASE.sections, paths = BASE.meta.paths) => ({ .
 const proposalOf = (sections = BASE.sections, paths = BASE.meta.paths) => renderTask({ ...BASE.meta, paths }, sections);
 const SMALL = { description: 'Short.', scope: 'The change.', excluded: 'Nothing else.', acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: '1. Build it', questions: '', notes: '', summary: '' };
 
+test('the independent criteria and plan boundaries reach L at 11, with a recorded keep-whole exception', () => {
+  const prompt = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(prompt, /either acceptance criteria or plan steps reach L or XL by the existing size thresholds \(more than 10 of either\), regardless of character or path size, unless Implementation Notes record a coordinator decision to keep the task whole/);
+  assert.match(prompt, /For smaller tasks retain the split decision and budget rules/);
+  for (const field of ['criteria', 'steps']) {
+    for (const [count, cls] of [[10, 'M'], [11, 'L'], [field === 'criteria' ? 16 : 21, 'XL']]) {
+      const sections = { ...SMALL, acceptance: field === 'criteria' ? Array.from({ length: count }, (_, i) => ({ checked: false, text: `Criterion ${i}` })) : SMALL.acceptance,
+        plan: field === 'steps' ? Array.from({ length: count }, (_, i) => `${i + 1}. Step`).join('\n') : SMALL.plan };
+      const size = sizeOf(sections, ['src/a', 'test/a.test.mjs']);
+      assert.equal(size[field], count);
+      assert.equal(size.class, cls);
+    }
+  }
+  const { cwd, art } = gateDir();
+  const child = draft(art, 1);
+  writeDrafts(art, { '1.md': child });
+  const res = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+  assert.equal(res.status, 0, res.stderr);
+  const saved = fs.readFileSync(path.join(art, 'rounds/1/split/1.md'), 'utf8');
+  assert.deepEqual(proposalProblems(saved), []);
+  assert.deepEqual(parseTask(saved).meta.paths, parseTask(child).meta.paths);
+  assert.match(saved, /^paths: \[/m);
+});
+
 // Saves round 1 through the gate from the given proposal text, with empty grills and the given synthesis findings.
 // The task file is the fixture's unless `task` changes it.
 function roundFrom(text, { budget = 20000, synthesis = [], task } = {}) {
@@ -620,7 +644,7 @@ test('the harness-groom drafter and grills name covering tests and docs in paths
     'search the test folder for the functions, modules, messages, configuration, workflow prompts, CLI options and output the plan changes',
     'a matching test that needs no change stays out.',
     'When the change is visible to people, also include docs/guide.md and README.md.',
-    'more than 6 acceptance criteria or more than 6 plan steps, unless the task\'s notes record a coordinator decision to keep it whole.',
+    'more than 10 of either), regardless of character or path size, unless Implementation Notes record a coordinator decision to keep the task whole.',
     'If the task cannot fit, or the split rule above applies, split it:',
     'every front-matter list written inline',
   ]) assert.ok(draftPrompt.includes(s), s);

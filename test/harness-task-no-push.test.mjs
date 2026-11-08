@@ -36,9 +36,11 @@ test('the implement and fix prompts say never to push, and keep the rule against
   assert.equal(lastLine(fix), FIX_LAST);
 });
 
-test('the four commit checks count from the run\'s artifacts folder, never from origin\'s task branch', () => {
+test('commit checks count from the run\'s artifacts folder, never from origin\'s task branch', () => {
   const lines = YAML.split('\n').filter((l) => l.includes('gate.mjs commits'));
-  assert.equal(lines.length, 4, lines.join('\n'));
+  assert.equal(lines.length, 3, lines.join('\n'));
+  assert.match(read('components/workflows/.shared/gate.mjs'), /\[process\.argv\[1\], gate, outDir/);
+  assert.match(read('components/workflows/.shared/gate.mjs'), /for \(const gate of \['commits', 'checks'\]\)/);
   for (const line of lines) {
     assert.ok(line.includes('gate.mjs commits "$ARTIFACTS_DIR"'), line);
     assert.doesNotMatch(line, /origin\//, line);

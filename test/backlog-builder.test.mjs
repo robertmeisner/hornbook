@@ -8,7 +8,7 @@ import test from 'node:test';
 import { buildRelease, checkGateRules, checkSessionRules, expandRounds } from '../src/build.mjs';
 import { install, rollback, uninstall, verify } from '../src/project.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
-import { task } from './backlog-helpers.mjs';
+import { advance, makeReady, refine, task } from './backlog-helpers.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -502,6 +502,11 @@ test('upgrade checks an existing ledger with both release readers and restores f
   const first = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
   task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
   task(p, ['new', 'A task'], { as: 'claude:coord' });
+  refine(p, 'DH-1', 'claude:coord');
+  makeReady(p, 'DH-1');
+  task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+  advance(p, 'DH-1', 'REVIEW');
+  assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'REVIEW');
   const m = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
   m.policy = { append: ['A changed policy.'] };
   writeJson(path.join(p, 'harness.json'), m);

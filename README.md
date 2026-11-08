@@ -282,3 +282,5 @@ Outside the project, the harness uses these locations:
 | `~/.archon` | Archon's database, providers and run artifacts |
 
 Archon's Codex provider also adds a `trust_level` entry for each project to `~/.codex/config.toml`. The harness does not change any other agent settings.
+
+`hb doctor` reports `codex: no hook` when the recorded RTK command is absent from the project hook file. A `hook state unknown` result means the file could not be read or interpreted. An installed hook reports `project hook (trusted)` when its recorded approval matches, or `project hook (needs /hooks trust)` when approval is absent or outdated. `project hook (trust state unknown)` means approval could not be determined; it does not establish whether the hook was approved. Reading approval requires Python 3.11 or later with its standard TOML parser; if it is unavailable, the trust state is unknown. Trust the project and review its hooks with `/hooks` in Codex.

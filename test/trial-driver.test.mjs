@@ -36,6 +36,16 @@ test('redacts credential fields and supplied multiline secrets', () => {
 });
 
 
+test('redacts environment values regardless of variable name', () => {
+  const secret = 'private-value\nsecond-line';
+  const env = { ORDINARY_SETTING: secret };
+  assert.equal(redactEvidence({ text: `before ${secret} after` }, [], env).text, 'before [REDACTED]\n after');
+  const stream = retainStream('claude', JSON.stringify({ type: 'result', session_id: secret, usage: { input_tokens: 1, output_tokens: 2 }, total_cost_usd: 0.1 }), [], env);
+  assert.ok(!stream.output.includes('private-value'));
+  assert.ok(stream.reasons.includes('required provider evidence obscured by redaction'));
+});
+
+
 test('offline observations serialize paid work and stop at a trial cap', () => {
   const result = simulateTree([
     { type: 'launch', id: 'a', kind: 'provider', provider: 'claude' },

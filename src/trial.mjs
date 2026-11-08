@@ -56,7 +56,7 @@ export function retainSnapshot(snapshot, secrets = [], env = process.env) {
 const credentialKey = /authorization|token|password|secret|api[_-]?key|cookie/i;
 
 export function redactEvidence(value, secrets = [], env = process.env) {
-  const sensitive = [...secrets, ...Object.entries(env).filter(([key]) => credentialKey.test(key)).map(([, value]) => value)]
+  const sensitive = [...secrets, ...Object.values(env)]
     .filter(value => typeof value === 'string' && value.length).sort((a, b) => b.length - a.length);
   const placeholder = match => '[REDACTED]' + '\n'.repeat((match.match(/\n/g) ?? []).length);
   const redact = text => {
@@ -221,7 +221,7 @@ export function runOfflineTrial(options, data, fixtures) {
   fs.mkdirSync(options.output, { recursive: false });
   const handoff = { schema_version: 1, scenario_data_version: String(data.version), scenarios: options.scenarios, arms: options.arms, rows: [] };
   let usd = options.maxUsd, turns = options.maxTurns, stopped = false;
-  const secrets = fixtures.secrets ?? [], env = fixtures.env ?? {};
+  const secrets = fixtures.secrets ?? [], env = [...Object.values(process.env), ...Object.values(fixtures.env ?? {})];
   for (const scenario of options.scenarios) for (const arm of options.arms) {
     const row = { scenario, arm, actor: `${arm}:shop-arm`, complete: false, reasons: [], parent_changed: null, snapshots: { sandbox_before: null, sandbox_after: null, parent_before: null, parent_after: null }, launches: [], usage: [], runs: [], receipts: [] };
     handoff.rows.push(row);

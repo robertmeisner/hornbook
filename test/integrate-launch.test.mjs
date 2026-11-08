@@ -95,16 +95,18 @@ test('launch pins the task, target, release and checks in a journal and a base b
   assert.equal(bases(p), '');
 });
 
-test('a launch that produced no run is removed; an ambiguous one is kept, reported and blocks the task', () => {
+test('zero or multiple matching runs leave the launch pending and block the task', () => {
   const p = project();
   const a = launch(p);
-  assert.throws(() => settleLaunch(p.dir, a, null, 0), (e) => e.code === 'no-run');
-  assert.deepEqual(journals(p.dir), []);
-  assert.equal(bases(p), '');
-  const b = launch(p);
-  assert.throws(() => settleLaunch(p.dir, b, null, 2), (e) => e.code === 'ambiguous-launch' && e.message.includes(b.file));
-  assert.deepEqual(journals(p.dir).map((x) => [x.j.phase, x.j.refusal.code, x.j.refusal.kind]), [['refused', 'ambiguous-launch', 'hold']]);
+  assert.throws(() => settleLaunch(p.dir, a, null, 0), (e) => e.code === 'ambiguous-launch');
+  assert.equal(journals(p.dir).length, 1);
+  assert.notEqual(bases(p), '');
   assert.equal(code(() => launch(p)), 'run-unfinished');
+  const q = project();
+  const b = launch(q);
+  assert.throws(() => settleLaunch(q.dir, b, null, 2), (e) => e.code === 'ambiguous-launch' && e.message.includes(b.file));
+  assert.deepEqual(journals(q.dir).map((x) => [x.j.phase, x.j.refusal.code, x.j.refusal.kind]), [['refused', 'ambiguous-launch', 'hold']]);
+  assert.equal(code(() => launch(q)), 'run-unfinished');
 });
 
 test('a launch whose Archon child fails to start is removed with its base branch, so it blocks nothing', () => {

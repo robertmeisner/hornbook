@@ -27,7 +27,7 @@ test('a run whose recorded message differs from the pinned one is refused as run
   assert.equal(verifies(p).length, 0);
 });
 
-test('a run Archon names only in its listing is bound by its exact message; a launch with no run leaves nothing', async () => {
+test('a run Archon names only in its listing is bound by its exact message; an empty listing leaves the launch pending', async () => {
   const p = fixture();
   const st = useArchon(p, 'quiet');
   const r = await integrate(p);
@@ -35,9 +35,9 @@ test('a run Archon names only in its listing is bound by its exact message; a la
   assert.deepEqual(journalFiles(p), [`${runs(st)[0].id}.json`]);
   const q = fixture();
   useArchon(q, 'none');
-  assert.equal(await refusal(integrate(q)), 'no-run');
-  assert.deepEqual(journalFiles(q), []);
-  assert.equal(git(q.project, 'branch', '--list', 'hb/integrate-base/*'), '');
+  assert.equal(await refusal(integrate(q)), 'ambiguous-launch');
+  assert.equal(journalFiles(q).length, 1);
+  assert.notEqual(git(q.project, 'branch', '--list', 'hb/integrate-base/*'), '');
 });
 
 test('hb exits non-zero with the refusal code and the journal path', () => {

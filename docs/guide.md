@@ -822,3 +822,5 @@ Grooming proposes a parent and complete inline-list child drafts when criteria o
 Offline stubs use declarative observations; executable callbacks are refused.
 
 Offline evidence represents unverified checkout paths, branch text and other free-form strings by length and SHA-256; launch and record links encode those facts. Provider session IDs and receipt fields must match their declared formats. Prompt text is retained only as length and SHA-256.
+
+For a task-less run, `hb run --wait` and `hb run --check` report the run verdict and record applicable run evidence without looking up a backlog task or writing task receipts. Failed or cancelled runs exit nonzero; run gates still apply.

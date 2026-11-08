@@ -41,7 +41,7 @@ import { makeProject, git, task } from './backlog-helpers.mjs';
     assert.deepEqual(task(project, ['list', '--json']).tasks, before.tasks);
     task(project, ['verify']);
     task(project, ['new', 'Example'], { as: 'test:actor' });
-    assert.equal(fs.readFileSync(path.join(dir, 'doc-1 - Guide.md'), 'utf8'), first);
+    for (const [file, text] of original) assert.equal(fs.readFileSync(path.join(dir, file), 'utf8'), text);
     fs.writeFileSync(path.join(project, 'README.md'), 'changed\n');
     git(project, 'add', 'README.md'); git(project, 'commit', '-qm', 'change');
     const changed = task(project, ['docs', 'refresh', '--now', '2025-01-02T00:00:00Z'], { as: 'test:actor' });

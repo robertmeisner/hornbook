@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { archonJson, checkRun, proposalRouteLine, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { brief, briefText } from '../src/brief.mjs';
-import { launchDetached } from '../src/detach.mjs';
+import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
@@ -49,6 +49,7 @@ const USAGE = `hb <command> [--project dir]
   component set <id> <key> <json>
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
                                         starts in the background and prints its run id (--detach is optional)
+  run --cancel <run-id>                cancel a supervised run and confirm its outcome
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
   run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts;
                                         a run still going is reported as running and nothing is recorded
@@ -98,7 +99,7 @@ const { values: opts, positionals } = parseArgs({
   options: {
     days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
-    detach: { type: 'boolean' }, wait: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
+    detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
   },
 });
@@ -227,6 +228,10 @@ const commands = {
   async run() {
     const actor = opts.as ?? process.env.HB_ACTOR;
     const given = (k) => opts[k] !== undefined;
+    if (opts.cancel !== undefined) {
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'close', 'recover-launch'].some(given)) throw new Error('--cancel takes only a run id');
+      return show(await cancelDetached(project, opts.cancel));
+    }
     // Refusals come before any work: a run is started, checked or waited for, never two of these at once.
     if (opts.detach && ['check', 'wait', 'digest'].some(given)) throw new Error('--detach starts a new run; it goes with neither --check, --wait nor --digest');
     if (opts.wait !== undefined) {

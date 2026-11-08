@@ -237,7 +237,7 @@ For automation, `hb task status APP-1 --json` and `hb run --check <run-id> --as 
 Run-check JSON is one object on stdout; progress and diagnostics remain on stderr. For example, a running check returns `"actionable": { "blockers": [], "next_action": "Check again later: hb run --check ...", "references": [{ "kind": "run", "value": "<run-id>" }] }`. A passed adjudication inspection includes `proposal.text` and `proposal.digest`, and its action gives the digest confirmation command. Confirmation verifies the original proposal bytes, not the JSON text. Checking is not read-only: a finished check can record receipts, deliver a passing claimed task branch, file retrospective suggestions and update the cost record; a running check records nothing, and an adjudication inspection records no decision. JSON retains the same exit codes and delivery and confirmation behavior as the ordinary check.
 
 
-**Stopping a run.** Use the run ID in `hb ui`, or run the pinned Archon binary with `workflow cancel <run-id>`. Interrupting the launcher or a wait does not cancel the run.
+**Stopping a run.** Run `hb run --cancel <run-id>`. The command confirms the supervisor stopped its owned process tree and Archon reported the run cancelled; it exits nonzero when ownership or the outcome cannot be confirmed. Interrupting the launcher or a wait does not cancel the run.
 
 **What a stop ends.** When a spend limit is reached, the supervisor ends its Archon process tree before cancelling the run. On Linux this reaches the process group; on Windows it reaches linked descendants. A process that leaves its group on Linux, or whose parent has exited on Windows, may escape. A supervisor killed by hand can leave Archon running.
 

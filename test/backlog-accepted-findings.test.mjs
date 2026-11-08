@@ -342,6 +342,10 @@ test('buildBatch carries review coverage into its receipt', () => {
     const { batch } = buildBatch({ workflow: 'harness-task', run: 'run1', provenance: { task: 'DH-1' }, nodes: {} },
       { actor: 'claude:coord', artifacts: dir, status: { batchBaseline: 'base' }, head: 'h', tree: 't' });
     assert.deepEqual(batch.receipts[1].coverage, coverage);
+    fs.writeFileSync(path.join(dir, 'reviews/01.json'), JSON.stringify({ n: 1, head: 'h', tree: 't', verdict: 'approve', findings: [], coverage: [] }));
+    const empty = buildBatch({ workflow: 'harness-task', run: 'run1', provenance: { task: 'DH-1' }, nodes: {} },
+      { actor: 'claude:coord', artifacts: dir, status: { batchBaseline: 'base' }, head: 'h', tree: 't' });
+    assert.deepEqual(empty.batch.receipts[1].coverage, []);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

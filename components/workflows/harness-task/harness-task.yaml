@@ -133,14 +133,14 @@ nodes:
                     result: { type: string, enum: [resolved, unresolved] }
                   required: [receipt, finding, result]
                   additionalProperties: false
-            required: [verdict, findings]
+            required: [verdict, findings, coverage]
             additionalProperties: false
           prompt: |
             You did not write this change. Read .archon/workflows/harness/.shared/egm/implementation_readiness.md for review discipline.
 
             Task: $ARGUMENTS
 
-            For each accepted code finding listed in the task, include a coverage entry with its receipt, finding ID and result (resolved or unresolved). Check the repair at this head. For each finding in an earlier round, use receipt `run:$WORKFLOW_ID:review-r<N>` with its actual round number and the finding ID. A resolved result requires a newer descendant of the source head. Report new findings separately.
+            For each accepted code finding listed in the task, include a coverage entry with its receipt, finding ID and result (resolved or unresolved). Check the repair at this head. For each finding in an earlier round, use receipt `run:$WORKFLOW_ID:review-r<N>` with its actual round number and the finding ID. Return coverage: [] only when there are neither accepted code findings nor findings from earlier rounds. A resolved result requires a newer descendant of the source head. Report new findings separately.
 
             If $ARTIFACTS_DIR/reviews/ holds an earlier round's review, this is a re-review: read the latest review file (its `head` and `findings`) and `git diff <its head> HEAD`, recheck each of its findings, review the new commits fully, and give the verdict on the whole change at HEAD within the review range.
 

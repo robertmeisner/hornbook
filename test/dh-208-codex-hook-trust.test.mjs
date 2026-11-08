@@ -116,6 +116,11 @@ test('approval is bound to the hook path, command, and Codex home', () => {
   try { assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)'); }
   finally { if (oldPath === undefined) delete process.env.PATH; else process.env.PATH = oldPath; }
   assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)');
+  for (const field of ['timeout', 'statusMessage', 'additionalContextLimit', 'commandWindows', 'command_windows']) {
+    fs.writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command, [field]: null }] }] } }));
+    assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)', field);
+  }
+  fs.writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command }] }] } }));
   const validConfig = fs.readFileSync(config);
   fs.writeFileSync(config, Buffer.concat([Buffer.from('unrelated = "'), Buffer.from([0xff]), Buffer.from('"\n'), validConfig]));
   assert.equal(codexHookStatus(project, entries, env), 'project hook (trust state unknown)');

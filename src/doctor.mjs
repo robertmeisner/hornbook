@@ -146,12 +146,12 @@ export function codexHookStatus(project, entries, env = process.env, home = user
     const entry = state[key];
     if (entry === undefined) continue;
     const allowed = ['type', 'command', 'commandWindows', 'command_windows', 'timeout', 'async', 'statusMessage', 'additionalContextLimit'];
-    if (Object.keys(handler).some((k) => !allowed.includes(k)) || (handler.timeout !== undefined && (!Number.isSafeInteger(handler.timeout) || handler.timeout < 0)) || (handler.async !== undefined && typeof handler.async !== 'boolean') || (handler.statusMessage !== undefined && typeof handler.statusMessage !== 'string') || (handler.additionalContextLimit !== undefined && (!Number.isSafeInteger(handler.additionalContextLimit) || handler.additionalContextLimit < 0))) { unknown = true; continue; }
+    if (Object.keys(handler).some((k) => !allowed.includes(k)) || (handler.timeout != null && (!Number.isSafeInteger(handler.timeout) || handler.timeout < 0)) || (handler.async !== undefined && typeof handler.async !== 'boolean') || (handler.statusMessage != null && typeof handler.statusMessage !== 'string') || (handler.additionalContextLimit != null && (!Number.isSafeInteger(handler.additionalContextLimit) || handler.additionalContextLimit < 0))) { unknown = true; continue; }
     const command = effectiveCommand(handler);
     if (typeof command !== 'string') { unknown = true; continue; }
     const normalized = { async: handler.async ?? false, command, timeout: Math.max(1, handler.timeout ?? 600), type: 'command' };
-    if (handler.statusMessage !== undefined) normalized.statusMessage = handler.statusMessage;
-    if (handler.additionalContextLimit !== undefined && handler.additionalContextLimit !== 2500) normalized.additionalContextLimit = handler.additionalContextLimit;
+    if (handler.statusMessage != null) normalized.statusMessage = handler.statusMessage;
+    if (handler.additionalContextLimit != null && handler.additionalContextLimit !== 2500) normalized.additionalContextLimit = handler.additionalContextLimit;
     const sortedHandler = Object.fromEntries(Object.entries(normalized).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
     const identity = { event_name: 'pre_tool_use', hooks: [sortedHandler], matcher: 'Bash' };
     const hash = 'sha256:' + createHash('sha256').update(JSON.stringify(identity)).digest('hex');

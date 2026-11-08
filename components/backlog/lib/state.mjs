@@ -42,6 +42,7 @@ export function validateReceipt(r) {
   if (r.type === 'owner-decision' && r.outcome === 'reject' && !STAGE[r.returnTo]) problems.push('reject needs returnTo');
   if (r.type === 'migrated' && STAGE[r.legacyStage] === undefined) problems.push('legacyStage must be a status');
   for (const f of r.findings ?? []) if (!f.id || !f.severity) problems.push('each finding needs id and severity');
+  if (r.coverage !== undefined && (!Array.isArray(r.coverage) || r.coverage.some((c) => !c?.receipt || !c.finding || !['resolved', 'unresolved'].includes(c.result) || !c.sourceHead || !c.head || c.head !== r.head))) problems.push('malformed coverage attestation');
   if (r.type === 'adjudication') {
     if (!Array.isArray(r.dispositions)) problems.push('dispositions must be a list');
     else if (r.dispositions.some((d) => !d?.receipt || !d.finding || !DISPOSITIONS.includes(d.disposition))) problems.push(`each disposition needs receipt, finding and one of ${DISPOSITIONS.join(', ')}`);
@@ -259,6 +260,16 @@ function materialUnresolved(sources, adjudications) {
   })).filter((e) => { const k = `${e.receipt}#${e.finding}`; const open = !seen.has(k) && (!last.has(k) || e.deferred); seen.add(k); return open; }));
 }
 
+// Accepted code findings remain obligations until an independent later receipt attests a repair.
+function codeRepairs(sources, adjudications, evidence, implementers) {
+  const dispositions = new Map();
+  for (const a of adjudications) for (const d of a.dispositions) dispositions.set(`${d.receipt}#${d.finding}`, d.disposition);
+  return sources.flatMap((source) => (source.findings ?? []).filter((f) => MATERIAL.has(f.severity) && dispositions.get(`${source.file}#${f.id}`) === 'accepted').map((f) => {
+    const repair = evidence.filter((r) => r.order > source.order && !implementers.has(r.actor.id) && (r.coverage ?? []).some((c) => c.receipt === source.file && c.finding === f.id && c.result === 'resolved' && c.sourceHead === source.head && c.head === r.head && c.head !== c.sourceHead)).at(-1);
+    return { receipt: source.file, finding: f.id, severity: f.severity, text: f.text ?? '', head: source.head, repair: repair ? { receipt: repair.file, head: repair.head, order: repair.order } : null };
+  }));
+}
+
 const openText = (open) => open.map((e) => `${e.receipt}#${e.finding}${e.deferred ? ' (deferred)' : ''}`).join(', ');
 
 function gitSha(model, ref) {
@@ -459,9 +470,14 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const branchHeads = new Set([...of('run'), ...of('review')].map((r) => r.head).concat(of('verify').map((v) => v.reviewedHead)));
   const onBranch = (h) => (ledgerOnly ? branchHeads.has(h)
     : !repo || !taskHead || h === taskHead || ask().isAncestor(h, taskHead));
-  const branchRechecks = codeRechecks.filter((r) => onBranch(r.head));
+  const branchRechecks = codeRechecks.filter((r) => onBranch(r.head) || (ledgerOnly && (r.coverage ?? []).some((c) => c.branch === true && c.head === r.head)));
   const reviewedHead = last([...reviews, ...branchRechecks].sort((a, b) => a.order - b.order))?.head ?? null;
   const codeAdjudications = of('adjudication', (r) => r.subject === 'code');
+  const independentRechecks = codeRechecks.filter((r) => !implementers.has(r.actor.id));
+  const allRepairs = codeRepairs([...reviews, ...independentRechecks], codeAdjudications, [...reviews, ...independentRechecks].sort((a, b) => a.order - b.order), implementers);
+  const branchSources = [...reviews, ...branchRechecks.filter((r) => !implementers.has(r.actor.id))];
+  const branchRepairs = codeRepairs(branchSources, codeAdjudications, branchSources.sort((a, b) => a.order - b.order), implementers);
+  const repairs = allRepairs.map((r) => branchRepairs.find((b) => b.receipt === r.receipt && b.finding === r.finding) ?? r);
   if (review) open.code = materialUnresolved([...reviews, ...branchRechecks.filter((r) => !implementers.has(r.actor.id))], codeAdjudications);
   if (ok) {
     const reasons = [];
@@ -469,6 +485,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     else {
       for (const r of branchRechecks) if (implementers.has(r.actor.id)) reasons.push(`${r.file}: recheck by an implementer`);
       if (open.code.length) reasons.push(`unadjudicated material findings: ${openText(open.code)}`);
+      const outstanding = branchRepairs.filter((r) => !r.repair);
+      if (outstanding.length) reasons.push(`accepted findings need independent repair evidence: ${openText(outstanding)}`);
       if (!ledgerOnly && taskHead && reviewedHead !== taskHead) reasons.push(`task branch head ${taskHead.slice(0, 12)} is not covered by a review or recheck`);
     }
     ok = gate('VERIFY', reasons);
@@ -478,8 +496,23 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const verify = last(of('verify'));
   if (ok) {
     const reasons = [];
+    const relevantIntegration = (r) => verify && (r.head === verify.range.head || r.head === verify.integrated || (!ledgerOnly && repo && ask().isAncestor(r.head, verify.integrated)) || (r.coverage ?? []).some((c) => c.head === verify.integrated || c.head === verify.range.head));
+    const integrationSources = independentRechecks.filter((r) => !branchRechecks.includes(r) && relevantIntegration(r));
+    const integrationRepairs = repairs.filter((r) => integrationSources.some((s) => s.file === r.receipt) || (r.repair && (r.repair.head === verify?.integrated || r.repair.head === verify?.range.head)));
+    const unresolved = materialUnresolved(integrationSources, codeAdjudications);
+    if (unresolved.length) reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}`);
+    const knownOpen = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
+    open.code.push(...unresolved.filter((e) => !knownOpen.has(`${e.receipt}#${e.finding}`)));
+    const outstanding = integrationRepairs.filter((r) => !r.repair);
+    if (outstanding.length) reasons.push(`accepted integration findings need independent repair evidence: ${openText(outstanding)}`);
     if (!verify) reasons.push('no verify receipt');
-    else if (repo) {
+    else {
+      for (const r of [...branchRepairs, ...integrationRepairs].filter((x) => x.repair)) if (verify.order <= r.repair.order) reasons.push(`verify must follow repair evidence ${r.repair.receipt}`);
+      for (const r of branchRepairs.filter((x) => x.repair)) if (verify.reviewedHead !== r.repair.head && (!repo || !ask().isAncestor(r.repair.head, verify.reviewedHead))) reasons.push(`verify must cover repaired task head ${r.repair.head}`);
+      for (const r of integrationRepairs.filter((x) => x.repair)) if (verify.range.head !== r.repair.head && verify.integrated !== r.repair.head && (!repo || !ask().isAncestor(r.repair.head, verify.integrated))) reasons.push(`verify must cover repaired integration head ${r.repair.head}`);
+      if (verify.reviewedHead !== reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${reviewedHead?.slice(0, 12)}`);
+    }
+    if (verify && repo) {
       const target = gitSha(model, `refs/remotes/origin/${verify.integration}`) ?? gitSha(model, `refs/heads/${verify.integration}`);
       inputs.integration = target;
       const { isAncestor, patchId } = ask();
@@ -488,7 +521,6 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (!isAncestor(verify.range.base, verify.range.head)) reasons.push('the compared range base is not an ancestor of its head');
       const reviewed = patchId(batchBaseline, verify.reviewedHead);
       const integrated = patchId(verify.range.base, verify.range.head);
-      if (verify.reviewedHead !== reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${reviewedHead?.slice(0, 12)}, not ${verify.reviewedHead?.slice(0, 12)}; keep it even after an integration recheck`);
       if (reviewed !== integrated) {
         // A recheck of the integrated head counts only when its material findings are adjudicated.
         const covering = codeRechecks.filter((r) => r.head === verify.range.head && !implementers.has(r.actor.id));
@@ -512,6 +544,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       const decision = last(of('owner-decision', (r) => r.outcome === 'accept'));
       if (!decision) reasons.push('no owner acceptance');
       else {
+        if (decision.order <= verify?.order) reasons.push('the acceptance must follow its verify receipt');
         if (decision.verify !== verify?.file) reasons.push('the acceptance does not bind the current verify receipt');
         if (decision.actor.id !== task.meta.owner && !delegated(delegations, 'owner', decision.actor, task)) reasons.push(`${decision.actor.id} is not the owner (${task.meta.owner}) or a delegate`);
       }
@@ -527,7 +560,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
   const worked = list.some((r) => r.type !== 'migrated') || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
-  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, claim: claim && summarizeClaim(claim), released: released && summarizeClaim(released), superseded, ignored, batchBaseline, reviewedHead, inputs, open, parent, children: [] };
+  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, claim: claim && summarizeClaim(claim), released: released && summarizeClaim(released), superseded, ignored, batchBaseline, reviewedHead, inputs, open, repairs, parent, children: [] };
   stack.delete(id);
   memo.set(id, result);
   return result;
@@ -551,6 +584,7 @@ export function snapshotFile(task) {
 
 // The explicit reopens a write may make for one task, in order of precedence.
 const reopenReason = (id, own, versionChanged) => (own.some((a) => a.type === 'owner-decision' && a.outcome === 'reject' && a.counted) ? 'owner reject'
+  : own.some((a) => (['review', 'run'].includes(a.type) || (['adjudication', 'recheck'].includes(a.type) && a.subject === 'code')) && a.counted) ? 'code review evidence'
   : own.some((a) => a.type === 'scope-change' && a.counted) ? 'scope-change'
   : versionChanged.has(id) ? 'new task version'
   : own.some((a) => a.type === 'release' && a.counted && !a.finished) ? 'unfinished release' : null);
@@ -612,7 +646,7 @@ export function guardInput(before, after, changes, derive = (m, id) => (m.derive
       }
       touched.add(r.task);
       const counted = after.tasks.has(r.task) ? countedReceipts(after, r.task) : { valid: [], finished: new Set() };
-      added.push({ task: r.task, type: r.type, outcome: r.outcome ?? null, file: f, counted: counted.valid.some((v) => v.file === f), finished: counted.finished.has(f) });
+      added.push({ task: r.task, type: r.type, outcome: r.outcome ?? null, subject: r.subject ?? null, file: f, counted: counted.valid.some((v) => v.file === f), finished: counted.finished.has(f) });
     }
     for (const m of [before, after]) for (const t of m.tasks.values()) if (t.file === f) touched.add(t.id);
   }

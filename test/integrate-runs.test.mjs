@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { git } from './backlog-helpers.mjs';
-import { REFUSALS } from '../src/integrate.mjs';
+import { REFUSALS, recoverLaunch } from '../src/integrate.mjs';
 import { check, COORD, fixture, hb, integrate, journal, journalFiles, originMain, refusal, ROOT, runs, useArchon, verifies } from './integrate-helpers.mjs';
 
 test('a run whose candidate gate failed is refused as run-failed and never re-judged', async () => {
@@ -37,7 +37,16 @@ test('a run Archon names only in its listing is bound by its exact message; an e
   useArchon(q, 'none');
   assert.equal(await refusal(integrate(q)), 'ambiguous-launch');
   assert.equal(journalFiles(q).length, 1);
+  const launch = journalFiles(q)[0].replace('.json', '');
+  const pending = journal(q, launch);
+  assert.equal(pending.refusal.code, 'ambiguous-launch');
   assert.notEqual(git(q.project, 'branch', '--list', 'hb/integrate-base/*'), '');
+  assert.equal(await refusal(integrate(q)), 'run-unfinished');
+  assert.equal(verifies(q).length, 0);
+  const run = { id: 'delayed-run', workflow_name: 'harness-integrate', user_message: pending.message };
+  recoverLaunch(q.project, launch, COORD, () => ({ runs: [run] }));
+  assert.deepEqual(journalFiles(q), ['delayed-run.json']);
+  assert.equal(journal(q, 'delayed-run').run, 'delayed-run');
 });
 
 test('hb exits non-zero with the refusal code and the journal path', () => {

@@ -74,7 +74,19 @@ export function codexHookStatus(project, entries, env = process.env, home = user
   let data;
   try { data = JSON.parse(fs.readFileSync(path.join(project, '.codex/hooks.json'), 'utf8')); }
   catch (e) { return e.code === 'ENOENT' ? 'no hook' : 'hook state unknown'; }
-  if (!data || typeof data !== 'object' || Array.isArray(data) || !data.hooks || typeof data.hooks !== 'object' || Array.isArray(data.hooks)) return 'hook state unknown';
+  const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const optional = (v, check) => v == null || check(v);
+  const string = (v) => typeof v === 'string';
+  const uint = (v) => Number.isSafeInteger(v) && v >= 0;
+  const events = ['PreModelRequest', 'PostModelRequest', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'PreCompact', 'PostCompact', 'SessionStart', 'SessionEnd', 'UserPromptSubmit', 'SubagentStart', 'SubagentStop', 'Stop', 'Interrupt'];
+  const validHandler = (h) => {
+    if (!object(h) || !optional(h.timeout, uint) || !optional(h.statusMessage, string)) return false;
+    if (h.type === 'command') return string(h.command) && optional(h.commandWindows, string) && optional(h.command_windows, string) && (h.async === undefined || typeof h.async === 'boolean') && optional(h.additionalContextLimit, uint);
+    if (h.type === 'mcp_tool') return string(h.server) && string(h.tool) && (h.input === undefined || object(h.input) && !JSON.stringify(h.input).includes('null'));
+    return h.type === 'prompt' || h.type === 'agent';
+  };
+  if (!object(data) || Object.keys(data).some((k) => !['description', 'hooks'].includes(k)) || !optional(data.description, string) || !object(data.hooks)) return 'hook state unknown';
+  if (Object.entries(data.hooks).some(([event, list]) => !events.includes(event) || !Array.isArray(list) || list.some((g) => !object(g) || !optional(g.matcher, string) || (g.hooks !== undefined && (!Array.isArray(g.hooks) || g.hooks.some((h) => !validHandler(h))))))) return 'hook state unknown';
   const groups = data.hooks.PreToolUse;
   if (groups === undefined) return 'no hook';
   if (!Array.isArray(groups) || groups.some((g) => !g || typeof g !== 'object' || !Array.isArray(g.hooks) || g.hooks.some((h) => !h || typeof h !== 'object'))) return 'hook state unknown';

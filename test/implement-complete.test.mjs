@@ -153,4 +153,12 @@ test('built workflow retains completion and repair instructions', async () => {
   assert.match(yaml, /Implement required behaviour that review reports missing within the task scope and paths, even when it is outside the review diff/);
   assert.match(yaml, /id: implement-result\s+depends_on: \[implement\]\s+trigger_rule: all_done/);
   assert.match(yaml, /id: verify[^\n]*\n    depends_on: \[implement, implement-result\]/);
+  const manifestFile = path.join(project, 'harness.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  manifest.implementMaxTries = 7;
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest));
+  const configured = await buildRelease(project, { outDir: path.join(project, 'configured') });
+  const configuredYaml = fs.readFileSync(path.join(configured.dir, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
+  assert.match(configuredYaml, /fresh_context: false\s+max_iterations: 7/);
+  assert.match(configuredYaml, /implement-complete "\$ARTIFACTS_DIR" final 7/);
 });

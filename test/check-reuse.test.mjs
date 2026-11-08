@@ -174,7 +174,7 @@ function block(text, id, indent = '  ') {
   return lines.slice(start, end).join('\n');
 }
 
-function workflowProblems(source) {
+function workflowProblems(source, gateSource = fs.readFileSync(path.join(root, 'components/workflows/.shared/gate.mjs'), 'utf8')) {
   const src = source.replace(/\r\n/g, '\n');
   const text = expandRounds(src, 'harness-task.yaml');
   const problems = [];
@@ -196,9 +196,10 @@ function workflowProblems(source) {
   need('fix', sourceFix, NO_MERGE);
   if (lastLine(sourceFix ?? '') !== FIX_LAST('$review')) problems.push('fix: the source block does not end with $review.output.findings');
   const implement = block(text, 'implement');
-  need('implement', implement, 'gate.mjs checks "$ARTIFACTS_DIR" implement');
+  need('implement', implement, 'gate.mjs implement-complete "$ARTIFACTS_DIR"');
+  need('implement', gateSource, "...(gate === 'checks' ? ['implement'] : [])");
   need('implement', implement, NO_MERGE);
-  if (implement?.includes('--reuse')) problems.push('implement: the stop check must not reuse');
+  if (gateSource.includes("...(gate === 'checks' ? ['implement', '--reuse'] : [])")) problems.push('implement: the stop check must not reuse');
   need('verify', block(text, 'verify'), COMMITS);
   need('verify', block(text, 'verify'), 'gate.mjs checks "$ARTIFACTS_DIR" verify --reuse');
   need('final-gate', block(text, 'final-gate'), COMMITS);
@@ -218,9 +219,10 @@ test('harness-task: the stop check always runs, verify and final-gate reuse, rev
   assert.notEqual(noFixLiteral, src);
   assert.ok(workflowProblems(noFixLiteral).length >= 3);
   assert.ok(workflowProblems(noFixLiteral).every((p) => /^fix-r\d: /.test(p)));
-  const reusingStop = editLine('until_bash: (', 'checks "$ARTIFACTS_DIR" implement', 'checks "$ARTIFACTS_DIR" implement --reuse');
-  assert.notEqual(reusingStop, src);
-  assert.deepEqual(workflowProblems(reusingStop), ['implement: the stop check must not reuse']);
+  const gateSource = fs.readFileSync(path.join(root, 'components/workflows/.shared/gate.mjs'), 'utf8');
+  const reusingStop = gateSource.replace("['implement']", "['implement', '--reuse']");
+  assert.notEqual(reusingStop, gateSource);
+  assert.ok(workflowProblems(src, reusingStop).includes('implement: the stop check must not reuse'));
 });
 
 test('hb-delivery step 7 carries the rule for the coordinator and its builds', () => {

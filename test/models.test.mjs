@@ -195,6 +195,7 @@ test('the mix set maps half of the AI nodes to Codex', () => {
   assert.deepEqual(models, {
     'harness-adjudicate': { propose: sol('high') },
     'harness-groom': { draft: opus, 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: opus },
+    'harness-integrate': {},
     'harness-selftest': {},
     'harness-task': { plan: opus, 'design-review': sol('high'), implement: opus, review: sol('high'), fix: opus },
   });

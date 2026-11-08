@@ -131,8 +131,20 @@ export function retainStream(provider, text, secrets = [], env = process.env) {
   return { output, reasons };
 }
 
+function assertData(value, seen = new Set()) {
+  if (value === null || ['string', 'number', 'boolean', 'undefined'].includes(typeof value)) return;
+  if (typeof value !== 'object' || seen.has(value) || ![Object.prototype, Array.prototype, null].includes(Object.getPrototypeOf(value))) throw new Error('data-only fixture is required');
+  seen.add(value);
+  for (const descriptor of Object.values(Object.getOwnPropertyDescriptors(value))) {
+    if (!('value' in descriptor)) throw new Error('data-only fixture is required');
+    assertData(descriptor.value, seen);
+  }
+  seen.delete(value);
+}
+
 // This interpreter accepts data only; it cannot execute a provider or a process.
 export function simulateTree(actions, limits, final = true) {
+  assertData(actions);
   const launches = [], allowances = [], reasons = [], accounting = {};
   let spent = 0, turns = 0, active = null, stopped = false, terminated = false;
   const stop = reason => { reasons.push(reason); stopped = true; };
@@ -164,51 +176,6 @@ export function simulateTree(actions, limits, final = true) {
   if (final && active && !stopped) stop('missing provider finish');
   if (final && stopped && !terminated) reasons.push('termination not confirmed');
   return { launches, allowances, accounting, spent, turns, stopped, terminated, reasons };
-}
-
-// Stub callbacks run only after the simulated observer admits the launch. This
-// interface never starts a process and cannot enable live execution.
-export function createStubTree(limits) {
-  const actions = [];
-  const interrupted = Symbol('stub tree stopped');
-  let depth = 0;
-  return {
-    observe(action) {
-      actions.push(action);
-      const result = simulateTree(actions, limits);
-      if (depth && result.stopped) throw interrupted;
-      return result;
-    },
-    launch(launch, execute) {
-      const action = { ...launch, type: 'launch' };
-      const before = simulateTree(actions, limits, false);
-      if (before.stopped) return false;
-      actions.push(action);
-      const after = simulateTree(actions, limits, false);
-      if (after.stopped || after.launches.length !== before.launches.length + 1) {
-        if (depth && after.stopped) throw interrupted;
-        return false;
-      }
-      depth++;
-      try {
-        if (Object.prototype.toString.call(execute) === '[object AsyncFunction]') throw new Error('async stub');
-        const value = execute(after.allowances.find(item => item.id === action.id) ?? null);
-        if (value != null && (typeof value === 'object' || typeof value === 'function') && typeof value.then === 'function') {
-          Promise.resolve(value).catch(() => {});
-          throw new Error('thenable stub');
-        }
-        return true;
-      } catch (error) {
-        if (error !== interrupted) actions.push({ type: 'coverage_lost' });
-        if (depth > 1) throw interrupted;
-        return false;
-      } finally {
-        depth--;
-      }
-    },
-    result() { return simulateTree(actions, limits); },
-    observations() { return actions.slice(); },
-  };
 }
 
 // Parse provider accounting without accepting terminal events twice.
@@ -286,6 +253,7 @@ export function reconcileInventory(launches, streams, references = []) {
 
 // Offline fixtures are data, not executable provider or observer adapters.
 export function runOfflineTrial(options, data, fixtures) {
+  assertData(fixtures);
   if (!Array.isArray(options.scenarios) || !Array.isArray(options.arms) || !Number.isFinite(options.maxUsd) || options.maxUsd <= 0 || !Number.isSafeInteger(options.maxTurns) || options.maxTurns <= 0) throw new Error('invalid offline trial options');
   if (!Array.isArray(data.scenarios) || options.scenarios.some(id => !data.scenarios.some(item => item.id === id)) || options.arms.some(arm => !['claude', 'codex'].includes(arm)) || new Set(options.scenarios).size !== options.scenarios.length || new Set(options.arms).size !== options.arms.length || !options.scenarios.length || !options.arms.length) throw new Error('invalid offline selection');
   fs.mkdirSync(options.output, { recursive: false });
@@ -384,9 +352,10 @@ export function runOfflineTrial(options, data, fixtures) {
 }
 
 // Only a caller-supplied offline stub is run; the CLI cannot invoke this path.
-export async function runSandboxedOfflineTrial(options, data, exercise) {
+export async function runSandboxedOfflineTrial(options, data, fixtures) {
   parseOptions(['--candidate', options.candidate, '--source', options.source, '--scenarios', options.scenarios?.join(','), '--arms', options.arms?.join(','), '--output', options.output, '--max-usd', String(options.maxUsd), '--max-turns', String(options.maxTurns)], data);
-  if (typeof exercise !== 'function') throw new Error('offline exercise is required');
+  if (!fixtures || typeof fixtures !== 'object' || Array.isArray(fixtures)) throw new Error('data-only fixture is required');
+  assertData(fixtures);
   const handoff = { schema_version: 1, scenario_data_version: String(data.version), scenarios: options.scenarios, arms: options.arms, rows: [] };
   fs.mkdirSync(options.output, { recursive: false });
   let usd = options.maxUsd, turns = options.maxTurns, stopped = false;
@@ -404,13 +373,10 @@ export async function runSandboxedOfflineTrial(options, data, exercise) {
       const parentBefore = captureSnapshot(parent);
       sandbox = await setupSandbox({ candidate: options.candidate, source: options.source, fixture, scenario, arm, tempRoot: options.tempRoot });
       const sandboxBefore = captureSnapshot(sandbox.project);
-      const tree = createStubTree({ usd, turns });
-      let evidence;
-      try { evidence = await exercise({ scenario, arm, sandbox, tree, invocation: trialInvocation(data.scenarios.find(item => item.id === scenario), arm) }); }
-      catch { tree.observe({ type: 'coverage_lost' }); evidence = {}; }
-      const observation = tree.result();
+      const evidence = fixtures.rows?.[`${scenario}:${arm}`] ?? {};
+      const observation = simulateTree(evidence.actions ?? [], { usd, turns });
       const snapshots = { sandbox_before: sandboxBefore, sandbox_after: captureSnapshot(sandbox.project), parent_before: parentBefore, parent_after: captureSnapshot(parent) };
-      const sub = runOfflineTrial({ ...options, output: path.join(options.output, prefix), scenarios: [scenario], arms: [arm], maxUsd: usd, maxTurns: turns }, data, { rows: { [`${scenario}:${arm}`]: { ...evidence, snapshots, actions: tree.observations() } } });
+      const sub = runOfflineTrial({ ...options, output: path.join(options.output, prefix), scenarios: [scenario], arms: [arm], maxUsd: usd, maxTurns: turns }, data, { secrets: fixtures.secrets, env: fixtures.env, rows: { [`${scenario}:${arm}`]: { ...evidence, snapshots, actions: evidence.actions ?? [] } } });
       const row = sub.rows[0];
       for (const name of Object.keys(row.snapshots)) if (row.snapshots[name]) row.snapshots[name] = `${prefix}/${row.snapshots[name]}`;
       for (const launch of row.launches) if (launch.output) launch.output = `${prefix}/${launch.output}`;

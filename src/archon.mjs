@@ -925,9 +925,17 @@ export function reviewProblems(nodes, reviews, events, runId) {
         const data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
         const output = data.node_output;
         // Archon 0.13.2 persists at most 32 KiB of node output.
-        if (matches.length === 1 && starts.length <= 1 && failures.length === 0 && !unidentified && e.workflow_run_id === runId && typeof output === 'string' && Buffer.byteLength(output) < 32768 && !data.node_output_truncated && !data.node_output_spill_path && !/"(?:[^"\\]|\\.)*\\(?:[^"\\]|\\.)*"\s*:/.test(output) && (output.match(/"verdict"\s*:/g) ?? []).length === 1) {
+        if (matches.length === 1 && starts.length <= 1 && failures.length === 0 && !unidentified && e.workflow_run_id === runId && typeof output === 'string' && Buffer.byteLength(output) < 32768 && !data.node_output_truncated && !data.node_output_spill_path) {
           const value = JSON.parse(output);
-          if (value && !Array.isArray(value) && typeof value === 'object' && ['approve', 'changes'].includes(value.verdict)) verdict = value.verdict;
+          const tokens = output.match(/"(?:[^"\\]|\\.)*"|[{}\[\]:]/g) ?? [];
+          let depth = 0, verdictKeys = 0;
+          for (let i = 0; i < tokens.length; i++) {
+            const token = tokens[i];
+            if (token === '{' || token === '[') depth++;
+            else if (token === '}' || token === ']') depth--;
+            else if (depth === 1 && token.startsWith('"') && tokens[i + 1] === ':' && JSON.parse(token) === 'verdict') verdictKeys++;
+          }
+          if (verdictKeys === 1 && value && !Array.isArray(value) && typeof value === 'object' && ['approve', 'changes'].includes(value.verdict)) verdict = value.verdict;
         }
       } catch { /* malformed or absent evidence */ }
       if (!verdict) problems.push(`review unconfirmed: cannot confirm output of ${node.nodeId}`);

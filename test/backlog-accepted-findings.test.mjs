@@ -169,3 +169,16 @@ test('successive integration repairs stay finished without Git', () => {
   assert.notEqual(deriveTask(buildModel(files, order), 'DH-1', { repo: null, ledgerOnly: true }).stage, 'DONE');
   assert.equal(task(project, ['release', 'DH-1', '--reason', 'finished', '--json'], { as: 'claude:coord' }).finished, true);
 });
+
+
+test('a branch recheck finding prevents finished release without Git', () => {
+  const { project } = fixtures.claimed();
+  const t = tmp();
+  const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
+  const head = commitOnTaskBranch(project, 'DH-1');
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
+  const newer = commitOnTaskBranch(project, 'DH-1');
+  task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'recheck.json', { subject: 'code', head: newer, findings: [{ id: 'F1', severity: 'blocker', text: 'broken' }] })], { as: 'claude:reviewer' });
+  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'REVIEW');
+  assert.equal(task(project, ['release', 'DH-1', '--reason', 'unfinished', '--json'], { as: 'claude:coord' }).finished, false);
+});

@@ -55,6 +55,16 @@ test('approval is bound to the hook path, command, and Codex home', () => {
     fs.writeFileSync(config, `valid = ${number}\n[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = "${hash}"\n`);
     assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)');
   }
+  for (const [field, value] of [['enabled', '"invalid"'], ['trusted_hash', '42'], ['trusted_content_hash', 'false']]) {
+    for (const stateKey of [key, key + 'other']) {
+      const approval = stateKey === key && field === 'trusted_hash' ? '' : `trusted_hash = "${hash}"\n`;
+      const other = stateKey === key ? '' : `[hooks.state.${JSON.stringify(stateKey)}]\n`;
+      fs.writeFileSync(config, `[hooks.state.${JSON.stringify(key)}]\n${approval}${other}${field} = ${value}\n`);
+      assert.equal(codexHookStatus(project, entries, env), 'project hook (trust state unknown)');
+    }
+  }
+  fs.writeFileSync(config, `[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = "${hash}"\nenabled = false\ntrusted_content_hash = "other"\n`);
+  assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)');
   write(key + 'other', hash);
   assert.equal(codexHookStatus(project, entries, env), 'project hook (needs /hooks trust)');
   write(key, 'sha256:' + '0'.repeat(64));

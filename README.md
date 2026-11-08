@@ -225,6 +225,10 @@ Reads reuse a fetch of the backlog made in the last 30 seconds: set `HB_FETCH_WI
 
 Agents load the generated `hb-guide` skill before they work, follow the `hb-delivery` skill, which ships to Claude Code and Codex, the `hb-archon` skill, which ships the same way, when they create, change or validate the project's Archon workflows, and the `hb-testing` skill when they write or review tests. Without `hb` installed, run `node .harness/bin/task.mjs <command>`.
 
+`hb task status APP-1 --json` and `hb run --check <run-id> --as claude:me --json` include `actionable`, with `blockers` (objects with `message` and `references`), `next_action` (string or null), and `references`. A reference is `{ "kind": "ledger", "value": "<commit>:<ledger-relative receipt path>" }` or `{ "kind": "run", "value": "<run-id>:<artifact-relative path>" }`; a run ID alone identifies the run when no artifact is available. Empty arrays mean none are known, and null means no action is needed or can be determined. Missing evidence is reported without an invented path. For example, a running check has an empty blocker array and an action to check later. A JSON adjudication inspection includes the proposal text and digest; confirmation verifies the original bytes.
+
+A run check can record receipts, deliver a passing claimed task branch, file suggestions and update the cost record; checking a running run records nothing. JSON keeps the same exit codes and side effects as the ordinary check. See [task and run status](docs/guide.md#a-task-from-idea-to-done).
+
 ## Run workflows
 
 ```bash

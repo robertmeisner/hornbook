@@ -536,6 +536,35 @@ function nextAction(model, t, d) {
   return `accept: ${t.meta.owner} runs hb task accept ${id} or reject`;
 }
 
+function actionableTask(model, d) {
+  const receipts = model.receipts.get(d.id) ?? [];
+  const ref = (file) => model.files.has(file) ? [{ kind: 'ledger', value: `${model.commit}:${file}` }] : [];
+  const blockers = [];
+  if (d.condition === 'PAUSED') {
+    const pause = countedReceipts(model, d.id).valid.filter((r) => r.type === 'checkpoint' && r.condition === 'PAUSED').at(-1);
+    blockers.push({ message: `Task ${d.id} is paused${pause?.reason ? `: ${pause.reason}` : ''}`, references: pause ? ref(pause.file) : [] });
+  }
+  if (d.children.length) {
+    for (const child of d.children) for (const blocker of actionableTask(model, model.derived(child.id)).blockers) blockers.push({ ...blocker, message: `${child.id}: ${blocker.message}` });
+  } else {
+    const gate = d.gates.find((g) => !g.ok);
+    for (const reason of gate?.reasons ?? []) {
+      const references = receipts.filter((r) => reason.includes(r.file)).flatMap((r) => ref(r.file));
+      blockers.push({ message: reason, references });
+    }
+    for (const finding of [...d.open.task, ...d.open.code, ...(d.repairs ?? []).filter((r) => !r.repair)]) {
+      if (!blockers.some((b) => b.message.includes(`${finding.receipt}#${finding.finding}`)))
+        blockers.push({ message: `${finding.receipt}#${finding.finding}: ${finding.text || 'finding requires attention'}`, references: ref(finding.receipt) });
+    }
+  }
+  const gate = d.gates.find((g) => !g.ok);
+  const next_action = d.condition === 'PAUSED' ? `The PO, owner or delegated human must resume ${d.id} with hb task resume ${d.id}; inspect hb task history --task ${d.id}.${d.children.length ? ` Follow the status of children ${d.children.map((c) => c.id).join(', ')}.` : ''}`
+    : d.children.length ? `Follow the status of children ${d.children.map((c) => c.id).join(', ')} with hb task status <id> --json.`
+      : d.stage === 'DONE' ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.` : null;
+  const references = [...new Map(blockers.flatMap((b) => b.references).map((r) => [r.value, r])).values()];
+  return { blockers, next_action, references };
+}
+
 // The READY tasks a coordinator may claim, in ordinal order, with the claim rules that need no actor.
 function claimable(model) {
   const out = [];
@@ -1335,7 +1364,7 @@ const commands = {
     const model = load(opts);
     const d = model.derived(opts._[0]);
     const priority = priorityOf(task(model, d.id));
-    print(opts, { ledger: model.commit, now: model.now, ...d, priority, lease: model.lease(d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}\n${linkText(d)}${gateText(d)}`);
+    print(opts, { ledger: model.commit, now: model.now, ...d, priority, lease: model.lease(d.id), actionable: actionableTask(model, d) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}\n${linkText(d)}${gateText(d)}`);
   },
 
   who(opts) {

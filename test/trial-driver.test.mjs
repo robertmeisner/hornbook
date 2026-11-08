@@ -161,3 +161,13 @@ test('offline handoff retains linked invocation and accounting evidence without 
   assert.equal(result.rows[0].parent_changed, false);
   assert.ok(fs.existsSync(path.join(output, result.rows[0].launches[0].output)));
 });
+
+test('offline accounting stops when observed budget and stream usage disagree', () => {
+  const output = path.join(TEST_TMP, 'mismatched-budget');
+  const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
+  const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
+  const scenario = { id: 'refine', instruction: 'Refine SHOP-2.', actors: { claude: 'claude:shop-arm' } };
+  const stream = [{ type: 'assistant', session_id: 's1' }, { type: 'result', session_id: 's1', total_cost_usd: 0.2, usage: { input_tokens: 10, output_tokens: 5 } }].map(JSON.stringify).join('\n');
+  const result = runOfflineTrial({ output, scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'refine:claude': { snapshots, actions: [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 's1' }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }], streams: { p: stream } } } });
+  assert.ok(result.rows[0].reasons.includes('budget and provider accounting disagree'));
+});

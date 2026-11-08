@@ -130,18 +130,21 @@ test('doctor exposes the same hook status in text and JSON', () => {
   const hash = 'sha256:' + createHash('sha256').update(identity).digest('hex');
   fs.writeFileSync(path.join(codexHome, 'config.toml'), `[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = "${hash}"\n`);
   const getReport = (home) => doctor(project, { home: TEST_TMP, env: { ...process.env, CODEX_HOME: home }, external: { auth: () => ({ claude: true, codex: true }), plugins: () => [], projects: () => [], spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 5, dayTokens: 1000 }) } });
-  const absent = getReport(path.join(TEST_TMP, 'absent-home'));
-  assert.match(JSON.stringify(absent), /codex: project hook \(needs \/hooks trust\)/);
-  const report = getReport(codexHome);
-  const row = report.components.find((c) => c.id === 'rtk');
-  assert.match(JSON.stringify(report), /codex: project hook \(trusted\)/);
-  const output = [];
-  const log = console.log;
-  console.log = (...args) => output.push(args.join(' '));
-  try { printDoctor(report); } finally { console.log = log; }
-  assert.ok(output.join('\n').includes(row.active));
-  output.length = 0;
-  console.log = (...args) => output.push(args.join(' '));
-  try { printDoctor(absent); } finally { console.log = log; }
-  assert.ok(output.join('\n').includes(absent.components.find((c) => c.id === 'rtk').active));
+  const check = (home, status) => {
+    const report = getReport(home);
+    assert.ok(JSON.stringify(report).includes(`codex: ${status}`));
+    const output = [];
+    const log = console.log;
+    console.log = (...args) => output.push(args.join(' '));
+    try { printDoctor(report); } finally { console.log = log; }
+    assert.ok(output.join('\n').includes(`codex: ${status}`));
+  };
+  check(path.join(TEST_TMP, 'absent-home'), 'project hook (needs /hooks trust)');
+  check(codexHome, 'project hook (trusted)');
+  fs.writeFileSync(path.join(codexHome, 'config.toml'), '[invalid');
+  check(codexHome, 'project hook (trust state unknown)');
+  fs.writeFileSync(path.join(project, '.codex/hooks.json'), '{');
+  check(codexHome, 'hook state unknown');
+  fs.rmSync(path.join(project, '.codex/hooks.json'));
+  check(codexHome, 'no hook');
 });

@@ -95,7 +95,8 @@ describe('timed calls end their process', () => {
     const file = pidFile('grandchild-4');
     t.after(async () => { if (fs.existsSync(file)) await endTree(Number(fs.readFileSync(file, 'utf8'))); });
     const began = performance.now();
-    const r = run(process.execPath, ['-e', script, file], { timeout: 4000, allowFail: true });
+    // On Linux the timeout starts once the grandchild has written its pid (HB_TEST_READY_FILE), so it is one the timeout ends.
+    const r = run(process.execPath, ['-e', script, file], { timeout: 4000, allowFail: true, env: { ...process.env, HB_TEST_READY_FILE: file } });
     assert.ok(Math.round(performance.now() - began) < 20000, `run() returned after ${Math.round(performance.now() - began)} ms`);
     assert.equal(r.ok, false);
     assert.equal(r.status, null, 'the root was ended by the timeout');
@@ -103,7 +104,7 @@ describe('timed calls end their process', () => {
   });
 
   test('on Linux, a timed callJev ends the descendants of its launcher at the timeout', { skip: WINDOWS && 'Linux only: the descendants of a timed call are Excluded on Windows' }, async (t) => {
-    const env = { ...process.env, HB_JEV_LAUNCHER: DESCENDANT_LAUNCHER, PIDFILE: pidFile('descendant-7') };
+    const env = { ...process.env, HB_JEV_LAUNCHER: DESCENDANT_LAUNCHER, PIDFILE: pidFile('descendant-7'), HB_TEST_READY_FILE: pidFile('descendant-7') };
     const request = path.join(root, 'request-7.json');
     fs.writeFileSync(request, '{}');
     const res = callJev('decide', request, env, { timeout: 2000 });
@@ -119,8 +120,8 @@ describe('timed calls end their process', () => {
     t.after(async () => {
       if (fs.existsSync(file) && fs.readFileSync(file, 'utf8').length > 0) await endTree(Number(fs.readFileSync(file, 'utf8')));
     });
-    // The timeout starts once the descendant has written its pid (HB_TEST_JEV_READY), so it is a descendant the timeout ends.
-    const env = { ...process.env, HB_JEV_LAUNCHER: DESCENDANT_LAUNCHER, PIDFILE: file, HB_TEST_JEV_READY: file };
+    // The timeout starts once the descendant has written its pid (HB_TEST_READY_FILE), so it is a descendant the timeout ends.
+    const env = { ...process.env, HB_JEV_LAUNCHER: DESCENDANT_LAUNCHER, PIDFILE: file, HB_TEST_READY_FILE: file };
     const request = path.join(root, 'request-8.json');
     fs.writeFileSync(request, '{}');
     const began = performance.now();
@@ -136,7 +137,8 @@ describe('timed calls end their process', () => {
     fs.writeFileSync(launcher, `import fs from 'node:fs';\nprocess.on('SIGTERM', () => {});\nfs.writeFileSync(${JSON.stringify(pidFile('launcher-5'))}, String(process.pid));\nsetTimeout(() => {}, 120000);\n`);
     const request = path.join(root, 'request.json');
     fs.writeFileSync(request, '{}');
-    const env = { ...process.env, HB_JEV_LAUNCHER: launcher };
+    // On Linux the timeout starts once the launcher has written its pid, so the launcher it ends is one the test can see.
+    const env = { ...process.env, HB_JEV_LAUNCHER: launcher, HB_TEST_READY_FILE: pidFile('launcher-5') };
     const res = callJev('decide', request, env, { timeout: 2000 });
     assert.deepEqual(res, { ok: false, started: true, cause: 'Jev did not answer within 2000 ms' });
     const pid = await pidOf(pidFile('launcher-5'));

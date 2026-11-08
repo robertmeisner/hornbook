@@ -61,6 +61,18 @@ export function whenReady(file, start, ceilingMs = 60000) {
   return () => clearTimeout(t);
 }
 
+// The supervisor of runTimed's test seam: it runs the command with its own stdio and exit, and at the timeout ends the
+// command and then itself with SIGKILL, so runTimed sees the kill spawnSync's own timeout gives and ends the group.
+const SUPERVISE = `const { spawn } = require('child_process'); const fs = require('fs');
+const [ready, ms, cmd, ...args] = process.argv.slice(1);
+const c = spawn(cmd, args, { stdio: 'inherit', windowsHide: true });
+c.on('error', () => process.exit(127));
+c.on('exit', (code, signal) => (signal ? process.kill(process.pid, signal) : process.exit(code)));
+const end = performance.now() + 60000;
+const kill = () => { c.kill('SIGKILL'); process.kill(process.pid, 'SIGKILL'); };
+const poll = () => { if (fs.existsSync(ready) || performance.now() >= end) setTimeout(kill, Number(ms)); else setTimeout(poll, 20); };
+poll();`;
+
 // spawnSync with stdout and stderr in temporary files, so no descendant can hold a pipe the call waits on. On Linux the
 // process group is ended on a timeout or a kill, before the output is read. Output over maxBuffer is an ENOBUFS error,
 // as spawnSync reports it. shortcut: a running child's output file is not capped while it runs, only after it ends.
@@ -69,9 +81,13 @@ export function runTimed(cmd, args, options = {}) {
   const max = options.maxBuffer ?? 1024 * 1024;
   const files = ['out', 'err'].map((name) => path.join(os.tmpdir(), `hb-${name}-${process.pid}-${randomBytes(6).toString('hex')}`));
   const fds = files.map((f) => fs.openSync(f, 'w'));
+  // Test seam (DH-224): with HB_TEST_READY_FILE in the call's environment, a supervisor starts the timeout once that file
+  // exists. Linux only: a Windows process that ends itself is not reported as killed by a signal.
+  const ready = WINDOWS || options.timeout === undefined ? '' : options.env?.HB_TEST_READY_FILE ?? '';
+  const [file, argv, timeout] = ready ? [process.execPath, ['-e', SUPERVISE, ready, String(options.timeout), cmd, ...args], undefined] : [cmd, args, options.timeout];
   let res;
   try {
-    res = spawnSync(cmd, args, { ...options, stdio: [options.input === undefined ? 'ignore' : 'pipe', ...fds], killSignal: 'SIGKILL', detached, windowsHide: true });
+    res = spawnSync(file, argv, { ...options, timeout, stdio: [options.input === undefined ? 'ignore' : 'pipe', ...fds], killSignal: 'SIGKILL', detached, windowsHide: true });
   } finally {
     for (const fd of fds) fs.closeSync(fd);
   }

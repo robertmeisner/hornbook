@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
+import { buildRelease } from '../src/build.mjs';
+import { skillsComponent } from './skill-fixtures.mjs';
 
 const gate = path.resolve('components/workflows/.shared/gate.mjs');
 const dir = path.join(TEST_TMP, 'artifacts');
@@ -57,4 +59,24 @@ test('a failed commit or check cannot reuse completion on the next try', () => {
     assert.notEqual(next.status, 0);
     assert.match(next.stderr, /missing implement-status.json/);
   }
+});
+
+
+test('built workflow retains completion and repair instructions', async () => {
+  const project = path.join(TEST_TMP, 'project');
+  fs.mkdirSync(project);
+  const local = (name) => ({ kind: name === 'workflows' ? 'workflows' : 'policy', source: { type: 'local', path: path.resolve('components', name) } });
+  fs.writeFileSync(path.join(project, 'harness.json'), JSON.stringify({
+    name: 'fixture', version: '1.0.0', agents: ['claude'],
+    archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: ['ds-blueprint', 'ds-principles', 'ds-blast-radius', 'ponytail', 'hb-testing'] },
+    components: { policy: local('policy'), workflows: local('workflows'), skills: skillsComponent(path.join(project, 'skills')) },
+  }));
+  const release = await buildRelease(project, { outDir: path.join(project, 'out') });
+  const yaml = fs.readFileSync(path.join(release.dir, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
+  assert.match(yaml, /fresh_context: false\s+max_iterations: 3/);
+  assert.match(yaml, /until_bash:.*implement-complete.*&&.*commits.*&&.*checks/);
+  assert.match(yaml, /fresh \$ARTIFACTS_DIR\/implement-status.json/);
+  assert.match(yaml, /Implement required behaviour that review reports missing within the task scope and paths, even when it is outside the review diff/);
+  assert.match(yaml, /id: implement-result\s+depends_on: \[implement\]\s+trigger_rule: all_done/);
+  assert.match(yaml, /id: verify[^\n]*\n    depends_on: \[implement, implement-result\]/);
 });

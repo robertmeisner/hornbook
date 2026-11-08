@@ -105,6 +105,20 @@ test('an implementer push to origin\'s task branch does not fail the check: the 
   assert.equal(res.stdout.trim(), `1 commit(s) since the run started at ${short(r.base)}`);
 });
 
+test('an empty verification commit passes even when the integration branch also holds an empty commit', () => {
+  // DH-181, 2026-11-08: git cherry matches any two empty patches, so a rerun's empty "work already done" commit was
+  // refused as a copy of another task's empty commit on the integration branch.
+  const r = mkRepo();
+  r.git('checkout', '-q', r.integration);
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'Verify DH-9: complete');
+  r.git('update-ref', `refs/remotes/${INTEGRATION_REF}`, r.git('rev-parse', 'HEAD'));
+  r.git('checkout', '-q', 'task');
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'Verify DH-1: complete');
+  const res = r.commits();
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout.trim(), `2 commit(s) since the run started at ${short(r.base)}`);
+});
+
 test('a branch with no commit beyond the start commit fails, naming the start commit', () => {
   const r = mkRepo();
   r.git('checkout', '-q', 'empty');

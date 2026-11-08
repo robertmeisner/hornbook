@@ -244,6 +244,10 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     try { stat = await fs.stat(value); } catch (error) { throw new Error(`sandbox: ${name} is unavailable: ${error.message}`); }
     if (!stat.isDirectory()) throw new Error(`sandbox: ${name} must be a directory`);
   }
+  try {
+    await fs.lstat(path.join(fixture, '.git'));
+    throw new Error('sandbox: fixture must not contain .git');
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
   let root;
   try { root = await fs.mkdtemp(path.join(path.resolve(tempRoot ?? os.tmpdir()), 'hb-trial-')); }
   catch (error) { throw new Error(`sandbox: cannot create temporary root: ${error.message}`, { cause: error }); }

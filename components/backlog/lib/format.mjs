@@ -61,6 +61,7 @@ export function parseYaml(text) {
       const folded = value === '>' || value === '>-';
       const plainContinuation = value && !/^[\[\"'|>]/.test(value) && /^\s+\S/.test(lines[i + 1] ?? '');
       if (folded || plainContinuation) {
+        if (plainContinuation && (/^#/.test(value) || /:(?:\s|$)|\s#/.test(raw))) throw new Error(`unreadable multiline scalar: ${line}`);
         const parts = plainContinuation ? [value] : [];
         let indent;
         while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || !lines[i + 1].trim())) {
@@ -70,7 +71,7 @@ export function parseYaml(text) {
           indent ??= match[1].length;
           parts.push(match[2].trimEnd());
         }
-        if (!parts.length || (plainContinuation && (/^#/.test(value) || /:(?:\s|$)|\s#/.test(raw)))) throw new Error(`unreadable multiline scalar: ${line}`);
+        if (!parts.length) throw new Error(`unreadable multiline scalar: ${line}`);
         data[key] = parts.join(' ') + (value === '>' ? '\n' : '');
       } else if (value === '' || value === '|-' || value === '|') {
         const items = [];

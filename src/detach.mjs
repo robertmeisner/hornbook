@@ -134,6 +134,7 @@ export async function supervise() {
   let ending = null;
   let carry = '';
   const beat = () => out(`heartbeat ${token} ${new Date().toISOString()}\n`);
+  out(`supervisor-pid ${process.pid}\n`);
   beat();
   const beatTimer = setInterval(beat, timing.heartbeatMs);
   const child = spawn(bin, ['workflow', 'run', workflow, ...args], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });

@@ -14,9 +14,9 @@ export function refused(line) {
   const starts = [0, ...[...text.matchAll(/[\\/]/g)].map((m) => m.index + 1)];
   const sensitive = starts.some((start) => /<(?:secret|email)>/.test(scrub(text.slice(start))));
   // shortcut: the documented `//profiles/default` Git suffix is ambiguous with a share; revisit if that syntax changes.
-  const paths = line === '`//profiles/default`' || line === "Its `harness.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `//profiles/default` reads the builder's profile:"
+  const paths = line === "Its `harness.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `//profiles/default` reads the builder's profile:"
     ? line.replace('`//profiles/default`', '') : line;
-  return sensitive || /(?:\b[A-Za-z]:[\\/](?!\.\.\.(?:[\\/]|$|[\s`]))[^\s'"`<>|\\/]+|\\\\[^\s\\]+\\[^\s\\]+|(?<![^\s'"`(=<>])\/\/[^\s/'"`]+\/[^\s/'"`]+|(?:\/Users\/|\/home\/|\/c\/Users\/)[^\s/]+)/i.test(paths);
+  return sensitive || /(?:\b[A-Za-z]:[\\/](?!\.\.\.(?:[\\/]|$|[\s`]))[^\s'"`<>|\\/]+|\\\\[^\s\\]+\\[^\s\\]+|(?<![^\s'"`(=<>|])\/\/[^\s/'"`]+\/[^\s/'"`]+|(?:\/Users\/|\/home\/|\/c\/Users\/)[^\s/]+)/i.test(paths);
 }
 
 export function documents(repo, ref, files, now) {

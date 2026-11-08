@@ -2,8 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { buildBatch } from '../src/archon.mjs';
+import { TEST_TMP } from './temp-root.mjs';
 import { buildModel, countedReceipts, deriveTask } from '../components/backlog/lib/state.mjs';
-import { commitOnTaskBranch, fixtures, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, fixtures, git, run, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+
+const status = (p) => task(p, ['status', 'DH-1', '--json']);
 
 test('a later integration finding blocks ledger-only acceptance', () => {
   const { project } = fixtures.at('DONE');
@@ -193,3 +197,130 @@ test('a branch recheck finding prevents finished release without Git', () => {
   const model = buildModel(files, new Map(history.map((r, index) => [r.receipt, { index }])));
   assert.equal(countedReceipts(model, 'DH-1').finished.size, 0);
 });
+
+  test('a batch resolves multiple same-run coverage references to its actual review receipt', () => {
+    const { project } = fixtures.claimed();
+    const t = tmp();
+    const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
+    const first = commitOnTaskBranch(project, 'DH-1');
+    const second = commitOnTaskBranch(project, 'DH-1');
+    const actor = (node) => ({ kind: 'workflow-node', id: `archon:r1:${node}`, host: 'codex', session: 'r1', model: 'm' });
+    const common = (node, head) => ({ task: 'DH-1', run: 'r1', node, head, actor: actor(node), role: 'reviewer' });
+    const batch = { receipts: [
+      { ...common('review-r1', first), type: 'review', base, findings: [{ id: 'A', severity: 'should', text: 'a' }, { id: 'B', severity: 'blocker', text: 'b' }] },
+      { ...common('review-r2', second), type: 'recheck', subject: 'code', findings: [], coverage: ['A', 'B'].map((finding) => ({ receipt: 'run:r1:review-r1', finding, result: 'resolved' })) },
+    ] };
+    const file = writeJsonFile(t, 'batch.json', batch);
+    task(project, ['record-batch', '--file', file], { as: 'claude:coord' });
+    const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
+    const source = history.find((r) => r.actor.id === 'archon:r1:review-r1').receipt;
+    const target = history.find((r) => r.actor.id === 'archon:r1:review-r2').receipt;
+    const receipt = JSON.parse(git(project, 'show', `origin/hb/backlog:${target}`));
+    assert.deepEqual(receipt.coverage, ['A', 'B'].map((finding) => ({ receipt: source, finding, result: 'resolved', sourceHead: first, head: second, branch: true })));
+    const count = history.length;
+    task(project, ['record-batch', '--file', file], { as: 'claude:coord' });
+    assert.equal(task(project, ['history', '--task', 'DH-1', '--json']).history.length, count);
+    const dispositions = ['A', 'B'].map((finding) => ({ receipt: source, finding, disposition: 'accepted' }));
+    task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions })], { as: 'claude:coord' });
+    assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'VERIFY');
+  });
+
+
+
+test('a finding on the current integration descendant blocks the earlier acceptance until repaired', () => {
+  const { project } = fixtures.at('DONE');
+  const t = tmp();
+  const status = () => task(project, ['status', 'DH-1', '--json']);
+  const old = status();
+  git(project, 'checkout', '-q', 'main');
+  git(project, 'pull', '-q', 'origin', 'main');
+  fs.writeFileSync(path.join(project, 'integration-finding.txt'), 'broken\n');
+  git(project, 'add', 'integration-finding.txt');
+  git(project, 'commit', '-qm', 'advance integration');
+  git(project, 'push', '-q', 'origin', 'main');
+  const head = git(project, 'rev-parse', 'HEAD');
+  task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'finding.json', { subject: 'code', head, findings: [{ id: 'I1', severity: 'blocker', text: 'broken' }] })], { as: 'claude:reviewer' });
+  const finding = task(project, ['findings', 'DH-1', '--subject', 'code', '--json']).findings.find((f) => f.finding === 'I1');
+  assert.ok(finding);
+  assert.notEqual(status().stage, 'DONE');
+  task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'accepted.json', { subject: 'code', dispositions: [{ receipt: finding.receipt, finding: 'I1', disposition: 'accepted' }] })], { as: 'claude:coord' });
+  assert.match(JSON.stringify(status().gates), /accepted integration findings need independent repair evidence/);
+  fs.writeFileSync(path.join(project, 'integration-finding.txt'), 'fixed\n');
+  git(project, 'add', 'integration-finding.txt');
+  git(project, 'commit', '-qm', 'repair integration');
+  git(project, 'push', '-q', 'origin', 'main');
+  const repaired = git(project, 'rev-parse', 'HEAD');
+  task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'repair.json', { subject: 'code', head: repaired, findings: [], coverage: [{ receipt: finding.receipt, finding: 'I1', result: 'resolved' }] })], { as: 'claude:reviewer' });
+  assert.match(JSON.stringify(status().gates), /verify must follow repair evidence/);
+  const verifyFile = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'verify').at(-1).receipt;
+  const verify = JSON.parse(git(project, 'show', `origin/hb/backlog:${verifyFile}`));
+  task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'verify.json', { integrated: repaired, integration: verify.integration, range: { base: verify.range.base, head: repaired }, reviewedHead: old.reviewedHead, checks: verify.checks })], { as: 'claude:coord' });
+  assert.equal(status().stage, 'ACCEPTANCE');
+  task(project, ['accept', 'DH-1', '--channel', 'chat'], { as: 'human:robert' });
+  assert.equal(status().stage, 'DONE');
+});
+
+
+  test('a repaired branch finding permits a finished release using ledger evidence', () => {
+    const { project } = fixtures.claimed();
+    const t = tmp();
+    const base = status(project).batchBaseline;
+    const first = commitOnTaskBranch(project, 'DH-1');
+    task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'r.json', { base, head: first, findings: [{ id: 'F', severity: 'should', text: 'repair' }] })], { as: 'claude:reviewer' });
+    const source = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
+    task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions: [{ receipt: source, finding: 'F', disposition: 'accepted' }] })], { as: 'claude:coord' });
+    assert.equal(stageOf(project, 'DH-1'), 'REVIEW');
+    const head = commitOnTaskBranch(project, 'DH-1');
+    task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head, findings: [], coverage: [{ receipt: source, finding: 'F', result: 'resolved' }] })], { as: 'claude:reviewer' });
+    assert.equal(stageOf(project, 'DH-1'), 'VERIFY');
+    assert.equal(JSON.parse(run(project, ['release', 'DH-1', '--reason', 'x', '--json'], { as: 'claude:coord' }).stdout).finished, true);
+    assert.equal(stageOf(project, 'DH-1'), 'VERIFY');
+  });
+
+  test('accepted integration finding needs a newer recheck, verify and acceptance', () => {
+    const { project } = fixtures.at('VERIFY');
+    const t = tmp();
+    const reviewedHead = git(project, 'rev-parse', 'origin/hb/task/DH-1');
+    git(project, 'checkout', '-q', 'main');
+    git(project, 'pull', '-q', 'origin', 'main');
+    const base = git(project, 'rev-parse', 'HEAD');
+    git(project, 'merge', '-q', '--no-ff', '-m', 'integrate', 'origin/hb/task/DH-1');
+    git(project, 'push', '-q', 'origin', 'main');
+    const oldHead = git(project, 'rev-parse', 'HEAD');
+    const verify = (head) => task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'v.json', { integrated: head, integration: 'main', range: { base, head }, reviewedHead, checks: [] })], { as: 'claude:coord' });
+    verify(oldHead);
+    task(project, ['accept', 'DH-1', '--channel', 'chat'], { as: 'human:robert' });
+    assert.equal(stageOf(project, 'DH-1'), 'DONE');
+    task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head: oldHead, findings: [{ id: 'I1', severity: 'blocker', text: 'repair' }] })], { as: 'claude:reviewer' });
+    const source = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'recheck').at(-1).receipt;
+    assert.ok(task(project, ['findings', 'DH-1', '--subject', 'code', '--json']).findings.some((f) => f.receipt === source && f.finding === 'I1'));
+    task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions: [{ receipt: source, finding: 'I1', disposition: 'accepted' }] })], { as: 'claude:coord' });
+    assert.match(JSON.stringify(status(project).gates), /accepted integration findings need independent repair evidence/);
+    fs.writeFileSync(path.join(project, 'repair.txt'), 'repair\n');
+    git(project, 'add', 'repair.txt');
+    git(project, 'commit', '-qm', 'repair integration');
+    git(project, 'push', '-q', 'origin', 'main');
+    const repaired = git(project, 'rev-parse', 'HEAD');
+    task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'repair.json', { subject: 'code', head: repaired, findings: [], coverage: [{ receipt: source, finding: 'I1', result: 'resolved' }] })], { as: 'claude:reviewer' });
+    assert.match(JSON.stringify(status(project).gates), /verify must follow repair evidence/);
+    verify(repaired);
+    assert.equal(stageOf(project, 'DH-1'), 'ACCEPTANCE');
+    task(project, ['accept', 'DH-1', '--channel', 'chat'], { as: 'human:robert' });
+    assert.equal(stageOf(project, 'DH-1'), 'DONE');
+    assert.equal(JSON.parse(run(project, ['release', 'DH-1', '--reason', 'x', '--json'], { as: 'claude:coord' }).stdout).finished, true);
+  });
+
+
+
+test('buildBatch carries review coverage into its receipt', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-coverage-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'reviews'));
+    const coverage = [{ receipt: 'receipts/DH-1/source.json', finding: 'F1', result: 'resolved' }];
+    fs.writeFileSync(path.join(dir, 'reviews/01.json'), JSON.stringify({ n: 1, head: 'h', tree: 't', verdict: 'approve', findings: [], coverage }));
+    const { batch } = buildBatch({ workflow: 'harness-task', run: 'run1', provenance: { task: 'DH-1' }, nodes: {} },
+      { actor: 'claude:coord', artifacts: dir, status: { batchBaseline: 'base' }, head: 'h', tree: 't' });
+    assert.deepEqual(batch.receipts[1].coverage, coverage);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+

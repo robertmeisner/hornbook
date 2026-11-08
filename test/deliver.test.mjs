@@ -5,7 +5,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commitOnTaskBranch, git, makeReady, setup, task } from './backlog-helpers.mjs';
-import { TEST_TMP } from './temp-root.mjs';
 import { buildBatch } from '../src/archon.mjs';
 import { hashFile, treeHash, walk } from '../src/util.mjs';
 
@@ -246,16 +245,4 @@ describe('a waited run and a checked run of one passing run record it once', () 
     assert.equal(calls.filter((c) => c.summary.recorded?.unchanged).length, 1);
     assert.equal(origin(), run.head);
   });
-});
-
-test('buildBatch carries review coverage into its receipt', () => {
-  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-coverage-'));
-  try {
-    fs.mkdirSync(path.join(dir, 'reviews'));
-    const coverage = [{ receipt: 'receipts/DH-1/source.json', finding: 'F1', result: 'resolved' }];
-    fs.writeFileSync(path.join(dir, 'reviews/01.json'), JSON.stringify({ n: 1, head: 'h', tree: 't', verdict: 'approve', findings: [], coverage }));
-    const { batch } = buildBatch({ workflow: 'harness-task', run: 'run1', provenance: { task: 'DH-1' }, nodes: {} },
-      { actor: 'claude:coord', artifacts: dir, status: { batchBaseline: 'base' }, head: 'h', tree: 't' });
-    assert.deepEqual(batch.receipts[1].coverage, coverage);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

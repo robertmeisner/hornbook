@@ -1,0 +1,24 @@
+import { test } from 'node:test';
+import { strict as assert } from 'node:assert';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { TEST_TMP } from './temp-root.mjs';
+import { setupSandbox, cleanupSandbox } from '../src/trial-sandbox.mjs';
+
+test('setup fails closed and removes its partial root', async () => {
+  const tempRoot = await fs.mkdtemp(path.join(TEST_TMP, 'sandboxes-'));
+  await assert.rejects(setupSandbox({ candidate: tempRoot, source: tempRoot, fixture: tempRoot, scenario: 'deliver', arm: 'codex', tempRoot }), /verification and ledger seeding are not implemented/);
+  assert.deepEqual(await fs.readdir(tempRoot), []);
+  await assert.rejects(setupSandbox({}), /candidate is required/);
+});
+
+test('cleanup is repeatable and leaves outside evidence', async () => {
+  const parent = await fs.mkdtemp(path.join(TEST_TMP, 'cleanup-'));
+  const root = path.join(parent, 'sandbox');
+  await fs.mkdir(root);
+  await fs.writeFile(path.join(parent, 'evidence'), 'saved');
+  await cleanupSandbox({ root });
+  await cleanupSandbox({ root });
+  assert.equal(await fs.readFile(path.join(parent, 'evidence'), 'utf8'), 'saved');
+  await assert.rejects(cleanupSandbox({ root: 'relative' }), /absolute root/);
+});

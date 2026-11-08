@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
-  "name": "dev-harness",
-  "fingerprint": "3fc16fd2a81c67237172dd79acec39146eeb88e1933efeb54e13d26b83524364",
+  "name": "hornbook",
+  "fingerprint": "cfaebd38ebfefabbe9e9259b3751f496d2e82dcf33b759ec3f0c8278373b870e",
   "components": {
     "archon": {
       "kind": "tool",
@@ -154,9 +154,9 @@
         "type": "local",
         "path": "../../components/core"
       },
-      "version": "local-6e55714aa67e",
+      "version": "local-881426c9cbd3",
       "snapshot": "content",
-      "treeSha256": "6e55714aa67e956ef8623a8f1cf99cc2ce26e0db40893aee4fbf9ca809154d19",
+      "treeSha256": "881426c9cbd39db7572b4ea6935a26b394c6f7f1b843a9e720c45abef6e2f813",
       "license": "project"
     },
     "read-guard": {
@@ -165,9 +165,9 @@
         "type": "local",
         "path": "../../components/read-guard"
       },
-      "version": "local-2d83f7831a25",
+      "version": "local-672e9871c072",
       "snapshot": "content",
-      "treeSha256": "2d83f7831a253080378573441d78bae8fc905c0b59cbfcf1db22dd1c33a5c1e3",
+      "treeSha256": "672e9871c072561821954555b00a326320591709af5a50b3849945ec449db6cd",
       "license": "project"
     },
     "policy": {
@@ -187,9 +187,9 @@
         "type": "local",
         "path": "../../components/backlog"
       },
-      "version": "local-a04de7eadfe1",
+      "version": "local-e2f27e4c99c8",
       "snapshot": "content",
-      "treeSha256": "a04de7eadfe1412af816e49714625e38c85b36c889ab95faa121e904d6740dda",
+      "treeSha256": "e2f27e4c99c856bb8957dd38b68d1ddbdd109466759281481f455225dc5262b4",
       "license": "project"
     },
     "delivery": {
@@ -198,9 +198,9 @@
         "type": "local",
         "path": "../../components/delivery"
       },
-      "version": "local-706ec1924c41",
+      "version": "local-bd54f43c0b1e",
       "snapshot": "content",
-      "treeSha256": "706ec1924c41af6601956213559ffd5df78e2e399a2255896c9d20316ef7f5df",
+      "treeSha256": "bd54f43c0b1e02779a37960852ac24e2783332a81782ceaab8e1708a17ee0c7e",
       "license": "project"
     },
     "workflows": {

@@ -6,10 +6,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
+import { STATUSES, markerGaps, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
-import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathHolders, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathHolders, pathOverlap, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
@@ -161,11 +161,42 @@ const task = (model, id) => {
 // --- writing ---
 
 function newReceipt(type, taskId, fields, actor, role, at = new Date().toISOString()) {
-  const data = { task: taskId, type, at, actor, role, harness: harness(), ...fields };
+  const data = { at, harness: harness(), ...fields, ...(type === 'adjudication' && fields.subject === 'code' ? { repairEvidenceRule: 1 } : {}), task: taskId, type, actor, role };
   const problems = validateReceipt(data);
   if (problems.length) throw new Error(`invalid ${type} receipt: ${problems.join(', ')}`);
   const text = `${JSON.stringify(data, null, 2)}\n`;
   return [`receipts/${taskId === '*' ? '_global' : taskId}/${stamp(at)}-${type}-${sha256(text).slice(0, 8)}.json`, text];
+}
+
+// Resolve coverage against counted earlier receipts and attest strict ancestry before any ledger write.
+function attestCoverage(model, id, fields, actor, earlier = [], type) {
+  if (type === 'recheck' && fields.subject === 'code') {
+    const { branch: _branch, ...rest } = fields;
+    const branchHead = model.refs.get(`refs/remotes/origin/hb/task/${id}`);
+    const head = fields.head;
+    const known = typeof head === 'string' && /^[0-9a-f]{40,64}$/.test(head) && branchHead && git(call.project, ['rev-parse', '--verify', `${head}^{commit}`], { allowFail: true }).out === head;
+    const ancestry = known && git(call.project, ['merge-base', '--is-ancestor', head, branchHead], { allowFail: true });
+    fields = { ...rest, ...([0, 1].includes(ancestry?.status) && { branch: ancestry.ok }) };
+  }
+  if (fields.coverage === undefined) return fields;
+  if (!Array.isArray(fields.coverage)) throw new Error('coverage must be a list');
+  const valid = countedReceipts(model, id).valid;
+  const sources = [...valid, ...earlier.filter((r) => r.task === id)];
+  const implementers = new Set(sources.filter((r) => r.type === 'claim').map((r) => r.actor.id));
+  for (const r of sources.filter((r) => r.type === 'run')) for (const a of [r.claimant, ...(r.implementers ?? [])]) if (a) implementers.add(a);
+  if (implementers.has(actor.id)) throw new Error('repair evidence must be independent of the implementer');
+  const coverage = fields.coverage.map((c) => {
+    if (!c || typeof c.receipt !== 'string' || typeof c.finding !== 'string' || !['resolved', 'unresolved'].includes(c.result)) throw new Error('malformed coverage');
+    const source = sources.find((r) => r.file === c.receipt || `run:${r.run}:${r.node}` === c.receipt);
+    if (!source || !(source.type === 'review' || (source.type === 'recheck' && source.subject === 'code')) || !(source.findings ?? []).some((f) => f.id === c.finding)) throw new Error(`unknown code finding ${c.receipt}#${c.finding}`);
+    const head = fields.head;
+    const full = (h) => typeof h === 'string' && /^[0-9a-f]{40,64}$/.test(h) && git(call.project, ['rev-parse', '--verify', `${h}^{commit}`], { allowFail: true }).out === h;
+    if (!full(source.head) || !full(head) || source.head === head || !git(call.project, ['merge-base', '--is-ancestor', source.head, head], { allowFail: true }).ok) throw new Error(`cannot prove newer descendant head for ${source.file}#${c.finding}`);
+    const branchHead = model.refs.get(`refs/remotes/origin/hb/task/${id}`);
+    const branch = branchHead && git(call.project, ['merge-base', '--is-ancestor', head, branchHead], { allowFail: true }).ok;
+    return { receipt: source.file, finding: c.finding, result: c.result, sourceHead: source.head, head, ...(branch && { branch: true }) };
+  });
+  return { ...fields, coverage };
 }
 
 // Workflow runs read only; a script that differs from the active release must not write receipts.
@@ -499,10 +530,17 @@ const commands = {
   new(opts) {
     const title = opts._.join(' ');
     if (!title) throw new Error('usage: new <title> --as <actor>');
+    const description = opts.description === undefined ? undefined : String(opts.description);
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
-      const { id, change } = newIdea(model, { title, description: opts.description ?? '', ordinal: opts.ordinal });
-      return { message: `New ${id}`, result: id, changes: [change] };
+      const prefix = model.config.task_prefix ?? 'TASK';
+      const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
+      const n = Math.max(0, ...ids) + 1;
+      const id = `${prefix}-${n}`;
+      const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
+      const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [],
+        ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
+      return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
     });
     print(opts, { id: res.result, ledger: res.commit }, `created ${res.result}`);
   },
@@ -590,6 +628,7 @@ const commands = {
     const rel = fs.readdirSync(path.join(dir, 'tasks')).map((f) => `tasks/${f}`).find((f) => f.endsWith('.md') && parseTask(fs.readFileSync(path.join(dir, f), 'utf8')).meta.id === id);
     if (!rel) throw new Error(`no task ${id} in backlog/`);
     const content = fs.readFileSync(path.join(dir, rel), 'utf8').replace(/\r\n/g, '\n');
+    for (const g of markerGaps(content)) out('stderr', `note: section ${g.title} lacks ${g.missing.join(' and ')} under its heading, so its text may not be read\n`);
     const head = checkoutHead(call.project, dir);
     const snap = cache().snapshot(head);
     const saved = new Map([[rel, content]]);
@@ -630,7 +669,14 @@ const commands = {
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
       const extra = type === 'draft' || (type === 'grill' && !fields.taskVersion) || (type === 'recheck' && fields.subject === 'task' && !fields.taskVersion) ? { taskVersion: t.version } : {};
-      return { message: `${type} ${id}`, changes: [newReceipt(type, id, { ...extra, ...fields }, actor, opts.role ?? fields.role ?? 'reviewer')] };
+      const data = { ...extra, ...fields };
+      if (type === 'verify') {
+        const heads = [...new Set(countedReceipts(model, id).valid.flatMap((r) => (r.coverage ?? []).map((c) => c.head)).filter(Boolean))];
+        data.repairedTaskHeads = heads.filter((head) => git(call.project, ['merge-base', '--is-ancestor', head, data.reviewedHead], { allowFail: true }).ok);
+        data.repairedIntegrationHeads = heads.filter((head) => git(call.project, ['merge-base', '--is-ancestor', head, data.integrated], { allowFail: true }).ok);
+      }
+      if (data.coverage !== undefined && !(type === 'review' || (type === 'recheck' && data.subject === 'code'))) throw new Error('coverage requires a code review or recheck');
+      return { message: `${type} ${id}`, changes: [newReceipt(type, id, attestCoverage(model, id, data, actor, [], type), actor, opts.role ?? fields.role ?? 'reviewer')] };
     });
     print(opts, { id, type, ledger: res.commit }, `recorded ${type} for ${id}`);
   },
@@ -641,7 +687,9 @@ const commands = {
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
       const changes = [];
-      const exists = (r) => (model.receipts.get(r.task) ?? []).some((x) => x.type === r.type && x.run && x.run === r.run && x.node === r.node);
+      const exists = (r) => (model.receipts.get(r.task) ?? []).find((x) => x.type === r.type && x.run && x.run === r.run && x.node === r.node);
+      const earlier = [];
+      const batchTime = Date.now();
       // Each round's proposal is kept as a version snapshot, so every recorded version can be read back.
       for (const content of batch.snapshots ?? []) {
         const parsed = parseTask(content.replace(/\r\n/g, '\n'));
@@ -664,7 +712,10 @@ const commands = {
         if (!r.run || !r.node || r.actor?.id !== expected) throw new Error(`${r.type} receipt for ${r.node ?? '?'} must name actor ${expected}`);
         if (exists(r)) continue;
         const { type, task: id, actor: a, role, ...fields } = r;
-        changes.push(newReceipt(type, id, fields, a, role));
+        if (fields.coverage !== undefined && !(type === 'review' || (type === 'recheck' && fields.subject === 'code'))) throw new Error('coverage requires a code review or recheck');
+        const receipt = newReceipt(type, id, attestCoverage(model, id, fields, a, earlier, type), a, role, new Date(batchTime + earlier.length).toISOString());
+        changes.push(receipt);
+        earlier.push({ ...JSON.parse(receipt[1]), file: receipt[0] });
       }
       return changes.length ? { message: batch.message ?? 'Record run', changes } : null;
     });
@@ -1009,6 +1060,79 @@ const commands = {
     print(opts, { ledger: model.commit, tasks }, () => tasks.map(sizeLine).join('\n') || 'no finished tasks');
   },
 
+  // Read only: the ledger's half of `hb report`, from the last fetched ledger in one load. It writes nothing.
+  report(opts) {
+    const model = loadLocal(opts);
+    const now = opts.now ?? new Date().toISOString();
+    const since = opts.since ?? new Date(Date.parse(now) - 86400000).toISOString();
+    const sinceMs = Date.parse(since);
+    const settings = parallelSettings(model.hb);
+    const holders = pathHolders(model);
+    const needsYou = [], done = [], claims = [], next = [];
+    const material = (text) => text.replace(/^material:\s*/i, '').replace(/^owner:\s*/i, '').replace(/\r?\n/g, ' ').trim();
+    // AC #3: one item per reason, tasks in ordinal order and Decision before PO approval before Acceptance.
+    for (const t of byOrdinal(model)) {
+      const d = model.derived(t.id);
+      for (const q of openQuestions(t).filter((x) => x.material)) needsYou.push({ id: t.id, outcome: 'Decision', result: material(q.text) });
+      if (d.stage === 'REFINING') {
+        const ready = d.gates.find((g) => g.into === 'READY');
+        if (ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') needsYou.push({ id: t.id, outcome: 'PO approval', result: t.meta.title });
+      }
+      if (d.stage === 'ACCEPTANCE') needsYou.push({ id: t.id, outcome: 'Acceptance', result: t.meta.title });
+    }
+    // AC #4: the latest owner acceptance in the window, with the count from the verify receipt it binds.
+    for (const t of byOrdinal(model)) {
+      if (model.derived(t.id).stage !== 'DONE') continue;
+      const list = model.receipts.get(t.id) ?? [];
+      const acceptance = list.filter((r) => r.type === 'owner-decision').at(-1);
+      if (acceptance?.outcome !== 'accept' || !(Date.parse(acceptance.at) >= sinceMs)) continue;
+      const verify = list.find((r) => r.type === 'verify' && r.file === acceptance.verify);
+      const m = (verify?.checks ?? []).map((c) => String(c?.source ?? '').match(/(\d+)\s+tests?,\s*(\d+)\s+pass/i)).find(Boolean);
+      done.push({
+        id: t.id, outcome: 'accepted',
+        result: `${m ? `${m[2]}/${m[1]} tests` : 'tests not recorded'}, ${verify?.harness?.release || 'release not recorded'}`,
+        at: acceptance.at, order: acceptance.order,
+      });
+    }
+    done.sort((a, b) => ((Date.parse(b.at) || 0) - (Date.parse(a.at) || 0)) || (b.order - a.order));
+    for (const t of byOrdinal(model)) {
+      const c = model.derived(t.id).claim;
+      if (c) claims.push({ id: t.id, actor: c.actor.id, at: c.at });
+    }
+    // AC #6: every READY task that is not paused, not waiting on a dependency and does not block an active claim or an earlier pick.
+    const picked = [];
+    for (const t of byOrdinal(model)) {
+      const d = model.derived(t.id);
+      if (d.stage !== 'READY' || d.condition === 'PAUSED') continue;
+      const implementing = d.gates.find((g) => g.into === 'IMPLEMENTING');
+      if ((implementing?.reasons ?? []).some((r) => r.startsWith('dependency '))) continue;
+      const paths = t.meta.paths ?? [];
+      if (holders.some((h) => pathOverlap(paths, h.paths, settings.exclusive).blocking.length)) continue;
+      if (picked.some((p) => pathOverlap(paths, model.tasks.get(p).meta.paths ?? [], settings.exclusive).blocking.length)) continue;
+      picked.push(t.id);
+      next.push({ id: t.id, outcome: t.meta.title, result: `ordinal ${t.meta.ordinal ?? null}` });
+    }
+    // AC #7: the newest verify receipt in the window that names a test count.
+    let tests = null;
+    for (const [id, list] of model.receipts) for (const r of list) {
+      if (r.type !== 'verify' || !(Date.parse(r.at) >= sinceMs)) continue;
+      const m = (r.checks ?? []).map((c) => String(c?.source ?? '').match(/(\d+)\s+tests?,\s*(\d+)\s+pass/i)).find(Boolean);
+      if (!m) continue;
+      if (!tests || (Date.parse(r.at) > Date.parse(tests.at)) || (Date.parse(r.at) === Date.parse(tests.at) && r.order > tests.order)) {
+        tests = { at: r.at, order: r.order, task: id, pass: Number(m[2]), total: Number(m[1]), release: r.harness?.release ?? null };
+      }
+    }
+    if (tests) delete tests.order;
+    const data = { ledger: model.commit, now, since, needsYou, done, claims, next, tests };
+    const line = (kind, items) => items.map((i) => `${kind} ${i.id} ${i.outcome}: ${i.result}`);
+    print(opts, data, () => [
+      ...line('needs', needsYou), ...line('done', done),
+      ...claims.map((c) => `claim ${c.id} ${c.actor}: ${c.at}`), ...line('next', next),
+      ...(tests ? [`tests ${tests.task}: ${tests.pass}/${tests.total} ${tests.release ?? ''}`.trimEnd()] : []),
+      `ledger ${model.commit}`, `now ${now}`, `since ${since}`,
+    ].join('\n'));
+  },
+
   show(opts) {
     const model = load(opts);
     const t = task(model, opts._[0]);
@@ -1255,6 +1379,8 @@ const HELP = `usage: task.mjs <command> [args]
   list | show <id> | status <id>       read; add --json for deterministic output, --now <iso>, --ref <ref>
   groom [<id>] | who | history [--actor A] [--task T] | verify
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
+  report [--json] [--since <iso>] [--now <iso>]
+                                       read only: what needs you, what finished, active claims and what is ready, for hb report
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
   record-batch --file batch.json       several receipts in one commit, idempotent per run and node
   findings <id> [--subject task|code]  open material findings an adjudication weighs (read only)

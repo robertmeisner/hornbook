@@ -11,6 +11,7 @@ import { BRANCH, readLedger } from '../components/backlog/lib/ledger.mjs';
 
 async function checkLedger(project, active, candidate) {
   const listed = git(project, 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes/origin');
+  if (!listed.ok && /not a git repository/.test(listed.stderr)) return;
   if (!listed.ok) throw new Error(`cannot read backlog refs: ${listed.stderr.trim()}`);
   const refs = new Map(listed.stdout.trim().split('\n').filter(Boolean).map((line) => { const [sha, ref] = line.split(' '); return [ref, sha]; }));
   const commit = refs.get(`refs/remotes/origin/${BRANCH}`) ?? refs.get(`refs/heads/${BRANCH}`);

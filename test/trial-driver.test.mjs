@@ -419,3 +419,11 @@ test('Codex handoff cites attributable budget evidence and refuses obscured amou
     }
   }
 }));
+
+test('inventory refuses attributable Codex spend without budget evidence', () => {
+  const text = [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.started' }, { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 2 } }].map(JSON.stringify).join('\n');
+  const launch = { id: 'p', kind: 'provider', provider: 'codex', session_id: 't', parent_id: null };
+  const result = reconcileInventory([launch], { p: { text, path: 'p.jsonl', usd: 0.2 } });
+  assert.equal(result.usage[0].usd, null);
+  assert.ok(result.reasons.includes('missing budget evidence'));
+});

@@ -143,8 +143,11 @@ process.exit(check.status === 0 ? 0 : 1);
     plantedRelease.tools = release.tools;
     fs.writeFileSync(plantedReleaseFile, JSON.stringify(plantedRelease));
     const plantedValidation = validateRelease(plantedBuild.dir);
+    assert.equal(plantedValidation.ok, true, JSON.stringify(plantedValidation.results));
     assert.ok(plantedValidation.results.some(r => r.name === 'archon validate planted-gate' && r.ok), JSON.stringify(plantedValidation.results));
-    assert.ok(fs.existsSync(path.join(plantedBuild.dir, 'archon/harness/planted-gate/planted-gate.yaml')));
+    const renderedGate = fs.readFileSync(path.join(plantedBuild.dir, 'archon/harness/planted-gate/planted-gate.yaml'), 'utf8');
+    const gateCommand = renderedGate.match(/      (test .*)/)[1];
+    assert.equal(spawnSync('bash', ['-c', gateCommand], { env: { ...process.env, ARGUMENTS: 'valid' }, windowsHide: true }).status, 1);
     fs.rmSync(planted);
 
     const validSource = fs.readFileSync(workflow, 'utf8');

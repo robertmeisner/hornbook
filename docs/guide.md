@@ -772,3 +772,7 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 ## For maintainers of this guide
 
 Any change people can see, such as a command, a behaviour or a default, updates this guide and the README in the same change. A test fails when the builder version in `package.json` changes and the "Applies to builder" line above was not revisited, or when an `hb` command is described nowhere. `test/workflows-doc.test.mjs` fails when a workflow has no section in [docs/workflows.md](workflows.md), or when that page's node tables and the workflow's YAML disagree.
+
+### Documents in the Backlog.md browser
+
+Run `hb task docs refresh --as <actor>` to copy the project documents from the current commit into the backlog browser. Use `--commit <ref>` to select a commit and `--dry-run` to preview. Edit the source files, then refresh again.

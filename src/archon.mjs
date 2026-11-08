@@ -49,12 +49,13 @@ export function archonBin(project) {
   return toolPath('archon', archon);
 }
 
-export async function installTools(project, { exec = run } = {}) {
+export async function installTools(project, { exec = run, onProvider = () => {} } = {}) {
   const release = activeRelease(project);
   const done = {};
   for (const [name, tool] of Object.entries(release.tools)) done[name] = await installTool(name, tool);
   for (const provider of done.archon ? release.archon.providers ?? [release.archon.provider] : []) {
     exec(done.archon, ['provider', 'add', provider], { env: archonEnv(), cwd: project });
+    onProvider(provider);
   }
   return done;
 }

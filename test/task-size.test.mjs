@@ -140,6 +140,8 @@ test('ready refuses an approval over the budget, dry run too, but records a decl
   task(p.project, ['ready', 'DH-1', ...CHANNEL, '--decline'], { as: 'human:robert' });
   assert.deepEqual(decisions(p.project), ['decline']);
   setBudget(p, chars);
+  // The approval needs an independent Grill first; it has no findings, so nothing is left to adjudicate.
+  task(p.project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'codex:rev', env: { HB_SESSION: 'r' } });
   task(p.project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:robert' });
   assert.deepEqual(decisions(p.project), ['decline', 'approve']);
 });

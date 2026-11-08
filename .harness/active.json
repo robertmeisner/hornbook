@@ -1,11 +1,11 @@
 {
-  "release": "dev-harness-0.12.42",
-  "content": "74e93ad28f177f97f0829efcede5184079a9a60f0f5fe8bfab2e064dc064994f",
-  "lockFingerprint": "ff54737e4ba85eb8aafb85c671969394bdfbbcb3ee353177a1df6263ae92414a",
+  "release": "dev-harness-0.12.48",
+  "content": "db8b3a9a9667b21e1618a981ccc237bc3e35b7ac9807ea529054cfb982afe231",
+  "lockFingerprint": "d481f1948ccfc4ef59888eaad99e83d05068e586ca020b7c989c3251289c8ddd",
   "builder": {
     "version": "0.8.0",
-    "fingerprint": "b3acb200a0d75c7de23c413ac08da7bd6927ddccc61e8d5f79a24484a235c9ab",
-    "revision": "ff24fffde2162d0d145cd22eec7d265b2d7f5019"
+    "fingerprint": "300ae32acbaabc0d34e7ca859e638d592bbc7a488566f2c0573821650c2a369f",
+    "revision": "e9a72aae7cd95d1e120d0f678bf07b667d577c46"
   },
   "previous": null,
   "history": []

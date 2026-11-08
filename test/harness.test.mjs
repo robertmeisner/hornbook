@@ -309,7 +309,7 @@ test('reuses an identical user skill instead of copying it', async () => {
   assert.equal(fs.existsSync(path.join(p, '.agents/skills/my-skill')), false);
   assert.ok(fs.existsSync(path.join(p, '.claude/skills/my-skill/SKILL.md')));
   fs.rmSync(path.join(home, '.agents'), { recursive: true });
-  assert.match(verify(p).join(), /reused skill changed/);
+  assert.match(verify(p).join(), /reused skill \.agents\/skills\/my-skill: your own copy changed or is missing; run hb apply/);
   assert.equal(install(p, dir).noop, undefined);
   assert.ok(fs.existsSync(path.join(p, '.agents/skills/my-skill/SKILL.md')));
   assert.deepEqual(verify(p), []);
@@ -545,7 +545,7 @@ test('host run verification blocks undeclared gates and nested stray files', () 
     writeJson(ledgerPath, ledger);
     const reused = verifyRun(p, 'three', 'gated');
     assert.equal(reused.verdict, 'blocked');
-    assert.match(reused.problems.join('\n'), /reused skill changed: agents:missing-skill/);
+    assert.match(reused.problems.join('\n'), /reused skill \.agents\/skills\/missing-skill: your own copy changed or is missing; run hb apply/);
   } finally {
     if (previous === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = previous;
   }

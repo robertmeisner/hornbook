@@ -267,21 +267,6 @@ export function markerGaps(raw) {
   });
 }
 
-// null when the Description text reads back as written after normalizeText, and no other section or front matter field
-// moves; else one line naming what moved and the markers the text holds, since the reader takes each as a boundary.
-export function descriptionProblem(meta, description) {
-  const bare = parseTask(renderSkeleton(meta, ''));
-  const got = parseTask(renderSkeleton(meta, description));
-  const moved = canonical(got.meta) === canonical(bare.meta) ? [] : ['the front matter'];
-  for (const k of Object.keys(bare.sections)) {
-    if (k !== 'description' && canonical(got.sections[k]) !== canonical(bare.sections[k])) moved.push(`section ${SECTIONS[k].title}`);
-  }
-  if (got.sections.description !== normalizeText(description)) moved.unshift('section Description');
-  if (!moved.length) return null;
-  const held = Object.values(SECTIONS).flatMap(markersOf).filter((m) => description.includes(m));
-  return `--description would change ${moved.join(', ')} when read back${held.length ? `; its text holds ${held.join(', ')}` : ''}`;
-}
-
 export function stamp(at) {
   return new Date(at).toISOString().replace(/[-:]/g, '').replace('.', '');
 }

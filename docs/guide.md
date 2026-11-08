@@ -149,7 +149,7 @@ READY requires the nine fields `po`, `owner`, `coordinator`, `implementer`, `bas
    hb task new "Title" --as claude:me
    ```
 
-   The file it writes is the full form: every section from Description to Implementation Notes, each with a one-line hint under its heading and the marker lines to type between. The hint lines are not read, so you may delete them. `--description "<text>"` fills the Description section instead. It is refused, and nothing is written, when a marker in it would end a section early or change another section; the message names that section. Trailing spaces and blank lines at its ends are dropped, as in every section.
+   The file it writes is the full form: every section from Description to Implementation Notes, each with a one-line hint under its heading and the marker lines to type between. The hint lines are not read, so you may delete them. `--description "<text>"` fills the Description section instead. Trailing spaces and blank lines at its ends are dropped, as in every section.
 
 2. **Name the people and write the task.** Open the new file in `backlog/tasks/`. Fill in the fields as [The fields of a task](#the-fields-of-a-task) defines them: at least `po` and `owner`, plus `coordinator` and `implementer`. Type each section's text between its marker lines, below its hint, as this completed Scope section shows:
 

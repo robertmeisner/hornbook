@@ -16,7 +16,7 @@ import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 const HERE = fileURLToPath(import.meta.url);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const CONFIRM_MS = 60000;
-const endpoint = (token) => process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
+const endpoint = (token) => process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : process.platform === 'linux' ? `\0hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
 const proof = (token, challenge, status) => createHmac('sha256', token).update(`${challenge}:${status}`).digest('hex');
 
 // A live connection, rather than a PID, identifies the supervisor even if an old PID has been reused.
@@ -161,6 +161,7 @@ export async function supervise() {
   let runId = null;
   let limited = null;
   let ending = null;
+  let finishing = false;
   let carry = '';
   const clients = [];
   const server = net.createServer((socket) => {
@@ -173,7 +174,7 @@ export async function supervise() {
       if (!input.includes('\n')) return;
       try {
         const request = JSON.parse(input);
-        if (!runId || request.run !== runId || !/^[a-f0-9]{48}$/.test(request.challenge)) return socket.destroy();
+        if (finishing || child.exitCode !== null || child.signalCode !== null || !runId || request.run !== runId || !/^[a-f0-9]{48}$/.test(request.challenge)) return socket.destroy();
         socket.removeAllListeners('data');
         socket.setTimeout(0);
         clients.push({ socket, challenge: request.challenge });
@@ -214,6 +215,8 @@ export async function supervise() {
     } finally { reading = false; }
   }, timing.spendMs);
   const finish = async (code) => {
+    if (finishing) return;
+    finishing = true;
     clearInterval(beatTimer);
     clearInterval(spendTimer);
     for (const c of reads) endTree(c, { graceMs: 0 });
@@ -221,11 +224,12 @@ export async function supervise() {
     await ending;
     const status = (limited || clients.length) && runId ? cancelRun(bin, project, runId, plain, timing.readMs) : null;
     if (limited) out(`hb: run ${runId} cancelled after its spend stop; Archon reports it ${status ?? 'without a status'}\n`);
-    for (const { socket, challenge } of clients) socket.end(JSON.stringify({ status, proof: proof(token, challenge, status) }));
     server.close();
-    if (process.platform !== 'win32') { try { fs.unlinkSync(endpoint(token)); } catch {} }
-    if (clients.length) setTimeout(() => process.exit(code ?? 1), 100).unref();
-    else process.exit(code ?? 1);
+    if (!['win32', 'linux'].includes(process.platform)) { try { fs.unlinkSync(endpoint(token)); } catch {} }
+    const deadline = setTimeout(() => process.exit(code ?? 1), 2000);
+    await Promise.all(clients.map(({ socket, challenge }) => new Promise((resolve) => socket.end(JSON.stringify({ status, proof: proof(token, challenge, status) }), resolve))));
+    clearTimeout(deadline);
+    process.exit(code ?? 1);
   };
   child.on('error', (e) => { out(`hb: cannot start Archon: ${e.message}\n`); finish(1); });
   child.on('exit', (code) => setTimeout(() => finish(code), 200));

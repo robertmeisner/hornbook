@@ -524,8 +524,15 @@ test('validation descendants link usage and invalid session links stop the hando
     assert.equal(row.complete, valid, JSON.stringify(row.reasons));
     for (const id of ['validate', 'nested']) {
       const launch = row.launches.find(item => item.id === id);
-      assert.equal(launch.prompt, actions.find(action => action.id === id).prompt ?? null);
-      assert.deepEqual(launch.argv, actions.find(action => action.id === id).argv);
+      const action = actions.find(action => action.id === id);
+      if (action.prompt) {
+        assert.equal(launch.prompt.length, action.prompt.length);
+        assert.match(launch.prompt.sha256, /^[a-f0-9]{64}$/);
+        assert.deepEqual(launch.argv, [...action.argv.slice(0, -1), '[PROMPT]']);
+      } else {
+        assert.equal(launch.prompt, null);
+        assert.deepEqual(launch.argv, action.argv);
+      }
     }
     assert.equal(row.launches.find(launch => launch.id === 'nested').parent_id, 'validate');
     assert.equal(row.usage.length, 2);
@@ -537,6 +544,13 @@ test('validation descendants link usage and invalid session links stop the hando
     assert.equal(row.reasons.includes('unlinked session reference'), !valid);
     for (const file of fs.readdirSync(output)) assert.ok(!fs.readFileSync(path.join(output, file), 'utf8').includes('private'));
   }
+  const codexPrompt = 'Nested validation prompt';
+  const codexActions = actions.map(action => action.id === 'nested' && action.type === 'launch' ? { ...action, provider: 'codex', prompt: codexPrompt, argv: ['codex', 'exec', '--json', codexPrompt] } : action);
+  const codexStream = [{ type: 'thread.started', thread_id: 'inner' }, { type: 'turn.started' }, { type: 'turn.completed', usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\n');
+  const codex = runOfflineTrial({ output: path.join(TEST_TMP, 'validation-codex'), scenarios: ['deliver'], arms: ['claude'], maxUsd: 2, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'deliver:claude': { snapshots, actions: codexActions, streams: { root: stream('outer'), nested: codexStream }, runs: [{ id: 'validation', provider: 'codex', session_id: 'inner' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] } } }).rows[0];
+  assert.equal(codex.complete, true, JSON.stringify(codex.reasons));
+  assert.deepEqual(codex.launches.find(launch => launch.id === 'nested').argv, ['codex', 'exec', '--json', '[PROMPT]']);
+  assert.equal(codex.launches.find(launch => launch.id === 'nested').prompt.length, codexPrompt.length);
   const missingActions = actions.map(action => action.type === 'launch' && action.id === 'nested' ? { ...action, prompt: null, argv: action.argv.slice(0, -1) } : action);
   const missing = runOfflineTrial({ output: path.join(TEST_TMP, 'validation-missing'), scenarios: ['deliver'], arms: ['claude'], maxUsd: 2, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'deliver:claude': { snapshots, actions: missingActions, streams: { root: stream('outer'), nested: stream('inner') }, runs: [{ id: 'validation', provider: 'claude', session_id: 'inner' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] } } }).rows[0];
   assert.equal(missing.complete, false);

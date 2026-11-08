@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ACTIVE, RUN_ID, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, launchLine, prepareRun } from './archon.mjs';
+import { settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 
 const HERE = fileURLToPath(import.meta.url);
@@ -56,7 +57,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   child.stdin.unref();
   child.unref();
   const fail = (reason, id = idInLog(log)) => ({
-    error: `${reason}; the run may have started; log: ${log}${id ? `; once it is confirmed, wait for it with: hb run --wait ${id} --as ${opts.actor ?? '<you>'}` : ''}`,
+    error: `${reason}; the run may have started; log: ${log}${id ? `; once it is confirmed, wait for it with: hb run --wait ${id} --as ${opts.actor ?? '<you>'}` : ''}${prep.launch ? `; recover the integration launch with: hb run --recover-launch ${prep.launch.launch} --as ${opts.actor ?? '<you>'}` : ''}`,
     supervisorPid: child.pid,
   });
   // The deadline bounds every wait and read: none starts after it, and none runs past it.
@@ -75,7 +76,9 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     const detail = archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], Math.min(timing.readMs, remaining), prep.plain);
     if (detail) {
       if (detail.workflow_name !== workflow) return fail(`the run named is a different workflow (${detail.workflow_name}, not ${workflow})`, line.run);
+      if (prep.launch && detail.user_message !== prep.message) return fail('the integration run does not carry the pinned launch message', line.run);
       if (!namesTask(detail, opts.task)) return fail(`the run named does not carry task ${opts.task}`, line.run);
+      if (prep.launch) settleLaunch(project, prep.launch, line.run);
       return { started: { run: line.run, workflow, status: detail.status, launch, log, wait: `hb run --wait ${line.run} --as ${opts.actor ?? '<you>'}` }, supervisorPid: child.pid };
     }
     await sleep(Math.min(1000, Math.max(0, deadline - Date.now())));
@@ -131,6 +134,7 @@ export async function supervise() {
   let ending = null;
   let carry = '';
   const beat = () => out(`heartbeat ${token} ${new Date().toISOString()}\n`);
+  out(`supervisor-pid ${process.pid}\n`);
   beat();
   const beatTimer = setInterval(beat, timing.heartbeatMs);
   const child = spawn(bin, ['workflow', 'run', workflow, ...args], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });

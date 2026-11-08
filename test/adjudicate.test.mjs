@@ -202,10 +202,12 @@ describe('hb run with harness-adjudicate', () => {
     assert.equal(object.proposal.digest, prop.digest);
     assert.match(object.actionable.next_action, new RegExp(`--digest ${prop.digest}`));
     assert.equal(tip(p), before);
-    // The end of hb run --task only inspects, too.
+    // Launch confirms the run; a later check inspects it.
     const started = hb('harness-adjudicate', '--task', 'DH-1', '--as', 'claude:coord');
     assert.equal(started.status, 0, err(started));
-    assert.ok(started.stdout.equals(prop.bytes));
+    assert.equal(JSON.parse(started.stdout.toString()).run, run);
+    const later = hb('--check', run, '--as', 'claude:coord');
+    assert.ok(later.stdout.equals(prop.bytes));
     assert.equal(tip(p), before, 'the end of a run records nothing');
     assert.match(err(hb('--check', run, '--as', 'claude:coord', '--digest', 'xyz')), /64-character/);
     const badJson = hb('--check', run, '--as', 'claude:coord', '--digest', 'xyz', '--json');

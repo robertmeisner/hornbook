@@ -553,10 +553,13 @@ describe('builds beside runs', { concurrency: true }, () => {
         const r = hb(['run', 'w', 'x', '--no-worktree', '--project', p], p);
         assert.equal(calls('run').length, 1);
         assert.equal(r.status, 0, r.stderr);
-        const summary = JSON.parse(r.stdout);
+        assert.equal(JSON.parse(r.stdout).run, RUN);
+        const checked = hb(['run', '--check', RUN, '--as', 'test:me', '--project', p], p);
+        assert.equal(checked.status, 0, checked.stderr);
+        const summary = JSON.parse(checked.stdout);
         assert.deepEqual(summary.spend, { usd: 0.5, tokens: 100 });
         assert.equal(summary.stopped, null);
-        assert.match(r.stderr, /^unmetered steps: quiet$/m);
+        assert.match(checked.stderr, /^unmetered steps: quiet$/m);
         assert.deepEqual(readJson(path.join(ARTIFACTS, 'run-record.json')).limits, DEFAULT_LIMITS);
       });
     });

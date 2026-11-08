@@ -68,7 +68,7 @@ test('verifyRun records bindings and blocks a mapped node that ran elsewhere or 
       const shim = path.join(root, 'archon-fixture.cjs');
       writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);
       process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
-      writeJson(detail, { events: [{ workflow_run_id: RUN, event_type: 'node_completed', step_name: 'review-r1', data: { node_output: JSON.stringify({ verdict: 'approve' }) } }], status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), checkout_baseline: { commit: START }, nodes });
+      writeJson(detail, { events: [{ workflow_run_id: RUN, event_type: 'node_started', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' } } }, { workflow_run_id: RUN, event_type: 'node_completed', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, node_output: JSON.stringify({ verdict: 'approve' }) } }], status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), checkout_baseline: { commit: START }, nodes });
       return verifyRun(p, RUN, 'harness-task');
     };
     const nodes = [

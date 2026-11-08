@@ -363,6 +363,13 @@ test('setup creates and seeds a disposable trial project', async () => {
       assert.equal(otherTask('history', '--task', 'SHOP-4').history.filter(row => row.type === 'delegation').length, 1);
       assert.equal(otherTask('history', '--task', 'SHOP-1').history.filter(row => row.type === 'delegation').length, 0);
     } finally { await cleanupSandbox(other); }
+    const gap = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'gap', arm: 'codex', tempRoot: inputs });
+    try {
+      const gapTask = (...args) => JSON.parse(execFileSync(process.execPath, [path.join(gap.project, '.harness/bin/task.mjs'), ...args, '--json'], { cwd: gap.project, env: gap.env, encoding: 'utf8' }));
+      assert.equal(gapTask('status', 'SHOP-5').stage, 'READY');
+      assert.equal(gapTask('history', '--task', 'SHOP-4').history.length, 0);
+      assert.equal(gapTask('history', '--task', 'SHOP-5').history.filter(row => row.type === 'delegation').length, 1);
+    } finally { await cleanupSandbox(gap); }
 
   } finally { await cleanupSandbox(sandbox); }
 });

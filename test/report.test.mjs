@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { advance, git, ledgerTip, makeReady, refine, snapshot, setup, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
@@ -13,13 +13,11 @@ import { report, render, statusOf } from '../src/report.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const HOUR = 3600000;
-// The panel's clock comes from the fixture ledger, not the wall clock: the anchor is the next hour boundary plus an
-// hour after the newest receipt its build wrote, so every such receipt lies inside the window and before --now.
-let BASE_MS = 0;
-const anchor = (at) => { BASE_MS = Math.ceil(at / HOUR) * HOUR + HOUR; };
-const NOW = () => new Date(BASE_MS).toISOString();
-const SINCE = () => new Date(BASE_MS - 24 * HOUR).toISOString();
-const AT = (h, m = 0) => new Date(BASE_MS - 24 * HOUR + h * HOUR + m * 60000).toISOString();
+const NOW = () => '2026-11-08T12:00:00.000Z';
+const SINCE = () => '2026-11-07T12:00:00.000Z';
+const BASE_MS = Date.parse(NOW());
+const AT = (h, m = 0) => new Date(Date.parse(SINCE()) + h * HOUR + m * 60000).toISOString();
+const freeze = (at) => mock.timers.enable({ apis: ['Date'], now: new Date(at) });
 const ENV = { ...process.env, DEEPSEEK_API_KEY: '' };
 const KEYED = { ...process.env, DEEPSEEK_API_KEY: 'sk-test-never-printed' };
 
@@ -30,18 +28,6 @@ const read = (...parts) => JSON.parse(fs.readFileSync(path.join(...parts), 'utf8
 function receiptOf(project, id, type) {
   const rows = task(project, ['history', '--task', id, '--json', '--no-fetch']).history.filter((r) => r.type === type);
   return read(project, 'backlog', rows.at(-1).receipt);
-}
-
-// The newest `at` among the project's receipts, so the panel's clock can follow the ledger instead of the wall clock.
-function newestReceiptAt(project) {
-  let newest = 0;
-  const root = path.join(project, 'backlog/receipts');
-  for (const id of fs.readdirSync(root)) {
-    for (const file of fs.readdirSync(path.join(root, id))) {
-      try { newest = Math.max(newest, Date.parse(read(project, 'backlog/receipts', id, file).at) || 0); } catch {}
-    }
-  }
-  return newest;
 }
 
 // Appends (or replaces) the Open Questions section of a task file and saves it.
@@ -100,6 +86,8 @@ function archonRuns(project) {
 }
 
 function buildReportFixture() {
+  freeze(AT(5));
+  try {
   const p = setup(10);
   const { project } = p;
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'report-json-'));
@@ -148,8 +136,6 @@ function buildReportFixture() {
   releaseFixture(project, 'rel-ds', { 'harness-task': { build: { provider: 'claude', model: 'deepseek-flash', effort: 'high' } } });
   releaseFixture(project, 'rel-unknown', { 'harness-task': { build: { provider: 'claude', model: 'claude-opus-5-5' } }, 'harness-review': { review: { provider: 'codex', model: 'gpt-6.1-sol' } } });
 
-  // The ledger is complete now, so its newest receipt can anchor the panel's clock for the run log below.
-  anchor(newestReceiptAt(project));
   const line = (run, verdict, release, at) => ({ run, workflow: 'harness-task', verdict, release, at, tokens: { total: 100 }, usd: 0.1 });
   const lines = [
     line('r-an1', 'passed', 'rel-an', AT(1)), line('r-an2', 'passed', 'rel-an', AT(2)), line('r-an3', 'blocked', 'rel-an', AT(3)),
@@ -172,6 +158,7 @@ function buildReportFixture() {
     ],
   }));
   return p;
+  } finally { mock.timers.reset(); }
 }
 
 // A project with a ledger and nothing else: the panel has every block but no item.
@@ -227,7 +214,8 @@ test('done: the verify receipt the acceptance binds supplies the count and the r
 
 test('done: an acceptance whose verify names no count, newest acceptance first', async () => {
   const { project } = fixture();
-  task(project, ['accept', 'DH-2', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  freeze(AT(6));
+  try { task(project, ['accept', 'DH-2', '--channel', 'chat: accepted'], { as: 'human:robert' }); } finally { mock.timers.reset(); }
   const { done } = await panel(project);
   assert.deepEqual(done.map((d) => d.id), ['DH-2', 'DH-1']);
   // The verify was recorded before this project had an active release, so its harness says unknown.
@@ -238,12 +226,16 @@ test('done: a parsed count with no release names the release as not recorded', a
   const { project } = fixture();
   const v2 = receiptOf(project, 'DH-2', 'verify');
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'report-v2-'));
+  freeze(AT(6));
+  try {
   task(project, ['record', 'DH-2', 'verify', '--file', writeJson(dir, 'v2.json', {
     integrated: v2.integrated, integration: v2.integration, range: v2.range, reviewedHead: v2.reviewedHead,
     // A ledger receipt from before the harness field existed: the release is not recorded.
     checks: [{ name: 'test', exitCode: 0, source: '9 tests, 8 pass' }], harness: null,
   })], { as: 'claude:coord' });
+  mock.timers.tick(1000);
   task(project, ['accept', 'DH-2', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  } finally { mock.timers.reset(); }
   const { done } = await panel(project);
   assert.deepEqual(done[0], { id: 'DH-2', outcome: 'accepted', result: '8/9 tests, release not recorded' });
 });
@@ -251,7 +243,7 @@ test('done: a parsed count with no release names the release as not recorded', a
 test('running: runs in flight for this checkout newest first, then claims with elapsed time', async () => {
   const { project } = fixture();
   const { running } = await panel(project);
-  const claim = task(project, ['status', 'DH-5', '--json', '--no-fetch']).claim;
+  const claim = task(project, ['status', 'DH-5', '--json', '--no-fetch', '--now', NOW()]).claim;
   assert.deepEqual(running, [
     { id: 'DH-7', outcome: 'groom', result: 'pending, 5m' },
     { id: 'aaaaaaaa', outcome: 'task', result: 'implement, 35m' },

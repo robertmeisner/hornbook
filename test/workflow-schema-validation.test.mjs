@@ -33,6 +33,11 @@ function checkSchemas(yaml) {
       if (!line.trim()) continue;
       const indent = line.match(/^ */)[0].length;
       if (indent <= node.keyIndent) break;
+      const item = line.trim().match(/^-\s+([\w-]+)$/);
+      if (item && Array.isArray(stack.at(-1).value) && indent >= stack.at(-1).indent) {
+        stack.at(-1).value.push(item[1]);
+        continue;
+      }
       const entry = line.trim().match(/^([\w-]+):(?:\s+(.*))?$/);
       assert.ok(entry, `unsupported schema syntax: ${line}`);
       while (stack.at(-1).indent >= indent) stack.pop();
@@ -40,7 +45,7 @@ function checkSchemas(yaml) {
       const [, key, raw] = entry;
       assert.ok(!Object.hasOwn(parent, key), `duplicate schema key: ${key}`);
       if (raw === undefined) {
-        parent[key] = {};
+        parent[key] = key === 'required' ? [] : {};
         stack.push({ indent, value: parent[key] });
       } else if (key === 'required') {
         assert.match(raw, /^\[(?:[\w-]+(?:,\s*[\w-]+)*)?\]$/);
@@ -95,6 +100,9 @@ test('candidate workflows validate with pinned Archon and all review properties 
   assert.throws(() => checkSchemas(yaml.replace('required: [verdict, findings, coverage]', 'required: [verdict, findings]')));
   assert.throws(() => checkSchemas(yaml.replace('required: [receipt, finding, result]', 'required: [receipt, finding]')));
   assert.throws(() => checkSchemas(yaml.replace('coverage:\n', 'coverage: { type: object }\n')));
+  const blockRequired = yaml.replace('required: [receipt, finding, result]', 'required:\n                  - receipt\n                  - finding\n                  - result');
+  checkSchemas(blockRequired);
+  assert.throws(() => checkSchemas(blockRequired.replace('                  - result\n', '')));
   const quotedObject = yaml.replace(/type: object/g, "type: 'object'");
   checkSchemas(quotedObject);
   assert.throws(() => checkSchemas(yaml.replace('type: object', 'type: [object')));

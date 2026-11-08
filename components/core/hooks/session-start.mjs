@@ -14,7 +14,7 @@ function summary() {
   if (process.env.HB_READONLY !== undefined || !existsSync(script)) return null;
   const res = spawnSync(process.execPath, [script, 'brief', '--no-fetch', '--short'], { cwd: project, encoding: 'utf8', timeout: 8000, windowsHide: true });
   if (res.status === 0) {
-    const lines = String(res.stdout ?? '').split('\n').filter((line) => line.trim()).slice(0, 25);
+    const lines = String(res.stdout ?? '').replace(/\r?\n$/, '').split('\n').slice(0, 25);
     return [...lines, 'Backlog summary only; run hb brief for runs, releases and changes.'].join('\n');
   }
   const reason = String(res.stderr ?? '').split('\n').find((line) => line.trim())?.trim() ?? res.error?.message ?? 'the script failed';

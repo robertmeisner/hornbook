@@ -95,12 +95,14 @@ nodes:
     hb_rounds:
       max: 3
       until_bash: node .archon/workflows/harness/.shared/gate.mjs approved "$ARTIFACTS_DIR"
+      guard_bash: node .archon/workflows/harness/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
+      continue_after: fix-check
       nodes:
         - id: review-head
           bash: |
             set -euo pipefail
             node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
-            node .archon/workflows/harness/.shared/gate.mjs head "$ARTIFACTS_DIR"
+            node .archon/workflows/harness/.shared/gate.mjs head "$ARTIFACTS_DIR" {{round}}
 
         - id: review
           depends_on: [review-head]
@@ -168,6 +170,12 @@ nodes:
 
             Fix these review findings and nothing else, run the checks closest to the change, then commit: $review.output.findings
 
+        - id: fix-check
+          depends_on: [fix]
+          bash: |
+            set -euo pipefail
+            node .archon/workflows/harness/.shared/gate.mjs fixed "$ARTIFACTS_DIR" {{round}}
+
   - id: final-gate # hb:gate
     depends_on: [review-cycle]
     trigger_rule: all_done
@@ -175,6 +183,7 @@ nodes:
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
       node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
+      node .archon/workflows/harness/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs approved "$ARTIFACTS_DIR"

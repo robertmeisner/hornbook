@@ -266,8 +266,9 @@ function namedBy(file, text, files) {
 }
 
 // The selection's inputs for one base: the changed files, the test files and what each test reaches (itself included).
-function contextFor(base, affected, untracked) {
-  const changed = changesFrom(base, untracked) ?? [];
+function contextFor(base, affected, status) {
+  if (status.status !== 0) return { base, blocked: 'full: cannot enumerate untracked files' };
+  const changed = changesFrom(base, untrackedOf(status)) ?? [];
   const files = repoFiles();
   if (!files) return { base, blocked: 'full: cannot enumerate repository files' };
   const testRes = (affected?.tests ?? []).map(globRe);
@@ -339,7 +340,7 @@ function affectedPreview(base) {
   const sha = base ? git('rev-parse', '--verify', '--quiet', `${base}^{commit}`) : { status: 1 };
   if (sha.status !== 0) die('usage: affected <base>, a commit to compare the working tree with');
   const affected = readAffected();
-  const ctx = contextFor(sha.stdout.trim(), affected, untrackedOf(git('status', '--porcelain', '-z', '--untracked-files=all')));
+  const ctx = contextFor(sha.stdout.trim(), affected, git('status', '--porcelain', '-z', '--untracked-files=all'));
   const rows = Object.entries(readJson(`${SHARED}/checks.json`)).map(([name, command]) => {
     const s = selectCheck(name, command, affected, ctx);
     return { name, tier: s.tier, reason: s.reason, tests: s.tests, command: s.command };
@@ -368,7 +369,7 @@ async function checks(outDir, ...rest) {
   let prev = null;
   try { prev = readJson(file); } catch {}
   const found = affectedRun ? mergeBase() : { reason: 'full: not an affected run' };
-  const ctx = found.reason ? { base: null, blocked: found.reason } : { base: found.base, blocked: null, ...(affected && contextFor(found.base, affected, untrackedOf(st))) };
+  const ctx = found.reason ? { base: null, blocked: found.reason } : { base: found.base, blocked: null, ...(affected && contextFor(found.base, affected, st)) };
   const sel = new Map(list.map(([name, command]) => [name, selectCheck(name, command, affected, ctx)]));
   const reusable = (r) => {
     const s = sel.get(r?.name);

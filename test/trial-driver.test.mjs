@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseOptions, reconcileStream, redactEvidence, simulateTree, retainStream } from '../src/trial.mjs';
+import { parseOptions, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory } from '../src/trial.mjs';
 
 const data = { scenarios: [{ id: 'refine' }, { id: 'deliver' }] };
 const args = ['--candidate', 'release', '--source', 'source', '--scenarios', 'all', '--arms', 'claude,codex', '--output', 'out', '--max-usd', '1', '--max-turns', '2'];
@@ -59,4 +59,17 @@ test('retained streams omit free text and retain numeric usage for accounting', 
   assert.ok(retained.reasons.some(reason => reason.includes('omitted')));
   assert.ok(retainStream('claude', JSON.stringify({ ...event, session_id: 'hidden' }), ['hidden'], {}).output.includes('[REDACTED]'));
   assert.ok(retainStream('claude', JSON.stringify(event), ['12'], {}).reasons.includes('usage obscured by redaction'));
+});
+
+
+test('run references link to sessions without double counting', () => {
+  const text = [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 2 } }].map(JSON.stringify).join('\n');
+  const launch = { id: 'p', kind: 'provider', provider: 'codex', session_id: 't', parent_id: null };
+  const streams = { p: { text, path: 'p.jsonl' } };
+  const refs = [{ provider: 'codex', session_id: 't' }, { provider: 'codex', session_id: 't' }];
+  const result = reconcileInventory([launch], streams, refs);
+  assert.equal(result.usage.length, 1);
+  assert.deepEqual(result.reasons, []);
+  assert.ok(reconcileInventory([launch], streams, [{ provider: 'codex', session_id: 'missing' }]).reasons.includes('unlinked session reference'));
+  assert.ok(reconcileInventory([launch, { ...launch, id: 'q' }], { ...streams, q: streams.p }, refs).reasons.includes('duplicate provider session'));
 });

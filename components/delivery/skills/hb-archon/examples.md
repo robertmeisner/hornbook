@@ -29,7 +29,7 @@ The commit checks pass `$ARTIFACTS_DIR`, so they count the commits since the run
     depends_on: [design-gate]
     loop:
       fresh_context: false
-      max_iterations: 3
+      max_iterations: 5
       until_bash: node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" implement
       prompt: |
 ```

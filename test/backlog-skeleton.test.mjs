@@ -160,6 +160,8 @@ describe('save checks marker lines', () => {
     assert.equal(res.status, 0, res.stderr);
     assert.equal(res.stderr, gaps.map(({ title, missing }) => note(title, missing)).join(''));
     assert.equal(file(p, id).replace(/^status: .*$/m, 'status: IDEA'), text.replace(/^status: .*$/m, 'status: IDEA'));
+    const saved = git(p.remote, 'show', `hb/backlog:tasks/${path.basename(taskPath(p.project, id))}`);
+    assert.equal(saved.replace(/^status: .*$/m, 'status: IDEA'), text.replace(/^status: .*$/m, 'status: IDEA').trimEnd());
   };
   const S = 'SECTION:HB_SCOPE';
   const E = 'SECTION:HB_EXCLUDED';

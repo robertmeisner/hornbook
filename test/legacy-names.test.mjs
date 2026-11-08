@@ -87,6 +87,7 @@ test('baseline release remains installed, activates, rolls back and verifies run
   const manifest = readJson(path.join(clone, 'harness.json'));
   const lock = readJson(path.join(clone, 'harness.lock.json'));
   const cache = path.join(storeDir(), 'cache/git');
+  assert.equal(git(clone, 'diff', '--', 'harness.json', 'profiles/default/harness.json'), '');
   for (const id of ['ponytail', 'egm']) {
     const snapshot = path.join(cache, lock.components[id].commit);
     fs.cpSync(path.join(clone, '.claude/skills', `hb-${id}`), snapshot, { recursive: true });

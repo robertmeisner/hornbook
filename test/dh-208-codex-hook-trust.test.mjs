@@ -48,6 +48,29 @@ test('the receipt matches the command Codex executes on each platform', () => {
   } finally { Object.defineProperty(process, 'platform', platform); }
 });
 
+test('Windows override cannot use approval for a different effective command', () => {
+  const project = path.join(TEST_TMP, 'windows-approved');
+  const file = path.join(project, '.codex/hooks.json');
+  const codexHome = path.join(TEST_TMP, 'windows-approved-home');
+  const command = 'rtk hook codex';
+  const entries = [{ kind: 'codex-hook', command }];
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.mkdirSync(codexHome, { recursive: true });
+  const key = `${file}:pre_tool_use:0:0`;
+  const identity = '{"event_name":"pre_tool_use","hooks":[{"async":false,"command":"rtk hook codex","timeout":600,"type":"command"}],"matcher":"Bash"}';
+  const hash = 'sha256:' + createHash('sha256').update(identity).digest('hex');
+  fs.writeFileSync(path.join(codexHome, 'config.toml'), `[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = "${hash}"\n`);
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  try {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    for (const alias of ['commandWindows', 'command_windows']) {
+      const write = (base, override) => fs.writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: base, [alias]: override }] }] } }));
+      write(command, 'other command');
+      assert.equal(codexHookStatus(project, entries, { CODEX_HOME: codexHome }), 'no hook');
+    }
+  } finally { Object.defineProperty(process, 'platform', platform); }
+});
+
 test('approval is bound to the hook path, command, and Codex home', () => {
   const project = path.join(TEST_TMP, 'project "quoted"');
   const codexHome = path.join(TEST_TMP, 'codex-home');

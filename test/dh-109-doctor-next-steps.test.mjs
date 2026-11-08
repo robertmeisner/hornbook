@@ -321,9 +321,9 @@ test('AC 9: hb apply keeps JSON on stdout and prints the list on stderr', () => 
     components: { policy: { kind: 'policy', source: { type: 'local', path: POLICY } } },
   });
   const remote = path.join(TEST_TMP, 'apply-remote.git');
-  assert.equal(spawnSync('git', ['init', '--bare', '-q', remote]).status, 0);
-  assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0);
-  assert.equal(spawnSync('git', ['-C', dir, 'remote', 'add', 'origin', remote]).status, 0);
+  assert.equal(spawnSync('git', ['init', '--bare', '-q', remote], { windowsHide: true }).status, 0);
+  assert.equal(spawnSync('git', ['init', '-q', dir], { windowsHide: true }).status, 0);
+  assert.equal(spawnSync('git', ['-C', dir, 'remote', 'add', 'origin', remote], { windowsHide: true }).status, 0);
   const cli = spawnSync(process.execPath, [CLI, 'apply', '--json', '--project', dir], { encoding: 'utf8', env: ENV, windowsHide: true });
   assert.equal(cli.error, undefined);
   assert.equal(cli.status, 0, cli.stderr);

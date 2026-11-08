@@ -122,3 +122,8 @@ test('task diagnostics distinguish missing metadata from a malformed line', asyn
   assert.deepEqual(model.errors, model.taskErrors);
   assert.equal(model.tasks.get('X-2').meta.status, 'DONE');
 });
+
+test('malformed first line of a continued scalar reports that line', () => {
+  assert.throws(() => parseTask('---\nid: DH-1\ntitle: bad: value\n  continuation\n---\n'),
+    /unreadable multiline scalar: title: bad: value \(line 3: title: bad: value\)/);
+});

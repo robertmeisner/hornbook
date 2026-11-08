@@ -804,3 +804,23 @@ test('a failed stage read leaves other changes visible and preserves the previou
   assert.deepEqual(recovered.changed.stages, [{ task: 'DH-1', from: 'READY', to: 'REVIEW' }]);
   assert.equal(recovered.changed.stagesUnavailable, undefined);
 });
+
+
+test('a failed run list leaves other changes visible and preserves the previous runs', () => {
+  const { project } = makeProject();
+  const script = path.join(project, '.harness/bin/task.mjs');
+  const writeTask = (stage) => fs.writeFileSync(script, `
+    if (process.argv[2] === 'list') console.log(JSON.stringify({ tasks: [{ id: 'DH-1', stage: '${stage}' }] }));
+    else console.log(JSON.stringify({ text: 'backlog', runs: [], next: [], claims: [], delegations: [] }));
+  `);
+  writeTask('READY');
+  brief(project, { fetch: false, now: NOW, archon: archon([runRow('run-a', { status: 'running' })]) });
+  writeTask('REVIEW');
+  const broken = brief(project, { fetch: false, now: LATER, archon: { runs: () => { throw new Error('offline'); } } });
+  assert.equal(broken.changed.runsUnavailable, 'Archon runs: offline');
+  assert.deepEqual(broken.changed.stages, [{ task: 'DH-1', from: 'READY', to: 'REVIEW' }]);
+  assert.match(briefText(broken), /changed\nunavailable: Archon runs: offline\n  DH-1 READY → REVIEW/);
+  const recovered = brief(project, { fetch: false, now: LATER, archon: archon([runRow('run-a')]) });
+  assert.deepEqual(recovered.changed.ended, [{ run: 'run-a', status: 'completed' }]);
+  assert.equal(recovered.changed.runsUnavailable, undefined);
+});

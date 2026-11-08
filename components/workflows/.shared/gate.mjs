@@ -380,7 +380,9 @@ function roundsOk(outDir) {
   const latest = Math.max(0, ...reviews);
   const now = git('rev-parse', 'HEAD').stdout.trim();
   const failRound = (n, review, reason) => {
-    if (review) for (const f of review.findings) console.error(`${oneLine(f.id)} ${f.severity}: ${oneLine(f.text)}`);
+    if (Array.isArray(review?.findings)) for (const f of review.findings) {
+      if (f && typeof f.id === 'string' && SEVERITIES.has(f.severity) && typeof f.text === 'string') console.error(`${oneLine(f.id)} ${f.severity}: ${oneLine(f.text)}`);
+    }
     die(`round ${n} failed: ${reason}`);
   };
   const read = (dir, n, opts, review, onOk) => {
@@ -388,7 +390,7 @@ function roundsOk(outDir) {
     let data;
     try { data = readJson(path.join(outDir, dir, `${page(n)}.json`)); } catch (e) { failRound(n, review, `${rel} is not readable: ${e.message}`); }
     const problem = receiptProblem(data, n, opts);
-    if (problem) failRound(n, review, `${rel} ${problem}`);
+    if (problem) failRound(n, dir === 'reviews' ? data : review, `${rel} ${problem}`);
     return onOk(data);
   };
   for (let n = 1; n <= max; n++) {

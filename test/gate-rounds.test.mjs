@@ -258,6 +258,15 @@ test('fixed refuses a missing or bad review and clears a stale receipt first', (
   assert.doesNotMatch(res.stderr, /round two/);
 });
 
+test('rounds-ok prints readable findings even when the review receipt is invalid', () => {
+  const cwd = repo();
+  writeJson(path.join(art(cwd), 'reviews/01.json'), { n: 1, head: head(cwd), tree: 't', verdict: 'invalid', findings: [finding('F1', 'should', 'visible\nfinding')] });
+  const res = roundsOk(cwd);
+  assert.equal(res.status, 1);
+  assert.equal(res.stdout, '');
+  assert.equal(res.stderr, 'F1 should: visible\\nfinding\nGATE FAILED: round 1 failed: reviews/01.json says invalid, not approve or changes\n');
+});
+
 test('rounds-ok checks every pairing and the latest receipt, and names only the first failing round', () => {
   const empty = repo();
   const pass = roundsOk(empty);

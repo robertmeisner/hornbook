@@ -97,11 +97,19 @@ export function retainStream(provider, text, secrets = [], env = process.env) {
     if (!event || typeof event !== 'object' || Array.isArray(event)) { reasons.push('invalid provider event omitted'); continue; }
     if (Object.keys(event).some(key => !fields.has(key))) reasons.push('unverified free-form provider content omitted');
     const retained = {};
-    for (const key of ['type', 'session_id', 'thread_id', 'total_cost_usd']) if (key in event) retained[key] = event[key];
-    if (event.usage && typeof event.usage === 'object') {
+    const retainField = (from, to, key, valid) => {
+      if (!(key in from)) return;
+      if (valid(from[key])) to[key] = from[key];
+      else reasons.push('invalid provider field omitted');
+    };
+    const number = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+    for (const key of ['type', 'session_id', 'thread_id']) retainField(event, retained, key, value => typeof value === 'string');
+    retainField(event, retained, 'total_cost_usd', number);
+    if ('usage' in event && (!event.usage || typeof event.usage !== 'object' || Array.isArray(event.usage))) reasons.push('invalid provider field omitted');
+    else if (event.usage) {
       if (Object.keys(event.usage).some(key => !['input_tokens', 'output_tokens'].includes(key))) reasons.push('unverified usage fields omitted');
       retained.usage = {};
-      for (const key of ['input_tokens', 'output_tokens']) if (key in event.usage) retained.usage[key] = event.usage[key];
+      for (const key of ['input_tokens', 'output_tokens']) retainField(event.usage, retained.usage, key, number);
     }
     // Accounting fields are numeric counts, not credentials; all other values are redacted.
     const sanitized = redactEvidence(retained, secrets, env);

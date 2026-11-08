@@ -266,8 +266,8 @@ function materialUnresolved(sources, adjudications) {
 // Accepted code findings remain obligations until an independent later receipt attests a repair.
 function codeRepairs(sources, adjudications, evidence, implementers) {
   const dispositions = new Map();
-  for (const a of adjudications) for (const d of a.dispositions) dispositions.set(`${d.receipt}#${d.finding}`, d.disposition);
-  return sources.flatMap((source) => (source.findings ?? []).filter((f) => MATERIAL.has(f.severity) && dispositions.get(`${source.file}#${f.id}`) === 'accepted').map((f) => {
+  for (const a of adjudications) for (const d of a.dispositions) dispositions.set(`${d.receipt}#${d.finding}`, { disposition: d.disposition, rule: a.repairEvidenceRule });
+  return sources.flatMap((source) => (source.findings ?? []).filter((f) => MATERIAL.has(f.severity) && dispositions.get(`${source.file}#${f.id}`)?.disposition === 'accepted' && dispositions.get(`${source.file}#${f.id}`)?.rule === 1).map((f) => {
     const result = evidence.flatMap((r) => r.order > source.order && !implementers.has(r.actor.id) ? (r.coverage ?? []).filter((c) => c.receipt === source.file && c.finding === f.id && c.sourceHead === source.head && c.head === r.head && c.head !== c.sourceHead).map((c) => ({ receipt: r, result: c.result })) : []).at(-1);
     const repair = result?.result === 'resolved' ? result.receipt : null;
     return { receipt: source.file, finding: f.id, severity: f.severity, text: f.text ?? '', head: source.head, repair: repair ? { receipt: repair.file, head: repair.head, order: repair.order } : null };

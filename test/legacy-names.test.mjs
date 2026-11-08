@@ -48,6 +48,7 @@ test('uninstall removes duplicate managed excludes and the empty block', () => {
   const user = '# user line\n';
   writeFile(exclude, `${user}# >>> dev-harness excludes\n**/.harness/local.json\n# <<< dev-harness excludes\n# >>> hornbook excludes\n**/.harness/local.json\n# <<< hornbook excludes\n`);
   syncLocal(p);
+  assert.equal(fs.readFileSync(exclude, 'utf8').split('**/.harness/local.json').length - 1, 2);
   uninstall(p);
   assert.equal(fs.readFileSync(exclude, 'utf8'), user);
 });

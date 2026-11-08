@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { finalRun, runWorkflow } from '../src/archon.mjs';
+import { suggestionTitle } from '../src/suggestions.mjs';
 import { SETTINGS_FILE } from '../src/project.mjs';
 import { treeHash, writeJson } from '../src/util.mjs';
 
@@ -310,7 +311,7 @@ test('a paused check files nothing; the later completed check files the whole ru
 
 test('one failing improvement among successes is counted alone and blocks completed', () => {
   const items = ['Ship the lint rule', 'Run checks earlier', 'Tighten the docs'].map((change) => ({ kind: 'harness', change, evidence: 'e' }));
-  const s = stage({ suggestions: { implement: items }, stub: { improvement: 'exit1-title', failTitle: 'Suggestion: Ship the lint rule', lesson: {} } });
+  const s = stage({ suggestions: { implement: items }, stub: { improvement: 'exit1-title', failTitle: suggestionTitle(items[0]), lesson: {} } });
   const res = checkRun(s);
   assert.equal(res.status, 0, res.stderr);
   const out = read(res);
@@ -342,7 +343,8 @@ test('malicious-looking suggestion text changes neither the verdict nor the exit
   assert.equal(badOut.summary.suggestions.filed, 1);
   const call = filings(malicious.p)[0];
   assert.ok(call, 'the text reached the task script');
-  assert.equal(call[call.indexOf('--title') + 1], `Suggestion: ${text}`, 'the text is one argv value, not a shell command');
+  assert.equal(call[call.indexOf('--title') + 1], suggestionTitle({ kind: 'harness', change: text }), 'the text is one argv value, not a shell command');
+  assert.ok(call[call.indexOf('--title') + 1].startsWith(`Suggestion: ${text} (`));
   assert.ok(fs.readFileSync(call[call.indexOf('--body') + 1], 'utf8').includes(text), 'the body holds the text as data');
   assert.match(call[call.indexOf('--cause') + 1], /^suggestion:harness-rm-rf/);
 });

@@ -86,7 +86,7 @@ These are hypotheses, not approved changes. DH-4 is READY and its eval is not im
 
 On a third read the same cutoff returned 646 records (239 adjudicate, 194 groom, 197 task, 16 selftest; 494 passed and 152 blocked), confirming that the live set is still being backfilled. The first cohort's counts remain labelled as a point-in-time observation; a timestamp filter alone cannot reproduce its exact membership. `git diff --check df6a5af658209b9c0adab9347caf939ba8a75dda HEAD` returned no whitespace errors; `test -f docs/costs.md` passed. A targeted scan of this document for common private-key headers, AWS access-key and secret-token patterns returned no matches. This limited pattern scan is not a guarantee that all sensitive material has been found. The only relative local file link is `costs.md`, which exists; the link's `backlog-command-times` heading is present. Public links above were opened through web search and describe the claims attributed to them.
 
-The record inventory, outcome linkage and reproducibility are not complete: an immutable manifest for the original cohort was not captured, earlier Windows artifacts may exist elsewhere, and the per-task cost table has a different source and cutoff. A full receipt-to-finding match, post-integration defect and reopen audit, and a comprehensive sensitive-material review remain outstanding. These gaps limit the strength of the ranked candidates; no finding should be treated as proof of an actual saving.
+The record inventory, outcome linkage and reproducibility are not complete: an immutable manifest for the original cohort was not captured, earlier Windows artifacts may exist elsewhere, and the per-task cost table has a different source and cutoff. The exact-key receipt-to-finding and post-acceptance audit below cannot identify semantic overlap or prove causality for later defects. These gaps limit the strength of the ranked candidates; no finding should be treated as proof of an actual saving.
 
 ## Fixed manifest and per-task accounting
 
@@ -998,3 +998,37 @@ A read-only SQLite query of `/home/hb/.archon/archon.db`, codebase `da5e5af43b43
 | fb9e8ba9-a24e-42e5-8ea7-7a5608092132 | harness-task | failed | 2026-11-08 08:19:51 |
 
 Final documentation checks: `git diff --check df6a5af658209b9c0adab9347caf939ba8a75dda` passed; a Python check of all three relative file links found no missing targets, and the `backlog-command-times` anchor was checked against the heading. The 647 manifest hashes all matched at verification. The prose and the generated tables were reviewed for private material; the manifest contains only run identifiers and hashes, and the database gap table contains only workflow metadata. A pattern scan for common private-key, AWS access-key and secret-token formats found zero matches. This is a bounded review, not a guarantee against every possible secret. No raw records were deleted or edited, and no project test suite or paid trial was run for this report-only change.
+
+## Fixed-cohort workflow and step totals
+
+These totals supersede the earlier 644-record tables. Each field is total/reporting records, USD is partial provider-reported cost, and durations are run-minutes/reporting runs. The 647 run-record hashes are fixed above. Step tokens count reported nodes excluding `includedIn`; round suffixes are grouped. Step time is node-completion minutes/count from 647 available logs, which are live and are not included in the record hash. Missing and failed completions make its denominator different from token coverage; concurrent node durations overlap.
+
+| Workflow | Runs | Minutes/n | Input/n | Cached/n | Non-cached/n | Output/n | USD/n |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| harness-adjudicate | 239 | 249.8/239 | 42368177/235 | 36674176/235 | 5694001/235 | 576394/235 | 13.66/6 |
+| harness-groom | 195 | 902.5/195 | 364627094/195 | 330227328/195 | 34399766/195 | 3993047/195 | 179.61/9 |
+| harness-selftest | 16 | 24.1/16 | unknown/0 | unknown/0 | unknown/0 | unknown/0 | unknown/0 |
+| harness-task | 197 | 2665.3/197 | 690010571/196 | 646447232/196 | 43563339/196 | 3137788/196 | 95.6/6 |
+
+| Workflow / step | Reported nodes | Minutes/completions | Input/n | Cached/n | Non-cached/n | Output/n | USD/n |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| harness-adjudicate / propose | 235 | 175.7/235 | 42368177/235 | 36674176/235 | 5694001/235 | 576394/235 | 13.66/6 |
+| harness-groom / draft-rN | 389 | 340.8/401 | 114442826/389 | 102317824/389 | 12125002/389 | 1046691/389 | 38.83/9 |
+| harness-groom / grill-risk-rN | 392 | 342.7/392 | 131589625/392 | 121418112/392 | 10171513/392 | 1469077/392 | 78.46/21 |
+| harness-groom / grill-structure-rN | 392 | 271.3/392 | 99714248/392 | 91162112/392 | 8552136/392 | 1189420/392 | 56.42/21 |
+| harness-groom / synthesize-rN | 391 | 109.1/391 | 18880395/391 | 15329280/391 | 3551115/391 | 287859/391 | 5.9/20 |
+| harness-task / design-review | 196 | 112.3/196 | 44550483/196 | 40270080/196 | 4280403/196 | 485773/196 | 22.31/6 |
+| harness-task / fix-rN | 179 | 230.5/182 | 156196922/179 | 146677120/179 | 9519802/179 | 350348/179 | unknown/0 |
+| harness-task / implement | 194 | 975.3/138 | 322539467/194 | 311163776/194 | 11375691/194 | 1100201/194 | 30.89/4 |
+| harness-task / plan | 196 | 162.4/196 | 56699859/196 | 49686144/196 | 7013715/196 | 531993/196 | 16.17/6 |
+| harness-task / review-rN | 264 | 217.7/267 | 110023840/264 | 98650112/264 | 11373728/264 | 669473/264 | 26.23/6 |
+
+Calculation: read the 647 manifest files with the hash checks in the reproducer above. Group run `tokens.total` by workflow; for steps group `tokens.nodes` where `use == "reported"` and `includedIn` is empty, normalize `-r<digits>` to `-rN`, and sum each non-null field while counting its coverage. For time, read each matching `logs/<run-id>.jsonl`, select `type == "node_complete"`, group `execution.node.id` the same way, and sum `execution.timing.durationMs`. Use the `startedAt` and `completedAt` difference once per run for workflow minutes. The independently rerunnable task-table script above checks membership and raw hashes before calculation.
+
+## Finding-to-disposition and post-acceptance audit
+
+At fixed ledger commit `abc015d2fe6fad1a49dc7b3e58b2ade1f322e3bb`, the cutoff receipt inventory contains 3,347 finding occurrences identified by `(receipt path, finding id)` and 2,009 disposition entries. All 2,009 entries resolve to an existing finding; 2,007 distinct finding references have at least one disposition, and 1,340 occurrences have none. Two references have two dispositions: DH-245 review `20261108T095910601Z-review-aef53ae0.json` F1 was accepted and then rejected; DH-44 recheck `20261105T213554597Z-recheck-31a6dac2.json` F2 was deferred and then accepted. These are two changed decisions, not four unique findings. Raw occurrence counts include nits, repeated findings and rechecks, so the 1,340 are not necessarily unadjudicated material defects. This exact-key linkage cannot identify the same substantive issue raised under different IDs; semantic reviewer overlap remains unknown.
+
+There are 111 acceptance and 57 rejection owner-decision receipts, covering 93 distinct tasks with at least one acceptance. After each task's first acceptance, this fixed ledger contains 21 further owner decisions, nine rechecks, seven adjudications, seven verifies, four runs, four reviews, four delegations, three releases and zero claims. These are receipt counts, not a count of reopened tasks or defects: a later acceptance or recheck can be a verification or change in gate state. The release regression affecting approximately 45 DONE tasks, documented above, demonstrates why a simple claim or owner-decision count misses a post-integration defect. The ledger does not encode a reliable causal link from each later defect to a particular review finding; an exhaustive defect escape rate cannot be inferred from these receipts. DH-70's round-by-round trace and the incident's release regression are the traceable examples, rather than an assumption that missing links mean no defects.
+
+Reproduce the audit by streaming `git archive abc015d2fe6fad1a49dc7b3e58b2ade1f322e3bb receipts` through a tar reader, parsing JSON files with `at` before the cutoff, indexing each `findings[]` by its archive path and `id`, and joining every `dispositions[]` on `(receipt, finding)`. Count distinct joined keys separately from entries. For the post-acceptance count, group owner decisions with `outcome == "accept"` by task, find the earliest `at`, then count later receipts of each type for that task. This snapshot is independent of the live Archon database and does not require fetching or modifying the ledger.

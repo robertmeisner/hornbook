@@ -355,7 +355,7 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
 
 const sizeOfFile = (f) => {
   const p = parseTask(fs.readFileSync(f, 'utf8'));
-  return taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, sections: p.sections, paths: p.meta.paths, integration: p.meta.integration }, {});
+  return taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, meta: p.meta, sections: p.sections, paths: p.meta.paths, integration: p.meta.integration }, {});
 };
 const PROPOSAL_SIZE = sizeOfFile(path.join(FIXTURE, 'proposal.md'));
 // A child draft of the fixture proposal: id <task id>.<k>, with `extra` characters added to its Description.
@@ -493,7 +493,7 @@ test('a round settles on its own files: SIZE findings are ignored, an over-budge
 // The fixture proposal's sections and paths, and the run-text size of a task with them.
 const BASE = parseTask(fs.readFileSync(path.join(FIXTURE, 'proposal.md'), 'utf8'));
 // The size the gate measures for a proposal built from BASE: the same title, paths and integration branch.
-const sizeOf = (sections, paths = BASE.meta.paths) => taskSize({ id: 'DH-33', version: 'x'.repeat(64), title: BASE.meta.title, sections, paths, integration: BASE.meta.integration }, {});
+const sizeOf = (sections, paths = BASE.meta.paths) => taskSize({ id: 'DH-33', version: 'x'.repeat(64), title: BASE.meta.title, meta: { ...BASE.meta, paths }, sections, paths, integration: BASE.meta.integration }, {});
 const measure = (sections, paths = BASE.meta.paths) => sizeOf(sections, paths).chars;
 // The Description padded so that the task's run-text size is exactly `chars`.
 const padTo = (chars, sections = BASE.sections, paths = BASE.meta.paths) => ({ ...sections, description: `${sections.description}${'x'.repeat(chars - measure(sections, paths))}` });
@@ -514,6 +514,14 @@ function roundFrom(text, { budget = 20000, synthesis = [], task } = {}) {
   assert.equal(res.status, 0, res.stderr);
   return { cwd, art, proposalOut: proposalOut.stdout, findings: readJson(path.join(art, 'synthesis.json')).findings };
 }
+
+test('permissions alone can put a proposal over budget', () => {
+  const text = renderTask({ ...BASE.meta, permissions: 'p'.repeat(20000) }, SMALL);
+  const r = roundFrom(text);
+  assert.match(r.proposalOut, /proposal size \d+ of 20000 characters/);
+  assert.match(r.findings.find((f) => f.id === 'SIZE').text, /Permissions \d+/);
+  assert.equal(gate(r.cwd, ['settled', 'art']).status, 1);
+});
 
 test('the proposal size line ends with the class, and an XL proposal gets a SPLIT nit that names its size', () => {
   const sections = padTo(20001);
@@ -585,7 +593,7 @@ test('the harness-groom drafter and synthesis prompts state the size budget and 
   const synthPrompt = yaml.slice(yaml.indexOf('- id: synthesize'), yaml.indexOf('- id: save-synthesis'));
   for (const s of [
     'The run-text size budget is `size.budget` in task.json.',
-    'The size counts the title line, Description, Scope, Excluded, Acceptance Criteria, Definition of Done and Implementation Plan with their labels and list numbering, but not the fields, Open Questions or Notes.',
+    'The size counts the title line, Description, Scope, Excluded, the paths, permissions, environment and dependencies fields, Acceptance Criteria, Definition of Done and Implementation Plan with their labels and list numbering, but not the other fields, Open Questions or Notes.',
     'Repair by replacing or tightening text rather than only adding.',
     'write a short parent in $ARTIFACTS_DIR/proposal.md and the complete children in $ARTIFACTS_DIR/split/<k>.md',
     'each with id <task id>.<k>',

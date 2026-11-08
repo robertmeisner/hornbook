@@ -284,6 +284,8 @@ flowchart TD
 | `save-synthesis` | script | Saves the merged findings to `synthesis.json` and counts the material ones. It drops any incoming `SIZE`, `SPLIT` or `GROWTH` finding and adds its own `SIZE` blocker when the round's proposal or a split draft is over the size budget, naming each such file, its size, the budget and its three largest sections. It adds the `SPLIT` and `GROWTH` nits as described above. |
 | `final-gate` | gate | Runs even when an earlier node failed. Checks the harness files again, that the run did not change `backlog/`, that the last round settled, and that the worktree has no uncommitted files. |
 
+The size counts the title line, Description, Scope, Excluded, paths, permissions, environment, dependencies, Acceptance Criteria, Definition of Done and Implementation Plan, with their labels and list numbering. Other fields, Open Questions and Notes do not count.
+
 A round settles when its synthesis and both reviewers report no blocker or should finding, and the round's proposal and split drafts are within the size budget. The size is measured from the files in `rounds/<n>/`, so a `SIZE` finding itself never decides it.
 
 Each size line the gate prints ends with the draft's class (S, M, L or XL, see the size classes in `docs/guide.md`). `save-synthesis` also adds two nits, which never make a round unsettled: `SPLIT` when the proposal is XL, naming its characters, criteria, plan steps and paths, and `GROWTH` when the proposal is more than 1.5 times the size the task started from. That baseline is the task's own size when all its normative sections already have text; otherwise it is round 1's proposal, so round 1 of a stub never has `GROWTH`. `save-grill` and `save-synthesis` drop any incoming `SIZE`, `SPLIT` or `GROWTH` finding. The drafter records its split decision in Implementation Notes before it drafts the full task, and the reviewers check that decision: a finding that a task should or should not be split is a nit.
@@ -489,7 +491,7 @@ flowchart TD
 
 ### What it reads
 
-The run message built from the task, the code on origin's `hb/task/<ID>`, the checks in `harness.json` (copied to the workflow as `checks.json`), the harness policy, and the review guides under `.archon/workflows/harness/.shared/`.
+The run message built from the task carries its labelled paths, permissions, environment and dependencies, the code on origin's `hb/task/<ID>`, the checks in `harness.json` (copied to the workflow as `checks.json`), the harness policy, and the review guides under `.archon/workflows/harness/.shared/`.
 
 ### What it records, and when
 

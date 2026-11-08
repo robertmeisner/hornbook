@@ -733,3 +733,5 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 ## For maintainers of this guide
 
 Any change people can see, such as a command, a behaviour or a default, updates this guide and the README in the same change. A test fails when the builder version in `package.json` changes and the "Applies to builder" line above was not revisited, or when an `hb` command is described nowhere. `test/workflows-doc.test.mjs` fails when a workflow has no section in [docs/workflows.md](workflows.md), or when that page's node tables and the workflow's YAML disagree.
+
+`hb doctor` reports `codex: no hook` when the recorded RTK command is absent from the project hook file. A `hook state unknown` result means the file could not be read or interpreted. An installed hook currently reports `project hook (trust state unknown)`: this does not establish whether it was approved. Trust the project and review its hooks with `/hooks` in Codex.

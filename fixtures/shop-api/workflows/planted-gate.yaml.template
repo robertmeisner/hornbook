@@ -1,0 +1,7 @@
+name: planted-gate
+description: Checks a valid input.
+provider: {{provider}}
+nodes:
+  - id: check # hb:gate
+    bash: |
+      test "$ARGUMENTS" != valid

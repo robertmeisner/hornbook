@@ -737,3 +737,20 @@ test('unreadable task branch facts are reported while other runs remain visible'
   assert.deepEqual(result.staleBranches, [{ task: 'DH-1', branch: 'hb/task/DH-1', release: null, active: null, note: 'hb run harness-task prints the fix' }]);
   assert.match(briefText(result), /DH-1 hb\/task\/DH-1 holds no readable release/);
 });
+
+
+test('malformed and release-less task ledgers report an unreadable release', () => {
+  const { project } = makeProject();
+  const backlog = { runs: [], next: [], claims: [{ task: 'DH-1' }], delegations: [], text: 'backlog' };
+  fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `console.log(${JSON.stringify(JSON.stringify(backlog))});`);
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel-active', history: [] }));
+  for (const contents of ['{', '{}']) {
+    fs.writeFileSync(path.join(project, '.harness/ledger.json'), contents);
+    git(project, 'add', '-f', '.harness/ledger.json');
+    git(project, 'commit', '-qm', 'task ledger');
+    git(project, 'update-ref', 'refs/remotes/origin/hb/task/DH-1', 'HEAD');
+    const result = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+    assert.deepEqual(result.staleBranches, [{ task: 'DH-1', branch: 'hb/task/DH-1', release: null, active: 'rel-active', note: 'hb run harness-task prints the fix' }]);
+    assert.match(briefText(result), /DH-1 hb\/task\/DH-1 holds no readable release; active rel-active/);
+  }
+});

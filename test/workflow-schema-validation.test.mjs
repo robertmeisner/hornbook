@@ -82,6 +82,14 @@ test('candidate workflows validate with pinned Archon and all review properties 
   const reordered = structuredClone(workflow);
   reordered.nodes.find((node) => node.id === 'review-r1').output_format.required = ['coverage', 'findings', 'verdict'];
   check(parseWorkflow(JSON.stringify(reordered)));
+  for (const required of ['[coverage, findings, verdict]', '\n      - coverage\n      - findings\n      - verdict']) {
+    const fixture = `nodes:\n  - id: review-r1\n    prompt: ${JSON.stringify(review.prompt)}\n    output_format:\n      type: object\n      properties: ${JSON.stringify(review.output_format.properties)}\n      required: ${required}\n`;
+    const equivalent = parseWorkflow(fixture);
+    equivalent.nodes.push(...workflow.nodes.filter((node) => /^review-r[23]$/.test(node.id)));
+    check(equivalent);
+    equivalent.nodes[0].output_format.required.pop();
+    assert.throws(() => check(equivalent));
+  }
   const schema = JSON.stringify(review.output_format.properties);
   for (const required of ['[coverage, findings, verdict]', "\n      - coverage\n      - 'findings'\n      - \"verdict\""]) {
     const fixture = `nodes:\n  - output_format:\n      type: object\n      properties: ${schema}\n      required: ${required}\n`;

@@ -103,7 +103,7 @@ function checkedRuns(project) {
     if (!line.trim()) continue;
     try {
       const r = JSON.parse(line);
-      if (r?.run && typeof r.verdict === 'string' && r.verdict !== 'paused' && r.at !== null) done.add(r.run);
+      if (r?.run && typeof r.verdict === 'string' && r.verdict !== 'paused' && r.at != null) done.add(r.run);
     } catch { /* a blank or partial line */ }
   }
   return done;

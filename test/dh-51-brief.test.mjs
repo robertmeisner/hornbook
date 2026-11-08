@@ -402,6 +402,7 @@ describe('hb brief: the whole project', () => {
     fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), [
       JSON.stringify({ run: 'run-checked', workflow: 'harness-task', verdict: 'pass', at: NOW }),
       JSON.stringify({ run: 'run-null', workflow: 'harness-task', verdict: 'pass', at: null }),
+      JSON.stringify({ run: 'run-untimed', workflow: 'harness-task', verdict: 'passed' }),
       JSON.stringify({ run: 'run-paused', workflow: 'harness-task', verdict: 'paused', at: NOW }),
       JSON.stringify({ launch: 'x', run: 'run-launch', workflow: 'harness-task', at: NOW }),
     ].join('\n') + '\n');
@@ -414,6 +415,7 @@ describe('hb brief: the whole project', () => {
     const client = { runs: () => ({ runs: [
       runRow('run-checked', { user_message: 'Backlog task DH-1' }),
       runRow('run-null'),
+      runRow('run-untimed'),
       runRow('run-paused'),
       runRow('run-named', { user_message: 'Backlog task DH-1' }),
       runRow('run-launch'),
@@ -427,6 +429,7 @@ describe('hb brief: the whole project', () => {
     const result = brief(project, { fetch: false, now: NOW, archon: client });
     assert.deepEqual(result.runs.toRecord, [
       { kind: 'run', run: 'run-null', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-null --as <you>' },
+      { kind: 'run', run: 'run-untimed', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-untimed --as <you>' },
       { kind: 'run', run: 'run-paused', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-paused --as <you>' },
       { kind: 'run', run: 'run-launch', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-launch --as <you>' },
       { kind: 'run', run: 'run-groom', workflow: 'harness-groom', task: 'DH-1', status: 'failed', action: 'record: hb run --check run-groom --as <you>' },

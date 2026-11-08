@@ -71,9 +71,9 @@ export function callJevAsync(route, requestFile, env = process.env, { timeout = 
       resolve({ ...answerOf(res, timeout), started: true });
     };
     let timer;
-    // Test seam (DH-224): with HB_TEST_JEV_READY naming a file the launcher or its descendant writes, the timeout starts
+    // Test seam (DH-224): with HB_TEST_READY_FILE naming a file the launcher or its descendant writes, the timeout starts
     // once that file exists, so a launcher still starting under load is not ended before the test can see what it started.
-    const cancelReady = whenReady(env.HB_TEST_JEV_READY, () => {
+    const cancelReady = whenReady(env.HB_TEST_READY_FILE, () => {
       if (!settled) timer = setTimeout(() => { c.stdout.destroy(); endTree(c, { graceMs: 0 }); settle({ error: { code: 'ETIMEDOUT' } }); }, timeout);
     });
     c.stdout.on('data', (d) => {

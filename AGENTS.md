@@ -39,3 +39,15 @@ At least daily and after each batch of acceptances the coordinator runs `hb runs
 ## Capturing a new rule
 
 A new binding rule from the owner is recorded at once in the notes of the task it concerns, or in a new task, and folded into this file through a task. Private agent memory holds at most a pointer to that record.
+
+## Lessons from the 2026-11-08 incident
+
+From [docs/incidents/2026-11-08-builds-stopped-finishing.md](docs/incidents/2026-11-08-builds-stopped-finishing.md), recorded at the owner's request ("Yes, record it"):
+
+1. **Measure outcomes.** A release is judged by real builds, not only by tests and the self-test: track each release's build pass rate, and stop new builds when it falls (DH-248 builds the canary and the alarm).
+2. **An agent that cannot finish stops the line.** When an implementer reports a `coordinator:` item, the task is never relaunched unchanged. The coordinator fixes the task first, and changes the acceptance criteria themselves when they are the problem; implementers treat criteria as binding over notes.
+3. **Gate on defects, not opinions.** Only blocker findings, each citing file:line and how it fails, stop a build. Should and nit findings go to adjudication.
+4. **Small tasks.** Work over 6 acceptance criteria or 6 plan steps is split before READY.
+5. **One change at a time, measured.** A change to gates, prompts or review rules is checked on real runs before the next one stacks on it.
+6. **Automation reports failure.** Every retry loop the coordinator runs has a limit and raises an alert; nothing retries silently.
+7. **Re-check behaviour after a model change**, not only the tests.

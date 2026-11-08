@@ -72,6 +72,45 @@ test('a failed commit or check cannot reuse completion on the next try', () => {
   }
 });
 
+test('a coordinator item ends the implement loop at once and fails the run with that item', () => {
+  const yaml = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
+  const condition = yaml.match(/^      until_bash: (.*)$/m)[1];
+  const blockedDir = path.join(TEST_TMP, 'blocked');
+  fs.mkdirSync(blockedDir);
+  // The real gate for every step: a blocked diagnostic must pass commits and checks without a repository or checks.
+  const bin = path.join(TEST_TMP, 'realbin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'node'), `#!/bin/sh\nshift\nexec '${process.execPath}' '${gate}' "$@"\n`);
+  fs.chmodSync(path.join(bin, 'node'), 0o755);
+  const status = path.join(blockedDir, 'implement-status.json');
+  const gateIn = (...a) => spawnSync(process.execPath, [gate, ...a], { cwd: TEST_TMP, encoding: 'utf8', windowsHide: true });
+  for (const [remaining, items] of [
+    [['finish tests', '  Coordinator: approve the new path', 'verify: Windows suite'], 'Coordinator: approve the new path'],
+    [['coordinator: a child task', 'COORDINATOR: an approval'], 'coordinator: a child task; COORDINATOR: an approval'],
+  ]) {
+    fs.writeFileSync(status, JSON.stringify({ complete: false, remaining }));
+    const loop = spawnSync('sh', ['-c', condition], { cwd: TEST_TMP, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, ARTIFACTS_DIR: blockedDir }, encoding: 'utf8', windowsHide: true });
+    assert.equal(loop.status, 0, loop.stderr);
+    assert.match(loop.stdout, /commits passed through[\s\S]*checks passed through/);
+    const result = gateIn('implement-complete', blockedDir, 'final');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp(`implement needs a coordinator decision: ${items}\\n`));
+    assert.doesNotMatch(result.stderr, /tries/);
+  }
+  // A malformed report is not a decision: the loop tries again.
+  fs.writeFileSync(status, '{"complete":"no","remaining":["coordinator: approve"]}');
+  assert.equal(gateIn('implement-complete', blockedDir).status, 1);
+  assert.match(gateIn('implement-complete', blockedDir, 'final').stderr, /implement incomplete after 5 tries: invalid/);
+  // A verify: item with leading spaces does not keep the work incomplete.
+  fs.writeFileSync(status, '{"complete":false,"remaining":["  verify: three full-suite passes"]}');
+  assert.equal(gateIn('implement-complete', blockedDir).status, 0);
+  // Pass-through is for the implement stop check only: verify and final-gate run their checks.
+  fs.writeFileSync(path.join(blockedDir, 'implement-diagnostic.json'), JSON.stringify({ ok: false, blocked: true, message: 'coordinator: x' }));
+  // This folder has no checks configuration, so a check that runs fails here.
+  const verify = gateIn('checks', blockedDir, 'verify', '--reuse');
+  assert.notEqual(verify.status, 0);
+  assert.doesNotMatch(verify.stdout, /passed through/);
+});
 
 test('built workflow retains completion and repair instructions', async () => {
   const project = path.join(TEST_TMP, 'project');

@@ -3,6 +3,7 @@ import { adoptBacklog, applyProject, printApply } from '../src/apply.mjs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { checkRun, proposalRouteLine, runWorkflow, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { brief, briefText } from '../src/brief.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
@@ -59,6 +60,8 @@ const USAGE = `hb <command> [--project dir]
   guide                                 print the hb-guide skill for the active release
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
+  brief [--json] [--no-fetch] [--now <iso>]
+                                        the current state and next steps; read only
   version`;
 
 // hb task forwards to the project's pinned script, after checking it against the installed release.
@@ -81,8 +84,8 @@ const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
-    'no-activate': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
-    detach: { type: 'boolean' }, wait: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
+    'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, now: { type: 'string' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
+    detach: { type: 'boolean' }, wait: { type: 'string' }, since: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, yes: { type: 'boolean' },
   },
 });
@@ -91,7 +94,7 @@ const project = path.resolve(opts.project ?? '.');
 const show = (o) => console.log(JSON.stringify(o, null, 2));
 const toStderr = (line) => console.error(line);
 
-// Strict ISO 8601 for hb report's clocks: the written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
+// The written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
 function isoTime(flag, value) {
   if (value === undefined) return undefined;
@@ -298,6 +301,13 @@ const commands = {
     process.stdout.write(readGuide(found.dir));
   },
   async ui() { process.exitCode = await serve(project, opts.port); },
+  // Read only: the state a new session needs. Every part either answers or says why it could not.
+  brief() {
+    const now = isoTime('--now', opts.now);
+    const result = brief(project, { fetch: !opts['no-fetch'], ...(now && { now }) });
+    if (opts.json) show(result);
+    else console.log(briefText(result));
+  },
   version: () => show({ builder: builderIdentity(), activeHarness: readActive(project).release }),
 };
 

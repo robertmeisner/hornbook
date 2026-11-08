@@ -102,7 +102,15 @@ process.stdout.write(JSON.stringify(stub[process.argv[2]]));
 }
 
 const stale = (project) => preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR });
-const refusal = (fn) => { try { fn(); } catch (e) { return e.message; } assert.fail('expected a refusal'); };
+const POINTER = 'Run hb brief to see the current claims, runs and next steps.';
+// Every refusal a preflight throws ends with the pointer, wherever its own words stop.
+const refusal = (fn) => {
+  try { fn(); } catch (e) {
+    assert.ok(e.message.endsWith(`\n${POINTER}`), e.message);
+    return e.message;
+  }
+  assert.fail('expected a refusal');
+};
 const commands = (msg) => msg.split('\n').filter((l) => /^(git|hb) /.test(l));
 const tmp = `"${TMP.replace(/\\/g, '/')}"`;
 const MERGE = ['git fetch origin', `git worktree add --detach ${tmp} origin/${BRANCH}`, `git -C ${tmp} merge --no-edit origin/main`,
@@ -167,7 +175,7 @@ test('a task whose integration branch origin lacks is refused before start, in b
   for (const noWorktree of [false, true]) {
     const { project } = setup({ integration: 'release' });
     const opts = { task: ID, actor: ACTOR, ...(noWorktree && { noWorktree: true }) };
-    assert.equal(refusal(() => preflightRun(project, 'harness-task', '', opts)), fix, String(noWorktree));
+    assert.equal(refusal(() => preflightRun(project, 'harness-task', '', opts)), `${fix}\n${POINTER}`, String(noWorktree));
   }
 });
 
@@ -228,7 +236,7 @@ test('runWorkflow gives the task integration branch to the Archon child', async 
 test('no active release, a missing branch, an unreadable origin or a missing ledger each refuse with their cause', () => {
   let fx = setup();
   fs.rmSync(path.join(fx.project, '.harness/active.json'));
-  assert.match(refusal(() => stale(fx.project)), /^no active harness in this project$/);
+  assert.match(refusal(() => stale(fx.project)), /^no active harness in this project$/m);
   fx = setup();
   git(fx.project, 'push', '-q', 'origin', '--delete', BRANCH);
   assert.match(refusal(() => stale(fx.project)), new RegExp(`origin has no ${BRANCH}`));

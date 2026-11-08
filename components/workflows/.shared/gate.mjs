@@ -265,13 +265,18 @@ function namedBy(file, text, files) {
   }
   let i = 0;
   function scan(expression = false) {
-    let depth = 0;
+    let depth = 0, afterControl = false;
+    const parens = [];
     while (i < text.length) {
       const c = text[i++];
+      const regexAfterControl = afterControl;
+      if (!/\s/.test(c)) afterControl = false;
+      if (c === '(') parens.push(/\b(?:if|while|for|with|switch|catch)\s*$/.test(text.slice(0, i - 1)));
+      if (c === ')') afterControl = parens.pop() ?? false;
       if (c === '/' && text[i] === '/') { i++; while (i < text.length && text[i] !== '\n') i++; }
       else if (c === '/' && text[i] === '*') { i++; while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++; i += 2; }
-      // shortcut: slash after a closing expression may be division or a regex statement; use a parser if that distinction is needed.
-      else if (c === '/' && /(?:^|[=(:,!&|?;{}\[+*%~<>^-]|\b(?:return|throw|case|yield|await|typeof|void|delete|in|of))\s*$/.test(text.slice(0, i - 1))) {
+      // shortcut: other slash ambiguities require a parser to distinguish division from regex statements.
+      else if (c === '/' && (regexAfterControl || /(?:^|[=(:,!&|?;{}\[+*%~<>^-]|\b(?:return|throw|case|yield|await|typeof|void|delete|in|of))\s*$/.test(text.slice(0, i - 1)))) {
         let inClass = false;
         while (i < text.length) {
           const ch = text[i++];

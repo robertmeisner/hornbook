@@ -29,3 +29,31 @@ test('an inspected adjudication remains visible until its adjudication receipt i
   assert.deepEqual(confirmed.runs.toRecord, []);
   assert.match(briefText(confirmed), /runs to record\nnone/);
 });
+
+test('an unreadable adjudication is reported while other runs remain visible', () => {
+  const { project, root } = makeProject();
+  const script = path.join(project, '.harness/bin/task.mjs');
+  fs.writeFileSync(script, `console.log(${JSON.stringify(JSON.stringify({ runs: [], next: [], claims: [], delegations: [], text: 'backlog' }))});`);
+  fs.mkdirSync(path.join(root, 'artifacts/runs'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'artifacts/runs/run-unreadable'), 'not a directory');
+  const archon = {
+    runs: () => [
+      { id: 'run-unreadable', workflow_name: 'harness-adjudicate', status: 'completed', transcript_path: path.join(root, 'logs', 'run.jsonl') },
+      { id: 'run-broken', workflow_name: 'harness-adjudicate', status: 'completed' },
+      { id: 'run-task', workflow_name: 'harness-task', status: 'completed' },
+      { id: 'run-absent', workflow_name: 'harness-adjudicate', status: 'completed', transcript_path: path.join(root, 'logs', 'run.jsonl') },
+    ],
+    get: () => { throw new Error('detail unavailable'); },
+  };
+  const result = brief(project, { fetch: false, now: '2026-01-02T00:00:00Z', archon });
+  const expectUnreadable = (value) => {
+    assert.match(value.runs.toRecord.unavailable[0], /^adjudication run-unreadable: ENOTDIR/);
+    return value.runs.toRecord.unavailable[0];
+  };
+  assert.deepEqual(result.runs.toRecord, {
+    entries: [{ kind: 'run', run: 'run-task', workflow: 'harness-task', task: null, status: 'completed', action: 'record: hb run --check run-task --as <you>' }],
+    unavailable: [expectUnreadable(result), 'adjudication run-broken: detail unavailable'],
+  });
+  assert.match(briefText(result), /unavailable: adjudication run-broken: detail unavailable/);
+  assert.match(briefText(result), /run-task harness-task/);
+});

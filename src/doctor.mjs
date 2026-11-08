@@ -121,7 +121,7 @@ export function codexHookStatus(project, entries, env = process.env, home = user
   }));
   if (!matches.length) return 'no hook';
   let config;
-  try { config = fs.readFileSync(path.join(env.CODEX_HOME || path.join(home, '.codex'), 'config.toml'), 'utf8'); }
+  try { config = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(path.join(env.CODEX_HOME || path.join(home, '.codex'), 'config.toml'))); }
   catch (e) { return e.code === 'ENOENT' ? 'project hook (needs /hooks trust)' : 'project hook (trust state unknown)'; }
   // Python's standard TOML parser validates the entire config before any approval is used.
   const args = ['-c', "import sys,json,tomllib; print(json.dumps(tomllib.loads(sys.stdin.read()), default=str))"];

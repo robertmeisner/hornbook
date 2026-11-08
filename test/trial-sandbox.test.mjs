@@ -92,7 +92,7 @@ test('external candidate uses the matching builder checkout manifest and lock', 
   await fs.cp(path.resolve('src'), path.join(source, 'src'), { recursive: true });
   await fs.mkdir(path.join(source, 'trial-policy'));
   await fs.writeFile(path.join(source, 'trial-policy', 'policy.md'), 'trial policy\n');
-  await fs.writeFile(path.join(source, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', components: { policy: { kind: 'policy', source: { type: 'local', path: 'trial-policy' } } } }));
+  await fs.writeFile(path.join(source, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', checks: { first: 'one', second: 'two' }, components: { policy: { kind: 'policy', source: { type: 'local', path: 'trial-policy' } } } }));
   await fs.rm(path.join(source, 'harness.lock.json'), { force: true });
   const script = "import { buildRelease } from './src/build.mjs'; await buildRelease(process.cwd())";
   execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: source, env: process.env, stdio: 'pipe' });
@@ -111,6 +111,8 @@ test('external candidate uses the matching builder checkout manifest and lock', 
   await fs.writeFile(releaseFile, JSON.stringify(release));
   const manifestFile = path.join(source, 'harness.json');
   const manifest = JSON.parse(await fs.readFile(manifestFile, 'utf8'));
+  await fs.writeFile(manifestFile, JSON.stringify({ ...manifest, checks: { second: 'two', first: 'one' } }));
+  await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /candidate rebuild, derivation and ledger seeding are not implemented/);
   await fs.writeFile(manifestFile, JSON.stringify({ ...manifest, checks: { trial: 'false' } }));
   await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /scratch rebuild metadata or lock mismatch/);
   await fs.writeFile(manifestFile, JSON.stringify(manifest));

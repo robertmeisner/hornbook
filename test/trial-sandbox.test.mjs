@@ -334,7 +334,9 @@ test('setup creates and seeds a disposable trial project', async () => {
     const { loadManifest } = await import('../src/manifest.mjs');
     const derivedManifest = JSON.parse(await fs.readFile(path.join(sandbox.project, 'harness.json'), 'utf8'));
     const parentManifest = JSON.parse(await fs.readFile(derivedManifest.extends, 'utf8'));
-    assert.ok(path.resolve(path.dirname(derivedManifest.extends), parentManifest.extends).startsWith(sandbox.root + path.sep));
+    const inherited = path.resolve(path.dirname(derivedManifest.extends), parentManifest.extends);
+    assert.ok(inherited.startsWith(sandbox.root + path.sep));
+    await fs.access(inherited);
     const policy = loadManifest(sandbox.project).components.policy.source;
     assert.ok(path.resolve(policy.baseDir, policy.path).startsWith(sandbox.root + path.sep));
     assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/harness/planted-gate/planted-gate.yaml'), 'utf8'), /test "\$ARGUMENTS" != valid/);

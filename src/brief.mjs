@@ -111,11 +111,10 @@ function checkedRuns(project) {
 
 // An adjudication can be inspected only when its artifacts folder holds the proposal.
 function hasProposal(project, row, client) {
-  try {
-    const detail = row.transcript_path || !client.get ? row : client.get(row.id);
-    if (!detail?.transcript_path) return false;
-    return exists(path.join(runArtifacts(detail, row.id), 'proposal.json'));
-  } catch { return false; }
+  const detail = row.transcript_path || !client.get ? row : client.get(row.id);
+  if (!detail?.transcript_path) return false;
+  try { fs.statSync(path.join(runArtifacts(detail, row.id), 'proposal.json')); return true; }
+  catch (e) { if (e.code === 'ENOENT') return false; throw e; }
 }
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
@@ -124,6 +123,7 @@ const nextOf = (backlog) => (Array.isArray(backlog.next) ? backlog.next : []);
 // Finished runs not yet written down, and passing task runs whose head is not on the task branch (#8).
 function toRecordOf({ project, listing, listErr, backlog, client }) {
   const out = [];
+  const unavailable = [];
   if (!listErr) {
     const receipts = Array.isArray(backlog.runs) ? backlog.runs : [];
     const named = new Set(receipts.map((r) => r.run));
@@ -133,8 +133,10 @@ function toRecordOf({ project, listing, listErr, backlog, client }) {
       if (!TERMINAL.has(r.status)) continue;
       if ((r.workflow_name === 'harness-task' || r.workflow_name === 'harness-groom') && !named.has(r.id) && !checked.has(r.id)) {
         out.push({ kind: 'run', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `record: hb run --check ${r.id} --as <you>` });
-      } else if (r.workflow_name === 'harness-adjudicate' && r.status === 'completed' && !confirmed.has(r.id) && hasProposal(project, r, client)) {
-        out.push({ kind: 'adjudication', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `inspect: hb run --check ${r.id} --as <coordinator>` });
+      } else if (r.workflow_name === 'harness-adjudicate' && r.status === 'completed' && !confirmed.has(r.id)) {
+        try {
+          if (hasProposal(project, r, client)) out.push({ kind: 'adjudication', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `inspect: hb run --check ${r.id} --as <coordinator>` });
+        } catch (e) { unavailable.push(`adjudication ${r.id}: ${firstLine(e.message)}`); }
       }
     }
   }
@@ -152,7 +154,6 @@ function toRecordOf({ project, listing, listErr, backlog, client }) {
       }
     }
   }
-  const unavailable = [];
   if (listErr) unavailable.push(`Archon runs: ${listErr}`);
   if (backlog.unavailable) unavailable.push(`backlog receipts: ${backlog.unavailable}`);
   return unavailable.length ? { entries: out, unavailable } : out;

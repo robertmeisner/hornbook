@@ -74,7 +74,7 @@ test('verifyRun records bindings and blocks a mapped node that ran elsewhere or 
     const nodes = [
       { nodeId: 'provenance', state: 'completed', execution: { binding: {} } },
       { nodeId: 'plan', state: 'completed' },
-      { nodeId: 'review-r1', state: 'completed', outputPreview: '{"verdict":"approve","findings":[]}', sessionIds: ['s1'], execution: bound('claude', 'opus', 'claude-opus-5-5') },
+      { nodeId: 'review-r1', state: 'completed', attempt: { id: 'attempt-1' }, outputPreview: '{"verdict":"approve","findings":[]}', sessionIds: ['s1'], execution: bound('claude', 'opus', 'claude-opus-5-5') },
       { nodeId: 'review-r2', state: 'skipped' },
       { nodeId: 'final-gate', state: 'completed', execution: { binding: {} } },
     ];

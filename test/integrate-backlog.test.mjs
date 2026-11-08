@@ -45,7 +45,13 @@ test('integration-check passes an unchanged patch and names what a differing one
   assert.match(open.problems.join(), /unadjudicated material findings in the integration recheck: .*#F1/);
   const recheck = task(p.project, ['history', '--task', ID, '--json']).history.filter((h) => h.type === 'recheck').at(-1).receipt;
   task(p.project, ['record', ID, 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions: [{ receipt: recheck, finding: 'F1', disposition: 'accepted', note: 'intended' }] })], { as: 'claude:coord' });
-  assert.deepEqual(check(p, diff.base, diff.head), { ...check(p, diff.base, diff.head), ok: true, problems: [] });
+  assert.match(check(p, diff.base, diff.head).problems.join(), /accepted integration findings need independent repair evidence/);
+  fs.writeFileSync(path.join(diff.wt, 'extra.txt'), 'repaired\n');
+  git(diff.wt, 'add', 'extra.txt');
+  git(diff.wt, 'commit', '-qm', 'repair finding');
+  const repaired = git(diff.wt, 'rev-parse', 'HEAD');
+  task(p.project, ['record', ID, 'recheck', '--file', writeJsonFile(t, 'repair.json', { subject: 'code', head: repaired, findings: [], coverage: [{ receipt: recheck, finding: 'F1', result: 'resolved' }] })], { as: 'claude:reviewer' });
+  assert.deepEqual(check(p, diff.base, repaired), { ...check(p, diff.base, repaired), ok: true, problems: [] });
   // The range must start at an ancestor of its head; the check stays read only and the task stays at VERIFY.
   assert.deepEqual(check(p, diff.head, same.head).problems.slice(0, 1), ['the compared range base is not an ancestor of its head']);
   assert.equal(task(p.project, ['status', ID, '--json']).stage, 'VERIFY');
@@ -144,4 +150,41 @@ test('rangeReasons: an uncomputable patch blocks on each side and on both, and i
   assert.equal(both.samePatch, false);
   assert.deepEqual(rangeReasons(ctx({ 'B..R': 'p', 'T..C': 'p' }), { reviewedHead: 'R', range }), { reasons: [], open: [], samePatch: true });
   assert.ok(rangeReasons(ctx({ 'B..R': 'p', 'T..C': 'q' }), { reviewedHead: 'R', range }).reasons.some((x) => /differs from the reviewed one/.test(x)));
+});
+
+test('integration fence is a launch-specific child with the same ledger tree and does not update the ref', () => {
+  const p = fixtures.at('VERIFY');
+  const base = git(p.project, 'rev-parse', 'origin/hb/backlog');
+  const fence = task(p.project, ['integration-fence', '--base', base, '--attempt', '1234567890abcdef', '--json']).fence;
+  assert.equal(git(p.project, 'rev-parse', `${fence}^`), base);
+  assert.equal(git(p.project, 'rev-parse', `${fence}^{tree}`), git(p.project, 'rev-parse', `${base}^{tree}`));
+  assert.equal(git(p.remote, 'rev-parse', 'refs/heads/hb/backlog'), base);
+  const other = task(p.project, ['integration-fence', '--base', base, '--attempt', 'abcdef1234567890', '--json']).fence;
+  assert.notEqual(fence, other);
+});
+
+test('reconciliation needs the launch fence as well as the candidate and tolerates a later ledger advance', async () => {
+  const { fenceProof } = await import('../src/integrate.mjs');
+  const p = fixtures.at('VERIFY');
+  const ledger = git(p.project, 'rev-parse', 'origin/hb/backlog');
+  const attempt = '1234567890abcdef';
+  const fence = task(p.project, ['integration-fence', '--base', ledger, '--attempt', attempt, '--json']).fence;
+  const candidate = git(p.project, 'rev-parse', 'origin/main');
+  const j = { target: 'previous', intent: { ledger, fence, attempt } };
+  assert.equal(fenceProof(p.project, j, 'run', candidate, candidate, ledger), null);
+  assert.equal(fenceProof(p.project, j, 'run', candidate, 'other', fence), null);
+  const advanced = task(p.project, ['integration-fence', '--base', fence, '--attempt', 'abcdef1234567890', '--json']).fence;
+  assert.deepEqual(fenceProof(p.project, j, 'run', candidate, candidate, advanced), { run: 'run', fence, from: 'previous', to: candidate });
+});
+
+test('a stale ledger lease rejects both refs in an atomic push', () => {
+  const p = fixtures.at('VERIFY');
+  const { base, head } = merge(p);
+  const ledger = git(p.project, 'rev-parse', 'origin/hb/backlog');
+  const fence = task(p.project, ['integration-fence', '--base', ledger, '--attempt', '1234567890abcdef', '--json']).fence;
+  const concurrent = task(p.project, ['integration-fence', '--base', ledger, '--attempt', 'abcdef1234567890', '--json']).fence;
+  git(p.project, 'push', '-q', 'origin', `${concurrent}:refs/heads/hb/backlog`);
+  assert.throws(() => git(p.project, 'push', '--atomic', 'origin', `--force-with-lease=refs/heads/main:${base}`, `--force-with-lease=refs/heads/hb/backlog:${ledger}`, `${head}:refs/heads/main`, `${fence}:refs/heads/hb/backlog`));
+  assert.equal(git(p.remote, 'rev-parse', 'refs/heads/main'), base);
+  assert.equal(git(p.remote, 'rev-parse', 'refs/heads/hb/backlog'), concurrent);
 });

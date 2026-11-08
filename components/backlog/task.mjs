@@ -1148,6 +1148,16 @@ const commands = {
     print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, sections: t.sections, derived: d, size, raw: t.raw }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
   },
 
+  // Prepare an object only; the host pushes it together with the integration ref under leases.
+  'integration-fence'(opts) {
+    guardWrite();
+    if (!/^[0-9a-f]{40}$/.test(opts.base ?? '') || !/^[0-9a-f]{16}$/.test(opts.attempt ?? '')) throw new Error('integration-fence needs a full --base and a 16-digit --attempt');
+    const tree = git(call.project, ['rev-parse', `${opts.base}^{tree}`]).out;
+    const env = { GIT_AUTHOR_NAME: 'Hornbook', GIT_AUTHOR_EMAIL: 'hornbook@localhost', GIT_COMMITTER_NAME: 'Hornbook', GIT_COMMITTER_EMAIL: 'hornbook@localhost' };
+    const commit = git(call.project, ['commit-tree', tree, '-p', opts.base, '-m', `Integration fence ${opts.attempt}`], { env }).out;
+    print(opts, { base: opts.base, fence: commit }, commit);
+  },
+
   // Read only: would a verify receipt for base..head pass the ACCEPTANCE range conditions? Exit 0 either way.
   'integration-check'(opts) {
     const [id] = opts._;

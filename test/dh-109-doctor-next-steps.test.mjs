@@ -317,10 +317,14 @@ test('AC 9: hb apply keeps JSON on stdout and prints the list on stderr', () => 
     name: 'apply-fixture',
     version: '0.1.0',
     archon: { provider: 'claude', model: 'opus', effort: 'high' },
-    checks: {},
+    checks: { test: 'true' },
     components: { policy: { kind: 'policy', source: { type: 'local', path: POLICY } } },
   });
-  const cli = spawnSync(process.execPath, [CLI, 'apply', '--project', dir], { encoding: 'utf8', env: ENV, windowsHide: true });
+  const remote = path.join(TEST_TMP, 'apply-remote.git');
+  assert.equal(spawnSync('git', ['init', '--bare', '-q', remote], { windowsHide: true }).status, 0);
+  assert.equal(spawnSync('git', ['init', '-q', dir], { windowsHide: true }).status, 0);
+  assert.equal(spawnSync('git', ['-C', dir, 'remote', 'add', 'origin', remote], { windowsHide: true }).status, 0);
+  const cli = spawnSync(process.execPath, [CLI, 'apply', '--json', '--project', dir], { encoding: 'utf8', env: ENV, windowsHide: true });
   assert.equal(cli.error, undefined);
   assert.equal(cli.status, 0, cli.stderr);
   const json = JSON.parse(cli.stdout);

@@ -49,12 +49,13 @@ export function archonBin(project) {
   return toolPath('archon', archon);
 }
 
-export async function installTools(project, { exec = run } = {}) {
+export async function installTools(project, { exec = run, onProvider = () => {} } = {}) {
   const release = activeRelease(project);
   const done = {};
   for (const [name, tool] of Object.entries(release.tools)) done[name] = await installTool(name, tool);
   for (const provider of done.archon ? release.archon.providers ?? [release.archon.provider] : []) {
     exec(done.archon, ['provider', 'add', provider], { env: archonEnv(), cwd: project });
+    onProvider(provider);
   }
   return done;
 }
@@ -456,7 +457,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor 
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
     if (fetchBranch(project, integration).missing) throw new Error(`origin has no ${integration}; push that branch or correct the task's integration field, then run again`);
     if (!noWorktree) checkTaskBranch(project, task, { integration, actor });
-    message = runMessage({ id: show.id, version: show.version, title: show.meta.title, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: message });
+    message = runMessage({ id: show.id, version: show.version, title: show.meta.title, meta: show.meta, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: message });
     base = `hb/task/${task}`;
   } else if (task && workflow !== ADJUDICATE) message = `${task} ${message ?? ''}`.trim();
   // The message is one command-line argument; Windows caps a command line near 32K characters.
@@ -1120,6 +1121,11 @@ export function updateCostRecord(project, listRuns = () => archonJson(project, [
 export function serve(project, port) {
   return new Promise((resolve) => {
     const child = spawn(archonBin(project), ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: archonEnv(), stdio: 'inherit', windowsHide: true });
-    child.on('close', resolve);
+    const file = path.join(project, '.harness/ui.json');
+    child.once('spawn', () => writeJson(file, { pid: child.pid, port: Number(port ?? 3090) }));
+    child.on('close', (code) => {
+      if (readJson(file, null)?.pid === child.pid) fs.rmSync(file);
+      resolve(code);
+    });
   });
 }

@@ -1,10 +1,12 @@
 #!/usr/bin/env node
+import { adoptBacklog, applyProject, printApply } from '../src/apply.mjs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { checkRun, proposalRouteLine, runWorkflow, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { stepTable } from '../src/costs.mjs';
+import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
@@ -21,7 +23,7 @@ import { validateRelease } from '../src/validate.mjs';
 const USAGE = `hb <command> [--project dir]
 
   init [--local-remote]                 write harness.json for this project
-  apply                                 init if needed, build, install, activate
+  apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   upgrade [component...] [--bump patch|minor|major] [--no-activate]
                                         update pins, build, validate, activate; one step
@@ -49,6 +51,8 @@ const USAGE = `hb <command> [--project dir]
                                         propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
                                         adjudication: print the proposal; with --digest, confirm it
+  runs report [--days <n>] [--end <date>] [--json]
+                                        report past runs by UTC day and workflow
   guide                                 print the hb-guide skill for the active release
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
@@ -72,17 +76,10 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   process.exit(res.status ?? 1);
 }
 
-function adoptBacklog(dir) {
-  const script = path.join(dir, '.harness/bin/task.mjs');
-  if (!exists(script)) return null;
-  const res = spawnSync(process.execPath, [script, 'init', '--adopt', '--json'], { cwd: dir, encoding: 'utf8', windowsHide: true });
-  return res.status === 0 ? JSON.parse(res.stdout) : { warning: `backlog checkout not set up: ${res.stderr.trim()}` };
-}
-
 const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
+    days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, now: { type: 'string' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
     detach: { type: 'boolean' }, wait: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, yes: { type: 'boolean' },
@@ -94,6 +91,11 @@ const show = (o) => console.log(JSON.stringify(o, null, 2));
 const toStderr = (line) => console.error(line);
 
 const commands = {
+  runs: () => {
+    if (args.length !== 1 || args[0] !== 'report') throw new Error('usage: hb runs report [--days <n>] [--end <date>] [--json]');
+    const result = report(project, { days: opts.days, end: opts.end });
+    if (opts.json) show(result); else console.log(formatReport(result));
+  },
   init: () => {
     const result = initProject(project, { localRemote: opts['local-remote'] });
     const { items, note } = nextSteps(project, { manifestOnly: true });
@@ -101,12 +103,8 @@ const commands = {
     printNextSteps(items, note, toStderr);
   },
   async apply() {
-    if (!exists(path.join(project, 'harness.json'))) initProject(project, {});
-    const built = await buildRelease(project);
-    const result = { ...install(project, built.dir, { force: opts.force }), backlog: adoptBacklog(project) };
-    const { items, note } = nextSteps(project);
-    show({ ...result, nextSteps: items, nextStepsNote: note });
-    printNextSteps(items, note, toStderr);
+    const result = await applyProject(project, { force: opts.force, actor: opts.as });
+    if (opts.json) { show(result); printNextSteps(result.nextSteps, result.nextStepsNote, toStderr); } else printApply(result);
   },
   async build() {
     const b = await buildRelease(project, { bump: opts.bump });

@@ -546,7 +546,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
     });
     ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, {
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
-      releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
+      implementMaxTries: manifest.implementMaxTries ?? 5, releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
     }, mapping, agents, limits.stepUsd));
   }
 

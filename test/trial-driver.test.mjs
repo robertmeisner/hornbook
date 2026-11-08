@@ -87,7 +87,7 @@ test('offline observations serialize paid work and stop at a trial cap', () => {
   assert.ok(simulateTree([{ type: 'coverage_lost' }], { usd: 1, turns: 1 }).reasons.includes('termination not confirmed'));
 });
 
-test('missing budget usage stops the tree even when provider usage is zero', () => {
+test('missing budget usage stops the tree even when provider usage is zero', () => withIsolatedEnvironment(() => {
   const actions = [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 's' }, { type: 'finish', id: 'p' }, { type: 'terminate_ack', confirmed: true }, { type: 'launch', id: 'later', kind: 'provider', provider: 'claude' }];
   const result = simulateTree(actions, { usd: 1, turns: 2 });
   assert.ok(result.reasons.includes('lost accounting'));
@@ -102,7 +102,7 @@ test('missing budget usage stops the tree even when provider usage is zero', () 
   assert.equal(row.complete, false);
   assert.ok(row.reasons.includes('lost accounting'));
   assert.ok(row.reasons.includes('budget and provider accounting disagree'));
-});
+}));
 
 
 test('retained streams omit free text and retain numeric usage for accounting', () => {

@@ -19,7 +19,7 @@ Node 22+, Git and Git Bash on Windows. The programs Hornbook starts run without 
 Install `hb` once on a machine:
 
 ```bash
-npm install -g <path-to>/hornbook
+npm install -g <path-to-dev-harness>
 ```
 
 Or call it directly as `node <path>/bin/hb.mjs`.

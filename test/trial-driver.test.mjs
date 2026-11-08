@@ -389,3 +389,11 @@ test('nested Archon launches retain linked metadata evidence', () => withIsolate
   assert.equal(retained.version, '1');
   assert.equal(retained.exit_status, 0);
 }));
+
+test('a malformed Codex turn leaves total usage unknown', () => {
+  const stream = [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.started' }, { type: 'turn.completed', usage: { input_tokens: 2, output_tokens: 1 } }, { type: 'turn.started' }, { type: 'turn.completed', usage: {} }].map(JSON.stringify).join('\n');
+  const result = reconcileStream('codex', stream, 'p', 'stream');
+  assert.ok(result.reasons.includes('missing turn usage'));
+  assert.equal(result.usage.input_tokens, null);
+  assert.equal(result.usage.output_tokens, null);
+});

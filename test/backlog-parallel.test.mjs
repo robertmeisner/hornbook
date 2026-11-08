@@ -16,13 +16,18 @@ const person = (id) => ({ id, kind: 'human', session: 'unknown' });
 // The run text every stub task has: the same for all, so the run-text size is the same too.
 const RUN = { description: 'The outcome.', scope: 'The change.', excluded: 'Nothing else.', acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: '1. Build it' };
 const VERSION = 'f'.repeat(64);
-// The run-text size of a stub task with this id: its title is its id.
-const sized = (id) => taskSize({ id, version: VERSION, title: id, sections: RUN }, {}).chars;
+// Equal run-text sizes keep these overlap fixtures ordered by id.
+const sized = () => 1000;
 
 // A model with what the claim rules and the proposal read: tasks in ordinal order and their derived stage, claim, condition
 // and gates. Each spec: { id, paths, stage = 'READY', by (claimant), paused, dep (unfinished dependency), implementer }.
 function model(specs) {
-  const tasks = new Map(specs.map((s, i) => [s.id, { id: s.id, version: VERSION, sections: RUN, meta: { title: s.id, ordinal: i + 1, paths: s.paths, implementer: s.implementer ?? 'pool:agents' } }]));
+  const tasks = new Map(specs.map((s, i) => {
+    const task = { id: s.id, version: VERSION, sections: RUN, meta: { title: s.id, ordinal: i + 1, paths: s.paths, implementer: s.implementer ?? 'pool:agents' } };
+    const chars = taskSize({ ...task, title: s.id }).chars;
+    task.sections = { ...RUN, description: RUN.description + 'x'.repeat(sized() - chars) };
+    return [s.id, task];
+  }));
   const derived = (id) => {
     const s = specs.find((x) => x.id === id);
     return {

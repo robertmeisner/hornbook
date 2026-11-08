@@ -8,7 +8,7 @@ import { TEST_TMP } from './temp-root.mjs';
 
 test('integration permission refuses malformed actor identities', () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'permission-'));
-  const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
+  const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'ignore', windowsHide: true });
   try {
     git('init');
     fs.writeFileSync(path.join(dir, 'harness.json'), JSON.stringify({ integration: { allow: [{ branch: 'main', actors: ['bad-actor', 'human:owner'] }] } }));

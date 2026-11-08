@@ -1,4 +1,7 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 export function parseOptions(args, data) {
@@ -18,6 +21,36 @@ export function parseOptions(args, data) {
     return selected;
   };
   return { ...values, scenarios: select(values.scenarios, data.scenarios.map(s => s.id)), arms: select(values.arms, ['claude', 'codex']), maxUsd: usd, maxTurns: turns };
+}
+
+export function captureSnapshot(project) {
+  const git = (...args) => execFileSync('git', args, { cwd: project, encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const names = [...new Set(git('ls-files', '-z', '--cached', '--others').split('\0').filter(Boolean))].sort();
+  const files = names.map(name => {
+    const file = path.join(project, name);
+    try {
+      const stat = fs.lstatSync(file);
+      if (stat.isSymbolicLink()) return { path: name, type: 'symlink', hash: hash(fs.readlinkSync(file)) };
+      if (stat.isFile()) return { path: name, type: 'file', mode: stat.mode & 0o777, hash: hash(fs.readFileSync(file)) };
+      return { path: name, type: 'other', mode: stat.mode };
+    } catch (error) {
+      if (error.code === 'ENOENT') return { path: name, type: 'deleted' };
+      throw error;
+    }
+  });
+  const branches = git('for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/').trim().split('\n').filter(Boolean);
+  let ledger = null;
+  if (branches.some(line => line.startsWith('refs/heads/hb/backlog '))) ledger = git('log', '--format=%H', 'refs/heads/hb/backlog').trim().split('\n').filter(Boolean);
+  return { files, branches, ledger, index: git('ls-files', '--stage', '-z'), diff: git('diff', '--binary', 'HEAD', '--') };
+}
+
+export function retainSnapshot(snapshot, secrets = [], env = process.env) {
+  const safe = redactEvidence({ files: snapshot.files, branches: snapshot.branches, ledger: snapshot.ledger }, secrets, env);
+  const reasons = [];
+  if (snapshot.diff || snapshot.index) reasons.push('free-form checkout diff and index omitted');
+  if (JSON.stringify(safe) !== JSON.stringify({ files: snapshot.files, branches: snapshot.branches, ledger: snapshot.ledger })) reasons.push('snapshot facts obscured by redaction');
+  return { snapshot: safe, reasons };
 }
 
 const credentialKey = /authorization|token|password|secret|api[_-]?key|cookie/i;

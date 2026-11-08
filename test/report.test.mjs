@@ -172,6 +172,8 @@ function buildQuietFixture() {
 
 const fixture = () => snapshot('report', buildReportFixture);
 const quiet = () => snapshot('report-quiet', buildQuietFixture);
+let readOnlyProject;
+const readOnlyFixture = () => (readOnlyProject ??= fixture());
 
 const panel = (project, opts = {}) => report(project, {
   now: NOW(), since: SINCE(), runs: async () => archonRuns(project), balance: async () => ({ total: '9.99', currency: 'USD' }), env: ENV, ...opts,
@@ -181,7 +183,7 @@ const panel = (project, opts = {}) => report(project, {
 const blocks = (text) => text.split('\n').filter((l) => l.startsWith('### ')).map((l) => l.slice(4));
 
 test('panel: status line, blocks in order, empty blocks out, table and line forms', async () => {
-  const { project } = fixture();
+  const { project } = readOnlyFixture();
   const data = await panel(project);
   const text = render(data);
   assert.match(text, /^\*\*\d+ running · 3 need you · 2 ready\*\*\n/);
@@ -196,7 +198,7 @@ test('panel: status line, blocks in order, empty blocks out, table and line form
 });
 
 test('needs you: a material question and a PO approval, in ordinal order', async () => {
-  const { project } = fixture();
+  const { project } = readOnlyFixture();
   const { needsYou } = await panel(project);
   assert.deepEqual(needsYou, [
     { id: 'DH-2', outcome: 'Acceptance', result: 'Task 2' },
@@ -206,7 +208,7 @@ test('needs you: a material question and a PO approval, in ordinal order', async
 });
 
 test('done: the verify receipt the acceptance binds supplies the count and the release', async () => {
-  const { project } = fixture();
+  const { project } = readOnlyFixture();
   const { done } = await panel(project);
   assert.equal(done.length, 1);
   assert.deepEqual(done[0], { id: 'DH-1', outcome: 'accepted', result: '120/123 tests, rel-ds' });
@@ -252,14 +254,14 @@ test('running: runs in flight for this checkout newest first, then claims with e
 });
 
 test('running: an unreadable run list is an unavailable item and the claims still print', async () => {
-  const { project } = fixture();
+  const { project } = readOnlyFixture();
   const { running } = await panel(project, { runs: async () => ({ error: 'archon unreachable' }) });
   assert.deepEqual(running[0], { id: 'unavailable', outcome: 'Runs', result: 'archon unreachable' });
   assert.ok(running.some((i) => i.id === 'DH-5'));
 });
 
 test('running: malformed run list entries are unavailable and claims still print', async () => {
-  const { project } = fixture();
+  const { project } = readOnlyFixture();
   for (const entry of [null, 42, []]) {
     const { running, numbers } = await panel(project, { runs: async () => ({ runs: [entry] }) });
     assert.deepEqual(running[0], { id: 'unavailable', outcome: 'Runs', result: "Archon's run list is unreadable" });
@@ -269,7 +271,7 @@ test('running: malformed run list entries are unavailable and claims still print
 });
 
 test('next: every ready task in ordinal order, a claim and an earlier pick blocking their path', async () => {
-  const { project } = fixture();
+  const { project } = readOnlyFixture();
   const { next } = await panel(project);
   assert.deepEqual(next, [
     { id: 'DH-7', outcome: 'Task 7', result: 'ordinal 7' },
@@ -278,7 +280,7 @@ test('next: every ready task in ordinal order, a claim and an earlier pick block
 });
 
 test('numbers: the windowed runs and provider-native spend', async () => {
-  const { project } = fixture();
+  const { project } = readOnlyFixture();
   const { numbers } = await panel(project);
   assert.deepEqual(numbers, [
     { id: 'Runs', outcome: '7', result: '5 passed, 1 blocked, 1 paused' },
@@ -314,7 +316,7 @@ test('numbers: malformed release model entries are Unknown', async () => {
 });
 
 test('numbers: --since includes and excludes a Done item and window runs', async () => {
-  const { project } = fixture();
+  const { project } = readOnlyFixture();
   const included = await panel(project, { since: AT(4) });
   assert.equal(included.done.length, 1);
   assert.deepEqual(included.numbers[0], { id: 'Runs', outcome: '4', result: '3 passed, 0 blocked, 1 paused' });
@@ -325,14 +327,14 @@ test('numbers: --since includes and excludes a Done item and window runs', async
 });
 
 test('numbers: a paused run-log line with no at is outside every window', async () => {
-  const { project } = fixture();
+  const { project } = readOnlyFixture();
   // The fixture's r-noat line is paused without an at; even a window past every dated line leaves it out.
   const { numbers } = await panel(project, { since: AT(-100) });
   assert.deepEqual(numbers[0], { id: 'Runs', outcome: '8', result: '5 passed, 2 blocked, 1 paused' });
 });
 
 test('numbers: a run list that may be short marks the joined spend partial', async () => {
-  const { project } = fixture();
+  const { project } = readOnlyFixture();
   const list = archonRuns(project);
   // The oldest listed run is inside the window, so nothing older is on the list.
   const { numbers } = await panel(project, { runs: async () => ({ runs: list.runs.filter((r) => Date.parse(r.started_at) >= Date.parse(AT(1))) }) });
@@ -341,7 +343,7 @@ test('numbers: a run list that may be short marks the joined spend partial', asy
 });
 
 test('numbers: a window run absent from the run list adds no cost and marks its group', async () => {
-  const { project } = fixture();
+  const { project } = readOnlyFixture();
   const list = archonRuns(project);
   const without = (ids) => async () => ({ runs: list.runs.filter((r) => !ids.includes(r.id)) });
   let { numbers } = await panel(project, { runs: without(['r-codex', 'r-codex2']) });
@@ -453,7 +455,7 @@ test('deepseek: an invalid response leaves the previous snapshot unchanged', asy
 });
 
 test('json: the same object keys and item shapes as the panel, status without Markdown', async () => {
-  const { project } = fixture();
+  const { project } = readOnlyFixture();
   const data = await panel(project);
   assert.deepEqual(Object.keys(data), ['ledger', 'now', 'since', 'status', 'needsYou', 'done', 'running', 'next', 'numbers']);
   assert.match(data.ledger, /^[0-9a-f]{40}$/);
@@ -479,7 +481,7 @@ test('status: all quiet, the zero line beside an unavailable part, and the count
 });
 
 test('json: no arguments still uses the default 24-hour window', async () => {
-  const { project } = fixture();
+  const { project } = readOnlyFixture();
   const data = await report(project, { now: NOW(), runs: async () => archonRuns(project), env: ENV });
   assert.equal(data.now, NOW());
   assert.equal(data.since, SINCE());

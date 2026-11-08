@@ -187,3 +187,23 @@ test('setup checks an inherited tag before loading its cached manifest', async (
   await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /tag mismatch for git:/);
   assert.deepEqual((await fs.readdir(inputs)).sort(), ['project', 'remote']);
 });
+
+
+test('setup rejects extra locked components even when the lock fingerprint is valid', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'extra-lock-'));
+  const project = path.join(inputs, 'project');
+  const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
+  await fs.mkdir(candidate, { recursive: true });
+  const { treeHash } = await import('../src/util.mjs');
+  const { lockFingerprint } = await import('../src/resolve.mjs');
+  const { builderIdentity } = await import('../src/build.mjs');
+  const components = { extra: { kind: 'policy', version: '1.0.0' } };
+  const lock = { components, fingerprint: lockFingerprint(components) };
+  const release = { content: treeHash(candidate), lockFingerprint: lock.fingerprint, builder: builderIdentity() };
+  await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', components: {} }));
+  await fs.writeFile(path.join(project, 'harness.lock.json'), JSON.stringify(lock));
+  await fs.writeFile(path.join(candidate, 'harness.lock.json'), JSON.stringify(lock));
+  await fs.writeFile(path.join(candidate, 'release.json'), JSON.stringify(release));
+  await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /lock components do not match manifest/);
+  assert.deepEqual(await fs.readdir(inputs), ['project']);
+});

@@ -139,6 +139,9 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
       const result = await execFileAsync(process.execPath, ['--input-type=module', '-e', script, parentProject], { env, windowsHide: true });
       manifest = JSON.parse(result.stdout);
     } catch (error) { throw new Error(`sandbox: cannot load candidate manifest: ${error.message}`, { cause: error }); }
+    if (!isDeepStrictEqual(Object.keys(manifest.components).sort(), Object.keys(lock.components).sort())) {
+      throw new Error('sandbox: candidate lock components do not match manifest');
+    }
     for (const [id, component] of Object.entries(manifest.components)) {
       if (component.source.type !== 'local') continue;
       const actual = await resolveComponent(id, component);

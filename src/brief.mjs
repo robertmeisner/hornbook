@@ -151,7 +151,10 @@ function toRecordOf({ project, listing, listErr, backlog, client }) {
       }
     }
   }
-  return out;
+  const unavailable = [];
+  if (listErr) unavailable.push(`Archon runs: ${listErr}`);
+  if (backlog.unavailable) unavailable.push(`backlog receipts: ${backlog.unavailable}`);
+  return unavailable.length ? { entries: out, unavailable } : out;
 }
 
 // --- task branches ---
@@ -304,11 +307,11 @@ function activeRows(active) {
 }
 
 function toRecordRows(toRecord) {
-  const unavailable = unavailableRows(toRecord);
-  if (unavailable) return unavailable;
-  return toRecord.map((e) => (e.kind === 'task-run'
+  if (toRecord?.unavailable && !Array.isArray(toRecord.unavailable)) return unavailableRows(toRecord);
+  const entries = Array.isArray(toRecord) ? toRecord : toRecord.entries;
+  return [...(toRecord.unavailable || []).map((reason) => `unavailable: ${reason}`), ...entries.map((e) => (e.kind === 'task-run'
     ? `  ${e.task} ${e.note}`
-    : `  ${String(e.run).slice(0, 8)} ${e.workflow} ${e.task ?? '-'} ${e.action}`));
+    : `  ${String(e.run).slice(0, 8)} ${e.workflow} ${e.task ?? '-'} ${e.action}`))];
 }
 
 function staleRows(stale) {

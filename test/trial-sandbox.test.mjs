@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
 import { setupSandbox, cleanupSandbox } from '../src/trial-sandbox.mjs';
 
@@ -132,14 +133,13 @@ test('setup rejects an unknown fixture scenario before an arm can start', async 
 });
 
 test('setup refuses a moved remote tag before building', async () => {
-  const { execFileSync } = await import('node:child_process');
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'moved-tag-'));
   const remote = path.join(inputs, 'remote');
   const project = path.join(inputs, 'project');
   const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
   await fs.mkdir(remote);
   await fs.mkdir(candidate, { recursive: true });
-  const git = (...args) => execFileSync('git', args, { cwd: remote, stdio: 'pipe' }).toString().trim();
+  const git = (...args) => execFileSync('git', args, { cwd: remote, stdio: 'pipe', windowsHide: true }).toString().trim();
   git('init', '-q');
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'first');
   const first = git('rev-parse', 'HEAD');
@@ -161,14 +161,13 @@ test('setup refuses a moved remote tag before building', async () => {
 });
 
 test('setup checks an inherited tag before loading its cached manifest', async () => {
-  const { execFileSync } = await import('node:child_process');
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'moved-base-'));
   const remote = path.join(inputs, 'remote');
   const project = path.join(inputs, 'project');
   const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
   await fs.mkdir(remote);
   await fs.mkdir(candidate, { recursive: true });
-  const git = (...args) => execFileSync('git', args, { cwd: remote, stdio: 'pipe' }).toString().trim();
+  const git = (...args) => execFileSync('git', args, { cwd: remote, stdio: 'pipe', windowsHide: true }).toString().trim();
   git('init', '-q');
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'first');
   const first = git('rev-parse', 'HEAD');

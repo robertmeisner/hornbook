@@ -2,13 +2,20 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { treeHash, walk } from './util.mjs';
-import { isDeepStrictEqual, promisify } from 'node:util';
-import { execFile } from 'node:child_process';
+import { isDeepStrictEqual } from 'node:util';
+import { spawn } from 'node:child_process';
 import { lockFingerprint, resolveComponent } from './resolve.mjs';
 import { parseGitRef } from './manifest.mjs';
 import { GUIDE_DIR } from './guide.mjs';
 
-const execFileAsync = promisify(execFile);
+const execFileAsync = (command, args, options) => new Promise((resolve, reject) => {
+  const child = spawn(command, args, { ...options, windowsHide: true });
+  let stdout = '', stderr = '';
+  child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+  child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+  child.on('error', reject);
+  child.on('close', code => code === 0 ? resolve({ stdout, stderr }) : reject(new Error(`${command} exited ${code}: ${stderr}`)));
+});
 
 async function verifyTag(id, source, entry, env) {
   if (!entry?.tag || !/^[0-9a-f]{40}$/.test(entry.commit ?? '')) {
@@ -17,7 +24,7 @@ async function verifyTag(id, source, entry, env) {
   const url = source.url ?? `https://github.com/${source.repo}`;
   let stdout;
   try {
-    ({ stdout } = await execFileAsync('git', ['ls-remote', '--tags', url, `refs/tags/${entry.tag}`, `refs/tags/${entry.tag}^{}`], { env }));
+    ({ stdout } = await execFileAsync('git', ['ls-remote', '--tags', url, `refs/tags/${entry.tag}`, `refs/tags/${entry.tag}^{}`], { env, windowsHide: true }));
   } catch (error) { throw new Error(`sandbox: cannot verify tag for ${id}: ${error.message}`, { cause: error }); }
   const refs = new Map(stdout.trim().split('\n').filter(Boolean).map(line => line.split(/\s+/).reverse()));
   const actual = refs.get(`refs/tags/${entry.tag}^{}`) ?? refs.get(`refs/tags/${entry.tag}`);
@@ -99,15 +106,15 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
       const files = walk(source).filter(f => /^(bin|src)\/|^package\.json$/.test(f));
       let revision = null;
       try {
-        const head = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: source, env });
-        const status = await execFileAsync('git', ['status', '--porcelain', '--', 'bin', 'src', 'package.json'], { cwd: source, env });
+        const head = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: source, env, windowsHide: true });
+        const status = await execFileAsync('git', ['status', '--porcelain', '--', 'bin', 'src', 'package.json'], { cwd: source, env, windowsHide: true });
         if (!status.stdout.trim()) revision = head.stdout.trim();
       } catch {}
       sourceIdentity = { version, fingerprint: treeHash(source, files), revision };
     } catch (error) { throw new Error(`sandbox: cannot identify source builder: ${error.message}`); }
     const builderUrl = new URL('./build.mjs', import.meta.url).href;
     const identityScript = `import { builderIdentity } from ${JSON.stringify(builderUrl)}; process.stdout.write(JSON.stringify(builderIdentity()))`;
-    const runningIdentity = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', identityScript], { env })).stdout);
+    const runningIdentity = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', identityScript], { env, windowsHide: true })).stdout);
     if (!isDeepStrictEqual(sourceIdentity, release.builder) || !isDeepStrictEqual(sourceIdentity, runningIdentity)) {
       throw new Error('sandbox: candidate, source and running builder identities differ');
     }
@@ -129,7 +136,7 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     try {
       const moduleUrl = new URL('./manifest.mjs', import.meta.url).href;
       const script = `import { loadManifest } from ${JSON.stringify(moduleUrl)}; process.stdout.write(JSON.stringify(loadManifest(process.argv[1])))`;
-      const result = await execFileAsync(process.execPath, ['--input-type=module', '-e', script, parentProject], { env });
+      const result = await execFileAsync(process.execPath, ['--input-type=module', '-e', script, parentProject], { env, windowsHide: true });
       manifest = JSON.parse(result.stdout);
     } catch (error) { throw new Error(`sandbox: cannot load candidate manifest: ${error.message}`, { cause: error }); }
     for (const [id, component] of Object.entries(manifest.components)) {

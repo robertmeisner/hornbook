@@ -205,3 +205,13 @@ test('stub admission blocks nested execution after a cap', () => {
   assert.deepEqual(effects, [{ id: 'p', usd: 1, turns: 2 }]);
   assert.equal(tree.result().terminated, true);
 });
+
+
+test('duplicate stub launch identifiers cannot run a second callback', () => {
+  const tree = createStubTree({ usd: 2, turns: 2 });
+  let count = 0;
+  assert.equal(tree.launch({ id: 'a', kind: 'archon' }, () => count++), true);
+  assert.equal(tree.launch({ id: 'a', kind: 'archon' }, () => count++), false);
+  assert.equal(count, 1);
+  assert.ok(tree.result().reasons.includes('invalid launch link'));
+});

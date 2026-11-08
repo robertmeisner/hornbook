@@ -14,7 +14,7 @@ export function refused(line) {
   const starts = [0, ...[...text.matchAll(/[\\/]/g)].map((m) => m.index + 1)];
   const sensitive = starts.some((start) => /<(?:secret|email)>/.test(scrub(text.slice(start))));
   // shortcut: the documented `//profiles/default` Git suffix is ambiguous with a share; revisit if that syntax changes.
-  return sensitive || /(?:\b[A-Za-z]:[\\/](?!\.\.\.(?:[\\/]|$|[\s`]))[^\s'"`<>|\\/]+|\\\\[^\s\\]+\\[^\s\\]+|(?<![^\s'"`(=])\/\/(?!profiles\/default`)[^\s/'"`]+\/[^\s/'"`]+|(?:\/Users\/|\/home\/|\/c\/Users\/)[^\s/]+)/i.test(line);
+  return sensitive || /(?:\b[A-Za-z]:[\\/](?!\.\.\.(?:[\\/]|$|[\s`]))[^\s'"`<>|\\/]+|\\\\[^\s\\]+\\[^\s\\]+|(?<![^\s'"`(=])\/\/(?!(?<=`\/\/)profiles\/default`)[^\s/'"`]+\/[^\s/'"`]+|(?:\/Users\/|\/home\/|\/c\/Users\/)[^\s/]+)/i.test(line);
 }
 
 export function documents(repo, ref, files, now) {

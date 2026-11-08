@@ -241,8 +241,16 @@ const commands = {
       spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens }, stopped: r.stopped, recorded: r.recorded,
       // What the run's retrospective found and filed; it never changes the exit code.
       retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
+      // What the run's steps suggested; its failure never changes the exit code either.
+      suggestions: r.suggestions ?? null,
     };
     if (r.spend?.unmetered.length) console.error(`unmetered steps: ${r.spend.unmetered.join(', ')}`);
+    // A collection failure goes to stderr; a line goes to stdout, unless stdout already carries the proposal bytes.
+    const suggestionsTo = (print) => {
+      // The sentinel is in the summary only; printing it would put a line after every run's JSON.
+      if (r.suggestions?.line && r.suggestions.line !== 'no suggestions') print(`suggestions: ${r.suggestions.line}`);
+      else if (r.suggestions?.error) console.error(`suggestions: failed: ${r.suggestions.error}`);
+    };
     // The step table and the cost-record outcome go to stderr after the summary; neither changes the exit code.
     const costs = () => {
       console.error(stepTable(r.tokens));
@@ -257,10 +265,12 @@ const commands = {
       process.stdout.write(r.proposal.bytes);
       console.error(`proposal ${r.proposal.file}\nsha256 ${r.proposal.digest}\nnothing recorded; to confirm: hb run --check ${r.run} --as <coordinator> --digest ${r.proposal.digest}`);
       if (r.proposal.by) console.error(proposalRouteLine(r.proposal.by));
+      suggestionsTo((line) => console.error(line));
       costs();
       return;
     }
     show(summary);
+    suggestionsTo((line) => console.log(line));
     if (r.recorded?.unchanged) console.error(`already recorded: run ${r.run} was recorded before; this call added nothing`);
     costs();
     const delivery = r.recorded?.delivery;

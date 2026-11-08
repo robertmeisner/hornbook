@@ -81,9 +81,14 @@ test('integration coverage supersedes branch repair for acceptance, including le
     assert.equal(state.repairs.find((r) => r.receipt === source && r.finding === 'F1').repair, null);
     assert.match(JSON.stringify(state.gates), /accepted integration findings need independent repair evidence/);
   }
-  recheck(advanceIntegration('resolved'), 'resolved');
+  const repaired = advanceIntegration('resolved');
+  recheck(repaired, 'resolved');
   for (const state of [status(), ledgerState()]) {
     assert.ok(state.repairs.find((r) => r.receipt === source && r.finding === 'F1').repair);
     assert.match(JSON.stringify(state.gates), /verify must follow repair evidence/);
   }
+  task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'v2.json', { integrated: repaired, integration: 'main', range: { base: before, head: repaired }, reviewedHead, checks: [{ name: 'test', exitCode: 0 }] })], { as: 'claude:coord' });
+  task(project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:robert' });
+  assert.equal(status().stage, 'DONE');
+  assert.equal(ledgerState().stage, 'DONE');
 });

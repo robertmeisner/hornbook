@@ -637,7 +637,7 @@ A domain harness is a repository of your own that builds on this builder for ano
   plugin/.claude-plugin/plugin.json              {"name": "sprite-plugin"}
 ```
 
-Its `harness.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `//profiles/default` reads the builder's profile:
+Its `harness.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `git:owner/repo@0.12//profiles/default` reads the builder's profile:
 
 ```json
 {
@@ -793,3 +793,9 @@ For harness-task reviews, `hb run` and `hb run --check` compare each review file
 Code adjudications recorded before the repair-evidence rule, without its rule indicator, are legacy: their accepted findings do not require repair evidence. New adjudications apply the rule even to older findings; the last counted disposition controls. Before the next activation, the coordinator must record all DONE task stages, compare them immediately after activation, and record the comparison and result in the task. If any task leaves DONE, stop the release and roll back.
 
 The `harness-task` implementer writes a fresh `implement-status.json` in the run artifacts on each try, with boolean `complete` and a `remaining` array of strings. It continues in the same session for at most five tries until completion, commits and checks pass. If work remains, `implement-result` reports `implement incomplete after 5 tries: <remaining>`; the coordinator can use that report to decide whether to split the task. A remaining item prefixed `coordinator:` ends the loop after that try, without further tries, and `implement-result` reports `implement needs a coordinator decision: <items>`. A rerun on a task branch that already holds the complete work passes without a new commit when the implementer reports complete and the branch has commits of its own since the batch baseline. Missing or invalid reports also block the run. Review repairs may implement required missing behaviour within the task scope and paths.
+
+Doctor compares active claims against the active release using local origin-tracking refs, without fetching. Before relying on the comparison, run `git fetch --prune origin "+refs/heads/hb/*:refs/remotes/origin/hb/*"`. This updates and prunes cached hb refs, including deleted task branches, regardless of configured fetch refspecs. A failed fetch leaves the comparison unverified; missing backlog, active release, branch or readable branch release makes it unavailable. Run preflight remains authoritative: follow its instructions and the three routes under “A task branch built on an older release”.
+
+### Documents in the Backlog.md browser
+
+Run `hb task docs refresh --as <actor>` to copy the project documents from the current commit into the backlog browser. Use `--commit <ref>` to select a commit and `--dry-run` to preview. Edit the source files, then refresh again.

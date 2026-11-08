@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // hb task: backlog management on the hb/backlog ledger branch. Zero dependencies; shipped inside the pinned release.
 // Run it as a program, or call runSync() or run() to run one command in the calling process.
+import { documents } from './lib/documents.mjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -635,6 +636,17 @@ export function briefOf(model) {
 // --- commands ---
 
 const commands = {
+  docs(opts) {
+    if (opts._.join(' ') !== 'refresh') throw new Error('usage: docs refresh [--commit <ref>] --as <actor>');
+    const actor = makeActor(opts, call.env);
+    let result;
+    write(opts, actor, (model, files) => {
+      result = documents(call.project, opts.commit ?? 'HEAD', files, model.now);
+      if (opts.dryRun) out('stdout', `${result.results.join('\n')}\n`);
+      return result.changes.length ? { changes: result.changes, message: `Refresh documents from ${result.commit.slice(0, 12)}` } : null;
+    });
+    out('stdout', `${result.results.join('\n')}\n`);
+  },
   init(opts) {
     const base = fetchLedger(call.project);
     // A dry run on an existing ledger goes through write(), which reports it unchanged and creates no checkout.
@@ -1542,6 +1554,7 @@ function rewrites() {
 }
 
 const HELP = `usage: task.mjs <command> [args]
+  docs refresh [--commit ref]          refresh the browser documents
   init [--prefix DH] [--adopt]         create or adopt the ledger and the backlog/ checkout
   new <title> | save <id>              add a task; commit your edit of backlog/tasks/<file>
   lesson <text> [--task ID]            add a dated line to a task's Implementation Notes (version and stage stay),

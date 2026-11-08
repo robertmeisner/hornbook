@@ -17,7 +17,7 @@ import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util
 function backlogReport(project) {
   const script = path.resolve(project, '.harness/bin/task.mjs');
   if (!exists(script)) return { state: 'not installed' };
-  const calls = [['list', '--json'], ['who', '--json', '--no-fetch'], ['verify', '--ref', 'origin/hb/backlog', '--json']];
+  const calls = [['list', '--json', '--no-fetch'], ['who', '--json', '--no-fetch'], ['verify', '--ref', 'origin/hb/backlog', '--json']];
   const results = [];
   for (const args of calls) {
     const result = spawnSync(process.execPath, [script, ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: path.resolve(project) }, windowsHide: true });
@@ -44,6 +44,23 @@ function backlogReport(project) {
   const stages = Object.fromEntries(counts);
   const claims = who.claims.map((c) => ({ task: c.task, actor: c.actor.id, expires: c.expires, expired: c.expired }));
   return { state: 'ok', ledger: list.ledger, stages, parents: list.tasks.length - leaves.length, claims, verify: verifyResult };
+}
+
+const claimRefresh = 'git fetch --prune origin "+refs/heads/hb/*:refs/remotes/origin/hb/*"';
+const claimGuidance = `Comparison uses local origin-tracking refs. Before relying on it, run ${claimRefresh}; this updates and prunes cached hb refs, including deleted task branches, regardless of configured fetch refspecs. A failed fetch leaves the comparison unverified. Run preflight remains authoritative; follow its stale-branch recovery guidance or see the guide's "A task branch built on an older release".`;
+
+function claimReleases(project, backlog, active) {
+  if (backlog.state !== 'ok') return { state: 'unavailable', reason: 'backlog unavailable', guidance: claimGuidance, claims: [] };
+  if (!active) return { state: 'unavailable', reason: 'active release unavailable', guidance: claimGuidance, claims: [] };
+  const claims = backlog.claims.filter((c) => !c.expired).map(({ task, actor }) => {
+    const branch = `hb/task/${task}`;
+    const shown = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(task) && git(project, 'show', `refs/remotes/origin/${branch}:.harness/ledger.json`);
+    let release;
+    try { release = shown?.ok && JSON.parse(shown.stdout).release; } catch { /* unreadable ledger */ }
+    if (typeof release !== 'string' || !release) return { task, actor, branch, state: 'unavailable', reason: 'cached branch or release unreadable', activeRelease: active };
+    return { task, actor, branch, state: release === active ? 'matching' : 'stale', branchRelease: release, activeRelease: active };
+  });
+  return { state: 'ok', guidance: claimGuidance, claims };
 }
 
 function agentAuth(env = process.env) {
@@ -404,6 +421,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const active = readActive(project);
   const ledger = readLedger(project);
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project) };
+  report.claimReleases = claimReleases(project, report.backlog, active.release);
   const steps = nextSteps(project, { probe, env });
   const manualFile = active.release && path.join(releasePath(project, active.release), 'release.json');
   const manualRelease = manualFile && exists(manualFile) ? readJson(manualFile) : null;
@@ -506,6 +524,9 @@ export function printDoctor(r) {
   if (r.archonProjects) console.log(`archon projects unavailable: ${r.archonProjects.unavailable}`);
   console.log(r.backlog.state === 'ok' ? `backlog ledger ${r.backlog.ledger} stages ${JSON.stringify(r.backlog.stages)} parents ${r.backlog.parents} claims ${r.backlog.claims.length}` : `backlog ${r.backlog.state}${r.backlog.reason ? `: ${r.backlog.reason}` : ''}`);
   if (r.backlog.state === 'ok') for (const c of r.backlog.claims) console.log(`claim ${c.task} ${c.actor} expires=${c.expires ?? 'none'} expired=${c.expired}`);
+  console.log(r.claimReleases.guidance);
+  if (r.claimReleases.state !== 'ok') console.log(`claim release comparison unavailable: ${r.claimReleases.reason}`);
+  for (const c of r.claimReleases.claims.filter((c) => c.state !== 'matching')) console.log(`claim release ${c.state}: ${c.task} ${c.actor} ${c.branch} branch=${c.branchRelease ?? 'unavailable'} active=${c.activeRelease}${c.reason ? ` (${c.reason})` : ''}`);
   for (const c of r.components) {
     console.log(`${c.id.padEnd(11)} ${String(c.version).padEnd(20)} enabled=${c.enabled} installed=${c.installed} auth=${c.authenticated} active=${c.active} exercised=${c.exercised}`);
   }

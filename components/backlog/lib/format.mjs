@@ -249,10 +249,13 @@ export function markerGaps(raw) {
   const headingOf = (line) => Object.values(SECTIONS).find((s) => line.toLowerCase() === `## ${s.title.toLowerCase()}`);
   const headings = lines.flatMap((line, i) => (line.startsWith('## ') ? [i] : []));
   const held = new Set();
-  for (const s of Object.values(SECTIONS)) {
-    const [b, e] = markersOf(s).map((m) => lines.indexOf(m));
-    if (b < 0 || e <= b) continue;
-    for (let i = b; i <= e; i++) held.add(i);
+  for (let i = 0; i < lines.length; i++) {
+    const section = Object.values(SECTIONS).find((s) => markersOf(s)[0] === lines[i]);
+    if (!section) continue;
+    const end = lines.indexOf(markersOf(section)[1], i + 1);
+    if (end < 0) continue;
+    while (i <= end) held.add(i++);
+    i--;
   }
   const starts = headings.filter((i) => !held.has(i));
   return Object.values(SECTIONS).flatMap((s) => {

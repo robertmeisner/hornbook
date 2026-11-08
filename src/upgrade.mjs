@@ -7,7 +7,7 @@ import { LOCK, MANIFEST } from './manifest.mjs';
 import { install, readActive, releasePath } from './project.mjs';
 import { exists, git } from './util.mjs';
 import { validateRelease } from './validate.mjs';
-import { BRANCH } from '../components/backlog/lib/ledger.mjs';
+import { BRANCH, readLedger } from '../components/backlog/lib/ledger.mjs';
 
 async function checkLedger(project, active, candidate) {
   const listed = git(project, 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes/origin');
@@ -27,7 +27,7 @@ async function checkLedger(project, active, candidate) {
   };
   const old = await load(releasePath(project, active.release), 'active');
   const next = await load(candidate, 'candidate');
-  const snap = old.ledger.readLedger(project, commit, null);
+  const snap = readLedger(project, commit, null);
   const files = new Map(snap.files.map(([p, , content]) => [p, content]));
   const order = new Map(snap.order.map(([p, index, sha]) => [p, { index, commit: sha }]));
   const expected = [...files.keys()].filter((p) => /^tasks\/[^/]+\.md$/.test(p));

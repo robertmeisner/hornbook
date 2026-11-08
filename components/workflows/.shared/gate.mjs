@@ -150,7 +150,7 @@ const outLines = (r) => (r.stdout ?? '').split('\n').filter(Boolean);
 
 // The existing repository files, tracked or untracked and not ignored, sorted (one git call: each call is a process start).
 function repoFiles() {
-  return [...new Set(outLines(git('ls-files', '-co', '--exclude-standard')))].filter(isFile).sort();
+  return [...new Set((git('ls-files', '-z', '-co', '--exclude-standard').stdout ?? '').split('\0').filter(Boolean))].filter(isFile).sort();
 }
 
 // The untracked files of a porcelain status that lists every file (--untracked-files=all).

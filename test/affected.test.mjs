@@ -277,6 +277,21 @@ test('a selected test whose path the shell would change runs the full command', 
   assert.equal(r.entries()[0].reason, 'full: test/g$h.test.mjs has characters the shell would change');
 });
 
+test('a tracked test with a Git-quoted name that reaches a change runs the full command', () => {
+  const r = makeRepo();
+  r.write('test/é.test.mjs', "import { v } from '../src/lib.mjs';\n");
+  r.git('add', '-A');
+  r.git('commit', '-qm', 'baseline');
+  r.git('push', '-q', 'origin', 'main');
+  task(r, { 'src/lib.mjs': 'x\n' });
+  const res = r.gate(['affected', r.git('merge-base', 'HEAD', 'origin/main')]);
+  assert.equal(res.status, 0, res.stderr);
+  const [entry] = JSON.parse(res.stdout);
+  assert.equal(entry.tier, 'full');
+  assert.equal(entry.reason, 'full: test/é.test.mjs has characters the shell would change');
+  assert.equal(entry.command, FULL);
+});
+
 test('a dynamic import written with a template literal that has no interpolation names its file', () => {
   const r = makeRepo();
   r.write('src/only.mjs', 'export const q = 1;\n');

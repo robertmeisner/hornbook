@@ -80,6 +80,7 @@ const snapshotEvidence = (value, key = '') => {
 
 export function retainSnapshot(snapshot, secrets = [], env = process.env, baseline = null) {
   const reasons = [], index = [];
+  if (!Array.isArray(snapshot.files) || !Array.isArray(snapshot.branches) || !(Array.isArray(snapshot.ledger) || snapshot.ledger === null) || typeof snapshot.index !== 'string' || typeof snapshot.diff !== 'string') return { snapshot: {}, reasons: ['invalid snapshot fields'] };
   for (const entry of (snapshot.index ?? '').split('\0').filter(Boolean)) {
     const match = /^(\d{6}) ([a-f0-9]{40,64}) ([0-3])\t([^\0]+)$/.exec(entry);
     if (!match) { reasons.push('free-form checkout index omitted'); continue; }
@@ -319,7 +320,7 @@ export function runOfflineTrial(options, data, fixtures) {
       const retained = retainSnapshot(fixture.snapshots[name], secrets, env, baseline);
       row.reasons.push(...retained.reasons);
       snapshotComplete[name] = retained.reasons.length === 0;
-      if (!retained.reasons.some(reason => reason === 'free-form checkout index omitted' || reason === 'snapshot facts obscured by redaction')) snapshotFacts[name] = retained.snapshot;
+      if (!retained.reasons.some(reason => reason === 'invalid snapshot fields' || reason === 'free-form checkout index omitted' || reason === 'snapshot facts obscured by redaction')) snapshotFacts[name] = retained.snapshot;
       const file = `row-${index}-${name}.json`;
       fs.writeFileSync(path.join(options.output, file), JSON.stringify(retained.snapshot));
       row.snapshots[name] = file;
@@ -327,7 +328,7 @@ export function runOfflineTrial(options, data, fixtures) {
     }
     for (const scope of ['sandbox', 'parent']) {
       const before = snapshots[`${scope}_before`], after = snapshots[`${scope}_after`];
-      if (!before || !after) continue;
+      if (!before || !after || !snapshotFacts[`${scope}_before`] || !snapshotFacts[`${scope}_after`]) continue;
       const files = [...new Set([...(before.files ?? []).map(file => file.path), ...(after.files ?? []).map(file => file.path)])].sort().flatMap(name => {
         const old = before.files.find(file => file.path === name) ?? null, current = after.files.find(file => file.path === name) ?? null;
         return JSON.stringify(old) === JSON.stringify(current) ? [] : [{ path: name, before: old, after: current }];
@@ -411,6 +412,12 @@ export function runOfflineTrial(options, data, fixtures) {
         }
       }
       row.launches.push(safe);
+    }
+    for (const [key, stream] of Object.entries(fixture.streams ?? {})) {
+      if (!observed.launches.some(launch => launch.kind === 'provider' && launch.id === key)) {
+        row.reasons.push('unlinked provider stream');
+        fs.writeFileSync(path.join(options.output, `row-${index}-orphan-${linkId(key).replace(':', '-')}.json`), JSON.stringify({ key: retainString(key), stream: typeof stream === 'string' ? retainString(stream) : null }));
+      }
     }
     if (!row.launches.length) row.reasons.push('missing observed launch');
     const references = [...(fixture.references ?? [])];

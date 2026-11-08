@@ -82,13 +82,13 @@ async function rebuildCandidate({ root, source, parentProject, manifest, release
     const raw = JSON.parse(await fs.readFile(file, 'utf8'));
     const dest = mapped(file);
     await fs.mkdir(path.dirname(dest), { recursive: true });
-    await fs.copyFile(file, dest);
     if (raw.extends && !raw.extends.startsWith('hb:') && !raw.extends.startsWith('git:')) {
-      if (path.isAbsolute(raw.extends)) throw new Error('sandbox: absolute manifest layer cannot be copied safely');
       let base = path.resolve(path.dirname(file), raw.extends);
       if ((await fs.stat(base)).isDirectory()) base = path.join(base, 'harness.json');
       await copyLayer(base);
+      if (path.isAbsolute(raw.extends)) raw.extends = path.relative(path.dirname(dest), mapped(base));
     }
+    await fs.writeFile(dest, JSON.stringify(raw));
   }
   await copyLayer(path.join(parentProject, 'harness.json'));
   for (const component of Object.values(manifest.components)) {

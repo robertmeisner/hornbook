@@ -620,7 +620,7 @@ test('the harness-groom drafter and grills name covering tests and docs in paths
     'search the test folder for the functions, modules, messages, configuration, workflow prompts, CLI options and output the plan changes',
     'a matching test that needs no change stays out.',
     'When the change is visible to people, also include docs/guide.md and README.md.',
-    'more than 6 acceptance criteria or more than 6 plan steps, unless the task\'s notes record a coordinator decision to keep it whole.',
+    'more than 10 of either), regardless of character or path size, unless Implementation Notes record a coordinator decision to keep the task whole.',
     'If the task cannot fit, or the split rule above applies, split it:',
     'every front-matter list written inline',
   ]) assert.ok(draftPrompt.includes(s), s);

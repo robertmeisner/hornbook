@@ -782,6 +782,8 @@ For harness-task reviews, `hb run` and `hb run --check` compare each review file
 
 Code adjudications recorded before the repair-evidence rule, without its rule indicator, are legacy: their accepted findings do not require repair evidence. New adjudications apply the rule even to older findings; the last counted disposition controls. Before the next activation, the coordinator must record all DONE task stages, compare them immediately after activation, and record the comparison and result in the task. If any task leaves DONE, stop the release and roll back.
 
+The `harness-task` implementer writes a fresh `implement-status.json` in the run artifacts on each try, with boolean `complete` and a `remaining` array of strings. It continues in the same session for at most five tries until completion, commits and checks pass. If work remains, `implement-result` reports `implement incomplete after 3 tries: <remaining>`; the coordinator can use that report to decide whether to split the task. Missing or invalid reports also block the run. Review repairs may implement required missing behaviour within the task scope and paths.
+
 ### Documents in the Backlog.md browser
 
 Run `hb task docs refresh --as <actor>` to copy the project documents from the current commit into the backlog browser. Use `--commit <ref>` to select a commit and `--dry-run` to preview. Edit the source files, then refresh again.

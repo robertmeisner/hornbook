@@ -425,6 +425,16 @@ function fixed(outDir, raw) {
   if (problem) die(`round: reviews/${page(n)}.json ${problem}`);
   if (!commitOf(review.head)) die(`round: reviews/${page(n)}.json head ${review.head} is not a commit`);
   const now = git('rev-parse', 'HEAD').stdout.trim();
+  // A fix may decline findings with a reason each (declined/NN.json); the next review checks the reasons.
+  const declinedFile = path.join(outDir, 'declined', `${page(n)}.json`);
+  let declined = [];
+  try { declined = fs.existsSync(declinedFile) ? readJson(declinedFile) : []; } catch { die(`round ${n}: declined/${page(n)}.json is not readable JSON`); }
+  const reasons = new Map((Array.isArray(declined) ? declined : []).filter((d) => d && typeof d.id === 'string' && typeof d.reason === 'string' && d.reason.trim()).map((d) => [d.id, d.reason]));
+  if (now === review.head && review.findings.length && review.findings.every((f) => reasons.has(f.id))) {
+    writeJson(receipt, { n, reviewed: review.head, head: now, tree: git('rev-parse', 'HEAD^{tree}').stdout.trim(), declined: [...reasons.keys()] });
+    console.log(`round ${n}: fix declined ${reasons.size} finding(s) with reasons; HEAD unchanged`);
+    return;
+  }
   if (now === review.head) {
     for (const f of review.findings) console.error(`${oneLine(f.id)} ${f.severity}: ${oneLine(f.text)}`);
     die(`round ${n}: fix-r${n} committed nothing; HEAD is still ${review.head}; findings in reviews/${page(n)}.json`);
@@ -470,7 +480,7 @@ function roundsOk(outDir) {
     if (!nums('fixes').includes(n)) failRound(n, review, `review ${n} says changes but fixes/${page(n)}.json is missing`);
     const fix = read('fixes', n, { strings: ['reviewed', 'head', 'tree'] }, review, (d) => d);
     if (fix.reviewed !== review.head) failRound(n, review, `fixes/${page(n)}.json was made from ${fix.reviewed}, not review head ${review.head}`);
-    if (fix.head === fix.reviewed) failRound(n, review, `fixes/${page(n)}.json did not move HEAD from ${fix.reviewed}`);
+    if (fix.head === fix.reviewed && !(Array.isArray(fix.declined) && fix.declined.length)) failRound(n, review, `fixes/${page(n)}.json did not move HEAD from ${fix.reviewed}`);
     if (n === latest && fix.head !== now) failRound(n, review, `fixes/${page(n)}.json head ${fix.head} is not the current HEAD ${now}`);
   }
 }
@@ -747,8 +757,36 @@ async function jevAdjudicate(outDir) {
   try { await jevStep(outDir); } finally { release(); }
 }
 
+const IMPLEMENT_TRIES = 5; // harness-task.yaml implement max_iterations
+
+function implementComplete(outDir, final = false) {
+  const file = path.join(outDir, 'implement-status.json');
+  const saved = path.join(outDir, 'implement-diagnostic.json');
+  if (final) {
+    if (!fs.existsSync(saved)) die('implement status was not evaluated');
+    const result = readJson(saved);
+    if (!result.ok) die(`implement incomplete after ${IMPLEMENT_TRIES} tries: ${result.message}`);
+    return;
+  }
+  let status, message;
+  try { status = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (e) { message = e.code === 'ENOENT' ? 'missing implement-status.json; write a fresh report' : 'invalid implement-status.json; write valid JSON'; }
+  finally { fs.rmSync(file, { force: true }); }
+  if (!message && (!status || typeof status !== 'object' || Array.isArray(status) || typeof status.complete !== 'boolean' || !Array.isArray(status.remaining) || !status.remaining.every((x) => typeof x === 'string') || (!status.complete && !status.remaining.some((x) => x.trim())))) message = 'invalid implement-status.json schema; provide boolean complete and remaining strings describing unfinished work';
+  if (message?.includes('schema') && Array.isArray(status?.remaining)) {
+    const remaining = status.remaining.filter((x) => typeof x === 'string' && x.trim());
+    if (remaining.length) message += `; remaining: ${remaining.join('; ')}`;
+  }
+  // Items only the coordinator can provide at integration (verify: ...) do not keep the work incomplete.
+  const open = status && Array.isArray(status.remaining) ? status.remaining.filter((x) => typeof x === 'string' && x.trim() && !/^s*verify:/i.test(x)) : [];
+  if (!message && !status.complete && open.length) message = open.join('; ');
+  writeJson(saved, { ok: !message, message: message || 'complete' });
+  if (message) die(message);
+}
+
 const [cmd, ...args] = process.argv.slice(2);
-if (cmd === 'verify') verify(...args);
+if (cmd === 'implement-complete') implementComplete(...args);
+else if (cmd === 'verify') verify(...args);
 else if (cmd === 'checks') await checks(...args);
 else if (cmd === 'commits') commits(...args);
 else if (cmd === 'provenance') provenance(...args);

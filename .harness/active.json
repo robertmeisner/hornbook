@@ -1,13 +1,13 @@
 {
-  "release": "hornbook-0.12.51",
-  "content": "fffebe284b88c5a12de24dd9a21f8b61ee09c6a9e8a6f723b7887a47f7d0ff52",
-  "lockFingerprint": "cfaebd38ebfefabbe9e9259b3751f496d2e82dcf33b759ec3f0c8278373b870e",
+  "release": "hornbook-0.12.56",
+  "content": "8b6ef3fc2427a1d4e052bef90e5cc6b5a858365dc68deed01b11fb71e950ba3f",
+  "lockFingerprint": "cfc0899b8584b044453d8c9c9469e5cc2e1c8e61c714a2b1751ad5aea146b8de",
   "builder": {
     "version": "0.8.0",
     "fingerprint": "7aeee2e3c1ef0e7bd14c393d5e446a203fdc06dc85b373f94c9c901ac04d14d9",
-    "revision": "aaf8d5215dbbc8f883c333921af947c36fe55d46"
+    "revision": "22b2ce585799f240403450d8e31b8276fd4ce6c1"
   },
-  "previous": "dev-harness-0.12.48",
+  "previous": "hornbook-0.12.55",
   "history": [
     {
       "release": "dev-harness-0.1.0",
@@ -480,6 +480,41 @@
       "action": "activate",
       "from": "dev-harness-0.12.48",
       "at": "2026-11-08T08:21:34.767Z",
+      "scriptHash": "e2f27e4c99c856bb8957dd38b68d1ddbdd109466759281481f455225dc5262b4"
+    },
+    {
+      "release": "hornbook-0.12.52",
+      "action": "activate",
+      "from": "hornbook-0.12.51",
+      "at": "2026-11-08T10:21:48.385Z",
+      "scriptHash": "e2f27e4c99c856bb8957dd38b68d1ddbdd109466759281481f455225dc5262b4"
+    },
+    {
+      "release": "hornbook-0.12.53",
+      "action": "activate",
+      "from": "hornbook-0.12.52",
+      "at": "2026-11-08T11:19:15.852Z",
+      "scriptHash": "e2f27e4c99c856bb8957dd38b68d1ddbdd109466759281481f455225dc5262b4"
+    },
+    {
+      "release": "hornbook-0.12.54",
+      "action": "activate",
+      "from": "hornbook-0.12.53",
+      "at": "2026-11-08T11:44:09.318Z",
+      "scriptHash": "e2f27e4c99c856bb8957dd38b68d1ddbdd109466759281481f455225dc5262b4"
+    },
+    {
+      "release": "hornbook-0.12.55",
+      "action": "activate",
+      "from": "hornbook-0.12.54",
+      "at": "2026-11-08T12:19:01.466Z",
+      "scriptHash": "e2f27e4c99c856bb8957dd38b68d1ddbdd109466759281481f455225dc5262b4"
+    },
+    {
+      "release": "hornbook-0.12.56",
+      "action": "activate",
+      "from": "hornbook-0.12.55",
+      "at": "2026-11-08T12:25:48.571Z",
       "scriptHash": "e2f27e4c99c856bb8957dd38b68d1ddbdd109466759281481f455225dc5262b4"
     }
   ]

@@ -224,5 +224,9 @@ export async function cleanupSandbox(sandbox) {
   if (path.resolve(sandbox.root) === path.parse(path.resolve(sandbox.root)).root) {
     throw new Error('sandbox: refusing to remove a filesystem root');
   }
+  const relative = path.relative(path.resolve(sandbox.root), process.cwd());
+  if (!relative || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))) {
+    throw new Error('sandbox: refusing to remove the current working directory or its ancestor');
+  }
   await fs.rm(sandbox.root, { recursive: true, force: true });
 }

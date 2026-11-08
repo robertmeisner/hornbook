@@ -261,3 +261,7 @@ test('setup refuses a lock whose pinned commit names a different source', async 
   await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /source mismatch for remote/);
   assert.deepEqual(await fs.readdir(inputs), ['project']);
 });
+
+test('cleanup refuses the current working directory', async () => {
+  await assert.rejects(cleanupSandbox({ root: process.cwd() }), /refusing to remove the current working directory/);
+});

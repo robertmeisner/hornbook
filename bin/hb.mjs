@@ -2,9 +2,10 @@
 import { adoptBacklog, applyProject, printApply } from '../src/apply.mjs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { checkRun, proposalRouteLine, runWorkflow, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { archonJson, checkRun, proposalRouteLine, runWorkflow, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { launchDetached } from '../src/detach.mjs';
+import { recoverLaunch, settleLaunch } from '../src/integrate.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
@@ -55,6 +56,18 @@ const USAGE = `hb <command> [--project dir]
                                         propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
                                         adjudication: print the proposal; with --digest, confirm it
+  run --recover-launch <launch-id> --as host:name
+                                        bind an interrupted integration launch to its unique matching run
+  run harness-integrate --task ID --as host:name
+                                        merge a VERIFY task in a worktree; the host checks it, updates
+                                        the integration branch and records the verify receipt. Only the
+                                        task's coordinator or PO may launch and finish it
+  run --check <run-id> --as host:name [--reconcile | --close]
+                                        integration: finish or retry; --reconcile settles, once, an update
+                                        this clone pushed but the run cannot prove. The candidate is kept
+                                        at refs/hb/integrate/<run>; --close, by the launch actor, ends a run
+                                        that has not pushed, so the task can be launched again. See
+                                        docs/workflows.md for the recovery
   runs report [--days <n>] [--end <date>] [--json]
                                         report past runs by UTC day and workflow
   guide                                 print the hb-guide skill for the active release
@@ -84,9 +97,9 @@ const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
-    'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, now: { type: 'string' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
-    detach: { type: 'boolean' }, wait: { type: 'string' }, since: { type: 'string' },
-    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, yes: { type: 'boolean' },
+    'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
+    detach: { type: 'boolean' }, wait: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
+    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
   },
 });
 const [cmd, ...args] = positionals;
@@ -222,18 +235,31 @@ const commands = {
       if (!actor) throw new Error('--wait <run-id> needs --as host:name: the actor its receipts are recorded as');
     }
     if (opts.digest !== undefined && !opts.check) throw new Error('--digest goes with --check <run-id>');
+    if (opts.reconcile && !opts.check) throw new Error('--reconcile goes with --check <run-id>');
+    if (opts.close && !opts.check) throw new Error('--close goes with --check <run-id>');
     if (opts.subject !== undefined && opts.check) throw new Error('--subject goes with a new run; --check takes the subject from the run');
+    if (opts['recover-launch'] !== undefined) {
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'close'].some(given)) throw new Error('--recover-launch takes only a launch id and --as');
+      return show(recoverLaunch(project, opts['recover-launch'], actor, () => archonJson(project, ['workflow', 'runs', '--limit', '1000'])));
+    }
     await recoverRelease(project);
     if (opts.detach) {
       const d = await launchDetached(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
       if (d.error) { console.error(`hb: ${d.error}`); process.exitCode = 1; return; }
       if (d.noWork) return console.log(d.noWork.message);
+      if (args[0] === 'harness-integrate') {
+        const detail = archonJson(project, ['workflow', 'get', d.started.run]);
+        const id = String(detail.user_message ?? '').match(/(?:^|\s)launch=([\w-]+)(?:\s|$)/)?.[1];
+        if (!id) throw new Error('integration run has no launch id; its journal remains unbound');
+        settleLaunch(project, { launch: id }, d.started.run);
+      }
       const { supervisorPid, ...started } = d.started;
       return show(started);
     }
     const r = opts.wait !== undefined ? await waitRun(project, opts.wait, actor)
-      : opts.check ? await checkRun(project, opts.check, actor, { digest: opts.digest })
+      : opts.check ? await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close })
         : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
+    if (opts.close) return show(r);
     if (r.status === 'no-work') return console.log(r.message);
     // A run stopped by a signal was cancelled in Archon, or is left running by a wait; its receipts are not recorded.
     if (r.verdict === 'cancelled' || r.verdict === 'interrupted') { console.error(r.message); process.exitCode = r.exitCode; return; }

@@ -9,8 +9,8 @@ This skill is generated from the harness release installed here, so the map belo
 
 ## This release
 
-- Release: `hornbook-0.12.58`.
-- Lock fingerprint: `d4389d9ffe051a3a51c1ca2993a23dfef38c237c5148e0526368a9fe268adbd9`.
+- Release: `hornbook-0.12.61`.
+- Lock fingerprint: `87c77ebfd29d33e9a686cb415efa84989256238030860a3017a3e0bfc1ec2152`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -24,9 +24,9 @@ This skill is generated from the harness release installed here, so the map belo
 - `core`: plugin, version local-002a1814a78a, enabled.
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `policy`: policy, version local-f5216abfd65e, enabled.
-- `backlog`: backlog, version local-3a923ef7c43f, enabled.
-- `delivery`: plugin, version local-1df55ef9391d, enabled.
-- `workflows`: workflows, version local-78c6788dd1f5, enabled.
+- `backlog`: backlog, version local-e620fef57f8d, enabled.
+- `delivery`: plugin, version local-962f6eecec86, enabled.
+- `workflows`: workflows, version local-376b990c4b3a, enabled.
 
 ### Workflows
 
@@ -34,6 +34,8 @@ This skill is generated from the harness release installed here, so the map belo
   Gates: `provenance`, `final-gate`. Run: `hb run harness-adjudicate`.
 - `harness-groom`: Refine one backlog task. A context-holding drafter writes the task, fresh-context reviewers grill it in parallel, a synthesizer merges the findings, and the cycle repeats until nothing material remains or the limit is hit. Afterwards the coordinator adjudicates and the PO decides with hb task ready. Message is the task id, for example "DH-3".
   Gates: `provenance`, `final-gate`. Run: `hb run harness-groom`.
+- `harness-integrate`: Merges a reviewed task branch into the pinned integration target in an isolated worktree, without any model. The run only prepares and gates the candidate; hb run checks it again on the host, updates the target and records the verify receipt.
+  Gates: `provenance`, `candidate`, `final-gate`. Run: `hb run harness-integrate`.
 - `harness-selftest`: Proves the harness gates without any model. A message containing FAIL fails the required check; a message containing REJECT fails the verdict gate. Either must block every later stage.
   Gates: `provenance`, `required-check`, `verdict-gate`, `final-gate`. Run: `hb run harness-selftest`.
 - `harness-task`: Plan, design review, implement until checks pass, then review, fix and re-review in a bounded loop, final gate. Use for substantive repository changes; not for questions.
@@ -91,6 +93,18 @@ hb <command> [--project dir]
                                         propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
                                         adjudication: print the proposal; with --digest, confirm it
+  run --recover-launch <launch-id> --as host:name
+                                        bind an interrupted integration launch to its unique matching run
+  run harness-integrate --task ID --as host:name
+                                        merge a VERIFY task in a worktree; the host checks it, updates
+                                        the integration branch and records the verify receipt. Only the
+                                        task's coordinator or PO may launch and finish it
+  run --check <run-id> --as host:name [--reconcile | --close]
+                                        integration: finish or retry; --reconcile settles, once, an update
+                                        this clone pushed but the run cannot prove. The candidate is kept
+                                        at refs/hb/integrate/<run>; --close, by the launch actor, ends a run
+                                        that has not pushed, so the task can be launched again. See
+                                        docs/workflows.md for the recovery
   runs report [--days <n>] [--end <date>] [--json]
                                         report past runs by UTC day and workflow
   guide                                 print the hb-guide skill for the active release

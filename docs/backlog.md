@@ -146,3 +146,5 @@ Batch C's run `8b2d769c` was blocked on one narrow new issue, which the coordina
 **Integration.** Commit `18ac42f` on `main`, pushed to the local bare remote only. Harness 0.10.1 active, built from builder 0.7.1 at `13d5c47`. Selftest under it: `4902382d` passed, `c0d3b914` and `29153ff8` blocked as intended.
 
 **Acceptance, 2026-11-03, DH-1.** Robert (acceptance owner) accepted builder 0.7.1 with active harness 0.10.1 as is, including the accepted limits in R4, R5 and `docs/evidence.md`. Open user-side steps, not part of DH-1: `claude auth login` for Archon's Claude provider, the Claude Code workspace trust dialog, Codex project trust and `/hooks` review.
+
+Refresh browser documents with `hb task docs refresh --as <actor>`.

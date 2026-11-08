@@ -119,7 +119,41 @@ test('AC 2: every built node on Claude that names a skill holds its rules, or de
   assert.ok(checked > 0, 'some node on Claude names a skill');
 });
 
+const allowedNames = [...JSON.parse(fs.readFileSync(path.join(REPO, 'profiles/default/harness.json'), 'utf8')).archon.workflowSkills, 'hb-guide'];
+function missingSkills(workflow, id, text) {
+  const allowed = skillsLine(text);
+  if (!allowed) return [];
+  return allowedNames.filter((name) => new RegExp(`(?<![\\w-])${name}(?![\\w-])`).test(text) && !allowed.includes(name))
+    .map((name) => `${workflow} ${id} names ${name} without allowing it`);
+}
+
+test('skill lists allow every named workflow skill and the guide', () => {
+  const missing = [];
+  for (const [set, build] of Object.entries(builds)) {
+    for (const workflow of WORKFLOWS) {
+      for (const [id, text] of Object.entries(nodesOf(yamlOf(build.dir, workflow)))) {
+        missing.push(...missingSkills(`${set} ${workflow}`, id, text));
+      }
+    }
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('skill list naming detects whole names in prompt forms', () => {
+  for (const form of ['the ds-explain skill', 'the `ds-explain` skill', '$ds-explain', 'use ds-explain']) {
+    assert.deepEqual(missingSkills('workflow', 'step', `  skills: [ds-blueprint]\n  ${form}`), ['workflow step names ds-explain without allowing it']);
+    assert.deepEqual(missingSkills('workflow', 'step', `  skills: [ds-explain]\n  ${form}`), []);
+  }
+  assert.deepEqual(missingSkills('workflow', 'step', '  skills: [ds-blueprint]\n  use ds-explainer'), []);
+});
+
 test('AC 3: no node mapped to Codex has a skills line', () => {
+  const claude = builds['claude-only'];
+  for (const [workflow, ids] of Object.entries({ 'harness-task': ['plan'], 'harness-groom': ['draft-r1', 'draft-r2', 'draft-r3'] })) {
+    const nodes = nodesOf(yamlOf(claude.dir, workflow));
+    for (const id of ids) assert.deepEqual(skillsLine(nodes[id]), ['ds-blueprint', 'ds-principles', 'hb-guide'], `${workflow} ${id}`);
+    for (const [id, text] of Object.entries(nodes)) if (id.startsWith('review-')) assert.equal(skillsLine(text), null, `${workflow} ${id}`);
+  }
   for (const [set, build] of Object.entries(builds)) {
     for (const w of WORKFLOWS) {
       for (const [id, text] of Object.entries(nodesOf(yamlOf(build.dir, w)))) {

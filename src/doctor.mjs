@@ -123,44 +123,18 @@ export function codexHookStatus(project, entries, env = process.env, home = user
   let config;
   try { config = fs.readFileSync(path.join(env.CODEX_HOME || path.join(home, '.codex'), 'config.toml'), 'utf8'); }
   catch (e) { return e.code === 'ENOENT' ? 'project hook (needs /hooks trust)' : 'project hook (trust state unknown)'; }
-  // shortcut: only simple TOML tables and scalar values are recognized; use a full TOML parser when one is shipped with the harness.
-  const state = {};
-  let table = [], seen = new Set(), values = [];
-  const keyPart = /(?:"(?:[^"\\]|\\["\\bfnrt]|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8})*"|'[^']*'|[A-Za-z0-9_-]+)/g;
-  const parts = (s) => {
-    const found = [...s.matchAll(keyPart)];
-    if (!found.length || found.map((m) => m[0]).join('.') !== s.replace(/\s*\.\s*/g, '.')) throw new Error();
-    return found.map(([v]) => v[0] === '"' ? JSON.parse(v) : v[0] === "'" ? v.slice(1, -1) : v);
-  };
+  // Python's standard TOML parser validates the entire config before any approval is used.
+  const args = ['-c', "import sys,json,tomllib; print(json.dumps(tomllib.loads(sys.stdin.read()), default=str))"];
+  const options = { input: config, encoding: 'utf8', windowsHide: true };
+  let parser = spawnSync(process.platform === 'win32' ? 'python' : 'python3', args, options);
+  if (parser.error && process.platform !== 'win32') parser = spawnSync('/usr/bin/python3', args, options);
+  let state;
   try {
-    for (const raw of config.split(/\r?\n/)) {
-      const line = raw.trim();
-      if (!line || line.startsWith('#')) continue;
-      if (line.startsWith('[')) {
-        const m = line.match(/^\[([^\]]+)\]\s*(?:#.*)?$/);
-        if (!m) throw new Error();
-        table = parts(m[1]);
-        if (values.some((v) => v.length <= table.length && v.every((part, i) => part === table[i]))) throw new Error();
-        const id = JSON.stringify(table);
-        if (seen.has(id)) throw new Error();
-        seen.add(id);
-      } else {
-        const m = line.match(/^([^=]+?)\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*'|true|false|[+-]?(?:0|[1-9]\d*))\s*(?:#.*)?$/);
-        if (!m) throw new Error();
-        const keys = [...table, ...parts(m[1].trim())];
-        if (values.some((v) => v.every((part, i) => part === keys[i]) || keys.every((part, i) => part === v[i])) || seen.has(JSON.stringify(keys))) throw new Error();
-        values.push(keys);
-        if (keys[0] === 'hooks' && (keys.length === 1 || keys[1] === 'state' && keys.length < 4)) throw new Error();
-        const id = JSON.stringify(keys);
-        if (seen.has(id)) throw new Error();
-        seen.add(id);
-        const value = m[2][0] === '"' ? JSON.parse(m[2]) : m[2][0] === "'" ? m[2].slice(1, -1) : m[2];
-        if (keys[0] === 'hooks' && keys[1] === 'state') {
-          if (keys.length !== 4 || keys[3] !== 'trusted_hash' || typeof value !== 'string') throw new Error();
-          state[keys[2]] = { trusted_hash: value };
-        }
-      }
-    }
+    if (parser.status !== 0) throw new Error();
+    const parsed = JSON.parse(parser.stdout);
+    if (parsed.hooks !== undefined && (parsed.hooks === null || typeof parsed.hooks !== 'object' || Array.isArray(parsed.hooks))) throw new Error();
+    state = parsed.hooks?.state === undefined ? {} : parsed.hooks.state;
+    if (state === null || typeof state !== 'object' || Array.isArray(state)) throw new Error();
   } catch { return 'project hook (trust state unknown)'; }
   const hookFile = path.resolve(project, '.codex/hooks.json');
   let unknown = false;

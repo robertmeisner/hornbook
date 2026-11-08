@@ -180,6 +180,7 @@ export function validate(m) {
   };
   if (!m.name) fail('name is required');
   if (!/^\d+\.\d+\.\d+$/.test(m.version ?? '')) fail('version must be x.y.z');
+  if (m.implementMaxTries !== undefined && (!Number.isInteger(m.implementMaxTries) || m.implementMaxTries < 1)) fail('implementMaxTries must be a positive integer');
   if (m.jev !== undefined && typeof m.jev !== 'boolean') fail('jev must be true or false');
   for (const [id, c] of Object.entries(m.components)) {
     if (!KINDS.has(c.kind)) fail(`${id}: unknown kind ${c.kind}`);

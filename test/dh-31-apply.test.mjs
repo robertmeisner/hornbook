@@ -12,7 +12,7 @@ import { toolPath } from '../src/tools.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 const project = path.join(TEST_TMP, 'shop');
 const remote = path.join(TEST_TMP, 'remote.git');
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' });
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
 const fakeDoctor = () => ({ manual: ['manual step'] });
 const platform = `${process.platform}-${process.arch}`;
 const source = { type: 'github-release', repo: 'test/rtk', constraint: '1.0.0' };

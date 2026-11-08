@@ -310,6 +310,11 @@ export function runOfflineTrial(options, data, fixtures) {
       const safe = redactEvidence(metadata, secrets, env);
       if (JSON.stringify(safe) !== JSON.stringify(metadata)) row.reasons.push('launch evidence obscured by redaction');
       safe.output = null;
+      if (launch.kind === 'archon') {
+        const file = `row-${index}-launch-${n}.json`;
+        fs.writeFileSync(path.join(options.output, file), JSON.stringify(safe));
+        safe.output = file;
+      }
       if (launch.kind === 'provider' && typeof fixture.streams?.[launch.id] === 'string') {
         const retained = retainStream(launch.provider, fixture.streams[launch.id], secrets, env);
         row.reasons.push(...retained.reasons);

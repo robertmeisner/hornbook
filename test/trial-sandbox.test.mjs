@@ -102,6 +102,13 @@ test('external candidate uses the matching builder checkout manifest and lock', 
   await fs.mkdir(fixture);
   await fs.writeFile(path.join(fixture, 'scenarios.json'), JSON.stringify({ version: 3, scenarios: [{ id: 'deliver', actors: { codex: 'codex:shop-arm' } }] }));
   await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /candidate rebuild, derivation and ledger seeding are not implemented/);
+  const releaseFile = path.join(candidate, 'release.json');
+  const release = JSON.parse(await fs.readFile(releaseFile, 'utf8'));
+  release.tools.unhashed = { bin: 'changed' };
+  await fs.writeFile(releaseFile, JSON.stringify(release));
+  await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /scratch rebuild metadata or lock mismatch/);
+  delete release.tools.unhashed;
+  await fs.writeFile(releaseFile, JSON.stringify(release));
   const lockFile = path.join(source, 'harness.lock.json');
   const lock = JSON.parse(await fs.readFile(lockFile, 'utf8'));
   lock.name = 'different';

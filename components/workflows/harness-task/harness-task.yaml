@@ -51,7 +51,7 @@ nodes:
     loop:
       fresh_context: false
       max_iterations: 5
-      until_bash: { node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" && node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" implement; } 2>"$ARTIFACTS_DIR/implement-gate.txt" || { cat "$ARTIFACTS_DIR/implement-gate.txt" >&2; false; }
+      until_bash: ( node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" && node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" implement ) 2>"$ARTIFACTS_DIR/implement-gate.txt" || { cat "$ARTIFACTS_DIR/implement-gate.txt" >&2; false; }
       prompt: |
         On your first try, read and follow .archon/workflows/harness/.shared/policy.md and the skills named below. On a later try you are continuing the same session: do not reread them, continue the work from where you stopped (see the previous iteration below and your last implement-status.json). Read $ARTIFACTS_DIR/implement-gate.txt first: it says why the last try was not accepted, and fixing that is the first job of this try.
 

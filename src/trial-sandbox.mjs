@@ -35,8 +35,8 @@ async function verifyTag(id, source, entry, env) {
 async function verifyBases(lock, env) {
   for (const [ref, entry] of Object.entries(lock.bases ?? {})) {
     const source = parseGitRef(ref.slice(4));
-    if (entry.tag || source.constraint) await verifyTag(ref, source, entry, env);
-    else if (!/^[0-9a-f]{40}$/.test(entry.commit ?? '')) throw new Error(`sandbox: invalid base commit for ${ref}`);
+    if (!entry?.tag) throw new Error(`sandbox: base ${ref} has no locked tag`);
+    await verifyTag(ref, source, entry, env);
   }
 }
 

@@ -265,3 +265,23 @@ test('setup refuses a lock whose pinned commit names a different source', async 
 test('cleanup refuses the current working directory', async () => {
   await assert.rejects(cleanupSandbox({ root: process.cwd() }), /refusing to remove the current working directory/);
 });
+
+test('setup refuses an inherited remote base without a release tag', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'untagged-base-'));
+  const project = path.join(inputs, 'project');
+  const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
+  await fs.mkdir(candidate, { recursive: true });
+  const { treeHash } = await import('../src/util.mjs');
+  const { lockFingerprint } = await import('../src/resolve.mjs');
+  const { builderIdentity } = await import('../src/build.mjs');
+  const ref = `git:${path.join(inputs, 'missing-local-remote')}`;
+  const bases = { [ref]: { version: 'aaaaaaaaaaaa', tag: null, commit: 'a'.repeat(40) } };
+  const lock = { components: {}, bases, fingerprint: lockFingerprint({}, bases) };
+  const release = { content: treeHash(candidate), lockFingerprint: lock.fingerprint, builder: builderIdentity() };
+  await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({ extends: ref }));
+  await fs.writeFile(path.join(project, 'harness.lock.json'), JSON.stringify(lock));
+  await fs.writeFile(path.join(candidate, 'harness.lock.json'), JSON.stringify(lock));
+  await fs.writeFile(path.join(candidate, 'release.json'), JSON.stringify(release));
+  await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /base.*no locked tag/);
+  assert.deepEqual(await fs.readdir(inputs), ['project']);
+});

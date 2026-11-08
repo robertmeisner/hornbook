@@ -299,9 +299,9 @@ test('an incomplete repository enumeration runs the full check', () => {
   fs.writeFileSync(preload, `import child from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 const original = child.spawnSync;
-child.spawnSync = (cmd, args, options) => cmd === 'git' && args[0] === 'ls-files'
+child.spawnSync = function injectedSpawnSync(cmd, args, options) { return cmd === 'git' && args[0] === 'ls-files'
   ? { status: null, error: Object.assign(new Error('overflow'), { code: 'ENOBUFS' }), stdout: 'test/a.test.mjs\\0src/lib.mjs\\0' }
-  : original(cmd, args, options);
+  : original.call(this, cmd, args, options); };
 syncBuiltinESMExports();
 `);
   const env = { ...envWith('Integration: main'), NODE_OPTIONS: `--import=${JSON.stringify(preload)}` };
@@ -323,9 +323,9 @@ test('an incomplete status runs the full check', () => {
   fs.writeFileSync(preload, `import child from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 const original = child.spawnSync;
-child.spawnSync = (cmd, args, options) => cmd === 'git' && args[0] === 'status'
+child.spawnSync = function injectedSpawnSync(cmd, args, options) { return cmd === 'git' && args[0] === 'status'
   ? { status: null, error: Object.assign(new Error('overflow'), { code: 'ENOBUFS' }), stdout: '' }
-  : original(cmd, args, options);
+  : original.call(this, cmd, args, options); };
 syncBuiltinESMExports();
 `);
   const env = { ...envWith('Integration: main'), NODE_OPTIONS: `--import=${JSON.stringify(preload)}` };

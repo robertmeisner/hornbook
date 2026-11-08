@@ -516,7 +516,7 @@ test('validation descendants link usage and invalid session links stop the hando
   const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
   const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
   const stream = id => [{ type: 'assistant', session_id: id }, { type: 'result', session_id: id, total_cost_usd: 0.1, usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\n');
-  const actions = [{ type: 'launch', id: 'root', kind: 'provider', provider: 'claude', session_id: 'outer', version: '1', exit_status: 0, ...trialInvocation(scenario, 'claude') }, { type: 'usage', id: 'root', usd: 0.1, turns: 1 }, { type: 'finish', id: 'root' }, { type: 'launch', id: 'validate', parent_id: 'root', kind: 'archon', run_id: 'validation', version: '1', exit_status: 0, argv: ['archon', 'validate'] }, { type: 'launch', id: 'nested', parent_id: 'validate', kind: 'provider', provider: 'claude', session_id: 'inner', version: '1', exit_status: 0, argv: ['claude', '-p', '--output-format', 'stream-json', '--verbose'] }, { type: 'usage', id: 'nested', usd: 0.1, turns: 1 }, { type: 'finish', id: 'nested' }];
+  const actions = [{ type: 'launch', id: 'root', kind: 'provider', provider: 'claude', session_id: 'outer', version: '1', exit_status: 0, ...trialInvocation(scenario, 'claude') }, { type: 'usage', id: 'root', usd: 0.1, turns: 1 }, { type: 'finish', id: 'root' }, { type: 'launch', id: 'validate', parent_id: 'root', kind: 'archon', run_id: 'validation', version: '1', exit_status: 0, argv: ['archon', 'validate'] }, { type: 'launch', id: 'nested', parent_id: 'validate', kind: 'provider', provider: 'claude', session_id: 'inner', version: '1', exit_status: 0, ...trialInvocation(scenario, 'claude') }, { type: 'usage', id: 'nested', usd: 0.1, turns: 1 }, { type: 'finish', id: 'nested' }];
   for (const valid of [true, false]) {
     const output = path.join(TEST_TMP, `validation-${valid}`);
     const fixture = { snapshots, actions, streams: { root: stream('outer'), nested: stream('inner') }, runs: [{ id: 'validation', provider: 'claude', session_id: valid ? 'inner' : 'missing' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] };
@@ -524,7 +524,7 @@ test('validation descendants link usage and invalid session links stop the hando
     assert.equal(row.complete, valid, JSON.stringify(row.reasons));
     for (const id of ['validate', 'nested']) {
       const launch = row.launches.find(item => item.id === id);
-      assert.equal(launch.prompt, null);
+      assert.equal(launch.prompt, actions.find(action => action.id === id).prompt ?? null);
       assert.deepEqual(launch.argv, actions.find(action => action.id === id).argv);
     }
     assert.equal(row.launches.find(launch => launch.id === 'nested').parent_id, 'validate');
@@ -537,6 +537,10 @@ test('validation descendants link usage and invalid session links stop the hando
     assert.equal(row.reasons.includes('unlinked session reference'), !valid);
     for (const file of fs.readdirSync(output)) assert.ok(!fs.readFileSync(path.join(output, file), 'utf8').includes('private'));
   }
+  const missingActions = actions.map(action => action.type === 'launch' && action.id === 'nested' ? { ...action, prompt: null, argv: action.argv.slice(0, -1) } : action);
+  const missing = runOfflineTrial({ output: path.join(TEST_TMP, 'validation-missing'), scenarios: ['deliver'], arms: ['claude'], maxUsd: 2, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'deliver:claude': { snapshots, actions: missingActions, streams: { root: stream('outer'), nested: stream('inner') }, runs: [{ id: 'validation', provider: 'claude', session_id: 'inner' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] } } }).rows[0];
+  assert.equal(missing.complete, false);
+  assert.ok(missing.reasons.includes('unverified nested invocation omitted'));
   const unsafeActions = actions.map(action => action.id === 'validate' ? { ...action, prompt: 'private validation', argv: ['archon', 'private'] } : action);
   const unsafeOutput = path.join(TEST_TMP, 'validation-unsafe');
   const unsafe = runOfflineTrial({ output: unsafeOutput, scenarios: ['deliver'], arms: ['claude'], maxUsd: 2, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'deliver:claude': { snapshots, actions: unsafeActions, streams: { root: stream('outer'), nested: stream('inner') }, runs: [{ id: 'validation', provider: 'claude', session_id: 'inner' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] } } }).rows[0];

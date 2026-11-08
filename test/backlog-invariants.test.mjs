@@ -193,3 +193,28 @@ test('a folded front-matter block may contain colons, as existing ledger tasks d
   assert.equal(task.meta.environment, "dev-harness on a Windows machine: the implementer's worktree with Node 24 and git; stub runs under ~/.dev-harness/test-tmp");
   assert.equal(task.meta.status, 'DONE');
 });
+
+test('a rejected review with an accepted finding can be reviewed and accepted again', async () => {
+  const { commitOnTaskBranch, fixtures, git, task, tmp, writeJsonFile } = await import('./backlog-helpers.mjs');
+  const { project } = fixtures.claimed();
+  const dir = tmp();
+  const status = () => task(project, ['status', 'DH-1', '--json']);
+  const base = status().batchBaseline;
+  const firstHead = commitOnTaskBranch(project, 'DH-1');
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(dir, 'review.json', { base, head: firstHead, findings: [{ id: 'B1', severity: 'blocker', text: 'repair' }] })], { as: 'claude:reviewer' });
+  const review = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
+  task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(dir, 'decision.json', { subject: 'code', dispositions: [{ receipt: review, finding: 'B1', disposition: 'accepted' }] })], { as: 'claude:coord' });
+  task(project, ['reject', 'DH-1', '--to', 'REVIEW', '--reason', 'review again', '--channel', 'test'], { as: 'human:robert' });
+  const head = commitOnTaskBranch(project, 'DH-1');
+  task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(dir, 'recheck.json', { subject: 'code', head, findings: [], coverage: [{ receipt: review, finding: 'B1', result: 'resolved' }] })], { as: 'claude:reviewer' });
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(dir, 'new-review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
+  assert.equal(status().stage, 'VERIFY');
+  git(project, 'checkout', '-q', 'main');
+  git(project, 'merge', '-q', '--squash', 'origin/hb/task/DH-1');
+  git(project, 'commit', '-qm', 'integrate');
+  git(project, 'push', '-q', 'origin', 'main');
+  const integrated = git(project, 'rev-parse', 'HEAD');
+  task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(dir, 'verify.json', { integrated, integration: 'main', range: { base, head: integrated }, reviewedHead: head, checks: [] })], { as: 'claude:coord' });
+  task(project, ['accept', 'DH-1', '--channel', 'test'], { as: 'human:robert' });
+  assert.equal(status().stage, 'DONE');
+});

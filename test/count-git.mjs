@@ -5,12 +5,21 @@ import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 
 const log = process.env.HB_TEST_GIT_LOG;
+// HB_TEST_GIT_HOLD names a git command: once one fails, this process waits until the file HB_TEST_GIT_RELEASE exists, so
+// a test acts on the failure before the program retries (DH-224). The 60 s limit only turns a missing release into a run.
+const hold = process.env.HB_TEST_GIT_HOLD;
+const release = process.env.HB_TEST_GIT_RELEASE;
+const waitForRelease = () => {
+  const cell = new Int32Array(new SharedArrayBuffer(4));
+  for (const end = performance.now() + 60000; !fs.existsSync(release) && performance.now() < end;) Atomics.wait(cell, 0, 0, 10);
+};
 if (log) {
   const original = cp.spawnSync;
   cp.spawnSync = function spawnSync(command, args, options) {
     const start = performance.now();
     const res = original.call(this, command, args, options);
     if (command === 'git') fs.appendFileSync(log, `${JSON.stringify({ args, status: res.status, ms: Math.round(performance.now() - start) })}\n`);
+    if (command === 'git' && hold && args[0] === hold && res.status !== 0) waitForRelease();
     return res;
   };
   syncBuiltinESMExports();

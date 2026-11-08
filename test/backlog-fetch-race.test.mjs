@@ -40,25 +40,30 @@ const tasksOnOrigin = (remote) => git(remote, 'ls-tree', '--name-only', 'refs/he
 const has = (remote, title) => tasksOnOrigin(remote).some((f) => f.toLowerCase().endsWith(` - ${title.replaceAll(' ', '-').toLowerCase()}.md`));
 
 // Starts the program as run() does, but without waiting; `when(lines)` true runs `act` once, then the exit is awaited.
+// A `when` made by failed() holds the program after that failed git command until act has run (test/count-git.mjs), so
+// the retry always comes after the act. The guard reads a monotonic clock: a step of the wall clock does not act early.
 function start(project, args, { as, env = {}, when, act } = {}) {
-  const log = path.join(tmp(), 'git.log');
+  const dir = tmp();
+  const log = path.join(dir, 'git.log');
+  const release = path.join(dir, 'release');
+  const held = when?.cmd ? { HB_TEST_GIT_HOLD: when.cmd, HB_TEST_GIT_RELEASE: release } : {};
   const full = [...COUNTER, path.join(project, '.harness/bin/task.mjs'), ...args, ...(as ? ['--as', as] : [])];
-  const child = spawn(process.execPath, full, { cwd: project, env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', HB_TEST_GIT_LOG: log, ...env }, windowsHide: true });
+  const child = spawn(process.execPath, full, { cwd: project, env: { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_FETCH_WINDOW: '0', HB_TEST_GIT_LOG: log, ...held, ...env }, windowsHide: true });
   let stdout = '', stderr = '';
   child.stdout.on('data', (d) => { stdout += d; });
   child.stderr.on('data', (d) => { stderr += d; });
   let acted = !when, timer;
+  const actOnce = () => { acted = true; try { act(); } finally { fs.writeFileSync(release, ''); } };
   if (when) {
-    const guard = Date.now() + 20000;
+    const guard = performance.now() + 20000;
     timer = setInterval(() => {
       if (acted) return;
-      if (when(lines(log))) { acted = true; act(); }
-      else if (Date.now() > guard) { acted = true; act(); }
+      if (when(lines(log)) || performance.now() > guard) actOnce();
     }, 10);
   }
   return new Promise((resolve) => child.on('close', (status) => { clearInterval(timer); resolve({ status, stdout, stderr, log, acted }); }));
 }
-const failed = (cmd, match = () => true) => (ls) => ls.some((l) => l.args[0] === cmd && l.status !== 0 && match(l));
+const failed = (cmd, match = () => true) => Object.assign((ls) => ls.some((l) => l.args[0] === cmd && l.status !== 0 && match(l)), { cmd });
 const failedThenOk = (ls, match = () => true) => {
   const f = ls.filter((l) => l.args[0] === 'fetch' && match(l));
   const i = f.findIndex((l) => l.status !== 0);

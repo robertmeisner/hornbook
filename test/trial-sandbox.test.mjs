@@ -130,3 +130,32 @@ test('setup rejects an unknown fixture scenario before an arm can start', async 
   await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'missing', arm: 'codex', tempRoot: inputs }), /unknown scenario or arm/);
   assert.deepEqual((await fs.readdir(inputs)).sort(), ['project', 'scenarios.json']);
 });
+
+test('setup refuses a moved remote tag before building', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'moved-tag-'));
+  const remote = path.join(inputs, 'remote');
+  const project = path.join(inputs, 'project');
+  const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
+  await fs.mkdir(remote);
+  await fs.mkdir(candidate, { recursive: true });
+  const git = (...args) => execFileSync('git', args, { cwd: remote, stdio: 'pipe' }).toString().trim();
+  git('init', '-q');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'first');
+  const first = git('rev-parse', 'HEAD');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'second');
+  git('tag', 'v1.0.0');
+  const { treeHash } = await import('../src/util.mjs');
+  const { lockFingerprint } = await import('../src/resolve.mjs');
+  const { builderIdentity } = await import('../src/build.mjs');
+  const source = { type: 'git', url: remote, constraint: '1.0.0' };
+  const components = { remote: { kind: 'policy', source, version: '1.0.0', tag: 'v1.0.0', commit: first } };
+  const lock = { components, fingerprint: lockFingerprint(components) };
+  const release = { content: treeHash(candidate), lockFingerprint: lock.fingerprint, builder: builderIdentity() };
+  await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', components: { remote: { kind: 'policy', source } } }));
+  await fs.writeFile(path.join(project, 'harness.lock.json'), JSON.stringify(lock));
+  await fs.writeFile(path.join(candidate, 'harness.lock.json'), JSON.stringify(lock));
+  await fs.writeFile(path.join(candidate, 'release.json'), JSON.stringify(release));
+  await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /tag mismatch for remote/);
+  assert.deepEqual((await fs.readdir(inputs)).sort(), ['project', 'remote']);
+});

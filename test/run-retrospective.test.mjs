@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { checkRun as recheckRun, checkTaskBranch, filingTimeout, preflightRun, runWorkflow, verifyRun, withRecordLock } from '../src/archon.mjs';
+import { BRIEF_POINTER, checkRun as recheckRun, checkTaskBranch, filingTimeout, preflightRun, runWorkflow, verifyRun, withRecordLock } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { afterRun, recordSteps, underRecordLockSync } from '../src/retrospect.mjs';
 import { SETTINGS_FILE } from '../src/project.mjs';
@@ -390,7 +390,7 @@ test('a refused detached start is recorded as a refusal and starts no run', asyn
   const p = staleProject();
   const err = await thrown(() => launchDetached(p, 'harness-task', '', { task: 'DH-1' }));
   assert.equal(err.refusal, 'actor-missing');
-  assert.equal(err.message, 'name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor');
+  assert.equal(err.message, `name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor\n${BRIEF_POINTER}`);
   const events = fs.readFileSync(path.join(p, '.harness/friction.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(events.map((e) => [e.kind, e.cause]), [['refusal', 'refusal:actor-missing']]);
   assert.deepEqual(calls(p), []);

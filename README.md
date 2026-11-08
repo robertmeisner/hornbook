@@ -303,3 +303,9 @@ The `harness-task` implementer writes a fresh `implement-status.json` in the run
 `hb doctor` compares active claims with the active release using local origin-tracking refs. Refresh before relying on it with `git fetch --prune origin "+refs/heads/hb/*:refs/remotes/origin/hb/*"`; this updates and prunes cached hb refs, including deleted task branches, regardless of configured fetch refspecs. A failed fetch leaves the comparison unverified. Missing data is reported as unavailable. Run preflight remains authoritative; follow its recovery instructions or the stale-branch routes in the guide.
 
 Refresh browser documents with `hb task docs refresh --as <actor>`.
+
+The trial driver in `src/trial.mjs` validates scenario and arm selections and
+positive trial-wide USD and turn limits. Live provider and Archon trial launches
+are refused: descendant observation and enforcement have not been established.
+The offline simulator retains redacted partial accounting evidence; it does not
+establish live coverage or approval for spending.

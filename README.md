@@ -277,4 +277,4 @@ Outside the project, the harness uses these locations:
 
 Archon's Codex provider also adds a `trust_level` entry for each project to `~/.codex/config.toml`. The harness does not change any other agent settings.
 
-For harness-task reviews, `hb run` and `hb run --check` compare each review file with the completed node’s full recorded output. A different verdict blocks the run; missing, incomplete or ambiguous evidence blocks it as unable to confirm and suppresses review receipts. A short output preview alone cannot confirm a review. Evidence at or above 32 KiB, spilled output, and multiple completion events for the same review cannot establish a verdict.
+For harness-task reviews, `hb run` and `hb run --check` compare each review file with the completed node’s full recorded output. A different verdict blocks the run; missing, incomplete or ambiguous evidence blocks it as unable to confirm and suppresses review receipts. A short output preview or an event response marked as truncated or paginated cannot confirm a review. Evidence at or above 32 KiB, spilled output, and multiple completion events for the same review cannot establish a verdict.

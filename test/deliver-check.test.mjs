@@ -53,7 +53,7 @@ function project() {
   };
   let n = 0;
   // A run whose worktree is a real git worktree of the project, cut from `from`, with one commit unless `commit` is false.
-  const runCase = ({ from = 'origin/hb/task/DH-1', commit = true, provenance = 'DH-1', message = 'DH-1', status = 'completed', nodes = {}, output = '{\"verdict\":\"approve\"}' } = {}) => {
+  const runCase = ({ from = 'origin/hb/task/DH-1', commit = true, provenance = 'DH-1', message = 'DH-1', status = 'completed', nodes = {}, output = '{\"verdict\":\"approve\"}', eventMetadata = {} } = {}) => {
     n += 1;
     const run = `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     const wt = path.join(root, `wt-${n}`);
@@ -73,7 +73,7 @@ function project() {
     fs.writeFileSync(path.join(art, 'reviews/1.json'), JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
     const states = { ...Object.fromEntries(GATES.map((g) => [g, 'completed'])), 'review-r1': 'completed', ...nodes };
     fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt, checkout_baseline: { commit: git(p, 'rev-parse', from) },
-      transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, runs: [],
+      transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, runs: [], ...eventMetadata,
       events: [{ workflow_run_id: run, event_type: 'node_completed', step_name: 'review-r1', data: { node_output: output } }],
       nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}' } : {}) })) }));
     return { run, head };
@@ -112,6 +112,11 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
       assert.equal(result.out.verdict, 'blocked');
       assert.ok(receipts(run.run).every((r) => r.type === 'run'));
     }
+    const partial = runCase({ eventMetadata: { has_more: true } });
+    const partialResult = hb('--check', partial.run, '--as', 'claude:coord');
+    assert.equal(partialResult.out.verdict, 'blocked');
+    assert.match(partialResult.out.problems.join(' '), /review unconfirmed/);
+    assert.ok(receipts(partial.run).every((r) => r.type === 'run'));
     // #7: a released claim is not written to.
     task(p, ['release', 'DH-1', '--reason', 'stop'], { as: 'codex:w1' });
     const late = runCase();

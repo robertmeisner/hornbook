@@ -11,37 +11,21 @@ import { readJson, writeJson } from '../src/util.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 const local = (name) => path.join(root, 'components', name);
 
-// Walk each output schema by indentation, including objects nested under array items or properties.
 function checkSchemas(yaml) {
-  const lines = yaml.split('\n');
-  const indent = (line) => line.match(/^ */)[0].length;
-  const endOf = (start) => {
-    let end = start + 1;
-    while (end < lines.length && (!lines[end].trim() || indent(lines[end]) > indent(lines[start]))) end++;
-    return end;
-  };
-  for (let i = 0; i < lines.length; i++) {
-    if (!/^\s+output_format:\s*$/.test(lines[i])) continue;
-    const end = endOf(i);
-    for (let j = i + 1; j < end; j++) {
-      if (!/^\s+type: object\s*$/.test(lines[j])) continue;
-      const level = indent(lines[j]);
-      let objectEnd = j + 1;
-      while (objectEnd < end && (!lines[objectEnd].trim() || indent(lines[objectEnd]) >= level)) objectEnd++;
-      const siblings = lines.slice(j + 1, objectEnd).filter((line) => indent(line) === level);
-      const properties = siblings.find((line) => /^\s+properties:\s*$/.test(line));
-      const required = siblings.find((line) => /^\s+required:/.test(line));
-      assert.ok(properties && required, 'object must declare properties and required');
-      const propertyStart = lines.indexOf(properties, j + 1);
-      const names = lines.slice(propertyStart + 1, endOf(propertyStart))
-        .filter((line) => indent(line) === level + 2)
-        .map((line) => line.match(/^\s+([\w-]+):/)[1]);
-      const match = required.match(/^\s+required: \[([^\]]*)\]\s*$/);
-      assert.ok(match, 'required must be an inline list');
-      assert.deepEqual(match[1].split(',').map((name) => name.trim()).sort(), names.sort());
+  const parsed = spawnSync('python3', ['-c', 'import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin)))'], {
+    input: yaml, encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(parsed.status, 0, parsed.stderr || String(parsed.error));
+  const workflow = JSON.parse(parsed.stdout);
+  const check = (schema) => {
+    if (!schema || typeof schema !== 'object') return;
+    if (schema.type === 'object') {
+      assert.ok(schema.properties && Array.isArray(schema.required), 'object must declare properties and required');
+      assert.deepEqual([...schema.required].sort(), Object.keys(schema.properties).sort());
     }
-    i = end - 1;
-  }
+    for (const value of Object.values(schema)) check(value);
+  };
+  for (const node of workflow.nodes) if (node.output_format) check(node.output_format);
 }
 
 test('candidate workflows validate with pinned Archon and all review properties required', async () => {
@@ -81,6 +65,9 @@ test('candidate workflows validate with pinned Archon and all review properties 
   }
   assert.throws(() => checkSchemas(yaml.replace('required: [verdict, findings, coverage]', 'required: [verdict, findings]')));
   assert.throws(() => checkSchemas(yaml.replace('required: [receipt, finding, result]', 'required: [receipt, finding]')));
+  const quotedObject = yaml.replace(/type: object/g, "type: 'object'");
+  checkSchemas(quotedObject);
+  assert.throws(() => checkSchemas(quotedObject.replace('required: [receipt, finding, result]', 'required: [receipt, finding]')));
   assert.throws(() => check(yaml.replace('required: [verdict, findings, coverage]', 'required: [verdict, findings]')));
   for (const name of Object.keys(readJson(path.join(release, 'release.json')).gates)) {
     const result = spawnSync(bin, ['validate', 'workflows', name, '--cwd', dir], { encoding: 'utf8', env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, windowsHide: true });

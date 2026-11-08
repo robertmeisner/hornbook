@@ -49,3 +49,11 @@ test('release.json lists hb-archon beside hb-delivery and hb-testing, and the wo
   const task = fs.readFileSync(path.join(built.dir, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
   assert.ok(!task.includes('{{'), 'harness-task is rendered');
 });
+
+test('project workflow guidance keeps shipped components and names the duplicate-path error', () => {
+  const text = fs.readFileSync(path.join(source, 'SKILL.md'), 'utf8');
+  const section = text.split("## A project's own workflows component")[1].split('## Editing rules')[0];
+  assert.match(section, /duplicate-path error; choose another path/);
+  assert.match(section, /projects keep the shipped component and propose changes upstream/);
+  assert.doesNotMatch(section, /hb component remove workflows|overriding its source|remove or override/);
+});

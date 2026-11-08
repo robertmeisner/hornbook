@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { LOCK, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
+import { LOCK, checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels } from './models.mjs';
@@ -476,7 +476,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
     } else if (c.kind === 'workflows') {
       // A second workflows component may add workflows but not silently replace one.
       for (const f of content.files) {
-        if (exists(path.join(tmp, 'archon/harness', f))) throw new Error(`${cid}: ${f} is already provided by another workflows component; remove or override that component instead`);
+        if (exists(path.join(tmp, 'archon/harness', f))) throw new Error(`${cid}: ${f} is already provided by another workflows component; choose another path for the new component`);
       }
       copyComponent(content, path.join(tmp, 'archon/harness'));
       workflows = { ...c, shared: { ...workflows?.shared, ...c.shared } };
@@ -539,6 +539,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
     writeFile(path.join(tmp, 'archon/harness/.shared/policy.md'), policy);
     writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), manifest.checks ?? {});
     writeJson(path.join(tmp, 'archon/harness/.shared/test-budget.json'), manifest.testBudget ?? {});
+    writeJson(path.join(tmp, 'archon/harness/.shared/check-limit.json'), { seconds: checkLimitSeconds(manifest) });
     writeJson(path.join(tmp, 'archon/harness/.shared/identity.json'), {
       release: id, lockFingerprint: lock.fingerprint, provider: manifest.archon.provider,
       model: manifest.archon.model, effort: manifest.archon.effort, ...(modelSource && { modelSource }),

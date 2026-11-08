@@ -938,3 +938,65 @@ The DH-70 trace also shows why later rounds have value: structure r2 raised one 
 The incident report supplies a separate outcome cohort: over 25 hours it identifies 175 build runs, 62 passed, 113 blocked and nine tasks DONE; roughly 60 of the blocked runs were unchanged relaunches of tasks that could not finish. DH-34, DH-51 and DH-206 were relaunched 11, 10 and 6 times respectively. This is evidence of a recorded cause of repetition, not a count attributable solely to review. Its 252 review findings included 180 should and 44 blocker; rounds had 63, 48 and 45 findings, but the report does not match those occurrences to unique findings or dispositions. It also records nine approved runs lost to final-gate timing failures. Release 0.12.50 moved approximately 45 previously DONE tasks back to earlier stages and was rolled back; that is a post-release regression, not evidence that 45 tasks were individually reopened by their owners. The self-test caught a later broken patch. These outcomes show both cost and protective value of checks, without establishing that an individual review finding prevented a production defect. Cohorts differ from the fixed manifest and must not be added to it.
 
 The fixed-manifest reproducer above was executed successfully and returned 148 task groups. `git diff --check df6a5af658209b9c0adab9347caf939ba8a75dda HEAD` passed before this final documentation addition; the checks must be repeated on the final diff.
+
+## Archon database coverage
+
+A read-only SQLite query of `/home/hb/.archon/archon.db`, codebase `da5e5af43b43b588839cf31d8ebd51ea`, selected `remote_agent_workflow_runs` where `datetime(started_at) < datetime('2026-11-08 15:00:00')`. At this later read it returned 704 records: cancelled 23, completed 497, failed 179, running 5. 55 had no `run-record.json` in the project workspace at that moment. The database and artifact directory are live; this is a coverage observation, not the same snapshot as the fixed 647-file manifest. A database status of failed is not necessarily a failed test or a zero-cost run. The missing-record IDs below identify the gap; logs and database events may still exist. Query only the run metadata columns, not messages, credentials or provider configuration.
+
+| Run | Workflow | Status | Start UTC |
+|---|---|---|---|
+| 049bf7a4-24bf-4089-8bdd-4224c6bec47a | harness-groom | failed | 2026-11-08 13:52:50 |
+| 06d4a594-1854-42a0-82ee-53fcd8045bdb | harness-task | running | 2026-11-08 14:06:00 |
+| 0d804de4-0bc3-4966-817d-f3d9785f5c2b | harness-groom | failed | 2026-11-08 08:18:56 |
+| 1188fdce-bc73-4ac8-a627-399a82535497 | harness-groom | failed | 2026-11-08 10:17:46 |
+| 16c9a9c6-03c0-4e0c-8d27-11041544b01b | harness-task | failed | 2026-11-08 12:43:07 |
+| 17821b11-c6f9-4fab-bb87-21d2959e6ba2 | harness-task | failed | 2026-11-08 13:49:15 |
+| 1ce98cc8-46a2-416c-9521-a2d61d0dd07b | harness-task | failed | 2026-11-08 10:32:28 |
+| 1f238ebd-9006-4f43-ad97-84b323dbb9b3 | harness-groom | cancelled | 2026-11-08 11:40:58 |
+| 20be7739-cf73-4b7a-a7ce-7065fc8bc387 | harness-task | cancelled | 2026-11-08 11:03:23 |
+| 2a5ce2da-00b0-48de-aa0c-ecca0d36d1ea | harness-groom | cancelled | 2026-11-08 11:14:56 |
+| 3101ede1-3ed0-4f22-84fc-f1f8a60fe6c1 | harness-task | cancelled | 2026-11-08 11:47:49 |
+| 314c8afd-35e2-446e-8222-150f50244410 | harness-task | cancelled | 2026-11-08 08:54:35 |
+| 36adf73e-f92f-4635-96b7-405ee74bb453 | harness-groom | failed | 2026-11-08 08:19:22 |
+| 3cafa80b-9f43-40bd-9c01-6b7215cd2726 | harness-task | failed | 2026-11-08 07:55:05 |
+| 40ebcdf3-9808-4e46-a2b4-658d2bfdb0d5 | harness-task | failed | 2026-11-08 10:55:01 |
+| 41e1dba3-197e-44b2-ac44-9a20c7fcf6b1 | harness-task | cancelled | 2026-11-08 11:42:05 |
+| 45592a9e-1bed-405e-9791-70443119355e | harness-adjudicate | failed | 2026-11-08 10:18:09 |
+| 489fbd50-3c7e-45d0-b7ac-e709c0b817b9 | harness-task | cancelled | 2026-11-08 11:41:09 |
+| 4a3b0450-caa2-4f42-a694-867871c94199 | harness-task | failed | 2026-11-08 11:13:37 |
+| 4b0f0bf8-eebe-454e-b511-0a8b76b75747 | harness-groom | failed | 2026-11-08 13:53:28 |
+| 558ce8cf-3f42-469b-9192-417d32f079fd | harness-groom | running | 2026-11-08 14:11:40 |
+| 6181f86a-b495-4a81-b347-474d4a7d2e4b | harness-adjudicate | failed | 2026-11-08 07:28:02 |
+| 61f8981c-539e-40ef-b84e-b98205986ce2 | harness-task | failed | 2026-11-08 07:25:39 |
+| 66ea42a6-7b37-415b-b4a5-f969f3b482f5 | harness-task | cancelled | 2026-11-08 11:37:40 |
+| 6c932bf0-0a83-4b1f-939a-b242cc2ad80b | harness-task | failed | 2026-11-08 13:53:41 |
+| 6e403177-b8f7-4d61-9bb4-0d0730de9ae3 | harness-task | failed | 2026-11-08 13:53:09 |
+| 6fb86c49-8d53-4c84-bc0e-705ceb203f64 | harness-task | failed | 2026-11-08 12:32:04 |
+| 739fcc59-74c1-4797-855d-d3ffb13669a0 | harness-task | failed | 2026-11-08 05:22:46 |
+| 7a2a6140-87c7-4f80-a583-b6947dc03d5e | harness-task | cancelled | 2026-11-08 11:11:32 |
+| 7d88d232-3904-4812-a3ed-2e6a00848e39 | harness-task | cancelled | 2026-11-08 11:28:35 |
+| 7fbe6aff-a1f5-4093-b356-9343232fd327 | harness-task | failed | 2026-11-08 12:38:54 |
+| 855b74f6-65f7-4861-8122-ce0dddad52be | harness-groom | running | 2026-11-08 14:12:58 |
+| 8ebb6746-42bb-4024-8cdf-3dcd5357d807 | harness-task | cancelled | 2026-11-08 11:10:07 |
+| 9713a47d-3681-464d-9a24-0e75a16663c8 | harness-task | cancelled | 2026-11-08 11:23:54 |
+| a32781f4-d9c7-4fef-a23d-3f71f1e7687b | harness-task | failed | 2026-11-08 05:13:25 |
+| a4698ce9-489f-43bc-be5a-05ed599576fe | harness-groom | cancelled | 2026-11-08 11:13:46 |
+| a5b29478-ec74-4f27-a970-d116b2d26813 | harness-task | cancelled | 2026-11-08 12:11:59 |
+| aa79fbe7-11e8-4fa9-a165-0161e969ac4e | harness-task | cancelled | 2026-11-08 11:54:39 |
+| ab17303a-84e8-45b2-a3d5-e7ed4a57cea6 | harness-selftest | cancelled | 2026-11-08 08:22:33 |
+| aec00c24-dbf5-4aa9-87d9-9926f4b83602 | harness-task | failed | 2026-11-08 10:08:23 |
+| b3db753a-bc65-46fd-a4a1-1982507005ae | harness-task | failed | 2026-11-08 11:54:56 |
+| b5162401-3214-4b31-9b53-a73b8ddd1eb0 | harness-task | running | 2026-11-08 14:04:45 |
+| b671d180-390c-4216-af31-f300a056b5d9 | harness-task | failed | 2026-11-08 08:15:53 |
+| b6cbc244-9815-4b59-a879-2d53cf3b5a8b | harness-task | cancelled | 2026-11-08 08:09:56 |
+| b739d7a7-aa3d-4f3f-856b-aef0e591f45f | harness-groom | cancelled | 2026-11-08 11:40:50 |
+| c51b1ccd-c838-417c-bf67-7b0ef7cd62cb | harness-task | failed | 2026-11-08 05:25:20 |
+| c9581dde-d353-471d-aedf-84091a9eabf0 | harness-groom | failed | 2026-11-08 13:52:30 |
+| d4b0476f-4a8d-4cef-b5b8-d671fbf597b9 | harness-task | running | 2026-11-08 14:04:03 |
+| dc8c77da-2f3c-4eb2-82e7-2c38be84f568 | harness-task | cancelled | 2026-11-08 11:10:32 |
+| dcb2e056-c00c-409c-bebd-d12e16c9b963 | harness-task | cancelled | 2026-11-08 11:50:47 |
+| e51271b8-5e1d-400d-9830-407ca3816a1a | harness-task | failed | 2026-11-08 08:11:11 |
+| f18a6c8b-3a0f-4dc7-adfa-ca2cff840ab2 | harness-task | failed | 2026-11-08 08:44:46 |
+| f49695f0-933a-4a36-9b24-cec43bad4083 | harness-groom | cancelled | 2026-11-08 11:41:00 |
+| f846d49e-52ae-4197-aca5-2dd2712f9bd2 | harness-selftest | cancelled | 2026-11-08 12:22:00 |
+| fb9e8ba9-a24e-42e5-8ea7-7a5608092132 | harness-task | failed | 2026-11-08 08:19:51 |

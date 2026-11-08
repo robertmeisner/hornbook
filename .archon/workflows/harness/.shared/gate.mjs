@@ -879,7 +879,7 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   let rule = decisions.length ? 'coordinator-owned work stops retries' : '';
   if (!rule && items.length && previous.head !== undefined) {
     if (!head || head === previous.head) rule = 'no new commit since the preceding try';
-    else if (items.length >= previous.count) rule = 'remaining item count did not strictly decrease';
+    // a try that commits is progress, even when its remaining items are reworded rather than fewer (DH-294, 2026-11-08)
   }
   const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length;

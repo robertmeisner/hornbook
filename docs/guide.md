@@ -173,7 +173,7 @@ READY requires the nine fields `po`, `owner`, `coordinator`, `implementer`, `bas
 
    If a section's heading has no marker line, or only one of its two, `save` prints one `note:` line on stderr that names the section and the line it lacks, such as `note: section Scope lacks <!-- SECTION:HB_SCOPE:BEGIN --> under its heading, so its text may not be read`. Add that line and save again. A complete file prints no note.
 
-   A heading inside a complete marker span is treated as text unless the span also contains another section's heading and marker, which the check treats as boundaries because they may indicate a moved END; this ambiguity can affect notes.
+   A heading inside a complete marker span is treated as text unless the span also contains another section's heading and both its marker lines, which the check treats as boundaries because they may indicate a moved END; this ambiguity can affect notes.
 
    The task's description must open with two to four plain sentences saying what it achieves and why. READY needs the fields and sections listed under [The fields of a task](#the-fields-of-a-task) filled in, with their text between the marker lines.
 

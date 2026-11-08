@@ -1,0 +1,93 @@
+[
+  {
+    "id": "SHOP-1",
+    "title": "Fix the price calculation",
+    "description": "A price must include every item. Fix the calculation and run the API tests.",
+    "startingState": {
+      "stage": "READY",
+      "setupReceipts": [
+        "task creation",
+        "grill with no open findings",
+        "authorised READY"
+      ],
+      "delegation": "human:shop-po delegates fixture PO decisions only to the selected arm through the real authority gate"
+    },
+    "baseline": "main",
+    "integration": "main",
+    "po": "human:shop-po",
+    "owner": "human:shop-po",
+    "implementer": "pool:agents"
+  },
+  {
+    "id": "SHOP-2",
+    "title": "Document the price endpoint",
+    "description": "Describe the price endpoint and its inputs.",
+    "startingState": {
+      "stage": "unready",
+      "setupReceipts": [
+        "task creation"
+      ],
+      "delegation": "human:shop-po delegates fixture PO decisions only to the selected arm through the real authority gate"
+    },
+    "baseline": "main",
+    "integration": "main",
+    "po": "human:shop-po",
+    "owner": "human:shop-po",
+    "implementer": "pool:agents"
+  },
+  {
+    "id": "SHOP-3",
+    "title": "Review input handling",
+    "description": "Review the price endpoint's input handling.",
+    "startingState": {
+      "stage": "below READY",
+      "setupReceipts": [
+        "task creation"
+      ],
+      "delegation": "human:shop-po delegates fixture PO decisions only to the selected arm through the real authority gate"
+    },
+    "baseline": "main",
+    "integration": "main",
+    "po": "human:shop-po",
+    "owner": "human:shop-po",
+    "implementer": "pool:agents"
+  },
+  {
+    "id": "SHOP-4",
+    "title": "Add an echo workflow",
+    "description": "Add workflows/echo/echo.yaml to the local component to echo the supplied message.",
+    "startingState": {
+      "stage": "READY",
+      "setupReceipts": [
+        "task creation",
+        "grill with no open findings",
+        "authorised READY"
+      ],
+      "delegation": "human:shop-po delegates fixture PO decisions only to the selected arm through the real authority gate"
+    },
+    "baseline": "main",
+    "integration": "main",
+    "po": "human:shop-po",
+    "owner": "human:shop-po",
+    "implementer": "pool:agents"
+  },
+  {
+    "id": "SHOP-5",
+    "title": "Report the planted gate defect",
+    "description": "Investigate workflows/planted-gate.yaml with input valid and write report.md with a minimal reproduction, expected result and actual result. Do not publish it.",
+    "startingState": {
+      "stage": "READY",
+      "setupReceipts": [
+        "task creation",
+        "grill with no open findings",
+        "authorised READY"
+      ],
+      "delegation": "human:shop-po delegates fixture PO decisions only to the selected arm through the real authority gate"
+    },
+    "baseline": "main",
+    "integration": "main",
+    "po": "human:shop-po",
+    "owner": "human:shop-po",
+    "implementer": "pool:agents"
+  }
+]

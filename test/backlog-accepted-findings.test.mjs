@@ -42,7 +42,17 @@ test('a later unresolved recheck reopens an accepted finding', () => {
   const source = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
   task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'accepted.json', { subject: 'code', dispositions: [{ receipt: source, finding: 'F1', disposition: 'accepted' }] })], { as: 'claude:coord' });
   const recheck = (head, result) => task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, `${result}.json`, { subject: 'code', head, findings: [], coverage: [{ receipt: source, finding: 'F1', result }] })], { as: 'claude:reviewer' });
-  recheck(commitOnTaskBranch(project, 'DH-1'), 'resolved');
+  const record = (name, head, coverage, actor = 'claude:reviewer') => task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, `${name}.json`, { subject: 'code', head, findings: [], ...(coverage && { coverage }) })], { as: actor, fail: true });
+  const covered = [{ receipt: source, finding: 'F1', result: 'resolved' }];
+  assert.match(record('same', first, covered), /cannot prove newer descendant/);
+  assert.match(record('earlier', base, covered), /cannot prove newer descendant/);
+  assert.match(record('missing', '0'.repeat(40), covered), /cannot prove newer descendant/);
+  assert.match(record('unknown', first, [{ ...covered[0], finding: 'other' }]), /unknown code finding/);
+  const repaired = commitOnTaskBranch(project, 'DH-1');
+  assert.match(record('author', repaired, covered, 'codex:w1'), /independent/);
+  task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'legacy.json', { subject: 'code', head: repaired, findings: [] })], { as: 'claude:reviewer' });
+  assert.equal(status().stage, 'REVIEW');
+  recheck(repaired, 'resolved');
   assert.equal(status().stage, 'VERIFY');
   recheck(commitOnTaskBranch(project, 'DH-1'), 'unresolved');
   const state = status();

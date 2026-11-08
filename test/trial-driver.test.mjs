@@ -171,3 +171,16 @@ test('offline accounting stops when observed budget and stream usage disagree', 
   const result = runOfflineTrial({ output, scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'refine:claude': { snapshots, actions: [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 's1' }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }], streams: { p: stream } } } });
   assert.ok(result.rows[0].reasons.includes('budget and provider accounting disagree'));
 });
+
+test('offline run and receipt records retain only allowlisted facts and link sessions', () => {
+  const output = path.join(TEST_TMP, 'record-evidence');
+  const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
+  const captures = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
+  const scenario = { id: 'refine', instruction: 'Refine.', actors: { claude: 'claude:shop-arm' } };
+  const stream = [{ type: 'assistant', session_id: 'unique-session' }, { type: 'result', session_id: 'unique-session', total_cost_usd: 0.1, usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\n');
+  const row = runOfflineTrial({ output, scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'refine:claude': { snapshots: captures, actions: [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 'unique-session' }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }], streams: { p: stream }, runs: [{ id: 'run-a', provider: 'claude', session_id: 'unique-session', transcript: 'private' }], receipts: [{ id: 'receipt-a', actor: 'claude:shop-arm', action: 'claim', transcript: 'private' }] } } }).rows[0];
+  assert.equal(row.runs.length, 1);
+  assert.equal(row.receipts.length, 1);
+  for (const entry of [...row.runs, ...row.receipts]) assert.ok(!fs.readFileSync(path.join(output, entry.path), 'utf8').includes('private'));
+  assert.ok(row.reasons.includes('unverified free-form record content omitted'));
+});

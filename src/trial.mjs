@@ -274,7 +274,22 @@ export function runOfflineTrial(options, data, fixtures) {
       row.launches.push(safe);
     }
     if (!row.launches.length) row.reasons.push('missing observed launch');
-    const reconciled = reconcileInventory(row.launches, streams, fixture.references ?? []);
+    const references = [...(fixture.references ?? [])];
+    for (const kind of ['runs', 'receipts']) {
+      for (const [n, record] of (fixture[kind] ?? []).entries()) {
+        if (!record || typeof record.id !== 'string' || !record.id) { row.reasons.push(`invalid ${kind} record`); continue; }
+        const fields = kind === 'runs' ? ['id', 'provider', 'session_id'] : ['id', 'actor', 'action'];
+        if (Object.keys(record).some(key => !fields.includes(key))) row.reasons.push('unverified free-form record content omitted');
+        const selected = Object.fromEntries(fields.filter(key => typeof record[key] === 'string').map(key => [key, record[key]]));
+        const safe = redactEvidence(selected, secrets, env);
+        if (JSON.stringify(safe) !== JSON.stringify(selected)) row.reasons.push('record facts obscured by redaction');
+        const file = `row-${index}-${kind}-${n}.json`;
+        fs.writeFileSync(path.join(options.output, file), JSON.stringify(safe));
+        row[kind].push({ id: safe.id, path: file });
+        if (kind === 'runs' && ('provider' in selected || 'session_id' in selected)) references.push(safe);
+      }
+    }
+    const reconciled = reconcileInventory(row.launches, streams, references);
     row.reasons.push(...reconciled.reasons);
     row.usage = reconciled.usage;
     for (const usage of row.usage) {

@@ -254,7 +254,7 @@ Every kind of project work has a workflow; [Which workflow for which job](docs/g
 
 Before any Archon process starts, `hb run` refuses a run that would fail late, such as a `--task` run without an actor of the form `<host>:<name>`, or a `harness-task` run whose task is not claimed by `--as`. A task branch made with an older harness release is refused too, with the commands that fix it, and so is a `harness-task` task whose `integration` branch origin does not have; `hb run` never changes branches itself. When that older task branch has no commits of its own, the refusal offers release-and-claim-again first, which needs the PO's approval again and moves the branch to `origin/<integration>`, before the merge it also prints; a merge keeps the old claim baseline, and the commits it brings in are left out of the review.
 
-To cancel a run, use its ID in `hb ui`, or run the pinned Archon binary with `workflow cancel <run-id>`. Interrupting the launcher or a wait does not cancel the run.
+To cancel a run, run `hb run --cancel <run-id>`. Interrupting the launcher or a wait does not cancel the run.
 
 ### Spend limits
 

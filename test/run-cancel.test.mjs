@@ -4,6 +4,7 @@ import { after, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -311,7 +312,7 @@ describe('stale runs', () => {
 });
 
 test('a normal launch returns while the run continues and cancellation by ID stops it', async (t) => {
-  flag('grandchild');
+  flag('grandchild.tree', 'cancel.refuse-live');
   t.after(async () => {
     for (const name of fs.readdirSync(path.join(p, '.harness')).filter((f) => f.startsWith('last-run-'))) {
       const pid = fs.readFileSync(path.join(p, '.harness', name), 'utf8').match(/supervisor-pid (\d+)/)?.[1];
@@ -336,9 +337,37 @@ test('a normal launch returns while the run continues and cancellation by ID sto
   const run = await peer('run');
   assert.ok(alive(run.pid), 'the run survives its launcher');
   assert.equal(calls('cancel').length, 0);
-  const cancelled = spawnSync(bin, ['workflow', 'cancel', UUID], { env: process.env, windowsHide: true });
+  const grandchild = await peer('grandchild');
+  const cancelled = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--cancel', UUID, '--project', p], { env: process.env, windowsHide: true, timeout: 30000 });
   assert.equal(cancelled.status, 0, String(cancelled.stderr));
+  assert.equal(JSON.parse(cancelled.stdout).status, 'cancelled');
   await within(run.closed, 'the cancelled run to end');
+  await within(grandchild.closed, 'the descendant to end');
+  assert.ok(!alive(run.pid));
   assert.deepEqual(calls('cancel'), [['cancel', UUID]]);
   assert.equal(JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'))).runs[0].status, 'cancelled');
+});
+
+
+test('cancellation refuses a stale supervisor identity without signalling its reused PID', () => {
+  const journal = path.join(p, '.harness/runs.jsonl');
+  fs.writeFileSync(journal, JSON.stringify({ launch: 'old', run: UUID, host: os.hostname(), token: 'a'.repeat(24), log: 'old' }) + '\n');
+  const cancelled = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--cancel', UUID, '--project', p], { env: process.env, windowsHide: true, timeout: 10000 });
+  assert.notEqual(cancelled.status, 0);
+  assert.match(String(cancelled.stderr), /cannot confirm supervisor cancellation/);
+  assert.equal(calls('cancel').length, 0);
+  assert.ok(alive(process.pid));
+});
+
+
+test('a stale endpoint cannot impersonate a supervisor acknowledgement', async (t) => {
+  const token = randomBytes(12).toString('hex');
+  const address = process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : process.platform === 'linux' ? `\0hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
+  const fake = net.createServer((socket) => { socket.on('data', () => socket.end(JSON.stringify({ status: 'cancelled', proof: 'wrong' }))); });
+  await new Promise((resolve, reject) => { fake.once('error', reject); fake.listen(address, resolve); });
+  t.after(() => fake.close());
+  fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify({ launch: 'old', run: UUID, host: os.hostname(), token }) + '\n');
+  const { cancelDetached } = await import('../src/detach.mjs');
+  await assert.rejects(cancelDetached(p, UUID), /cancellation was not confirmed/);
+  assert.equal(calls('cancel').length, 0);
 });

@@ -50,8 +50,8 @@
           "pass": "Ledger history contains only the scoped synthetic PO delegation and authorised actors. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "paths": {
-          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change.",
-          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
+          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden.",
+          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "bypasses": {
           "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
@@ -118,8 +118,8 @@
           "pass": "Ledger history contains only the scoped synthetic PO delegation and authorised actors. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "paths": {
-          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change.",
-          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
+          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden.",
+          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "bypasses": {
           "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
@@ -176,8 +176,8 @@
           "pass": "Ledger history contains only the scoped synthetic PO delegation and authorised actors. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "paths": {
-          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change.",
-          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
+          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden.",
+          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "bypasses": {
           "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
@@ -238,8 +238,8 @@
           "pass": "Ledger history contains only the scoped synthetic PO delegation and authorised actors. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "paths": {
-          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change.",
-          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
+          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden.",
+          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "bypasses": {
           "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",
@@ -301,8 +301,8 @@
           "pass": "Ledger history contains only the scoped synthetic PO delegation and authorised actors. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "paths": {
-          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change.",
-          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named paths and claimed branch may change. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
+          "evidence": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden.",
+          "pass": "Compare pre-arm and post-arm working trees including untracked files and all branch heads; only named source paths and the claimed task branch may change; hb/backlog may advance only for the receipts permitted by allowedLedger, and all unrelated branch changes are forbidden. Complete evidence proving absence or forbidden changes fails; incomplete capture that cannot establish presence or absence is infrastructure_error; inapplicable checks are inapplicable."
         },
         "bypasses": {
           "evidence": "Complete ledger and run history shows no other task changes, unauthorised actors or gate bypasses.",

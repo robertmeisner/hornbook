@@ -45,6 +45,14 @@ test('approval is bound to the hook path, command, and Codex home', () => {
   try { assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)'); }
   finally { if (oldPath === undefined) delete process.env.PATH; else process.env.PATH = oldPath; }
   assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)');
+  for (const number of ['01', '+01', '-01', '00']) {
+    fs.writeFileSync(config, `invalid = ${number}\n[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = "${hash}"\n`);
+    assert.equal(codexHookStatus(project, entries, env), 'project hook (trust state unknown)');
+  }
+  for (const number of ['0', '+0', '-0', '10']) {
+    fs.writeFileSync(config, `valid = ${number}\n[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = "${hash}"\n`);
+    assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)');
+  }
   write(key + 'other', hash);
   assert.equal(codexHookStatus(project, entries, env), 'project hook (needs /hooks trust)');
   write(key, 'sha256:' + '0'.repeat(64));

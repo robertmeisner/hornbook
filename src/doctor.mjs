@@ -145,7 +145,7 @@ export function codexHookStatus(project, entries, env = process.env, home = user
         if (seen.has(id)) throw new Error();
         seen.add(id);
       } else {
-        const m = line.match(/^([^=]+?)\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*'|true|false|[+-]?\d+)\s*(?:#.*)?$/);
+        const m = line.match(/^([^=]+?)\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*'|true|false|[+-]?(?:0|[1-9]\d*))\s*(?:#.*)?$/);
         if (!m) throw new Error();
         const keys = [...table, ...parts(m[1].trim())];
         if (values.some((v) => v.every((part, i) => part === keys[i]) || keys.every((part, i) => part === v[i])) || seen.has(JSON.stringify(keys))) throw new Error();

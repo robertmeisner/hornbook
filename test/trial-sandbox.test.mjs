@@ -102,6 +102,18 @@ test('external candidate uses the matching builder checkout manifest and lock', 
   await fs.mkdir(fixture);
   await fs.writeFile(path.join(fixture, 'scenarios.json'), JSON.stringify({ version: 3, scenarios: [{ id: 'deliver', actors: { codex: 'codex:shop-arm' } }] }));
   await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /candidate rebuild, derivation and ledger seeding are not implemented/);
+  const guideFile = path.join(candidate, 'skills/hb-guide/guide.md');
+  const originalGuide = await fs.readFile(guideFile);
+  await fs.writeFile(guideFile, 'changed guide content');
+  await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /scratch rebuild metadata or lock mismatch/);
+  await fs.writeFile(guideFile, originalGuide);
+  const extraGuide = path.join(candidate, 'skills/hb-guide/extra.md');
+  await fs.writeFile(extraGuide, 'extra guide content');
+  await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /scratch rebuild metadata or lock mismatch/);
+  await fs.rm(extraGuide);
+  await fs.rm(guideFile);
+  await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /scratch rebuild metadata or lock mismatch/);
+  await fs.writeFile(guideFile, originalGuide);
   const releaseFile = path.join(candidate, 'release.json');
   const release = JSON.parse(await fs.readFile(releaseFile, 'utf8'));
   release.tools.unhashed = { bin: 'changed' };

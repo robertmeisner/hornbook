@@ -218,7 +218,13 @@ function changedOf(project, { at, ledger, stages, runs }) {
     const live = new Set(['running', 'pending', 'queued', 'paused']);
     for (const [run, r] of Object.entries(runs)) {
       const old = prev.runs[run];
-      if (!old) out.started.push({ run, status: r.status });
+      if (!old) {
+        out.started.push({ run, status: r.status });
+        if (TERMINAL.has(r.status) && Date.parse(r.startedAt) > Date.parse(prev.at)
+          && Date.parse(r.completedAt) > Date.parse(prev.at) && Date.parse(r.completedAt) <= Date.parse(at)) {
+          out.ended.push({ run, status: r.status });
+        }
+      }
       else if (live.has(old.status) && TERMINAL.has(r.status)) out.ended.push({ run, status: r.status });
     }
   }

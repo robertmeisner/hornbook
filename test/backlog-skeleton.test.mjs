@@ -4,7 +4,7 @@ import { before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { markerGaps, parseTask, renderSkeleton, taskVersion } from '../components/backlog/lib/format.mjs';
+import { parseTask, taskVersion } from '../components/backlog/lib/format.mjs';
 import { fixtures, git, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
 
 const CO = 'claude:coord';
@@ -146,13 +146,26 @@ describe('hb task new writes the full form', () => {
   });
 });
 
-describe('markerGaps', () => {
-  const full = renderSkeleton({ id: 'DH-1', title: 'x', status: 'IDEA' });
+describe('save checks marker lines', () => {
+  let p, id, full;
+  before(() => {
+    p = fixtures.tasks(0);
+    id = newTask(p, 'Marker cases');
+    full = file(p, id);
+  });
+  const check = (text, gaps) => {
+    if (!text.startsWith('---')) text = full.slice(0, full.indexOf('## Description')) + text;
+    write(p, id, text);
+    const res = run(p.project, ['save', id], { as: CO });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stderr, gaps.map(({ title, missing }) => note(title, missing)).join(''));
+    assert.equal(file(p, id).replace(/^status: .*$/m, 'status: IDEA'), text.replace(/^status: .*$/m, 'status: IDEA'));
+  };
   const S = 'SECTION:HB_SCOPE';
   const E = 'SECTION:HB_EXCLUDED';
 
   test('a complete form has no gaps', () => {
-    assert.deepEqual(markerGaps(full), []);
+    check(full, []);
   });
 
   // A section heading typed in a complete section's text starts no region.
@@ -160,7 +173,7 @@ describe('markerGaps', () => {
     const D = 'SECTION:DESCRIPTION';
     const inner = full.replace(`${begin(D)}\n`, `${begin(D)}\n## Scope\n\nA heading in the text.\n`);
     assert.match(parseTask(inner).sections.description, /^## Scope\n\nA heading in the text\.$/);
-    assert.deepEqual(markerGaps(inner), []);
+    check(inner, []);
   });
 
   // A task file with no Scope section (its heading, hint and markers absent), whose Description text has a Scope heading.
@@ -168,56 +181,56 @@ describe('markerGaps', () => {
     const D = 'SECTION:DESCRIPTION';
     const noScope = full.replace(/## Scope\n[\s\S]*?(?=## Excluded)/, '').replace(`${begin(D)}\n`, `${begin(D)}\n## Scope\n\nA heading in the text.\n`);
     assert.equal(parseTask(noScope).sections.description, '## Scope\n\nA heading in the text.');
-    assert.deepEqual(markerGaps(noScope), []);
+    check(noScope, []);
   });
 
   test('a heading and its exact hint inside a complete Description are content', () => {
     const D = 'SECTION:DESCRIPTION';
     const hint = full.split('## Scope\n\n')[1].split('\n')[0];
     const inner = full.replace(`${begin(D)}\n`, `${begin(D)}\n## Scope\n\n${hint}\n`);
-    assert.deepEqual(markerGaps(inner), []);
+    check(inner, []);
     const old = `## Description\n\n${begin(D)}\n## Scope\n\n${hint}\n${end(D)}\n`;
-    assert.deepEqual(markerGaps(old), []);
+    check(old, []);
   });
 
   test('a heading and an unrelated marker inside Description are content', () => {
     const D = 'SECTION:DESCRIPTION';
     const inner = full.replace(`${begin(D)}\n`, `${begin(D)}\n## Scope\n${begin('AC')}\n`);
     assert.equal(parseTask(inner).sections.description, `## Scope\n${begin('AC')}`);
-    assert.deepEqual(markerGaps(inner), []);
+    check(inner, []);
   });
 
   test('a heading and its BEGIN inside Description are content', () => {
     const D = 'SECTION:DESCRIPTION';
     const inner = full.replace(`${begin(D)}\n`, `${begin(D)}\n## Scope\n${begin(S)}\n`);
     assert.equal(parseTask(inner).sections.description, `## Scope\n${begin(S)}`);
-    assert.deepEqual(markerGaps(inner), []);
+    check(inner, []);
   });
 
   test('a BEGIN inside Description does not hide a missing Scope BEGIN', () => {
     const D = 'SECTION:DESCRIPTION';
     const inner = without(full, begin(S)).replace(`${begin(D)}\n`, `${begin(D)}\n${begin(S)}\n`);
     assert.equal(parseTask(inner).sections.description, begin(S));
-    assert.deepEqual(markerGaps(inner), [{ title: 'Scope', missing: [begin(S)] }]);
+    check(inner, [{ title: 'Scope', missing: [begin(S)] }]);
   });
 
   test('a heading and its complete marker pair inside Description are content', () => {
     const D = 'SECTION:DESCRIPTION';
     const inner = full.replace(`${begin(D)}\n`, `${begin(D)}\n## Scope\n${begin(S)}\n${end(S)}\n`);
     assert.equal(parseTask(inner).sections.description, `## Scope\n${begin(S)}\n${end(S)}`);
-    assert.deepEqual(markerGaps(inner), []);
+    check(inner, []);
   });
 
   test('a complete Description span protects headings even when its END was moved', () => {
     const D = 'SECTION:DESCRIPTION';
     const moved = without(full, begin(S)).replace(`${end(D)}\n`, '').replace('## Implementation Notes', `${end(D)}\n\n## Implementation Notes`);
-    assert.deepEqual(markerGaps(moved), []);
+    check(moved, []);
   });
 
   test('a complete Description span protects a heading with both markers removed', () => {
     const D = 'SECTION:DESCRIPTION';
     const moved = without(without(full, begin(S)), end(S)).replace(`${end(D)}\n`, '').replace('## Implementation Notes', `${end(D)}\n\n## Implementation Notes`);
-    assert.deepEqual(markerGaps(moved), []);
+    check(moved, []);
   });
 
   test('a moved END and Description content can produce identical task files', () => {
@@ -233,41 +246,41 @@ describe('markerGaps', () => {
     const D = 'SECTION:DESCRIPTION';
     const moved = without(without(full, begin(S)), end(S)).replace(`${end(D)}\n`, '').replace('## Excluded', `${end(D)}\n\n## Excluded`);
     // The identical-bytes case above is content under the coordinator's decision.
-    assert.deepEqual(markerGaps(moved), []);
+    check(moved, []);
   });
 
   test('a complete duplicate Scope heading after a span has no gaps', () => {
     const D = 'SECTION:DESCRIPTION';
     const moved = without(without(full, begin(S)), end(S)).replace(`${end(D)}\n`, '').replace('## Implementation Notes', `${end(D)}\n\n## Implementation Notes`);
     const dup = `${moved}\n## Scope\n\n${begin(S)}\n${end(S)}\n`;
-    assert.deepEqual(markerGaps(dup), []);
+    check(dup, []);
   });
 
   test('a marker line moved under another heading is missing under its own heading', () => {
     const moved = without(without(full, begin(S)), end(S)).replace(`${end(E)}\n`, `${end(E)}\n${begin(S)}\n${end(S)}\n`);
-    assert.deepEqual(markerGaps(moved), [{ title: 'Scope', missing: [begin(S), end(S)] }]);
+    check(moved, [{ title: 'Scope', missing: [begin(S), end(S)] }]);
   });
 
   test('a heading outside every marker span ends the section above it, so markers under it are missing', () => {
     const under = full.replace('## Scope\n\n', '## Scope\n\n## Other\n\n');
-    assert.deepEqual(markerGaps(under), [{ title: 'Scope', missing: [begin(S), end(S)] }]);
+    check(under, [{ title: 'Scope', missing: [begin(S), end(S)] }]);
   });
 
   test('a heading inside a span is text, whatever its title, so a complete form with one has no gaps', () => {
     const N = 'SECTION:NOTES';
     const inner = full.replace(`${begin(N)}\n`, `${begin(N)}\n## Results\n\nA result.\n`);
-    assert.deepEqual(markerGaps(inner), []);
+    check(inner, []);
   });
 
   test('a marker inside a prose line does not count as a marker line', () => {
     const prose = full.replace(`${begin(S)}\n`, `The line ${begin(S)} is in prose.\n`);
-    assert.deepEqual(markerGaps(prose), [{ title: 'Scope', missing: [begin(S)] }]);
+    check(prose, [{ title: 'Scope', missing: [begin(S)] }]);
   });
 
   test('a heading in another case is matched, and a section whose heading is absent is not listed', () => {
     const lower = without(without(full, begin(S)), end(S)).replace('## Scope', '## scope');
-    assert.deepEqual(markerGaps(lower), [{ title: 'Scope', missing: [begin(S), end(S)] }]);
-    assert.deepEqual(markerGaps(full.replace('## Scope', '## Range')), []);
+    check(lower, [{ title: 'Scope', missing: [begin(S), end(S)] }]);
+    check(full.replace('## Scope', '## Range'), []);
   });
 });
 

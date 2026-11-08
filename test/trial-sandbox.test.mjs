@@ -13,6 +13,12 @@ test('setup fails closed and removes its partial root', async () => {
   await assert.rejects(setupSandbox({}), /candidate is required/);
 });
 
+test('setup rejects a fixture containing a git repository', async () => {
+  const fixture = await fs.mkdtemp(path.join(TEST_TMP, 'fixture-git-'));
+  await fs.mkdir(path.join(fixture, '.git'));
+  await assert.rejects(setupSandbox({ candidate: fixture, source: fixture, fixture, scenario: 'deliver', arm: 'codex', tempRoot: fixture }), /fixture must not contain .git/);
+});
+
 test('cleanup is repeatable and leaves outside evidence', async () => {
   const parent = await fs.mkdtemp(path.join(TEST_TMP, 'cleanup-'));
   const root = path.join(parent, 'sandbox');

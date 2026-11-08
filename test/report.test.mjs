@@ -282,6 +282,19 @@ test('numbers: the windowed runs and provider-native spend', async () => {
   ]);
 });
 
+test('numbers: mixed DeepSeek and other Claude models are Unknown', async () => {
+  const { project } = quiet();
+  releaseFixture(project, 'mixed', { flow: {
+    first: { provider: 'claude', model: 'deepseek-chat' },
+    second: { provider: 'claude', model: 'claude-opus-5-5' },
+  } });
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), JSON.stringify({ run: 'mixed-run', at: AT(1), verdict: 'passed', release: 'mixed' }));
+  const runs = async () => ({ runs: [{ id: 'mixed-run', started_at: AT(-1), metadata: { total_cost_usd: 1, total_tokens_in: 100, total_tokens_out: 20 } }] });
+  const { numbers } = await panel(project, { runs });
+  assert.deepEqual(numbers.find((i) => i.id === 'Unknown'), { id: 'Unknown', outcome: '100 in / 20 out', result: '1' });
+  assert.ok(!numbers.some((i) => i.id === 'Anthropic'));
+});
+
 test('numbers: malformed release model entries are Unknown', async () => {
   const { project } = fixture();
   releaseFixture(project, 'rel-an', { flow: { step: { provider: 'claude' } } });

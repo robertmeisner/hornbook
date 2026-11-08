@@ -69,7 +69,7 @@ function providerOf(project, release) {
   if (!picks.length || picks.some((p) => !p || typeof p.provider !== 'string' || typeof p.model !== 'string' || !p.model.trim())) return 'Unknown';
   if (picks.every((p) => p && onDeepseek(p))) return 'DeepSeek';
   if (picks.every((p) => p?.provider === 'codex')) return 'Codex';
-  if (picks.every((p) => p?.provider === 'claude')) return 'Anthropic';
+  if (picks.every((p) => p.provider === 'claude' && !onDeepseek(p))) return 'Anthropic';
   return 'Unknown';
 }
 

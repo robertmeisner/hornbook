@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { STATUSES, markerGaps, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
-import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
@@ -186,7 +186,11 @@ function attestCoverage(model, id, fields, actor, earlier = [], type) {
   const implementers = new Set(sources.filter((r) => r.type === 'claim').map((r) => r.actor.id));
   for (const r of sources.filter((r) => r.type === 'run')) for (const a of [r.claimant, ...(r.implementers ?? [])]) if (a) implementers.add(a);
   if (implementers.has(actor.id)) throw new Error('repair evidence must be independent of the implementer');
-  const coverage = fields.coverage.map((c) => {
+  // A finding whose receipt a scope change, reject or release invalidated needs no repair evidence; a review that
+  // still cites it (DH-25, DH-260 on 2026-11-08) drops that entry instead of failing the whole batch.
+  const cites = (c) => (r) => r.file === c?.receipt || `run:${r.run}:${r.node}` === c?.receipt;
+  const stale = (c) => typeof c?.receipt === 'string' && !sources.some(cites(c)) && (model.receipts.get(id) ?? []).some(cites(c));
+  const coverage = fields.coverage.filter((c) => !stale(c)).map((c) => {
     if (!c || typeof c.receipt !== 'string' || typeof c.finding !== 'string' || !['resolved', 'unresolved'].includes(c.result)) throw new Error('malformed coverage');
     const source = sources.find((r) => r.file === c.receipt || `run:${r.run}:${r.node}` === c.receipt);
     if (!source || !(source.type === 'review' || (source.type === 'recheck' && source.subject === 'code')) || !(source.findings ?? []).some((f) => f.id === c.finding)) throw new Error(`unknown code finding ${c.receipt}#${c.finding}`);
@@ -670,6 +674,7 @@ const commands = {
   new(opts) {
     const title = opts._.join(' ');
     if (!title) throw new Error('usage: new <title> --as <actor>');
+    if (opts.priority !== undefined && !['high', 'medium', 'low'].includes(opts.priority)) throw new Error(`--priority must be high, medium or low, not ${opts.priority}`);
     const description = opts.description === undefined ? undefined : String(opts.description);
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
@@ -680,6 +685,7 @@ const commands = {
       const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
       const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [],
         ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
+      if (opts.priority !== undefined) meta.priority = opts.priority;
       return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
     });
     print(opts, { id: res.result, ledger: res.commit }, `created ${res.result}`);
@@ -1328,7 +1334,8 @@ const commands = {
   status(opts) {
     const model = load(opts);
     const d = model.derived(opts._[0]);
-    print(opts, { ledger: model.commit, now: model.now, ...d, lease: model.lease(d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\n${linkText(d)}${gateText(d)}`);
+    const priority = priorityOf(task(model, d.id));
+    print(opts, { ledger: model.commit, now: model.now, ...d, priority, lease: model.lease(d.id) }, () => `${d.id} ${d.stage}${d.condition ? ` (${d.condition})` : ''}\npriority: ${priority ?? 'none'}\n${linkText(d)}${gateText(d)}`);
   },
 
   who(opts) {
@@ -1556,7 +1563,7 @@ function rewrites() {
 const HELP = `usage: task.mjs <command> [args]
   docs refresh [--commit ref]          refresh the browser documents
   init [--prefix DH] [--adopt]         create or adopt the ledger and the backlog/ checkout
-  new <title> | save <id>              add a task; commit your edit of backlog/tasks/<file>
+  new <title> [--priority high|medium|low] | save <id>              add a task; commit your edit of backlog/tasks/<file>
   lesson <text> [--task ID]            add a dated line to a task's Implementation Notes (version and stage stay),
                                        or, without --task, create an IDEA labelled improvement
   improvement --title T --body FILE --cause C [--run IDS] [--judge]

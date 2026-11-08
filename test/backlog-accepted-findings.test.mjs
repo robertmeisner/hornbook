@@ -32,6 +32,23 @@ test('a later integration finding blocks ledger-only acceptance', () => {
 });
 
 
+test('coverage of a finding invalidated by a scope change is dropped, not refused', () => {
+  const { project } = fixtures.claimed();
+  const t = tmp();
+  const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
+  const first = commitOnTaskBranch(project, 'DH-1');
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'review.json', { base, head: first, findings: [{ id: 'F1', severity: 'blocker', text: 'broken' }] })], { as: 'claude:reviewer' });
+  const source = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
+  task(project, ['scope-change', 'DH-1', '--reason', 'changed', '--channel', 'chat: yes'], { as: 'human:robert' });
+  const repaired = commitOnTaskBranch(project, 'DH-1');
+  const out = task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'stale.json', { subject: 'code', head: repaired, findings: [], coverage: [{ receipt: source, finding: 'F1', result: 'resolved' }] })], { as: 'claude:reviewer' });
+  assert.doesNotMatch(String(out), /unknown code finding/);
+  const recorded = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'recheck').at(-1);
+  assert.ok(recorded, 'the recheck is recorded');
+  // a receipt that never existed is still refused
+  assert.throws(() => task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'bad.json', { subject: 'code', head: repaired, findings: [], coverage: [{ receipt: 'receipts/DH-1/nope.json', finding: 'F1', result: 'resolved' }] })], { as: 'claude:reviewer' }), /unknown code finding/);
+});
+
 test('a later unresolved recheck reopens an accepted finding', () => {
   const { project } = fixtures.claimed();
   const t = tmp();

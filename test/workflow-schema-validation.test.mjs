@@ -14,12 +14,15 @@ const local = (name) => path.join(root, 'components', name);
 const pin = readJson(path.join(root, 'harness.lock.json')).components.archon;
 const bin = path.join(process.env.HB_TEST_REAL_HOME, '.dev-harness/tools/archon', pin.version, pin.assets[`${process.platform}-${process.arch}`].name);
 
-function checkSchemas(yaml) {
+function parseWorkflow(yaml) {
   const parsed = spawnSync(bin, ['-e', 'console.log(JSON.stringify(Bun.YAML.parse(await Bun.stdin.text())))'], {
     input: yaml, encoding: 'utf8', env: { ...process.env, BUN_BE_BUN: '1' }, windowsHide: true,
   });
   assert.equal(parsed.status, 0, parsed.stderr);
-  const workflow = JSON.parse(parsed.stdout);
+  return JSON.parse(parsed.stdout);
+}
+
+function checkSchemas(workflow) {
   const check = (schema) => {
     if (!schema || typeof schema !== 'object') return;
     if (schema.type === 'object') {
@@ -51,33 +54,44 @@ test('candidate workflows validate with pinned Archon and all review properties 
   fs.copyFileSync(path.join(root, 'test/fixtures/archon/provider-claude/receipt.json'), receipt);
   const task = path.join(workflows, 'harness-task/harness-task.yaml');
   const yaml = fs.readFileSync(task, 'utf8');
-  const check = (text) => {
-    for (const node of text.split(/(?=  - id: review-r[123]\n)/).slice(1)) {
-      const review = node.split(/\n  - id:/)[0];
-      assert.match(review, /required: \[verdict, findings, coverage\]/);
-      assert.match(review, /For each finding in an earlier round/);
-      assert.match(review, /Return coverage: \[\] only when there are neither accepted code findings nor findings from earlier rounds/);
+  const check = (workflow) => {
+    const reviews = workflow.nodes.filter((node) => /^review-r[123]$/.test(node.id));
+    assert.equal(reviews.length, 3);
+    for (const review of reviews) {
+      assert.deepEqual([...review.output_format.required].sort(), ['coverage', 'findings', 'verdict']);
+      assert.match(review.prompt, /For each finding in an earlier round/);
+      assert.match(review.prompt, /Return coverage: \[\] only when there are neither accepted code findings nor findings from earlier rounds/);
     }
-    assert.equal((text.match(/  - id: review-r[123]\n/g) || []).length, 3);
   };
-  check(yaml);
+  const workflow = parseWorkflow(yaml);
+  check(workflow);
   for (const name of Object.keys(readJson(path.join(release, 'release.json')).gates)) {
-    checkSchemas(fs.readFileSync(path.join(workflows, name, `${name}.yaml`), 'utf8'));
+    checkSchemas(parseWorkflow(fs.readFileSync(path.join(workflows, name, `${name}.yaml`), 'utf8')));
   }
-  assert.throws(() => checkSchemas(yaml.replace('required: [verdict, findings, coverage]', 'required: [verdict, findings]')));
-  assert.throws(() => checkSchemas(yaml.replace('required: [receipt, finding, result]', 'required: [receipt, finding]')));
-  assert.throws(() => checkSchemas(yaml.replace('coverage:\n', 'coverage: { type: object }\n')));
-  const blockRequired = yaml.replace('required: [receipt, finding, result]', 'required:\n                  - receipt\n                  - finding\n                  - result');
-  checkSchemas(blockRequired);
-  const quotedRequired = blockRequired.replace('- receipt', "- 'receipt'").replace('- finding', '- "finding"');
-  checkSchemas(quotedRequired);
-  assert.throws(() => checkSchemas(quotedRequired.replace('                  - result\n', '')));
-  assert.throws(() => checkSchemas(blockRequired.replace('                  - result\n', '')));
-  const quotedObject = yaml.replace(/type: object/g, "type: 'object'");
-  checkSchemas(quotedObject);
-  assert.throws(() => checkSchemas(yaml.replace('type: object', 'type: [object')));
-  assert.throws(() => checkSchemas(quotedObject.replace('required: [receipt, finding, result]', 'required: [receipt, finding]')));
-  assert.throws(() => check(yaml.replace('required: [verdict, findings, coverage]', 'required: [verdict, findings]')));
+  const review = workflow.nodes.find((node) => node.id === 'review-r1');
+  const missing = structuredClone(workflow);
+  missing.nodes.find((node) => node.id === 'review-r1').output_format.required = ['verdict', 'findings'];
+  assert.throws(() => checkSchemas(missing));
+  assert.throws(() => check(missing));
+  const nestedMissing = structuredClone(workflow);
+  nestedMissing.nodes.find((node) => node.id === 'review-r1').output_format.properties.coverage.items.required = ['receipt', 'finding'];
+  assert.throws(() => checkSchemas(nestedMissing));
+  const missingObject = structuredClone(workflow);
+  missingObject.nodes.find((node) => node.id === 'review-r1').output_format.properties.coverage = { type: 'object' };
+  assert.throws(() => checkSchemas(missingObject));
+  const reordered = structuredClone(workflow);
+  reordered.nodes.find((node) => node.id === 'review-r1').output_format.required = ['coverage', 'findings', 'verdict'];
+  check(parseWorkflow(JSON.stringify(reordered)));
+  const schema = JSON.stringify(review.output_format.properties);
+  for (const required of ['[coverage, findings, verdict]', "\n      - coverage\n      - 'findings'\n      - \"verdict\""]) {
+    const fixture = `nodes:\n  - output_format:\n      type: object\n      properties: ${schema}\n      required: ${required}\n`;
+    checkSchemas(parseWorkflow(fixture));
+    checkSchemas(parseWorkflow(fixture.replace("type: object", "type: 'object'")));
+    const absent = parseWorkflow(fixture);
+    absent.nodes[0].output_format.required.pop();
+    assert.throws(() => checkSchemas(absent));
+  }
+  assert.throws(() => parseWorkflow('nodes: [invalid'));
   for (const name of Object.keys(readJson(path.join(release, 'release.json')).gates)) {
     const result = spawnSync(bin, ['validate', 'workflows', name, '--cwd', dir], { encoding: 'utf8', env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, windowsHide: true });
     assert.equal(result.status, 0, `${name}: ${result.stdout} ${result.stderr} ${result.error ?? ''}`);

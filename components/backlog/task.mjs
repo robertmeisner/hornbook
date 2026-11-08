@@ -558,7 +558,7 @@ function actionableTask(model, d) {
     }
   }
   const gate = d.gates.find((g) => !g.ok);
-  const next_action = d.condition === 'PAUSED' ? `The PO, owner or delegated human must resume ${d.id} with hb task resume ${d.id}; inspect hb task history --task ${d.id}.${d.children.length ? ` Follow the status of children ${d.children.map((c) => c.id).join(', ')}.` : ''}`
+  const next_action = d.condition === 'PAUSED' ? `The PO, owner or delegated human must resume ${d.id} with hb task resume ${d.id} --channel "<channel>" --as <actor>; inspect hb task history --task ${d.id}.${d.children.length ? ` Follow the status of children ${d.children.map((c) => c.id).join(', ')}.` : ''}`
     : d.children.length ? `Follow the status of children ${d.children.map((c) => c.id).join(', ')} with hb task status <id> --json.`
       : d.stage === 'DONE' ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.` : null;
   const references = [...new Map(blockers.flatMap((b) => b.references).map((r) => [r.value, r])).values()];

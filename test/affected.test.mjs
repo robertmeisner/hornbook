@@ -396,17 +396,17 @@ test('an unrelated interpolated template does not reach every file', () => {
   assert.ok(!r.entries()[0].tests.includes('test/unrelated.test.mjs'));
 });
 
-test('an ambiguous template expression falls back to the full check', () => {
+test('a template expression reaches literals and preserves full reason order', () => {
   const r = makeRepo();
-  r.write('test/ambiguous.test.mjs', 'const x = `hello ${lookup("src/lib.mjs")}`;');
+  r.write('test/ambiguous.test.mjs', 'const x = `hello ${lookup("src/\\u006cib.mjs")}`;');
   r.git('add', 'test/ambiguous.test.mjs');
   r.git('commit', '-qm', 'add ambiguous test');
   r.git('update-ref', 'refs/remotes/origin/main', r.git('rev-parse', 'HEAD'));
   task(r, { 'src/lib.mjs': 'export const v = 2;\n' });
   const res = r.checks(['implement', '--affected']);
   assert.equal(res.status, 0, res.stderr);
-  assert.equal(r.entries()[0].tier, 'full');
-  assert.equal(r.entries()[0].reason, 'full: cannot safely map interpolated template');
+  assert.equal(r.entries()[0].tier, 'affected');
+  assert.ok(r.entries()[0].tests.includes('test/ambiguous.test.mjs'));
 
   r.write('package.json', '{"changed":true}\n');
   let preview = r.gate(['affected', r.git('rev-parse', 'HEAD')]);

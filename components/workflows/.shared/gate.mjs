@@ -251,24 +251,40 @@ function literalTargets(from, value, files) {
 
 // The files a JavaScript or TypeScript file names: relative specifiers in import, export and require, then string literals.
 const SPECIFIER = /\b(?:from|import|require)(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))*\(?(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))*(['"`])(\.\.?\/[^'"`\n]*)\1/g;
-const LITERAL = /'((?:\\[^\n]|[^'\\\n])*)'|"((?:\\[^\n]|[^"\\\n])*)"|`((?:\\[^\n]|[^`\\\n])*)`/g;
-function namedBy(file, text, files) {
-  // Keep simple interpolation expressions visible; fall back when their syntax is ambiguous.
-  text = text.replace(/`((?:\\[^\n]|[^`\\\n])*)`/g, (literal, body) => {
-    if (!body.includes('${')) return literal;
-    const expressions = [...body.matchAll(/\$\{\s*([A-Za-z_$][\w$]*|'(?:\\[^\n]|[^'\\\n])*'|"(?:\\[^\n]|[^"\\\n])*")\s*\}/g)];
-    return body.replace(/\$\{\s*([A-Za-z_$][\w$]*|'(?:\\[^\n]|[^'\\\n])*'|"(?:\\[^\n]|[^"\\\n])*")\s*\}/g, '').includes('${') ? literal : expressions.map((m) => m[1]).join(';');
+function decodeLiteral(s) {
+  return s.replace(/\\(?:\r\n|[\n\r]|u\{([\da-fA-F]+)\}|u([\da-fA-F]{4})|x([\da-fA-F]{2})|([\s\S]))/g, (_, u, u4, x, c) => {
+    if (u || u4 || x) { const n = parseInt(u || u4 || x, 16); return n <= 0x10ffff ? String.fromCodePoint(n) : ''; }
+    return c === undefined ? '' : ({ n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', '0': '\0' }[c] ?? c);
   });
-  if (text.includes('${')) return null;
+}
+function namedBy(file, text, files) {
   const out = new Set();
   for (const m of text.matchAll(SPECIFIER)) {
     if (m[1] === '`' && m[2].includes('${')) continue;
-    const t = resolveRel(file, m[2]); if (t) out.add(t);
+    const t = resolveRel(file, decodeLiteral(m[2])); if (t) out.add(t);
   }
-  for (const m of text.matchAll(LITERAL)) {
-    if (m[3] !== undefined && m[3].includes('${')) continue;
-    for (const t of literalTargets(file, (m[1] ?? m[2] ?? m[3]).replace(/\\/g, '/'), files)) out.add(t);
+  let i = 0;
+  function scan(expression = false) {
+    let depth = 0;
+    while (i < text.length) {
+      const c = text[i++];
+      if (c === '/' && text[i] === '/') { i++; while (i < text.length && text[i] !== '\n') i++; }
+      else if (c === '/' && text[i] === '*') { i++; while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++; i += 2; }
+      else if (c === "'" || c === '"' || c === '`') {
+        let value = '', interpolated = false;
+        while (i < text.length) {
+          const ch = text[i++];
+          if (ch === '\\' && i < text.length) { value += ch + text[i++]; continue; }
+          if (ch === c) break;
+          if (c === '`' && ch === '$' && text[i] === '{') { i++; interpolated = true; scan(true); }
+          else value += ch;
+        }
+        if (!interpolated) for (const t of literalTargets(file, decodeLiteral(value), files)) out.add(t);
+      } else if (expression && c === '{') depth++;
+      else if (expression && c === '}' && depth-- === 0) return;
+    }
   }
+  scan();
   return [...out];
 }
 
@@ -291,14 +307,12 @@ function contextFor(base, affected, status) {
     const stack = [t];
     while (stack.length) {
       const targets = named(stack.pop());
-      if (!targets) return [t, null];
       for (const g of targets) if (!seen.has(g)) { seen.add(g); stack.push(g); }
     }
     return [t, seen];
   }));
-  const uncertain = [...reach.values()].some((s) => !s);
-  const reached = new Set([...reach.values()].flatMap((s) => s ? [...s] : []));
-  return { base, blocked: null, changed, existing: changed.filter((c) => fs.existsSync(c.file)), isTest, testFiles, reach, reached, uncertain };
+  const reached = new Set([...reach.values()].flatMap((s) => [...s]));
+  return { base, blocked: null, changed, existing: changed.filter((c) => fs.existsSync(c.file)), isTest, testFiles, reach, reached };
 }
 
 // The tier and reason of one check (DH-55 Scope 2). ctx.blocked is the reason an affected run cannot start narrowing.
@@ -316,9 +330,8 @@ function selectCheck(name, fullCommand, affected, ctx) {
     const glob = globs.find((g) => globRe(g).test(file));
     if (glob) return full(`full: ${file} matches ${glob}`);
     if (!SAFE_PATH.test(file)) return full(`full: ${file} has characters the shell would change`);
-    if (usesTests && !ctx.uncertain && !test && !ctx.reached.has(file)) return full(`full: no test reaches ${file}`);
+    if (usesTests && !test && !ctx.reached.has(file)) return full(`full: no test reaches ${file}`);
   }
-  if (usesTests && ctx.uncertain) return full('full: cannot safely map interpolated template');
   const present = ctx.existing.map((c) => c.file);
   const have = new Set(present);
   const tests = usesTests ? ctx.testFiles.filter((t) => [...ctx.reach.get(t)].some((f) => have.has(f))) : null;

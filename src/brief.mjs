@@ -196,13 +196,17 @@ function changedOf(project, { at, ledger, stages, runs }) {
   if (ledger) snapshot.ledger = ledger; else if (prev?.ledger) snapshot.ledger = prev.ledger;
   if (stages) snapshot.stages = stages; else if (prev?.stages) snapshot.stages = prev.stages;
   if (runs) snapshot.runs = runs; else if (prev?.runs) snapshot.runs = prev.runs;
-  try { writeJsonAtomic(file, snapshot); } catch (e) { throw new Error(firstLine(e.message)); }
-  if (!prev) return { first: true };
   const out = { commits: [], stages: [], started: [], ended: [] };
-  if (ledger && prev.ledger && prev.ledger !== ledger) {
+  if (ledger && prev?.ledger && prev.ledger !== ledger) {
     const log = git(project, 'log', '--format=%h %s', `${prev.ledger}..${ledger}`);
     if (log.ok) out.commits = log.stdout.split('\n').filter(Boolean);
+    else {
+      out.ledgerUnavailable = `backlog ledger comparison: ${firstLine(log.stderr) || 'git log failed'}`;
+      snapshot.ledger = prev.ledger;
+    }
   }
+  try { writeJsonAtomic(file, snapshot); } catch (e) { throw new Error(firstLine(e.message)); }
+  if (!prev) return { first: true };
   if (stages && prev.stages) {
     for (const [id, stage] of Object.entries(stages)) {
       const old = prev.stages[id];

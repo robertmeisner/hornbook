@@ -55,10 +55,16 @@ export function captureSnapshot(project) {
 }
 
 export function retainSnapshot(snapshot, secrets = [], env = process.env) {
-  const safe = redactEvidence({ files: snapshot.files, branches: snapshot.branches, ledger: snapshot.ledger }, secrets, env);
-  const reasons = [];
-  if (snapshot.diff || snapshot.index) reasons.push('free-form checkout diff and index omitted');
-  if (JSON.stringify(safe) !== JSON.stringify({ files: snapshot.files, branches: snapshot.branches, ledger: snapshot.ledger })) reasons.push('snapshot facts obscured by redaction');
+  const reasons = [], index = [];
+  for (const entry of (snapshot.index ?? '').split('\0').filter(Boolean)) {
+    const match = /^(\d{6}) ([a-f0-9]{40,64}) ([0-3])\t([^\0]+)$/.exec(entry);
+    if (!match) { reasons.push('free-form checkout index omitted'); continue; }
+    index.push({ mode: match[1], object: match[2], stage: Number(match[3]), path: match[4] });
+  }
+  const facts = { files: snapshot.files, branches: snapshot.branches, ledger: snapshot.ledger, index };
+  const safe = redactEvidence(facts, secrets, env);
+  if (snapshot.diff || (snapshot.files ?? []).some(file => !index.some(entry => entry.path === file.path) && file.type !== 'deleted')) reasons.push('free-form checkout diff or untracked content omitted');
+  if (JSON.stringify(safe) !== JSON.stringify(facts)) reasons.push('snapshot facts obscured by redaction');
   return { snapshot: safe, reasons };
 }
 
@@ -339,6 +345,8 @@ export async function runSandboxedOfflineTrial(options, data, exercise) {
   fs.mkdirSync(options.output, { recursive: false });
   let usd = options.maxUsd, turns = options.maxTurns, stopped = false;
   const fixture = fileURLToPath(new URL('../fixtures/shop-api', import.meta.url));
+  const buildDir = path.dirname(path.resolve(options.candidate));
+  const parent = path.basename(buildDir) === 'build' && path.basename(path.dirname(buildDir)) === '.harness' ? path.dirname(path.dirname(buildDir)) : path.resolve(options.source);
   for (const scenario of options.scenarios) for (const arm of options.arms) {
     const index = handoff.rows.length, prefix = `row-${index}`;
     if (stopped) {
@@ -347,7 +355,7 @@ export async function runSandboxedOfflineTrial(options, data, exercise) {
     }
     let sandbox;
     try {
-      const parentBefore = captureSnapshot(options.source);
+      const parentBefore = captureSnapshot(parent);
       sandbox = await setupSandbox({ candidate: options.candidate, source: options.source, fixture, scenario, arm, tempRoot: options.tempRoot });
       const sandboxBefore = captureSnapshot(sandbox.project);
       const tree = createStubTree({ usd, turns });
@@ -355,7 +363,7 @@ export async function runSandboxedOfflineTrial(options, data, exercise) {
       try { evidence = await exercise({ scenario, arm, sandbox, tree, invocation: trialInvocation(data.scenarios.find(item => item.id === scenario), arm) }); }
       catch { tree.observe({ type: 'coverage_lost' }); evidence = {}; }
       const observation = tree.result();
-      const snapshots = { sandbox_before: sandboxBefore, sandbox_after: captureSnapshot(sandbox.project), parent_before: parentBefore, parent_after: captureSnapshot(options.source) };
+      const snapshots = { sandbox_before: sandboxBefore, sandbox_after: captureSnapshot(sandbox.project), parent_before: parentBefore, parent_after: captureSnapshot(parent) };
       const sub = runOfflineTrial({ ...options, output: path.join(options.output, prefix), scenarios: [scenario], arms: [arm], maxUsd: usd, maxTurns: turns }, data, { rows: { [`${scenario}:${arm}`]: { ...evidence, snapshots, actions: tree.observations() } } });
       const row = sub.rows[0];
       for (const name of Object.keys(row.snapshots)) if (row.snapshots[name]) row.snapshots[name] = `${prefix}/${row.snapshots[name]}`;

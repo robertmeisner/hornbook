@@ -224,3 +224,12 @@ test('sandboxed offline runner validates before setup or output creation', async
   assert.equal(invoked, false);
   assert.equal(fs.existsSync(output), false);
 });
+
+
+test('retains a structured Git index without treating a clean checkout as incomplete', () => {
+  const snapshot = { files: [], branches: [], ledger: [], index: `100644 ${'a'.repeat(40)} 0\ttracked\0`, diff: '' };
+  const retained = retainSnapshot(snapshot, [], {});
+  assert.deepEqual(retained.reasons, []);
+  assert.deepEqual(retained.snapshot.index, [{ mode: '100644', object: 'a'.repeat(40), stage: 0, path: 'tracked' }]);
+  assert.ok(retainSnapshot(snapshot, ['tracked'], {}).reasons.includes('snapshot facts obscured by redaction'));
+});

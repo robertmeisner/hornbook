@@ -117,7 +117,7 @@ export function retainStream(provider, text, secrets = [], env = process.env) {
 }
 
 // This interpreter accepts data only; it cannot execute a provider or a process.
-export function simulateTree(actions, limits) {
+export function simulateTree(actions, limits, final = true) {
   const launches = [], allowances = [], reasons = [], accounting = {};
   let spent = 0, turns = 0, active = null, stopped = false, terminated = false;
   const stop = reason => { reasons.push(reason); stopped = true; };
@@ -146,9 +146,32 @@ export function simulateTree(actions, limits) {
       active = null;
     } else stop('unsupported observation');
   }
-  if (active && !stopped) stop('missing provider finish');
-  if (stopped && !terminated) reasons.push('termination not confirmed');
+  if (final && active && !stopped) stop('missing provider finish');
+  if (final && stopped && !terminated) reasons.push('termination not confirmed');
   return { launches, allowances, accounting, spent, turns, stopped, terminated, reasons };
+}
+
+// Stub callbacks run only after the simulated observer admits the launch. This
+// interface never starts a process and cannot enable live execution.
+export function createStubTree(limits) {
+  const actions = [];
+  return {
+    observe(action) {
+      actions.push(action);
+      return simulateTree(actions, limits);
+    },
+    launch(launch, execute) {
+      const action = { ...launch, type: 'launch' };
+      const before = simulateTree(actions, limits, false);
+      if (before.stopped) return false;
+      actions.push(action);
+      const after = simulateTree(actions, limits, false);
+      if (!after.launches.some(item => item.id === action.id)) return false;
+      execute(after.allowances.find(item => item.id === action.id) ?? null);
+      return true;
+    },
+    result() { return simulateTree(actions, limits); },
+  };
 }
 
 // Parse provider accounting without accepting terminal events twice.

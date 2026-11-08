@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
-import { parseOptions, trialInvocation, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory, captureSnapshot, retainSnapshot, runOfflineTrial } from '../src/trial.mjs';
+import { parseOptions, trialInvocation, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory, captureSnapshot, retainSnapshot, runOfflineTrial, createStubTree } from '../src/trial.mjs';
 
 const data = { scenarios: [{ id: 'refine' }, { id: 'deliver' }] };
 const args = ['--candidate', 'release', '--source', 'source', '--scenarios', 'all', '--arms', 'claude,codex', '--output', 'out', '--max-usd', '1', '--max-turns', '2'];
@@ -192,4 +192,16 @@ test('an incomplete parent snapshot cannot establish that the parent is unchange
   const row = runOfflineTrial({ output, scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 2 }, { version: 3, scenarios: [{ id: 'refine' }] }, { rows: { 'refine:claude': { snapshots, actions: [] } } }).rows[0];
   assert.equal(row.parent_changed, null);
   assert.ok(row.reasons.includes('parent snapshot incomplete'));
+});
+
+
+test('stub admission blocks nested execution after a cap', () => {
+  const tree = createStubTree({ usd: 1, turns: 2 });
+  const effects = [];
+  assert.equal(tree.launch({ id: 'p', kind: 'provider', provider: 'claude' }, allowance => effects.push(allowance)), true);
+  tree.observe({ type: 'usage', id: 'p', usd: 1, turns: 1 });
+  tree.observe({ type: 'terminate_ack', confirmed: true });
+  assert.equal(tree.launch({ id: 'nested', parent_id: 'p', kind: 'provider', provider: 'codex' }, () => effects.push('executed')), false);
+  assert.deepEqual(effects, [{ id: 'p', usd: 1, turns: 2 }]);
+  assert.equal(tree.result().terminated, true);
 });

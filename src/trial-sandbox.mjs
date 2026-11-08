@@ -174,8 +174,15 @@ async function prepareProject({ root, source, fixture, manifest, lock, parentPro
   const tasks = JSON.parse(await fs.readFile(path.join(fixture, 'tasks.json'), 'utf8'));
   const count = Math.max(3, Number(selected.task?.split('-')[1]));
   if (!Array.isArray(tasks) || !Number.isInteger(count) || count > tasks.length) throw new Error('sandbox: invalid fixture tasks');
-  for (const t of tasks.slice(0, count)) {
-    await task(['new', t.title, '--description', t.description]);
+  const seeded = tasks.filter((t, index) => index < 3 || t.id === selected.task);
+  if (selected.task === 'SHOP-5') {
+    // The ledger's sparse-ID import starts at IDEA; READY still requires real gates.
+    const file = path.join(root, 'fixture-tasks.md');
+    await fs.writeFile(file, seeded.map(t => `## ${t.id}: ${t.title}\n\n**Outcome:** ${t.description}\n`).join('\n'));
+    await task(['migrate', file, ...seeded.flatMap(t => ['--stage', `${t.id}=IDEA`])]);
+  }
+  for (const t of seeded) {
+    if (selected.task !== 'SHOP-5') await task(['new', t.title, '--description', t.description]);
     const dir = path.join(project, 'backlog', 'tasks');
     const file = (await fs.readdir(dir)).find(name => name.toLowerCase().startsWith(`${t.id.toLowerCase()} - `));
     if (!file) throw new Error(`sandbox: task ${t.id} was not created`);

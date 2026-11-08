@@ -863,7 +863,7 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
       || (!status.complete && !status.remaining.some((x) => !/^\s*verify:/i.test(x))))) error = 'invalid or contradictory implement-status.json';
   const reported = Array.isArray(status?.remaining) ? status.remaining.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()) : [];
   const items = error ? [`run: ${error}`, ...reported] : reported.filter((x) => !/^verify:/i.test(x));
-  const decisions = error ? [] : items.filter((x) => /^coordinator:/i.test(x));
+  const decisions = items.filter((x) => /^coordinator:\s*\S/i.test(x));
   if (!error && status.complete) {
     // Permit the existing batch-baseline check to inspect a valid complete report.
     writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running' });

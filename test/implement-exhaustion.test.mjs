@@ -41,6 +41,15 @@ test('coordinator stops immediately and lists every item, coordinator first', ()
   assert.match(run('final', '7').stderr, /coordinator-owned work stops retries; coordinator: scope; run: tests; verify: Windows/);
 });
 
+test('a valid coordinator item stops even when the report is malformed', () => {
+  clear();
+  report(false, ['coordinator: scope decision', 'run: ']);
+  const result = run();
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /coordinator-owned work stops retries; coordinator: scope decision; run: invalid or contradictory implement-status.json; run:/);
+  assert.match(run('final').stderr, /coordinator-owned work stops retries; coordinator: scope decision/);
+});
+
 test('unfinished tries require both a new commit and fewer items', () => {
   clear();
   report(false, ['run: one', 'run: two']);

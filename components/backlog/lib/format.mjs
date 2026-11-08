@@ -241,23 +241,20 @@ export function proposalProblems(raw) {
 }
 
 // The marker lines each section lacks under its own heading (any case), read as whole lines up to the next region start.
-// A marker inside a prose line does not count. Sections whose heading is absent are not listed. A `## ` line inside a
-// span without another section's heading and marker pair is section text, not a heading.
+// A marker inside a prose line does not count. Sections whose heading is absent are not listed.
+// Headings inside a complete marker span are section text.
 // A marker is missing when any heading of its section lacks it.
 export function markerGaps(raw) {
   const lines = raw.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim());
   const headingOf = (line) => Object.values(SECTIONS).find((s) => line.toLowerCase() === `## ${s.title.toLowerCase()}`);
   const headings = lines.flatMap((line, i) => (line.startsWith('## ') ? [i] : []));
-  const held = new Set(), clean = new Set();
+  const held = new Set();
   for (const s of Object.values(SECTIONS)) {
     const [b, e] = markersOf(s).map((m) => lines.indexOf(m));
     if (b < 0 || e <= b) continue;
-    // A foreign heading and marker pair can also be content, but may indicate an END moved down across sections.
-    const span = lines.slice(b + 1, e);
-    const whole = !Object.values(SECTIONS).some((other) => other !== s && span.some((l) => headingOf(l) === other) && markersOf(other).every((m) => span.includes(m)));
-    for (let i = b; i <= e; i++) { held.add(i); if (whole) clean.add(i); }
+    for (let i = b; i <= e; i++) held.add(i);
   }
-  const starts = headings.filter((i) => headingOf(lines[i]) ? !clean.has(i) : !held.has(i));
+  const starts = headings.filter((i) => !held.has(i));
   return Object.values(SECTIONS).flatMap((s) => {
     const own = starts.filter((i) => headingOf(lines[i]) === s);
     if (!own.length) return [];

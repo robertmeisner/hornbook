@@ -165,7 +165,7 @@ describe('markerGaps', () => {
     assert.deepEqual(markerGaps(full), []);
   });
 
-  // A section heading typed in a complete section's text is text: that span holds no other marker, so it starts no region.
+  // A section heading typed in a complete section's text starts no region.
   test('a section heading typed inside another section\'s text is read as text there, and a complete form with it has no gaps', () => {
     const D = 'SECTION:DESCRIPTION';
     const inner = full.replace(`${begin(D)}\n`, `${begin(D)}\n## Scope\n\nA heading in the text.\n`);
@@ -204,16 +204,23 @@ describe('markerGaps', () => {
     assert.deepEqual(markerGaps(inner), []);
   });
 
-  test('an END moved beneath a later section does not hide the headings it crosses', () => {
+  test('a heading and its complete marker pair inside Description are content', () => {
     const D = 'SECTION:DESCRIPTION';
-    const moved = without(full, begin(S)).replace(`${end(D)}\n`, '').replace('## Implementation Notes', `${end(D)}\n\n## Implementation Notes`);
-    assert.deepEqual(markerGaps(moved), [{ title: 'Description', missing: [end(D)] }, { title: 'Scope', missing: [begin(S)] }]);
+    const inner = full.replace(`${begin(D)}\n`, `${begin(D)}\n## Scope\n${begin(S)}\n${end(S)}\n`);
+    assert.equal(parseTask(inner).sections.description, `## Scope\n${begin(S)}\n${end(S)}`);
+    assert.deepEqual(markerGaps(inner), []);
   });
 
-  test('an END moved beneath a later section, with both Scope markers removed, still names Scope', () => {
+  test('a complete Description span protects headings even when its END was moved', () => {
+    const D = 'SECTION:DESCRIPTION';
+    const moved = without(full, begin(S)).replace(`${end(D)}\n`, '').replace('## Implementation Notes', `${end(D)}\n\n## Implementation Notes`);
+    assert.deepEqual(markerGaps(moved), []);
+  });
+
+  test('a complete Description span protects a heading with both markers removed', () => {
     const D = 'SECTION:DESCRIPTION';
     const moved = without(without(full, begin(S)), end(S)).replace(`${end(D)}\n`, '').replace('## Implementation Notes', `${end(D)}\n\n## Implementation Notes`);
-    assert.deepEqual(markerGaps(moved), [{ title: 'Description', missing: [end(D)] }, { title: 'Scope', missing: [begin(S), end(S)] }]);
+    assert.deepEqual(markerGaps(moved), []);
   });
 
   test('a moved END and Description content can produce identical task files', () => {
@@ -232,11 +239,11 @@ describe('markerGaps', () => {
     assert.deepEqual(markerGaps(moved), []);
   });
 
-  test('a duplicate Scope heading after a moved END is checked too, so its missing markers are still named', () => {
+  test('a complete duplicate Scope heading after a span has no gaps', () => {
     const D = 'SECTION:DESCRIPTION';
     const moved = without(without(full, begin(S)), end(S)).replace(`${end(D)}\n`, '').replace('## Implementation Notes', `${end(D)}\n\n## Implementation Notes`);
     const dup = `${moved}\n## Scope\n\n${begin(S)}\n${end(S)}\n`;
-    assert.deepEqual(markerGaps(dup), [{ title: 'Description', missing: [end(D)] }, { title: 'Scope', missing: [begin(S), end(S)] }]);
+    assert.deepEqual(markerGaps(dup), []);
   });
 
   test('a marker line moved under another heading is missing under its own heading', () => {

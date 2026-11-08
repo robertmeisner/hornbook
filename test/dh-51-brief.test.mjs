@@ -568,7 +568,7 @@ describe('hb brief: the session start hook and the printed rules', () => {
   test('CLI succeeds with Archon absent', () => {
     const { project } = fixtures.ready();
     const result = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'brief', '--project', project, '--no-fetch', '--json'], {
-      encoding: 'utf8', env: { ...process.env, HOME: tmp(), ARCHON_HOME: tmp() },
+      encoding: 'utf8', env: { ...process.env, HOME: tmp(), ARCHON_HOME: tmp() }, windowsHide: true,
     });
     assert.equal(result.status, 0, result.stderr);
     const data = JSON.parse(result.stdout);

@@ -52,10 +52,10 @@ function verify({ workflow = 'harness-task', status = 'completed', provenance, r
     process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
     const nodes = [
       { nodeId: 'provenance', state: 'completed' },
-      { nodeId: 'review-r1', state: 'completed', outputPreview: '{"verdict":"approve","findings":[]}' },
+      { nodeId: 'review-r1', state: 'completed', execution: { attempt: { id: 'attempt-1' } }, outputPreview: '{"verdict":"approve","findings":[]}' },
       { nodeId: 'final-gate', state: 'completed' },
     ];
-    writeJson(detail, { status, working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), nodes, ...(recorded !== undefined && { checkout_baseline: recorded }) });
+    writeJson(detail, { events: [{ workflow_run_id: RUN, event_type: 'node_started', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' } } }, { workflow_run_id: RUN, event_type: 'node_completed', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, node_output: JSON.stringify({ verdict: 'approve' }) } }], status, working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), nodes, ...(recorded !== undefined && { checkout_baseline: recorded }) });
     return verifyRun(p, RUN, workflow);
   } finally {
     for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;

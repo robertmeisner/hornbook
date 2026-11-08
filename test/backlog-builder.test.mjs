@@ -409,10 +409,40 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
   assert.equal(batch.snapshots.length, 2);
   assert.equal(batch.proposal.expectVersion, 'v0');
   assert.equal(buildBatch({ ...record, status: 'failed' }, { actor: 'claude:coord', artifacts: art, status: {} }).batch.proposal, undefined, 'a run that did not settle keeps the evidence but changes no task');
-  const reviewNodes = [{ nodeId: 'review-r1', state: 'completed', outputPreview: '{"verdict":"changes","findings":[]}' }, { nodeId: 'review-r2', state: 'completed', outputPreview: '{"verdict":"approve","findings":[]}' }];
-  assert.deepEqual(reviewProblems(reviewNodes, [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }]), []);
-  assert.match(reviewProblems(reviewNodes, [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }, { n: 3, verdict: 'approve' }]).join(), /3 review file\(s\) for 2/);
-  assert.match(reviewProblems(reviewNodes, [{ n: 1, verdict: 'approve' }, { n: 2, verdict: 'approve' }]).join(), /did not output/);
+  const reviewNodes = [{ nodeId: 'review-r1', state: 'completed', execution: { attempt: { id: 'review-r1' } } }, { nodeId: 'review-r2', state: 'completed', execution: { attempt: { id: 'review-r2' } } }];
+  const events = reviewNodes.map((n, i) => ({ workflow_run_id: 'run1', event_type: 'node_completed', step_name: n.nodeId, data: { attempt: { id: n.nodeId }, node_output: JSON.stringify({ findings: 'x'.repeat(300), verdict: i ? 'approve' : 'changes' }) } }));
+  const starts = reviewNodes.map((n) => ({ workflow_run_id: 'run1', event_type: 'node_started', step_name: n.nodeId, data: { attempt: { id: n.nodeId } } }));
+  const check = (nodes, reviews, events, run) => reviewProblems(nodes, reviews, Array.isArray(events) ? [...events, ...starts] : events, run);
+  const reviews = [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }];
+  assert.deepEqual(check(reviewNodes, reviews, events, 'run1'), []);
+  assert.deepEqual(check(reviewNodes.map((n) => ({ ...n, attempt: { id: 'stale' } })), reviews, events, 'run1'), [], 'only the execution attempt identifies the completed node');
+  assert.match(check(reviewNodes.map((n) => ({ ...n, attempt: n.execution.attempt, execution: {} })), reviews, events, 'run1').join(), /review unconfirmed/, 'a top-level attempt cannot establish identity');
+  const withOutput = (output) => [{ ...events[0], data: { ...events[0].data, node_output: output } }, events[1]];
+  assert.match(check(reviewNodes, reviews, [{ ...events[0], data: { ...events[0].data, attempt: { id: 'old' } } }, events[1]], 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, [{ ...events[0], data: { node_output: events[0].data.node_output } }, events[1]], 'run1').join(), /review unconfirmed/);
+  assert.match(check([{ ...reviewNodes[0], execution: { attempt: { id: 'new' } } }, reviewNodes[1]], reviews, events, 'run1').join(), /review unconfirmed/);
+  assert.match(check([{ ...reviewNodes[0], execution: {} }, reviewNodes[1]], reviews, events, 'run1').join(), /review unconfirmed/);
+  const valid = JSON.stringify({ findings: [{ text: 'quoted "verdict": example', 'file\\name': 'a' }], verdict: 'changes' });
+  assert.deepEqual(check(reviewNodes, reviews, withOutput(valid), 'run1'), []);
+  assert.match(check(reviewNodes, reviews, withOutput('{"verdict":"changes","ver\\u0064ict":"approve"}'), 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, { events }, 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes.map((n) => ({ ...n, outputPreview: '{"verdict":"approve"}' })), reviews, undefined, 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, [...events, null], 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, events.map(({ workflow_run_id, ...e }) => e), undefined).join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, [...events, { workflow_run_id: 'run1', event_type: 'node_failed' }], 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, [...events, { workflow_run_id: 'run1', event_type: 'node_started', step_name: 'review-r1' }, { workflow_run_id: 'run1', event_type: 'node_started', step_name: 'review-r1' }], 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, [{ ...events[0], data: { ...events[0].data, node_output_spill_path: '/spill' } }, events[1]], 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, withOutput(JSON.stringify({ findings: 'x'.repeat(32768), verdict: 'changes' })), 'run1').join(), /review unconfirmed/);
+
+  assert.match(check(reviewNodes, [...reviews, { n: 3, verdict: 'approve' }], events, 'run1').join(), /3 review file\(s\) for 2/);
+  assert.match(check(reviewNodes, [null, reviews[1]], events, 'run1').join(), /review mismatch/);
+  writeJson(path.join(art, 'reviews/1.json'), null);
+  const blocked = { run: 'run1', workflow: 'harness-task', provenance: { task: 'DH-9' }, problems: ['review mismatch: invalid review file'] };
+  assert.deepEqual(buildBatch(blocked, { actor: 'claude:coord', artifacts: art, status: {} }).batch.receipts.map((r) => r.type), ['run']);
+  assert.match(check(reviewNodes, [{ n: 1, verdict: 'approve' }, reviews[1]], events, 'run1').join(), /did not output/);
+  for (const invalid of [undefined, [], [...events, events[0]], [{ ...events[0], data: { ...events[0].data, node_output: '{' } }, events[1]], [{ ...events[0], data: { ...events[0].data, node_output_truncated: true } }, events[1]]]) {
+    assert.match(check(reviewNodes, reviews, invalid, 'run1').join(), /review unconfirmed/);
+  }
 });
 
 test('hb upgrade: up to date, a failed validation activates nothing, a passing one activates and keeps rollback', async () => {

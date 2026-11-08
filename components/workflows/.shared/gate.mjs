@@ -275,7 +275,7 @@ const blocked = (outDir) => diagnostic(outDir).blocked === true;
 // A rerun whose branch already holds the task's work: the batch baseline the run message names (provenance.json
 // keeps the message as task), used only when the implementer reported the work complete.
 function batchBaseline(outDir) {
-  if (diagnostic(outDir).ok !== true) return null;
+  if (diagnostic(outDir).ok !== true && diagnostic(outDir).completeReport !== true) return null;
   let task;
   try { task = readJson(path.join(outDir, 'provenance.json')).task; } catch { return null; }
   const m = typeof task === 'string' && task.match(/^Batch baseline: ([0-9a-f]{40})$/m);
@@ -857,14 +857,15 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   try { status = readJson(file); } catch { error = 'missing or invalid implement-status.json'; }
   finally { fs.rmSync(file, { force: true }); }
   if (!error && (!status || typeof status.complete !== 'boolean' || !Array.isArray(status.remaining)
-      || !status.remaining.every((x) => typeof x === 'string' && /^(run|coordinator|verify):\s*\S/i.test(x))
-      || (status.complete && status.remaining.some((x) => !/^verify:/i.test(x)))
-      || (!status.complete && !status.remaining.some((x) => !/^verify:/i.test(x))))) error = 'invalid or contradictory implement-status.json';
-  const items = error ? [`run: ${error}`] : status.remaining.filter((x) => !/^verify:/i.test(x));
+      || !status.remaining.every((x) => typeof x === 'string' && /^\s*(run|coordinator|verify):\s*\S/i.test(x))
+      || (status.complete && status.remaining.some((x) => !/^\s*verify:/i.test(x)))
+      || (!status.complete && !status.remaining.some((x) => !/^\s*verify:/i.test(x))))) error = 'invalid or contradictory implement-status.json';
+  const reported = Array.isArray(status?.remaining) ? status.remaining.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()) : [];
+  const items = error ? [`run: ${error}`, ...reported] : reported.filter((x) => !/^verify:/i.test(x));
   const decisions = items.filter((x) => /^coordinator:/i.test(x));
   if (!error && status.complete) {
     // Permit the existing batch-baseline check to inspect a valid complete report.
-    writeJson(saved, { ok: true });
+    writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running' });
     for (const gate of ['commits', 'checks']) {
       const args = [process.argv[1], gate, outDir, ...(gate === 'checks' ? ['implement'] : [])];
       const result = spawnHidden(process.execPath, args, { encoding: 'utf8' });
@@ -873,7 +874,7 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   }
   const headResult = git('rev-parse', 'HEAD');
   const head = headResult.status === 0 ? headResult.stdout.trim() : null;
-  const ordered = [...decisions, ...items.filter((x) => !decisions.includes(x))];
+  const ordered = [...decisions, ...items.filter((x) => !decisions.includes(x)), ...reported.filter((x) => /^verify:/i.test(x) && !items.includes(x))];
   let rule = decisions.length ? 'coordinator-owned work stops retries' : '';
   if (!rule && items.length && previous.head !== undefined) {
     if (!head || head === previous.head) rule = 'no new commit since the preceding try';

@@ -1,4 +1,4 @@
-# Decision record: dev-harness architecture (v2)
+# Decision record: Hornbook architecture (v2)
 
 Date: 2026-11-02. Status: v2, repaired after Grill (dispositions in `docs/backlog.md`). Evidence labels: **tested** (PoC ran here), **documented** (primary docs or source), **inferred**.
 

@@ -15,8 +15,8 @@ export const readLedger = (p) => readJson(ledgerFile(p), { files: {}, preexistin
 export const readLocal = (p) => readJson(path.join(stateDir(p), 'local.json'), { entries: [], skipped: [] });
 export const releasePath = (p, id) => path.join(releasesDir(p), id);
 
-const BLOCK_START = '# >>> dev-harness (managed, regenerated on activation)';
-const BLOCK_END = '# <<< dev-harness';
+const BLOCK_START = '# >>> hornbook (managed, regenerated on activation)';
+const BLOCK_END = '# <<< hornbook';
 const OWN_ROOTS = (rel) => rel.match(/^(\.claude\/skills\/[^/]+|\.agents\/skills\/[^/]+|\.archon\/workflows\/harness|\.harness\/bin|\.harness\/rules\/[^/]+)\//)?.[1];
 
 // The project folder a surface's skills live in: claude's own, and .agents/skills for every other surface (codex, agents).
@@ -107,10 +107,8 @@ function applyCodexConfig(project, policy, skipped) {
 }
 
 function stripBlock(text) {
-  const start = text.indexOf(BLOCK_START);
-  const end = text.indexOf(BLOCK_END);
-  if (start < 0 || end < 0) return text;
-  return text.slice(0, start) + text.slice(end + BLOCK_END.length).replace(/^\r?\n/, '');
+  return text.replace(/^# >>> (dev-harness|hornbook) \(managed, regenerated on activation\)\r?\n([\s\S]*?)^# <<< \1\r?\n?/gm,
+    (_, name, body) => body.replace(/^\s*developer_instructions\s*=.*\r?\n/gm, ''));
 }
 
 function applyCodexHook(project, command, skipped) {
@@ -137,12 +135,14 @@ function setGitExclude(project, rel, present) {
   const res = git(project, 'rev-parse', '--git-path', 'info/exclude');
   if (!res.ok) return;
   const file = path.resolve(project, res.stdout.trim());
-  const start = '# >>> dev-harness excludes';
-  const end = '# <<< dev-harness excludes';
+  const start = '# >>> hornbook excludes';
+  const end = '# <<< hornbook excludes';
   let text = exists(file) ? fs.readFileSync(file, 'utf8') : '';
-  const begin = text.indexOf(start), finish = text.indexOf(end);
-  const managed = begin >= 0 && finish >= begin ? text.slice(begin + start.length, finish).trim().split('\n').filter(Boolean) : [];
-  if (begin >= 0 && finish >= begin) text = text.slice(0, begin) + text.slice(finish + end.length).replace(/^\r?\n/, '');
+  const managed = [];
+  text = text.replace(/^# >>> (dev-harness|hornbook) excludes\r?\n([\s\S]*?)^# <<< \1 excludes\r?\n?/gm, (_, name, body) => {
+    managed.push(...body.split(/\r?\n/).filter(Boolean));
+    return '';
+  });
   const lines = text.split(/\r?\n/);
   if (present && !lines.includes(rel) && !managed.includes(rel)) managed.push(rel);
   if (!present) { const i = managed.indexOf(rel); if (i >= 0) managed.splice(i, 1); }

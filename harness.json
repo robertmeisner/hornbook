@@ -1,5 +1,5 @@
 {
-  "name": "dev-harness",
+  "name": "hornbook",
   "version": "0.12.48",
   "extends": "hb:default",
   "checks": {

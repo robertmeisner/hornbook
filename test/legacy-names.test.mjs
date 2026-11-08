@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { syncLocal, uninstall } from '../src/project.mjs';
+import { writeFile, writeJson } from '../src/util.mjs';
+
+test('mixed marker blocks preserve user lines and consolidate on sync', () => {
+  const p = path.join(TEST_TMP, 'project');
+  fs.mkdirSync(p);
+  execFileSync('git', ['init', '-q', p]);
+  const dir = path.join(p, '.harness/releases/hornbook-1');
+  writeJson(path.join(p, '.harness/active.json'), { release: 'hornbook-1', history: [] });
+  writeJson(path.join(dir, 'release.json'), { agents: ['codex'], tools: {} });
+  writeFile(path.join(dir, 'policy.md'), 'policy');
+  const config = path.join(p, '.codex/config.toml');
+  writeFile(config, '# outside\n# >>> dev-harness (managed, regenerated on activation)\n# inside old\ndeveloper_instructions = "old"\n# <<< dev-harness\n# >>> hornbook (managed, regenerated on activation)\n# inside new\ndeveloper_instructions = "new"\n# <<< hornbook\n');
+  const exclude = path.join(p, '.git/info/exclude');
+  writeFile(exclude, '# user\n# >>> dev-harness excludes\nold-entry\n# <<< dev-harness excludes\n# >>> hornbook excludes\nnew-entry\n# <<< hornbook excludes\n');
+  syncLocal(p);
+  const result = fs.readFileSync(config, 'utf8');
+  for (const line of ['# outside', '# inside old', '# inside new']) assert.ok(result.includes(line));
+  assert.equal((result.match(/developer_instructions/g) || []).length, 1);
+  assert.equal((result.match(/# >>> hornbook /g) || []).length, 1);
+  const excludes = fs.readFileSync(exclude, 'utf8');
+  for (const line of ['# user', 'old-entry', 'new-entry']) assert.ok(excludes.includes(line));
+  assert.equal((excludes.match(/# >>> hornbook excludes/g) || []).length, 1);
+  uninstall(p);
+  assert.ok(fs.readFileSync(exclude, 'utf8').includes('# user'));
+  assert.ok(!fs.readFileSync(exclude, 'utf8').includes('.codex/config.toml'));
+});

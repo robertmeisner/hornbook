@@ -108,6 +108,27 @@ test('checks changed in the release after launch refuse the update for good', as
   assert.equal(verifies(p).length, 0);
 });
 
+test('empty and whitespace-only host checks refuse before updating', async () => {
+  for (const command of ['', '   ']) {
+    const p = fixture();
+    useArchon(p);
+    const before = originMain(p);
+    process.env.FAKE_CHECK_FAIL = '1';
+    assert.equal(await refusal(integrate(p)), 'check-failed');
+    delete process.env.FAKE_CHECK_FAIL;
+    const run = journalFiles(p)[0].replace('.json', '');
+    const file = path.join(p.project, '.harness/integration', `${run}.json`);
+    const j = journal(p, run);
+    j.checks = { test: command };
+    fs.writeFileSync(file, JSON.stringify(j));
+    fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/harness/.shared/checks.json'), JSON.stringify(j.checks));
+    assert.equal(await refusal(check(p, run)), 'no-checks');
+    assert.equal(journal(p, run).refusal.code, 'no-checks');
+    assert.equal(originMain(p), before);
+    assert.equal(verifies(p).length, 0);
+  }
+});
+
 test('a run whose journal is gone is refused as no-journal; a candidate moved off its pinned ref is candidate-changed', async () => {
   const p = fixture();
   useArchon(p);

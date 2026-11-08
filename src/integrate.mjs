@@ -412,6 +412,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     if (UNFINISHED_RUN.includes(detail.status)) stray('run-active', `run ${runId} is ${detail.status}; hb run --check finishes it once it has ended`);
     if (readActive(project).release !== j.release) fail('release-changed', `the active release is ${readActive(project).release}, not ${j.release}`);
     if (JSON.stringify(checksOf(project, j.release)) !== JSON.stringify(j.checks)) fail('checks-altered', `the checks of release ${j.release} differ from the ones pinned at launch`);
+    if (!Object.values(j.checks).length || Object.values(j.checks).some((command) => typeof command !== 'string' || !command.trim())) fail('no-checks', `release ${j.release} contains an empty or invalid check command`);
     // Once a candidate is pinned, the run is verified again from its host evidence and git, since its worktree may be gone.
     if (j.candidate && !evidenceOf(project, j)) fail('evidence-missing', `the host's verification evidence for ${runId} is missing or does not match the journal`);
     const record = verifyRun(project, runId, INTEGRATE, { surfaces: !j.candidate });

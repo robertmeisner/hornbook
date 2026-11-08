@@ -6,17 +6,14 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { buildRelease } from '../src/build.mjs';
+import { parseNodes } from '../src/models.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const local = (name) => path.join(root, 'components', name);
 
+// shortcut: only shipped schema syntax is supported; use a YAML parser if schemas need other forms.
 function checkSchemas(yaml) {
-  const parsed = spawnSync('python3', ['-c', 'import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin)))'], {
-    input: yaml, encoding: 'utf8', windowsHide: true,
-  });
-  assert.equal(parsed.status, 0, parsed.stderr || String(parsed.error));
-  const workflow = JSON.parse(parsed.stdout);
   const check = (schema) => {
     if (!schema || typeof schema !== 'object') return;
     if (schema.type === 'object') {
@@ -25,7 +22,39 @@ function checkSchemas(yaml) {
     }
     for (const value of Object.values(schema)) check(value);
   };
-  for (const node of workflow.nodes) if (node.output_format) check(node.output_format);
+  const { lines, nodes } = parseNodes(yaml);
+  for (const node of nodes) {
+    const output = node.keys.find((key) => key.name === 'output_format');
+    if (!output) continue;
+    assert.match(lines[output.line], /^ *output_format: *$/);
+    const schema = {};
+    const stack = [{ indent: node.keyIndent, value: schema }];
+    for (const line of lines.slice(output.line + 1)) {
+      if (!line.trim()) continue;
+      const indent = line.match(/^ */)[0].length;
+      if (indent <= node.keyIndent) break;
+      const entry = line.trim().match(/^([\w-]+):(?:\s+(.*))?$/);
+      assert.ok(entry, `unsupported schema syntax: ${line}`);
+      while (stack.at(-1).indent >= indent) stack.pop();
+      const parent = stack.at(-1).value;
+      const [, key, raw] = entry;
+      assert.ok(!Object.hasOwn(parent, key), `duplicate schema key: ${key}`);
+      if (raw === undefined) {
+        parent[key] = {};
+        stack.push({ indent, value: parent[key] });
+      } else if (key === 'required') {
+        assert.match(raw, /^\[(?:[\w-]+(?:,\s*[\w-]+)*)?\]$/);
+        parent[key] = raw.slice(1, -1).split(/,\s*/).filter(Boolean);
+      } else if (raw.startsWith('{')) {
+        assert.match(raw, /^(?:\{ type: (?:string|number|integer|boolean)(?:, enum: \[[-\w, ]+\])? \}|\{ type: array, items: \{ type: string \} \})$/);
+        parent[key] = {};
+      } else {
+        assert.match(raw, /^(?:[\w-]+|'[\w-]+'|"[\w-]+")$/);
+        parent[key] = raw.replace(/^(['"])(.*)\1$/, '$2');
+      }
+    }
+    check(schema);
+  }
 }
 
 test('candidate workflows validate with pinned Archon and all review properties required', async () => {
@@ -65,6 +94,7 @@ test('candidate workflows validate with pinned Archon and all review properties 
   }
   assert.throws(() => checkSchemas(yaml.replace('required: [verdict, findings, coverage]', 'required: [verdict, findings]')));
   assert.throws(() => checkSchemas(yaml.replace('required: [receipt, finding, result]', 'required: [receipt, finding]')));
+  assert.throws(() => checkSchemas(yaml.replace('coverage:\n', 'coverage: { type: object }\n')));
   const quotedObject = yaml.replace(/type: object/g, "type: 'object'");
   checkSchemas(quotedObject);
   assert.throws(() => checkSchemas(quotedObject.replace('required: [receipt, finding, result]', 'required: [receipt, finding]')));

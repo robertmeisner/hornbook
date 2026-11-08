@@ -793,3 +793,7 @@ Doctor compares active claims against the active release using local origin-trac
 ### Documents in the Backlog.md browser
 
 Run `hb task docs refresh --as <actor>` to copy the project documents from the current commit into the backlog browser. Use `--commit <ref>` to select a commit and `--dry-run` to preview. Edit the source files, then refresh again.
+
+### Trial driver
+
+`node src/trial.mjs --candidate <release-dir> --source <candidate-source-dir> --scenarios all --arms claude,codex --output <artifact-dir> --max-usd <amount> --max-turns <n>` validates the selected scenarios, arms and positive limits, then refuses live launches. Scenario and arm lists may be comma-separated subsets. A comparison requires all five scenarios and both arms. The offline simulator records redacted partial evidence and flags incomplete accounting; simulated limits do not establish a hard limit on live descendants. Live coverage and spending remain pending independent enforcement and owner approval.

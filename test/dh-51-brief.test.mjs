@@ -20,7 +20,7 @@ import {
 process.env.HB_FETCH_WINDOW = '0';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const NOW = new Date().toISOString();
+const NOW = '2000-01-01T00:00:00.000Z';
 const LATER = new Date(Date.parse(NOW) + 5 * 60000).toISOString();
 const KEYS = ['ledger', 'now', 'stages', 'claims', 'next', 'plan', 'decisions', 'delegations', 'runs', 'text', 'short'];
 const PART_KEYS = ['release', 'runs', 'staleBranches', 'backlog', 'changed', 'spend', 'rules'];
@@ -141,6 +141,13 @@ describe('hb task brief: the backlog part', () => {
     assert.deepEqual(claim.paths, ['src/dh-9']);
     for (const key of ['task', 'actor', 'branch', 'paths', 'since', 'lastActivity', 'expires', 'expired', 'legacy']) assert.ok(key in claim, key);
     assert.match(b.text, /(?:^|\n)claims\n {2}DH-9 codex:w1 since /);
+    assert.equal(claim.expired, false);
+    assert.doesNotMatch(b.text, /EXPIRED/);
+    const afterExpiry = new Date(Date.parse(claim.expires) + 1).toISOString();
+    const expired = briefJson(project, { now: afterExpiry });
+    assert.equal(expired.claims[0].expired, true);
+    assert.match(expired.text, /(?:^|\n)claims\n {2}DH-9 codex:w1 since [^\n]* EXPIRED /);
+    assert.match(expired.short, /(?:^|\n)claims: 1 — DH-9 codex:w1 EXPIRED(?:\n|$)/);
   });
 
   test('next lists every unfinished task in ordinal order with its one action', () => {

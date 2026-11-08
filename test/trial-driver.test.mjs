@@ -87,6 +87,23 @@ test('offline observations serialize paid work and stop at a trial cap', () => {
   assert.ok(simulateTree([{ type: 'coverage_lost' }], { usd: 1, turns: 1 }).reasons.includes('termination not confirmed'));
 });
 
+test('missing budget usage stops the tree even when provider usage is zero', () => {
+  const actions = [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 's' }, { type: 'finish', id: 'p' }, { type: 'terminate_ack', confirmed: true }, { type: 'launch', id: 'later', kind: 'provider', provider: 'claude' }];
+  const result = simulateTree(actions, { usd: 1, turns: 2 });
+  assert.ok(result.reasons.includes('lost accounting'));
+  assert.equal(result.terminated, true);
+  assert.deepEqual(result.launches.map(launch => launch.id), ['p']);
+  const unconfirmed = simulateTree(actions.slice(0, 2), { usd: 1, turns: 2 });
+  assert.ok(unconfirmed.reasons.includes('termination not confirmed'));
+  const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
+  const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
+  const stream = JSON.stringify({ type: 'result', session_id: 's', usage: { input_tokens: 0, output_tokens: 0 }, total_cost_usd: 0 });
+  const row = runOfflineTrial({ output: path.join(TEST_TMP, 'missing-budget'), scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 2 }, { version: 3, scenarios: [{ id: 'refine' }] }, { env: {}, rows: { 'refine:claude': { snapshots, actions, streams: { p: stream } } } }).rows[0];
+  assert.equal(row.complete, false);
+  assert.ok(row.reasons.includes('lost accounting'));
+  assert.ok(row.reasons.includes('budget and provider accounting disagree'));
+});
+
 
 test('retained streams omit free text and retain numeric usage for accounting', () => {
   const event = { type: 'result', session_id: 'session', total_cost_usd: 0.2, usage: { input_tokens: 12, output_tokens: 4, api_key: 'hidden' }, transcript: 'hidden' };

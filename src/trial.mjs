@@ -170,6 +170,7 @@ export function simulateTree(actions, limits, final = true) {
       if (spent >= limits.usd || turns >= limits.turns) stop('trial cap reached');
     } else if (action.type === 'finish') {
       if (action.id !== active) { stop('unlinked finish'); continue; }
+      if (accounting[active].usd === null) { stop('lost accounting'); continue; }
       active = null;
     } else stop('unsupported observation');
   }
@@ -365,7 +366,7 @@ export function runOfflineTrial(options, data, fixtures) {
     row.usage = reconciled.usage;
     for (const usage of row.usage) {
       const amount = observed.accounting[usage.launch_id];
-      if (!amount || amount.turns !== usage.turns || (usage.provider === 'claude' && usage.usd === null) || (usage.usd !== null && Math.abs(amount.usd - usage.usd) > 1e-9)) row.reasons.push('budget and provider accounting disagree');
+      if (!amount || amount.usd === null || amount.turns !== usage.turns || (usage.provider === 'claude' && usage.usd === null) || (usage.usd !== null && Math.abs(amount.usd - usage.usd) > 1e-9)) row.reasons.push('budget and provider accounting disagree');
     }
     if (observed.stopped || row.reasons.length) stopped = true;
     row.complete = row.reasons.length === 0;

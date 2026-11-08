@@ -56,7 +56,22 @@ export function parseYaml(text) {
     if (!m) throw new Error(`unreadable front matter line: ${line}`);
     const [, key, raw = ''] = m;
     const value = raw.trim();
-    if (value === '' || value === '>-' || value === '|-' || value === '>' || value === '|') {
+    if (value.startsWith('>') && value !== '>' && value !== '>-') throw new Error(`unsupported folded indicator: ${value}`);
+    const folded = value === '>' || value === '>-';
+    const plainContinuation = value && !/^[\[\"'|>]/.test(value) && /^\s+\S/.test(lines[i + 1] ?? '');
+    if (folded || plainContinuation) {
+      const parts = plainContinuation ? [value] : [];
+      let indent;
+      while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || !lines[i + 1].trim())) {
+        const next = lines[++i];
+        const match = next.match(/^( +)(\S.*)$/);
+        if (!match || (indent !== undefined && match[1].length !== indent) || /:\s|\s#/.test(match[2]) || match[2].startsWith('#')) throw new Error(`unreadable multiline scalar: ${next}`);
+        indent ??= match[1].length;
+        parts.push(match[2].trimEnd());
+      }
+      if (!parts.length || (plainContinuation && (/^#/.test(value) || /:\s|\s#/.test(value)))) throw new Error(`unreadable multiline scalar: ${line}`);
+      data[key] = parts.join(' ') + (value === '>' ? '\n' : '');
+    } else if (value === '' || value === '|-' || value === '|') {
       const items = [];
       const block = [];
       // Blank lines belong to the block while indented lines follow them.
@@ -80,6 +95,7 @@ export function parseYaml(text) {
 const PLAIN = /^[A-Za-z0-9_./@][\w ./@()+-]*$/;
 function scalar(v) {
   const s = String(v);
+  if (s.includes('\n') || s.includes('\r')) return JSON.stringify(s);
   if (s !== '' && PLAIN.test(s) && !/^(true|false|null|yes|no|~|\d[\d.:\- ]*)$/i.test(s) && !s.endsWith(' ')) return s;
   return `'${s.replace(/'/g, "''")}'`;
 }

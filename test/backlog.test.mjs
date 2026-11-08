@@ -57,3 +57,17 @@ describe('documentation', () => {
     for (const c of commands) assert.ok(readme.includes(`hb ${c}`) || guide.includes(`hb ${c}`), `document hb ${c} in README.md or docs/guide.md`);
   });
 });
+
+test('wrapped front matter preserves values and rejects ambiguous scalars', () => {
+  const read = (front) => parseTask(`---\n${front}\n---\n`).meta;
+  const meta = read("title: a\n  groom funnel\ndependencies:\n  - DH-1\n  - 'DH, 2'\npaths:\n  - src/a\n  - 'src/it''s'\nenvironment: >\n  alpha\n  beta\npermissions: >-\n  alpha\n  beta");
+  assert.equal(meta.title, 'a groom funnel');
+  assert.deepEqual(meta.dependencies, ['DH-1', 'DH, 2']);
+  assert.deepEqual(meta.paths, ['src/a', "src/it's"]);
+  assert.equal(meta.environment, 'alpha beta\n');
+  assert.equal(meta.permissions, 'alpha beta');
+  assert.deepEqual(parseTask(renderTask(meta, {})).meta, meta);
+  for (const value of ['>+', '>2', '>\n  alpha\n\n  beta', '>\n  alpha\n    beta', '>\n  # comment', '>\n  a: b', '>\n  a # b', 'a\n  b\n\n  c', 'a\n  b\n    c', 'a\n  b # c']) {
+    assert.throws(() => read(`title: ${value}`), value);
+  }
+});

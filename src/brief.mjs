@@ -195,7 +195,8 @@ function changedOf(project, { at, ledger, stages, runs }) {
   const snapshot = { at };
   if (ledger) snapshot.ledger = ledger; else if (prev?.ledger) snapshot.ledger = prev.ledger;
   if (stages) snapshot.stages = stages; else if (prev?.stages) snapshot.stages = prev.stages;
-  if (runs) snapshot.runs = runs; else if (prev?.runs) snapshot.runs = prev.runs;
+  if (runs) { snapshot.runs = runs; snapshot.runsAt = at; }
+  else if (prev?.runs) { snapshot.runs = prev.runs; snapshot.runsAt = prev.runsAt ?? prev.at; }
   const out = { commits: [], stages: [], started: [], ended: [] };
   if (ledger && prev?.ledger && prev.ledger !== ledger) {
     const log = git(project, 'log', '--format=%h %s', `${prev.ledger}..${ledger}`);
@@ -216,12 +217,13 @@ function changedOf(project, { at, ledger, stages, runs }) {
   }
   if (runs && prev.runs) {
     const live = new Set(['running', 'pending', 'queued', 'paused']);
+    const runsAt = Date.parse(prev.runsAt ?? prev.at);
     for (const [run, r] of Object.entries(runs)) {
       const old = prev.runs[run];
       if (!old) {
         const started = Date.parse(r.startedAt);
-        if (!Number.isFinite(started) || (started > Date.parse(prev.at) && started <= Date.parse(at))) out.started.push({ run, status: r.status });
-        if (TERMINAL.has(r.status) && Date.parse(r.completedAt) > Date.parse(prev.at) && Date.parse(r.completedAt) <= Date.parse(at)) {
+        if (!Number.isFinite(started) || (started > runsAt && started <= Date.parse(at))) out.started.push({ run, status: r.status });
+        if (TERMINAL.has(r.status) && Date.parse(r.completedAt) > runsAt && Date.parse(r.completedAt) <= Date.parse(at)) {
           out.ended.push({ run, status: r.status });
         }
       }

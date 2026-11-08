@@ -845,6 +845,19 @@ test('a failed run list leaves other changes visible and preserves the previous 
   assert.equal(recovered.changed.runsUnavailable, undefined);
 });
 
+test('recovery reports events since the last successful run listing', () => {
+  const { project } = makeProject();
+  const middle = new Date(Date.parse(NOW) + 60000).toISOString();
+  const recovery = new Date(Date.parse(LATER) + 60000).toISOString();
+  brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+  brief(project, { fetch: false, now: LATER, archon: { runs: () => { throw new Error('offline'); } } });
+  const result = brief(project, { fetch: false, now: recovery, archon: archon([
+    runRow('unseen', { started_at: middle, completed_at: LATER }),
+  ]) });
+  assert.deepEqual(result.changed.started, [{ run: 'unseen', status: 'completed' }]);
+  assert.deepEqual(result.changed.ended, [{ run: 'unseen', status: 'completed' }]);
+});
+
 test('a failed ledger read leaves other changes visible and preserves the previous ledger', () => {
   const { project } = makeProject();
   const script = path.join(project, '.harness/bin/task.mjs');

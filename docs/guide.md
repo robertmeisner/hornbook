@@ -627,7 +627,7 @@ A domain harness is a repository of your own that builds on this builder for ano
   plugin/.claude-plugin/plugin.json              {"name": "sprite-plugin"}
 ```
 
-Its `harness.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `//profiles/default` reads the builder's profile:
+Its `harness.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `git:owner/repo@0.12//profiles/default` reads the builder's profile:
 
 ```json
 {

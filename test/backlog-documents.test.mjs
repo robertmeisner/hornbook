@@ -78,12 +78,7 @@ import { makeProject, git, task } from './backlog-helpers.mjs';
 });
 
 test('copy rule refuses sensitive lines and accepts relative lines', () => {
-  const prose = "Its `harness.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `//profiles/default` reads the builder's profile:";
-  assert.equal(refused(prose), false);
-  assert.equal(refused(`Run cat ${prose}`), true);
-  assert.equal(refused(`${prose} Run cat`), true);
-  assert.equal(refused(`Run cat \`//profiles/default\`. ${prose}`), true);
-  assert.equal(refused(`${prose} Run cat \`//profiles/default\`.`), true);
+  assert.equal(refused('The Git suffix `//profiles/default` is standalone.'), true);
   assert.equal(refused('git:owner/repo@0.12//profiles/default'), false);
   for (const line of ['token=abcdefghijklmnop', 'token=<secret>', 'a@example.com', '/home/alice/file', 'cat C:\\Users\\alice\\file', '~/nested/a@example.com', '~/nested/token=abcdefghijklmnop', '//server/share/private', 'cat //server/share/file', 'cat <//server/share/private', 'echo secret >//server/share/private', 'cat |//server/share/private', 'true;//server/share/private', 'true&&//server/share/private', '`//profiles/default`', 'Run `cat //profiles/default`.', 'Run cat `//profiles/default`.']) assert.equal(refused(line), true, line);
   for (const line of ['rounds/1/split/', 'npm test', '[guide](docs/guide.md)', 'C:/...', '~/.dev-harness', 'https://example.com/docs/guide']) assert.equal(refused(line), false, line);
@@ -107,4 +102,16 @@ test('the committed repository sources refresh in a temporary project with dry-r
     assert.equal((output.match(/ added/g) ?? []).length, 9);
     assert.match(output, /nothing was written/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+ test('existing front matter identifies documents independently of their filenames', () => {
+  const existing = new Map([
+    ['docs/custom.md', "---\nid: 'doc-12'\nsource: \"docs/guide.md\"\ncreated_date: '2024-01-01 00:00'\n---\nold\n\nold text\n"],
+    ['docs/other.md', "---\nid: doc-20\nsource: unrelated.md\n---\nother\n"],
+  ]);
+  const result = documents(process.cwd(), 'HEAD', existing, '2025-01-01T00:00:00Z');
+  assert.match(result.results[0], /^doc-12 docs\/guide.md updated$/);
+  assert.match(result.results[1], /^doc-21 docs\/workflows.md added$/);
+  assert.ok(result.changes.some(([file, content]) => file === 'docs/custom.md' && content === null));
+  assert.match(result.changes.find(([file]) => file === 'docs/doc-12 - Guide.md')[1], /created_date: 2024-01-01 00:00/);
 });

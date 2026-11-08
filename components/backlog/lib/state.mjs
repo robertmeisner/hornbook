@@ -478,7 +478,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const allRepairs = codeRepairs([...reviews, ...independentRechecks], codeAdjudications, [...reviews, ...independentRechecks].sort((a, b) => a.order - b.order), implementers);
   const branchSources = [...reviews, ...branchRechecks.filter((r) => !implementers.has(r.actor.id))];
   const branchRepairs = codeRepairs(branchSources, codeAdjudications, branchSources.sort((a, b) => a.order - b.order), implementers);
-  const repairs = allRepairs.map((r) => branchRepairs.find((b) => b.receipt === r.receipt && b.finding === r.finding) ?? r);
+  const repairs = allRepairs;
   if (review) open.code = materialUnresolved([...reviews, ...branchRechecks.filter((r) => !implementers.has(r.actor.id))], codeAdjudications);
   if (ok) {
     const reasons = [];
@@ -500,7 +500,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const integrationHead = verify && (gitSha(model, `refs/remotes/origin/${verify.integration}`) ?? gitSha(model, `refs/heads/${verify.integration}`));
     const relevantIntegration = (r) => verify && (r.head === verify.range.head || r.head === verify.integrated || (ledgerOnly && r.order > of('verify')[0].order) || (!ledgerOnly && repo && (ask().isAncestor(r.head, verify.integrated) || (integrationHead && ask().isAncestor(verify.integrated, r.head) && ask().isAncestor(r.head, integrationHead)))) || (r.coverage ?? []).some((c) => c.head === verify.integrated || c.head === verify.range.head));
     const integrationSources = independentRechecks.filter((r) => !branchRechecks.includes(r) && relevantIntegration(r));
-    const integrationRepairs = repairs.filter((r) => integrationSources.some((s) => s.file === r.receipt) || (r.repair && (r.repair.head === verify?.integrated || r.repair.head === verify?.range.head)));
+    const integrationRepairs = repairs.filter((r) => integrationSources.some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || (r.repair && (r.repair.head === verify?.integrated || r.repair.head === verify?.range.head)));
     const unresolved = materialUnresolved(integrationSources, codeAdjudications);
     if (unresolved.length) reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}`);
     const knownOpen = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));

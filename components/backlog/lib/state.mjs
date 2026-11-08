@@ -43,6 +43,7 @@ export function validateReceipt(r) {
   if (r.type === 'migrated' && STAGE[r.legacyStage] === undefined) problems.push('legacyStage must be a status');
   for (const f of r.findings ?? []) if (!f.id || !f.severity) problems.push('each finding needs id and severity');
   if (r.coverage !== undefined && (!Array.isArray(r.coverage) || r.coverage.some((c) => !c?.receipt || !c.finding || !['resolved', 'unresolved'].includes(c.result) || !c.sourceHead || !c.head || c.head !== r.head))) problems.push('malformed coverage attestation');
+  if (r.type === 'verify' && r.repairedTaskHeads !== undefined && (!Array.isArray(r.repairedTaskHeads) || r.repairedTaskHeads.some((h) => typeof h !== 'string' || !/^[0-9a-f]{40,64}$/.test(h)))) problems.push('malformed repaired task heads');
   if (r.type === 'adjudication') {
     if (!Array.isArray(r.dispositions)) problems.push('dispositions must be a list');
     else if (r.dispositions.some((d) => !d?.receipt || !d.finding || !DISPOSITIONS.includes(d.disposition))) problems.push(`each disposition needs receipt, finding and one of ${DISPOSITIONS.join(', ')}`);
@@ -510,7 +511,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     if (!verify) reasons.push('no verify receipt');
     else {
       for (const r of [...branchRepairs, ...integrationRepairs].filter((x) => x.repair)) if (verify.order <= r.repair.order) reasons.push(`verify must follow repair evidence ${r.repair.receipt}`);
-      for (const r of branchRepairs.filter((x) => x.repair)) if (verify.reviewedHead !== r.repair.head && (!repo || !ask().isAncestor(r.repair.head, verify.reviewedHead))) reasons.push(`verify must cover repaired task head ${r.repair.head}`);
+      for (const r of branchRepairs.filter((x) => x.repair)) if (verify.reviewedHead !== r.repair.head && !(ledgerOnly && verify.repairedTaskHeads?.includes(r.repair.head)) && (!repo || !ask().isAncestor(r.repair.head, verify.reviewedHead))) reasons.push(`verify must cover repaired task head ${r.repair.head}`);
       for (const r of integrationRepairs.filter((x) => x.repair)) if (verify.range.head !== r.repair.head && verify.integrated !== r.repair.head && (!repo || !ask().isAncestor(r.repair.head, verify.integrated))) reasons.push(`verify must cover repaired integration head ${r.repair.head}`);
       if (verify.reviewedHead !== reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${reviewedHead?.slice(0, 12)}`);
     }

@@ -654,6 +654,10 @@ const commands = {
       const t = task(model, id);
       const extra = type === 'draft' || (type === 'grill' && !fields.taskVersion) || (type === 'recheck' && fields.subject === 'task' && !fields.taskVersion) ? { taskVersion: t.version } : {};
       const data = { ...extra, ...fields };
+      if (type === 'verify') {
+        const heads = [...new Set(model.derived(id).repairs.map((r) => r.repair?.head).filter(Boolean))];
+        data.repairedTaskHeads = heads.filter((head) => git(call.project, ['merge-base', '--is-ancestor', head, data.reviewedHead], { allowFail: true }).ok);
+      }
       if (data.coverage !== undefined && !(type === 'review' || (type === 'recheck' && data.subject === 'code'))) throw new Error('coverage requires a code review or recheck');
       return { message: `${type} ${id}`, changes: [newReceipt(type, id, attestCoverage(model, id, data, actor), actor, opts.role ?? fields.role ?? 'reviewer')] };
     });

@@ -58,10 +58,10 @@ import { makeProject, git, task } from './backlog-helpers.mjs';
     const ledger = git(path.join(project, 'backlog'), 'rev-parse', 'HEAD');
     assert.match(task(project, ['docs', 'refresh', '--commit', 'no-such-ref'], { as: 'test:actor', fail: true }), /no-such-ref/);
     assert.equal(git(path.join(project, 'backlog'), 'rev-parse', 'HEAD'), ledger);
-    fs.writeFileSync(path.join(project, 'README.md'), ['token=abcdefghijklmnop', 'a@example.com', '/home/alice/file', 'cat C:\\Users\\alice\\file', '~/a@example.com', '~/token=abcdefghijklmnop', '~/nested/a@example.com', '~/nested/token=abcdefghijklmnop', '//server/share/private', 'cat <//server/share/private', 'echo secret >//server/share/private', 'Run cat `//profiles/default`.', "Run cat `//profiles/default`. Its `harness.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `//profiles/default` reads the builder's profile:", "Its `harness.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `//profiles/default` reads the builder's profile: Run cat `//profiles/default`."].join('\n'));
+    fs.writeFileSync(path.join(project, 'README.md'), ['token=abcdefghijklmnop', 'a@example.com', '/home/alice/file', 'cat C:\\Users\\alice\\file', '~/a@example.com', '~/token=abcdefghijklmnop', '~/nested/a@example.com', '~/nested/token=abcdefghijklmnop', '//server/share/private', 'cat <//server/share/private', 'echo secret >//server/share/private', 'cat |//server/share/private', '`//profiles/default`', 'Run cat `//profiles/default`.', "Run cat `//profiles/default`. Its `harness.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `//profiles/default` reads the builder's profile:", "Its `harness.json` extends the builder by a git reference, which [Making it yours](#making-it-yours) describes. The form is `git:<repository>@<version>//<folder>`; `@0.12` takes the newest stable 0.12.x tag, and `//profiles/default` reads the builder's profile: Run cat `//profiles/default`."].join('\n'));
     git(project, 'add', 'README.md'); git(project, 'commit', '-qm', 'sensitive');
     const refusal = task(project, ['docs', 'refresh'], { as: 'test:actor', fail: true });
-    for (let i = 1; i <= 14; i++) assert.ok(refusal.includes(`README.md:${i}`));
+    for (let i = 1; i <= 16; i++) assert.ok(refusal.includes(`README.md:${i}`));
     assert.equal(git(path.join(project, 'backlog'), 'rev-parse', 'HEAD'), ledger);
     fs.writeFileSync(path.join(project, 'README.md'), 'rounds/1/split/\nnpm test\n[guide](docs/guide.md)\n');
     git(project, 'add', 'README.md'); git(project, 'commit', '-qm', 'safe');
@@ -85,8 +85,8 @@ test('copy rule refuses sensitive lines and accepts relative lines', () => {
   assert.equal(refused(`Run cat \`//profiles/default\`. ${prose}`), true);
   assert.equal(refused(`${prose} Run cat \`//profiles/default\`.`), true);
   assert.equal(refused('git:owner/repo@0.12//profiles/default'), false);
-  for (const line of ['token=abcdefghijklmnop', 'token=<secret>', 'a@example.com', '/home/alice/file', 'cat C:\\Users\\alice\\file', '~/nested/a@example.com', '~/nested/token=abcdefghijklmnop', '//server/share/private', 'cat //server/share/file', 'cat <//server/share/private', 'echo secret >//server/share/private', 'Run `cat //profiles/default`.', 'Run cat `//profiles/default`.']) assert.equal(refused(line), true, line);
-  for (const line of ['rounds/1/split/', 'npm test', '[guide](docs/guide.md)', 'C:/...', '~/.dev-harness', 'https://example.com/docs/guide', '`//profiles/default`']) assert.equal(refused(line), false, line);
+  for (const line of ['token=abcdefghijklmnop', 'token=<secret>', 'a@example.com', '/home/alice/file', 'cat C:\\Users\\alice\\file', '~/nested/a@example.com', '~/nested/token=abcdefghijklmnop', '//server/share/private', 'cat //server/share/file', 'cat <//server/share/private', 'echo secret >//server/share/private', 'cat |//server/share/private', '`//profiles/default`', 'Run `cat //profiles/default`.', 'Run cat `//profiles/default`.']) assert.equal(refused(line), true, line);
+  for (const line of ['rounds/1/split/', 'npm test', '[guide](docs/guide.md)', 'C:/...', '~/.dev-harness', 'https://example.com/docs/guide']) assert.equal(refused(line), false, line);
 });
 
 test('repository sources pass the copy rule at HEAD', () => {

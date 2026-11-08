@@ -225,7 +225,12 @@ export function validate(m) {
     if (!['suiteSeconds', 'fileSeconds'].includes(k)) fail(`testBudget.${k} is not a setting`);
     if (v !== null && !(typeof v === 'number' && v > 0)) fail(`testBudget.${k} must be a positive number or null`);
   }
+  if (m.checkLimitSeconds !== undefined && !(typeof m.checkLimitSeconds === 'number' && m.checkLimitSeconds > 0)) fail('checkLimitSeconds must be a positive number of seconds');
 }
+
+// The limit of each check, in seconds (DH-166): checkLimitSeconds when set, else 60 minutes or 15 times suiteSeconds when
+// that is larger. The gate applies the same rule when check-limit.json is absent.
+export const checkLimitSeconds = (m) => m.checkLimitSeconds ?? Math.max(3600, 15 * (m.testBudget?.suiteSeconds ?? 0));
 
 export const readProjectManifest = (dir) => readJson(path.join(dir, MANIFEST));
 export const writeProjectManifest = (dir, m) => writeJson(path.join(dir, MANIFEST), m);

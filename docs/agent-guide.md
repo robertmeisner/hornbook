@@ -22,20 +22,20 @@ Run `hb doctor` first. When it ends with a `Next steps` list, do every step mark
 3. Run the workflow the stage calls for with `hb run <workflow> --task <id> --as <host>:<name>`. A workflow runs its stages in order and stops at each gate. `hb-delivery` lists the stages in order, from refinement through owner acceptance.
 4. Receipts are the files under `receipts/<id>/` on the `hb/backlog` ledger, which this project sees as `backlog/`. Each run's artifacts are in its folder under `artifacts/runs/<run-id>/` in the project's Archon workspace, and `hb ui` shows every run with its nodes. Read them there; do not edit them.
 5. A refused command names the missing gate, such as a check that has not passed or a review that has not been recorded. Supply that gate and run the command again. Never work around a refusal: do not edit receipts, write to `backlog/` or `.harness/` by hand, or reach the same stage by another route.
-6. Generated paths are not yours to edit: `.claude/skills/hb-*`, `.agents/skills/hb-*`, `.archon/workflows/harness`, `.harness/`, `harness.lock.json`. Change the component source and build a new release instead.
+6. Generated paths are not yours to edit: `.claude/skills/hb-*`, `.agents/skills/hb-*`, `.archon/workflows/harness`, `.harness/`, `harness.lock.json`. Change only the project's own component source and build a new release instead.
 7. Use the other harness skills when their work applies: `hb-delivery` for backlog work, `hb-testing` when you write or review tests, and `hb-archon` when you create, change or validate workflows. This guide does not repeat them.
 
 ## Improving the harness
 
 There are two routes. Use the local route first; use the upstream route when the fix belongs in the harness itself and every project should get it.
 
-**Local route.** Make the change through a normal project task: change a component (its workflows, grooming rules or skills), an override, or the policy in `harness.json`, and record the reasoning in the task. Then build a candidate with `hb build --bump patch`, check it with `hb validate .harness/build/<release-id>`, and install and activate it with `hb install .harness/build/<release-id>` and `hb activate <release-id>`. `hb upgrade` does the build, validation and activation in one step. Activate only when no workflow run is in progress. After activation, run `hb doctor` and a short workflow run to confirm the change works.
+**Local route.** Make the change through a normal project task: change the project's own components, workflows or skills, or the policy in `harness.json`, and record the reasoning in the task. Then build a candidate with `hb build --bump patch`, check it with `hb validate .harness/build/<release-id>`, and install and activate it with `hb install .harness/build/<release-id>` and `hb activate <release-id>`. `hb upgrade` does the build, validation and activation in one step. Activate only when no workflow run is in progress. After activation, run `hb doctor` and a short workflow run to confirm the change works.
 
 **Upstream route.** The builder version is in the map above. The `release.json` field `builder` holds that builder's fingerprint and revision, and the report should cite the builder version and both of those. The public repository is not published yet, so the upstream route ends with the report until it is:
 - Write a short report: what happened, the command that refused or the run that blocked, the release id, the run id and its receipts, and the proposed fix with its root cause in the upstream source and a minimal reproduction.
 - Once the public repository exists, open a GitHub issue or pull request following its `CONTRIBUTING` file. Keep the proposal small, and do not mention this project's workarounds.
 - Show the project's owner the exact text and patch before anything is published under their account. Publishing is their decision.
-- While the fix is pending, a local override may bridge the gap. Mark it temporary in the task notes, and remove it once a release with the upstream fix is active.
+- While the fix is pending, a temporary workaround in the project's own components may bridge the gap. Mark it temporary in the task notes, and remove it once a release with the upstream fix is active.
 
 ## When something refuses or blocks
 

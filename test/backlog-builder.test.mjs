@@ -75,6 +75,7 @@ test('builds refuse duplicate grooming rule ids and a second component writing t
   await assert.rejects(buildRelease(builder({ r: { kind: 'backlog-rules', source: { type: 'local', path: rulesDir } } }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /grooming rule stale/);
   const wf = { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-selftest'] };
   await assert.rejects(buildRelease(builder({ workflows: wf, again: wf }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /already provided by another workflows component/);
+  await assert.rejects(buildRelease(builder({ workflows: wf, again: wf }), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) }), /again: \.shared[\\/][^:]+ is already provided by another workflows component; choose another path for the new component/);
 });
 
 test('a built release ships harness-adjudicate with its gates', async () => {
@@ -266,13 +267,60 @@ ${deps}    hb_rounds:
   assert.equal(deps(none, 'right-r3'), 'cycle-check-r2');
 });
 
+test('hb_rounds guard_bash and continue_after add the guard and the previous round dependency', () => {
+  const src = `name: w
+nodes:
+  - id: a # hb:gate
+    bash: echo a
+  - id: cycle
+    hb_rounds:
+      max: 2
+      until_bash: test -f ok
+      guard_bash: test -f guard
+      continue_after: cont
+      nodes:
+        - id: left
+          prompt: l
+        - id: cont
+          depends_on: [left]
+          prompt: c
+  - id: final # hb:gate
+    depends_on: [cycle]
+    trigger_rule: all_done
+    bash: echo done
+`;
+  const out = expandRounds(src, 'w.yaml');
+  const deps = (id) => out.match(new RegExp(`^  - id: ${id}\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
+  assert.equal(deps('left-r2'), 'cycle-check-r1, cont-r1');
+  assert.equal(deps('cycle-check-r1'), 'cont-r1');
+  assert.equal(deps('cycle-check-r2'), 'cont-r2, cycle-check-r1');
+  assert.match(out, /- id: cycle-check-r1\n    depends_on: \[cont-r1\]\n    trigger_rule: all_done\n    bash: \|\n      if ! test -f guard; then echo failed; exit 1; fi\n      if test -f ok; then echo settled; else echo open; fi\n/);
+  assert.match(out, /- id: cycle\n[^]*?    bash: \|\n      if ! test -f guard; then echo "cycle stopped: a round failed"; exit 1; fi\n      if test -f ok; then echo "cycle settled"; else echo "cycle reached its limit of 2 rounds without settling"; exit 1; fi\n/);
+  assert.throws(() => expandRounds(src.replace(/^      guard_bash: .*\n/m, ''), 'w.yaml'), /^Error: w\.yaml: cycle: hb_rounds needs both guard_bash and continue_after$/);
+  assert.throws(() => expandRounds(src.replace(/^      continue_after: .*\n/m, ''), 'w.yaml'), /^Error: w\.yaml: cycle: hb_rounds needs both guard_bash and continue_after$/);
+  assert.throws(() => expandRounds(src.replace('continue_after: cont', 'continue_after: nope'), 'w.yaml'), /^Error: w\.yaml: cycle: continue_after names no inner node: nope$/);
+});
+
 test('hb_rounds: the real task and groom workflows chain later rounds to the loop dependency', () => {
   const expand = (w) => expandRounds(fs.readFileSync(path.join(components('workflows'), w, `${w}.yaml`), 'utf8').replace(/\r\n/g, '\n'), `${w}.yaml`);
   const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
   const task = expand('harness-task');
   assert.equal(deps(task, 'review-head-r1'), 'verify');
-  assert.equal(deps(task, 'review-head-r2'), 'review-cycle-check-r1, verify');
-  assert.equal(deps(task, 'review-head-r3'), 'review-cycle-check-r2, verify');
+  assert.equal(deps(task, 'review-head-r2'), 'review-cycle-check-r1, fix-check-r1, verify');
+  assert.equal(deps(task, 'review-head-r3'), 'review-cycle-check-r2, fix-check-r2, verify');
+  const block = (id) => {
+    const lines = task.split('\n');
+    const i = lines.findIndex((l) => l === `  - id: ${id}` || l.startsWith(`  - id: ${id} `));
+    if (i < 0) return '';
+    let j = i + 1;
+    while (j < lines.length && !/^  - id: /.test(lines[j])) j++;
+    return lines.slice(i, j).join('\n');
+  };
+  for (const r of [1, 2, 3]) {
+    assert.match(block(`review-cycle-check-r${r}`), /rounds-ok "\$ARTIFACTS_DIR"; then echo failed; exit 1; fi\n      if node .archon\/workflows\/harness\/\.shared\/gate\.mjs approved "\$ARTIFACTS_DIR"; then echo settled; else echo open; fi/);
+  }
+  assert.match(block('review-cycle'), /rounds-ok "\$ARTIFACTS_DIR"; then echo "review-cycle stopped: a round failed"; exit 1; fi\n      if node .archon\/workflows\/harness\/\.shared\/gate\.mjs approved "\$ARTIFACTS_DIR"; then echo "review-cycle settled"; else echo "review-cycle reached its limit of 3 rounds without settling"; exit 1; fi/);
+  assert.match(block('final-gate'), /commits "\$ARTIFACTS_DIR"\n[^]*rounds-ok "\$ARTIFACTS_DIR"\n[^]*checks "\$ARTIFACTS_DIR" final-gate/);
   assert.deepEqual(checkGateRules('harness-task.yaml', task), ['provenance', 'design-gate', 'verify', 'final-gate']);
   const groom = expand('harness-groom');
   assert.equal(deps(groom, 'draft-r1'), 'load');

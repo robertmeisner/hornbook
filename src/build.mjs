@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { LOCK, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
+import { LOCK, checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels } from './models.mjs';
@@ -118,6 +118,8 @@ export function checkGateRules(name, yaml) {
 // visible rounds: <id>-r1..rN, a <cycle>-check-rN after each round, and a final <cycle> node that fails at the limit.
 // The first nodes of round 1 take the loop's own depends_on; those of later rounds take the previous check and then the
 // loop's depends_on, so a failed or skipped dependency of the loop skips every round, not just round 1.
+// With guard_bash and continue_after (both or neither), later rounds also wait on the previous round's
+// continue_after node, and each check and the final node fail at once when the guard fails.
 // {{round}} in an inner node becomes its round number, so gate calls name their round instead of counting folders.
 export function expandRounds(text, name) {
   const lines = text.split('\n');
@@ -136,6 +138,9 @@ export function expandRounds(text, name) {
     const body = block.slice(at + 1);
     const max = Number(body.find((l) => /^      max: /.test(l))?.split(':')[1]);
     const until = body.find((l) => /^      until_bash: /.test(l))?.replace(/^      until_bash: /, '');
+    const key = (k) => body.find((l) => new RegExp(`^      ${k}: `).test(l))?.replace(new RegExp(`^      ${k}: `), '').trim();
+    const guard = key('guard_bash');
+    const cont = key('continue_after');
     const nodesAt = body.findIndex((l) => /^      nodes:\s*$/.test(l));
     if (!Number.isInteger(max) || max < 1 || !until || nodesAt < 0) throw new Error(`${name}: ${cycle}: hb_rounds needs max, until_bash and nodes`);
     // Inner nodes, shifted from 8 to 2 spaces.
@@ -149,6 +154,8 @@ export function expandRounds(text, name) {
       else inner.at(-1).lines.push(shifted);
     }
     const ids = inner.map((n) => n.id);
+    if (Boolean(guard) !== Boolean(cont)) throw new Error(`${name}: ${cycle}: hb_rounds needs both guard_bash and continue_after`);
+    if (cont && !ids.includes(cont)) throw new Error(`${name}: ${cycle}: continue_after names no inner node: ${cont}`);
     // Inner nodes exist once per round, so nothing outside the loop may name them.
     const outside = [...lines.slice(0, i), ...lines.slice(end)].join('\n');
     for (const id of ids) if (new RegExp(`\\$${id}\\.output|depends_on: \\[[^\\]]*(?<![\\w-])${id}(?![\\w-])`).test(outside)) throw new Error(`${name}: ${id} is inside ${cycle}; outside nodes may only depend on ${cycle}`);
@@ -170,7 +177,7 @@ export function expandRounds(text, name) {
       out.push(`  # ${cycle}: round ${r} of ${max}`);
       for (const n of inner) {
         if (n.root && r > 1 && n.lines.some((l) => /^    when:/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: the first node of a round cannot use when`);
-        const deps = (n.root ? (r === 1 ? outer : [`${cycle}-check-r${r - 1}`, ...outer]) : n.deps.map((d) => (ids.includes(d) ? `${d}-r${r}` : d))).join(', ');
+        const deps = (n.root ? (r === 1 ? outer : [`${cycle}-check-r${r - 1}`, ...(cont ? [`${cont}-r${r - 1}`] : []), ...outer]) : n.deps.map((d) => (ids.includes(d) ? `${d}-r${r}` : d))).join(', ');
         // hb_resume: previous continues the same node's previous round; round 1 starts fresh.
         const lines = n.resume === undefined ? n.lines : n.lines.with(n.resume, r === 1 ? '    context: fresh' : `    context: { resume: ${n.id}-r${r - 1} }`);
         const body2 = lines.slice(1).filter((l) => !/^    depends_on: \[/.test(l)).map((l) => ref(l, r).replace(/\{\{round\}\}/g, String(r)));
@@ -180,9 +187,11 @@ export function expandRounds(text, name) {
         out.push(...body2);
       }
       out.push(`  - id: ${cycle}-check-r${r}`, `    depends_on: [${[...leaves.map((l) => `${l}-r${r}`), ...(r > 1 ? [`${cycle}-check-r${r - 1}`] : [])].join(', ')}]`,
-        '    trigger_rule: all_done', '    bash: |', `      if ${until}; then echo settled; else echo open; fi`, '');
+        '    trigger_rule: all_done', '    bash: |', ...(guard ? [`      if ! ${guard}; then echo failed; exit 1; fi`] : []),
+        `      if ${until}; then echo settled; else echo open; fi`, '');
     }
     out.push(`  - id: ${cycle}`, `    depends_on: [${cycle}-check-r${max}]`, '    trigger_rule: all_done', '    bash: |',
+      ...(guard ? [`      if ! ${guard}; then echo "${cycle} stopped: a round failed"; exit 1; fi`] : []),
       `      if ${until}; then echo "${cycle} settled"; else echo "${cycle} reached its limit of ${max} rounds without settling"; exit 1; fi`, '');
     i = end;
   }
@@ -443,7 +452,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
     } else if (c.kind === 'workflows') {
       // A second workflows component may add workflows but not silently replace one.
       for (const f of content.files) {
-        if (exists(path.join(tmp, 'archon/harness', f))) throw new Error(`${cid}: ${f} is already provided by another workflows component; remove or override that component instead`);
+        if (exists(path.join(tmp, 'archon/harness', f))) throw new Error(`${cid}: ${f} is already provided by another workflows component; choose another path for the new component`);
       }
       copyComponent(content, path.join(tmp, 'archon/harness'));
       workflows = { ...c, shared: { ...workflows?.shared, ...c.shared } };
@@ -507,6 +516,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
     writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), manifest.checks ?? {});
     writeJson(path.join(tmp, 'archon/harness/.shared/affected.json'), manifest.affected ?? null);
     writeJson(path.join(tmp, 'archon/harness/.shared/test-budget.json'), manifest.testBudget ?? {});
+    writeJson(path.join(tmp, 'archon/harness/.shared/check-limit.json'), { seconds: checkLimitSeconds(manifest) });
     writeJson(path.join(tmp, 'archon/harness/.shared/identity.json'), {
       release: id, lockFingerprint: lock.fingerprint, provider: manifest.archon.provider,
       model: manifest.archon.model, effort: manifest.archon.effort, ...(modelSource && { modelSource }),

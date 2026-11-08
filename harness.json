@@ -26,5 +26,6 @@
   "jev": true,
   "limits": {
     "dayTokens": 2500000000
-  }
+  },
+  "implementMaxTries": 7
 }

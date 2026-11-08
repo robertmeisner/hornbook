@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { lockFingerprint, resolveComponent } from './resolve.mjs';
 import { parseGitRef } from './manifest.mjs';
 import { GUIDE_DIR } from './guide.mjs';
+import { pathToFileURL } from 'node:url';
 
 const execFileAsync = (command, args, options) => new Promise((resolve, reject) => {
   const child = spawn(command, args, { ...options, windowsHide: true });
@@ -67,6 +68,52 @@ async function verifyRemotePins(manifest, lock, env) {
         throw new Error(`sandbox: checksum mismatch for ${id} ${name}`);
       }
     }
+  }
+}
+
+async function rebuildCandidate({ root, source, parentProject, manifest, release, lock, env }) {
+  const mirror = path.join(root, 'scratch');
+  const mapped = file => path.join(mirror, path.resolve(file).slice(path.parse(path.resolve(file)).root.length));
+  const copied = new Set();
+  async function copyLayer(file) {
+    file = path.resolve(file);
+    if (copied.has(file)) return;
+    copied.add(file);
+    const raw = JSON.parse(await fs.readFile(file, 'utf8'));
+    const dest = mapped(file);
+    await fs.mkdir(path.dirname(dest), { recursive: true });
+    await fs.copyFile(file, dest);
+    if (raw.extends && !raw.extends.startsWith('hb:') && !raw.extends.startsWith('git:')) {
+      if (path.isAbsolute(raw.extends)) throw new Error('sandbox: absolute manifest layer cannot be copied safely');
+      let base = path.resolve(path.dirname(file), raw.extends);
+      if ((await fs.stat(base)).isDirectory()) base = path.join(base, 'harness.json');
+      await copyLayer(base);
+    }
+  }
+  await copyLayer(path.join(parentProject, 'harness.json'));
+  for (const component of Object.values(manifest.components)) {
+    if (component.source.type !== 'local') continue;
+    if (path.isAbsolute(component.source.path)) throw new Error('sandbox: absolute local component cannot be copied safely');
+    const from = path.resolve(component.source.baseDir, component.source.path);
+    if (from === path.parse(from).root) throw new Error('sandbox: refusing to copy a filesystem root');
+    await fs.mkdir(path.dirname(mapped(from)), { recursive: true });
+    await fs.cp(from, mapped(from), { recursive: true });
+  }
+  const project = mapped(parentProject);
+  await fs.copyFile(path.join(parentProject, 'harness.lock.json'), path.join(project, 'harness.lock.json'));
+  try { await fs.copyFile(path.join(parentProject, 'workflow-models.yaml'), path.join(project, 'workflow-models.yaml')); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const moduleUrl = pathToFileURL(path.join(path.resolve(source), 'src/build.mjs')).href;
+  const output = path.join(root, 'scratch-build');
+  const script = `import { buildRelease } from ${JSON.stringify(moduleUrl)}; const result = await buildRelease(process.argv[1], { outDir: process.argv[2], recovery: true }); process.stdout.write(JSON.stringify(result))`;
+  let result;
+  try {
+    result = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', script, project, output], { env })).stdout);
+  } catch (error) { throw new Error(`sandbox: candidate scratch rebuild failed: ${error.message}`, { cause: error }); }
+  const rebuilt = JSON.parse(await fs.readFile(path.join(result.dir, 'release.json'), 'utf8'));
+  const rebuiltLock = JSON.parse(await fs.readFile(path.join(result.dir, 'harness.lock.json'), 'utf8'));
+  if (!isDeepStrictEqual(rebuiltLock, lock) || !isDeepStrictEqual(rebuilt, release)) {
+    throw new Error('sandbox: candidate scratch rebuild metadata or lock mismatch');
   }
 }
 
@@ -160,6 +207,7 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     if (!selected || !['claude', 'codex'].includes(arm) || selected.actors?.[arm] !== `${arm}:shop-arm`) {
       throw new Error('sandbox: unknown scenario or arm');
     }
+    await rebuildCandidate({ root, source, parentProject, manifest, release, lock, env });
     throw new Error('sandbox: candidate rebuild, derivation and ledger seeding are not implemented');
   } catch (error) {
     try { await fs.rm(root, { recursive: true, force: true }); }

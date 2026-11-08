@@ -67,9 +67,14 @@ test('wrapped front matter preserves values and rejects ambiguous scalars', () =
   assert.equal(meta.environment, 'alpha beta\n');
   assert.equal(meta.permissions, 'alpha beta');
   assert.deepEqual(parseTask(renderTask(meta, {})).meta, meta);
-  for (const value of ['>+', '>2', '>\n  alpha\n\n  beta', '>\n  alpha\n    beta', '>\n  # comment', '>\n  a: b', '>\n  a # b', 'a\n  b\n\n  c', 'a\n  b\n    c', 'a\n  b # c', 'a: b\n  c', 'a\n  # comment', 'a\n  b: c', '>-0']) {
+  for (const value of ['>+', '>2', '>\n  alpha\n\n  beta', '>\n  alpha\n    beta', '>\n  # comment', 'a\n  b\n\n  c', 'a\n  b\n    c', 'a\n  b # c', 'a: b\n  c', 'a\n  # comment', 'a\n  b: c', '>-0']) {
     assert.throws(() => read(`title: ${value}`), value);
   }
+});
+
+test('a folded line may hold a colon or a hash mid-line, as valid YAML and existing ledger tasks do', () => {
+  assert.equal(parseTask("---\ntitle: >\n  a: b\n---\n").meta.title, 'a: b\n');
+  assert.equal(parseTask("---\ntitle: >\n  a # b\n---\n").meta.title, 'a # b\n');
 });
 
 test('multiline scalar lines ending in a colon are rejected', () => {

@@ -276,7 +276,7 @@ function namedBy(file, text, files) {
       if (c === '/' && text[i] === '/') { i++; while (i < text.length && text[i] !== '\n') i++; }
       else if (c === '/' && text[i] === '*') { i++; while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++; i += 2; }
       // shortcut: other slash ambiguities require a parser to distinguish division from regex statements.
-      else if (c === '/' && (regexAfterControl || /(?:^|[=(:,!&|?;{}\[+*%~<>^-]|\b(?:return|throw|case|yield|await|typeof|void|delete|in|of))\s*$/.test(text.slice(0, i - 1)))) {
+      else if (c === '/' && (regexAfterControl || /(?:^|[=(:,!&|?;{}\[+*%~<>^-]|\b(?:return|throw|case|yield|await|typeof|void|delete|in|of|else))\s*$/.test(text.slice(0, i - 1)))) {
         let inClass = false;
         while (i < text.length) {
           const ch = text[i++];

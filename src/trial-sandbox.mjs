@@ -70,6 +70,16 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
         throw new Error(`sandbox: local component ${id} does not match candidate lock`);
       }
     }
+    let scenarios;
+    try { scenarios = JSON.parse(await fs.readFile(path.join(fixture, 'scenarios.json'), 'utf8')); }
+    catch (error) { throw new Error(`sandbox: cannot read fixture scenarios: ${error.message}`); }
+    if (scenarios.version !== 3 || !Array.isArray(scenarios.scenarios)) {
+      throw new Error('sandbox: unsupported fixture scenarios');
+    }
+    const selected = scenarios.scenarios.find(entry => entry.id === scenario);
+    if (!selected || !['claude', 'codex'].includes(arm) || selected.actors?.[arm] !== `${arm}:shop-arm`) {
+      throw new Error('sandbox: unknown scenario or arm');
+    }
     throw new Error('sandbox: candidate rebuild, derivation and ledger seeding are not implemented');
   } catch (error) {
     try { await fs.rm(root, { recursive: true, force: true }); }

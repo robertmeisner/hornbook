@@ -108,3 +108,30 @@ function checkBrokenTargets(p) {
     git(p.project, 'worktree', 'remove', '--force', wt);
   }
 }
+
+test('a broken target stops the production integration before merge and host checks', async () => {
+  const p = await fixture();
+  fs.rmSync(path.join(p.project, '.harness/ledger.json'));
+  git(p.project, 'add', '-A');
+  git(p.project, 'commit', '-qm', 'missing activation');
+  git(p.project, 'push', '-q', 'origin', 'main');
+  const broken = git(p.project, 'rev-parse', 'HEAD');
+  const ledger = git(p.remote, 'rev-parse', 'refs/heads/hb/backlog');
+  await assert.rejects(runWorkflow(p.project, 'harness-integrate', '', { task: 'DH-1', actor: 'claude:coord', signals: { on() {}, off() {} }, pollMs: 600000 }), (error) => {
+    assert.equal(error.code, 'run-failed');
+    assert.match(error.message, /gate provenance is failed; gate candidate is skipped; gate final-gate is skipped/);
+    return true;
+  });
+  const dir = path.join(p.project, '.harness/integration');
+  const journal = readJson(path.join(dir, fs.readdirSync(dir).find((name) => name.endsWith('.json'))));
+  assert.equal(journal.refusal.code, 'run-failed');
+  assert.equal(journal.candidate, null);
+  assert.deepEqual(journal.hostChecks, []);
+  assert.equal(journal.receipt, null);
+  assert.equal(git(p.remote, 'rev-parse', 'refs/heads/hb/backlog'), ledger);
+  const worktree = git(p.project, 'worktree', 'list', '--porcelain').split('\n').find((line) => line.startsWith('worktree ') && line.includes('worktrees'));
+  assert.ok(worktree);
+  assert.equal(git(worktree.slice('worktree '.length), 'rev-parse', 'HEAD'), broken);
+  assert.equal(git(p.remote, 'rev-parse', 'refs/heads/main'), broken);
+  assert.equal(git(p.project, 'for-each-ref', '--format=%(refname)', 'refs/hb/integrate'), '');
+});

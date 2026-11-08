@@ -40,6 +40,10 @@ test('approval is bound to the hook path, command, and Codex home', () => {
   const config = path.join(codexHome, 'config.toml');
   const write = (k, h) => fs.writeFileSync(config, `[hooks.state.${JSON.stringify(k)}]\ntrusted_hash = "${h}"\n`);
   write(key, hash);
+  const oldPath = process.env.PATH;
+  process.env.PATH = '';
+  try { assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)'); }
+  finally { if (oldPath === undefined) delete process.env.PATH; else process.env.PATH = oldPath; }
   assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)');
   write(key + 'other', hash);
   assert.equal(codexHookStatus(project, entries, env), 'project hook (needs /hooks trust)');

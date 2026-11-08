@@ -11,7 +11,7 @@ try { additionalContext = readFileSync(join(root, 'policy.md'), 'utf8'); } catch
 function summary() {
   const project = process.env.CLAUDE_PROJECT_DIR || process.cwd();
   const script = join(project, '.harness/bin/task.mjs');
-  if (process.env.HB_READONLY || !existsSync(script)) return null;
+  if (process.env.HB_READONLY !== undefined || !existsSync(script)) return null;
   const res = spawnSync(process.execPath, [script, 'brief', '--no-fetch', '--short'], { cwd: project, encoding: 'utf8', timeout: 8000, windowsHide: true });
   if (res.status === 0) {
     const lines = String(res.stdout ?? '').split('\n').filter((line) => line.trim()).slice(0, 25);

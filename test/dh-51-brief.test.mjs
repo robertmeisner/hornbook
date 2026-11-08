@@ -583,8 +583,9 @@ describe('hb brief: the session start hook and the printed rules', () => {
     return path.join(root, 'hooks/session-start.mjs');
   };
   const runHook = (script, project, env = {}) => {
+    const { HB_READONLY: ignored, ...baseEnv } = process.env;
     const res = spawnSync(process.execPath, [script], {
-      encoding: 'utf8', windowsHide: true, env: { ...process.env, CLAUDE_PROJECT_DIR: project, HB_READONLY: '', ...env },
+      encoding: 'utf8', windowsHide: true, env: { ...baseEnv, CLAUDE_PROJECT_DIR: project, ...env },
     });
     assert.equal(res.status, 0, res.stderr);
     return JSON.parse(res.stdout).hookSpecificOutput.additionalContext;
@@ -635,6 +636,7 @@ describe('hb brief: the session start hook and the printed rules', () => {
   test('a read-only session and a project without the script get the policy alone', () => {
     const { project } = fixtures.ready();
     assert.equal(runHook(hookScript(), project, { HB_READONLY: '1' }), 'POLICY TEXT');
+    assert.equal(runHook(hookScript(), project, { HB_READONLY: '' }), 'POLICY TEXT');
     assert.equal(runHook(hookScript(), tmp()), 'POLICY TEXT');
   });
 

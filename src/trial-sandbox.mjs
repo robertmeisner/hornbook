@@ -225,7 +225,8 @@ async function prepareProject({ root, source, fixture, manifest, lock, parentPro
  * Prepare one trial participant. Capture evidence outside root before awaiting
  * cleanupSandbox. Candidate must be a release directory; source must be the
  * matching builder checkout. Returns root, project, origin, isolated env, and
- * parent and derived identities; live trial integration remains unverified.
+ * parent and derived identities. SHOP-5 uses an IDEA migration receipt before
+ * real gates; live trial integration remains unverified.
  */
 export async function setupSandbox({ candidate, source, fixture, scenario, arm, tempRoot } = {}) {
   for (const [name, value] of Object.entries({ candidate, source, fixture, scenario, arm })) {

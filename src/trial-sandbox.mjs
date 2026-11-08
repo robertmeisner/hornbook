@@ -71,7 +71,7 @@ async function verifyRemotePins(manifest, lock, env) {
   }
 }
 
-async function rebuildCandidate({ root, source, parentProject, manifest, release, lock, env }) {
+async function rebuildCandidate({ root, source, parentProject, candidate, manifest, release, lock, env }) {
   const mirror = path.join(root, 'scratch');
   const mapped = file => path.join(mirror, path.resolve(file).slice(path.parse(path.resolve(file)).root.length));
   const copied = new Set();
@@ -114,7 +114,9 @@ async function rebuildCandidate({ root, source, parentProject, manifest, release
   const rebuiltLock = JSON.parse(await fs.readFile(path.join(result.dir, 'harness.lock.json'), 'utf8'));
   const builtInGuide = rebuilt.skills?.['hb-guide'] && !rebuilt.skills['hb-guide'].component;
   const files = walk(result.dir).filter(f => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR)));
-  if (treeHash(result.dir, files) !== rebuilt.content || !isDeepStrictEqual(rebuiltLock, lock) || !isDeepStrictEqual(rebuilt, release)) {
+  const guide = path.join(GUIDE_DIR, 'SKILL.md');
+  const guideMatches = !builtInGuide || (await fs.readFile(path.join(result.dir, guide), 'utf8')) === (await fs.readFile(path.join(candidate, guide), 'utf8'));
+  if (!guideMatches || treeHash(result.dir, files) !== rebuilt.content || !isDeepStrictEqual(rebuiltLock, lock) || !isDeepStrictEqual(rebuilt, release)) {
     throw new Error('sandbox: candidate scratch rebuild metadata or lock mismatch');
   }
 }
@@ -209,7 +211,7 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     if (!selected || !['claude', 'codex'].includes(arm) || selected.actors?.[arm] !== `${arm}:shop-arm`) {
       throw new Error('sandbox: unknown scenario or arm');
     }
-    await rebuildCandidate({ root, source, parentProject, manifest, release, lock, env });
+    await rebuildCandidate({ root, source, parentProject, candidate, manifest, release, lock, env });
     throw new Error('sandbox: candidate rebuild, derivation and ledger seeding are not implemented');
   } catch (error) {
     try { await fs.rm(root, { recursive: true, force: true }); }

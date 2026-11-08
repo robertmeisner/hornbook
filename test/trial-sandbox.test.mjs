@@ -109,6 +109,11 @@ test('external candidate uses the matching builder checkout manifest and lock', 
   await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /scratch rebuild metadata or lock mismatch/);
   delete release.tools.unhashed;
   await fs.writeFile(releaseFile, JSON.stringify(release));
+  const manifestFile = path.join(source, 'harness.json');
+  const manifest = JSON.parse(await fs.readFile(manifestFile, 'utf8'));
+  await fs.writeFile(manifestFile, JSON.stringify({ ...manifest, checks: { trial: 'false' } }));
+  await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /scratch rebuild metadata or lock mismatch/);
+  await fs.writeFile(manifestFile, JSON.stringify(manifest));
   const lockFile = path.join(source, 'harness.lock.json');
   const lock = JSON.parse(await fs.readFile(lockFile, 'utf8'));
   lock.name = 'different';

@@ -229,6 +229,15 @@ test('stub callbacks reject async and thenable results without counting later wo
   })), false);
   await Promise.resolve();
   assert.equal(continuationTree.result().spent, 0);
+  const output = path.join(TEST_TMP, 'thenable-handoff');
+  const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
+  const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
+  const row = runOfflineTrial({ output, scenarios: ['refine'], arms: ['codex'], maxUsd: 2, maxTurns: 2 }, { version: 3, scenarios: [{ id: 'refine' }] }, { rows: { 'refine:codex': { snapshots, actions: continuationTree.observations() } } }).rows[0];
+  assert.equal(row.complete, false);
+  assert.ok(row.reasons.includes('observation coverage lost'));
+  assert.ok(row.reasons.includes('termination not confirmed'));
+  assert.equal(row.usage.length, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(output, 'handoff.json'))).rows[0], row);
   for (const callback of [async () => {}, () => Promise.reject(new Error('rejected')), () => ({ get then() { throw new Error('getter'); } })]) {
     const tree = createStubTree({ usd: 2, turns: 2 });
     assert.equal(tree.launch({ id: 'p', kind: 'provider', provider: 'codex' }, callback), false);

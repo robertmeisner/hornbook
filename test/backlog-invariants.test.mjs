@@ -205,9 +205,15 @@ test('a rejected review with an accepted finding can be reviewed and accepted ag
   const review = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
   task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(dir, 'decision.json', { subject: 'code', dispositions: [{ receipt: review, finding: 'B1', disposition: 'accepted' }] })], { as: 'claude:coord' });
   task(project, ['reject', 'DH-1', '--to', 'REVIEW', '--reason', 'review again', '--channel', 'test'], { as: 'human:robert' });
+  const recover = (operations) => {
+    const attempted = [];
+    for (const [name, run] of operations) { attempted.push(name); run(); }
+    const state = status();
+    assert.equal(state.stage, 'VERIFY', JSON.stringify({ history: task(project, ['history', '--task', 'DH-1', '--json']).history, state, attempted }));
+  };
   const head = commitOnTaskBranch(project, 'DH-1');
-  task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(dir, 'recheck.json', { subject: 'code', head, findings: [], coverage: [{ receipt: review, finding: 'B1', result: 'resolved' }] })], { as: 'claude:reviewer' });
-  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(dir, 'new-review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
+  assert.throws(() => recover([['recheck', () => task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(dir, 'recheck.json', { subject: 'code', head, findings: [], coverage: [{ receipt: review, finding: 'B1', result: 'resolved' }] })], { as: 'claude:reviewer' })]]), /history.*state.*attempted.*recheck/s);
+  recover([['review', () => task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(dir, 'new-review.json', { base, head, findings: [] })], { as: 'claude:reviewer' })]]);
   assert.equal(status().stage, 'VERIFY');
   git(project, 'checkout', '-q', 'main');
   git(project, 'merge', '-q', '--squash', 'origin/hb/task/DH-1');

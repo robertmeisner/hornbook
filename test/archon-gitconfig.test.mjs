@@ -148,13 +148,21 @@ describe('the harness file', () => {
     const c = setup({ 'home/.gitconfig': '[user]\n\tname = A\n' });
     const harness = harnessPath(personalSources(c.env), c.env);
     // A writer prints ready, then appends one ok or fail line per add to its own progress file. The test reads those files:
-    // its own callbacks cannot run while a synchronous rewrite holds the thread.
+    // its own callbacks cannot run while a synchronous rewrite holds the thread. While the test's turn file names a
+    // rewrite, each writer makes one add during it and then waits for the next, so three writers that take Git's lock
+    // in turn cannot keep it from the rewrite for its ten-second wait under load (a lock refusal, not a lost add).
     const WRITER = `const fs = require('fs'); const { spawnSync } = require('node:child_process');
-const [file, tag, stop, progress] = process.argv.slice(1);
+const [file, tag, stop, progress, turn] = process.argv.slice(1);
 const log = (line) => fs.appendFileSync(progress, line + '\\n');
+const cell = new Int32Array(new SharedArrayBuffer(4));
+const rewrite = () => { try { return fs.readFileSync(turn, 'utf8'); } catch { return null; } };
+let addedIn = null;
 console.log('ready');
-for (let i = 0; i < 500 && !fs.existsSync(stop); i++) {
-  const value = tag + '-' + i;
+for (let i = 0; i < 500 && !fs.existsSync(stop);) {
+  const now = rewrite();
+  if (now !== null && now === addedIn) { Atomics.wait(cell, 0, 0, 5); continue; }
+  addedIn = now;
+  const value = tag + '-' + i++;
   const r = spawnSync('git', ['config', '--file', file, '--add', 'safe.directory', value], { windowsHide: true });
   log((r.status === 0 ? 'ok ' : 'fail ') + value);
 }
@@ -162,25 +170,29 @@ log('done');`;
     const progressLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : []);
     // The writers add until the stop file exists, so none can finish before the test is done with the rewrites.
     const stop = path.join(c.dir, 'stop');
+    const turn = path.join(c.dir, 'turn');
     const writers = ['w0', 'w1', 'w2'].map((tag) => {
       const progress = path.join(c.dir, `progress-${tag}.log`);
-      const child = spawn(process.execPath, ['-e', WRITER, harness, tag, stop, progress], { env: c.env, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+      const child = spawn(process.execPath, ['-e', WRITER, harness, tag, stop, progress, turn], { env: c.env, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
       return { progress, ready: new Promise((resolve) => child.stdout.once('data', resolve)), exited: new Promise((resolve) => child.on('close', resolve)) };
     });
     await Promise.all(writers.map((w) => w.ready));
     const attempts = () => writers.map((w) => progressLines(w.progress).filter((l) => /^(ok|fail) /.test(l)).length);
     const before = attempts();
     // Each rewrite changes the include sections (the XDG file comes and goes), so each one is a real rewrite. The loop runs
-    // until every writer has added during the rewrites, with a cap that fails the test instead of looping on.
+    // until every writer has added during the rewrites, with a cap that fails the test instead of looping on. The cap is
+    // time on a monotonic clock, not a count of rewrites, which a loaded machine can finish before a writer is scheduled.
     let rewrites = 0;
+    const cap = performance.now() + 60000;
     try {
-      for (; rewrites < 200 && (rewrites < 2 || attempts().some((n, i) => n === before[i])); rewrites++) {
+      for (; performance.now() < cap && (rewrites < 2 || attempts().some((n, i) => n === before[i])); rewrites++) {
         if (rewrites % 2 === 0) {
           fs.mkdirSync(path.dirname(c.xdgConfig), { recursive: true });
           fs.writeFileSync(c.xdgConfig, '[core]\n\teditor = x\n');
         } else {
           fs.rmSync(c.xdgConfig, { force: true });
         }
+        fs.writeFileSync(turn, String(rewrites));
         harnessGitConfig(c.env);
       }
     } finally {

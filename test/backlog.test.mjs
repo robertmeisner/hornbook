@@ -67,7 +67,7 @@ test('wrapped front matter preserves values and rejects ambiguous scalars', () =
   assert.equal(meta.environment, 'alpha beta\n');
   assert.equal(meta.permissions, 'alpha beta');
   assert.deepEqual(parseTask(renderTask(meta, {})).meta, meta);
-  for (const value of ['>+', '>2', '>\n  alpha\n\n  beta', '>\n  alpha\n    beta', '>\n  # comment', '>\n  a: b', '>\n  a # b', 'a\n  b\n\n  c', 'a\n  b\n    c', 'a\n  b # c']) {
+  for (const value of ['>+', '>2', '>\n  alpha\n\n  beta', '>\n  alpha\n    beta', '>\n  # comment', '>\n  a: b', '>\n  a # b', 'a\n  b\n\n  c', 'a\n  b\n    c', 'a\n  b # c', 'a: b\n  c', 'a\n  # comment', 'a\n  b: c', '>-0']) {
     assert.throws(() => read(`title: ${value}`), value);
   }
 });

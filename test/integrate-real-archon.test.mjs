@@ -1,5 +1,5 @@
 // The run invocation of harness-integrate against the real Archon binary, in a throwaway repository with a local bare
-// origin. Opt-in: set HB_TEST_REAL_ARCHON to the Archon executable; the default suite skips it. It shows only how
+// origin. Uses the pinned cached Archon, or HB_TEST_REAL_ARCHON when set. It shows only how
 // Archon 0.13.2 cuts a worktree for the flags hb passes, not provider execution or authority over a real target.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -8,7 +8,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 
-const archon = process.env.HB_TEST_REAL_ARCHON;
+const pin = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../harness.lock.json'), 'utf8')).components.archon;
+const archon = process.env.HB_TEST_REAL_ARCHON ?? path.join(process.env.HB_TEST_REAL_HOME, '.dev-harness/tools/archon', pin.version, pin.assets[`${process.platform}-${process.arch}`].name);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 
 // A one-node bash workflow that prints HEAD, a bare origin with main, and a local-only branch one commit behind it.
@@ -41,7 +42,7 @@ const worktreeOf = (proj, branch) => {
   return blocks.find((b) => b.includes(`branch refs/heads/${branch}`))?.match(/^worktree (.+)$/m)?.[1]?.trim() ?? null;
 };
 
-test('real Archon cuts the run worktree at --from, and refuses a --base that origin does not have', { skip: !archon && 'set HB_TEST_REAL_ARCHON to the Archon binary' }, () => {
+test('real Archon cuts the run worktree at --from, and refuses a --base that origin does not have', () => {
   const { proj, one, two } = project();
   // The invocation hb uses: --base names the integration branch (on origin), --from the per-launch base (local only).
   const ok = spawnSync(archon, ['workflow', 'run', 'probe', '--branch', 'probe-from', '--base', 'main', '--from', 'local-base', 'probe'], { cwd: proj, encoding: 'utf8', timeout: 240000, windowsHide: true });

@@ -149,8 +149,10 @@ function toRecordOf({ project, listing, listErr, backlog, client }) {
       const ref = `refs/remotes/origin/hb/task/${n.id}`;
       if (!git(project, 'rev-parse', '--verify', '--quiet', ref).ok) {
         out.push({ kind: 'task-run', task: n.id, run: passed.run, head: passed.head, note: `hb/task/${n.id} missing on origin` });
-      } else if (git(project, 'merge-base', '--is-ancestor', passed.head, ref).status === 1) {
-        out.push({ kind: 'task-run', task: n.id, run: passed.run, head: passed.head, note: `not on hb/task/${n.id}` });
+      } else {
+        const comparison = git(project, 'merge-base', '--is-ancestor', passed.head, ref);
+        if (comparison.status === 1) out.push({ kind: 'task-run', task: n.id, run: passed.run, head: passed.head, note: `not on hb/task/${n.id}` });
+        else if (!comparison.ok) unavailable.push(`task-run ${passed.run}: cannot compare head with ${ref}: ${firstLine(comparison.stderr)}`);
       }
     }
   }
@@ -171,10 +173,11 @@ function staleOf(project, backlog, active) {
       continue;
     }
     const shown = git(project, 'show', `${ref}:.harness/ledger.json`);
-    if (!shown.ok) continue;
     let release = null;
-    try { release = JSON.parse(shown.stdout).release ?? null; } catch { continue; }
-    if (release && release !== active) out.push({ task: claim.task, branch, release, active: active ?? null, note: 'hb run harness-task prints the fix' });
+    if (shown.ok) {
+      try { release = JSON.parse(shown.stdout)?.release ?? null; } catch { /* unreadable ledger */ }
+    }
+    if (!release || release !== active) out.push({ task: claim.task, branch, release, active: active ?? null, note: 'hb run harness-task prints the fix' });
   }
   return out;
 }

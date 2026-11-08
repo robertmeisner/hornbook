@@ -722,3 +722,18 @@ test('an unreadable adjudication is reported while other runs remain visible', (
   assert.match(briefText(result), /unavailable: adjudication run-broken: detail unavailable/);
   assert.match(briefText(result), /run-task harness-task/);
 });
+
+
+test('unreadable task branch facts are reported while other runs remain visible', () => {
+  const { project } = makeProject();
+  const backlog = { runs: [{ task: 'DH-1', type: 'run', verdict: 'passed', run: 'run-head', head: 'a'.repeat(40) }],
+    next: [{ id: 'DH-1', stage: 'REVIEW' }], claims: [{ task: 'DH-1' }], delegations: [], text: 'backlog' };
+  fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `console.log(${JSON.stringify(JSON.stringify(backlog))});`);
+  git(project, 'update-ref', 'refs/remotes/origin/hb/task/DH-1', 'HEAD');
+  const result = brief(project, { fetch: false, now: NOW, archon: archon([runRow('run-other')]) });
+  assert.equal(result.runs.toRecord.entries[0].run, 'run-other');
+  assert.match(result.runs.toRecord.unavailable[0], /^task-run run-head: cannot compare head/);
+  assert.match(briefText(result), /unavailable: task-run run-head: cannot compare head/);
+  assert.deepEqual(result.staleBranches, [{ task: 'DH-1', branch: 'hb/task/DH-1', release: null, active: null, note: 'hb run harness-task prints the fix' }]);
+  assert.match(briefText(result), /DH-1 hb\/task\/DH-1 holds no readable release/);
+});

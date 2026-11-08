@@ -754,3 +754,24 @@ test('malformed and release-less task ledgers report an unreadable release', () 
     assert.match(briefText(result), /DH-1 hb\/task\/DH-1 holds no readable release; active rel-active/);
   }
 });
+
+test('a failed origin fetch is visible alongside locally available facts', () => {
+  const { project, root } = makeProject();
+  const backlog = { runs: [], next: [], claims: [{ task: 'DH-1' }], delegations: [], text: 'backlog' };
+  fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `console.log(${JSON.stringify(JSON.stringify(backlog))});`);
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel-active', history: [] }));
+  git(project, 'remote', 'set-url', 'origin', path.join(root, 'missing-origin'));
+  const result = brief(project, { fetch: true, now: NOW, archon: archon([runRow('run-other')]) });
+  assert.match(result.release.fetchUnavailable, /^origin fetch:/);
+  assert.match(result.runs.toRecord.unavailable[0], /^origin fetch:/);
+  assert.equal(result.runs.toRecord.entries[0].run, 'run-other');
+  assert.match(result.staleBranches.unavailable, /^origin fetch:/);
+  assert.equal(result.staleBranches.entries[0].task, 'DH-1');
+  assert.equal(result.backlog.text, 'backlog');
+  assert.equal(result.release.id, 'rel-active');
+  assert.equal((briefText(result).match(/unavailable: origin fetch:/g) || []).length, 3);
+  const offline = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+  assert.equal(offline.release.fetchUnavailable, undefined);
+  assert.ok(Array.isArray(offline.staleBranches));
+  assert.ok(Array.isArray(offline.runs.toRecord));
+});

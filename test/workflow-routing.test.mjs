@@ -10,7 +10,7 @@ const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
 const read = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
 
-const POLICY_LINE = '- Workflow routing: outside a workflow node, do project work with an installed workflow that fits it: refine a task with harness-groom; write or change code, tests or docs through a claimed task and harness-task; weigh findings with harness-adjudicate; integrate with harness-integrate where installed, otherwise by hb-delivery stage 9; release with harness-release where installed, otherwise with `hb upgrade`. When none fits, create or change one through a backlog task delivered with harness-task. Where harness-groom or harness-task is missing, follow hb-delivery by hand until a release installs them. hb-delivery lists the work that needs no workflow. A workflow node never starts a workflow.';
+const POLICY_LINE = '- Workflow routing: outside a workflow node, do project work with an installed workflow that fits it: refine a task with harness-groom; deliver changes through a claimed task and harness-task; weigh findings with harness-adjudicate; integrate with harness-integrate or hb-delivery stage 9; release with harness-release where installed, otherwise with `hb upgrade`. When none fits, create one, a domain workflow of the project\'s own, through a backlog task delivered with harness-task. Where harness-groom or harness-task is missing, follow hb-delivery by hand until a release installs them. hb-delivery lists the work that needs no workflow. A workflow node never starts a workflow.';
 
 const ROUTING_STRINGS = [
   'hb run harness-groom --task <id>',
@@ -28,7 +28,7 @@ const ROUTING_STRINGS = [
   'components/workflows/',
   'hb component add <id> workflows --local <dir>',
   'hb:default',
-  'hb component set workflows source',
+  'cannot be replaced',
   'harness-groom or harness-task is missing',
   'needs no workflow',
   'native subagent',

@@ -272,3 +272,5 @@ Outside the project, the harness uses these locations:
 | `~/.archon` | Archon's database, providers and run artifacts |
 
 Archon's Codex provider also adds a `trust_level` entry for each project to `~/.codex/config.toml`. The harness does not change any other agent settings.
+
+`hb runs report [--days <n>] [--end <date>] [--json]` reports runs by UTC day and workflow: runs, passes, first-time passes, median wall time and rounds, USD and input, cached, non-cached and output tokens. A passed task or groom run is first time when it has one round; other workflows count all passes. A dash means unavailable; partial sums and medians show their covered run count. At least daily and after each batch of acceptances the coordinator compares this report with the previous period, records changes worth acting on and measures adjustments before keeping them.

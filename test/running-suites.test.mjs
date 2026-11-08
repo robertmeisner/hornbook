@@ -117,6 +117,16 @@ function whenTrue(folder, cond, proc) {
   });
 }
 
+// Resolves once pid is no longer a process, as runningSuites counts it; the limit only turns a missing event into a failure.
+async function gone(pid, ms = 30000) {
+  const end = performance.now() + ms;
+  for (;;) {
+    try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return; }
+    if (performance.now() > end) throw new Error();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 // Starts a COUNTER on dir. `ready` resolves once it has listed the folder; `done` resolves with its status and stdout.
 function startCount(script, dir) {
   const child = spawn(process.execPath, [script, dir], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
@@ -222,8 +232,9 @@ test('a killed wrapper leaves its test process counting until that process ends;
   const closed = new Promise((resolve) => wrapper.once('close', resolve));
   try {
     // The marker shows the test process runs; the entry shows the wrapper has handed over. The wrapper may be descheduled
-    // after spawn, so the test process can run before the entry exists: wait for both, not for the marker alone.
-    await whenTrue(root, () => fs.existsSync(started) && fs.existsSync(dir) && names(dir).some((n) => n !== String(wrapper.pid)), wrapper);
+    // after spawn, so the test process can run before the entry exists: wait for both, not for the marker alone. The
+    // handover writes the test process's entry before it removes the wrapper's own, so wait until that one is gone too.
+    await whenTrue(root, () => fs.existsSync(started) && fs.existsSync(dir) && names(dir).length === 1 && names(dir)[0] !== String(wrapper.pid), wrapper);
     const [entry] = names(dir).filter((n) => n !== String(wrapper.pid));
     assert.ok(entry, 'the test process has an entry while it runs');
     wrapper.kill();
@@ -236,6 +247,8 @@ test('a killed wrapper leaves its test process counting until that process ends;
     fs.writeFileSync(release, '');
   }
   await closed;
+  // The output closes as the test process exits, a moment before the system has removed it: wait for that event.
+  await gone(Number(names(dir)[0]));
   assert.equal(runningSuites(dir), 0);
   assert.deepEqual(names(dir), []);
 });

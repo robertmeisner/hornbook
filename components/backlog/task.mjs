@@ -161,11 +161,42 @@ const task = (model, id) => {
 // --- writing ---
 
 function newReceipt(type, taskId, fields, actor, role, at = new Date().toISOString()) {
-  const data = { task: taskId, type, at, actor, role, harness: harness(), ...fields };
+  const data = { at, harness: harness(), ...fields, task: taskId, type, actor, role };
   const problems = validateReceipt(data);
   if (problems.length) throw new Error(`invalid ${type} receipt: ${problems.join(', ')}`);
   const text = `${JSON.stringify(data, null, 2)}\n`;
   return [`receipts/${taskId === '*' ? '_global' : taskId}/${stamp(at)}-${type}-${sha256(text).slice(0, 8)}.json`, text];
+}
+
+// Resolve coverage against counted earlier receipts and attest strict ancestry before any ledger write.
+function attestCoverage(model, id, fields, actor, earlier = [], type) {
+  if (type === 'recheck' && fields.subject === 'code') {
+    const { branch: _branch, ...rest } = fields;
+    const branchHead = model.refs.get(`refs/remotes/origin/hb/task/${id}`);
+    const head = fields.head;
+    const known = typeof head === 'string' && /^[0-9a-f]{40,64}$/.test(head) && branchHead && git(call.project, ['rev-parse', '--verify', `${head}^{commit}`], { allowFail: true }).out === head;
+    const ancestry = known && git(call.project, ['merge-base', '--is-ancestor', head, branchHead], { allowFail: true });
+    fields = { ...rest, ...([0, 1].includes(ancestry?.status) && { branch: ancestry.ok }) };
+  }
+  if (fields.coverage === undefined) return fields;
+  if (!Array.isArray(fields.coverage)) throw new Error('coverage must be a list');
+  const valid = countedReceipts(model, id).valid;
+  const sources = [...valid, ...earlier.filter((r) => r.task === id)];
+  const implementers = new Set(sources.filter((r) => r.type === 'claim').map((r) => r.actor.id));
+  for (const r of sources.filter((r) => r.type === 'run')) for (const a of [r.claimant, ...(r.implementers ?? [])]) if (a) implementers.add(a);
+  if (implementers.has(actor.id)) throw new Error('repair evidence must be independent of the implementer');
+  const coverage = fields.coverage.map((c) => {
+    if (!c || typeof c.receipt !== 'string' || typeof c.finding !== 'string' || !['resolved', 'unresolved'].includes(c.result)) throw new Error('malformed coverage');
+    const source = sources.find((r) => r.file === c.receipt || `run:${r.run}:${r.node}` === c.receipt);
+    if (!source || !(source.type === 'review' || (source.type === 'recheck' && source.subject === 'code')) || !(source.findings ?? []).some((f) => f.id === c.finding)) throw new Error(`unknown code finding ${c.receipt}#${c.finding}`);
+    const head = fields.head;
+    const full = (h) => typeof h === 'string' && /^[0-9a-f]{40,64}$/.test(h) && git(call.project, ['rev-parse', '--verify', `${h}^{commit}`], { allowFail: true }).out === h;
+    if (!full(source.head) || !full(head) || source.head === head || !git(call.project, ['merge-base', '--is-ancestor', source.head, head], { allowFail: true }).ok) throw new Error(`cannot prove newer descendant head for ${source.file}#${c.finding}`);
+    const branchHead = model.refs.get(`refs/remotes/origin/hb/task/${id}`);
+    const branch = branchHead && git(call.project, ['merge-base', '--is-ancestor', head, branchHead], { allowFail: true }).ok;
+    return { receipt: source.file, finding: c.finding, result: c.result, sourceHead: source.head, head, ...(branch && { branch: true }) };
+  });
+  return { ...fields, coverage };
 }
 
 // Workflow runs read only; a script that differs from the active release must not write receipts.
@@ -766,7 +797,14 @@ const commands = {
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
       const extra = type === 'draft' || (type === 'grill' && !fields.taskVersion) || (type === 'recheck' && fields.subject === 'task' && !fields.taskVersion) ? { taskVersion: t.version } : {};
-      return { message: `${type} ${id}`, changes: [newReceipt(type, id, { ...extra, ...fields }, actor, opts.role ?? fields.role ?? 'reviewer')] };
+      const data = { ...extra, ...fields };
+      if (type === 'verify') {
+        const heads = [...new Set(model.derived(id).repairs.map((r) => r.repair?.head).filter(Boolean))];
+        data.repairedTaskHeads = heads.filter((head) => git(call.project, ['merge-base', '--is-ancestor', head, data.reviewedHead], { allowFail: true }).ok);
+        data.repairedIntegrationHeads = heads.filter((head) => git(call.project, ['merge-base', '--is-ancestor', head, data.integrated], { allowFail: true }).ok);
+      }
+      if (data.coverage !== undefined && !(type === 'review' || (type === 'recheck' && data.subject === 'code'))) throw new Error('coverage requires a code review or recheck');
+      return { message: `${type} ${id}`, changes: [newReceipt(type, id, attestCoverage(model, id, data, actor, [], type), actor, opts.role ?? fields.role ?? 'reviewer')] };
     });
     print(opts, { id, type, ledger: res.commit }, `recorded ${type} for ${id}`);
   },
@@ -777,7 +815,9 @@ const commands = {
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
       const changes = [];
-      const exists = (r) => (model.receipts.get(r.task) ?? []).some((x) => x.type === r.type && x.run && x.run === r.run && x.node === r.node);
+      const exists = (r) => (model.receipts.get(r.task) ?? []).find((x) => x.type === r.type && x.run && x.run === r.run && x.node === r.node);
+      const earlier = [];
+      const batchTime = Date.now();
       // Each round's proposal is kept as a version snapshot, so every recorded version can be read back.
       for (const content of batch.snapshots ?? []) {
         const parsed = parseTask(content.replace(/\r\n/g, '\n'));
@@ -800,7 +840,10 @@ const commands = {
         if (!r.run || !r.node || r.actor?.id !== expected) throw new Error(`${r.type} receipt for ${r.node ?? '?'} must name actor ${expected}`);
         if (exists(r)) continue;
         const { type, task: id, actor: a, role, ...fields } = r;
-        changes.push(newReceipt(type, id, fields, a, role));
+        if (fields.coverage !== undefined && !(type === 'review' || (type === 'recheck' && fields.subject === 'code'))) throw new Error('coverage requires a code review or recheck');
+        const receipt = newReceipt(type, id, attestCoverage(model, id, fields, a, earlier, type), a, role, new Date(batchTime + earlier.length).toISOString());
+        changes.push(receipt);
+        earlier.push({ ...JSON.parse(receipt[1]), file: receipt[0] });
       }
       return changes.length ? { message: batch.message ?? 'Record run', changes } : null;
     });

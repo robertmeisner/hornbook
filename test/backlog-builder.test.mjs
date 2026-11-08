@@ -409,7 +409,7 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
   assert.equal(batch.snapshots.length, 2);
   assert.equal(batch.proposal.expectVersion, 'v0');
   assert.equal(buildBatch({ ...record, status: 'failed' }, { actor: 'claude:coord', artifacts: art, status: {} }).batch.proposal, undefined, 'a run that did not settle keeps the evidence but changes no task');
-  const reviewNodes = [{ nodeId: 'review-r1', state: 'completed', attempt: { id: 'review-r1' } }, { nodeId: 'review-r2', state: 'completed', attempt: { id: 'review-r2' } }];
+  const reviewNodes = [{ nodeId: 'review-r1', state: 'completed', execution: { attempt: { id: 'review-r1' } } }, { nodeId: 'review-r2', state: 'completed', execution: { attempt: { id: 'review-r2' } } }];
   const events = reviewNodes.map((n, i) => ({ workflow_run_id: 'run1', event_type: 'node_completed', step_name: n.nodeId, data: { attempt: { id: n.nodeId }, node_output: JSON.stringify({ findings: 'x'.repeat(300), verdict: i ? 'approve' : 'changes' }) } }));
   const starts = reviewNodes.map((n) => ({ workflow_run_id: 'run1', event_type: 'node_started', step_name: n.nodeId, data: { attempt: { id: n.nodeId } } }));
   const check = (nodes, reviews, events, run) => reviewProblems(nodes, reviews, Array.isArray(events) ? [...events, ...starts] : events, run);
@@ -418,8 +418,8 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
   const withOutput = (output) => [{ ...events[0], data: { ...events[0].data, node_output: output } }, events[1]];
   assert.match(check(reviewNodes, reviews, [{ ...events[0], data: { ...events[0].data, attempt: { id: 'old' } } }, events[1]], 'run1').join(), /review unconfirmed/);
   assert.match(check(reviewNodes, reviews, [{ ...events[0], data: { node_output: events[0].data.node_output } }, events[1]], 'run1').join(), /review unconfirmed/);
-  assert.match(check([{ ...reviewNodes[0], attempt: { id: 'new' } }, reviewNodes[1]], reviews, events, 'run1').join(), /review unconfirmed/);
-  assert.match(check([{ ...reviewNodes[0], attempt: undefined }, reviewNodes[1]], reviews, events, 'run1').join(), /review unconfirmed/);
+  assert.match(check([{ ...reviewNodes[0], execution: { attempt: { id: 'new' } } }, reviewNodes[1]], reviews, events, 'run1').join(), /review unconfirmed/);
+  assert.match(check([{ ...reviewNodes[0], execution: {} }, reviewNodes[1]], reviews, events, 'run1').join(), /review unconfirmed/);
   const valid = JSON.stringify({ findings: [{ text: 'quoted "verdict": example', 'file\\name': 'a' }], verdict: 'changes' });
   assert.deepEqual(check(reviewNodes, reviews, withOutput(valid), 'run1'), []);
   assert.match(check(reviewNodes, reviews, withOutput('{"verdict":"changes","ver\\u0064ict":"approve"}'), 'run1').join(), /review unconfirmed/);

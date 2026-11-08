@@ -68,7 +68,7 @@ export function retainSnapshot(snapshot, secrets = [], env = process.env, baseli
   return { snapshot: safe, reasons };
 }
 
-const sessionId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+const sessionId = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
 const credentialKey = /authorization|token|password|secret|api[_-]?key|cookie/i;
 
@@ -108,7 +108,8 @@ export function retainStream(provider, text, secrets = [], env = process.env) {
     retainField(event, retained, 'type', value => typeof value === 'string');
     for (const key of ['session_id', 'thread_id']) {
       if (typeof event[key] === 'string' && redactEvidence(event[key], secrets, env) !== event[key]) reasons.push('required provider evidence obscured by redaction');
-      retainField(event, retained, key, sessionId);
+      if (typeof event[key] === 'string' && redactEvidence(event[key], secrets, env) !== event[key]) retained[key] = redactEvidence(event[key], secrets, env);
+      else retainField(event, retained, key, sessionId);
     }
     retainField(event, retained, 'total_cost_usd', number);
     if ('usage' in event && (!event.usage || typeof event.usage !== 'object' || Array.isArray(event.usage))) reasons.push('invalid provider field omitted');

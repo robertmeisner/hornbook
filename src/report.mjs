@@ -139,6 +139,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   try {
     lines = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').split('\n').filter((l) => l.trim())
       .flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+    if (lines.some((l) => !l || typeof l !== 'object' || Array.isArray(l))) { lines = []; logError = 'run log is unreadable'; }
   } catch (e) { logError = e.code === 'ENOENT' ? 'no run log in this project' : e.message; }
   const windowRuns = lines.filter((l) => Date.parse(l.at) >= sinceMs);
   const verdict = (v) => windowRuns.filter((l) => l.verdict === v).length;

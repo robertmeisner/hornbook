@@ -1,6 +1,6 @@
 ---
 name: hb-delivery
-description: Deliver work in a project that uses the dev-harness backlog. Covers taking a task, refining it to READY, implementing, independent review, verifying the integrated result and owner acceptance, recorded with hb task. Use whenever you start, groom, claim, implement, review or close a backlog task here.
+description: Deliver work in a project that uses the Hornbook backlog. Covers taking a task, refining it to READY, implementing, independent review, verifying the integrated result and owner acceptance, recorded with hb task. Use whenever you start, groom, claim, implement, review or close a backlog task here.
 ---
 
 # Delivery with the harness backlog

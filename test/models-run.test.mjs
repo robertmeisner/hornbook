@@ -74,7 +74,7 @@ test('verifyRun records bindings and blocks a mapped node that ran elsewhere or 
     const nodes = [
       { nodeId: 'provenance', state: 'completed', execution: { binding: {} } },
       { nodeId: 'plan', state: 'completed' },
-      { nodeId: 'review-r1', state: 'completed', attempt: { id: 'attempt-1' }, outputPreview: '{"verdict":"approve","findings":[]}', sessionIds: ['s1'], execution: bound('claude', 'opus', 'claude-opus-5-5') },
+      { nodeId: 'review-r1', state: 'completed', outputPreview: '{"verdict":"approve","findings":[]}', sessionIds: ['s1'], execution: { ...bound('claude', 'opus', 'claude-opus-5-5'), attempt: { id: 'attempt-1' } } },
       { nodeId: 'review-r2', state: 'skipped' },
       { nodeId: 'final-gate', state: 'completed', execution: { binding: {} } },
     ];
@@ -88,7 +88,7 @@ test('verifyRun records bindings and blocks a mapped node that ran elsewhere or 
     ]);
     assert.equal(mapped.verdict, 'blocked');
 
-    const codex = nodes.map((n) => (n.nodeId === 'review-r1' ? { ...n, execution: bound('codex', 'gpt-6.1-sol') } : n.nodeId === 'plan' ? { ...n, execution: bound('claude', 'opus') } : n));
+    const codex = nodes.map((n) => (n.nodeId === 'review-r1' ? { ...n, execution: { ...bound('codex', 'gpt-6.1-sol'), attempt: { id: 'attempt-1' } } } : n.nodeId === 'plan' ? { ...n, execution: bound('claude', 'opus') } : n));
     const ok = run({ provider: 'claude', models: MODELS }, codex);
     assert.equal(ok.bindings['review-r1'].resolvedModel, null);
     assert.deepEqual(ok.problems, []);

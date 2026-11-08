@@ -946,9 +946,8 @@ export function reviewProblems(nodes, reviews, events, runId) {
         const output = data.node_output;
         const start = typeof starts[0]?.data === 'string' ? JSON.parse(starts[0].data) : starts[0]?.data;
         const attempt = data.attempt?.id;
-        // Archon 0.13.2 summaries omit attempt identity; without it verification fails closed.
         // Archon 0.13.2 persists at most 32 KiB of node output.
-        if (matches.length === 1 && starts.length === 1 && typeof attempt === 'string' && attempt.length > 0 && start?.attempt?.id === attempt && node.attempt?.id === attempt && failures.length === 0 && !unidentified && e.workflow_run_id === runId && typeof output === 'string' && Buffer.byteLength(output) < 32768 && !data.node_output_truncated && !data.node_output_spill_path) {
+        if (matches.length === 1 && starts.length === 1 && typeof attempt === 'string' && attempt.length > 0 && start?.attempt?.id === attempt && node.execution?.attempt?.id === attempt && failures.length === 0 && !unidentified && e.workflow_run_id === runId && typeof output === 'string' && Buffer.byteLength(output) < 32768 && !data.node_output_truncated && !data.node_output_spill_path) {
           const value = JSON.parse(output);
           const tokens = output.match(/"(?:[^"\\]|\\.)*"|[{}\[\]:]/g) ?? [];
           let depth = 0, verdictKeys = 0;

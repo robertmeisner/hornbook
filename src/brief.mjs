@@ -250,7 +250,7 @@ function rulesOf(project, backlog) {
   try {
     const manifest = readJson(path.join(project, 'harness.json'), {});
     policyAppend = Array.isArray(manifest?.policy?.append) ? manifest.policy.append.length : 0;
-  } catch { /* no or unreadable manifest */ }
+  } catch (e) { throw new Error(`harness.json: ${firstLine(e.message)}`); }
   return {
     agents: tracked('AGENTS.md'), claude: tracked('CLAUDE.md'), policyAppend,
     delegations: backlog.unavailable || !Array.isArray(backlog.delegations) ? null : backlog.delegations.length,

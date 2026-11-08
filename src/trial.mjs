@@ -174,8 +174,18 @@ export function createStubTree(limits) {
       actions.push(action);
       const after = simulateTree(actions, limits, false);
       if (after.stopped || after.launches.length !== before.launches.length + 1) return false;
-      execute(after.allowances.find(item => item.id === action.id) ?? null);
-      return true;
+      try {
+        if (Object.prototype.toString.call(execute) === '[object AsyncFunction]') throw new Error('async stub');
+        const value = execute(after.allowances.find(item => item.id === action.id) ?? null);
+        if (value != null && (typeof value === 'object' || typeof value === 'function') && typeof value.then === 'function') {
+          Promise.resolve(value).catch(() => {});
+          throw new Error('thenable stub');
+        }
+        return true;
+      } catch {
+        actions.push({ type: 'coverage_lost' });
+        return false;
+      }
     },
     result() { return simulateTree(actions, limits); },
     observations() { return actions.slice(); },

@@ -6,6 +6,16 @@ import { execFileSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
 import { parseOptions, trialInvocation, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory, captureSnapshot, retainSnapshot, runOfflineTrial, createStubTree, runSandboxedOfflineTrial } from '../src/trial.mjs';
 
+function withIsolatedEnvironment(fn) {
+  const saved = { ...process.env };
+  try {
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    return fn();
+  } finally {
+    Object.assign(process.env, saved);
+  }
+}
+
 const data = { scenarios: [{ id: 'refine' }, { id: 'deliver' }] };
 const args = ['--candidate', 'release', '--source', 'source', '--scenarios', 'all', '--arms', 'claude,codex', '--output', 'out', '--max-usd', '1', '--max-turns', '2'];
 test('validates trial selections and caps at the boundary', () => {
@@ -146,7 +156,7 @@ test('offline handoff retains partial evidence and stops remaining rows', () => 
   for (const file of Object.values(result.rows[0].snapshots)) assert.ok(fs.existsSync(path.join(output, file)));
 });
 
-test('offline handoff retains linked invocation and accounting evidence without claiming coverage', () => {
+test('offline handoff retains linked invocation and accounting evidence without claiming coverage', () => withIsolatedEnvironment(() => {
   const output = path.join(TEST_TMP, 'complete-handoff');
   const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
   const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
@@ -160,9 +170,9 @@ test('offline handoff retains linked invocation and accounting evidence without 
   assert.equal(result.rows[0].usage.length, 1);
   assert.equal(result.rows[0].parent_changed, false);
   assert.ok(fs.existsSync(path.join(output, result.rows[0].launches[0].output)));
-});
+}));
 
-test('offline accounting stops when observed budget and stream usage disagree', () => {
+test('offline accounting stops when observed budget and stream usage disagree', () => withIsolatedEnvironment(() => {
   const output = path.join(TEST_TMP, 'mismatched-budget');
   const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
   const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
@@ -170,7 +180,7 @@ test('offline accounting stops when observed budget and stream usage disagree', 
   const stream = [{ type: 'assistant', session_id: 's1' }, { type: 'result', session_id: 's1', total_cost_usd: 0.2, usage: { input_tokens: 10, output_tokens: 5 } }].map(JSON.stringify).join('\n');
   const result = runOfflineTrial({ output, scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'refine:claude': { snapshots, actions: [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 's1' }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }], streams: { p: stream } } } });
   assert.ok(result.rows[0].reasons.includes('budget and provider accounting disagree'));
-});
+}));
 
 test('offline run and receipt records retain only allowlisted facts and link sessions', () => {
   const output = path.join(TEST_TMP, 'record-evidence');
@@ -206,6 +216,29 @@ test('stub admission blocks nested execution after a cap', () => {
   assert.equal(tree.result().terminated, true);
 });
 
+
+test('stub callbacks reject async and thenable results without counting later work', async () => {
+  let asyncRan = false;
+  const asyncTree = createStubTree({ usd: 2, turns: 2 });
+  assert.equal(asyncTree.launch({ id: 'a', kind: 'archon' }, async () => { asyncRan = true; }), false);
+  assert.equal(asyncRan, false);
+  const continuationTree = createStubTree({ usd: 2, turns: 2 });
+  assert.equal(continuationTree.launch({ id: 'p', kind: 'provider', provider: 'codex' }, () => Promise.resolve().then(() => {
+    continuationTree.observe({ type: 'usage', id: 'p', usd: 1, turns: 1 });
+    assert.equal(continuationTree.launch({ id: 'later', kind: 'archon' }, () => assert.fail()), false);
+  })), false);
+  await Promise.resolve();
+  assert.equal(continuationTree.result().spent, 0);
+  for (const callback of [async () => {}, () => Promise.reject(new Error('rejected')), () => ({ get then() { throw new Error('getter'); } })]) {
+    const tree = createStubTree({ usd: 2, turns: 2 });
+    assert.equal(tree.launch({ id: 'p', kind: 'provider', provider: 'codex' }, callback), false);
+    await Promise.resolve();
+    tree.observe({ type: 'usage', id: 'p', usd: 1, turns: 1 });
+    assert.equal(tree.launch({ id: 'later', kind: 'archon' }, () => assert.fail()), false);
+    assert.equal(tree.result().spent, 0);
+    assert.ok(tree.result().reasons.includes('observation coverage lost'));
+  }
+});
 
 test('duplicate stub launch identifiers cannot run a second callback', () => {
   const tree = createStubTree({ usd: 2, turns: 2 });

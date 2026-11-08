@@ -332,3 +332,10 @@ test('rounds-ok checks every pairing and the latest receipt, and names only the 
   assert.equal(res.stderr.match(/GATE FAILED: /g).length, 1);
   assert.match(res.stderr.trimEnd(), /GATE FAILED: round 1 failed: review 1 says changes but fixes\/01\.json is missing$/);
 });
+
+test('empty coverage survives saving a review', () => {
+  const cwd = repo();
+  capture(cwd, 1);
+  ok(gate(cwd, ['save-review', 'art', '1'], as('save-review-r1'), JSON.stringify({ verdict: 'approve', findings: [], coverage: [] })));
+  assert.deepEqual(readJson(path.join(art(cwd), 'reviews/01.json')).coverage, []);
+});

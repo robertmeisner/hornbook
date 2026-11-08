@@ -120,19 +120,17 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     if (!isDeepStrictEqual(sourceIdentity, release.builder) || !isDeepStrictEqual(sourceIdentity, runningIdentity)) {
       throw new Error('sandbox: candidate, source and running builder identities differ');
     }
-    // A release does not carry its manifest: only a project build directory identifies its source project.
+    // An external release uses the supplied checkout's manifest and matching lock.
     const candidatePath = path.resolve(candidate);
     const buildDir = path.dirname(candidatePath);
-    if (path.basename(buildDir) !== 'build' || path.basename(path.dirname(buildDir)) !== '.harness') {
-      throw new Error('sandbox: candidate must be in its original project .harness/build directory');
-    }
-    const parentProject = path.dirname(path.dirname(buildDir));
+    const inBuildDir = path.basename(buildDir) === 'build' && path.basename(path.dirname(buildDir)) === '.harness';
+    const parentProject = inBuildDir ? path.dirname(path.dirname(buildDir)) : path.resolve(source);
     let parentLock;
     try {
       await fs.access(path.join(parentProject, 'harness.json'));
       parentLock = JSON.parse(await fs.readFile(path.join(parentProject, 'harness.lock.json'), 'utf8'));
     } catch (error) { throw new Error(`sandbox: candidate project manifest or lock unavailable: ${error.message}`); }
-    if (!isDeepStrictEqual(parentLock, lock)) throw new Error('sandbox: candidate project lock mismatch');
+    if (!isDeepStrictEqual(parentLock, lock)) throw new Error('sandbox: candidate original project or source checkout lock mismatch');
     await verifyBases(lock, env);
     let manifest;
     try {

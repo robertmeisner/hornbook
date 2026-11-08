@@ -53,7 +53,7 @@ function project() {
   };
   let n = 0;
   // A run whose worktree is a real git worktree of the project, cut from `from`, with one commit unless `commit` is false.
-  const runCase = ({ from = 'origin/hb/task/DH-1', commit = true, provenance = 'DH-1', message = 'DH-1', status = 'completed', nodes = {} } = {}) => {
+  const runCase = ({ from = 'origin/hb/task/DH-1', commit = true, provenance = 'DH-1', message = 'DH-1', status = 'completed', nodes = {}, output = '{\"verdict\":\"approve\"}', eventMetadata = {}, invalidReview = false } = {}) => {
     n += 1;
     const run = `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     const wt = path.join(root, `wt-${n}`);
@@ -70,11 +70,12 @@ function project() {
     const art = path.join(root, 'arch/artifacts/runs', run);
     fs.mkdirSync(path.join(art, 'reviews'), { recursive: true });
     fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ task: `Backlog task ${provenance} (version x): Task`, release: 'test', baseline: git(p, 'rev-parse', from) }));
-    fs.writeFileSync(path.join(art, 'reviews/1.json'), JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
+    fs.writeFileSync(path.join(art, 'reviews/1.json'), invalidReview ? '{' : JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
     const states = { ...Object.fromEntries(GATES.map((g) => [g, 'completed'])), 'review-r1': 'completed', ...nodes };
     fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt, checkout_baseline: { commit: git(p, 'rev-parse', from) },
-      transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, runs: [],
-      nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}' } : {}) })) }));
+      transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, runs: [], ...eventMetadata,
+      events: [{ workflow_run_id: run, event_type: 'node_started', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' } } }, { workflow_run_id: run, event_type: 'node_completed', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, node_output: output } }],
+      nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}', execution: { attempt: { id: 'attempt-1' } } } : {}) })) }));
     return { run, head };
   };
   const origin = (id = 'DH-1') => git(p, 'ls-remote', 'origin', `refs/heads/hb/task/${id}`).split(/\s/)[0];
@@ -105,6 +106,22 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
       assert.equal(written.length > 0, over.status !== 'paused', `${why} records receipts unless paused`);
       assert.ok(written.every((x) => !('delivery' in x)), why);
     }
+    for (const output of ['{"verdict":"changes"}', '{']) {
+      const run = runCase({ output });
+      const result = hb('--check', run.run, '--as', 'claude:coord');
+      assert.equal(result.out.verdict, 'blocked');
+      assert.ok(receipts(run.run).every((r) => r.type === 'run'));
+    }
+    const partial = runCase({ eventMetadata: { has_more: true } });
+    const partialResult = hb('--check', partial.run, '--as', 'claude:coord');
+    assert.equal(partialResult.out.verdict, 'blocked');
+    assert.match(partialResult.out.problems.join(' '), /review unconfirmed/);
+    assert.ok(receipts(partial.run).every((r) => r.type === 'run'));
+    const invalid = runCase({ invalidReview: true });
+    const invalidResult = hb('--check', invalid.run, '--as', 'claude:coord');
+    assert.equal(invalidResult.out.verdict, 'blocked');
+    assert.match(invalidResult.out.problems.join(' '), /review mismatch: invalid review file/);
+    assert.ok(receipts(invalid.run).every((r) => r.type === 'run'));
     // #7: a released claim is not written to.
     task(p, ['release', 'DH-1', '--reason', 'stop'], { as: 'codex:w1' });
     const late = runCase();
@@ -130,6 +147,23 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
       assert.match(r.stderr, /task branch not delivered: Archon's run message names DH-1 but the run's provenance names DH-2; not pushed/);
       assert.equal(origin(), one.head);
       assert.equal(origin('DH-2'), dh2);
+    }
+    // Initial verification and rechecks use the same recorded evidence, including when the preview looks approving.
+    for (const [output, verdict, diagnosis] of [
+      [JSON.stringify({ findings: 'x'.repeat(300), verdict: 'approve' }), 'passed', null],
+      ['{"verdict":"changes"}', 'blocked', /review mismatch/],
+      ['{', 'blocked', /review unconfirmed/],
+    ]) {
+      const run = runCase({ output });
+      for (const args of [['harness-task', '--task', 'DH-1', '--as', 'codex:w1'], ['--check', run.run, '--as', 'claude:coord']]) {
+        const result = hb(...args);
+        assert.ok(result.out, `${args.join(' ')}: ${result.stderr} ${result.stdout}`);
+        assert.equal(result.out.verdict, verdict, args.join(' '));
+        if (diagnosis) {
+          assert.match(result.out.problems.join(' '), diagnosis);
+          assert.ok(receipts(run.run).every((r) => r.type === 'run'));
+        } else assert.ok(receipts(run.run).some((r) => r.type === 'review'));
+      }
     }
   });
 });

@@ -19,6 +19,7 @@ test('completion validates and consumes each fresh report', () => {
     ['{"complete":false,"remaining":["finish tests"]}', /finish tests/],
     ['{', /invalid.*JSON/],
     ['{"complete":true,"remaining":[1]}', /schema/],
+    ['{"remaining":["finish tests",1]}', /schema.*finish tests/],
     [null, /missing/],
   ]) {
     if (input !== null) write(input);
@@ -27,6 +28,10 @@ test('completion validates and consumes each fresh report', () => {
     if (diagnostic) assert.match(result.stderr, diagnostic);
     assert.equal(fs.existsSync(path.join(dir, 'implement-status.json')), false);
   }
+  write('{"remaining":["finish tests",1]}');
+  run();
+  assert.match(run('final').stderr, /schema.*finish tests/);
+  run();
   assert.match(run('final').stderr, /implement incomplete after 3 tries: missing/);
   write('{"complete":false,"remaining":["finish tests"]}');
   run();

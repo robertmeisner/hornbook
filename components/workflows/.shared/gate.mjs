@@ -761,6 +761,10 @@ function implementComplete(outDir, final = false) {
   catch (e) { message = e.code === 'ENOENT' ? 'missing implement-status.json; write a fresh report' : 'invalid implement-status.json; write valid JSON'; }
   finally { fs.rmSync(file, { force: true }); }
   if (!message && (!status || typeof status !== 'object' || Array.isArray(status) || typeof status.complete !== 'boolean' || !Array.isArray(status.remaining) || !status.remaining.every((x) => typeof x === 'string') || (!status.complete && !status.remaining.some((x) => x.trim())))) message = 'invalid implement-status.json schema; provide boolean complete and remaining strings describing unfinished work';
+  if (message?.includes('schema') && Array.isArray(status?.remaining)) {
+    const remaining = status.remaining.filter((x) => typeof x === 'string' && x.trim());
+    if (remaining.length) message += `; remaining: ${remaining.join('; ')}`;
+  }
   if (!message && !status.complete) message = status.remaining.join('; ');
   writeJson(saved, { ok: !message, message: message || 'complete' });
   if (message) die(message);

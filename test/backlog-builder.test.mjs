@@ -525,6 +525,12 @@ test('upgrade checks an existing ledger with both release readers and restores f
   assert.equal(readActive(p).release, null);
   assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before);
   assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock);
+  writeJson(activeFile, active);
+  fs.rmSync(path.join(p, '.harness/releases', second.release, 'bin/lib/state.mjs'));
+  await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), /active backlog reader unavailable.*missing/);
+  assert.equal(readActive(p).release, second.release);
+  assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before);
+  assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock);
 });
 
 test('upgrade refuses candidate readers that lose tasks, cannot parse, change stages, or are unavailable', async () => {

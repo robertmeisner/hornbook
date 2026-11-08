@@ -160,13 +160,13 @@ export function simulateTree(actions, limits, final = true) {
         if (!['claude', 'codex'].includes(action.provider)) { stop('unknown provider'); continue; }
         allowances.push({ id: action.id, usd: limits.usd - spent, turns: limits.turns - turns });
         active = action.id;
-        accounting[active] = { usd: 0, turns: 0 };
+        accounting[active] = { usd: null, turns: 0 };
       }
       launches.push({ id: action.id, parent_id: action.parent_id ?? null, kind: action.kind, run_id: action.run_id ?? null, provider: action.provider ?? null, session_id: action.session_id ?? null, output: action.output ?? null, version: action.version ?? null, exit_status: action.exit_status ?? null });
     } else if (action.type === 'usage') {
       if (!active || action.id !== active || !Number.isFinite(action.usd) || action.usd < 0 || !Number.isSafeInteger(action.turns) || action.turns < 0) { stop('lost accounting'); continue; }
       spent += action.usd; turns += action.turns;
-      accounting[active].usd += action.usd; accounting[active].turns += action.turns;
+      accounting[active].usd = (accounting[active].usd ?? 0) + action.usd; accounting[active].turns += action.turns;
       if (spent >= limits.usd || turns >= limits.turns) stop('trial cap reached');
     } else if (action.type === 'finish') {
       if (action.id !== active) { stop('unlinked finish'); continue; }
@@ -239,6 +239,7 @@ export function reconcileInventory(launches, streams, references = []) {
     const stream = streams[launch.id];
     if (!stream || typeof stream.text !== 'string' || typeof stream.path !== 'string') { reasons.push('missing provider stream'); continue; }
     const parsed = reconcileStream(launch.provider, stream.text, launch.id, stream.path, stream.usd ?? null);
+    if (launch.provider === 'codex' && parsed.usage.usd !== null && stream.budgetPath) parsed.usage.sources.push(stream.budgetPath);
     reasons.push(...parsed.reasons);
     if (!parsed.usage.session_id || launch.session_id !== parsed.usage.session_id) reasons.push('unlinked provider session');
     const key = `${launch.provider}\0${parsed.usage.session_id}`;
@@ -322,6 +323,18 @@ export function runOfflineTrial(options, data, fixtures) {
         fs.writeFileSync(path.join(options.output, file), retained.output);
         safe.output = file;
         streams[safe.id] = { text: retained.output, path: file };
+        const amount = observed.accounting[launch.id];
+        if (launch.provider === 'codex' && !observed.stopped && amount?.usd !== null && amount?.usd !== undefined) {
+          const budget = { launch_id: launch.id, usd: amount.usd, turns: amount.turns };
+          const safeBudget = redactEvidence(budget, secrets, env);
+          if (JSON.stringify(safeBudget) !== JSON.stringify(budget)) row.reasons.push('budget evidence obscured by redaction');
+          else {
+            const budgetPath = `row-${index}-budget-${n}.json`;
+            fs.writeFileSync(path.join(options.output, budgetPath), JSON.stringify(safeBudget));
+            streams[safe.id].usd = safeBudget.usd;
+            streams[safe.id].budgetPath = budgetPath;
+          }
+        }
       }
       row.launches.push(safe);
     }

@@ -322,3 +322,5 @@ The offline simulator retains redacted partial accounting evidence; it does not
 establish live coverage or approval for spending.
 
 Offline stubs use declarative observations; executable callbacks are refused.
+
+Offline evidence represents unverified checkout paths, branch text and other free-form strings by length and SHA-256; launch and record links encode those facts. Provider session IDs and receipt fields must match their declared formats. Prompt text is retained only as length and SHA-256.

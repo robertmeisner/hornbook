@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
 import { parseOptions, trialInvocation, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory, captureSnapshot, retainSnapshot, runOfflineTrial, runSandboxedOfflineTrial } from '../src/trial.mjs';
@@ -15,6 +16,9 @@ function withIsolatedEnvironment(fn) {
     Object.assign(process.env, saved);
   }
 }
+
+const facts = value => ({ length: value.length, sha256: createHash('sha256').update(value).digest('hex') });
+const link = value => `${value.length}:${facts(value).sha256}`;
 
 const data = { scenarios: [{ id: 'refine' }, { id: 'deliver' }] };
 const args = ['--candidate', 'release', '--source', 'source', '--scenarios', 'all', '--arms', 'claude,codex', '--output', 'out', '--max-usd', '1', '--max-turns', '2'];
@@ -256,10 +260,10 @@ test('complete offline rows continue and retain structured checkout and ledger d
   const result = runOfflineTrial({ output, scenarios: scenarios.map(s => s.id), arms: ['claude'], maxUsd: 1, maxTurns: 5 }, { version: 3, scenarios }, { rows: { 'refine:claude': fixture, 'deliver:claude': fixture } });
   for (const scope of ['sandbox', 'parent']) {
     const retained = JSON.parse(fs.readFileSync(path.join(output, result.rows[0].snapshots[`${scope}_after`])));
-    assert.equal(retained.changes.files[0].before.hash, 'old');
-    assert.equal(retained.changes.files[0].after.hash, 'new');
-    assert.deepEqual(retained.changes.ledger_after, ['new old', 'old']);
-    assert.deepEqual(retained.changes.branches_after, after.branches);
+    assert.deepEqual(retained.changes.files[0].before.hash, facts('old'));
+    assert.deepEqual(retained.changes.files[0].after.hash, facts('new'));
+    assert.deepEqual(retained.changes.ledger_after, ['new old', 'old'].map(facts));
+    assert.deepEqual(retained.changes.branches_after, after.branches.map(facts));
   }
   assert.deepEqual(result.rows.map(row => row.complete), [true, true]);
   assert.equal(result.rows[0].parent_changed, true);
@@ -373,7 +377,7 @@ test('retains a structured Git index without treating a clean checkout as incomp
   const snapshot = { files: [], branches: [], ledger: [], index: `100644 ${'a'.repeat(40)} 0\ttracked\0`, diff: '' };
   const retained = retainSnapshot(snapshot, [], {});
   assert.deepEqual(retained.reasons, []);
-  assert.deepEqual(retained.snapshot.index, [{ mode: '100644', object: 'a'.repeat(40), stage: 0, path: 'tracked' }]);
+  assert.deepEqual(retained.snapshot.index, [{ mode: '100644', object: 'a'.repeat(40), stage: 0, path: facts('tracked') }]);
   assert.ok(retainSnapshot(snapshot, ['tracked'], {}).reasons.includes('snapshot facts obscured by redaction'));
 });
 
@@ -424,11 +428,11 @@ test('nested Archon launches retain linked metadata evidence', () => withIsolate
   const actions = [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: '00000000-0000-4000-8000-000000000009', version: '1', exit_status: 0 }, { type: 'launch', id: 'a', parent_id: 'p', kind: 'archon', run_id: 'run', version: '1', exit_status: 0 }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }];
   const stream = [{ type: 'assistant', session_id: '00000000-0000-4000-8000-000000000009' }, { type: 'result', session_id: '00000000-0000-4000-8000-000000000009', total_cost_usd: 0.1, usage: { input_tokens: 1, output_tokens: 2 } }].map(JSON.stringify).join('\n');
   const row = runOfflineTrial({ output, scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 3 }, { version: 3, scenarios: [scenario] }, { rows: { 'refine:claude': { snapshots, actions, streams: { p: stream }, runs: [{ id: 'run', provider: 'claude', session_id: '00000000-0000-4000-8000-000000000009' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] } } }).rows[0];
-  const nested = row.launches.find(item => item.id === 'a');
-  assert.equal(nested.parent_id, 'p');
+  const nested = row.launches.find(item => item.id === link('a'));
+  assert.equal(nested.parent_id, link('p'));
   assert.ok(nested.output);
   const retained = JSON.parse(fs.readFileSync(path.join(output, nested.output), 'utf8'));
-  assert.equal(retained.run_id, 'run');
+  assert.equal(retained.run_id, link('run'));
   assert.equal(retained.version, '1');
   assert.equal(retained.exit_status, 0);
 }));
@@ -476,7 +480,7 @@ test('sandbox setup baseline retains untracked hashes and detects subsequent cha
   const file = { path: '.harness/build/file', type: 'file', hash: 'abc' };
   const snapshot = { files: [file], branches: [], ledger: [], index: '', diff: '' };
   assert.deepEqual(retainSnapshot(snapshot, [], {}, snapshot.files).reasons, []);
-  assert.equal(retainSnapshot(snapshot, [], {}, snapshot.files).snapshot.files[0].hash, 'abc');
+  assert.deepEqual(retainSnapshot(snapshot, [], {}, snapshot.files).snapshot.files[0].hash, facts('abc'));
   assert.ok(retainSnapshot({ ...snapshot, files: [{ ...file, hash: 'def' }] }, [], {}, snapshot.files).reasons.length);
 });
 
@@ -499,6 +503,7 @@ test('real sandbox setup retains a complete linked offline handoff after cleanup
   const script = `
     import fs from 'node:fs';
     import path from 'node:path';
+import { createHash } from 'node:crypto';
     import { execFileSync } from 'node:child_process';
     import { buildRelease } from './src/build.mjs';
     import { runSandboxedOfflineTrial, trialInvocation } from './src/trial.mjs';
@@ -518,7 +523,8 @@ test('real sandbox setup retains a complete linked offline handoff after cleanup
   assert.equal(row.complete, true, JSON.stringify(row.reasons));
   assert.equal(row.parent_changed, false);
   for (const file of [...Object.values(row.snapshots), ...row.launches.map(launch => launch.output), ...row.usage.flatMap(usage => usage.sources), ...row.runs.map(run => run.path), ...row.receipts.map(receipt => receipt.path)]) assert.ok(fs.statSync(path.join(output, file)).isFile());
-  assert.ok(JSON.parse(fs.readFileSync(path.join(output, row.snapshots.sandbox_before))).files.some(file => file.path.startsWith('.harness/build/')));
+  const releasePath = '.harness/build/shop-trial-1.0.0/release.json';
+  assert.ok(JSON.parse(fs.readFileSync(path.join(output, row.snapshots.sandbox_before))).files.some(file => JSON.stringify(file.path) === JSON.stringify(facts(releasePath))));
   assert.deepEqual(fs.readdirSync(inputs).filter(name => name.startsWith('hb-trial-')), []);
 });
 
@@ -534,7 +540,7 @@ test('validation descendants link usage and invalid session links stop the hando
     const row = runOfflineTrial({ output, scenarios: ['deliver'], arms: ['claude'], maxUsd: 2, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'deliver:claude': fixture } }).rows[0];
     assert.equal(row.complete, valid, JSON.stringify(row.reasons));
     for (const id of ['validate', 'nested']) {
-      const launch = row.launches.find(item => item.id === id);
+      const launch = row.launches.find(item => item.id === link(id));
       const action = actions.find(action => action.id === id);
       if (action.prompt) {
         assert.equal(launch.prompt.length, action.prompt.length);
@@ -546,7 +552,7 @@ test('validation descendants link usage and invalid session links stop the hando
         assert.equal(launch.argv_facts.length, 4);
       }
     }
-    assert.equal(row.launches.find(launch => launch.id === 'nested').parent_id, 'validate');
+    assert.equal(row.launches.find(launch => launch.id === link('nested')).parent_id, link('validate'));
     assert.equal(row.usage.length, 2);
     for (const usage of row.usage) {
       const launch = row.launches.find(item => item.id === usage.launch_id);
@@ -560,25 +566,25 @@ test('validation descendants link usage and invalid session links stop the hando
   const workflowOutput = path.join(TEST_TMP, 'validation-workflow');
   const workflow = runOfflineTrial({ output: workflowOutput, scenarios: ['deliver'], arms: ['claude'], maxUsd: 2, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'deliver:claude': { snapshots, actions: workflowActions, streams: { root: stream('00000000-0000-4000-8000-000000000004'), nested: stream('00000000-0000-4000-8000-000000000005') }, runs: [{ id: 'validation', provider: 'claude', session_id: '00000000-0000-4000-8000-000000000005' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] } } }).rows[0];
   assert.equal(workflow.complete, true, JSON.stringify(workflow.reasons));
-  assert.deepEqual(workflow.launches.find(launch => launch.id === 'validate').argv, ['archon', 'workflow', '[ARG]', '[ARG]', '[PROMPT]']);
+  assert.deepEqual(workflow.launches.find(launch => launch.id === link('validate')).argv, ['archon', 'workflow', '[ARG]', '[ARG]', '[PROMPT]']);
   for (const file of fs.readdirSync(workflowOutput)) assert.ok(!fs.readFileSync(path.join(workflowOutput, file), 'utf8').includes('private workflow prompt'));
   const codexPrompt = 'Nested validation prompt';
   const codexActions = actions.map(action => action.id === 'nested' && action.type === 'launch' ? { ...action, provider: 'codex', prompt: codexPrompt, argv: ['codex', 'exec', '--json', codexPrompt] } : action);
   const codexStream = [{ type: 'thread.started', thread_id: '00000000-0000-4000-8000-000000000005' }, { type: 'turn.started' }, { type: 'turn.completed', usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\n');
   const codex = runOfflineTrial({ output: path.join(TEST_TMP, 'validation-codex'), scenarios: ['deliver'], arms: ['claude'], maxUsd: 2, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'deliver:claude': { snapshots, actions: codexActions, streams: { root: stream('00000000-0000-4000-8000-000000000004'), nested: codexStream }, runs: [{ id: 'validation', provider: 'codex', session_id: '00000000-0000-4000-8000-000000000005' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] } } }).rows[0];
   assert.equal(codex.complete, true, JSON.stringify(codex.reasons));
-  assert.deepEqual(codex.launches.find(launch => launch.id === 'nested').argv, ['codex', 'exec', '--json', '[PROMPT]']);
-  assert.equal(codex.launches.find(launch => launch.id === 'nested').prompt.length, codexPrompt.length);
+  assert.deepEqual(codex.launches.find(launch => launch.id === link('nested')).argv, ['codex', 'exec', '--json', '[PROMPT]']);
+  assert.equal(codex.launches.find(launch => launch.id === link('nested')).prompt.length, codexPrompt.length);
   const missingActions = actions.map(action => action.type === 'launch' && action.id === 'nested' ? { ...action, prompt: null, argv: action.argv.slice(0, -1) } : action);
   const missing = runOfflineTrial({ output: path.join(TEST_TMP, 'validation-missing'), scenarios: ['deliver'], arms: ['claude'], maxUsd: 2, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'deliver:claude': { snapshots, actions: missingActions, streams: { root: stream('00000000-0000-4000-8000-000000000004'), nested: stream('00000000-0000-4000-8000-000000000005') }, runs: [{ id: 'validation', provider: 'claude', session_id: '00000000-0000-4000-8000-000000000005' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] } } }).rows[0];
   assert.equal(missing.complete, true, JSON.stringify(missing.reasons));
-  assert.equal(missing.launches.find(launch => launch.id === 'nested').prompt, null);
+  assert.equal(missing.launches.find(launch => launch.id === link('nested')).prompt, null);
   const unsafeActions = actions.map(action => action.id === 'validate' ? { ...action, prompt: 'private validation', argv: ['archon', 'private'] } : action);
   const unsafeOutput = path.join(TEST_TMP, 'validation-unsafe');
   const unsafe = runOfflineTrial({ output: unsafeOutput, scenarios: ['deliver'], arms: ['claude'], maxUsd: 2, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'deliver:claude': { snapshots, actions: unsafeActions, streams: { root: stream('00000000-0000-4000-8000-000000000004'), nested: stream('00000000-0000-4000-8000-000000000005') }, runs: [{ id: 'validation', provider: 'claude', session_id: '00000000-0000-4000-8000-000000000005' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] } } }).rows[0];
   assert.equal(unsafe.complete, false);
   assert.ok(unsafe.reasons.includes('unverified nested invocation omitted'));
-  assert.equal(unsafe.launches.find(launch => launch.id === 'validate').argv, null);
+  assert.equal(unsafe.launches.find(launch => launch.id === link('validate')).argv, null);
   for (const file of fs.readdirSync(unsafeOutput)) assert.ok(!fs.readFileSync(path.join(unsafeOutput, file), 'utf8').includes('private'));
 }));
 
@@ -679,3 +685,30 @@ test('unknown provider event types cannot retain free text', () => {
   assert.ok(!retained.output.includes('confidential_customer_note'));
   assert.ok(retained.reasons.length);
 });
+
+test('retained field kinds validate or replace untrusted text', () => withIsolatedEnvironment(() => {
+  const secret = 'customer private note XYZ';
+  const cases = [
+    ['session_id', 'confidential_customer_note'], ['session_id', secret],
+    ['actor', secret], ['action', secret], ['id', secret], ['run_id', secret],
+    ['version', secret], ['path', secret], ['path', 'private first\nsecond'], ['branch', secret], ['event_type', secret],
+  ];
+  for (const [kind, value] of cases) {
+    const output = path.join(TEST_TMP, `field-${kind}-${value.length}`);
+    const scenario = { id: 'refine', instruction: 'Perform task.', actors: { claude: 'claude:shop-arm' } };
+    const session = kind === 'session_id' ? value : '00000000-0000-4000-8000-000000000009';
+    const snapshot = { files: kind === 'path' ? [{ path: value, type: 'file', hash: 'a'.repeat(64) }] : [], branches: kind === 'branch' ? [value] : [], ledger: [], index: '', diff: '' };
+    const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
+    const id = kind === 'id' ? value : 'p';
+    const actions = [{ type: 'launch', id, kind: 'provider', provider: 'claude', session_id: session, run_id: kind === 'run_id' ? value : null, version: kind === 'version' ? value : '1', exit_status: 0, ...trialInvocation(scenario, 'claude') }, { type: 'usage', id, usd: 0.1, turns: 1 }, { type: 'finish', id }];
+    const stream = [{ type: 'assistant', session_id: session }, { type: kind === 'event_type' ? value : 'result', session_id: session, total_cost_usd: 0.1, usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\n');
+    const receipt = { id: 'receipt', actor: kind === 'actor' ? value : 'claude:shop-arm', action: kind === 'action' ? value : 'claim' };
+    const fixture = { snapshots, actions, streams: { [id]: stream }, runs: [{ id: 'run', provider: 'claude', session_id: session }], receipts: [receipt] };
+    const row = runOfflineTrial({ output, scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 3 }, { version: 3, scenarios: [scenario] }, { secrets: value === secret ? ['XYZ'] : value.includes('\n') ? ['first\nsecond'] : [], env: {}, rows: { 'refine:claude': fixture } }).rows[0];
+    const evidence = fs.readdirSync(output).map(file => fs.readFileSync(path.join(output, file), 'utf8')).join('\n');
+    assert.ok(!evidence.includes(value), kind);
+    if (['session_id', 'actor', 'action', 'event_type'].includes(kind) || value === secret || value.includes('\n')) assert.ok(!row.complete && row.reasons.length, kind);
+    if (['id', 'run_id'].includes(kind)) assert.ok(evidence.includes(link(value)), kind);
+    if (kind === 'path' || kind === 'branch' || kind === 'version') assert.ok(evidence.includes(facts(value).sha256), kind);
+  }
+}));

@@ -1,6 +1,6 @@
-# dev-harness project rules
+# Hornbook project rules
 
-These are the rules for the dev-harness repository. The shipped policy (`components/policy/policy.md`) and the hb-delivery skill still apply; this file adds the rules specific to this project. `human:robert` is the owner and `claude:dh-coordinator` is the coordinator. Roles and delegations are set by the receipts on the backlog ledger, shown by `hb task history`; that ledger, not this summary, is the authority.
+These are the rules for the Hornbook repository. The shipped policy (`components/policy/policy.md`) and the hb-delivery skill still apply; this file adds the rules specific to this project. `human:robert` is the owner and `claude:dh-coordinator` is the coordinator. Roles and delegations are set by the receipts on the backlog ledger, shown by `hb task history`; that ledger, not this summary, is the authority.
 
 ## Workflows are mandatory
 
@@ -18,7 +18,7 @@ After a builder change is integrated into the task's integration branch, the coo
 
 ## Publishing
 
-The coordinator may push and publish on GitHub itself: this repository, and upstream issues and pull requests. It first reviews and approves the exact text and patch, and sweeps everything that will become public (files, history, commit messages, ledger) for mistakes, secrets and private material, then records each link and its approval in the related task. Upstream proposals are small, name the root cause in the upstream source with a minimal reproduction, and never mention dev-harness, hb or its workarounds. Tracked by DH-9 and DH-15.
+The coordinator may push and publish on GitHub itself: this repository, and upstream issues and pull requests. It first reviews and approves the exact text and patch, and sweeps everything that will become public (files, history, commit messages, ledger) for mistakes, secrets and private material, then records each link and its approval in the related task. Upstream proposals are small, name the root cause in the upstream source with a minimal reproduction, and never mention Hornbook, hb or its workarounds. Tracked by DH-9 and DH-15.
 
 ## Authority and decisions
 

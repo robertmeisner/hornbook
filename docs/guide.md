@@ -1,10 +1,10 @@
-# dev-harness guide
+# Hornbook guide
 
 Applies to builder 0.8.0.
 
 ## In one paragraph
 
-dev-harness gives every project the same well-tested setup for AI coding agents, such as Claude Code and Codex. It installs agreed skills, rules and review workflows next to your own files without overwriting them. It keeps one shared task list that many agents can work on at once. Every change to the setup is a numbered release you can inspect, switch to, and undo.
+Hornbook gives every project the same well-tested setup for AI coding agents, such as Claude Code and Codex. It installs agreed skills, rules and review workflows next to your own files without overwriting them. It keeps one shared task list that many agents can work on at once. Every change to the setup is a numbered release you can inspect, switch to, and undo.
 
 ## Why it is worth having
 
@@ -64,7 +64,7 @@ Every task names who does what. These are fields in the task file, filled in wit
 
 You need:
 
-- Node 22 or later, Git, and Git Bash on Windows. The programs dev-harness starts run without a command window on Windows.
+- Node 22 or later, Git, and Git Bash on Windows. The programs Hornbook starts run without a command window on Windows.
 - Codex, installed and signed in. By default the workflows run their AI steps on Codex.
 - Claude Code. Checking a new release uses its `claude` command.
 - A git repository with at least one commit.
@@ -72,7 +72,7 @@ You need:
 1. Install the builder once per machine:
 
    ```bash
-   npm install -g <path-to>/dev-harness
+   npm install -g <path-to>/hornbook
    ```
 
 2. In your project, add and activate the harness:
@@ -407,7 +407,7 @@ Review the changes, then commit and push.
 
 **Upgrading one outside component on purpose** runs in this order:
 
-1. **Change the pin.** Edit `profiles/default/harness.json` in the dev-harness repository, the shipped profile that every project inherits through `hb:default`; for example, set Ponytail's `constraint` to `"5.3.4"`. Only a project that needs its own pin uses `hb component set <id> source '<json>'`, which writes an override to that project's `harness.json` and changes no other project.
+1. **Change the pin.** Edit `profiles/default/harness.json` in the Hornbook repository, the shipped profile that every project inherits through `hb:default`; for example, set Ponytail's `constraint` to `"5.3.4"`. Only a project that needs its own pin uses `hb component set <id> source '<json>'`, which writes an override to that project's `harness.json` and changes no other project.
 2. **Read the new release's notes** against the workflows that use the component.
 3. **Check and activate.**
    - For a plugin or skills component (Ponytail, egm, ds, shunt): `hb upgrade ponytail` checks and activates it.
@@ -453,7 +453,7 @@ A move to another version of an outside component, even within the same minor li
 - **Spend limits:** see [Spend limits](#spend-limits).
 - **The model for each step:** see [Choosing the model for each step](#choosing-the-model-for-each-step).
 - **Jev for the two reading checks:** see [Jev mode](#jev-mode).
-- **Planned in dev-harness itself:** adding other coding tools, such as Gemini CLI, through one adapter per tool.
+- **Planned in Hornbook itself:** adding other coding tools, such as Gemini CLI, through one adapter per tool.
 
 ### Spend limits
 
@@ -563,7 +563,7 @@ harness-adjudicate.propose: codex/gpt-6.1-sol high
 
 ### Jev mode
 
-Jev is a typed decision service already installed on this machine. Some steps ask only for a choice over evidence they are handed, or a yes/no answer per criterion; those steps can run on Jev instead of an AI agent. Add `"jev": true` to `harness.json` to turn the mode on. It is off by default, and a project inherits it from its `extends` profile unless it sets its own value. Only `harness-adjudicate propose` and the coordinator's two reading checks use it; every step that writes prose that a later step reads stays an agent. Gates never read a Jev probability, and the coordinator still confirms every proposal by its digest. dev-harness itself sets `"jev": true` from this release on, and DH-101 measures the result against the agent steps.
+Jev is a typed decision service already installed on this machine. Some steps ask only for a choice over evidence they are handed, or a yes/no answer per criterion; those steps can run on Jev instead of an AI agent. Add `"jev": true` to `harness.json` to turn the mode on. It is off by default, and a project inherits it from its `extends` profile unless it sets its own value. Only `harness-adjudicate propose` and the coordinator's two reading checks use it; every step that writes prose that a later step reads stays an agent. Gates never read a Jev probability, and the coordinator still confirms every proposal by its digest. Hornbook itself sets `"jev": true` from this release on, and DH-101 measures the result against the agent steps.
 
 When the setting is on, `harness-adjudicate` gets a `propose-jev` step before the agent's `propose`. It asks Jev about every open finding and turns the answers into the same proposal the agent writes. A run whose findings fit within the limit sends a single request. A larger run sends consecutive requests, in the order of its findings, and merges the answers, so each finding keeps the answers to its own questions. Each request is at most 96,000 characters. That limit is an estimate of Jev's documented limit of 32,000 tokens for the shared state plus the longest question, assuming three characters per token, which is not measured; it is not a token count, and a request inside it can still be refused. Image data is not counted. A finding that is over the limit by itself is not sent. If the launcher is missing, exits 1, prints no answer, exceeds 120 s, marks any answer `needs_review`, names no file for a code finding, names another model in a later request, has a finding too large for a request on its own, or the converted proposal fails the usual checks, `propose-jev` prints `agent` and the agent's `propose` runs as it does today; a run falls back as a whole. `hb run --check` prints which path proposed the result: `proposed by: jev <model>` or `proposed by: agent (<cause>)`. `jev/route.json` holds `requests`, the number of Jev calls started, failed ones included, so the calls of a run can be counted.
 
@@ -584,7 +584,7 @@ Set it under `improvement` in `harness.json`:
 "improvement": { "retrospective": "blocked-only", "file_to": "project" }
 ```
 
-- `retrospective`: `off` records nothing; `blocked-only` (the default) keeps the step history of every finished run but looks for problems only in a blocked run and in refused run starts; `always` looks at every finished run. dev-harness uses `always`.
+- `retrospective`: `off` records nothing; `blocked-only` (the default) keeps the step history of every finished run but looks for problems only in a blocked run and in refused run starts; `always` looks at every finished run. Hornbook uses `always`.
 - `file_to`: `project` (the default) files an idea on this project's backlog; `upstream` writes a draft report instead; `both` does both.
 
 `hb build` refuses any other value, and `release.json` carries the setting, so a run is judged by the setting of the release it started on. A paused or still running run is looked at only once it has finished. A run whose starting release cannot be read, because its provenance names no installed release or one that does not match its hash, gets no retrospective at all.

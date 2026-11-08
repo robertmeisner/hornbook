@@ -1,5 +1,5 @@
 {
-  "name": "dev-harness",
+  "name": "hornbook",
   "version": "0.8.0",
   "description": "Builds versioned, locally installable AI coding harnesses from remote and local components.",
   "type": "module",

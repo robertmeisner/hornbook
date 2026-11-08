@@ -54,7 +54,7 @@ export function captureSnapshot(project) {
   return { files, branches, ledger, index: git('ls-files', '--stage', '-z'), diff: git('diff', '--binary', 'HEAD', '--') };
 }
 
-export function retainSnapshot(snapshot, secrets = [], env = process.env) {
+export function retainSnapshot(snapshot, secrets = [], env = process.env, baseline = null) {
   const reasons = [], index = [];
   for (const entry of (snapshot.index ?? '').split('\0').filter(Boolean)) {
     const match = /^(\d{6}) ([a-f0-9]{40,64}) ([0-3])\t([^\0]+)$/.exec(entry);
@@ -63,7 +63,7 @@ export function retainSnapshot(snapshot, secrets = [], env = process.env) {
   }
   const facts = { files: snapshot.files, branches: snapshot.branches, ledger: snapshot.ledger, index };
   const safe = redactEvidence(facts, secrets, env);
-  if (snapshot.diff || (snapshot.files ?? []).some(file => !index.some(entry => entry.path === file.path) && file.type !== 'deleted')) reasons.push('free-form checkout diff or untracked content omitted');
+  if (snapshot.diff || (snapshot.files ?? []).some(file => !index.some(entry => entry.path === file.path) && file.type !== 'deleted' && !baseline?.some(old => JSON.stringify(old) === JSON.stringify(file)))) reasons.push('free-form checkout diff or untracked content omitted');
   if (JSON.stringify(safe) !== JSON.stringify(facts)) reasons.push('snapshot facts obscured by redaction');
   return { snapshot: safe, reasons };
 }
@@ -272,7 +272,8 @@ export function runOfflineTrial(options, data, fixtures) {
     const snapshots = {}, snapshotComplete = {};
     for (const name of Object.keys(row.snapshots)) {
       if (!fixture.snapshots?.[name]) { row.reasons.push(`missing ${name} snapshot`); continue; }
-      const retained = retainSnapshot(fixture.snapshots[name], secrets, env);
+      const baseline = name.startsWith('sandbox_') ? fixture.snapshots.sandbox_before?.files : null;
+      const retained = retainSnapshot(fixture.snapshots[name], secrets, env, baseline);
       row.reasons.push(...retained.reasons);
       snapshotComplete[name] = retained.reasons.length === 0;
       const file = `row-${index}-${name}.json`;

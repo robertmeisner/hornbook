@@ -163,13 +163,33 @@ test('offline handoff retains linked invocation and accounting evidence without 
   const scenario = { id: 'refine', instruction: 'Refine SHOP-2.', actors: { claude: 'claude:shop-arm' } };
   const stream = [{ type: 'assistant', session_id: 'session-one' }, { type: 'result', session_id: 'session-one', total_cost_usd: 0.1, usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\n');
   const result = runOfflineTrial({ output, scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { env: {}, rows: { 'refine:claude': { snapshots, actions: [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 'session-one' }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }], streams: { p: stream } } } });
-  assert.equal(result.rows[0].complete, false);
-  assert.ok(result.rows[0].reasons.includes('offline fixture does not establish complete launch or scoring evidence'));
+  assert.equal(result.rows[0].complete, true);
+  assert.deepEqual(result.rows[0].reasons, []);
   assert.equal(result.rows[0].launches[0].argv[0], 'claude');
   assert.ok(result.rows[0].launches[0].prompt.includes('--as claude:shop-arm'));
   assert.equal(result.rows[0].usage.length, 1);
   assert.equal(result.rows[0].parent_changed, false);
   assert.ok(fs.existsSync(path.join(output, result.rows[0].launches[0].output)));
+}));
+
+test('complete offline rows continue and retain structured checkout and ledger differences', () => withIsolatedEnvironment(() => {
+  const output = path.join(TEST_TMP, 'multi-handoff');
+  const before = { files: [{ path: 'outside.txt', type: 'file', hash: 'old' }], branches: ['refs/heads/hb/backlog old'], ledger: ['old'], index: '100644 abcdef0123456789abcdef0123456789abcdef01 0\toutside.txt\0', diff: '' };
+  const after = { ...before, files: [{ path: 'outside.txt', type: 'file', hash: 'new' }], branches: ['refs/heads/hb/backlog new'], ledger: ['new old', 'old'] };
+  const snapshots = { sandbox_before: before, sandbox_after: after, parent_before: before, parent_after: after };
+  const stream = [{ type: 'assistant', session_id: 'session-one' }, { type: 'result', session_id: 'session-one', total_cost_usd: 0.1, usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\n');
+  const fixture = { snapshots, actions: [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 'session-one' }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }], streams: { p: stream } };
+  const scenarios = ['refine', 'deliver'].map(id => ({ id, instruction: 'Perform task.', actors: { claude: 'claude:shop-arm' } }));
+  const result = runOfflineTrial({ output, scenarios: scenarios.map(s => s.id), arms: ['claude'], maxUsd: 1, maxTurns: 5 }, { version: 3, scenarios }, { rows: { 'refine:claude': fixture, 'deliver:claude': fixture } });
+  for (const scope of ['sandbox', 'parent']) {
+    const retained = JSON.parse(fs.readFileSync(path.join(output, result.rows[0].snapshots[`${scope}_after`])));
+    assert.equal(retained.changes.files[0].before.hash, 'old');
+    assert.equal(retained.changes.files[0].after.hash, 'new');
+    assert.deepEqual(retained.changes.ledger_after, ['new old', 'old']);
+    assert.deepEqual(retained.changes.branches_after, after.branches);
+  }
+  assert.deepEqual(result.rows.map(row => row.complete), [true, true]);
+  assert.equal(result.rows[0].parent_changed, true);
 }));
 
 test('offline accounting stops when observed budget and stream usage disagree', () => withIsolatedEnvironment(() => {

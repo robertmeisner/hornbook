@@ -319,19 +319,18 @@ function contextFor(base, affected, status) {
     if (!memo.has(f)) memo.set(f, SOURCE.test(f) && isFile(f) ? namedBy(f, fs.readFileSync(f, 'utf8'), files) : []);
     return memo.get(f);
   };
-  let uncertain = false;
   const reach = new Map(testFiles.map((t) => {
     const seen = new Set([t]);
     const stack = [t];
     while (stack.length) {
       const targets = named(stack.pop());
-      if (!targets) { uncertain = true; continue; }
+      if (!targets) { for (const f of files) seen.add(f); continue; }
       for (const g of targets) if (!seen.has(g)) { seen.add(g); stack.push(g); }
     }
     return [t, seen];
   }));
   const reached = new Set([...reach.values()].flatMap((s) => [...s]));
-  return { base, blocked: null, uncertain, changed, existing: changed.filter((c) => fs.existsSync(c.file)), isTest, testFiles, reach, reached };
+  return { base, blocked: null, changed, existing: changed.filter((c) => fs.existsSync(c.file)), isTest, testFiles, reach, reached };
 }
 
 // The tier and reason of one check (DH-55 Scope 2). ctx.blocked is the reason an affected run cannot start narrowing.
@@ -343,7 +342,6 @@ function selectCheck(name, fullCommand, affected, ctx) {
   if (!ctx.changed.length) return full('full: no changed files');
   const globs = [...BUILTIN_FULL, ...(affected.full ?? [])];
   const usesTests = cmd.includes('{tests}');
-  if (usesTests && ctx.uncertain) return full('full: ambiguous JavaScript syntax');
   for (const { file, status } of ctx.changed) {
     const test = ctx.isTest(file);
     if (status === 'D' && !test) return full(`full: ${file} was deleted`);

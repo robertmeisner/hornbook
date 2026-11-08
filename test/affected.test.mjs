@@ -398,7 +398,7 @@ test('a regular expression with quotes does not hide a reaching literal', () => 
   assert.deepEqual(r.entries()[0].tests, ['test/a.test.mjs', 'test/comment-regex.test.mjs', 'test/control-regex.test.mjs', 'test/d.test.mjs', 'test/else-regex.test.mjs', 'test/f.test.mjs', 'test/regex.test.mjs']);
 });
 
-test('an ambiguous slash falls back to the full command', () => {
+test('an ambiguous slash selects its test conservatively', () => {
   const r = makeRepo();
   r.write('test/ambiguous.test.mjs', 'const value = a / b; const file = "src/lib.mjs";');
   r.git('add', 'test/ambiguous.test.mjs');
@@ -407,10 +407,11 @@ test('an ambiguous slash falls back to the full command', () => {
   task(r, { 'src/lib.mjs': 'export const v = 2;\n' });
   const res = r.checks(['implement', '--affected']);
   assert.equal(res.status, 0, res.stderr);
-  assert.equal(r.entries()[0].reason, 'full: ambiguous JavaScript syntax');
+  assert.equal(r.entries()[0].tier, 'affected');
+  assert.ok(r.entries()[0].tests.includes('test/ambiguous.test.mjs'));
 });
 
-test('division after an object falls back instead of hiding a reaching test', () => {
+test('division after an object does not hide a reaching test', () => {
   const r = makeRepo();
   r.write('test/division.test.mjs', 'const n = {} / 2; const f = "src/lib.mjs";');
   r.git('add', 'test/division.test.mjs');
@@ -419,7 +420,11 @@ test('division after an object falls back instead of hiding a reaching test', ()
   task(r, { 'src/lib.mjs': 'export const v = 2;\n' });
   const res = r.checks(['implement', '--affected']);
   assert.equal(res.status, 0, res.stderr);
-  assert.equal(r.entries()[0].reason, 'full: ambiguous JavaScript syntax');
+  assert.equal(r.entries()[0].tier, 'affected');
+  assert.ok(r.entries()[0].tests.includes('test/division.test.mjs'));
+  r.write('package.json', '{}');
+  assert.equal(r.checks(['verify', '--affected']).status, 0);
+  assert.equal(r.entries()[0].reason, 'full: package.json matches **/package.json');
 });
 
 test('an unrelated interpolated template does not reach every file', () => {

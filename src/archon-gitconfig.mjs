@@ -115,7 +115,8 @@ function withoutIncludes(text) {
 
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 // The clock the waits read: tests pass one that moves only when the code sleeps, so the ten-second wait costs no time.
-const realClock = { now: () => Date.now(), sleep: pause };
+// A monotonic clock, so a step of the wall clock neither ends a wait early nor extends it.
+const realClock = { now: () => performance.now(), sleep: pause };
 
 // The lock is `<file>.lock`, the name Git uses for config writes, so Git writers and hb exclude each other. It is taken with
 // O_EXCL and held by this process only once created; a lock held by another process is never removed here.

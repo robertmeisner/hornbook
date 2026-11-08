@@ -676,25 +676,27 @@ export const finalRun = (record) => record.status === 'completed' || record.stat
 // The one path that verifies a finished run and records its receipts, for hb run, --check and --wait. It runs under the
 // run's record lock, so concurrent calls record once: the second one verifies and writes a batch that adds nothing.
 async function verifyAndRecord(project, runId, workflow, { actor, trustedId, records = true, digest, lock, filingExec } = {}) {
-  // The record lock covers the verdict, the receipts and the run's step rows. DH-32's retrospective runs after the lock is
+  // The record lock covers the verdict, receipts, step rows and suggestion filing. DH-32's retrospective runs after the lock is
   // released, so a slow filing never makes a concurrent check wait; it runs for a recording and a confirmed adjudication,
   // never on an adjudication inspection. afterRun itself skips a run that has not finished.
-  const { result, record, retro, stepsError } = await withRecordLock(project, runId, () => {
+  const { result, record, retro, stepsError, suggestions } = await withRecordLock(project, runId, () => {
     const record = verifyRun(project, runId, workflow);
     if (workflow === ADJUDICATE) {
       if (digest === undefined) return { result: { ...record, recorded: null, proposal: inspectProposal(record) }, record, retro: false };
       const recorded = confirmAdjudication(project, record, archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS), actor, digest);
-      return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record) };
+      return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record),
+        suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
     }
     const recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId);
-    return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record) };
+    return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record),
+        suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
   }, lock);
   // A step row that could not be written is the retrospective's failure; the verdict and receipts above stand.
   // Suggestions follow the same rule: only a final run is read, and their failure never changes the verdict.
   return retro ? {
     ...result,
     retrospective: stepsError ? failedRetrospective(stepsError) : afterRun(project, { record, runTask: filer(project, filingExec) }),
-    suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null,
+    suggestions,
   } : result;
 }
 

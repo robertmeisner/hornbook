@@ -22,3 +22,12 @@ test('cleanup is repeatable and leaves outside evidence', async () => {
   assert.equal(await fs.readFile(path.join(parent, 'evidence'), 'utf8'), 'saved');
   await assert.rejects(cleanupSandbox({ root: 'relative' }), /absolute root/);
 });
+
+
+test('setup reports an unavailable temporary root', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'inputs-'));
+  await assert.rejects(
+    setupSandbox({ candidate: inputs, source: inputs, fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: path.join(inputs, 'missing') }),
+    /sandbox: cannot create temporary root/
+  );
+});

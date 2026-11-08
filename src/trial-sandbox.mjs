@@ -17,7 +17,9 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     try { stat = await fs.stat(value); } catch (error) { throw new Error(`sandbox: ${name} is unavailable: ${error.message}`); }
     if (!stat.isDirectory()) throw new Error(`sandbox: ${name} must be a directory`);
   }
-  const root = await fs.mkdtemp(path.join(path.resolve(tempRoot ?? os.tmpdir()), 'hb-trial-'));
+  let root;
+  try { root = await fs.mkdtemp(path.join(path.resolve(tempRoot ?? os.tmpdir()), 'hb-trial-')); }
+  catch (error) { throw new Error(`sandbox: cannot create temporary root: ${error.message}`, { cause: error }); }
   try {
     throw new Error('sandbox: candidate verification and ledger seeding are not implemented');
   } catch (error) {

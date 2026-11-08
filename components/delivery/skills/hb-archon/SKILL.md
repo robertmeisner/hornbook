@@ -76,9 +76,9 @@ Why step 5 matters: every workflow starts with `verify` in `components/workflows
 
 ## A project's own workflows component
 
-- All workflows components are copied into one `archon/harness/` folder. A second one may only **add** files: a path another component already provides, such as a shipped workflow name (`harness-task/harness-task.yaml`) or a `.shared/` file (`.shared/gate.mjs`), stops the build with "… is already provided by another workflows component; choose another path for the new component" (enforced: `buildRelease`; test in `test/backlog-builder.test.mjs`).
+- All workflows components are copied into one `archon/harness/` folder. A second one may only **add** files: a path another component already provides, such as a shipped workflow name (`harness-task/harness-task.yaml`) or a `.shared/` file (`.shared/gate.mjs`), stops the build with a duplicate-path error; choose another path for the new component (enforced: `buildRelease`; test in `test/backlog-builder.test.mjs`).
 - `shared` maps of all workflows components are merged (`buildRelease`).
-- `.shared/gate.mjs` belongs to the default `workflows` component. Your workflows can call it as long as that component stays. Removing it (`hb component remove workflows`) or overriding its source means supplying an equivalent gate script yourself.
+- `.shared/gate.mjs` belongs to the default `workflows` component. Your workflows can call it; projects keep the shipped component and propose changes upstream.
 - Every workflow needs a `# hb:gate` (enforced at build). After a run, `verifyRun` blocks the run with "gate <id> is <state>" when a gate did not complete and with "workflow has no declared gates" when the release declares none (`src/archon.mjs`).
 - Add domain-specific workflows in a component of your own. Propose changes to shipped workflows upstream; never give a project workflow a shipped name or put `.shared/` files in a second component.
 

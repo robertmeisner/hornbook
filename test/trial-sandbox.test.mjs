@@ -111,3 +111,22 @@ test('setup rejects a changed inherited local component', async () => {
 test('cleanup refuses a filesystem root', async () => {
   await assert.rejects(cleanupSandbox({ root: path.parse(path.resolve('.')).root }), /filesystem root/);
 });
+
+test('setup rejects an unknown fixture scenario before an arm can start', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'scenario-'));
+  const project = path.join(inputs, 'project');
+  const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
+  await fs.mkdir(candidate, { recursive: true });
+  const { treeHash } = await import('../src/util.mjs');
+  const { lockFingerprint } = await import('../src/resolve.mjs');
+  const { builderIdentity } = await import('../src/build.mjs');
+  const lock = { components: {}, fingerprint: lockFingerprint({}) };
+  const release = { content: treeHash(candidate), lockFingerprint: lock.fingerprint, builder: builderIdentity() };
+  await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', components: {} }));
+  await fs.writeFile(path.join(project, 'harness.lock.json'), JSON.stringify(lock));
+  await fs.writeFile(path.join(candidate, 'harness.lock.json'), JSON.stringify(lock));
+  await fs.writeFile(path.join(candidate, 'release.json'), JSON.stringify(release));
+  await fs.writeFile(path.join(inputs, 'scenarios.json'), JSON.stringify({ version: 3, scenarios: [] }));
+  await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'missing', arm: 'codex', tempRoot: inputs }), /unknown scenario or arm/);
+  assert.deepEqual((await fs.readdir(inputs)).sort(), ['project', 'scenarios.json']);
+});

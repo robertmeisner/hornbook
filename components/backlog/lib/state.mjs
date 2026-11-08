@@ -488,6 +488,13 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     else {
       for (const r of branchRechecks) if (implementers.has(r.actor.id)) reasons.push(`${r.file}: recheck by an implementer`);
       if (open.code.length) reasons.push(`unadjudicated material findings: ${openText(open.code)}`);
+      if (ledgerOnly) {
+        const unknown = independentRechecks.filter((r) => !branchRechecks.includes(r));
+        const unresolved = materialUnresolved(unknown, codeAdjudications);
+        open.code.push(...unresolved);
+        const outstanding = allRepairs.filter((r) => !r.repair && unknown.some((s) => s.file === r.receipt));
+        if (unresolved.length || outstanding.length) reasons.push(`unassigned recheck findings need adjudication or repair: ${openText([...unresolved, ...outstanding])}`);
+      }
       const outstanding = branchRepairs.filter((r) => !r.repair);
       if (outstanding.length) reasons.push(`accepted findings need independent repair evidence: ${openText(outstanding)}`);
       if (!ledgerOnly && taskHead && reviewedHead !== taskHead) reasons.push(`task branch head ${taskHead.slice(0, 12)} is not covered by a review or recheck`);

@@ -375,11 +375,13 @@ describe('save names a section whose marker lines are missing', () => {
   // (state.mjs reopenReason). A move with no new version is refused, as the next test with a material question shows.
   test('a READY task that lost a marker line is saved as before: the note comes first, then the existing new-version note', () => {
     const p = fixtures.ready();
-    write(p, 'DH-1', without(file(p, 'DH-1'), begin('SECTION:HB_SCOPE')));
+    const edited = without(file(p, 'DH-1'), begin('SECTION:HB_SCOPE'));
+    write(p, 'DH-1', edited);
     const res = run(p.project, ['save', 'DH-1'], { as: CO });
     assert.equal(res.status, 0, res.stderr);
     assert.equal(res.stderr, `${note('Scope', [begin('SECTION:HB_SCOPE')])}note: DH-1 moved from READY to REFINING (new task version)\n`);
     assert.equal(task(p.project, ['status', 'DH-1', '--json']).stage, 'REFINING');
+    assert.equal(file(p, 'DH-1').replace(/^status: .*$/m, 'status: READY'), edited);
   });
 
   test('an edit the stage guard refuses gets its note first, and nothing is written', () => {

@@ -323,6 +323,7 @@ test('a normal launch returns while the run continues and cancellation by ID sto
     }
   });
   const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });
+  t.after(async () => { if (child.exitCode === null && child.signalCode === null) await endTree(child, { graceMs: 0 }); });
   let stdout = '', stderr = '';
   child.stdout.on('data', (d) => { stdout += d; });
   child.stderr.on('data', (d) => { stderr += d; });

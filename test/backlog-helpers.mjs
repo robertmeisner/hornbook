@@ -15,6 +15,7 @@ export function makeProject() {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-backlog-'));
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
+  quiet(remote);
   const project = clone(root, remote, 'p');
   fs.writeFileSync(path.join(project, 'app.txt'), 'v1\n');
   git(project, 'add', '-A');
@@ -23,12 +24,17 @@ export function makeProject() {
   return { root, remote, project };
 }
 
+// No background maintenance: git starts a detached 'maintenance run --auto' after a commit, fetch or push, and its lock
+// file in objects/ can vanish while snapshot() copies the repository (ENOENT from cpSync).
+const quiet = (dir) => { git(dir, 'config', 'maintenance.auto', 'false'); git(dir, 'config', 'receive.autoGc', 'false'); };
+
 export function clone(root, remote, name) {
   const dir = path.join(root, name);
   git(root, 'clone', '-q', remote, dir);
   git(dir, 'config', 'user.name', 'tester');
   git(dir, 'config', 'user.email', 'tester@example.com');
   git(dir, 'config', 'core.autocrlf', 'false');
+  quiet(dir);
   fs.cpSync(COMPONENT, path.join(dir, '.harness/bin'), { recursive: true });
   return dir;
 }

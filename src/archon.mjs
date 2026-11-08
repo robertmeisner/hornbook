@@ -213,7 +213,7 @@ export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
     let events;
     try {
       const evidence = archonJson(project, ['workflow', 'get', runId, '--verbose', '--events'], STATUS_READ_MS);
-      // Archon 0.13.2 listRunEvents requests all rows; listWorkflowEvents has no limit or pagination.
+      // Archon 0.13.2: workflow-node-summaries.ts listRunEvents requests all rows; file-store/transaction-reads.ts does not paginate.
       if (!evidence.truncated && !evidence.has_more && !evidence.next_page && !evidence.next_cursor) events = evidence.events;
     } catch { /* unavailable evidence */ }
     problems.push(...reviewProblems(detail.nodes ?? [], reviews, events, runId));

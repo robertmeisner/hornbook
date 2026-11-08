@@ -190,6 +190,13 @@ describe('markerGaps', () => {
     assert.deepEqual(markerGaps(old), []);
   });
 
+  test('a heading and an unrelated marker inside Description are content', () => {
+    const D = 'SECTION:DESCRIPTION';
+    const inner = full.replace(`${begin(D)}\n`, `${begin(D)}\n## Scope\n${begin('AC')}\n`);
+    assert.equal(parseTask(inner).sections.description, `## Scope\n${begin('AC')}`);
+    assert.deepEqual(markerGaps(inner), []);
+  });
+
   test('an END moved beneath a later section does not hide the headings it crosses', () => {
     const D = 'SECTION:DESCRIPTION';
     const moved = without(full, begin(S)).replace(`${end(D)}\n`, '').replace('## Implementation Notes', `${end(D)}\n\n## Implementation Notes`);

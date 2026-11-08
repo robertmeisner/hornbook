@@ -20,6 +20,7 @@ describe('backlog flow', () => {
     task(project, ['pause', 'DH-2', '--reason', 'hold'], { as: 'claude:coord' });
     const child = task(project, ['status', 'DH-2', '--json']);
     assert.match(child.actionable.next_action, /PO, owner or delegated human.*resume/);
+    assert.match(child.actionable.next_action, /hb task resume DH-2 --channel "<channel>" --as <actor>/);
     const pause = child.actionable.blockers.find((b) => /paused.*hold/.test(b.message));
     assert.match(pause.references[0].value, new RegExp(`^${child.ledger}:receipts/DH-2/`));
     const parent = task(project, ['status', 'DH-1', '--json']);

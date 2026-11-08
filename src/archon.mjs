@@ -1103,6 +1103,11 @@ export function updateCostRecord(project, listRuns = () => archonJson(project, [
 export function serve(project, port) {
   return new Promise((resolve) => {
     const child = spawn(archonBin(project), ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: archonEnv(), stdio: 'inherit', windowsHide: true });
-    child.on('close', resolve);
+    const file = path.join(project, '.harness/ui.json');
+    child.once('spawn', () => writeJson(file, { pid: child.pid, port: Number(port ?? 3090) }));
+    child.on('close', (code) => {
+      if (readJson(file, null)?.pid === child.pid) fs.rmSync(file);
+      resolve(code);
+    });
   });
 }

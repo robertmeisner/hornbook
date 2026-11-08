@@ -105,7 +105,7 @@ export function retainStream(provider, text, secrets = [], env = process.env) {
       else reasons.push('invalid provider field omitted');
     };
     const number = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
-    retainField(event, retained, 'type', value => typeof value === 'string');
+    retainField(event, retained, 'type', value => (provider === 'claude' ? ['assistant', 'result', 'system', 'user', 'stream_event', 'rate_limit_event'] : provider === 'codex' ? ['thread.started', 'turn.started', 'turn.completed', 'item.started', 'item.updated', 'item.completed'] : []).includes(value));
     for (const key of ['session_id', 'thread_id']) {
       if (typeof event[key] === 'string' && redactEvidence(event[key], secrets, env) !== event[key]) reasons.push('required provider evidence obscured by redaction');
       if (typeof event[key] === 'string' && redactEvidence(event[key], secrets, env) !== event[key]) retained[key] = '[REDACTED]' + '\n'.repeat((event[key].match(/\n/g) ?? []).length);
@@ -334,8 +334,8 @@ export function runOfflineTrial(options, data, fixtures) {
       } else {
         const prefix = launch.provider === 'claude' ? ['claude', '-p', '--output-format', 'stream-json', '--verbose'] :
           launch.provider === 'codex' ? ['codex', 'exec', '--json'] : null;
-        if (prefix && hasPrompt && JSON.stringify(launch.argv) === JSON.stringify([...prefix, launch.prompt])) {
-          metadata = { ...launch, prompt: facts(launch.prompt), argv: [...prefix, '[PROMPT]'] };
+        if (prefix && JSON.stringify(launch.argv) === JSON.stringify(hasPrompt ? [...prefix, launch.prompt] : prefix)) {
+          metadata = { ...launch, prompt: hasPrompt ? facts(launch.prompt) : null, argv: hasPrompt ? [...prefix, '[PROMPT]'] : prefix }; 
         } else row.reasons.push('unverified nested invocation omitted');
       }
       if (metadata.session_id !== null && !sessionId(metadata.session_id)) { metadata.session_id = null; row.reasons.push('unverified session id omitted'); }

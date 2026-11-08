@@ -571,8 +571,8 @@ test('validation descendants link usage and invalid session links stop the hando
   assert.equal(codex.launches.find(launch => launch.id === 'nested').prompt.length, codexPrompt.length);
   const missingActions = actions.map(action => action.type === 'launch' && action.id === 'nested' ? { ...action, prompt: null, argv: action.argv.slice(0, -1) } : action);
   const missing = runOfflineTrial({ output: path.join(TEST_TMP, 'validation-missing'), scenarios: ['deliver'], arms: ['claude'], maxUsd: 2, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'deliver:claude': { snapshots, actions: missingActions, streams: { root: stream('00000000-0000-4000-8000-000000000004'), nested: stream('00000000-0000-4000-8000-000000000005') }, runs: [{ id: 'validation', provider: 'claude', session_id: '00000000-0000-4000-8000-000000000005' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] } } }).rows[0];
-  assert.equal(missing.complete, false);
-  assert.ok(missing.reasons.includes('unverified nested invocation omitted'));
+  assert.equal(missing.complete, true, JSON.stringify(missing.reasons));
+  assert.equal(missing.launches.find(launch => launch.id === 'nested').prompt, null);
   const unsafeActions = actions.map(action => action.id === 'validate' ? { ...action, prompt: 'private validation', argv: ['archon', 'private'] } : action);
   const unsafeOutput = path.join(TEST_TMP, 'validation-unsafe');
   const unsafe = runOfflineTrial({ output: unsafeOutput, scenarios: ['deliver'], arms: ['claude'], maxUsd: 2, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'deliver:claude': { snapshots, actions: unsafeActions, streams: { root: stream('00000000-0000-4000-8000-000000000004'), nested: stream('00000000-0000-4000-8000-000000000005') }, runs: [{ id: 'validation', provider: 'claude', session_id: '00000000-0000-4000-8000-000000000005' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] } } }).rows[0];
@@ -671,5 +671,11 @@ test('omits identifier-shaped sensitive text from provider evidence', () => {
   const value = 'confidential_customer_note';
   const retained = retainStream('claude', JSON.stringify({ type: 'result', session_id: value, usage: { input_tokens: 1, output_tokens: 1 }, total_cost_usd: 0.1 }), [], {});
   assert.ok(!retained.output.includes(value));
+  assert.ok(retained.reasons.length);
+});
+
+test('unknown provider event types cannot retain free text', () => {
+  const retained = retainStream('claude', JSON.stringify({ type: 'confidential_customer_note' }), [], {});
+  assert.ok(!retained.output.includes('confidential_customer_note'));
   assert.ok(retained.reasons.length);
 });

@@ -253,8 +253,13 @@ function literalTargets(from, value, files) {
 const SPECIFIER = /\b(?:from|import|require)(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))*\(?(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))*(['"`])(\.\.?\/[^'"`\n]*)\1/g;
 const LITERAL = /'((?:\\[^\n]|[^'\\\n])*)'|"((?:\\[^\n]|[^"\\\n])*)"|`((?:\\[^\n]|[^`\\\n])*)`/g;
 function namedBy(file, text, files) {
-  // Interpolated templates can contain nested expressions; conservatively reach every file.
-  if (text.includes('${')) return files;
+  // Keep simple interpolation expressions visible; fall back when their syntax is ambiguous.
+  text = text.replace(/`((?:\\[^\n]|[^`\\\n])*)`/g, (literal, body) => {
+    if (!body.includes('${')) return literal;
+    const expressions = [...body.matchAll(/\$\{\s*([A-Za-z_$][\w$]*|'(?:\\[^\n]|[^'\\\n])*'|"(?:\\[^\n]|[^"\\\n])*")\s*\}/g)];
+    return body.replace(/\$\{\s*([A-Za-z_$][\w$]*|'(?:\\[^\n]|[^'\\\n])*'|"(?:\\[^\n]|[^"\\\n])*")\s*\}/g, '').includes('${') ? literal : expressions.map((m) => m[1]).join(';');
+  });
+  if (text.includes('${')) return null;
   const out = new Set();
   for (const m of text.matchAll(SPECIFIER)) {
     if (m[1] === '`' && m[2].includes('${')) continue;
@@ -284,11 +289,16 @@ function contextFor(base, affected, status) {
   const reach = new Map(testFiles.map((t) => {
     const seen = new Set([t]);
     const stack = [t];
-    while (stack.length) for (const g of named(stack.pop())) if (!seen.has(g)) { seen.add(g); stack.push(g); }
+    while (stack.length) {
+      const targets = named(stack.pop());
+      if (!targets) return [t, null];
+      for (const g of targets) if (!seen.has(g)) { seen.add(g); stack.push(g); }
+    }
     return [t, seen];
   }));
-  const reached = new Set([...reach.values()].flatMap((s) => [...s]));
-  return { base, blocked: null, changed, existing: changed.filter((c) => fs.existsSync(c.file)), isTest, testFiles, reach, reached };
+  const uncertain = [...reach.values()].some((s) => !s);
+  const reached = new Set([...reach.values()].flatMap((s) => s ? [...s] : []));
+  return { base, blocked: null, changed, existing: changed.filter((c) => fs.existsSync(c.file)), isTest, testFiles, reach, reached, uncertain };
 }
 
 // The tier and reason of one check (DH-55 Scope 2). ctx.blocked is the reason an affected run cannot start narrowing.
@@ -300,6 +310,7 @@ function selectCheck(name, fullCommand, affected, ctx) {
   if (!ctx.changed.length) return full('full: no changed files');
   const globs = [...BUILTIN_FULL, ...(affected.full ?? [])];
   const usesTests = cmd.includes('{tests}');
+  if (usesTests && ctx.uncertain) return full('full: cannot safely map interpolated template');
   for (const { file, status } of ctx.changed) {
     const test = ctx.isTest(file);
     if (status === 'D' && !test) return full(`full: ${file} was deleted`);

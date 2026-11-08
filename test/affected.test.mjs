@@ -383,6 +383,32 @@ test('a literal inside a template expression does not hide a reaching test', () 
   assert.ok(r.entries()[0].tests.includes('test/interpolated.test.mjs'));
 });
 
+test('an unrelated interpolated template does not reach every file', () => {
+  const r = makeRepo();
+  r.write('test/unrelated.test.mjs', 'const x = `hello ${name}`;');
+  r.git('add', 'test/unrelated.test.mjs');
+  r.git('commit', '-qm', 'add unrelated test');
+  r.git('update-ref', 'refs/remotes/origin/main', r.git('rev-parse', 'HEAD'));
+  task(r, { 'src/lib.mjs': 'export const v = 2;\n' });
+  const res = r.checks(['implement', '--affected']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.entries()[0].tier, 'affected');
+  assert.ok(!r.entries()[0].tests.includes('test/unrelated.test.mjs'));
+});
+
+test('an ambiguous template expression falls back to the full check', () => {
+  const r = makeRepo();
+  r.write('test/ambiguous.test.mjs', 'const x = `hello ${lookup("src/lib.mjs")}`;');
+  r.git('add', 'test/ambiguous.test.mjs');
+  r.git('commit', '-qm', 'add ambiguous test');
+  r.git('update-ref', 'refs/remotes/origin/main', r.git('rev-parse', 'HEAD'));
+  task(r, { 'src/lib.mjs': 'export const v = 2;\n' });
+  const res = r.checks(['implement', '--affected']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.entries()[0].tier, 'full');
+  assert.equal(r.entries()[0].reason, 'full: cannot safely map interpolated template');
+});
+
 test('a dynamic import written with a template literal that has no interpolation names its file', () => {
   const r = makeRepo();
   r.write('src/only.mjs', 'export const q = 1;\n');

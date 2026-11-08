@@ -459,7 +459,9 @@ export function preflightRun(project, workflow, message, { noWorktree, task, act
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
     if (fetchBranch(project, integration).missing) throw new Error(`origin has no ${integration}; push that branch or correct the task's integration field, then run again`);
     if (!noWorktree) checkTaskBranch(project, task, { integration, actor });
-    message = runMessage({ id: show.id, version: show.version, title: show.meta.title, meta: show.meta, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: message });
+    const outstanding = (status.repairs ?? []).filter((r) => !r.repair);
+    const repairNotes = outstanding.length ? `Accepted code findings needing repair:\n${outstanding.map((r) => `${r.receipt}#${r.finding} (${r.severity}, head ${r.head}): ${r.text}`).join('\n')}` : '';
+    message = runMessage({ id: show.id, version: show.version, title: show.meta.title, meta: show.meta, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: [message, repairNotes].filter(Boolean).join('\n\n') });
     base = `hb/task/${task}`;
   } else if (task && workflow !== ADJUDICATE) message = `${task} ${message ?? ''}`.trim();
   // The message is one command-line argument; Windows caps a command line near 32K characters.
@@ -1049,7 +1051,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
     if (record.problems?.some((p) => p.startsWith('review mismatch:') || p.startsWith('review unconfirmed:'))) return { id, batch };
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
     reviews.forEach((r, i) => {
-      const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings };
+      const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings, ...(r.coverage !== undefined && { coverage: r.coverage }) };
       batch.receipts.push(i === 0 ? { ...common, type: 'review', base: status.batchBaseline } : { ...common, type: 'recheck', subject: 'code' });
     });
     return { id, batch };

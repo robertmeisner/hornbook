@@ -82,3 +82,7 @@ test('single-line scalars starting with greater-than retain their values', () =>
     assert.throws(() => parseTask(`---\ntitle: ${value}\n---\n`), value);
   }
 });
+
+test('plain scalar continuation reads as a single value', () => {
+  assert.equal(parseTask('---\ntitle: a\n  groom funnel\n---\n').meta.title, 'a groom funnel');
+});

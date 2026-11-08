@@ -13,11 +13,11 @@ const PERSON = 'human:robert';
 const agent = (id) => ({ id, kind: 'agent', session: 'unknown' });
 const person = (id) => ({ id, kind: 'human', session: 'unknown' });
 
-// The run text every stub task has: the same for all, so the run-text size is the same too.
+// The sections every stub task has; paths also contribute to its run-text size.
 const RUN = { description: 'The outcome.', scope: 'The change.', excluded: 'Nothing else.', acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: '1. Build it' };
 const VERSION = 'f'.repeat(64);
 // The run-text size of a stub task with this id: its title is its id.
-const sized = (id) => taskSize({ id, version: VERSION, title: id, sections: RUN }, {}).chars;
+const sized = (id, paths) => taskSize({ id, version: VERSION, title: id, sections: RUN, meta: { paths } }, {}).chars;
 
 // A model with what the claim rules and the proposal read: tasks in ordinal order and their derived stage, claim, condition
 // and gates. Each spec: { id, paths, stage = 'READY', by (claimant), paused, dep (unfinished dependency), implementer }.
@@ -101,10 +101,10 @@ describe('the parallel proposal', () => {
   test('proposes READY tasks in proposal order within the free slots, with shared files, and skips the rest with the first failing check', () => {
     const p = proposeSet(model(AC8), null, 3, settings(4));
     assert.deepEqual([p.max, p.inFlight, p.free, p.reason], [4, ['A', 'G'], 2, null]);
-    // No task unblocks another and none has a priority, and the run texts are equal, so the id decides: B before E.
+    // No task unblocks another or has a priority; E has fewer path characters than B.
     assert.deepEqual(p.tasks, [
-      { id: 'B', title: 'B', paths: AC8[3].paths, shared: [{ path: 'docs/guide.md', with: 'A' }], unblocks: 0, priority: null, chars: sized('B') },
-      { id: 'E', title: 'E', paths: AC8[6].paths, shared: [{ path: 'README.md', with: 'B' }], unblocks: 0, priority: null, chars: sized('E') },
+      { id: 'E', title: 'E', paths: AC8[6].paths, shared: [], unblocks: 0, priority: null, chars: sized('E', AC8[6].paths) },
+      { id: 'B', title: 'B', paths: AC8[3].paths, shared: [{ path: 'docs/guide.md', with: 'A' }, { path: 'README.md', with: 'E' }], unblocks: 0, priority: null, chars: sized('B', AC8[3].paths) },
     ]);
     assert.deepEqual(ids(p.skipped), ['C', 'D', 'F']);
     assert.match(p.skipped[0].reason, /C paths overlap (A|G)/);
@@ -112,15 +112,15 @@ describe('the parallel proposal', () => {
     assert.match(p.skipped[2].reason, /paused/);
     // A task that passes every check after the proposal is full gets "no free slot"; the others keep their reasons.
     const one = proposeSet(model(AC8), null, 1, settings(4));
-    assert.deepEqual(ids(one.tasks), ['B']);
-    assert.deepEqual(one.skipped.map((s) => [s.id, s.reason === 'no free slot']), [['C', false], ['D', false], ['E', true], ['F', false]]);
+    assert.deepEqual(ids(one.tasks), ['E']);
+    assert.deepEqual(one.skipped.map((s) => [s.id, s.reason === 'no free slot']), [['C', false], ['D', false], ['F', false], ['B', true]]);
   });
 
   test('the actor decides implementer eligibility, as for claim', () => {
     const m = model([...AC8, { id: 'I', paths: ['src/i.mjs'], implementer: 'codex:w9' }, { id: 'J', paths: ['src/j.mjs'], implementer: PERSON }, { id: 'K', paths: ['src/k.mjs'], implementer: 'pool:any' }]);
     const proposed = (actor) => ids(proposeSet(m, actor, 9, settings(9)).tasks);
-    assert.deepEqual(proposed(null), ['B', 'E', 'K']);
-    assert.deepEqual(proposed(agent('codex:w9')), ['B', 'E', 'I', 'K']);
+    assert.deepEqual(proposed(null), ['K', 'E', 'B']);
+    assert.deepEqual(proposed(agent('codex:w9')), ['I', 'K', 'E', 'B']);
     assert.deepEqual(proposed(person(PERSON)), ['J', 'K']);
   });
 

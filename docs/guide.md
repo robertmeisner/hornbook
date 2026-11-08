@@ -80,14 +80,10 @@ You need:
    ```bash
    hb init --local-remote
    hb apply
-   hb tools
-   hb task init --prefix APP --as claude:me
    ```
 
    - `hb init --local-remote` is only needed if the repository has no git remote; it creates a local one.
-   - `hb apply` creates `harness.json` and activates the first release.
-   - `hb tools` downloads the pinned tools, such as Archon.
-   - `hb task init` creates the backlog.
+   - `hb apply` creates `harness.json`, activates the release, installs tools and providers, and creates or adopts the backlog.
 
 3. Open `harness.json` and check `checks`, the commands that test your project, such as `npm test`. `hb apply` fills it in when it can recognise them. Every workflow gate runs these checks, and with no checks every gate fails.
 
@@ -113,7 +109,7 @@ You need:
 
    Doctor prints counts, step names, tool names and skill names only. Session ids stay in the run record in the artifacts folder. No prompt, command or transcript text is shown. `hb doctor --json` carries the same lines in `evidence`.
 
-   Doctor ends with a `Next steps` list when the project is missing something it needs. Each item says what is missing and why this project needs it, who does it (`you` for a person at the machine, `agent` for an agent), the exact command or setting, and how to check that it worked. The list follows the active release: its providers and their sign-ins, the DeepSeek key when every AI step runs on DeepSeek, the shared Jev launcher when Jev is on, each pinned tool, and the Claude and Codex trust and RTK hook steps. `hb init` prints only the part that exists before a release: the provider CLI, its sign-in, the DeepSeek key and the Jev launcher. `hb apply` prints the full list, on stderr, so its stdout stays JSON. When no provider CLI is installed, a note says what still works (the backlog commands, `hb build`, `hb install`, `hb activate` and the project's own checks) and that `hb run` fails until one is. `hb doctor --json` carries the list as `nextSteps`, an array of `{id, what, why, actor, step, check}` with `actor` `person` or `agent` in the fixed order above, and the note as `nextStepsNote`, a string or `null`; `hb init` and `hb apply` add the same two fields to their JSON.
+   Doctor ends with a `Next steps` list when the project is missing something it needs. Each item says what is missing and why this project needs it, who does it (`you` for a person at the machine, `agent` for an agent), the exact command or setting, and how to check that it worked. The list follows the active release: its providers and their sign-ins, the DeepSeek key when every AI step runs on DeepSeek, the shared Jev launcher when Jev is on, each pinned tool, and the Claude and Codex trust and RTK hook steps. `hb init` prints only the part that exists before a release: the provider CLI, its sign-in, the DeepSeek key and the Jev launcher. `hb apply` finishes with the manual steps; `hb apply --json` includes them as `manual`. When no provider CLI is installed, a note says what still works (the backlog commands, `hb build`, `hb install`, `hb activate` and the project's own checks) and that `hb run` fails until one is. `hb doctor --json` carries the list as `nextSteps`, an array of `{id, what, why, actor, step, check}` with `actor` `person` or `agent` in the fixed order above, and the note as `nextStepsNote`, a string or `null`; `hb init` adds the same two fields to its JSON.
 
 Two one-time steps happen in the tools themselves:
 
@@ -157,6 +153,8 @@ Every command that changes the backlog names who is making the change, with `--a
    ```
 
    `hb task ready`, approving or declining with `--decline`, is refused with exit 1 and writes nothing when the actor is neither the PO nor a delegate the PO recorded (`<actor> may not decide APP-1; only the PO (<po>) or a delegate it recorded may`), when the task is paused (`APP-1 is paused; a PO decision counts only after the task is resumed`), and when the task is a parent, whose children are decided instead (`APP-1 is a parent task; decide one of its children instead: APP-2, APP-3`). An approval is also refused when the task would still not be READY afterwards; the message names each unmet requirement in the words `hb task claim` uses, for example `APP-1 is not READY: no grill receipt`. A decline is recorded whatever the requirements state, except on a paused or parent task.
+
+The run message includes the title line, Description, Scope, Excluded, paths, permissions, environment, dependencies, Acceptance Criteria, Definition of Done and Implementation Plan with labels and list numbering; other fields, Open Questions and Notes do not count.
 
    **Task size budget.** Every agent step re-reads the whole task, so a task's run text, the message `hb run` hands the workflow, has a budget of 20,000 characters. Set another budget with `maxRunChars` in the ledger's `hb.json`; a new ledger gets `"maxRunChars": 20000`, and a value that is not a positive integer makes `show`, `groom` and `ready` fail. `hb task show APP-1 --json` reports the task's `size` (characters, budget and its three largest sections). `hb task ready` refuses to approve a task over the budget with `task: APP-1 run text is <n> characters, over the budget of <budget>; largest sections: ...; tighten it or split it`; a decline is still recorded. `hb task groom` lists each unfinished task over the budget under the rule `over-budget`. The grooming workflow measures every draft: an over-budget draft gets a `SIZE` blocker and the round does not settle. When a task cannot fit, the drafter splits it into a short parent and child drafts, each within the budget; the coordinator creates the children with `hb task new`, links each to the parent with `parent_task_id`, and grooms each child.
 
@@ -679,7 +677,7 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
    hb validate .harness/releases/<release id>
    ```
 
-   `hb apply` activates the release `<project name>-<version>`; the project name comes from its folder, so the domain's `name` does not become the release id. `hb sync` installs the pinned tools and adds the machine-local entries, such as the RTK hook; without it, `hb doctor` warns that the RTK hook is not added. `hb doctor` lists your skill and plugin rows with `drift none`. The check exits 0 when every name follows the rule and 1 when it lists the names that do not. `hb validate` starts one `claude -p` session when the release has plugins, and reports `"ok": true` when every check passes. It needs the release's Archon providers in the Archon home it uses: `hb sync` adds them there, and in a new Archon home `archon provider add codex` adds the codex provider by hand; without it validate fails with `Provider 'codex' is not installed`.
+   `hb apply` activates the release `<project name>-<version>`; the project name comes from its folder, so the domain's `name` does not become the release id. `hb apply` installs the pinned tools and adds machine-local entries, such as the RTK hook; `hb sync` does the same for a fresh clone. `hb doctor` lists your skill and plugin rows with `drift none`. The check exits 0 when every name follows the rule and 1 when it lists the names that do not. `hb validate` starts one `claude -p` session when the release has plugins, and reports `"ok": true` when every check passes. It needs the release's Archon providers in the Archon home it uses: `hb sync` adds them there, and in a new Archon home `archon provider add codex` adds the codex provider by hand; without it validate fails with `Provider 'codex' is not installed`.
 
 5. **Commit, tag and push.** Create an empty repository on your git host, such as `owner/2d-game`, and add it as `origin`; the example used a local bare repository (`git init --bare`) for the same steps. The tag is `v` plus the `version` in `harness.json`, and it names the commit that consumers pin:
 

@@ -410,6 +410,18 @@ test('an ambiguous slash falls back to the full command', () => {
   assert.equal(r.entries()[0].reason, 'full: ambiguous JavaScript syntax');
 });
 
+test('division after an object falls back instead of hiding a reaching test', () => {
+  const r = makeRepo();
+  r.write('test/division.test.mjs', 'const n = {} / 2; const f = "src/lib.mjs";');
+  r.git('add', 'test/division.test.mjs');
+  r.git('commit', '-qm', 'add division test');
+  r.git('update-ref', 'refs/remotes/origin/main', r.git('rev-parse', 'HEAD'));
+  task(r, { 'src/lib.mjs': 'export const v = 2;\n' });
+  const res = r.checks(['implement', '--affected']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.entries()[0].reason, 'full: ambiguous JavaScript syntax');
+});
+
 test('an unrelated interpolated template does not reach every file', () => {
   const r = makeRepo();
   r.write('test/unrelated.test.mjs', 'const x = `hello ${name}`;');

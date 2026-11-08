@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { doctor, printDoctor } from '../src/doctor.mjs';
-import { git, makeProject } from './backlog-helpers.mjs';
+import { clone, git, makeProject, setup, task } from './backlog-helpers.mjs';
 
 test('doctor compares cached active claims without changing refs and refresh prunes them', () => {
   const { project, remote } = makeProject();
@@ -41,4 +41,29 @@ test('doctor compares cached active claims without changing refs and refresh pru
   assert.equal(doctor(project).claimReleases.state, 'unavailable');
   fs.rmSync(script);
   assert.equal(doctor(project).claimReleases.state, 'unavailable');
+});
+
+
+test('doctor keeps the cached backlog when its fetch window has expired', () => {
+  const { project, remote, root } = setup(0);
+  const other = clone(root, remote, 'other');
+  const cached = git(project, 'rev-parse', 'refs/remotes/origin/hb/backlog');
+  task(other, ['new', 'Remote task'], { as: 'claude:coord' });
+  const remoteTip = git(remote, 'rev-parse', 'refs/heads/hb/backlog');
+  assert.notEqual(remoteTip, cached);
+  const lastFetch = path.join(project, '.git/hb/last-fetch');
+  fs.writeFileSync(lastFetch, '0\n');
+  const previous = process.env.HB_FETCH_WINDOW;
+  process.env.HB_FETCH_WINDOW = '30';
+  try {
+    const report = doctor(project);
+    assert.equal(report.backlog.state, 'ok');
+    assert.equal(report.backlog.ledger, cached);
+    assert.equal(git(project, 'rev-parse', 'refs/remotes/origin/hb/backlog'), cached);
+    assert.equal(fs.readFileSync(lastFetch, 'utf8'), '0\n');
+    assert.equal(task(project, ['list', '--json'], { env: { HB_FETCH_WINDOW: '30' } }).ledger, remoteTip);
+  } finally {
+    if (previous === undefined) delete process.env.HB_FETCH_WINDOW;
+    else process.env.HB_FETCH_WINDOW = previous;
+  }
 });

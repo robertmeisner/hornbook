@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // hb task: backlog management on the hb/backlog ledger branch. Zero dependencies; shipped inside the pinned release.
 // Run it as a program, or call runSync() or run() to run one command in the calling process.
+import { documents } from './lib/documents.mjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,7 +18,7 @@ import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
-const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run']);
+const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 // The state of the call in progress, set by runSync() or run() and null between calls:
@@ -635,6 +636,17 @@ export function briefOf(model) {
 // --- commands ---
 
 const commands = {
+  docs(opts) {
+    if (opts._.join(' ') !== 'refresh') throw new Error('usage: docs refresh [--commit <ref>] --as <actor>');
+    const actor = makeActor(opts, call.env);
+    let result;
+    write(opts, actor, (model, files) => {
+      result = documents(call.project, opts.commit ?? 'HEAD', files, model.now);
+      if (opts.dryRun) out('stdout', `${result.results.join('\n')}\n`);
+      return result.changes.length ? { changes: result.changes, message: `Refresh documents from ${result.commit.slice(0, 12)}` } : null;
+    });
+    out('stdout', `${result.results.join('\n')}\n`);
+  },
   init(opts) {
     const base = fetchLedger(call.project);
     // A dry run on an existing ledger goes through write(), which reports it unchanged and creates no checkout.
@@ -842,10 +854,17 @@ const commands = {
           changes.push([t.file, content]);
         }
       }
+      // The facts a caller checked (batch.expect: task -> { version, batchBaseline, reviewedHead }) must still hold in this
+      // same compare-and-swap write, so a change after the check refuses the whole batch instead of recording over it.
+      for (const [id, want] of Object.entries(batch.expect ?? {})) {
+        const d = model.derived(id);
+        const moved = Object.entries(want).filter(([k, v]) => d[k] !== v).map(([k, v]) => `${k} ${d[k] ?? 'none'} (checked ${v ?? 'none'})`);
+        if (moved.length) throw new Error(`${id} changed since it was checked: ${moved.join(', ')}; nothing recorded`);
+      }
       for (const r of batch.receipts ?? []) {
         if (!BATCH_TYPES.has(r.type)) throw new Error(`record-batch does not write ${r.type} receipts`);
-        // A run's receipts are bound to the node that produced them; the run receipt to the recorder.
-        const expected = r.type === 'run' ? actor.id : `archon:${r.run}:${r.node}`;
+        // A run's receipts are bound to the node that produced them; the run and verify receipts to the recorder.
+        const expected = r.type === 'run' || r.type === 'verify' ? actor.id : `archon:${r.run}:${r.node}`;
         if (!r.run || !r.node || r.actor?.id !== expected) throw new Error(`${r.type} receipt for ${r.node ?? '?'} must name actor ${expected}`);
         if (exists(r)) continue;
         const { type, task: id, actor: a, role, ...fields } = r;
@@ -1285,6 +1304,27 @@ const commands = {
     print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, sections: t.sections, derived: d, size, raw: t.raw }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
   },
 
+  // Prepare an object only; the host pushes it together with the integration ref under leases.
+  'integration-fence'(opts) {
+    guardWrite();
+    if (!/^[0-9a-f]{40}$/.test(opts.base ?? '') || !/^[0-9a-f]{16}$/.test(opts.attempt ?? '')) throw new Error('integration-fence needs a full --base and a 16-digit --attempt');
+    const tree = git(call.project, ['rev-parse', `${opts.base}^{tree}`]).out;
+    const env = { GIT_AUTHOR_NAME: 'Hornbook', GIT_AUTHOR_EMAIL: 'hornbook@localhost', GIT_COMMITTER_NAME: 'Hornbook', GIT_COMMITTER_EMAIL: 'hornbook@localhost' };
+    const commit = git(call.project, ['commit-tree', tree, '-p', opts.base, '-m', `Integration fence ${opts.attempt}`], { env }).out;
+    print(opts, { base: opts.base, fence: commit }, commit);
+  },
+
+  // Read only: would a verify receipt for base..head pass the ACCEPTANCE range conditions? Exit 0 either way.
+  'integration-check'(opts) {
+    const [id] = opts._;
+    for (const k of ['base', 'head']) if (!/^[0-9a-f]{40}$/.test(opts[k] ?? '')) throw new Error(`--${k} must be a full commit id`);
+    const model = load(opts);
+    task(model, id);
+    const d = deriveTask(model, id, { repo: call.project, probe: { base: opts.base, head: opts.head } });
+    const data = { ledger: model.commit, id, stage: d.stage, ...d.probe, reviewedHead: d.reviewedHead, batchBaseline: d.batchBaseline };
+    print(opts, data, (x) => (x.ok ? `${id}: ${opts.base.slice(0, 12)}..${opts.head.slice(0, 12)} may be integrated` : [`${id}: not ready to integrate:`, ...x.problems.map((p) => `  ${p}`)].join('\n')));
+  },
+
   status(opts) {
     const model = load(opts);
     const d = model.derived(opts._[0]);
@@ -1514,6 +1554,7 @@ function rewrites() {
 }
 
 const HELP = `usage: task.mjs <command> [args]
+  docs refresh [--commit ref]          refresh the browser documents
   init [--prefix DH] [--adopt]         create or adopt the ledger and the backlog/ checkout
   new <title> | save <id>              add a task; commit your edit of backlog/tasks/<file>
   lesson <text> [--task ID]            add a dated line to a task's Implementation Notes (version and stage stay),
@@ -1528,8 +1569,10 @@ const HELP = `usage: task.mjs <command> [args]
   report [--json] [--since <iso>] [--now <iso>]
                                        read only: what needs you, what finished, active claims and what is ready, for hb report
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
-  record-batch --file batch.json       several receipts in one commit, idempotent per run and node
+  record-batch --file batch.json       several receipts in one commit, idempotent per run and node; expect: {task: {version, batchBaseline, reviewedHead}} refuses the batch if those moved
   findings <id> [--subject task|code]  open material findings an adjudication weighs (read only)
+  integration-check <id> --base SHA --head SHA [--json]
+                                       would a verify of base..head pass the ACCEPTANCE range rules (read only)
   jev-check <id> --for adjudication|acceptance [--image FILE ...] [--json]
                                        ask Jev for a second opinion; writes nothing (read only)
   adjudicate <id> --run R --subject S --proposal F --digest D --artifacts DIR

@@ -69,6 +69,8 @@ test('a failed commit or check cannot reuse completion on the next try', () => {
     const next = attempt();
     assert.notEqual(next.status, 0);
     assert.match(next.stderr, /missing implement-status.json/);
+    // the next try reads why this one was refused (DH-181 run 65be46ac: the refusal never reached the model)
+    assert.match(fs.readFileSync(path.join(dir, "implement-gate.txt"), "utf8"), /missing implement-status.json/);
   }
 });
 

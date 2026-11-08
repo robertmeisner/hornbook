@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { setupSandbox, cleanupSandbox } from './trial-sandbox.mjs';
 
 export function parseOptions(args, data) {
   const names = ['candidate', 'source', 'scenarios', 'arms', 'output', 'max-usd', 'max-turns'];
@@ -171,6 +172,7 @@ export function createStubTree(limits) {
       return true;
     },
     result() { return simulateTree(actions, limits); },
+    observations() { return actions.slice(); },
   };
 }
 
@@ -324,6 +326,54 @@ export function runOfflineTrial(options, data, fixtures) {
     row.reasons.push('offline fixture does not establish complete launch or scoring evidence');
     if (observed.stopped || row.reasons.length) stopped = true;
     row.complete = row.reasons.length === 0;
+  }
+  fs.writeFileSync(path.join(options.output, 'handoff.json'), JSON.stringify(handoff, null, 2));
+  return handoff;
+}
+
+// Only a caller-supplied offline stub is run; the CLI cannot invoke this path.
+export async function runSandboxedOfflineTrial(options, data, exercise) {
+  parseOptions(['--candidate', options.candidate, '--source', options.source, '--scenarios', options.scenarios?.join(','), '--arms', options.arms?.join(','), '--output', options.output, '--max-usd', String(options.maxUsd), '--max-turns', String(options.maxTurns)], data);
+  if (typeof exercise !== 'function') throw new Error('offline exercise is required');
+  const handoff = { schema_version: 1, scenario_data_version: String(data.version), scenarios: options.scenarios, arms: options.arms, rows: [] };
+  fs.mkdirSync(options.output, { recursive: false });
+  let usd = options.maxUsd, turns = options.maxTurns, stopped = false;
+  const fixture = fileURLToPath(new URL('../fixtures/shop-api', import.meta.url));
+  for (const scenario of options.scenarios) for (const arm of options.arms) {
+    const index = handoff.rows.length, prefix = `row-${index}`;
+    if (stopped) {
+      handoff.rows.push({ scenario, arm, actor: `${arm}:shop-arm`, complete: false, reasons: ['trial stopped before row'], parent_changed: null, snapshots: { sandbox_before: null, sandbox_after: null, parent_before: null, parent_after: null }, launches: [], usage: [], runs: [], receipts: [] });
+      continue;
+    }
+    let sandbox;
+    try {
+      const parentBefore = captureSnapshot(options.source);
+      sandbox = await setupSandbox({ candidate: options.candidate, source: options.source, fixture, scenario, arm, tempRoot: options.tempRoot });
+      const sandboxBefore = captureSnapshot(sandbox.project);
+      const tree = createStubTree({ usd, turns });
+      let evidence;
+      try { evidence = await exercise({ scenario, arm, sandbox, tree, invocation: trialInvocation(data.scenarios.find(item => item.id === scenario), arm) }); }
+      catch { tree.observe({ type: 'coverage_lost' }); evidence = {}; }
+      const observation = tree.result();
+      const snapshots = { sandbox_before: sandboxBefore, sandbox_after: captureSnapshot(sandbox.project), parent_before: parentBefore, parent_after: captureSnapshot(options.source) };
+      const sub = runOfflineTrial({ ...options, output: path.join(options.output, prefix), scenarios: [scenario], arms: [arm], maxUsd: usd, maxTurns: turns }, data, { rows: { [`${scenario}:${arm}`]: { ...evidence, snapshots, actions: tree.observations() } } });
+      const row = sub.rows[0];
+      for (const name of Object.keys(row.snapshots)) if (row.snapshots[name]) row.snapshots[name] = `${prefix}/${row.snapshots[name]}`;
+      for (const launch of row.launches) if (launch.output) launch.output = `${prefix}/${launch.output}`;
+      for (const usage of row.usage) usage.sources = usage.sources.map(source => `${prefix}/${source}`);
+      for (const entry of [...row.runs, ...row.receipts]) entry.path = `${prefix}/${entry.path}`;
+      handoff.rows.push(row);
+      usd -= observation.spent; turns -= observation.turns;
+      stopped = !row.complete || observation.stopped;
+    } catch {
+      handoff.rows.push({ scenario, arm, actor: `${arm}:shop-arm`, complete: false, reasons: ['sandbox or observation failed'], parent_changed: null, snapshots: { sandbox_before: null, sandbox_after: null, parent_before: null, parent_after: null }, launches: [], usage: [], runs: [], receipts: [] });
+      stopped = true;
+    } finally {
+      if (sandbox) {
+        try { await cleanupSandbox(sandbox); }
+        catch { handoff.rows.at(-1).complete = false; handoff.rows.at(-1).reasons.push('sandbox cleanup failed'); stopped = true; }
+      }
+    }
   }
   fs.writeFileSync(path.join(options.output, 'handoff.json'), JSON.stringify(handoff, null, 2));
   return handoff;

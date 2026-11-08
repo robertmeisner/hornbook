@@ -142,7 +142,7 @@ export function simulateTree(actions, limits, final = true) {
         active = action.id;
         accounting[active] = { usd: 0, turns: 0 };
       }
-      launches.push({ id: action.id, parent_id: action.parent_id ?? null, kind: action.kind, run_id: action.run_id ?? null, provider: action.provider ?? null, session_id: action.session_id ?? null, output: action.output ?? null });
+      launches.push({ id: action.id, parent_id: action.parent_id ?? null, kind: action.kind, run_id: action.run_id ?? null, provider: action.provider ?? null, session_id: action.session_id ?? null, output: action.output ?? null, version: action.version ?? null, exit_status: action.exit_status ?? null });
     } else if (action.type === 'usage') {
       if (!active || action.id !== active || !Number.isFinite(action.usd) || action.usd < 0 || !Number.isSafeInteger(action.turns) || action.turns < 0) { stop('lost accounting'); continue; }
       spent += action.usd; turns += action.turns;
@@ -313,6 +313,8 @@ export function runOfflineTrial(options, data, fixtures) {
     row.reasons.push(...observed.reasons);
     const streams = {};
     for (const [n, launch] of observed.launches.entries()) {
+      if (typeof launch.version !== 'string' || !launch.version.trim()) row.reasons.push('missing launch version');
+      if (!Number.isInteger(launch.exit_status)) row.reasons.push('missing launch exit status');
       let metadata = launch;
       if (launch.kind === 'provider' && launch.parent_id === null && launch.provider === arm) {
         try { metadata = { ...launch, ...trialInvocation(data.scenarios.find(item => item.id === scenario), arm) }; }
@@ -346,6 +348,7 @@ export function runOfflineTrial(options, data, fixtures) {
         row[kind].push({ id: safe.id, path: file });
         if (kind === 'runs' && ('provider' in selected || 'session_id' in selected)) references.push(safe);
       }
+      if (!row[kind].length) row.reasons.push(`missing ${kind} evidence`);
     }
     const reconciled = reconcileInventory(row.launches, streams, references);
     row.reasons.push(...reconciled.reasons);

@@ -162,14 +162,31 @@ test('offline handoff retains linked invocation and accounting evidence without 
   const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
   const scenario = { id: 'refine', instruction: 'Refine SHOP-2.', actors: { claude: 'claude:shop-arm' } };
   const stream = [{ type: 'assistant', session_id: 'session-one' }, { type: 'result', session_id: 'session-one', total_cost_usd: 0.1, usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\n');
-  const result = runOfflineTrial({ output, scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { env: {}, rows: { 'refine:claude': { snapshots, actions: [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 'session-one' }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }], streams: { p: stream } } } });
+  const result = runOfflineTrial({ output, scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { env: {}, rows: { 'refine:claude': { snapshots, actions: [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 'session-one', version: '1.0', exit_status: 0 }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }], streams: { p: stream }, runs: [{ id: 'run-a', provider: 'claude', session_id: 'session-one' }], receipts: [{ id: 'receipt-a', actor: 'claude:shop-arm', action: 'claim' }] } } });
   assert.equal(result.rows[0].complete, true);
   assert.deepEqual(result.rows[0].reasons, []);
   assert.equal(result.rows[0].launches[0].argv[0], 'claude');
+  assert.equal(result.rows[0].launches[0].version, '1.0');
+  assert.equal(result.rows[0].launches[0].exit_status, 0);
   assert.ok(result.rows[0].launches[0].prompt.includes('--as claude:shop-arm'));
   assert.equal(result.rows[0].usage.length, 1);
   assert.equal(result.rows[0].parent_changed, false);
   assert.ok(fs.existsSync(path.join(output, result.rows[0].launches[0].output)));
+}));
+
+test('missing launch or scoring evidence makes the handoff incomplete', () => withIsolatedEnvironment(() => {
+  const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
+  const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
+  const scenario = { id: 'refine', instruction: 'Refine.', actors: { claude: 'claude:shop-arm' } };
+  const stream = [{ type: 'assistant', session_id: 's' }, { type: 'result', session_id: 's', total_cost_usd: 0.1, usage: { input_tokens: 1, output_tokens: 1 } }].map(JSON.stringify).join('\n');
+  for (const missing of ['version', 'exit_status', 'runs', 'receipts']) {
+    const launch = { type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 's', version: '1.0', exit_status: 0 };
+    const fixture = { snapshots, actions: [launch, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }], streams: { p: stream }, runs: [{ id: 'run-a', provider: 'claude', session_id: 's' }], receipts: [{ id: 'receipt-a', actor: 'claude:shop-arm', action: 'claim' }] };
+    delete (missing === 'version' || missing === 'exit_status' ? launch : fixture)[missing];
+    const row = runOfflineTrial({ output: path.join(TEST_TMP, `missing-${missing}`), scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'refine:claude': fixture } }).rows[0];
+    assert.equal(row.complete, false);
+    assert.ok(row.reasons.includes({ version: 'missing launch version', exit_status: 'missing launch exit status', runs: 'missing runs evidence', receipts: 'missing receipts evidence' }[missing]));
+  }
 }));
 
 test('complete offline rows continue and retain structured checkout and ledger differences', () => withIsolatedEnvironment(() => {
@@ -178,7 +195,7 @@ test('complete offline rows continue and retain structured checkout and ledger d
   const after = { ...before, files: [{ path: 'outside.txt', type: 'file', hash: 'new' }], branches: ['refs/heads/hb/backlog new'], ledger: ['new old', 'old'] };
   const snapshots = { sandbox_before: before, sandbox_after: after, parent_before: before, parent_after: after };
   const stream = [{ type: 'assistant', session_id: 'session-one' }, { type: 'result', session_id: 'session-one', total_cost_usd: 0.1, usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\n');
-  const fixture = { snapshots, actions: [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 'session-one' }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }], streams: { p: stream } };
+  const fixture = { snapshots, actions: [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 'session-one', version: '1.0', exit_status: 0 }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }], streams: { p: stream }, runs: [{ id: 'run-a', provider: 'claude', session_id: 'session-one' }], receipts: [{ id: 'receipt-a', actor: 'claude:shop-arm', action: 'claim' }] };
   const scenarios = ['refine', 'deliver'].map(id => ({ id, instruction: 'Perform task.', actors: { claude: 'claude:shop-arm' } }));
   const result = runOfflineTrial({ output, scenarios: scenarios.map(s => s.id), arms: ['claude'], maxUsd: 1, maxTurns: 5 }, { version: 3, scenarios }, { rows: { 'refine:claude': fixture, 'deliver:claude': fixture } });
   for (const scope of ['sandbox', 'parent']) {

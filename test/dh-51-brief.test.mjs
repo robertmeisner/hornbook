@@ -528,9 +528,9 @@ describe('hb brief: the whole project', () => {
     assert.deepEqual(brief(project, { fetch: false, now: NOW, archon: emptyArchon }).runs.toRecord, [{ kind: 'task-run', task: 'DH-1', run: 'run-side', head: side, note: 'not on hb/task/DH-1' }]);
     task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'side2.json', { run: 'run-side-two', head: side, verdict: 'passed' })], { as: 'codex:w1' });
     const both = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
-    assert.deepEqual(both.runs.toRecord.map((entry) => entry.run), ['run-side', 'run-side-two']);
+    assert.deepEqual(both.runs.toRecord.map((entry) => entry.run), ['run-side-two']);
     const text = briefText(both);
-    assert.ok(text.includes(`DH-1 not on hb/task/DH-1 run-side ${side}`));
+    assert.ok(!text.includes(`DH-1 not on hb/task/DH-1 run-side ${side}`));
     assert.ok(text.includes(`DH-1 not on hb/task/DH-1 run-side-two ${side}`));
   });
 

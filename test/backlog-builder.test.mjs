@@ -418,6 +418,9 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
   assert.deepEqual(reviewProblems(reviewNodes, reviews, withOutput(valid), 'run1'), []);
   assert.match(reviewProblems(reviewNodes, reviews, withOutput('{"verdict":"changes","ver\\u0064ict":"approve"}'), 'run1').join(), /review unconfirmed/);
   assert.match(reviewProblems(reviewNodes, reviews, { events }, 'run1').join(), /review unconfirmed/);
+  assert.match(reviewProblems(reviewNodes, reviews, [...events, { workflow_run_id: 'run1', event_type: 'node_started', step_name: 'review-r1' }, { workflow_run_id: 'run1', event_type: 'node_started', step_name: 'review-r1' }], 'run1').join(), /review unconfirmed/);
+  assert.match(reviewProblems(reviewNodes, reviews, [{ ...events[0], data: { ...events[0].data, node_output_spill_path: '/spill' } }, events[1]], 'run1').join(), /review unconfirmed/);
+  assert.match(reviewProblems(reviewNodes, reviews, withOutput(JSON.stringify({ findings: 'x'.repeat(32768), verdict: 'changes' })), 'run1').join(), /review unconfirmed/);
 
   assert.match(reviewProblems(reviewNodes, [...reviews, { n: 3, verdict: 'approve' }], events, 'run1').join(), /3 review file\(s\) for 2/);
   assert.match(reviewProblems(reviewNodes, [{ n: 1, verdict: 'approve' }, reviews[1]], events, 'run1').join(), /did not output/);

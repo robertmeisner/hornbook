@@ -242,7 +242,7 @@ export function proposalProblems(raw) {
 
 // The marker lines each section lacks under its own heading (any case), read as whole lines up to the next region start.
 // A marker inside a prose line does not count. Sections whose heading is absent are not listed. A `## ` line inside a
-// complete span is section text, not a heading.
+// span with no other section marker is section text, not a heading.
 // A marker is missing when any heading of its section lacks it.
 export function markerGaps(raw) {
   const lines = raw.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim());

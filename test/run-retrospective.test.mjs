@@ -609,3 +609,31 @@ test('only named task and groom messages reach task status', () => {
     if (named) assert.notEqual(result.status, 0);
   }
 });
+
+
+test('task message controls lookup and mismatched provenance cannot write receipts', () => {
+  for (const status of ['completed', 'failed', 'cancelled']) {
+    const s = stage({ improvement: { retrospective: 'off' }, seed: false });
+    const detail = JSON.parse(fs.readFileSync(s.detail));
+    Object.assign(detail, { status, user_message: 'Backlog task DH-999 version' });
+    fs.writeFileSync(s.detail, JSON.stringify(detail));
+    for (const command of ['--check', '--wait']) {
+      const result = spawnSync(process.execPath, [HB, 'run', command, RUN, '--as', 'claude:tester', '--project', s.p], {
+        cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail }, windowsHide: true,
+      });
+      assert.notEqual(result.status, 0, result.stderr);
+      assert.ok(calls(s.p).filter((args) => args[0] === 'status').every((args) => args[1] === 'DH-999'));
+      assert.ok(calls(s.p).some((args) => args[0] === 'status' && args[1] === 'DH-999'));
+      assert.ok(!calls(s.p).some((args) => args[0] === 'record-batch'));
+      assert.ok(!fs.existsSync(path.join(s.artifacts, 'receipts-batch.json')));
+    }
+  }
+  const missing = stage({ improvement: { retrospective: 'off' }, stub: { status: 'exit1' }, seed: false });
+  const detail = JSON.parse(fs.readFileSync(missing.detail));
+  detail.user_message = 'Backlog task DH-999 version';
+  fs.writeFileSync(missing.detail, JSON.stringify(detail));
+  const result = checkRun(missing);
+  assert.notEqual(result.status, 0);
+  assert.ok(calls(missing.p).some((args) => args[0] === 'status' && args[1] === 'DH-999'));
+  assert.ok(!calls(missing.p).some((args) => args[0] === 'record-batch'));
+});

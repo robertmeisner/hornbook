@@ -786,8 +786,32 @@ async function jevAdjudicate(outDir) {
   try { await jevStep(outDir); } finally { release(); }
 }
 
+function implementComplete(outDir, final = false) {
+  const file = path.join(outDir, 'implement-status.json');
+  const saved = path.join(outDir, 'implement-diagnostic.json');
+  if (final) {
+    if (!fs.existsSync(saved)) die('implement status was not evaluated');
+    const result = readJson(saved);
+    if (!result.ok) die(`implement incomplete after 3 tries: ${result.message}`);
+    return;
+  }
+  let status, message;
+  try { status = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (e) { message = e.code === 'ENOENT' ? 'missing implement-status.json; write a fresh report' : 'invalid implement-status.json; write valid JSON'; }
+  finally { fs.rmSync(file, { force: true }); }
+  if (!message && (!status || typeof status !== 'object' || Array.isArray(status) || typeof status.complete !== 'boolean' || !Array.isArray(status.remaining) || !status.remaining.every((x) => typeof x === 'string') || (!status.complete && !status.remaining.some((x) => x.trim())))) message = 'invalid implement-status.json schema; provide boolean complete and remaining strings describing unfinished work';
+  if (message?.includes('schema') && Array.isArray(status?.remaining)) {
+    const remaining = status.remaining.filter((x) => typeof x === 'string' && x.trim());
+    if (remaining.length) message += `; remaining: ${remaining.join('; ')}`;
+  }
+  if (!message && !status.complete) message = status.remaining.join('; ');
+  writeJson(saved, { ok: !message, message: message || 'complete' });
+  if (message) die(message);
+}
+
 const [cmd, ...args] = process.argv.slice(2);
-if (cmd === 'verify') verify(...args);
+if (cmd === 'implement-complete') implementComplete(...args);
+else if (cmd === 'verify') verify(...args);
 else if (cmd === 'checks') await checks(...args);
 else if (cmd === 'commits') commits(...args);
 else if (cmd === 'provenance') provenance(...args);

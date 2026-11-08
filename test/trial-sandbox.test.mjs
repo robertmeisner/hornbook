@@ -7,7 +7,7 @@ import { setupSandbox, cleanupSandbox } from '../src/trial-sandbox.mjs';
 
 test('setup fails closed and removes its partial root', async () => {
   const tempRoot = await fs.mkdtemp(path.join(TEST_TMP, 'sandboxes-'));
-  await assert.rejects(setupSandbox({ candidate: tempRoot, source: tempRoot, fixture: tempRoot, scenario: 'deliver', arm: 'codex', tempRoot }), /verification and ledger seeding are not implemented/);
+  await assert.rejects(setupSandbox({ candidate: tempRoot, source: tempRoot, fixture: tempRoot, scenario: 'deliver', arm: 'codex', tempRoot }), /cannot read candidate release and lock/);
   assert.deepEqual(await fs.readdir(tempRoot), []);
   await assert.rejects(setupSandbox({}), /candidate is required/);
 });
@@ -30,4 +30,26 @@ test('setup reports an unavailable temporary root', async () => {
     setupSandbox({ candidate: inputs, source: inputs, fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: path.join(inputs, 'missing') }),
     /sandbox: cannot create temporary root/
   );
+});
+
+
+test('setup rejects a damaged candidate or lock before starting an arm', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'candidate-'));
+  const candidate = path.join(inputs, 'release');
+  await fs.mkdir(candidate);
+  const { treeHash } = await import('../src/util.mjs');
+  const { lockFingerprint } = await import('../src/resolve.mjs');
+  const lock = { components: {}, fingerprint: lockFingerprint({}) };
+  await fs.writeFile(path.join(candidate, 'payload'), 'original');
+  const release = { content: treeHash(candidate), lockFingerprint: lock.fingerprint };
+  await fs.writeFile(path.join(candidate, 'release.json'), JSON.stringify(release));
+  await fs.writeFile(path.join(candidate, 'harness.lock.json'), JSON.stringify(lock));
+  const args = { candidate, source: inputs, fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs };
+  await fs.writeFile(path.join(candidate, 'payload'), 'damaged');
+  await assert.rejects(setupSandbox(args), /candidate release content mismatch/);
+  await fs.writeFile(path.join(candidate, 'payload'), 'original');
+  lock.fingerprint = 'damaged';
+  await fs.writeFile(path.join(candidate, 'harness.lock.json'), JSON.stringify(lock));
+  await assert.rejects(setupSandbox(args), /candidate lock fingerprint mismatch/);
+  assert.deepEqual((await fs.readdir(inputs)).sort(), ['release']);
 });

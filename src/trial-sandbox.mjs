@@ -1,6 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { treeHash, walk } from './util.mjs';
+import { lockFingerprint } from './resolve.mjs';
+import { GUIDE_DIR } from './guide.mjs';
 
 /**
  * Prepare one trial participant. Capture evidence outside root before awaiting
@@ -21,6 +24,17 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
   try { root = await fs.mkdtemp(path.join(path.resolve(tempRoot ?? os.tmpdir()), 'hb-trial-')); }
   catch (error) { throw new Error(`sandbox: cannot create temporary root: ${error.message}`, { cause: error }); }
   try {
+    let release, lock;
+    try {
+      release = JSON.parse(await fs.readFile(path.join(candidate, 'release.json'), 'utf8'));
+      lock = JSON.parse(await fs.readFile(path.join(candidate, 'harness.lock.json'), 'utf8'));
+    } catch (error) { throw new Error(`sandbox: cannot read candidate release and lock: ${error.message}`); }
+    if (!lock.components || lock.fingerprint !== lockFingerprint(lock.components, lock.bases) || release.lockFingerprint !== lock.fingerprint) {
+      throw new Error('sandbox: candidate lock fingerprint mismatch');
+    }
+    const builtInGuide = release.skills?.['hb-guide'] && !release.skills['hb-guide'].component;
+    const files = walk(candidate).filter(f => f !== 'release.json' && f !== 'harness.lock.json' && !(builtInGuide && f.startsWith(GUIDE_DIR)));
+    if (treeHash(candidate, files) !== release.content) throw new Error('sandbox: candidate release content mismatch');
     throw new Error('sandbox: candidate verification and ledger seeding are not implemented');
   } catch (error) {
     try { await fs.rm(root, { recursive: true, force: true }); }

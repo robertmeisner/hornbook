@@ -66,6 +66,21 @@ function codexTrusted(project, env = process.env) {
   return text.includes(`[projects.'${project.toLowerCase()}']`) || text.includes(`[projects."${key}"]`);
 }
 
+// Reconcile the local receipt with the project file before reporting the hook.
+export function codexHookStatus(project, entries) {
+  const commands = entries.filter((e) => e.kind === 'codex-hook' && typeof e.command === 'string').map((e) => e.command);
+  if (!commands.length) return 'no hook';
+  let data;
+  try { data = JSON.parse(fs.readFileSync(path.join(project, '.codex/hooks.json'), 'utf8')); }
+  catch (e) { return e.code === 'ENOENT' ? 'no hook' : 'hook state unknown'; }
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !data.hooks || typeof data.hooks !== 'object' || Array.isArray(data.hooks)) return 'hook state unknown';
+  const groups = data.hooks.PreToolUse;
+  if (groups === undefined) return 'no hook';
+  if (!Array.isArray(groups) || groups.some((g) => !g || typeof g !== 'object' || !Array.isArray(g.hooks) || g.hooks.some((h) => !h || typeof h !== 'object'))) return 'hook state unknown';
+  return groups.some((g) => g.matcher === 'Bash' && g.hooks.some((h) => h.type === 'command' && commands.includes(h.command)))
+    ? 'project hook (trust state unknown)' : 'no hook';
+}
+
 // The RTK that the user's Claude hook runs: its executable (a bare rtk resolves on PATH) and its version.
 export function claudeRtk(home, versionOf) {
   const file = path.join(home, '.claude/settings.json');
@@ -367,7 +382,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
         row.active = hook.active;
         report.warnings.push(...hook.warnings);
         row.exercised = rtk.reason ? `${rtk.value} (${rtk.reason})` : rtk.value;
-        row.active += local.entries.some((e) => e.kind === 'codex-hook') ? ', codex: project hook (needs /hooks trust)' : ', codex: no hook';
+        row.active += `, codex: ${codexHookStatus(project, local.entries)}`;
       }
       if (id === 'archon') row.authenticated = `codex ${authState.codex}, claude ${authState.claude}`;
     } else if (c.kind === 'plugin' && c.enabled) {

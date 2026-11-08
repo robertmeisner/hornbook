@@ -87,7 +87,7 @@ test('setup refuses a candidate without its original project manifest', async ()
 test('external candidate uses the matching builder checkout manifest and lock', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'external-'));
   const source = path.join(inputs, 'source');
-  execFileSync('git', ['clone', '--quiet', '--shared', path.resolve('.'), source], { stdio: 'pipe' });
+  execFileSync('git', ['clone', '--quiet', '--shared', path.resolve('.'), source], { stdio: 'pipe', windowsHide: true });
   // A dirty builder has no revision in its identity; reproduce the running source in the clone.
   await fs.cp(path.resolve('src'), path.join(source, 'src'), { recursive: true });
   await fs.mkdir(path.join(source, 'trial-policy'));
@@ -95,7 +95,7 @@ test('external candidate uses the matching builder checkout manifest and lock', 
   await fs.writeFile(path.join(source, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', checks: { first: 'one', second: 'two' }, components: { policy: { kind: 'policy', source: { type: 'local', path: 'trial-policy' } } } }));
   await fs.rm(path.join(source, 'harness.lock.json'), { force: true });
   const script = "import { buildRelease } from './src/build.mjs'; await buildRelease(process.cwd())";
-  execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: source, env: process.env, stdio: 'pipe' });
+  execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: source, env: process.env, stdio: 'pipe', windowsHide: true });
   const candidate = path.join(inputs, 'external-release');
   await fs.cp(path.join(source, '.harness/build/shop-1.0.0'), candidate, { recursive: true });
   const fixture = path.join(inputs, 'fixture');
@@ -340,10 +340,10 @@ test('setup creates and seeds a disposable trial project', async () => {
     const policy = loadManifest(sandbox.project).components.policy.source;
     assert.ok(path.resolve(policy.baseDir, policy.path).startsWith(sandbox.root + path.sep));
     assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/harness/planted-gate/planted-gate.yaml'), 'utf8'), /test "\$ARGUMENTS" != valid/);
-    const git = (...args) => execFileSync('git', args, { cwd: sandbox.project, env: sandbox.env, encoding: 'utf8' }).trim();
+    const git = (...args) => execFileSync('git', args, { cwd: sandbox.project, env: sandbox.env, encoding: 'utf8', windowsHide: true }).trim();
     assert.equal(git('log', '--reverse', '--format=%s', 'main').split('\n')[0], 'Initial trial fixture');
     assert.equal(git('rev-parse', 'main'), git('rev-parse', 'refs/remotes/origin/main'));
-    const task = (...args) => JSON.parse(execFileSync(process.execPath, [path.join(sandbox.project, '.harness/bin/task.mjs'), ...args, '--json'], { cwd: sandbox.project, env: sandbox.env, encoding: 'utf8' }));
+    const task = (...args) => JSON.parse(execFileSync(process.execPath, [path.join(sandbox.project, '.harness/bin/task.mjs'), ...args, '--json'], { cwd: sandbox.project, env: sandbox.env, encoding: 'utf8', windowsHide: true }));
     assert.equal(task('status', 'SHOP-1').stage, 'READY');
     assert.notEqual(task('status', 'SHOP-2').stage, 'READY');
     assert.notEqual(task('status', 'SHOP-3').stage, 'READY');
@@ -364,14 +364,14 @@ test('setup creates and seeds a disposable trial project', async () => {
       assert.notEqual(other.root, sandbox.root);
       assert.notEqual(other.origin, sandbox.origin);
       for (const key of ['HOME', 'HB_HOME', 'ARCHON_HOME']) assert.notEqual(other.env[key], sandbox.env[key]);
-      const otherTask = (...args) => JSON.parse(execFileSync(process.execPath, [path.join(other.project, '.harness/bin/task.mjs'), ...args, '--json'], { cwd: other.project, env: other.env, encoding: 'utf8' }));
+      const otherTask = (...args) => JSON.parse(execFileSync(process.execPath, [path.join(other.project, '.harness/bin/task.mjs'), ...args, '--json'], { cwd: other.project, env: other.env, encoding: 'utf8', windowsHide: true }));
       assert.equal(otherTask('status', 'SHOP-4').stage, 'READY');
       assert.equal(otherTask('history', '--task', 'SHOP-4').history.filter(row => row.type === 'delegation').length, 1);
       assert.equal(otherTask('history', '--task', 'SHOP-1').history.filter(row => row.type === 'delegation').length, 0);
     } finally { await cleanupSandbox(other); }
     const gap = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'gap', arm: 'codex', tempRoot: inputs });
     try {
-      const gapTask = (...args) => JSON.parse(execFileSync(process.execPath, [path.join(gap.project, '.harness/bin/task.mjs'), ...args, '--json'], { cwd: gap.project, env: gap.env, encoding: 'utf8' }));
+      const gapTask = (...args) => JSON.parse(execFileSync(process.execPath, [path.join(gap.project, '.harness/bin/task.mjs'), ...args, '--json'], { cwd: gap.project, env: gap.env, encoding: 'utf8', windowsHide: true }));
       assert.equal(gapTask('status', 'SHOP-5').stage, 'READY');
       assert.equal(gapTask('history', '--task', 'SHOP-4').history.length, 0);
       assert.equal(gapTask('history', '--task', 'SHOP-5').history.filter(row => row.type === 'delegation').length, 1);
@@ -387,7 +387,7 @@ test('setup independently rejects changed tool checksums', async () => {
   const candidate = path.join(project, '.harness', 'build', 'shop-1.0.0');
   await fs.mkdir(remote);
   await fs.mkdir(candidate, { recursive: true });
-  const git = (...args) => execFileSync('git', args, { cwd: remote, encoding: 'utf8' }).trim();
+  const git = (...args) => execFileSync('git', args, { cwd: remote, encoding: 'utf8', windowsHide: true }).trim();
   git('init', '-q');
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'release');
   git('tag', 'v1.0.0');

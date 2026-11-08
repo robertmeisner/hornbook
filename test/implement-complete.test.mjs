@@ -124,8 +124,8 @@ test('a coordinator item ends the implement loop at once and fails the run with 
   }
   clear();
   write('{"complete":"no","remaining":["coordinator: approve"]}');
-  assert.equal(run().status, 1);
-  assert.match(run('final').stderr, /implement incomplete after 5 tries:.*invalid/);
+  assert.equal(run().status, 0);
+  assert.match(run('final').stderr, /coordinator-owned work stops retries; coordinator: approve; run: invalid/);
   clear();
   write('{"complete":true,"remaining":["  verify: three full-suite passes"]}');
   assert.equal(run().status, 0);

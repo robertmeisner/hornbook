@@ -570,6 +570,16 @@ async function roundSizes(outDir, n) {
   });
 }
 
+// A draft that names a source file in its paths must also name a test file, so the build may change the tests that cover it.
+// shortcut: decided by file names only; upgrade if a project keeps tests under another naming scheme.
+const SOURCE = /\.(m?[jt]sx?|cjs|py|go|rs|rb|java|kt|cs|sh|ps1)$/i;
+const TEST = /(^|\/)(tests?|__tests__|spec)\/|[._-](test|spec)\.[^/]+$/i;
+function untested(name, paths) {
+  const list = Array.isArray(paths) ? paths.map(String) : [];
+  const source = list.filter((p) => SOURCE.test(p) && !TEST.test(p));
+  if (source.length && !list.some((p) => TEST.test(p))) die(`${name}: paths name source files (${source.join(', ')}) but no test file; add the existing tests and fixtures that exercise them, or the new test file`);
+}
+
 // Each round starts when a proposal passes the format check; reviews of that round attach to it.
 async function proposal(outDir, raw) {
   const n = roundCall('check-proposal', raw);
@@ -586,6 +596,7 @@ async function proposal(outDir, raw) {
   // A proposal that would lose text when read back is refused before anything is written.
   const problems = proposalProblems(text);
   if (problems.length) die(`proposal.md refused: ${problems.join('; ')}`);
+  untested('proposal.md', parsed.meta.paths);
   // Split drafts are the children of a task too large to fit its budget: split/1.md, split/2.md, ...
   const split = path.join(outDir, 'split');
   const drafts = draftNames(split);
@@ -595,6 +606,7 @@ async function proposal(outDir, raw) {
     try { child = parseTask(fs.readFileSync(path.join(split, f), 'utf8')); } catch (e) { die(`split/${f}: not a task file: ${e.message}`); }
     if (child.meta.id !== `${task.id}.${i + 1}`) die(`split/${f}: id ${child.meta.id}, expected ${task.id}.${i + 1}`);
     if (child.meta.po !== task.meta.po || child.meta.owner !== task.meta.owner) die(`split/${f}: a draft must keep the task's po and owner`);
+    untested(`split/${f}`, child.meta.paths);
   });
   const rounds = path.join(outDir, 'rounds');
   const dir = path.join(rounds, String(n));

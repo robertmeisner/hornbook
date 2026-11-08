@@ -186,3 +186,10 @@ test(`random receipt sequences keep progress (seed ${SEED})`, () => {
   assert.ok(totals.finished >= SEQUENCES * 0.1, `only ${totals.finished} sequences had a finished release (seed ${SEED})`);
   assert.ok(totals.refused >= SEQUENCES * 0.1, `only ${totals.refused} sequences had a refused write (seed ${SEED})`);
 });
+
+test('a folded front-matter block may contain colons, as existing ledger tasks do', () => {
+  // 0.12.62 dropped seven ledger tasks whose "environment: >-" block contained "machine: the worktree" (2026-11-08)
+  const task = parseTask("---\nid: DH-9\ntitle: Example\nenvironment: >-\n  dev-harness on a Windows machine: the implementer's worktree with\n  Node 24 and git; stub runs under ~/.dev-harness/test-tmp\nstatus: DONE\n---\n");
+  assert.equal(task.meta.environment, "dev-harness on a Windows machine: the implementer's worktree with Node 24 and git; stub runs under ~/.dev-harness/test-tmp");
+  assert.equal(task.meta.status, 'DONE');
+});

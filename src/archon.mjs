@@ -1150,8 +1150,12 @@ function recordRun(project, record, actor, trustedId, message) {
   if (!record.artifacts || !record.provenance) return { skipped: 'run has no artifacts' };
   const namedId = batchTask(record.workflow, message);
   if (!namedId) return { skipped: `${record.workflow} records no backlog receipts` };
-  const id = record.workflow === 'harness-task' ? (String(record.provenance.task ?? '').match(/^Backlog task (\S+)/)?.[1] ?? String(record.provenance.task ?? '').trim().split(/\s+/)[0]) : namedId;
+  const id = namedId;
   const status = taskScript(project, ['status', id, '--json']);
+  const provenanceId = String(record.provenance.task ?? '').match(/^Backlog task (\S+)/)?.[1] ?? String(record.provenance.task ?? '').trim().split(/\s+/)[0];
+  if (record.workflow === 'harness-task' && provenanceId !== id) {
+    return { task: id, delivery: deliver(project, id, provenanceId, status, null) };
+  }
   const wt = record.workingPath;
   const reviews = readDir(path.join(record.artifacts, 'reviews'));
   let head = wt && exists(wt) ? git(wt, 'rev-parse', 'HEAD').stdout.trim() : null;

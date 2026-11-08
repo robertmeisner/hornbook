@@ -158,6 +158,7 @@ test('baseline release remains installed, activates, rolls back and verifies run
   git(TEST_TMP, 'clone', '-q', '--no-hardlinks', root, candidate);
   const newManifest = readJson(path.join(candidate, 'harness.json'));
   execFileSync(process.execPath, ['bin/hb.mjs', 'build'], { cwd: candidate, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
+  assert.equal(readJson(path.join(candidate, 'harness.lock.json')).components.shunt, undefined);
   const current = `hornbook-${newManifest.version}`;
   const newDir = path.join(candidate, '.harness/build', current);
   assert.equal(readJson(path.join(newDir, 'release.json')).name, 'hornbook');

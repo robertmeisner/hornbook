@@ -386,7 +386,7 @@ Each entry has an option, its effect, its evidence (task and run ids, numbers), 
 
 ### Keeping the harness up to date
 
-The shipped profile pins every outside component to one exact release: Archon `0.13.2`, RTK `1.1.0`, Ponytail `5.3.3` and egm `0.1.1` by `constraint`, and ds and shunt, which publish no release tags, by a full `commit`. A source takes either a `constraint` or a `commit`, never both. `hb build`, `hb update` and `hb upgrade` refuse a shipped profile whose pin is a range, missing, or malformed, such as a commit that is not 40 lowercase hex characters, and name the component, the value and the fix. They stop before any file changes.
+The shipped profile pins every outside component to one exact release: Archon `0.13.2`, RTK `1.1.0`, Ponytail `5.3.3` and egm `0.1.1` by `constraint`, and ds, which publishes no release tags, by a full `commit`. A source takes either a `constraint` or a `commit`, never both. `hb build`, `hb update` and `hb upgrade` refuse a shipped profile whose pin is a range, missing, or malformed, such as a commit that is not 40 lowercase hex characters, and name the component, the value and the fix. They stop before any file changes.
 
 `hb upgrade` re-resolves each component to its pin and moves a component only when its pin changed. For an exact pin, it refuses a moved release: a tag that now points at another commit, or an asset whose sha256 changed. The refusal names the component, the version and both values, and changes no file. A source without release tags takes an exact `commit`, records its first 12 characters as the version, and stays on that commit when the upstream default branch moves. A range in a project's own `harness.json`, such as `"constraint": "1"`, still moves within that range; that choice belongs to the project.
 
@@ -410,7 +410,7 @@ Review the changes, then commit and push.
 1. **Change the pin.** Edit `profiles/default/harness.json` in the Hornbook repository, the shipped profile that every project inherits through `hb:default`; for example, set Ponytail's `constraint` to `"5.3.4"`. Only a project that needs its own pin uses `hb component set <id> source '<json>'`, which writes an override to that project's `harness.json` and changes no other project.
 2. **Read the new release's notes** against the workflows that use the component.
 3. **Check and activate.**
-   - For a plugin or skills component (Ponytail, egm, ds, shunt): `hb upgrade ponytail` checks and activates it.
+   - For a plugin or skills component (Ponytail, egm, ds): `hb upgrade ponytail` checks and activates it.
    - For a tool (Archon or RTK), `hb upgrade` cannot check the new binary before it is installed, so the check comes after activation:
 
      ```bash

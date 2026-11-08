@@ -198,7 +198,9 @@ test('offline handoff retains linked invocation and accounting evidence without 
   assert.equal(result.rows[0].launches[0].argv[0], 'claude');
   assert.equal(result.rows[0].launches[0].version, '1.0');
   assert.equal(result.rows[0].launches[0].exit_status, 0);
-  assert.ok(result.rows[0].launches[0].prompt.includes('--as claude:shop-arm'));
+  assert.equal(result.rows[0].launches[0].prompt.length, trialInvocation(scenario, 'claude').prompt.length);
+  assert.equal(result.rows[0].launches[0].argv.at(-1), '[PROMPT]');
+  assert.ok(!fs.readFileSync(path.join(output, 'handoff.json'), 'utf8').includes(scenario.instruction));
   assert.equal(result.rows[0].usage.length, 1);
   assert.equal(result.rows[0].parent_changed, false);
   assert.ok(fs.existsSync(path.join(output, result.rows[0].launches[0].output)));
@@ -516,7 +518,7 @@ test('validation descendants link usage and invalid session links stop the hando
   const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };
   const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
   const stream = id => [{ type: 'assistant', session_id: id }, { type: 'result', session_id: id, total_cost_usd: 0.1, usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\n');
-  const actions = [{ type: 'launch', id: 'root', kind: 'provider', provider: 'claude', session_id: 'outer', version: '1', exit_status: 0, ...trialInvocation(scenario, 'claude') }, { type: 'usage', id: 'root', usd: 0.1, turns: 1 }, { type: 'finish', id: 'root' }, { type: 'launch', id: 'validate', parent_id: 'root', kind: 'archon', run_id: 'validation', version: '1', exit_status: 0, argv: ['archon', 'validate'] }, { type: 'launch', id: 'nested', parent_id: 'validate', kind: 'provider', provider: 'claude', session_id: 'inner', version: '1', exit_status: 0, ...trialInvocation(scenario, 'claude') }, { type: 'usage', id: 'nested', usd: 0.1, turns: 1 }, { type: 'finish', id: 'nested' }];
+  const actions = [{ type: 'launch', id: 'root', kind: 'provider', provider: 'claude', session_id: 'outer', version: '1', exit_status: 0, ...trialInvocation(scenario, 'claude') }, { type: 'usage', id: 'root', usd: 0.1, turns: 1 }, { type: 'finish', id: 'root' }, { type: 'launch', id: 'validate', parent_id: 'root', kind: 'archon', run_id: 'validation', version: '1', exit_status: 0, argv: ['archon', 'validate', 'workflows', 'deliver', '--cwd', '/private/path'] }, { type: 'launch', id: 'nested', parent_id: 'validate', kind: 'provider', provider: 'claude', session_id: 'inner', version: '1', exit_status: 0, ...trialInvocation(scenario, 'claude') }, { type: 'usage', id: 'nested', usd: 0.1, turns: 1 }, { type: 'finish', id: 'nested' }];
   for (const valid of [true, false]) {
     const output = path.join(TEST_TMP, `validation-${valid}`);
     const fixture = { snapshots, actions, streams: { root: stream('outer'), nested: stream('inner') }, runs: [{ id: 'validation', provider: 'claude', session_id: valid ? 'inner' : 'missing' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] };
@@ -531,7 +533,8 @@ test('validation descendants link usage and invalid session links stop the hando
         assert.deepEqual(launch.argv, [...action.argv.slice(0, -1), '[PROMPT]']);
       } else {
         assert.equal(launch.prompt, null);
-        assert.deepEqual(launch.argv, action.argv);
+        assert.deepEqual(launch.argv, ['archon', 'validate', '[ARG]', '[ARG]', '[ARG]', '[ARG]']);
+        assert.equal(launch.argv_facts.length, 4);
       }
     }
     assert.equal(row.launches.find(launch => launch.id === 'nested').parent_id, 'validate');
@@ -544,6 +547,12 @@ test('validation descendants link usage and invalid session links stop the hando
     assert.equal(row.reasons.includes('unlinked session reference'), !valid);
     for (const file of fs.readdirSync(output)) assert.ok(!fs.readFileSync(path.join(output, file), 'utf8').includes('private'));
   }
+  const workflowActions = actions.map(action => action.id === 'validate' ? { ...action, argv: ['archon', 'workflow', 'run', 'deliver', 'private workflow prompt'], prompt: 'private workflow prompt' } : action);
+  const workflowOutput = path.join(TEST_TMP, 'validation-workflow');
+  const workflow = runOfflineTrial({ output: workflowOutput, scenarios: ['deliver'], arms: ['claude'], maxUsd: 2, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'deliver:claude': { snapshots, actions: workflowActions, streams: { root: stream('outer'), nested: stream('inner') }, runs: [{ id: 'validation', provider: 'claude', session_id: 'inner' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] } } }).rows[0];
+  assert.equal(workflow.complete, true, JSON.stringify(workflow.reasons));
+  assert.deepEqual(workflow.launches.find(launch => launch.id === 'validate').argv, ['archon', 'workflow', '[ARG]', '[ARG]', '[PROMPT]']);
+  for (const file of fs.readdirSync(workflowOutput)) assert.ok(!fs.readFileSync(path.join(workflowOutput, file), 'utf8').includes('private workflow prompt'));
   const codexPrompt = 'Nested validation prompt';
   const codexActions = actions.map(action => action.id === 'nested' && action.type === 'launch' ? { ...action, provider: 'codex', prompt: codexPrompt, argv: ['codex', 'exec', '--json', codexPrompt] } : action);
   const codexStream = [{ type: 'thread.started', thread_id: 'inner' }, { type: 'turn.started' }, { type: 'turn.completed', usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\n');

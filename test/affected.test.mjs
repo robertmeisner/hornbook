@@ -292,6 +292,23 @@ test('a tracked test with a Git-quoted name that reaches a change runs the full 
   assert.equal(entry.command, FULL);
 });
 
+test('quoted changed paths fall back safely for tracked and untracked files', () => {
+  for (const tracked of [true, false]) {
+    const r = makeRepo();
+    if (tracked) {
+      r.write('src/é.mjs', 'original\n');
+      r.git('add', '-A');
+      r.git('commit', '-qm', 'baseline');
+      r.git('push', '-q', 'origin', 'main');
+    }
+    r.write('src/é.mjs', 'changed\n');
+    const res = r.checks(['verify', '--affected']);
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(r.entries()[0].reason, 'full: src/é.mjs has characters the shell would change');
+    assert.equal(r.entries()[0].command, FULL);
+  }
+});
+
 test('a dynamic import written with a template literal that has no interpolation names its file', () => {
   const r = makeRepo();
   r.write('src/only.mjs', 'export const q = 1;\n');

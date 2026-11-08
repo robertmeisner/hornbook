@@ -207,7 +207,6 @@ function globRe(glob) {
 
 const isFile = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } };
 const isDir = (f) => { try { return fs.statSync(f).isDirectory(); } catch { return false; } };
-const outLines = (r) => (r.stdout ?? '').split('\n').filter(Boolean);
 
 // The existing repository files, tracked or untracked and not ignored, sorted (one git call: each call is a process start).
 function repoFiles() {
@@ -215,14 +214,15 @@ function repoFiles() {
 }
 
 // The untracked files of a porcelain status that lists every file (--untracked-files=all).
-const untrackedOf = (st) => st.stdout.split('\n').filter((l) => l.startsWith('?? ')).map((l) => l.slice(3));
+const untrackedOf = (st) => st.stdout.split('\0').filter((l) => l.startsWith('?? ')).map((l) => l.slice(3));
 
 // The files that differ from base, the working tree included; an untracked file counts as added. null when git cannot diff.
 function changesFrom(base, untracked) {
-  const diff = git('diff', '--name-status', '--no-renames', base);
+  const diff = git('diff', '--name-status', '-z', '--no-renames', base);
   if (diff.status !== 0) return null;
   const changed = new Map();
-  for (const line of outLines(diff)) { const [status, ...p] = line.split('\t'); changed.set(p.join('\t'), status[0]); }
+  const parts = diff.stdout.split('\0');
+  for (let i = 0; i + 1 < parts.length; i += 2) changed.set(parts[i + 1], parts[i][0]);
   for (const file of untracked) changed.set(file, 'A');
   return [...changed].map(([file, status]) => ({ file, status })).sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
 }
@@ -336,7 +336,7 @@ function affectedPreview(base) {
   const sha = base ? git('rev-parse', '--verify', '--quiet', `${base}^{commit}`) : { status: 1 };
   if (sha.status !== 0) die('usage: affected <base>, a commit to compare the working tree with');
   const affected = readAffected();
-  const ctx = contextFor(sha.stdout.trim(), affected, untrackedOf(git('status', '--porcelain', '--untracked-files=all')));
+  const ctx = contextFor(sha.stdout.trim(), affected, untrackedOf(git('status', '--porcelain', '-z', '--untracked-files=all')));
   const rows = Object.entries(readJson(`${SHARED}/checks.json`)).map(([name, command]) => {
     const s = selectCheck(name, command, affected, ctx);
     return { name, tier: s.tier, reason: s.reason, tests: s.tests, command: s.command };
@@ -353,7 +353,7 @@ async function checks(outDir, ...rest) {
   if (named.length > 1 || switches.some((f) => f !== '--reuse' && f !== '--affected') || (switches.length && !step)) die(USAGE_CHECKS);
   const revs = git('rev-parse', 'HEAD', 'HEAD^{tree}');
   const [head, tree] = revs.status === 0 ? revs.stdout.trim().split('\n') : [null, null];
-  const st = git('status', '--porcelain', '--untracked-files=all');
+  const st = git('status', '--porcelain', '-z', '--untracked-files=all');
   const clean = st.status === 0 && !st.stdout.trim();
   const release = fs.existsSync(`${SHARED}/identity.json`) ? readJson(`${SHARED}/identity.json`).release ?? null : null;
   const config = readJson(`${SHARED}/checks.json`);
@@ -406,7 +406,7 @@ async function checks(outDir, ...rest) {
     const r = { name, command: s.command, exitCode: res.status, log, head, tree, key, step, reused: false, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text), tier: s.tier, reason: s.reason, tests: s.tests, base: s.base };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
-    if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
+    if (res.timedOut) Object.assign(r, { timedOut: true });
     results.push(r);
     console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${s.command})`);
     console.log(`${name}: ${s.reason}, ${(durationMs / 1000).toFixed(1)}s`);

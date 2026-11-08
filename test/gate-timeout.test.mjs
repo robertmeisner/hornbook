@@ -204,7 +204,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     const tree = entry('tree');
     assert.equal(tree.exitCode, null);
     assert.equal(tree.timedOut, true);
-    assert.equal(tree.reason, LIMIT_TEXT);
+    assert.equal(tree.reason, 'full: not an affected run');
     assert.match(first.stdout, /^FAIL tree /m);
     assert.match(first.stdout, new RegExp(LIMIT_TEXT));
     assert.match(fs.readFileSync(tree.log, 'utf8'), new RegExp(LIMIT_TEXT));
@@ -225,7 +225,8 @@ describe('a check past its limit is ended and recorded as failed', () => {
     const loop = entry('loop');
     assert.equal(loop.exitCode, null);
     assert.equal(loop.timedOut, true);
-    assert.equal(loop.reason, LIMIT_TEXT);
+    assert.equal(loop.reason, 'full: not an affected run');
+    assert.match(fs.readFileSync(loop.log, 'utf8'), new RegExp(LIMIT_TEXT));
     assert.match(fs.readFileSync(loop.log, 'utf8'), /^started$/m);
     assert.match(seen.loop, /^own gone$/m, `the next check started while the looping check ran:\n${seen.loop}`);
     assertEnded(at.loop, 'the looping process');
@@ -237,7 +238,8 @@ describe('a check past its limit is ended and recorded as failed', () => {
     const stubborn = entry('stubborn');
     assert.equal(stubborn.exitCode, null);
     assert.equal(stubborn.timedOut, true);
-    assert.equal(stubborn.reason, LIMIT_TEXT);
+    assert.equal(stubborn.reason, 'full: not an affected run');
+    assert.match(fs.readFileSync(stubborn.log, 'utf8'), new RegExp(LIMIT_TEXT));
     assert.match(seen.stubborn, /^own gone$/m, `the next check started while the stubborn check ran:\n${seen.stubborn}`);
     assertEnded(at.stubborn, 'the stubborn check process');
   });
@@ -248,7 +250,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     const leak = entry('leak');
     assert.equal(leak.exitCode, 0);
     assert.equal('timedOut' in leak, false);
-    assert.equal(leak.reason, undefined);
+    assert.equal(leak.reason, 'full: not an affected run');
     assert.ok(leak.durationMs < LIMIT * 1000, `the gate waited ${leak.durationMs} ms for a check that had exited`);
   });
 

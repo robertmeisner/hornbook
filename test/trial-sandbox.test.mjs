@@ -285,3 +285,21 @@ test('setup refuses an inherited remote base without a release tag', async () =>
   await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /base.*no locked tag/);
   assert.deepEqual(await fs.readdir(inputs), ['project']);
 });
+
+test('scratch rebuild resolves an absolute inherited manifest within its isolated root', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'absolute-layer-'));
+  const base = path.join(inputs, 'base');
+  const project = path.join(inputs, 'project');
+  const fixture = path.join(inputs, 'fixture');
+  await fs.mkdir(path.join(base, 'policy'), { recursive: true });
+  await fs.mkdir(project);
+  await fs.mkdir(fixture);
+  await fs.writeFile(path.join(base, 'policy', 'policy.md'), 'trial policy\n');
+  await fs.writeFile(path.join(base, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', components: { policy: { kind: 'policy', source: { type: 'local', path: 'policy' } } } }));
+  await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({ extends: base }));
+  await fs.writeFile(path.join(fixture, 'scenarios.json'), JSON.stringify({ version: 3, scenarios: [{ id: 'deliver', actors: { codex: 'codex:shop-arm' } }] }));
+  const { buildRelease } = await import('../src/build.mjs');
+  const candidate = (await buildRelease(project)).dir;
+  await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /candidate rebuild, derivation and ledger seeding are not implemented/);
+  assert.deepEqual((await fs.readdir(inputs)).sort(), ['base', 'fixture', 'project']);
+});

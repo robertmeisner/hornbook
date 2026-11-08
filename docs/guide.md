@@ -279,6 +279,7 @@ Some work needs no workflow: reading, answering questions, reporting status, run
 `hb runs report [--days <n>] [--end <date>] [--json]` reports UTC days and workflows, with runs, passed, passed first time, median wall time and rounds, USD and input, cached, non-cached and output tokens. A passed task or groom run is first time when it has one completed review or draft round; without a round count it is not first time. Other workflows count all passes. Missing values are a dash and partial sums or medians show how many runs they cover. The default window is seven UTC days ending today; `--end` chooses the last day. A second table lists each step’s provider, requested model and effort and the number of runs using it. The report reads local records only, writes nothing and reports unreadable lines and missing records.
 
 ```bash
+hb brief
 hb task list
 hb task who
 hb task history --task APP-1
@@ -289,6 +290,7 @@ hb version
 hb clean
 ```
 
+- `brief` is the first command of a new session. It is a read-only summary of project state; it saves a snapshot for the next brief, and fetches origin and the backlog ledger unless `--no-fetch` is set. It prints the active release and its drift; the runs in progress, with task, step and elapsed time; the finished runs not yet recorded and passing task runs whose head is not on the task branch; the task branches of unfinished tasks that hold another release; the backlog's stage counts, claims and expired leases, the next action of every task, what to claim, run in parallel and refine next, decisions waiting for people and delegations; what changed since the previous brief in this checkout; spend from `docs/costs.md`; and where the rules are recorded. A part that cannot be read says `unavailable: <reason>` and the rest still prints. `--json` gives the same parts as JSON, `--no-fetch` reads the local refs and ledger without touching the network, and `--now <iso>` sets the time leases and elapsed times are measured at. A workflow node does not run it, and its session-start summary is skipped inside workflow runs.
 - `list` shows each task and its stage, as a tree: top-level tasks by ordinal, each parent followed by its children, indented two spaces per level, and each parent row ends with `(parent, <done>/<n> children DONE)`. `list --status <stage>` lists only leaf tasks at that stage, flat. With `--json`, each row also has `parent` and `children` (ids).
 - `who` shows who has which task, and when their claim expires.
 - `history` shows every step, by whom and when.

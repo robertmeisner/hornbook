@@ -94,6 +94,13 @@ To build your own harness for another field, such as 2D games or video, keep a r
 
 ## Everyday commands
 
+Start a session with `hb brief`, a read-only summary of project state that saves a snapshot for the next brief. By default it fetches origin and the backlog ledger; use `--no-fetch` to avoid those fetches. It prints the active release and its drift, the runs in progress and the finished runs not yet recorded, task branches of unfinished tasks that hold another release, the backlog's stage counts, claims, next actions, what to claim, run in parallel and refine next, decisions waiting for people and delegations, what changed since the previous brief, spend from `docs/costs.md`, and where the rules are recorded. A part it cannot read says `unavailable: <reason>` and the rest still prints. `--json` gives the parts as JSON, `--no-fetch` avoids the network, and `--now <iso>` sets the time leases are measured at.
+
+```bash
+hb brief
+hb brief --json
+```
+
 `hb report [--since <ISO time>] [--json] [--now <ISO time>]` prints the status panel: the running, needing-you and ready counts on the first line, then Needs you, Done, Running, Next and Numbers. `--since` sets the window (24 hours before `--now` by default) and `--now` the moment it reports; both are ISO 8601 times. `--json` gives the same data without Markdown. An unreadable part appears as an `unavailable` item instead of failing the command. Spend is provider-native: Anthropic's own reported dollars, Codex as tokens, and DeepSeek's balance with its change since the previous report when `DEEPSEEK_API_KEY` is set (one read-only request, the snapshot kept at `<git common dir>/hb/report-balance.json`). A report to a person uses this command through the `hb-report` skill, in the panel shape rather than free chat.
 
 To re-resolve each component to its pin, build, validate and activate in one step (activation only if valid; a moved release is refused):

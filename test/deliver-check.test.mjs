@@ -53,7 +53,7 @@ function project() {
   };
   let n = 0;
   // A run whose worktree is a real git worktree of the project, cut from `from`, with one commit unless `commit` is false.
-  const runCase = ({ from = 'origin/hb/task/DH-1', commit = true, provenance = 'DH-1', message = 'DH-1', status = 'completed', nodes = {}, output = '{\"verdict\":\"approve\"}', eventMetadata = {} } = {}) => {
+  const runCase = ({ from = 'origin/hb/task/DH-1', commit = true, provenance = 'DH-1', message = 'DH-1', status = 'completed', nodes = {}, output = '{\"verdict\":\"approve\"}', eventMetadata = {}, invalidReview = false } = {}) => {
     n += 1;
     const run = `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     const wt = path.join(root, `wt-${n}`);
@@ -70,7 +70,7 @@ function project() {
     const art = path.join(root, 'arch/artifacts/runs', run);
     fs.mkdirSync(path.join(art, 'reviews'), { recursive: true });
     fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ task: `Backlog task ${provenance} (version x): Task`, release: 'test', baseline: git(p, 'rev-parse', from) }));
-    fs.writeFileSync(path.join(art, 'reviews/1.json'), JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
+    fs.writeFileSync(path.join(art, 'reviews/1.json'), invalidReview ? '{' : JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
     const states = { ...Object.fromEntries(GATES.map((g) => [g, 'completed'])), 'review-r1': 'completed', ...nodes };
     fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt, checkout_baseline: { commit: git(p, 'rev-parse', from) },
       transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, runs: [], ...eventMetadata,
@@ -117,6 +117,11 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     assert.equal(partialResult.out.verdict, 'blocked');
     assert.match(partialResult.out.problems.join(' '), /review unconfirmed/);
     assert.ok(receipts(partial.run).every((r) => r.type === 'run'));
+    const invalid = runCase({ invalidReview: true });
+    const invalidResult = hb('--check', invalid.run, '--as', 'claude:coord');
+    assert.equal(invalidResult.out.verdict, 'blocked');
+    assert.match(invalidResult.out.problems.join(' '), /review mismatch: invalid review file/);
+    assert.ok(receipts(invalid.run).every((r) => r.type === 'run'));
     // #7: a released claim is not written to.
     task(p, ['release', 'DH-1', '--reason', 'stop'], { as: 'codex:w1' });
     const late = runCase();

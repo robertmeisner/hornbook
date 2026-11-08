@@ -209,7 +209,7 @@ export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
     problems.push(...verifyReused(ledger));
   }
   if (workflow === 'harness-task' && detail.status !== 'paused') {
-    const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
+    const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readReview(path.join(artifacts, 'reviews', f)));
     let events;
     try {
       const evidence = archonJson(project, ['workflow', 'get', runId, '--verbose', '--events'], STATUS_READ_MS);
@@ -920,6 +920,10 @@ export function sessionProblems(nodes, sessions) {
 
 // Review files are written inside the run, where an implementer node could forge one, so each must
 // match a completed review node and the verdict Archon recorded for it.
+function readReview(file) {
+  try { return readJson(file); } catch { return null; }
+}
+
 export function reviewProblems(nodes, reviews, events, runId) {
   const done = nodes.filter((n) => /^review-r\d+$/.test(n.nodeId) && n.state === 'completed');
   const problems = [];
@@ -1086,7 +1090,7 @@ function recordRun(project, record, actor, trustedId) {
   const reviews = readDir(path.join(record.artifacts, 'reviews'));
   let head = wt && exists(wt) ? git(wt, 'rev-parse', 'HEAD').stdout.trim() : null;
   let tree = head ? git(wt, 'rev-parse', `${head}^{tree}`).stdout.trim() : null;
-  if (!head && reviews.length) ({ head, tree } = readJson(path.join(record.artifacts, 'reviews', reviews.at(-1)), null) ?? {});
+  if (!head && reviews.length) ({ head, tree } = readReview(path.join(record.artifacts, 'reviews', reviews.at(-1))) ?? {});
   const delivery = record.workflow === 'harness-task' && record.status === 'completed' && record.verdict === 'passed'
     ? deliver(project, trustedId, id, status, head) : undefined;
   const { batch } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree, delivery });

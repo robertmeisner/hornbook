@@ -655,7 +655,16 @@ const commands = {
       const version = taskVersion(parsed);
       const changed = !current || current.version !== version;
       if (changed) changes.push(newReceipt('draft', id, { taskVersion: version }, actor, 'drafter'));
-      return { message: `Save ${id}`, changes, result: changed ? version : null };
+      return { message: `Save ${id}`, changes, result: changed ? version : null, check(after) {
+        for (const [child, target] of after.parents) {
+          if (model.parents.get(child) === target) continue;
+          for (let affected = target; affected; affected = after.parents.get(affected)) {
+            if (decisionOf(model, affected) && (affected === target || !decisionOf(after, affected))) {
+              throw new Error(`cannot link ${child} to ${target}: accepted task ${affected} is protected; use a dependency or separate follow-up`);
+            }
+          }
+        }
+      } };
     }, saved);
     if (res.viewed.has(id)) out('stderr', `note: ${id}: the ticks and Final Summary record were set from the owner's acceptance in the ledger, not as saved\n`);
     print(opts, { id, version: res.result ?? null, ledger: res.commit, unchanged: !!res.unchanged }, res.unchanged ? `${id} unchanged` : `saved ${id}`);

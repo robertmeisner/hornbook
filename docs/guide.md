@@ -330,6 +330,8 @@ Two calls on one run record it once. Each takes the run's record lock, the git r
 
 ### Splitting a task
 
+`hb task save` refuses a newly effective parent link to an accepted task, or one that would invalidate an accepted ancestor. Use a dependency or a separate follow-up task instead. This also applies when unlinking breaks a cycle and makes another link effective.
+
 A task too big for one run is split into smaller ones. Each piece names the original in its front matter with the Backlog.md field `parent_task_id: <id>`: edit the piece's file in `backlog/tasks/` and `save` it. The field is not part of the task's version, so linking or unlinking never drops a grill or an approval. A task with at least one child is a *parent*:
 
 - Its stage is the earliest stage among its children, so it is DONE exactly when every child is DONE, and it moves back when a child does. Its own receipts and its own `dependencies` do not change it; move such dependencies to its children.

@@ -302,6 +302,22 @@ describe('parent commands', () => {
     assert.equal(ledgerStatus(p, 'DH-11'), 'DONE');
   });
 
+  test('a newly linked child cannot disturb an owner acceptance', () => {
+    const p = family();
+    advance(p.project, 'DH-12', 'DONE');
+    const before = git(p.project, 'rev-parse', 'origin/hb/backlog');
+    const file = taskPath(p.project, 'DH-7');
+    fs.writeFileSync(file, setField(fs.readFileSync(file, 'utf8'), 'parent_task_id', 'DH-12'));
+    const dry = run(p.project, ['save', 'DH-7', '--dry-run'], { as: COORD });
+    assert.notEqual(dry.status, 0);
+    assert.match(dry.stderr, /DH-7.*DH-12.*accepted task DH-12/);
+    const result = link(p.project, 'DH-7', 'DH-12');
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /DH-7.*DH-12.*accepted task DH-12.*dependency or separate follow-up/);
+    assert.equal(git(p.project, 'rev-parse', 'origin/hb/backlog'), before);
+    assert.equal(status(p.project, 'DH-12').stage, 'DONE');
+  });
+
   test('a new child reopens a DONE parent (AC 4)', () => {
     const p = family();
     assert.match(ok(link(p.project, 'DH-7', 'DH-5')).stderr, /note: DH-5 moved from DONE to IDEA \(children changed\)/);

@@ -16,6 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { readGuide } from '../src/guide.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
+import { report as buildReport, render as renderReport } from '../src/report.mjs';
 import { exists } from '../src/util.mjs';
 import { upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
@@ -35,6 +36,9 @@ const USAGE = `hb <command> [--project dir]
   rollback [--to <release-id>]          return to the previous release
   uninstall                             remove harness-owned content
   doctor [--json]                       report components, drift and blockers
+  report [--since <iso>] [--now <iso>] [--json]
+                                        the status panel: what needs you, what finished, active runs and claims,
+                                        what is ready and the numbers; read only
   clean [--yes] [--json]                list merged run and task branches and finished run worktrees;
                                         --yes removes them; run records and logs are always kept
   tools                                 install pinned tools for the active release
@@ -81,7 +85,7 @@ const { values: opts, positionals } = parseArgs({
   options: {
     days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, now: { type: 'string' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
-    detach: { type: 'boolean' }, wait: { type: 'string' },
+    detach: { type: 'boolean' }, wait: { type: 'string' }, since: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, yes: { type: 'boolean' },
   },
 });
@@ -89,6 +93,26 @@ const [cmd, ...args] = positionals;
 const project = path.resolve(opts.project ?? '.');
 const show = (o) => console.log(JSON.stringify(o, null, 2));
 const toStderr = (line) => console.error(line);
+
+// Strict ISO 8601 for hb report's clocks: the written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
+const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+function isoTime(flag, value) {
+  if (value === undefined) return undefined;
+  const bad = () => new Error(`${flag} must be an ISO 8601 time`);
+  const m = typeof value === 'string' ? ISO.exec(value) : null;
+  const d = m && new Date(value);
+  if (!m || Number.isNaN(d.getTime())) throw bad();
+  const [, y, mo, da, hh, mm, ss, zone] = m;
+  // A date alone is UTC, as ECMAScript reads it; a time without a zone is local, as it reads it; any written zone is
+  // compared in UTC after shifting its offset, so the parts checked are the parts the caller wrote.
+  const zoned = zone !== undefined || hh === undefined;
+  const off = zone && zone !== 'Z' ? (zone[0] === '-' ? -1 : 1) * (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(4, 6))) : 0;
+  const t = new Date(d.getTime() + off * 60000);
+  const parts = zoned ? [t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), t.getUTCHours(), t.getUTCMinutes(), t.getUTCSeconds()]
+    : [t.getFullYear(), t.getMonth() + 1, t.getDate(), t.getHours(), t.getMinutes(), t.getSeconds()];
+  if ([y, mo, da, hh ?? 0, mm ?? 0, ss ?? 0].map(Number).some((v, i) => v !== parts[i])) throw bad();
+  return value;
+}
 
 const commands = {
   runs: () => {
@@ -150,6 +174,19 @@ const commands = {
     if (opts.json) show(r);
     else printDoctor(r);
     if (r.drift.length) process.exitCode = 1;
+  },
+  // The status panel. Read only, except the DeepSeek balance snapshot the report itself replaces after a good read.
+  async report() {
+    const now = isoTime('--now', opts.now) ?? new Date().toISOString();
+    const since = isoTime('--since', opts.since) ?? new Date(Date.parse(now) - 86400000).toISOString();
+    if (!exists(path.join(project, '.harness/bin/task.mjs'))) {
+      let release;
+      try { release = readActive(project)?.release; } catch { /* An unreadable record names no current release. */ }
+      if (!release) throw new Error('no backlog and no active harness in this project');
+    }
+    const data = await buildReport(project, { since, now });
+    if (opts.json) show(data);
+    else process.stdout.write(renderReport(data));
   },
   clean() {
     const r = opts.yes ? cleanRemove(project, { print: opts.json ? undefined : (s) => console.log(s) })

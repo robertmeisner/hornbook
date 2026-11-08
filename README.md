@@ -101,6 +101,8 @@ hb brief
 hb brief --json
 ```
 
+`hb report [--since <ISO time>] [--json] [--now <ISO time>]` prints the status panel: the running, needing-you and ready counts on the first line, then Needs you, Done, Running, Next and Numbers. `--since` sets the window (24 hours before `--now` by default) and `--now` the moment it reports; both are ISO 8601 times. `--json` gives the same data without Markdown. An unreadable part appears as an `unavailable` item instead of failing the command. Spend is provider-native: Anthropic's own reported dollars, Codex as tokens, and DeepSeek's balance with its change since the previous report when `DEEPSEEK_API_KEY` is set (one read-only request, the snapshot kept at `<git common dir>/hb/report-balance.json`). A report to a person uses this command through the `hb-report` skill, in the panel shape rather than free chat.
+
 To re-resolve each component to its pin, build, validate and activate in one step (activation only if valid; a moved release is refused):
 
 ```bash

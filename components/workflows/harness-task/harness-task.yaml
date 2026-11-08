@@ -15,7 +15,7 @@ nodes:
     context: fresh
     mutates_checkout: false
     systemPrompt: {{policy}}
-    #hb-claude skills: [ds-blueprint, ds-principles]
+    #hb-claude skills: [ds-blueprint, ds-principles, hb-guide]
     prompt: |
       Task: $ARGUMENTS
 

@@ -521,3 +521,34 @@ test('upgrade checks an existing ledger with both release readers and restores f
   assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before);
   assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock);
 });
+
+test('upgrade refuses candidate readers that lose tasks, cannot parse, change stages, or are unavailable', async () => {
+  const { upgrade } = await import('../src/upgrade.mjs');
+  const { readActive } = await import('../src/project.mjs');
+  const variants = {
+    dropped: (s) => s.replace('return { tasks, receipts, errors, taskErrors, versions, config, hb, ...linkTasks(tasks) };', 'tasks.clear(); return { tasks, receipts, errors, taskErrors, versions, config, hb, ...linkTasks(tasks) };'),
+    unparseable: (s) => s.replace('const task = parseTask(text);', "throw new Error('cannot parse task'); const task = parseTask(text);"),
+    stage: (s) => s.replace('export function deriveTask(', 'function originalDeriveTask(') + "\nexport function deriveTask(...args) { return { ...originalDeriveTask(...args), stage: 'DONE' }; }\n",
+    unavailable: (s) => s.replace('export function buildModel(', 'function buildModel('),
+  };
+  for (const [variant, modify] of Object.entries(variants)) {
+    const p = gitProject();
+    fs.copyFileSync(path.join(builder(), 'harness.json'), path.join(p, 'harness.json'));
+    const first = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+    task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+    task(p, ['new', 'A task'], { as: 'claude:coord' });
+    const dir = fs.mkdtempSync(path.join(TEST_TMP, `reader-${variant}-`));
+    fs.cpSync(components('backlog'), dir, { recursive: true });
+    const state = path.join(dir, 'lib/state.mjs');
+    fs.writeFileSync(state, modify(fs.readFileSync(state, 'utf8')));
+    const manifest = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+    manifest.components.backlog.source.path = dir;
+    writeJson(path.join(p, 'harness.json'), manifest);
+    const before = fs.readFileSync(path.join(p, 'harness.json'));
+    const lock = fs.readFileSync(path.join(p, 'harness.lock.json'));
+    await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), /candidate backlog reader|backlog task DH-1/, variant);
+    assert.equal(readActive(p).release, first.release, variant);
+    assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before, variant);
+    assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock, variant);
+  }
+});

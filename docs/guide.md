@@ -218,6 +218,9 @@ Only a completed passing run can be confirmed, and only by the task's coordinato
 
 The adjudication receipt records you, the run, the subject, the task version, the proposal digest, the source receipt hashes, and each finding with its disposition, reason and evidence. A deferred finding stays open. READY, VERIFY and the integration recheck stay blocked until a later adjudication accepts or rejects it, and deferring never counts as a repair or a recheck. Adjudications by anyone other than the coordinator or a delegate do not count, including ones written by hand with `hb task record`. They also stop counting if the coordinator changes.
 
+Accepting a code blocker or should means it needs repair; it does not close the finding. VERIFY waits for each accepted branch finding, and ACCEPTANCE waits for applicable integration findings. Fix the code and get an independent review or code recheck on a newer descendant head. Its `coverage` lists each source receipt and finding ID with `result: "resolved"` or `"unresolved"`; only resolved closes that finding. The recorder checks Git ancestry and saves the heads in the receipt, so unavailable Git objects refuse the evidence and older receipts without coverage can be supplemented by a new recheck. A task can return to REVIEW for this work without owner rejection. New material findings need their own adjudication. After repair, record a new verify covering the repaired heads, then a new owner acceptance naming that verify. `hb task status --json` includes the repair obligations. For same-run reviews use `run:<run-id>:review-r<number>` as the source; batch recording resolves it to the actual receipt.
+
+
 ### Which workflow for which job
 
 Outside a workflow node, do project work with the installed workflow that fits it. Each folder in `.archon/workflows/harness/` is one, except `.shared`.

@@ -18,9 +18,17 @@ describe('backlog flow', () => {
     task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'r1.json', { base, head, findings: [{ id: 'R1', severity: 'should', text: 'fix' }] })], { as: 'claude:reviewer' });
     const review = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
     task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions: [{ receipt: review, finding: 'R1', disposition: 'accepted' }] })], { as: 'claude:coord' });
+    assert.match(gate(project, 'DH-1', 'VERIFY').reasons.join(), /accepted findings need independent repair evidence/);
+    const covered = (result) => ({ subject: 'code', head, findings: [], coverage: [{ receipt: review, finding: 'R1', result }] });
+    assert.match(task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'same.json', covered('resolved'))], { as: 'claude:reviewer', fail: true }), /cannot prove newer descendant/);
+    assert.match(task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'missing.json', { ...covered('resolved'), head: '0'.repeat(40) })], { as: 'claude:reviewer', fail: true }), /cannot prove newer descendant/);
+    assert.match(task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'unknown.json', { ...covered('resolved'), coverage: [{ receipt: review, finding: 'other', result: 'resolved' }] })], { as: 'claude:reviewer', fail: true }), /unknown code finding/);
     head = commitOnTaskBranch(project, 'DH-1');
     assert.match(gate(project, 'DH-1', 'VERIFY').reasons.join(), /not covered by a review or recheck/);
-    task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head, findings: [] })], { as: 'claude:reviewer' });
+    assert.match(task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'author.json', covered('resolved'))], { as: 'codex:w1', fail: true }), /independent/);
+    task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'unresolved.json', covered('unresolved'))], { as: 'claude:reviewer' });
+    assert.match(gate(project, 'DH-1', 'VERIFY').reasons.join(), /accepted findings need independent repair evidence/);
+    task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head, findings: [], coverage: [{ receipt: review, finding: 'R1', result: 'resolved' }] })], { as: 'claude:reviewer' });
     assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'VERIFY');
     // Integrate with unrelated main changes in between: patch-ids still match.
     git(project, 'checkout', '-q', 'main');
@@ -43,6 +51,33 @@ describe('backlog flow', () => {
     assert.equal(after.stage, 'READY', 'the claim is invalidated');
   }));
 
+
+  test('a batch resolves multiple same-run coverage references to its actual review receipt', () => {
+    const { project } = fixtures.claimed();
+    const t = tmp();
+    const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
+    const first = commitOnTaskBranch(project, 'DH-1');
+    const second = commitOnTaskBranch(project, 'DH-1');
+    const actor = (node) => ({ kind: 'workflow-node', id: `archon:r1:${node}`, host: 'codex', session: 'r1', model: 'm' });
+    const common = (node, head) => ({ task: 'DH-1', run: 'r1', node, head, actor: actor(node), role: 'reviewer' });
+    const batch = { receipts: [
+      { ...common('review-r1', first), type: 'review', base, findings: [{ id: 'A', severity: 'should', text: 'a' }, { id: 'B', severity: 'blocker', text: 'b' }] },
+      { ...common('review-r2', second), type: 'recheck', subject: 'code', findings: [], coverage: ['A', 'B'].map((finding) => ({ receipt: 'run:r1:review-r1', finding, result: 'resolved' })) },
+    ] };
+    const file = writeJsonFile(t, 'batch.json', batch);
+    task(project, ['record-batch', '--file', file], { as: 'claude:coord' });
+    const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
+    const source = history.find((r) => r.actor.id === 'archon:r1:review-r1').receipt;
+    const target = history.find((r) => r.actor.id === 'archon:r1:review-r2').receipt;
+    const receipt = JSON.parse(git(project, 'show', `origin/hb/backlog:${target}`));
+    assert.deepEqual(receipt.coverage, ['A', 'B'].map((finding) => ({ receipt: source, finding, result: 'resolved', sourceHead: first, head: second, branch: true })));
+    const count = history.length;
+    task(project, ['record-batch', '--file', file], { as: 'claude:coord' });
+    assert.equal(task(project, ['history', '--task', 'DH-1', '--json']).history.length, count);
+    const dispositions = ['A', 'B'].map((finding) => ({ receipt: source, finding, disposition: 'accepted' }));
+    task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions })], { as: 'claude:coord' });
+    assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'VERIFY');
+  });
 
   test('verify fails on a rewritten ledger and on commits not made by the script', () => {
     const { project } = fixtures.tasks(1);

@@ -264,6 +264,7 @@ const readAffected = () => { try { return readJson(`${SHARED}/affected.json`) ??
 function mergeBase() {
   const branch = process.env.ARGUMENTS?.match(/^Integration: ([^\r\n]*)$/m)?.[1].trim() ?? '';
   if (!/^[A-Za-z0-9._/-]+$/.test(branch)) return { reason: 'full: no integration branch in the run message' };
+  if (process.env.HB_INTEGRATION_FETCH_FAILED === '1') return { reason: `full: no merge base with origin/${branch}` };
   const r = git('merge-base', 'HEAD', `refs/remotes/origin/${branch}`);
   const base = r.status === 0 ? r.stdout.trim() : '';
   return base ? { base } : { reason: `full: no merge base with origin/${branch}` };

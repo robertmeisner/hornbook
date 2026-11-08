@@ -442,14 +442,13 @@ export function preflightRun(project, workflow, message, { noWorktree, task, act
     throw new Error('a run started without --task cannot begin "Backlog task": hb sets that prefix for a --task run, whose task is the one it delivers; start it with --task <ID> --as <host>:<name>, or reword the message');
   }
   let base = git(project, 'branch', '--show-current').stdout.trim();
-  let integration;
+  let integration, integrationFetchFailed = false;
   if (task && workflow === 'harness-task') {
     const status = taskScript(project, ['status', task, '--json']);
     if (!status.claim || status.claim.actor.id !== actor) throw refused(`${task} must be claimed by ${actor} before a run (claim: ${status.claim?.actor.id ?? 'none'})`, 'claim-missing');
     const show = taskScript(project, ['show', task, '--json']);
     integration = show.meta.integration || 'main';
-    // A failed fetch leaves selection to the gate's merge-base fallback.
-    fetchBranch(project, integration);
+    integrationFetchFailed = !fetchBranch(project, integration).ref;
     if (!noWorktree) checkTaskBranch(project, task, { integration, actor });
     message = runMessage({ id: show.id, version: show.version, title: show.meta.title, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, paths: show.meta.paths, notes: message });
     base = `hb/task/${task}`;
@@ -457,13 +456,16 @@ export function preflightRun(project, workflow, message, { noWorktree, task, act
   // The message is one command-line argument; Windows caps a command line near 32K characters.
   const length = (message ?? '').length;
   if (length > 24000) throw refused(`the run message is ${length} characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it`, 'message-too-long');
-  return { message, base, integration };
+  return { message, base, integration, integrationFetchFailed };
 }
 
 // The environment of the Archon process a run starts. An inherited HB_INTEGRATION_BRANCH is kept when hb run
 // knows no task integration branch, so a --task-less run can be pointed at one; `plain` stays for hb's own queries.
-export function runChildEnv(env, origin, integration) {
-  return { ...env, HB_READONLY: origin, ...(integration && { HB_INTEGRATION_BRANCH: integration }) };
+export function runChildEnv(env, origin, integration, integrationFetchFailed = false) {
+  const child = { ...env, HB_READONLY: origin, ...(integration && { HB_INTEGRATION_BRANCH: integration }) };
+  delete child.HB_INTEGRATION_FETCH_FAILED;
+  if (integrationFetchFailed) child.HB_INTEGRATION_FETCH_FAILED = '1';
+  return child;
 }
 
 // Launch checks, in order, before any Archon process starts: the subject rule, the adjudication pre-checks and findings
@@ -512,7 +514,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   // Workflow nodes only read this project's backlog; the task script refuses writes to the ledger HB_READONLY names.
   const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
   return {
-    message: pre.message, integration: pre.integration, bin, plain, env: runChildEnv(env, origin, pre.integration), gitConfig,
+    message: pre.message, integration: pre.integration, bin, plain, env: runChildEnv(env, origin, pre.integration, pre.integrationFetchFailed), gitConfig,
     limits, dayBefore, where, before, ledgerBefore: ledgerTip(project),
   };
 }

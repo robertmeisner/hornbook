@@ -342,6 +342,18 @@ test('without --affected the checks run their full commands under the DH-69 key,
   }
 });
 
+test('a failed integration refresh runs the full check even with a stale tracking ref', () => {
+  const r = makeRepo();
+  task(r, { 'src/lib.mjs': 'export const v = 2;\n' });
+  const env = { ...envWith('Integration: main'), HB_INTEGRATION_FETCH_FAILED: '1' };
+  const res = spawnSync(process.execPath, [GATE, 'checks', r.out, 'verify', '--affected'], { cwd: r.repo, encoding: 'utf8', windowsHide: true, env });
+  assert.equal(res.status, 0, res.stderr);
+  const entry = r.entries()[0];
+  assert.equal(entry.tier, 'full');
+  assert.equal(entry.reason, 'full: no merge base with origin/main');
+  assert.equal(entry.command, FULL);
+});
+
 test('an affected result is reused only for the same key and command, and a full result covers any selection of the same tree', () => {
   const r = makeRepo();
   task(r, { 'src/lib.mjs': 'export const v = 2;\n' });

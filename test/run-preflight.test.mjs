@@ -165,10 +165,13 @@ test('when origin/<integration> does not hold the active release, neither route 
 test('a task whose integration branch origin lacks can start in both run modes', () => {
   for (const noWorktree of [false, true]) {
     const { project } = setup({ integration: 'release' });
+    git(project, 'update-ref', 'refs/remotes/origin/release', 'HEAD');
     git(project, 'push', '-q', 'origin', `main:refs/heads/${BRANCH}`);
     const opts = { task: ID, actor: ACTOR, ...(noWorktree && { noWorktree: true }) };
     const result = preflightRun(project, 'harness-task', '', opts);
     assert.equal(result.integration, 'release', String(noWorktree));
+    assert.equal(result.integrationFetchFailed, true);
+    assert.equal(runChildEnv({}, 'url', result.integration, result.integrationFetchFailed).HB_INTEGRATION_FETCH_FAILED, '1');
     assert.match(result.message, /\nIntegration: release\n/);
     assert.equal(result.base, BRANCH);
   }
@@ -211,6 +214,7 @@ test('runChildEnv adds the integration branch only when one is known, and keeps 
   assert.deepEqual(runChildEnv({ A: '1' }, 'url', 'main'), { A: '1', HB_READONLY: 'url', HB_INTEGRATION_BRANCH: 'main' });
   assert.deepEqual(runChildEnv({ A: '1' }, 'url'), { A: '1', HB_READONLY: 'url' });
   assert.deepEqual(runChildEnv({ HB_INTEGRATION_BRANCH: 'kept' }, 'url'), { HB_INTEGRATION_BRANCH: 'kept', HB_READONLY: 'url' });
+  assert.deepEqual(runChildEnv({ HB_INTEGRATION_FETCH_FAILED: '1' }, 'url', 'main'), { HB_READONLY: 'url', HB_INTEGRATION_BRANCH: 'main' });
 });
 
 test('runWorkflow gives the task integration branch to the Archon child', async () => {

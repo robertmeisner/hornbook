@@ -228,11 +228,13 @@ Outside a workflow node, do project work with the installed workflow that fits i
 - Integrating: `harness-integrate` where installed, otherwise the integration step (stage 9) by hand.
 - Building and activating a release: `harness-release` where installed, otherwise `hb upgrade`.
 
-When no installed workflow fits the job, create a domain workflow of the project's own through a task and deliver it with harness-groom and harness-task. Where harness-groom or harness-task is missing, follow the delivery stages by hand until a release installs them. Propose changes to shipped workflows upstream; do not replace or remove them.
+When no installed workflow fits the job, do not do the work by hand or improvise one inside a node. Create a task with `hb task new`, refine it with harness-groom, get the PO's `ready`, claim it, deliver the project's own domain workflow with harness-task, integrate it as stage 9 says, and run `hb upgrade` to install a release containing it. Only then do the work with it, and name the new task in the Implementation Notes of any task waiting for it. Where harness-groom or harness-task is missing, follow the delivery stages by hand until a release installs them. Propose changes to shipped workflows upstream; do not replace or remove them.
 
 Some work needs no workflow: reading, answering questions, reporting status, running the project's checks, taking, claiming, heartbeating and releasing a task, recording decisions, and pushing under the project's rules. An independent Grill, review or recheck by a native subagent under its own identity needs none either, and nor does the coordinator's own repair of a task during adjudication, saved and then rechecked independently. The rule addresses agents outside a workflow node; a node never starts a workflow because of it. The harness does not check which workflow was chosen.
 
 ### Seeing what is going on
+
+`hb runs report [--days <n>] [--end <date>] [--json]` reports UTC days and workflows, with runs, passed, passed first time, median wall time and rounds, USD and input, cached, non-cached and output tokens. A passed task or groom run is first time when it has one completed review or draft round; without a round count it is not first time. Other workflows count all passes. Missing values are a dash and partial sums or medians show how many runs they cover. The default window is seven UTC days ending today; `--end` chooses the last day. A second table lists each step’s provider, requested model and effort and the number of runs using it. The report reads local records only, writes nothing and reports unreadable lines and missing records.
 
 ```bash
 hb task list
@@ -404,7 +406,7 @@ A move to another version of an outside component, even within the same minor li
 
 ## Making it yours
 
-- **Your own skills, plugins or workflows:** add them as components, for example `hb component add my-skills skills --local ./harness/my-skills`, then run `hb upgrade`. To build or change a workflow, follow the hb-archon skill.
+- **Your own skills, plugins or workflows:** add them as components, for example `hb component add my-skills skills --local ./harness/my-skills`, then run `hb upgrade`. To build a workflow of your own, follow the hb-archon skill; propose changes to shipped workflows upstream.
 - **Project rules:** short rules every agent and workflow step must receive go in the policy in `harness.json`, for example `"policy": { "append": ["Database migrations need a rollback script."] }`. The project's own working instructions go in a committed `AGENTS.md`, with a `CLAUDE.md` that imports it (`@AGENTS.md`), which hb never writes.
 - **A shared harness for your field:** `"extends": "git:owner/repo@1.2"` builds on a harness kept in a git repository (or `git:<URL>@1.2`, or `git:<absolute path>@1.2` for a local repository). The version is a prefix, as in git components: `@1.2` takes the newest stable 1.2.x tag and ignores pre-release tags; no version takes the newest stable tag, or HEAD when there is none; a range such as `^1.2` is refused. An optional `//<folder>` after the version reads that folder's harness.json instead of the root's, as in `git:owner/repo@0.12//profiles/default`. The pin is recorded under `bases` in `harness.lock.json` with its `version`, `tag` and `commit`, and the base is fetched into the builder cache at that commit, so every machine builds the same harness. Rules: a local path must be absolute, since a relative path is refused; a URL with user information (a token or password), a query string or a fragment is refused, so sign in through git's own credential helper or SSH key; a base may extend only `hb:<name>` or another `git:` reference; a cycle or an unreachable base fails and leaves the lock unchanged.
 - **Grooming rules:** add your own as a `backlog-rules` component.
@@ -733,5 +735,3 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 ## For maintainers of this guide
 
 Any change people can see, such as a command, a behaviour or a default, updates this guide and the README in the same change. A test fails when the builder version in `package.json` changes and the "Applies to builder" line above was not revisited, or when an `hb` command is described nowhere. `test/workflows-doc.test.mjs` fails when a workflow has no section in [docs/workflows.md](workflows.md), or when that page's node tables and the workflow's YAML disagree.
-
-`hb runs report [--days <n>] [--end <date>] [--json]` reports UTC days and workflows, with runs, passed, passed first time, median wall time and rounds, USD and input, cached, non-cached and output tokens. A passed task or groom run is first time when it has one round; other workflows count all passes. Missing values are a dash and partial sums or medians show how many runs they cover.

@@ -27,7 +27,7 @@ if (stub.requireLock && ['improvement', 'lesson'].includes(process.argv[2])) {
   requireLock();
 }
 function requireLock() {
-  if (spawnSync('git', ['show-ref', '--verify', '--quiet', 'refs/hb/record/${RUN}']).status !== 0) process.exit(1);
+  if (spawnSync('git', ['show-ref', '--verify', '--quiet', 'refs/hb/record/${RUN}'], { windowsHide: true }).status !== 0) process.exit(1);
 }
 fs.appendFileSync(new URL('../calls.jsonl', import.meta.url), JSON.stringify(process.argv.slice(2)) + '\\n');
 const answer = stub[process.argv[2]];
@@ -400,7 +400,7 @@ test('concurrent checks file and note a suggestion once', async () => {
   const s = stage({ stub: { improvement: IMPROVEMENT, lesson: {}, requireLock: true }, suggestions: { implement: [TWO[1]] } });
   const run = () => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [HB, 'run', '--check', RUN, '--as', 'claude:tester', '--project', s.p], {
-      cwd: s.p, env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, stdio: 'ignore',
+      cwd: s.p, env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, stdio: 'ignore', windowsHide: true,
     });
     child.on('error', reject);
     child.on('close', resolve);

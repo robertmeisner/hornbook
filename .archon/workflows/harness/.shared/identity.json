@@ -1,6 +1,6 @@
 {
-  "release": "hornbook-0.12.63",
-  "lockFingerprint": "891c7eca8fa5d97a833d4f220f836e8b932b3ff151f2a14f52d4242900e6f5f8",
+  "release": "hornbook-0.12.64",
+  "lockFingerprint": "fc13ce9e728ab94fcbaba4eeec725508e29d6eb2838be67dc60fa9fe73253457",
   "provider": "claude",
   "model": "opus",
   "effort": "high",

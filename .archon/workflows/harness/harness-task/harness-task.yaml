@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.63 587e6ccd438f95c69e960b6938ae80aeb64eefcfd5889ce5d7dd416f0a0b72bb
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.64 7ad661d1e69f64563c34e50d5981a97778d060ea8e186bc60e9bd8f1e07d53f1
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
 
   - id: plan
@@ -59,7 +59,7 @@ nodes:
     depends_on: [design-gate]
     loop:
       fresh_context: false
-      max_iterations: 5
+      max_iterations: 7
       until_bash: ( node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" ) 2>"$ARTIFACTS_DIR/implement-gate.txt" || { cat "$ARTIFACTS_DIR/implement-gate.txt" >&2; false; }
       prompt: |
         Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/implement.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
@@ -190,7 +190,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 5
+      node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 7
 
   - id: verify # hb:gate
     depends_on: [implement, implement-result]
@@ -692,7 +692,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.63 587e6ccd438f95c69e960b6938ae80aeb64eefcfd5889ce5d7dd416f0a0b72bb
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.64 7ad661d1e69f64563c34e50d5981a97778d060ea8e186bc60e9bd8f1e07d53f1
       node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

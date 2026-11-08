@@ -30,6 +30,7 @@ const CAP = 'Backlog summary only; run hb brief for runs, releases and changes.'
 const briefJson = (project, { now = NOW, fetch = false } = {}) => task(project, ['brief', '--json', ...(fetch ? [] : ['--no-fetch']), '--now', now]);
 const archon = (rows) => ({ runs: () => (Array.isArray(rows) ? { runs: rows } : rows), get: () => ({}) });
 const emptyArchon = archon([]);
+const projectFixture = () => snapshot('brief project', makeProject);
 const actions = (b) => new Map(b.next.map((n) => [n.id, n.action]));
 const runRow = (id, fields = {}) => ({ id, workflow_name: 'harness-task', user_message: '', status: 'completed', ...fields });
 
@@ -48,7 +49,8 @@ const fixtures = {
     return p;
   }),
   at: (stage) => snapshot(`brief at ${stage}`, () => {
-    const p = fixtures.claimed();
+    const previous = { REVIEW: 'claimed', VERIFY: 'REVIEW', ACCEPTANCE: 'VERIFY', DONE: 'ACCEPTANCE' }[stage];
+    const p = previous === 'claimed' ? fixtures.claimed() : fixtures.at(previous);
     advance(p.project, 'DH-1', stage);
     return p;
   }),
@@ -320,7 +322,7 @@ describe('hb brief: the whole project', () => {
   });
 
   test('a project with no backlog reports that part unavailable and still reads the rest', () => {
-    const { project } = makeProject();
+    const { project } = projectFixture();
     fs.rmSync(path.join(project, '.harness/bin'), { recursive: true, force: true });
     const result = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
     assert.deepEqual(result.backlog, { unavailable: 'no backlog in this project' });
@@ -337,7 +339,7 @@ describe('hb brief: the whole project', () => {
     assert.deepEqual(broken.runs.toRecord, { entries: [{ kind: 'task-run', task: 'DH-1', run: 'run-missing', head, note: 'hb/task/DH-1 missing on origin' }], unavailable: ['Archon runs: offline'] });
     assert.match(briefText(broken), /runs to record\nunavailable: Archon runs: offline\n  DH-1 hb\/task\/DH-1 missing on origin/);
 
-    const other = makeProject().project;
+    const other = projectFixture().project;
     fs.rmSync(path.join(other, '.harness/bin'), { recursive: true, force: true });
     const missing = brief(other, { fetch: false, now: NOW, archon: archon([runRow('run-new')]) });
     assert.equal(missing.runs.toRecord.entries[0].run, 'run-new');
@@ -679,7 +681,7 @@ describe('hb brief: the session start hook and the printed rules', () => {
 
 // A clone with its backlog removed, so the release part can be read without the backlog's files counting as drift.
 function releaseProject() {
-  const p = makeProject();
+  const p = projectFixture();
   fs.rmSync(path.join(p.project, '.harness/bin'), { recursive: true, force: true });
   fs.mkdirSync(path.join(p.project, '.harness'), { recursive: true });
   return p;
@@ -694,7 +696,7 @@ const commitAll = (project, message) => {
 const releaseOf = (project) => brief(project, { fetch: false, now: NOW, archon: emptyArchon }).release;
 
 test('an inspected adjudication remains visible until its adjudication receipt is recorded', () => {
-  const { project, root } = makeProject();
+  const { project, root } = projectFixture();
   const script = path.join(project, '.harness/bin/task.mjs');
   const backlog = path.join(root, 'brief.json');
   fs.writeFileSync(script, `import fs from 'node:fs'; console.log(fs.readFileSync(${JSON.stringify(backlog)}, 'utf8'));`);
@@ -719,7 +721,7 @@ test('an inspected adjudication remains visible until its adjudication receipt i
 });
 
 test('an unreadable adjudication is reported while other runs remain visible', () => {
-  const { project, root } = makeProject();
+  const { project, root } = projectFixture();
   const script = path.join(project, '.harness/bin/task.mjs');
   fs.writeFileSync(script, `console.log(${JSON.stringify(JSON.stringify({ runs: [], next: [], claims: [], delegations: [], text: 'backlog' }))});`);
   fs.mkdirSync(path.join(root, 'artifacts/runs'), { recursive: true });
@@ -749,7 +751,7 @@ test('an unreadable adjudication is reported while other runs remain visible', (
 
 
 test('unreadable task branch facts are reported while other runs remain visible', () => {
-  const { project } = makeProject();
+  const { project } = projectFixture();
   const backlog = { runs: [{ task: 'DH-1', type: 'run', verdict: 'passed', run: 'run-head', head: 'a'.repeat(40) }],
     next: [{ id: 'DH-1', stage: 'REVIEW' }], claims: [{ task: 'DH-1' }], delegations: [], text: 'backlog' };
   fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `console.log(${JSON.stringify(JSON.stringify(backlog))});`);
@@ -764,7 +766,7 @@ test('unreadable task branch facts are reported while other runs remain visible'
 
 
 test('malformed and release-less task ledgers report an unreadable release', () => {
-  const { project } = makeProject();
+  const { project } = projectFixture();
   const backlog = { runs: [], next: [], claims: [{ task: 'DH-1' }], delegations: [], text: 'backlog' };
   fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `console.log(${JSON.stringify(JSON.stringify(backlog))});`);
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel-active', history: [] }));
@@ -780,7 +782,7 @@ test('malformed and release-less task ledgers report an unreadable release', () 
 });
 
 test('a failed origin fetch is visible alongside locally available facts', () => {
-  const { project, root } = makeProject();
+  const { project, root } = projectFixture();
   const backlog = { runs: [], next: [], claims: [{ task: 'DH-1' }], delegations: [], text: 'backlog' };
   fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `console.log(${JSON.stringify(JSON.stringify(backlog))});`);
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel-active', history: [] }));
@@ -809,7 +811,7 @@ test('a failed origin fetch is visible alongside locally available facts', () =>
 
 
 test('a failed stage read leaves other changes visible and preserves the previous stages', () => {
-  const { project } = makeProject();
+  const { project } = projectFixture();
   const script = path.join(project, '.harness/bin/task.mjs');
   const writeTask = (fail, stage = 'READY') => fs.writeFileSync(script, `
     if (process.argv[2] === 'list') {
@@ -831,7 +833,7 @@ test('a failed stage read leaves other changes visible and preserves the previou
 
 
 test('a failed run list leaves other changes visible and preserves the previous runs', () => {
-  const { project } = makeProject();
+  const { project } = projectFixture();
   const script = path.join(project, '.harness/bin/task.mjs');
   const writeTask = (stage) => fs.writeFileSync(script, `
     if (process.argv[2] === 'list') console.log(JSON.stringify({ tasks: [{ id: 'DH-1', stage: '${stage}' }] }));
@@ -850,7 +852,7 @@ test('a failed run list leaves other changes visible and preserves the previous 
 });
 
 test('recovery reports events since the last successful run listing', () => {
-  const { project } = makeProject();
+  const { project } = projectFixture();
   const middle = new Date(Date.parse(NOW) + 60000).toISOString();
   const recovery = new Date(Date.parse(LATER) + 60000).toISOString();
   brief(project, { fetch: false, now: NOW, archon: emptyArchon });
@@ -863,7 +865,7 @@ test('recovery reports events since the last successful run listing', () => {
 });
 
 test('a failed ledger read leaves other changes visible and preserves the previous ledger', () => {
-  const { project } = makeProject();
+  const { project } = projectFixture();
   const script = path.join(project, '.harness/bin/task.mjs');
   const before = git(project, 'rev-parse', 'HEAD');
   const writeTask = (fail, stage, ledger) => fs.writeFileSync(script, `
@@ -888,7 +890,7 @@ test('a failed ledger read leaves other changes visible and preserves the previo
 });
 
 test('a failed ledger comparison is reported and retried from the previous ledger', () => {
-  const { project } = makeProject();
+  const { project } = projectFixture();
   const script = path.join(project, '.harness/bin/task.mjs');
   const before = git(project, 'rev-parse', 'HEAD');
   const writeTask = (ledger) => fs.writeFileSync(script, `

@@ -46,6 +46,7 @@ import { makeProject, git, task } from './backlog-helpers.mjs';
     assert.equal(git(path.join(project, 'backlog'), 'rev-parse', 'HEAD'), ledgerBefore);
     const dryUnchanged = task(project, ['docs', 'refresh', '--dry-run'], { as: 'test:actor' });
     assert.equal((dryUnchanged.match(/unchanged/g) ?? []).length, 10);
+    for (const [i, [source]] of sources.entries()) assert.ok(dryUnchanged.includes(`doc-${i + 1} ${source} unchanged`));
     assert.equal(git(path.join(project, 'backlog'), 'rev-parse', 'HEAD'), ledgerBefore);
     assert.deepEqual(task(project, ['list', '--json']).tasks, before.tasks);
     task(project, ['verify']);

@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseOptions, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory } from '../src/trial.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { TEST_TMP } from './temp-root.mjs';
+import { parseOptions, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory, captureSnapshot, retainSnapshot } from '../src/trial.mjs';
 
 const data = { scenarios: [{ id: 'refine' }, { id: 'deliver' }] };
 const args = ['--candidate', 'release', '--source', 'source', '--scenarios', 'all', '--arms', 'claude,codex', '--output', 'out', '--max-usd', '1', '--max-turns', '2'];
@@ -72,4 +76,26 @@ test('run references link to sessions without double counting', () => {
   assert.deepEqual(result.reasons, []);
   assert.ok(reconcileInventory([launch], streams, [{ provider: 'codex', session_id: 'missing' }]).reasons.includes('unlinked session reference'));
   assert.ok(reconcileInventory([launch, { ...launch, id: 'q' }], { ...streams, q: streams.p }, refs).reasons.includes('duplicate provider session'));
+});
+
+
+test('snapshots detect untracked files, branch heads, and ledger changes', () => {
+  const project = path.join(TEST_TMP, 'snapshot');
+  fs.mkdirSync(project);
+  const git = (...args) => execFileSync('git', args, { cwd: project, windowsHide: true, stdio: 'pipe' });
+  git('init', '-q');
+  git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid');
+  fs.writeFileSync(path.join(project, 'tracked'), 'initial');
+  git('add', 'tracked'); git('commit', '-qm', 'initial');
+  git('branch', 'hb/backlog');
+  const before = captureSnapshot(project);
+  fs.writeFileSync(path.join(project, 'untracked'), 'sensitive content');
+  git('branch', 'other');
+  const after = captureSnapshot(project);
+  assert.notDeepEqual(after.files, before.files);
+  assert.notDeepEqual(after.branches, before.branches);
+  assert.equal(after.ledger.length, 1);
+  const retained = retainSnapshot(after, ['sensitive content'], {});
+  assert.ok(!JSON.stringify(retained).includes('sensitive content'));
+  assert.ok(retained.reasons.length);
 });

@@ -24,6 +24,30 @@ test('the receipt must match a readable Bash command in the project hook file', 
 });
 
 
+test('the receipt matches the command Codex executes on each platform', () => {
+  const project = path.join(TEST_TMP, 'platform-project');
+  const file = path.join(project, '.codex/hooks.json');
+  const env = { CODEX_HOME: path.join(TEST_TMP, 'missing-platform-home') };
+  const entries = [{ kind: 'codex-hook', command: 'rtk hook codex' }];
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  try {
+    for (const alias of ['commandWindows', 'command_windows']) {
+      const write = (command, override) => fs.writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command, [alias]: override }] }] } }));
+      write('rtk hook codex', 'other command');
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      assert.equal(codexHookStatus(project, entries, env), 'no hook');
+      Object.defineProperty(process, 'platform', { value: 'linux' });
+      assert.equal(codexHookStatus(project, entries, env), 'project hook (needs /hooks trust)');
+      write('other command', 'rtk hook codex');
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      assert.equal(codexHookStatus(project, entries, env), 'project hook (needs /hooks trust)');
+      Object.defineProperty(process, 'platform', { value: 'linux' });
+      assert.equal(codexHookStatus(project, entries, env), 'no hook');
+    }
+  } finally { Object.defineProperty(process, 'platform', platform); }
+});
+
 test('approval is bound to the hook path, command, and Codex home', () => {
   const project = path.join(TEST_TMP, 'project "quoted"');
   const codexHome = path.join(TEST_TMP, 'codex-home');

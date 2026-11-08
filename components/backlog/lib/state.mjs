@@ -584,7 +584,7 @@ export function snapshotFile(task) {
 
 // The explicit reopens a write may make for one task, in order of precedence.
 const reopenReason = (id, own, versionChanged) => (own.some((a) => a.type === 'owner-decision' && a.outcome === 'reject' && a.counted) ? 'owner reject'
-  : own.some((a) => (['review', 'run'].includes(a.type) || (['adjudication', 'recheck'].includes(a.type) && a.subject === 'code')) && a.counted) ? 'code review evidence'
+  : own.some((a) => (['adjudication', 'recheck'].includes(a.type) && a.subject === 'code') && a.counted) ? 'code review evidence'
   : own.some((a) => a.type === 'scope-change' && a.counted) ? 'scope-change'
   : versionChanged.has(id) ? 'new task version'
   : own.some((a) => a.type === 'release' && a.counted && !a.finished) ? 'unfinished release' : null);

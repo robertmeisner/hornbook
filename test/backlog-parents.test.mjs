@@ -225,12 +225,12 @@ describe('parent commands', () => {
   test('status and show give the parent and child links; a parent is never claimed (AC 1, 6)', () => {
     const { project } = family();
     const p = status(project, 'DH-1');
-    assert.deepEqual(Object.keys(p), ['ledger', 'now', ...PARENT_FIELDS, 'lease']);
+    assert.deepEqual(Object.keys(p), ['ledger', 'now', ...PARENT_FIELDS, 'priority', 'lease']);
     assert.deepEqual([p.stage, p.parent, p.children, p.gates, p.claim, p.superseded, p.inputs, p.open, Array.isArray(p.ignored), 'cycle' in p],
       ['READY', null, [{ id: 'DH-2', stage: 'DONE' }, { id: 'DH-3', stage: 'READY' }], [], null, [], {}, { task: [], code: [] }, true, false]);
     const c = status(project, 'DH-3');
     assert.deepEqual([c.parent, c.children], ['DH-1', []]);
-    assert.match(status(project, 'DH-1', []), /^DH-1 READY\nparent of DH-2 DONE, DH-3 READY; its stage follows its children\n/);
+    assert.match(status(project, 'DH-1', []), /^DH-1 READY\npriority: none\nparent of DH-2 DONE, DH-3 READY; its stage follows its children\n/);
     assert.match(read(project, ['show', 'DH-3']), /\nDH-3 READY\nchild of DH-1\n/);
 
     assert.match(task(project, ['claim', 'DH-1'], { as: 'codex:w1', fail: true }), /DH-1 is a parent task; claim one of its children: DH-2, DH-3/);

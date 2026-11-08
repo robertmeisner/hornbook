@@ -471,3 +471,32 @@ test('verification before a later acceptance attests descendant repair heads', (
   files.set(history.filter((r) => r.type === 'verify').at(-1).receipt, JSON.stringify(verify));
   assert.notEqual(deriveTask(buildModel(files, order), 'DH-1', { repo: null, ledgerOnly: true }).stage, 'DONE');
 });
+
+test('a declined finding a later round calls resolved at the same head records without coverage', () => {
+  // DH-304 run 0af2e3fa: the fixer declined F1, review round 2 at the same head called it resolved, and recording
+  // refused the whole batch with "cannot prove newer descendant head".
+  const { project } = fixtures.claimed();
+  const t = tmp();
+  const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
+  const artifacts = path.join(t, 'artifacts');
+  const gate = (command, n, output) => {
+    const caller = command === 'head' ? 'review-head' : 'save-review';
+    const result = spawnSync(process.execPath, [path.resolve('components/workflows/.shared/gate.mjs'), command, artifacts, String(n)], {
+      cwd: project, input: output === undefined ? '' : JSON.stringify(output), encoding: 'utf8', windowsHide: true,
+      env: { ...process.env, WORKFLOW_ID: 'r1', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'r1', path: `${caller}-r${n}` }) },
+    });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const first = commitOnTaskBranch(project, 'DH-1');
+  gate('head', 1);
+  gate('save-review', 1, { verdict: 'changes', findings: [{ id: 'B', severity: 'blocker', text: 'b' }], coverage: [] });
+  gate('head', 2);
+  gate('save-review', 2, { verdict: 'approve', findings: [], coverage: [{ receipt: 'run:r1:review-r1', finding: 'B', result: 'resolved' }] });
+  const { batch } = buildBatch({ workflow: 'harness-task', run: 'r1', provenance: { task: 'DH-1' }, nodes: {} },
+    { actor: 'claude:coord', artifacts, status: { batchBaseline: base }, head: first, tree: git(project, 'rev-parse', 'HEAD^{tree}') });
+  batch.receipts = batch.receipts.filter((receipt) => receipt.type !== 'run');
+  task(project, ['record-batch', '--file', writeJsonFile(t, 'batch.json', batch)], { as: 'claude:coord' });
+  const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
+  const target = history.find((r) => r.actor.id === 'archon:r1:review-r2').receipt;
+  assert.deepEqual(JSON.parse(git(project, 'show', `origin/hb/backlog:${target}`)).coverage, []);
+});

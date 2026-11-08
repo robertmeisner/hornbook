@@ -43,6 +43,7 @@ export function validateReceipt(r) {
   if (r.type === 'migrated' && STAGE[r.legacyStage] === undefined) problems.push('legacyStage must be a status');
   for (const f of r.findings ?? []) if (!f.id || !f.severity) problems.push('each finding needs id and severity');
   if (r.coverage !== undefined && (!Array.isArray(r.coverage) || r.coverage.some((c) => !c?.receipt || !c.finding || !['resolved', 'unresolved'].includes(c.result) || !c.sourceHead || !c.head || c.head !== r.head))) problems.push('malformed coverage attestation');
+  if (r.type === 'recheck' && r.branch !== undefined && typeof r.branch !== 'boolean') problems.push('malformed branch attestation');
   if (r.type === 'verify' && r.repairedTaskHeads !== undefined && (!Array.isArray(r.repairedTaskHeads) || r.repairedTaskHeads.some((h) => typeof h !== 'string' || !/^[0-9a-f]{40,64}$/.test(h)))) problems.push('malformed repaired task heads');
   if (r.type === 'verify' && r.repairedIntegrationHeads !== undefined && (!Array.isArray(r.repairedIntegrationHeads) || r.repairedIntegrationHeads.some((h) => typeof h !== 'string' || !/^[0-9a-f]{40,64}$/.test(h)))) problems.push('malformed repaired integration heads');
   if (r.type === 'adjudication') {
@@ -468,12 +469,11 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const review = last(reviews);
   const codeRechecks = of('recheck', (r) => r.subject === 'code');
   // Only reviews of commits on the task branch cover it; a recheck of an integrated commit serves ACCEPTANCE.
-  // Ledger-only, a recheck covers the task branch only when the ledger ties its head to it: a run, a review or a
-  // verify's reviewed head. A recheck of an integrated or abandoned integration commit is never tied.
+  // Ledger-only, require a recorded branch head or a Git-verified recheck attestation.
   const branchHeads = new Set([...of('run'), ...of('review')].map((r) => r.head).concat(of('verify').map((v) => v.reviewedHead)));
   const onBranch = (h) => (ledgerOnly ? branchHeads.has(h)
     : !repo || !taskHead || h === taskHead || ask().isAncestor(h, taskHead));
-  const branchRechecks = codeRechecks.filter((r) => onBranch(r.head) || (ledgerOnly && (r.coverage ?? []).some((c) => c.branch === true && c.head === r.head)));
+  const branchRechecks = codeRechecks.filter((r) => onBranch(r.head) || (ledgerOnly && (r.branch === true || (r.coverage ?? []).some((c) => c.branch === true && c.head === r.head))));
   const reviewedHead = last([...reviews, ...branchRechecks].sort((a, b) => a.order - b.order))?.head ?? null;
   const codeAdjudications = of('adjudication', (r) => r.subject === 'code');
   const independentRechecks = codeRechecks.filter((r) => !implementers.has(r.actor.id));

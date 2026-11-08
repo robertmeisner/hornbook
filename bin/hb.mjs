@@ -259,6 +259,7 @@ const commands = {
     const r = opts.wait !== undefined ? await waitRun(project, opts.wait, actor)
       : opts.check ? await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close })
         : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
+    if (opts.close) return show(r);
     if (r.status === 'no-work') return console.log(r.message);
     // A run stopped by a signal was cancelled in Archon, or is left running by a wait; its receipts are not recorded.
     if (r.verdict === 'cancelled' || r.verdict === 'interrupted') { console.error(r.message); process.exitCode = r.exitCode; return; }

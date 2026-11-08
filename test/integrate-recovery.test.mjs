@@ -267,7 +267,9 @@ test('a refused integration before its intent is closed by its launch actor only
   assert.equal(await refusal(integrate(p)), 'run-unfinished');
   assert.equal(await refusal(Promise.resolve().then(() => closeIntegrate(p.project, run, 'claude:other'))), 'wrong-actor');
   assert.equal(journal(p, run).refusal.code, 'check-failed');
-  assert.equal(closeIntegrate(p.project, run, COORD).closedAt, 'checked');
+  const closed = hb(p, ['run', '--check', run, '--as', COORD, '--close']);
+  assert.equal(closed.status, 0, closed.stderr);
+  assert.match(closed.stdout, /checked/);
   assert.deepEqual([journal(p, run).phase, journal(p, run).refusal.code, journal(p, run).refusal.kind, journal(p, run).refusal.from], ['refused', 'closed', 'final', 'checked']);
   assert.equal(await refusal(Promise.resolve().then(() => closeIntegrate(p.project, run, COORD))), 'already-finished');
   assert.equal(originMain(p), before);

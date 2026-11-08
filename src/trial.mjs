@@ -68,6 +68,8 @@ export function retainSnapshot(snapshot, secrets = [], env = process.env, baseli
   return { snapshot: safe, reasons };
 }
 
+const sessionId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+
 const credentialKey = /authorization|token|password|secret|api[_-]?key|cookie/i;
 
 export function redactEvidence(value, secrets = [], env = process.env) {
@@ -103,7 +105,11 @@ export function retainStream(provider, text, secrets = [], env = process.env) {
       else reasons.push('invalid provider field omitted');
     };
     const number = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
-    for (const key of ['type', 'session_id', 'thread_id']) retainField(event, retained, key, value => typeof value === 'string');
+    retainField(event, retained, 'type', value => typeof value === 'string');
+    for (const key of ['session_id', 'thread_id']) {
+      if (typeof event[key] === 'string' && redactEvidence(event[key], secrets, env) !== event[key]) reasons.push('required provider evidence obscured by redaction');
+      retainField(event, retained, key, sessionId);
+    }
     retainField(event, retained, 'total_cost_usd', number);
     if ('usage' in event && (!event.usage || typeof event.usage !== 'object' || Array.isArray(event.usage))) reasons.push('invalid provider field omitted');
     else if (event.usage) {
@@ -331,6 +337,7 @@ export function runOfflineTrial(options, data, fixtures) {
           metadata = { ...launch, prompt: facts(launch.prompt), argv: [...prefix, '[PROMPT]'] };
         } else row.reasons.push('unverified nested invocation omitted');
       }
+      if (metadata.session_id !== null && !sessionId(metadata.session_id)) { metadata.session_id = null; row.reasons.push('unverified session id omitted'); }
       const safe = redactEvidence(metadata, secrets, env);
       if (JSON.stringify(safe) !== JSON.stringify(metadata)) row.reasons.push('launch evidence obscured by redaction');
       safe.output = null;
@@ -369,6 +376,12 @@ export function runOfflineTrial(options, data, fixtures) {
         const fields = kind === 'runs' ? ['id', 'provider', 'session_id'] : ['id', 'actor', 'action'];
         if (Object.keys(record).some(key => !fields.includes(key))) row.reasons.push('unverified free-form record content omitted');
         const selected = Object.fromEntries(fields.filter(key => typeof record[key] === 'string').map(key => [key, record[key]]));
+        if (kind === 'runs' && 'session_id' in selected && !sessionId(selected.session_id)) { delete selected.session_id; row.reasons.push('unverified session id omitted'); }
+        if (kind === 'receipts') {
+          for (const [key, allowed] of Object.entries({ actor: [...Object.values(data.scenarios.find(item => item.id === scenario)?.actors ?? {}), 'human:shop-po'], action: ['groom', 'grill', 'adjudication', 'ready', 'claim', 'harness-task', 'delegation'] })) {
+            if (key in selected && !allowed.includes(selected[key])) { delete selected[key]; row.reasons.push(`unverified receipt ${key} omitted`); }
+          }
+        }
         const safe = redactEvidence(selected, secrets, env);
         if (JSON.stringify(safe) !== JSON.stringify(selected)) row.reasons.push('record facts obscured by redaction');
         const file = `row-${index}-${kind}-${n}.json`;

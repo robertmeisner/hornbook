@@ -531,3 +531,29 @@ test('removing a setup file after the sandbox baseline makes evidence incomplete
   assert.equal(row.complete, false);
   assert.ok(row.reasons.includes('untracked sandbox content removed'));
 }));
+
+test('a tracked parent edit remains proven when its free-form diff is omitted', () => withIsolatedEnvironment(() => {
+  const project = path.join(TEST_TMP, 'parent-edit');
+  fs.mkdirSync(project);
+  const git = (...args) => execFileSync('git', args, { cwd: project, windowsHide: true, stdio: 'pipe' });
+  git('init', '-q');
+  fs.writeFileSync(path.join(project, 'tracked'), 'before');
+  git('add', 'tracked');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture');
+  const before = captureSnapshot(project);
+  fs.writeFileSync(path.join(project, 'tracked'), 'private after');
+  const after = captureSnapshot(project);
+  assert.ok(after.diff);
+  const snapshots = { sandbox_before: before, sandbox_after: before, parent_before: before, parent_after: after };
+  const scenario = { id: 'deliver', instruction: 'Deliver.', actors: { claude: 'claude:shop-arm' } };
+  const stream = [{ type: 'assistant', session_id: 's' }, { type: 'result', session_id: 's', total_cost_usd: 0.1, usage: { input_tokens: 12, output_tokens: 4 } }].map(JSON.stringify).join('\n');
+  const fixture = { snapshots, actions: [{ type: 'launch', id: 'p', kind: 'provider', provider: 'claude', session_id: 's', version: '1', exit_status: 0 }, { type: 'usage', id: 'p', usd: 0.1, turns: 1 }, { type: 'finish', id: 'p' }], streams: { p: stream }, runs: [{ id: 'run', provider: 'claude', session_id: 's' }], receipts: [{ id: 'receipt', actor: 'claude:shop-arm', action: 'claim' }] };
+  const output = path.join(TEST_TMP, 'parent-edit-evidence');
+  const row = runOfflineTrial({ output, scenarios: ['deliver'], arms: ['claude'], maxUsd: 2, maxTurns: 5 }, { version: 3, scenarios: [scenario] }, { rows: { 'deliver:claude': fixture } }).rows[0];
+  assert.equal(row.parent_changed, true);
+  assert.equal(row.complete, false);
+  assert.ok(row.reasons.includes('free-form checkout diff or untracked content omitted'));
+  const retained = JSON.parse(fs.readFileSync(path.join(output, row.snapshots.parent_after)));
+  assert.notEqual(retained.changes.files[0].before.hash, retained.changes.files[0].after.hash);
+  assert.ok(!JSON.stringify(retained).includes('private after'));
+}));

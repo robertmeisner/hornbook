@@ -269,13 +269,14 @@ export function runOfflineTrial(options, data, fixtures) {
     const fixture = fixtures.rows?.[`${scenario}:${arm}`];
     if (stopped) { row.reasons.push('trial stopped before row'); continue; }
     if (!fixture) { row.reasons.push('missing offline fixture'); stopped = true; continue; }
-    const snapshots = {}, snapshotComplete = {};
+    const snapshots = {}, snapshotComplete = {}, snapshotFacts = {};
     for (const name of Object.keys(row.snapshots)) {
       if (!fixture.snapshots?.[name]) { row.reasons.push(`missing ${name} snapshot`); continue; }
       const baseline = name.startsWith('sandbox_') ? fixture.snapshots.sandbox_before?.files : null;
       const retained = retainSnapshot(fixture.snapshots[name], secrets, env, baseline);
       row.reasons.push(...retained.reasons);
       snapshotComplete[name] = retained.reasons.length === 0;
+      if (!retained.reasons.some(reason => reason === 'free-form checkout index omitted' || reason === 'snapshot facts obscured by redaction')) snapshotFacts[name] = retained.snapshot;
       const file = `row-${index}-${name}.json`;
       fs.writeFileSync(path.join(options.output, file), JSON.stringify(retained.snapshot));
       row.snapshots[name] = file;
@@ -297,8 +298,9 @@ export function runOfflineTrial(options, data, fixtures) {
       retained.changes = safe;
       fs.writeFileSync(file, JSON.stringify(retained));
     }
-    if (snapshotComplete.parent_before && snapshotComplete.parent_after) row.parent_changed = JSON.stringify(snapshots.parent_before) !== JSON.stringify(snapshots.parent_after);
-    else row.reasons.push('parent snapshot incomplete');
+    if (snapshotFacts.parent_before && snapshotFacts.parent_after && JSON.stringify(snapshotFacts.parent_before) !== JSON.stringify(snapshotFacts.parent_after)) row.parent_changed = true;
+    else if (snapshotComplete.parent_before && snapshotComplete.parent_after) row.parent_changed = false;
+    if (!snapshotComplete.parent_before || !snapshotComplete.parent_after) row.reasons.push('parent snapshot incomplete');
     const observed = simulateTree(fixture.actions ?? [], { usd, turns });
     usd -= observed.spent; turns -= observed.turns;
     row.reasons.push(...observed.reasons);

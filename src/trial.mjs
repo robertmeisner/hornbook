@@ -162,7 +162,7 @@ export function simulateTree(actions, limits, final = true) {
         active = action.id;
         accounting[active] = { usd: null, turns: 0 };
       }
-      launches.push({ id: action.id, parent_id: action.parent_id ?? null, kind: action.kind, run_id: action.run_id ?? null, provider: action.provider ?? null, session_id: action.session_id ?? null, output: action.output ?? null, version: action.version ?? null, exit_status: action.exit_status ?? null });
+      launches.push({ id: action.id, parent_id: action.parent_id ?? null, kind: action.kind, run_id: action.run_id ?? null, provider: action.provider ?? null, session_id: action.session_id ?? null, output: action.output ?? null, version: action.version ?? null, exit_status: action.exit_status ?? null, prompt: typeof action.prompt === 'string' ? action.prompt : null, argv: Array.isArray(action.argv) && action.argv.every(arg => typeof arg === 'string') ? action.argv : null });
     } else if (action.type === 'usage') {
       if (!active || action.id !== active || !Number.isFinite(action.usd) || action.usd < 0 || !Number.isSafeInteger(action.turns) || action.turns < 0) { stop('lost accounting'); continue; }
       spent += action.usd; turns += action.turns;
@@ -309,10 +309,13 @@ export function runOfflineTrial(options, data, fixtures) {
     for (const [n, launch] of observed.launches.entries()) {
       if (typeof launch.version !== 'string' || !launch.version.trim()) row.reasons.push('missing launch version');
       if (!Number.isInteger(launch.exit_status)) row.reasons.push('missing launch exit status');
-      let metadata = launch;
+      let metadata = { ...launch, prompt: null, argv: null };
       if (launch.kind === 'provider' && launch.parent_id === null && launch.provider === arm) {
-        try { metadata = { ...launch, ...trialInvocation(data.scenarios.find(item => item.id === scenario), arm) }; }
-        catch { row.reasons.push('missing scenario invocation'); }
+        try {
+          const expected = trialInvocation(data.scenarios.find(item => item.id === scenario), arm);
+          if (launch.prompt !== expected.prompt || JSON.stringify(launch.argv) !== JSON.stringify(expected.argv)) row.reasons.push('missing or mismatched scenario invocation');
+          else metadata = launch;
+        } catch { row.reasons.push('missing or mismatched scenario invocation'); }
       }
       const safe = redactEvidence(metadata, secrets, env);
       if (JSON.stringify(safe) !== JSON.stringify(metadata)) row.reasons.push('launch evidence obscured by redaction');

@@ -62,6 +62,7 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   } }), /later provider failed/);
   assert.deepEqual(readJson(path.join(project, '.harness/providers.json')).registered, ['codex']);
   const first = await applyProject(project, options);
+  assert.deepEqual(readJson(path.join(project, '.harness/providers.json')).registered, ['codex', 'claude']);
   assert.equal(fs.readFileSync(path.join(project, '.agents/skills/sample/SKILL.md'), 'utf8'), skill);
   assert.deepEqual(readJson(path.join(project, '.harness/ledger.json')).reused, {});
   const hook = readJson(path.join(project, '.harness/local.json')).entries.find((e) => e.kind === 'codex-hook');
@@ -70,6 +71,8 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   assert.match(JSON.stringify(readJson(path.join(project, '.codex/hooks.json'))), /hook codex/);
   assert.deepEqual(first.providers, ['codex', 'claude']);
   assert.match(first.restartWarning, /3090/);
+  const repeated = await applyProject(project, options);
+  assert.equal(repeated.restartWarning, null);
   assert.match(git(project, 'show', 'origin/hb/backlog:config.yml'), /task_prefix: SA/);
   assert.ok(fs.existsSync(path.join(project, 'backlog/config.yml')));
   const local = fs.readFileSync(path.join(project, '.harness/local.json'), 'utf8');

@@ -14,8 +14,8 @@ const sha = (b) => createHash('sha256').update(b).digest('hex');
 const status = (p, id = 'DH-1') => task(p, ['status', id, '--json']);
 const history = (p, id = 'DH-1') => task(p, ['history', '--task', id, '--json']).history;
 const tip = (p) => git(p, 'ls-remote', 'origin', 'refs/heads/hb/backlog').split(/\s/)[0];
-const blob = (p, ref) => spawnSync('git', ['cat-file', 'blob', ref], { cwd: p }).stdout;
-const gateRun = (p, args, input) => spawnSync(process.execPath, [GATE, ...args], { cwd: p, encoding: 'utf8', input });
+const blob = (p, ref) => spawnSync('git', ['cat-file', 'blob', ref], { cwd: p, windowsHide: true }).stdout;
+const gateRun = (p, args, input) => spawnSync(process.execPath, [GATE, ...args], { cwd: p, encoding: 'utf8', input, windowsHide: true });
 const accept = (f) => ({ disposition: 'accepted', reason: 'the finding is right', evidence: [`evidence/${f.receipt}`] });
 
 function grill(p, findings, as = 'claude:reviewer') {
@@ -63,7 +63,7 @@ describe('deferred findings', () => {
     const defer = (f) => ({ disposition: 'deferred', reason: 'needs the owner', evidence: [`evidence/${f.receipt}`] });
     grill(p, [{ id: 'F1', severity: 'should', text: 'a' }]);
     confirm(p, propose(p, 'task', 'defer-task', defer), 'claude:coord');
-    task(p, ['ready', 'DH-1', '--channel', 'chat: go'], { as: 'human:robert' });
+    assert.match(task(p, ['ready', 'DH-1', '--channel', 'chat: go'], { as: 'human:robert', fail: true }), /DH-1 is not READY: unadjudicated material findings: .*#F1 \(deferred\)/);
     assert.match(gate(p, 'DH-1', 'READY').reasons.join(), /unadjudicated material findings: .*#F1 \(deferred\)/);
     assert.equal(task(p, ['findings', 'DH-1', '--json']).findings.length, 1, 'a deferred finding is selected again');
     const head = toReview(p, [{ id: 'R1', severity: 'blocker', text: 'breaks' }]);
@@ -93,6 +93,15 @@ describe('deferred findings', () => {
     confirm(p, propose(p, 'code', 'defer-int', defer), 'claude:coord', { subject: 'code' });
     assert.match(gate(p, 'DH-1', 'ACCEPTANCE').reasons.join(), /integration recheck: .*#I1 \(deferred\)/);
     confirm(p, propose(p, 'code', 'accept-int', (f) => ({ ...accept(f), evidence: [`${integrated}:src/extra.txt:1`] })), 'claude:coord', { subject: 'code' });
+    assert.match(gate(p, 'DH-1', 'ACCEPTANCE').reasons.join(), /accepted integration findings need independent repair evidence/);
+    const source = history(p).filter((r) => r.type === 'recheck').at(-1).receipt;
+    fs.writeFileSync(path.join(p, 'src/extra.txt'), 'repaired\n');
+    git(p, 'add', 'src/extra.txt');
+    git(p, 'commit', '-qm', 'repair integration');
+    git(p, 'push', '-q', 'origin', 'main');
+    const repaired = git(p, 'rev-parse', 'HEAD');
+    task(p, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(tmp(), 'repair.json', { subject: 'code', head: repaired, findings: [], coverage: [{ receipt: source, finding: 'I1', result: 'resolved' }] })], { as: 'claude:reviewer' });
+    task(p, ['record', 'DH-1', 'verify', '--file', writeJsonFile(tmp(), 'v2.json', { integrated: repaired, integration: 'main', range: { base: before, head: repaired }, reviewedHead: head, checks: [] })], { as: 'claude:coord' });
     assert.equal(status(p).stage, 'ACCEPTANCE');
   });
 });
@@ -116,9 +125,9 @@ function fakeArchon(p, root, run, prop, subject) {
   // Only the copied binary acts as Archon; every other node process is unaffected.
   const shim = path.join(root, 'archon-shim.cjs');
   const argv = path.join(root, 'archon-argv.jsonl');
-  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { const fs = require('fs'); fs.appendFileSync(${JSON.stringify(argv)}, JSON.stringify(process.argv.slice(2)) + '\\n'); process.stdout.write(fs.readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
+  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } const fs = require('fs'); fs.appendFileSync(${JSON.stringify(argv)}, JSON.stringify(process.argv.slice(2)) + '\\n'); process.stdout.write(fs.readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
   const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
-  const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'buffer', env });
+  const hb = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'buffer', env, windowsHide: true });
   detail();
   const started = () => fs.readFileSync(argv, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((a) => a[0] === 'run'); // argv[1] is the resolved 'workflow' path under node
   return { hb, detail, started };

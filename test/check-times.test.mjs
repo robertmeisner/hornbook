@@ -53,7 +53,7 @@ let template;
 function repo(budget, check = 'node --test fixture-ok.mjs') {
   if (!template) {
     template = fs.mkdtempSync(path.join(TEST_TMP, 'hb-times-'));
-    const git = (...a) => assert.equal(spawnSync('git', a, { cwd: template, encoding: 'utf8' }).status, 0, a.join(' '));
+    const git = (...a) => assert.equal(spawnSync('git', a, { cwd: template, encoding: 'utf8', windowsHide: true }).status, 0, a.join(' '));
     git('init', '-q');
     fs.appendFileSync(path.join(template, '.git/info/exclude'), '\n.archon/\n');
     const wait = 'await new Promise((r) => setTimeout(r, 50));';
@@ -78,7 +78,7 @@ function repo(budget, check = 'node --test fixture-ok.mjs') {
     delete env.NODE_TEST_CONTEXT;
     if (nodeOptions) env.NODE_OPTIONS = nodeOptions;
     else delete env.NODE_OPTIONS;
-    const res = spawnSync(process.execPath, [GATE, 'checks', out, 'manual'], { cwd: dir, encoding: 'utf8', env });
+    const res = spawnSync(process.execPath, [GATE, 'checks', out, 'manual'], { cwd: dir, encoding: 'utf8', env, windowsHide: true });
     const read = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
     return { ...res, entry: read(path.join(out, 'checks.json'))[0], seen: () => read(path.join(dir, '.archon/seen.json')), key: res.stdout.match(/^checks key (\S+)$/m)?.[1] };
   };

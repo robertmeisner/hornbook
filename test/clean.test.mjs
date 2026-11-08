@@ -4,6 +4,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { git, makeProject, task } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -16,7 +17,7 @@ const key = (p) => { const r = path.resolve(p); return process.platform === 'win
 const runId = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 // Creates or moves local branches in one git process: [[name, commit or revision], ...].
 const setBranches = (dir, list) => execFileSync('git', ['update-ref', '--stdin'], { cwd: dir, input: list.map(([b, c]) => `update refs/heads/${b} ${c}
-`).join('') });
+`).join(''), windowsHide: true });
 
 // One HB_HOME for every fixture: the fake Archon (a copy of node under tools/archon that loads SHIM) is copied once,
 // and each fixture's bare origin lives under its remotes/ folder.
@@ -35,9 +36,9 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
   if (args[0] !== 'complete') process.exit(2);
   fs.appendFileSync(path.join(root, 'calls.jsonl'), JSON.stringify(args) + '\\n');
   if (fs.existsSync(path.join(root, 'complete-refuses'))) { process.stderr.write('refused by the fake\\n'); process.exit(1); }
-  const block = execFileSync('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8' }).split(/\\n\\n/).find((b) => b.includes('\\nbranch refs/heads/' + args[1]));
-  execFileSync('git', ['worktree', 'remove', block.split('\\n')[0].slice(9)]);
-  execFileSync('git', ['update-ref', '-d', 'refs/heads/' + args[1]]);
+  const block = execFileSync('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8', windowsHide: true }).split(/\\n\\n/).find((b) => b.includes('\\nbranch refs/heads/' + args[1]));
+  execFileSync('git', ['worktree', 'remove', block.split('\\n')[0].slice(9)], { windowsHide: true });
+  execFileSync('git', ['update-ref', '-d', 'refs/heads/' + args[1]], { windowsHide: true });
   process.exit(0);
 }
 `);
@@ -129,7 +130,7 @@ function testEnv(f, extra = {}) {
 
 // The CLI, for the end-to-end cases: exit codes, the printed listing and --json.
 function hb(f, args, extra) {
-  const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'clean', ...args, '--project', f.project], { encoding: 'utf8', env: testEnv(f, extra) });
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'clean', ...args, '--project', f.project], { encoding: 'utf8', env: testEnv(f, extra), windowsHide: true });
   let out = null;
   try { out = JSON.parse(r.stdout); } catch { /* not JSON */ }
   return { ...r, out };
@@ -220,6 +221,22 @@ describe('hb clean lists what is safe to remove', () => {
     }
     assert.ok(![...out.remove, ...out.keep].some((i) => i.kind === 'branch' && i.name === 'hb/harness-task-2001'));
     assert.ok(!byPath(out.keep, f, 'W0'));
+  });
+
+  // A detached run's launch line, a stop line and a paused verdict do not check it; only a passed or blocked verdict does.
+  const uncheckedFixture = () => {
+    const f = worktreesFixture();
+    const line = (o) => `${JSON.stringify(o)}\n`;
+    fs.appendFileSync(path.join(f.project, '.harness/runs.jsonl'), line({ launch: 'L1', run: runId(2), workflow: 'harness-task', host: os.hostname(), token: 't', log: 'x', ledger: null, at: '2026-11-06T00:00:00Z' })
+      + line({ run: runId(2), workflow: 'harness-task', stopped: 'run limit', at: '2026-11-06T00:01:00Z' })
+      + line({ run: runId(2), workflow: 'harness-task', verdict: 'paused' }));
+    return f;
+  };
+  test('(b2) a launch line, a stop line and a paused verdict do not check a run: its worktree stays', () => {
+    const { f, out } = listing(uncheckedFixture);
+    const w2 = byPath(out.keep.filter((i) => i.kind === 'worktree'), f, 'W2');
+    assert.match(w2.reason, new RegExp(`^hb has not checked run ${runId(2)}; run hb run --check ${runId(2)}$`));
+    assert.ok(!byPath(out.remove, f, 'W2'));
   });
 
   test('(c) without --yes nothing changes but the fetch; the listing has one line per item and a total', () => {

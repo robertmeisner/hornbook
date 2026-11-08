@@ -69,7 +69,7 @@ export function evidenceProblems(proposal, { artifacts, repo }) {
     }
     const m = ref.match(/^([0-9a-f]{7,64}):([^:]+?)(?::(\d+))?$/);
     if (!m) { problems.push(`${where} is neither evidence/<file> nor <commit>:<path>[:<line>]`); continue; }
-    const blob = spawnSync('git', ['cat-file', 'blob', `${m[1]}:${m[2]}`], { cwd: repo, maxBuffer: 1 << 28, env: gitEnv() });
+    const blob = spawnSync('git', ['cat-file', 'blob', `${m[1]}:${m[2]}`], { cwd: repo, maxBuffer: 1 << 28, env: gitEnv(), windowsHide: true });
     if (blob.status !== 0) problems.push(`${where} does not resolve`);
     else if (m[3] && (Number(m[3]) < 1 || Number(m[3]) > blob.stdout.toString('utf8').split('\n').length)) problems.push(`${where}: line ${m[3]} is past the end of the file`);
   }

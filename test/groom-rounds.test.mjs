@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { buildBatch, roundProblems, verifyRun } from '../src/archon.mjs';
 import { readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
-import { parseTask, proposalProblems, SECTIONS, setField, taskSize, taskVersion } from '../components/backlog/lib/format.mjs';
+import { parseTask, proposalProblems, renderTask, SECTIONS, SIZE_CLASSES, setField, taskSize, taskVersion } from '../components/backlog/lib/format.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/groom-6ae7aef1');
@@ -26,11 +26,12 @@ function gate(cwd, args, caller = {}, input = '') {
   delete env.WORKFLOW_ID;
   delete env.ARCHON_NODE_EXECUTION;
   Object.assign(env, caller);
-  return spawnSync(process.execPath, [GATE, ...args], { cwd, env, input, encoding: 'utf8' });
+  return spawnSync(process.execPath, [GATE, ...args], { cwd, env, input, encoding: 'utf8', windowsHide: true });
 }
 const as = (node, run = 'run1') => ({ WORKFLOW_ID: run, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: run, path: node }) });
 
-// load-task records the task with its size; only size.budget matters to the gate.
+// load-task records the task with its size; only size.budget matters to the gate. The save-review cases need real
+// commits, so every gate folder is a git repository with one commit.
 function gateDir(budget = 20000) {
   const cwd = tmp('hb-gate-');
   fs.mkdirSync(path.join(cwd, '.harness/bin/lib'), { recursive: true });
@@ -38,6 +39,12 @@ function gateDir(budget = 20000) {
   fs.mkdirSync(path.join(cwd, 'art'));
   for (const f of ['task.json', 'proposal.md']) fs.copyFileSync(path.join(FIXTURE, f), path.join(cwd, 'art', f));
   writeJson(path.join(cwd, 'art/task.json'), { ...readJson(path.join(FIXTURE, 'task.json')), size: { budget } });
+  const git = (...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 't');
+  git('config', 'user.email', 't@t');
+  git('add', '-A');
+  git('commit', '-qm', 'base');
   return { cwd, art: path.join(cwd, 'art') };
 }
 
@@ -120,9 +127,11 @@ test('gate save-grill and save-synthesis print what they saved and refuse a wron
 
 test('gate save-review numbers the file by its round and refuses repeats, gaps and wrong callers', () => {
   const { cwd, art } = gateDir();
-  writeJson(path.join(art, 'review-head.json'), { head: 'h', tree: 't' });
+  const capture = (dir, n) => assert.equal(gate(dir, ['head', 'art', String(n)], as(`review-head-r${n}`)).status, 0);
   const review = JSON.stringify({ verdict: 'changes', findings: [] });
+  capture(cwd, 1);
   assert.equal(gate(cwd, ['save-review', 'art', '1'], as('save-review-r1'), review).status, 0);
+  capture(cwd, 2);
   const res = gate(cwd, ['save-review', 'art', '2'], as('save-review-r2'), review);
   assert.equal(res.status, 0, res.stderr);
   assert.equal(readJson(path.join(art, 'reviews/02.json')).n, 2);
@@ -131,7 +140,7 @@ test('gate save-review numbers the file by its round and refuses repeats, gaps a
   assert.deepEqual(snapshot(art), before);
 
   const fresh = gateDir();
-  writeJson(path.join(fresh.art, 'review-head.json'), { head: 'h', tree: 't' });
+  capture(fresh.cwd, 1);
   refused(gate(fresh.cwd, ['save-review', 'art', '2'], as('save-review-r2'), review), /GATE FAILED: round: review 1 is not saved/);
   assert.ok(!fs.existsSync(path.join(fresh.art, 'reviews')));
   assert.equal(gate(fresh.cwd, ['save-review', 'art', '1'], as('save-review-r1'), review).status, 0);
@@ -141,7 +150,7 @@ test('gate save-review numbers the file by its round and refuses repeats, gaps a
 
 test('the gate tests pass inside a node that already has caller variables set', { skip: process.env.HB_NESTED === '1' }, () => {
   const env = { ...process.env, HB_NESTED: '1', WORKFLOW_ID: 'x', ARCHON_NODE_EXECUTION: '{"runId":"x","path":"verify"}' };
-  const res = spawnSync(process.execPath, ['--test', path.join(import.meta.dirname, 'groom-rounds.test.mjs')], { cwd: repoRoot, env, encoding: 'utf8' });
+  const res = spawnSync(process.execPath, ['--test', path.join(import.meta.dirname, 'groom-rounds.test.mjs')], { cwd: repoRoot, env, encoding: 'utf8', windowsHide: true });
   assert.equal(res.status, 0, res.stdout.slice(-3000));
 });
 
@@ -266,16 +275,16 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
   // A fake Archon: the copied node binary prints the run detail and exits before running anything.
   const detail = path.join(root, 'detail.json');
   const shim = path.join(root, 'archon-fixture.cjs');
-  writeFile(shim, `process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);
+  writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);
   process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
-  const runWith = (runId, art, nodes, baseline) => {
+  const runWith = (runId, art, nodes, baseline = testBase) => {
     fs.cpSync(art, path.join(root, 'artifacts/runs', runId), { recursive: true });
     const checkout = baseline ? { checkout_baseline: { commit: baseline } } : {};
     writeJson(detail, { status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${runId}.jsonl`), nodes, ...checkout });
     return verifyRun(p, runId, 'harness-groom');
   };
   const sh = (...a) => {
-    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: p, encoding: 'utf8' });
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: p, encoding: 'utf8', windowsHide: true });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim();
   };
@@ -295,6 +304,20 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
     fs.writeFileSync(ledger, active);
     return sh('rev-parse', 'HEAD');
   };
+  // The active release as the build records it: its folder hashes to its content, and a baseline commit holds the ledger
+  // that activating it records (no harness files, so it is empty). A run that names it is checked against both.
+  const activeRelease = (extra = {}) => {
+    const dir = path.join(p, '.harness/releases/test');
+    const files = walk(dir).filter((f) => f !== 'release.json' && f !== 'harness.lock.json');
+    writeJson(path.join(dir, 'release.json'), { ...release, skills: {}, ...extra, content: treeHash(dir, files) });
+  };
+  activeRelease();
+  sh('init', '-q', '-b', 'main');
+  writeJson(path.join(p, '.harness/ledger.json'), { release: 'test', files: {}, preexisting: {}, reused: {} });
+  sh('add', '.harness/ledger.json');
+  sh('commit', '-qm', 'baseline on test');
+  const testBase = sh('rev-parse', 'HEAD');
+  writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   try {
     const real = runWith(RUN, FIXTURE, fixtureNodes());
     assert.equal(real.verdict, 'blocked');
@@ -307,7 +330,7 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
     assert.deepEqual(fixed.problems, []);
     assert.equal(fixed.verdict, 'passed');
     // Sessions are checked against the release the run's provenance names, not the active one.
-    writeJson(path.join(p, '.harness/releases/test/release.json'), { ...release, sessions: { 'harness-groom': { 'draft-r2': { resume: 'draft-r1' } } } });
+    activeRelease({ sessions: { 'harness-groom': { 'draft-r2': { resume: 'draft-r1' } } } });
     sh('init', '-q', '-b', 'main');
     const baselines = {
       'old-none': olderRelease('old-none'),
@@ -341,7 +364,7 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
 
 const sizeOfFile = (f) => {
   const p = parseTask(fs.readFileSync(f, 'utf8'));
-  return taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, sections: p.sections }, {});
+  return taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, meta: p.meta, sections: p.sections, paths: p.meta.paths, integration: p.meta.integration }, {});
 };
 const PROPOSAL_SIZE = sizeOfFile(path.join(FIXTURE, 'proposal.md'));
 // A child draft of the fixture proposal: id <task id>.<k>, with `extra` characters added to its Description.
@@ -372,8 +395,11 @@ test('gate proposal prints the split hash second and the sizes after it; the hos
   const dir = path.join(art, 'rounds/3/split');
   assert.match(lines[0], /^round 3: proposal version [0-9a-f]{64} sha256 [0-9a-f]{32}$/);
   assert.equal(lines[1], `round 3: split 12 sha256 ${splitHashOf(dir, 12)}`);
-  assert.equal(lines[2], `round 3: proposal size ${PROPOSAL_SIZE.chars} of 20000 characters`);
-  assert.deepEqual(lines.slice(3), Array.from({ length: 12 }, (_, i) => `round 3: split ${i + 1} size ${sizeOfFile(path.join(dir, `${i + 1}.md`)).chars} of 20000 characters`));
+  assert.equal(lines[2], `round 3: proposal size ${PROPOSAL_SIZE.chars} of 20000 characters, class ${PROPOSAL_SIZE.class}`);
+  assert.deepEqual(lines.slice(3), Array.from({ length: 12 }, (_, i) => {
+    const d = sizeOfFile(path.join(dir, `${i + 1}.md`));
+    return `round 3: split ${i + 1} size ${d.chars} of 20000 characters, class ${d.class}`;
+  }));
   assert.ok(outputs[2].length > 200 && `${lines[0]}\n${lines[1]}`.length <= 200, 'the preview is cut after the split line');
   assert.ok(!outputs[1].includes('split'), 'a round without drafts prints no split line');
   assert.deepEqual(roundProblems(nodes, art, 'completed'), []);
@@ -471,19 +497,137 @@ test('a round settles on its own files: SIZE findings are ignored, an over-budge
   assert.match(finalGate, /gate\.mjs settled "\$ARTIFACTS_DIR"/);
 });
 
+// --- size classes, SPLIT and GROWTH ---
+
+// The fixture proposal's sections and paths, and the run-text size of a task with them.
+const BASE = parseTask(fs.readFileSync(path.join(FIXTURE, 'proposal.md'), 'utf8'));
+// The size the gate measures for a proposal built from BASE: the same title, paths and integration branch.
+const sizeOf = (sections, paths = BASE.meta.paths) => taskSize({ id: 'DH-33', version: 'x'.repeat(64), title: BASE.meta.title, meta: { ...BASE.meta, paths }, sections, paths, integration: BASE.meta.integration }, {});
+const measure = (sections, paths = BASE.meta.paths) => sizeOf(sections, paths).chars;
+// The Description padded so that the task's run-text size is exactly `chars`.
+const padTo = (chars, sections = BASE.sections, paths = BASE.meta.paths) => ({ ...sections, description: `${sections.description}${'x'.repeat(chars - measure(sections, paths))}` });
+const proposalOf = (sections = BASE.sections, paths = BASE.meta.paths) => renderTask({ ...BASE.meta, paths }, sections);
+const SMALL = { description: 'Short.', scope: 'The change.', excluded: 'Nothing else.', acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: '1. Build it', questions: '', notes: '', summary: '' };
+
+// Saves round 1 through the gate from the given proposal text, with empty grills and the given synthesis findings.
+// The task file is the fixture's unless `task` changes it.
+function roundFrom(text, { budget = 20000, synthesis = [], task } = {}) {
+  const { cwd, art } = gateDir(budget);
+  fs.writeFileSync(path.join(art, 'proposal.md'), text);
+  if (task) writeJson(path.join(art, 'task.json'), task(readJson(path.join(art, 'task.json'))));
+  const proposalOut = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+  assert.equal(proposalOut.status, 0, proposalOut.stderr);
+  const none = JSON.stringify({ findings: [] });
+  for (const g of ['grill-structure', 'grill-risk']) assert.equal(gate(cwd, ['save-grill', 'art', g, '1'], as('save-grills-r1'), none).status, 0);
+  const res = gate(cwd, ['save-synthesis', 'art', '1'], as('save-synthesis-r1'), JSON.stringify({ findings: synthesis }));
+  assert.equal(res.status, 0, res.stderr);
+  return { cwd, art, proposalOut: proposalOut.stdout, findings: readJson(path.join(art, 'synthesis.json')).findings };
+}
+
+test('permissions alone can put a proposal over budget', () => {
+  const text = renderTask({ ...BASE.meta, permissions: 'p'.repeat(20000) }, SMALL);
+  const r = roundFrom(text);
+  assert.match(r.proposalOut, /proposal size \d+ of 20000 characters/);
+  assert.match(r.findings.find((f) => f.id === 'SIZE').text, /Permissions \d+/);
+  assert.equal(gate(r.cwd, ['settled', 'art']).status, 1);
+});
+
+test('the proposal size line ends with the class, and an XL proposal gets a SPLIT nit that names its size', () => {
+  const sections = padTo(20001);
+  const size = sizeOf(sections);
+  assert.equal(size.class, 'XL');
+  const r = roundFrom(proposalOf(sections));
+  assert.ok(r.proposalOut.split('\n').includes('round 1: proposal size 20001 of 20000 characters, class XL'), r.proposalOut);
+  assert.deepEqual(r.findings.map((f) => f.id), ['SIZE', 'SPLIT']);
+  assert.deepEqual(r.findings[1], { id: 'SPLIT', severity: 'nit', text: `proposal.md is XL: 20001 characters, ${size.criteria} criteria, ${size.steps} plan steps, ${size.paths} paths; consider splitting` });
+  assert.equal(gate(r.cwd, ['settled', 'art']).status, 1, 'an over-budget round does not settle');
+});
+
+test('a proposal under 6,000 characters that is XL only by its 16 paths gets class XL and a SPLIT nit', () => {
+  const paths = Array.from({ length: 16 }, (_, i) => `src/file-${i}.mjs`);
+  const r = roundFrom(proposalOf(SMALL, paths));
+  const chars = measure(SMALL, paths);
+  assert.ok(chars < 6000, String(chars));
+  assert.ok(r.proposalOut.split('\n').includes(`round 1: proposal size ${chars} of 20000 characters, class XL`), r.proposalOut);
+  assert.deepEqual(r.findings, [{ id: 'SPLIT', severity: 'nit', text: `proposal.md is XL: ${chars} characters, 1 criteria, 1 plan steps, 16 paths; consider splitting` }]);
+});
+
+test('GROWTH compares a complete task with its own size, and exactly 1.5 times gives no GROWTH', () => {
+  const k = Math.ceil(measure(BASE.sections) / 3) + 100;
+  const task = (chars) => (j) => ({ ...j, sections: BASE.sections, size: { budget: 20000, chars } });
+  assert.deepEqual(roundFrom(proposalOf(padTo(3 * k)), { task: task(2 * k) }).findings, [], 'exactly 1.5 times');
+  const grew = roundFrom(proposalOf(padTo(3 * k)), { task: task(2 * k - 1) });
+  assert.deepEqual(grew.findings, [{ id: 'GROWTH', severity: 'nit', text: `proposal.md is ${3 * k} characters, ${(3 * k / (2 * k - 1)).toFixed(1)} times the task of ${2 * k - 1} characters; the grooming grew the task` }]);
+});
+
+test('round 1 of a stub groom never has GROWTH, and round 3 compares with the round 1 proposal', () => {
+  assert.deepEqual(roundFrom(proposalOf(padTo(16000))).findings, [], 'a stub task in round 1');
+  // The small shape keeps round 1 well under the fixture's own size, so 10000 and 16000 characters are reachable.
+  const { cwd, art } = gateDir();
+  for (const [n, chars] of [[1, 10000], [2, 10000], [3, 16000]]) {
+    fs.writeFileSync(path.join(art, 'proposal.md'), proposalOf(padTo(chars, SMALL, []), []));
+    assert.equal(gate(cwd, ['proposal', 'art', String(n)], as(`check-proposal-r${n}`)).status, 0, `round ${n}`);
+  }
+  const res = gate(cwd, ['save-synthesis', 'art', '3'], as('save-synthesis-r3'), JSON.stringify({ findings: [] }));
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(readJson(path.join(art, 'synthesis.json')).findings, [{ id: 'GROWTH', severity: 'nit', text: `proposal.md is 16000 characters, 1.6 times the round 1 proposal of 10000 characters; the grooming grew the task` }]);
+});
+
+test('SPLIT and GROWTH findings a model writes are dropped, and neither changes settled', () => {
+  const gated = [{ id: 'SPLIT', severity: 'blocker', text: 'from a model' }, { id: 'GROWTH', severity: 'should', text: 'from a model' }];
+  const { cwd, art } = gateDir();
+  assert.equal(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')).status, 0);
+  assert.equal(gate(cwd, ['save-grill', 'art', 'grill-risk', '1'], as('save-grills-r1'), JSON.stringify({ findings: [...gated, { id: 'S1', severity: 'nit', text: 'kept' }] })).status, 0);
+  assert.deepEqual(readJson(path.join(art, 'rounds/1/grill-risk.json')).findings.map((f) => f.id), ['S1']);
+  const res = gate(cwd, ['save-synthesis', 'art', '1'], as('save-synthesis-r1'), JSON.stringify({ findings: [...gated, { id: 'S2', severity: 'nit', text: 'kept' }] }));
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(readJson(path.join(art, 'synthesis.json')).findings.map((f) => f.id), ['S2']);
+
+  // A settled round with gate nits added is settled, and a material should in a grill is not.
+  const settled = (findings, grill = []) => {
+    const r = savedRound(20000);
+    writeJson(path.join(r.art, 'synthesis.json'), { ...readJson(path.join(r.art, 'synthesis.json')), findings });
+    writeJson(path.join(r.art, 'round/grill-risk.json'), { ...readJson(path.join(r.art, 'round/grill-risk.json')), findings: grill });
+    return settledCode(r.cwd);
+  };
+  assert.equal(settled([]), 0);
+  assert.equal(settled(gated), 0);
+  assert.equal(settled(gated.map((f) => ({ ...f, severity: 'blocker' })), gated), 0, 'gate ids in a grill');
+  assert.equal(settled([], [{ id: 'S1', severity: 'should', text: 'material' }]), 1, 'a material finding still blocks');
+});
+
 test('the harness-groom drafter and synthesis prompts state the size budget and how to split', () => {
   const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
   const draftPrompt = yaml.slice(yaml.indexOf('- id: draft'), yaml.indexOf('- id: check-proposal'));
   const synthPrompt = yaml.slice(yaml.indexOf('- id: synthesize'), yaml.indexOf('- id: save-synthesis'));
   for (const s of [
     'The run-text size budget is `size.budget` in task.json.',
-    'The size counts the title line, Description, Scope, Excluded, Acceptance Criteria, Definition of Done and Implementation Plan with their labels and list numbering, but not the fields, Open Questions or Notes.',
+    'The size counts the title line, Description, Scope, Excluded, the paths, permissions, environment and dependencies fields, Acceptance Criteria, Definition of Done and Implementation Plan with their labels and list numbering, but not the other fields, Open Questions or Notes.',
     'Repair by replacing or tightening text rather than only adding.',
     'write a short parent in $ARTIFACTS_DIR/proposal.md and the complete children in $ARTIFACTS_DIR/split/<k>.md',
     'each with id <task id>.<k>',
     'Write the split drafts again in every round that still splits; the previous round\'s are in $ARTIFACTS_DIR/rounds/<n-1>/split/',
   ]) assert.ok(draftPrompt.includes(s), s);
   assert.ok(synthPrompt.includes('A finding that needs more text in the task says what can be shortened or replaced.'));
+});
+
+test('task-fields states the size classes and the split decision, and the drafter decides before it drafts', () => {
+  const fields = fs.readFileSync(path.join(repoRoot, 'components/workflows/.shared/task-fields.md'), 'utf8').replace(/\s+/g, ' ');
+  const [S, M, L] = SIZE_CLASSES;
+  for (const s of [
+    `**S** with at most ${S.chars} characters, ${S.criteria} criteria, ${S.steps} plan steps and ${S.paths} paths`,
+    `**M** with at most ${M.chars}, ${M.criteria}, ${M.steps} and ${M.paths}`,
+    `**L** with at most ${L.chars}, ${L.criteria}, ${L.steps} and ${L.paths}`,
+    '**XL** above L', 'The class is computed from the text, never stored.',
+    'records the decision in Implementation Notes as a line that starts `Split decision: one task` or `Split decision: split into <m>`',
+    'followed by each outcome, its paths and its expected size class.',
+    'Reviewers check that decision as part of their review.',
+    'A finding that a task should or should not be split is a nit.',
+  ]) assert.ok(fields.includes(s), s);
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
+  const draftPrompt = yaml.slice(yaml.indexOf('- id: draft'), yaml.indexOf('- id: check-proposal'));
+  assert.ok(draftPrompt.includes('Before you draft the full task, decide whether the work is one task or a split, and record that decision in Implementation Notes as task-fields.md describes.'));
+  assert.ok(draftPrompt.indexOf('Before you draft the full task') < draftPrompt.indexOf('Write the complete task file'), 'the decision comes before the full draft');
 });
 
 test('the README and the guide say which rounds are recorded and what a mismatch does', () => {

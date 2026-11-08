@@ -64,7 +64,7 @@ describe('test temporary root', () => {
     const script = `const m = await import(${JSON.stringify(new URL('./temp-root.mjs', import.meta.url).href)});
 process.chdir(${JSON.stringify(os.tmpdir())});
 console.log('ROOT ' + JSON.stringify({ env: process.env.HB_TEST_TMP, tmp: m.TEST_TMP }));`;
-    const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd, env, encoding: 'utf8' });
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd, env, encoding: 'utf8', windowsHide: true });
     const got = JSON.parse(out.match(/^ROOT (.*)$/m)[1]);
     assert.equal(got.env, path.join(cwd, 'rel'));
     assert.equal(path.dirname(got.tmp), got.env);

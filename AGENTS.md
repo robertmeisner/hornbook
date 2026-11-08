@@ -1,10 +1,10 @@
-# dev-harness project rules
+# Hornbook project rules
 
-These are the rules for the dev-harness repository. The shipped policy (`components/policy/policy.md`) and the hb-delivery skill still apply; this file adds the rules specific to this project. `human:robert` is the owner and `claude:dh-coordinator` is the coordinator. Roles and delegations are set by the receipts on the backlog ledger, shown by `hb task history`; that ledger, not this summary, is the authority.
+These are the rules for the Hornbook repository. The shipped policy (`components/policy/policy.md`) and the hb-delivery skill still apply; this file adds the rules specific to this project. `human:robert` is the owner and `claude:dh-coordinator` is the coordinator. Roles and delegations are set by the receipts on the backlog ledger, shown by `hb task history`; that ledger, not this summary, is the authority.
 
 ## Workflows are mandatory
 
-Every task is refined with `hb run harness-groom --task <id>`, and every code change, including review repairs, goes through a claimed task and `hb run harness-task`. Outside workflows the coordinator only adjudicates findings, integrates branches, verifies results, builds and activates releases (see Release and use), pushes and publishes (see Publishing), records decisions (including task notes and new tasks for a new binding rule), and updates `docs/costs.md`. A broken workflow is reported and recorded in the task, never silently bypassed. Enforced or tracked by DH-18 and DH-19.
+Every task is refined with `hb run harness-groom --task <id>`, and every code change, including review repairs, goes through a claimed task and `hb run harness-task`. Outside workflows the coordinator only adjudicates findings, integrates branches, verifies results, builds and activates releases (see Release and use), pushes and publishes (see Publishing), records decisions (including task notes and new tasks for a new binding rule), updates `docs/costs.md`, and updates the optimisation log after each batch of acceptances (see Optimisation log). A broken workflow is reported and recorded in the task, never silently bypassed. Enforced or tracked by DH-18 and DH-19.
 
 ## Workflow nodes are bounded
 
@@ -12,11 +12,13 @@ Inside a workflow node an agent performs only that node's assignment, once. It d
 
 ## Release and use
 
+A change to an outside component's pin (Archon, RTK, Ponytail, egm, ds or shunt, in `profiles/default/harness.json`) goes through a task, tracked by DH-151. The task records the old and new version or commit, the release notes read, and the check and run results. A pin is exact, and an exact pin whose release has moved is refused rather than taken; the upgrade order is in the guide's "Keeping the harness up to date" section.
+
 After a builder change is integrated into the task's integration branch, the coordinator builds and activates a new release here before starting any new workflow run (`hb upgrade --bump patch`, until a harness-release workflow exists), commits and pushes the activation, checks `hb doctor` and a short workflow run, and rolls back and files a task if it breaks. Never activate a release while a workflow run is in progress. Task branches cut before a release are brought up to date before their next run. Tracked by DH-27, DH-53, DH-55 and DH-56.
 
 ## Publishing
 
-The coordinator may push and publish on GitHub itself: this repository, and upstream issues and pull requests. It first reviews and approves the exact text and patch, and sweeps everything that will become public (files, history, commit messages, ledger) for mistakes, secrets and private material, then records each link and its approval in the related task. Upstream proposals are small, name the root cause in the upstream source with a minimal reproduction, and never mention dev-harness, hb or its workarounds. Tracked by DH-9 and DH-15.
+The coordinator may push and publish on GitHub itself: this repository, and upstream issues and pull requests. It first reviews and approves the exact text and patch, and sweeps everything that will become public (files, history, commit messages, ledger) for mistakes, secrets and private material, then records each link and its approval in the related task. Upstream proposals are small, name the root cause in the upstream source with a minimal reproduction, and never mention Hornbook, hb or its workarounds. Tracked by DH-9 and DH-15.
 
 ## Authority and decisions
 
@@ -29,6 +31,10 @@ For a task at READY or later, added context goes into Implementation Notes. Edit
 ## Costs
 
 After a batch of workflow runs the coordinator regenerates `docs/costs.md` (time; input split into all, cached and non-cached; output; cost) and commits it with the integration branch, until DH-23 automates it. Tracked by DH-23.
+
+## Optimisation log
+
+At least daily and after each batch of acceptances the coordinator runs `hb runs report`, compares it with the previous period, records changes worth acting on with evidence, proposes and tests adjustments, and measures each against the report before keeping it. Here the coordinator may change shipped workflows and components through tasks to make them faster. After each batch of acceptances the coordinator updates the optimisation log with `hb task optimise` and `--as claude:dh-coordinator`: each option the batch shows, with its evidence (wall time, suite time, review rounds, pass rate and cost from `docs/costs.md`); one or two unclear entries measured a day; entries below weight 0.25 re-tested or archived. An entry that becomes a binding rule moves into this file or a task, and is archived with that reason. A measurement that needs a paid run beyond the accepted work is asked of `human:robert` first. The rule is in the shipped hb-delivery skill's "Optimisation log" section, and the commands in docs/guide.md. Tracked by DH-145.
 
 ## Capturing a new rule
 

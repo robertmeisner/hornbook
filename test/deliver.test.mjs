@@ -1,12 +1,12 @@
 // A passing harness-task run fast-forwards hb/task/<ID> on origin; every other case leaves it alone.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commitOnTaskBranch, git, makeReady, setup, task } from './backlog-helpers.mjs';
 import { buildBatch } from '../src/archon.mjs';
-import { hashFile } from '../src/util.mjs';
+import { hashFile, treeHash, walk } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATES = ['provenance', 'verify', 'final-gate'];
@@ -22,6 +22,16 @@ function project() {
   fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
   fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
   fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-task': GATES }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+  // The release copy holds the harness files the ledger names, as a build copies them, and its content hash is its folder's.
+  // A run that names this release is checked against it and against the baseline ledger, as an installed release is.
+  const relDir = path.join(p, '.harness/releases/test');
+  for (const f of git(p, 'ls-files', '.harness/bin').split('\n').filter(Boolean)) {
+    const dest = path.join(relDir, 'bin', f.slice('.harness/bin/'.length));
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(p, f), dest);
+  }
+  const relJson = JSON.parse(fs.readFileSync(path.join(relDir, 'release.json'), 'utf8'));
+  fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ ...relJson, skills: {}, content: treeHash(relDir, walk(relDir).filter((x) => x !== 'release.json')) }));
   // The task branches are cut from main, so main holds the active release and the run's surfaces are unchanged.
   const preexisting = Object.fromEntries(git(p, 'ls-files', '.harness/bin').split('\n').map((f) => [f, hashFile(path.join(p, f))]));
   fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, reused: {}, preexisting }));
@@ -34,10 +44,10 @@ function project() {
   }
   const fixture = path.join(root, 'detail.json');
   const shim = path.join(root, 'archon-shim.cjs');
-  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { process.stdout.write(require('fs').readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
+  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
   const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
   const hb = (...args) => {
-    const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'utf8', env });
+    const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'utf8', env, windowsHide: true });
     let out = null;
     try { out = JSON.parse(r.stdout.slice(0, r.stdout.lastIndexOf('}') + 1)); } catch { /* not a summary */ }
     return { ...r, out };
@@ -63,9 +73,9 @@ function project() {
     fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ task: `Backlog task ${provenance} (version x): Task`, release: 'test', baseline: git(p, 'rev-parse', from) }));
     fs.writeFileSync(path.join(art, 'reviews/1.json'), JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
     const states = { ...Object.fromEntries(GATES.map((g) => [g, 'completed'])), 'review-r1': 'completed', ...nodes };
-    fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt,
-      transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, runs: [], total: 0, ...(metadata && { metadata }),
-      nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}' } : {}), ...(execution[nodeId] && { execution: execution[nodeId] }) })) }));
+    fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt, checkout_baseline: { commit: git(p, 'rev-parse', from) },
+      transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, events: [{ workflow_run_id: run, event_type: 'node_started', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' } } }, { workflow_run_id: run, event_type: 'node_completed', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, node_output: JSON.stringify({ verdict: 'approve' }) } }], runs: [], total: 0, ...(metadata && { metadata }),
+      nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}' } : {}), ...((execution[nodeId] || nodeId === 'review-r1') && { execution: { ...execution[nodeId], ...(nodeId === 'review-r1' && { attempt: { id: 'attempt-1' } }) } }) })) }));
     return { run, head, tree, art };
   };
   const origin = (id = 'DH-1') => git(p, 'ls-remote', 'origin', `refs/heads/hb/task/${id}`).split(/\s/)[0];
@@ -79,7 +89,7 @@ function project() {
     const { ledger, history } = task(p, ['history', '--json']);
     return history.map((h) => git(p, 'show', `${ledger}:${h.receipt}`)).filter((t) => { const r = JSON.parse(t); return r.run === run && r.type === 'run'; });
   };
-  return { p, hb, runCase, origin, receipts, runReceipts, fixture };
+  return { p, hb, runCase, origin, receipts, runReceipts, fixture, env, root };
 }
 
 const short = (s) => s.slice(0, 12);
@@ -157,7 +167,7 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
     fs.mkdirSync(path.join(p, 'docs'));
     fs.writeFileSync(path.join(p, 'docs/costs.md'), MARKED);
     const detail = JSON.parse(fs.readFileSync(fixture, 'utf8'));
-    detail.nodes.find((n) => n.nodeId === 'review-r1').execution = spend(2500, 1500, 80);
+    detail.nodes.find((n) => n.nodeId === 'review-r1').execution.spend = spend(2500, 1500, 80).spend;
     fs.writeFileSync(fixture, JSON.stringify(detail));
     const r2 = hb('--check', one.run, '--as', 'claude:coord');
     assert.equal(r2.status, 0, r2.stderr);
@@ -195,5 +205,44 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
     assert.ok(!/Archon run total|cost record/.test(r4.stderr), r4.stderr);
     assert.deepEqual(fs.readFileSync(path.join(p, 'docs/costs.md')), before);
     assert.equal(JSON.parse(fs.readFileSync(path.join(bad.art, 'run-record.json'), 'utf8')).tokens.nodes.find((n) => n.node === 'verify').input, 10);
+  });
+});
+
+// A wait and a check of one passing run, started together by two actors, record it once: one run receipt, one receipt
+// per node, one delivery. The second call finds the batch already recorded and pushes nothing.
+describe('a waited run and a checked run of one passing run record it once', () => {
+  test('two concurrent calls with different actors: one set of receipts, one delivery, and the second reports already recorded', async () => {
+    const { p, runCase, origin, runReceipts, receipts, env } = project();
+    const run = runCase();
+    const call = (args) => new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', p], { env, windowsHide: true });
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (d) => { out += d; });
+      child.stderr.on('data', (d) => { err += d; });
+      child.on('error', reject);
+      child.on('close', (status) => {
+        let summary = null;
+        try { summary = JSON.parse(out.slice(0, out.lastIndexOf('}') + 1)); } catch { /* not a summary */ }
+        resolve({ status, out, err, summary });
+      });
+    });
+    const [waited, checked] = await Promise.all([
+      call(['run', '--wait', run.run, '--as', 'codex:w1']),
+      call(['run', '--check', run.run, '--as', 'claude:c']),
+    ]);
+    assert.equal(waited.status, 0, waited.err);
+    assert.equal(checked.status, 0, checked.err);
+    assert.equal(waited.summary.verdict, 'passed');
+    assert.equal(checked.summary.verdict, 'passed');
+    assert.equal(runReceipts(run.run).length, 1, 'one run receipt');
+    const kinds = receipts(run.run).map((r) => `${r.type}:${r.node}`);
+    assert.equal(new Set(kinds).size, kinds.length, `one receipt per node: ${kinds.join(', ')}`);
+    assert.equal(kinds.filter((k) => k.startsWith('review:')).length, 1, 'the review is recorded once');
+    const calls = [waited, checked];
+    assert.equal(calls.filter((c) => c.summary.recorded?.delivery?.outcome === 'pushed').length, 1, 'one delivery');
+    assert.equal(calls.filter((c) => /already recorded/.test(c.err)).length, 1, 'exactly one call reports already recorded');
+    assert.equal(calls.filter((c) => c.summary.recorded?.unchanged).length, 1);
+    assert.equal(origin(), run.head);
   });
 });

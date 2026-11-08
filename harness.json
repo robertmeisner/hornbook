@@ -1,6 +1,6 @@
 {
-  "name": "dev-harness",
-  "version": "0.12.27",
+  "name": "hornbook",
+  "version": "0.12.51",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -18,6 +18,13 @@
       "reuse": "none"
     }
   },
+  "improvement": {
+    "retrospective": "always",
+    "file_to": "project"
+  },
   "modelSet": null,
-  "jev": true
+  "jev": true,
+  "limits": {
+    "dayTokens": 2500000000
+  }
 }

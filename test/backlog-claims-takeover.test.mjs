@@ -33,7 +33,7 @@ describe('backlog claims', () => {
     const others = ['b', 'c', 'd'].map((n) => clone(p.root, p.remote, n));
     // Processes: a claim race needs separate programs pushing at the same time.
     const run = (dir, as) => new Promise((resolve) => {
-      const child = spawn(process.execPath, [path.join(dir, '.harness/bin/task.mjs'), 'claim', 'DH-1', '--as', as], { cwd: dir });
+      const child = spawn(process.execPath, [path.join(dir, '.harness/bin/task.mjs'), 'claim', 'DH-1', '--as', as], { cwd: dir, windowsHide: true });
       let err = '';
       child.stderr.on('data', (d) => (err += d));
       child.on('close', (code) => resolve({ as, code, err }));

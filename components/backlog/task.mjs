@@ -6,13 +6,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { STATUSES, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
+import { STATUSES, markerGaps, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
-import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, pathHolders, proposeSet, refuse } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathHolders, pathOverlap, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
-import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, adjudicationRequest, callJev, codeFilesAt, requestSize } from './lib/jev.mjs';
+import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
+import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
+import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
@@ -51,7 +53,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
     const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun'].includes(key)) { opts[key] = true; continue; }
+    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge'].includes(key)) { opts[key] = true; continue; }
     const value = argv[++i];
     if (value === undefined) throw new Error(`${a} needs a value`);
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
@@ -78,7 +80,8 @@ function load(opts) {
   const recent = () => { const age = Date.now() - (lastFetch(commonDir(call.project)) ?? -Infinity); return age >= 0 && age < fetchWindow(call.env) * 1000 && !!tip(call.project); };
   const commit = opts.ref ? git(call.project, ['rev-parse', `${opts.ref}^{commit}`]).out : opts.noFetch || recent() ? tip(call.project) : fetchLedger(call.project);
   if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on origin; run hb task init`);
-  return wrap(buildModel(...ledgerFiles(readLedger(call.project, commit, cache()))), commit, opts);
+  const [files, order] = ledgerFiles(readLedger(call.project, commit, cache()));
+  return Object.assign(wrap(buildModel(files, order), commit, opts), { files });
 }
 
 function wrap(model, commit, opts) {
@@ -87,8 +90,11 @@ function wrap(model, commit, opts) {
   model.commit = commit;
   model.now = now;
   model.refs = refs(call.project);
-  model.ask = asker(call.project, cache());
+  // A read-only load keeps no cache file: its answers live in memory for this call only.
+  model.ask = asker(call.project, opts.readOnly ? undefined : cache());
   model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
+  // A ledger commit's files, through the snapshot cache: the acceptance record reads a task's text at its decision.
+  model.history = (at) => readLedger(call.project, at, opts.readOnly ? null : cache());
   model.lease = (id) => {
     const { valid, legacy } = countedReceipts(model, id);
     return leaseOf(model.receipts.get(id) ?? [], valid, legacy, model.hb, now);
@@ -103,6 +109,49 @@ function modelAt(files, order, opts) {
 // The size of a ledger task's run message against the ledger's budget.
 const sizeOf = (t, hb) => taskSize({ ...t, title: t.meta.title }, hb);
 
+// The last fetched ledger, read without a fetch, a ref update or any cache file: the repository does not change.
+function loadLocal(opts) {
+  const commit = tip(call.project);
+  if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on origin; run hb task init`);
+  return wrap(buildModel(...ledgerFiles(readLedger(call.project, commit, null))), commit, { ...opts, readOnly: true });
+}
+
+// Task ids by prefix, then number: DH-9 before DH-10.
+export const idOrder = (a, b) => {
+  const [x, y] = [a.match(/^(.*)-(\d+)$/), b.match(/^(.*)-(\d+)$/)];
+  const [p, q] = [x ? x[1] : a, y ? y[1] : b];
+  if (p !== q) return p < q ? -1 : 1;
+  return (x ? Number(x[2]) : 0) - (y ? Number(y[2]) : 0) || (a < b ? -1 : a > b ? 1 : 0);
+};
+
+// Files and changed lines of a range, with code, tests and docs apart. A rename is one file, its lines counted from the
+// new path; a binary file counts as a file with no lines. Null when git cannot diff the range.
+const KIND = (p) => (p.startsWith('test/') || p.includes('.test.') ? 'tests' : p.endsWith('.md') ? 'docs' : 'code');
+// The counts of `git diff --numstat -z` output: one file per record, a rename included.
+export function numstatCounts(text) {
+  const lines = { code: 0, tests: 0, docs: 0 };
+  const parts = text.split('\0');
+  let files = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const m = /^([\d-]+)\t([\d-]+)\t(.*)$/s.exec(parts[i]);
+    if (!m) continue;
+    let file = m[3];
+    // A rename is a record with an empty path, then the old path and the new one; the category is the new path's.
+    if (file === '') { file = parts[i + 2]; i += 2; }
+    files += 1;
+    lines[KIND(file)] += (m[1] === '-' ? 0 : Number(m[1])) + (m[2] === '-' ? 0 : Number(m[2]));
+  }
+  return { files, lines };
+}
+export function delivered(project, base, head) {
+  const res = git(project, ['diff', '--numstat', '-z', base, head], { allowFail: true });
+  return res.ok ? numstatCounts(res.out) : null;
+}
+
+const sizeLine = (t) => `${t.id.padEnd(8)} ${t.class} ${t.chars} characters, ${t.criteria} criteria, ${t.steps} plan steps, ${t.paths} paths; `
+  + `delivered ${t.files ?? 'unknown'} files, code ${t.lines.code ?? 'unknown'}, tests ${t.lines.tests ?? 'unknown'}, docs ${t.lines.docs ?? 'unknown'}; `
+  + `groom rounds ${t.groomRounds}, review rounds ${t.reviewRounds ?? 'unknown'}`;
+
 const task = (model, id) => {
   const t = model.tasks.get(id);
   if (!t) throw new Error(`no task ${id}`);
@@ -112,11 +161,42 @@ const task = (model, id) => {
 // --- writing ---
 
 function newReceipt(type, taskId, fields, actor, role, at = new Date().toISOString()) {
-  const data = { task: taskId, type, at, actor, role, harness: harness(), ...fields };
+  const data = { at, harness: harness(), ...fields, ...(type === 'adjudication' && fields.subject === 'code' ? { repairEvidenceRule: 1 } : {}), task: taskId, type, actor, role };
   const problems = validateReceipt(data);
   if (problems.length) throw new Error(`invalid ${type} receipt: ${problems.join(', ')}`);
   const text = `${JSON.stringify(data, null, 2)}\n`;
   return [`receipts/${taskId === '*' ? '_global' : taskId}/${stamp(at)}-${type}-${sha256(text).slice(0, 8)}.json`, text];
+}
+
+// Resolve coverage against counted earlier receipts and attest strict ancestry before any ledger write.
+function attestCoverage(model, id, fields, actor, earlier = [], type) {
+  if (type === 'recheck' && fields.subject === 'code') {
+    const { branch: _branch, ...rest } = fields;
+    const branchHead = model.refs.get(`refs/remotes/origin/hb/task/${id}`);
+    const head = fields.head;
+    const known = typeof head === 'string' && /^[0-9a-f]{40,64}$/.test(head) && branchHead && git(call.project, ['rev-parse', '--verify', `${head}^{commit}`], { allowFail: true }).out === head;
+    const ancestry = known && git(call.project, ['merge-base', '--is-ancestor', head, branchHead], { allowFail: true });
+    fields = { ...rest, ...([0, 1].includes(ancestry?.status) && { branch: ancestry.ok }) };
+  }
+  if (fields.coverage === undefined) return fields;
+  if (!Array.isArray(fields.coverage)) throw new Error('coverage must be a list');
+  const valid = countedReceipts(model, id).valid;
+  const sources = [...valid, ...earlier.filter((r) => r.task === id)];
+  const implementers = new Set(sources.filter((r) => r.type === 'claim').map((r) => r.actor.id));
+  for (const r of sources.filter((r) => r.type === 'run')) for (const a of [r.claimant, ...(r.implementers ?? [])]) if (a) implementers.add(a);
+  if (implementers.has(actor.id)) throw new Error('repair evidence must be independent of the implementer');
+  const coverage = fields.coverage.map((c) => {
+    if (!c || typeof c.receipt !== 'string' || typeof c.finding !== 'string' || !['resolved', 'unresolved'].includes(c.result)) throw new Error('malformed coverage');
+    const source = sources.find((r) => r.file === c.receipt || `run:${r.run}:${r.node}` === c.receipt);
+    if (!source || !(source.type === 'review' || (source.type === 'recheck' && source.subject === 'code')) || !(source.findings ?? []).some((f) => f.id === c.finding)) throw new Error(`unknown code finding ${c.receipt}#${c.finding}`);
+    const head = fields.head;
+    const full = (h) => typeof h === 'string' && /^[0-9a-f]{40,64}$/.test(h) && git(call.project, ['rev-parse', '--verify', `${h}^{commit}`], { allowFail: true }).out === h;
+    if (!full(source.head) || !full(head) || source.head === head || !git(call.project, ['merge-base', '--is-ancestor', source.head, head], { allowFail: true }).ok) throw new Error(`cannot prove newer descendant head for ${source.file}#${c.finding}`);
+    const branchHead = model.refs.get(`refs/remotes/origin/hb/task/${id}`);
+    const branch = branchHead && git(call.project, ['merge-base', '--is-ancestor', head, branchHead], { allowFail: true }).ok;
+    return { receipt: source.file, finding: c.finding, result: c.result, sourceHead: source.head, head, ...(branch && { branch: true }) };
+  });
+  return { ...fields, coverage };
 }
 
 // Workflow runs read only; a script that differs from the active release must not write receipts.
@@ -157,6 +237,8 @@ function write(opts, actor, prepare, saved) {
     const next = new Map(files);
     for (const [f, c] of changes) if (c === null) next.delete(f); else next.set(f, c);
     const after = modelAt(next, order, opts);
+    // A command's own check of the model it would leave; a throw writes nothing, as a refusal does.
+    plan.check?.(after);
     // Snapshot every version a new receipt names, and keep the status copy current.
     const touched = new Set();
     for (const [f, c] of changes) {
@@ -170,23 +252,33 @@ function write(opts, actor, prepare, saved) {
       }
     }
     for (const [f, c] of changes) if (f.startsWith('tasks/') && c) touched.add(parseTask(c).meta.id);
+    // A delegation under scope "*" can make an owner decision count for someone new, so every task holding one is viewed.
+    if ([...changes].some(([f, c]) => f.startsWith('receipts/_global/') && c && JSON.parse(c).type === 'delegation')) {
+      for (const t of after.tasks.values()) if ((after.receipts.get(t.id) ?? []).some((r) => r.type === 'owner-decision')) touched.add(t.id);
+    }
     // A parent's stage follows its children, so the ancestors' copies, before and after the write, are kept current too.
     for (const id of [...touched]) for (const m of [model, after]) for (let p = m.parents.get(id); p; p = m.parents.get(p)) touched.add(p);
     // The guard compares dependents and their ancestors too; each of those whose stage moves gets its copy as well.
     // The status field is not part of a task's version, so the copies written below do not change what it compares.
     const input = guardInput(model, after, changes);
     for (const id of input.ids) if (input.before.get(id) !== input.after.get(id)) touched.add(id);
+    // Each touched file gets its derived status, then its ticks and Final Summary record from its owner decision.
+    const viewed = new Set();
     for (const id of touched) {
       const t = after.tasks.get(id);
       if (!t) continue;
       const stage = after.derived(id).stage;
-      if (t.meta.status !== stage) changes.set(t.file, setField(next.get(t.file), 'status', stage));
+      const status = t.meta.status !== stage ? setField(next.get(t.file), 'status', stage) : next.get(t.file);
+      const decision = decisionOf(after, id);
+      const text = applyView(status, decision, decision && recordOf(after, decision));
+      if (text !== status) viewed.add(id);
+      if (text !== next.get(t.file)) changes.set(t.file, text);
     }
     const guard = stageGuard(input);
     if (guard.refused.length) {
       throw new Error(`refused: ${guard.refused.map((r) => `this write would move ${r.task} from ${r.from} to ${r.to}${r.types.length ? ` (${r.types.join(', ')})` : ''}`).join('; ')}; reopen it with reject or scope-change, or change the task`);
     }
-    last = { files, changes, after, plan, stages: guard.changes };
+    last = { files, changes, after, plan, stages: guard.changes, viewed };
     return { ...plan, changes };
   };
   const notes = () => { for (const c of last?.stages ?? []) if (c.reason) out('stderr', `note: ${c.task} moved from ${c.from} to ${c.to} (${c.reason})\n`); };
@@ -209,6 +301,7 @@ function write(opts, actor, prepare, saved) {
   }
   res.checkout = sync.state;
   res.after = last?.after ?? null;
+  res.viewed = last?.viewed ?? new Set();
   return res;
 }
 
@@ -246,6 +339,171 @@ const linkText = (d) => [
 ].map((l) => `${l}\n`).join('');
 const gateText = (d) => d.gates.map((g) => `  ${g.ok ? 'ok  ' : 'todo'} ${g.into}${g.legacy ? ' (legacy, unverified)' : ''}${g.reasons.length ? `: ${g.reasons.join('; ')}` : ''}`).join('\n');
 
+// A new IDEA task with the next id and ordinal: { id, change: [file, content] }.
+function newIdea(model, { title, description = '', labels = [], ordinal }) {
+  const prefix = model.config.task_prefix ?? 'TASK';
+  const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
+  const id = `${prefix}-${Math.max(0, ...ids) + 1}`;
+  const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
+  const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels, dependencies: [],
+    ordinal: ordinal ? Number(ordinal) : Math.max(0, ...ordinals) + 1, po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
+  return { id, change: [`tasks/${taskFileName(id, title)}`, renderTask(meta, { description, acceptance: [], dod: [] })] };
+}
+
+// One line added to a task's Implementation Notes; the notes are not normative, so the version stays.
+function appendNote(raw, line) {
+  const text = raw.replace(/\r\n?/g, '\n');
+  const begin = '<!-- SECTION:NOTES:BEGIN -->';
+  const end = '<!-- SECTION:NOTES:END -->';
+  const a = text.indexOf(begin);
+  const b = a < 0 ? -1 : text.indexOf(end, a);
+  if (b < 0) return `${text.replace(/\n*$/, '\n')}\n## Implementation Notes\n\n${begin}\n${line}\n${end}\n`;
+  const before = text.slice(0, b);
+  return `${before}${before.endsWith('\n') ? '' : '\n'}${line}\n${text.slice(b)}`;
+}
+
+// Test seam, unset in every real run: HB_JEV_HOLD lists the points where a command stops ("lease", before it publishes its
+// lease; "ask", before it calls Jev). At each listed point it says so on stderr and blocks reading its stdin until a newline
+// or the end of stdin, so a test releases each call at a point it has seen. Nothing here waits on time.
+function holdAt(env, point) {
+  if (!(env.HB_JEV_HOLD ?? '').split(',').includes(point)) return;
+  process.stderr.write(`hold: ${point}\n`);
+  const byte = Buffer.alloc(1);
+  while (fs.readSync(0, byte, 0, 1, null) === 1 && byte[0] !== 0x0a);
+}
+
+// Calls Jev with one request; { ok, cause } or Jev's answer. Nothing is written but a temporary request file.
+function askJev(request, route = 'decide') {
+  const size = requestSize(request);
+  if (size > MAX_REQUEST_CHARS) return { ok: false, cause: `the request is ${size} characters, over the limit of ${MAX_REQUEST_CHARS}` };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-jev-'));
+  try {
+    const file = path.join(dir, 'request.json');
+    fs.writeFileSync(file, `${JSON.stringify(request, null, 2)}\n`);
+    return callJev(route, file, call.env);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Open tasks in ordinal order: not done, not paused and not superseded.
+const openTasks = (model) => byOrdinal(model).filter((t) => {
+  const d = model.derived(t.id);
+  return d.stage !== 'DONE' && !['PAUSED', 'SUPERSEDED'].includes(d.condition);
+});
+// --- optimisation log: the rules are in lib/optimisation.mjs; each write is one ledger commit that appends one line ---
+
+// The half-life the active release installed beside this script, or the default when it has none.
+function halfLife() {
+  const file = path.join(HERE, 'optimisation-setting.json');
+  if (!fs.existsSync(file)) return { days: DEFAULT_HALF_LIFE_DAYS, source: 'default', release: null };
+  const days = JSON.parse(fs.readFileSync(file, 'utf8')).halfLifeDays;
+  if (!validHalfLife(days)) throw new Error(`the active release sets optimisation.halfLifeDays to ${JSON.stringify(days)}; it must be a positive number`);
+  return { days, source: 'release', release: harness().release };
+}
+
+// The log's writes name their actor with --as; HB_ACTOR alone does not count.
+function logActor(opts) {
+  if (!opts.as) throw new Error('name the actor with --as <host:name>; HB_ACTOR alone does not name the optimisation log writer');
+  return makeActor(opts, call.env);
+}
+
+// A text flag must be given and not blank; an optional one counts only when it is given.
+function words(opts, flag, required = true) {
+  if (opts[flag] === undefined && !required) return undefined;
+  if (typeof opts[flag] !== 'string' || !opts[flag].trim()) throw new Error(`--${flag} needs text`);
+  return opts[flag].trim();
+}
+
+function logStatus(opts, required) {
+  if (opts.status === undefined && !required) return undefined;
+  if (!LOG_STATUSES.includes(opts.status)) throw new Error(`--status must be ${LOG_STATUSES.join(', ')}, not ${opts.status ?? 'nothing'}`);
+  return opts.status;
+}
+
+// The day an entry is dated: --date, which may not be later than the clock's day, else that day.
+function entryDay(opts, today) {
+  if (opts.date === undefined) return today;
+  if (!isDay(opts.date)) throw new Error(`--date must be a day, YYYY-MM-DD, not ${opts.date}`);
+  if (opts.date > today) throw new Error(`--date ${opts.date} is later than ${today}`);
+  return opts.date;
+}
+
+const entryId = (opts) => {
+  const id = opts._[1];
+  if (!id) throw new Error(`optimise ${opts._[0]} needs an entry id, such as O1`);
+  return id;
+};
+
+const activeEntry = (log, id) => {
+  const e = log.get(id);
+  if (!e || e.archived) throw new Error(`no active entry ${id}`);
+  return e;
+};
+
+// One ledger commit that appends one event. build(log, today) returns the event, or throws to refuse.
+function logWrite(opts, actor, build) {
+  return write(opts, actor, (model, files) => {
+    if (!model.commit) throw new Error(`no ledger: ${BRANCH} does not exist on origin; run hb task init`);
+    const ev = build(replay(files.get(LOG_FILE) ?? ''), utcDay(model.now));
+    return { message: `Optimisation ${ev.id}: ${ev.event}`, result: ev.id, changes: [[LOG_FILE, `${files.get(LOG_FILE) ?? ''}${JSON.stringify(ev)}\n`]] };
+  });
+}
+
+const optimisation = {
+  add(opts) {
+    const option = words(opts, 'option'), effect = words(opts, 'effect'), evidence = words(opts, 'evidence');
+    const status = logStatus(opts, true), rule = words(opts, 'rule', false);
+    const actor = logActor(opts);
+    const res = logWrite(opts, actor, (log, today) => {
+      const id = nextId(log.keys());
+      // --expect-next is the coordinator's guard for a sequence of adds: it refuses when the log moved since its check.
+      if (opts.expectNext !== undefined && opts.expectNext !== id) throw new Error(`--expect-next ${opts.expectNext} is not the next id, ${id}; the log changed`);
+      const same = [...log.values()].find((e) => !e.archived && optionKey(e.option) === optionKey(option));
+      if (same) throw new Error(`${same.id} already has this option; use optimise confirm ${same.id} --evidence <text> instead`);
+      return { event: 'add', id, date: entryDay(opts, today), actor: actor.id, option, effect, status, evidence, ...(rule && { rule }) };
+    });
+    print(opts, { id: res.result, ledger: res.commit }, `added ${res.result}`);
+  },
+
+  confirm(opts) {
+    const id = entryId(opts);
+    const evidence = words(opts, 'evidence'), status = logStatus(opts, false), effect = words(opts, 'effect', false), rule = words(opts, 'rule', false);
+    const actor = logActor(opts);
+    const res = logWrite(opts, actor, (log, today) => {
+      activeEntry(log, id);
+      return { event: 'confirm', id, date: entryDay(opts, today), actor: actor.id, evidence, ...(status && { status }), ...(effect && { effect }), ...(rule && { rule }) };
+    });
+    print(opts, { id: res.result, ledger: res.commit }, `confirmed ${res.result}`);
+  },
+
+  archive(opts) {
+    const id = entryId(opts), reason = words(opts, 'reason');
+    const actor = logActor(opts);
+    const res = logWrite(opts, actor, (log, today) => {
+      activeEntry(log, id);
+      return { event: 'archive', id, date: today, actor: actor.id, reason };
+    });
+    print(opts, { id: res.result, ledger: res.commit }, `archived ${res.result}`);
+  },
+
+  list(opts) {
+    const { days, source, release } = halfLife();
+    const model = load(opts);
+    const rows = [...replay(model.files.get(LOG_FILE) ?? '').values()].filter((e) => !e.archived).map((e) => {
+      const w = weight(e, model.now, days);
+      return { id: e.id, option: e.option, effect: e.effect, status: e.status, rule: e.rule, firstSeen: e.firstSeen, lastConfirmed: e.lastConfirmed, weight: w, flagged: flagged(w), evidence: e.evidence };
+    }).sort((a, b) => b.weight - a.weight || Number(a.id.slice(1)) - Number(b.id.slice(1)));
+    const row = (r) => {
+      const latest = r.evidence.at(-1);
+      return `${r.id.padEnd(5)} ${r.weight.toFixed(3)} ${r.status.padEnd(7)} first ${r.firstSeen} last ${r.lastConfirmed}  ${r.option}${r.flagged ? '  re-test or archive' : ''}\n      effect: ${r.effect}\n      latest: ${latest.text} (${latest.date}, ${latest.actor})`;
+    };
+    const head = `half-life ${days} days, from ${source === 'release' ? `the active release ${release}` : 'the default (the active release sets none)'}`;
+    print(opts, { ledger: model.commit, halfLifeDays: days, halfLifeSource: source, release, now: model.now, entries: rows },
+      () => [head, ...(rows.length ? rows.map(row) : ['no active entries'])].join('\n'));
+  },
+};
+
 // --- commands ---
 
 const commands = {
@@ -260,7 +518,7 @@ const commands = {
         message: 'Create the backlog',
         changes: [
           ['config.yml', `${stringifyYaml({ task_prefix: prefix })}\nstatuses: [${STATUSES.join(', ')}]\ndefault_status: IDEA\nremote_operations: false\ncheck_active_branches: false\n`],
-          ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxCriteria: 15, maxPlanSteps: 20, maxRunChars: 20000 }, null, 2)}\n`],
+          ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 20000 }, null, 2)}\n`],
           ['tasks/.keep', ''],
         ],
       }));
@@ -272,6 +530,7 @@ const commands = {
   new(opts) {
     const title = opts._.join(' ');
     if (!title) throw new Error('usage: new <title> --as <actor>');
+    const description = opts.description === undefined ? undefined : String(opts.description);
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
       const prefix = model.config.task_prefix ?? 'TASK';
@@ -281,9 +540,84 @@ const commands = {
       const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
       const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [],
         ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
-      return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderTask(meta, { description: opts.description ?? '', acceptance: [], dod: [] })]] };
+      return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
     });
     print(opts, { id: res.result, ledger: res.commit }, `created ${res.result}`);
+  },
+
+  // An improvement idea filed by the retrospective, at most one open per cause or title.
+  improvement(opts) {
+    // The evidence policy applies to every improvement: no secret, absolute path or e-mail address reaches the ledger or Jev.
+    const title = oneLine(opts.title);
+    const cause = oneLine(opts.cause);
+    if (!title || !opts.body || !cause) throw new Error('usage: improvement --title T --body FILE --cause C [--run IDS] [--judge] --as A [--json]');
+    const actor = makeActor(opts, call.env);
+    const text = scrub(fs.readFileSync(path.resolve(call.cwd, opts.body), 'utf8')).replace(/\r\n?/g, '\n').trim();
+    const line = `Cause: ${cause}`;
+    const description = text.split('\n').includes(line) ? text : `${text}\n\n${line}`;
+    const runs = String(opts.run ?? '').split(',').filter(Boolean);
+    const reply = (data) => print(opts, data, data.filed ? `filed ${data.task}` : `not filed (${data.reason}${data.task ? ` ${data.task}` : ''})`);
+    // The check is exact and covers every open task; only Jev's choice is limited to the first 40.
+    const duplicate = (model) => openTasks(model).find((t) => [].concat(t.meta.labels ?? []).includes('improvement')
+      && (t.sections.description.split('\n').includes(line) || t.meta.title === title));
+    const model = load(opts);
+    const dup = duplicate(model);
+    if (dup) return reply({ filed: false, reason: 'duplicate', task: dup.id });
+    let jevFallback;
+    if (opts.judge) {
+      // Jev is asked once per cause, through judgeCause (lib/jev.mjs): a lease is published before the call and the answer,
+      // or a fallback, is published once after it, before the ledger write. A cause whose lease is in flight reports judging
+      // and changes nothing. A lease whose process has ended may have been answered before the interruption, so it settles
+      // as a fallback and is not asked again. A call that fails before the lease leaves nothing, so the next attempt is judged.
+      const timeoutMs = timeoutFrom(call.env); // a bad timeout fails the call here, before any lease is written
+      const open = openTasks(model).slice(0, 40).map((t) => ({ id: t.id, title: oneLine(t.meta.title) }));
+      const { request } = improvementRequest({ idea: { title, cause, text: description }, open });
+      const res = judgeCause(call.project, cause, {
+        request,
+        timeoutMs,
+        beforePublish: () => holdAt(call.env, 'lease'),
+        ask: () => {
+          holdAt(call.env, 'ask');
+          const r = askJev(request);
+          const ans = r.ok ? improvementAnswers(r.decisions, request.questions) : null;
+          return ans ? { verdict: ans.verdict, task: ans.task } : null;
+        },
+      });
+      if (res.inFlight) return reply({ filed: false, reason: 'judging' });
+      const judged = res.judged;
+      if (judged.fallback) jevFallback = 'jev-fallback';
+      else if (judged.verdict !== 'harness' || judged.task) return reply({ filed: false, reason: 'judged-task', task: judged.task });
+    }
+    let raced = null;
+    const res = write(opts, actor, (m) => {
+      raced = duplicate(m)?.id ?? null;
+      if (raced) return null;
+      const { id, change } = newIdea(m, { title, description, labels: ['improvement'] });
+      return { message: `Improvement ${id}: ${cause}`, result: id, changes: [change] };
+    });
+    if (raced) return reply({ filed: false, reason: 'duplicate', task: raced });
+    reply({ filed: true, task: res.result, ledger: res.commit, runs, ...(jevFallback && { jevFallback }) });
+  },
+
+  // A lesson: one dated line in a task's Implementation Notes, or a new improvement idea without --task.
+  lesson(opts) {
+    const text = scrub(opts._.join(' ')).replace(/\s+/g, ' ').trim();
+    if (!text) throw new Error('usage: lesson <text> [--task ID] --as A');
+    const actor = makeActor(opts, call.env);
+    if (!opts.task) {
+      const res = write(opts, actor, (model) => {
+        const { id, change } = newIdea(model, { title: text.length > 80 ? `${text.slice(0, 77)}...` : text, description: text, labels: ['improvement'] });
+        return { message: `Lesson ${id}`, result: id, changes: [change] };
+      });
+      return print(opts, { id: res.result, created: true, ledger: res.commit }, `created ${res.result}`);
+    }
+    const id = opts.task;
+    const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      return { message: `Lesson for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: ${text}`)]] };
+    });
+    print(opts, { id, version: res.result, ledger: res.commit }, `noted on ${id}`);
   },
 
   save(opts) {
@@ -294,6 +628,7 @@ const commands = {
     const rel = fs.readdirSync(path.join(dir, 'tasks')).map((f) => `tasks/${f}`).find((f) => f.endsWith('.md') && parseTask(fs.readFileSync(path.join(dir, f), 'utf8')).meta.id === id);
     if (!rel) throw new Error(`no task ${id} in backlog/`);
     const content = fs.readFileSync(path.join(dir, rel), 'utf8').replace(/\r\n/g, '\n');
+    for (const g of markerGaps(content)) out('stderr', `note: section ${g.title} lacks ${g.missing.join(' and ')} under its heading, so its text may not be read\n`);
     const head = checkoutHead(call.project, dir);
     const snap = cache().snapshot(head);
     const saved = new Map([[rel, content]]);
@@ -306,9 +641,13 @@ const commands = {
       const seen = copy.replace(/\r\n/g, '\n');
       if (current && current.raw.replace(/\r\n/g, '\n').trim() !== seen.trim()) throw new Error(`${id} changed on the ledger since your checkout; to update: ${RECOVERY(rel)}`);
       if (current && current.raw.replace(/\r\n/g, '\n') === content && current.file === rel) {
-        // An unchanged file whose status copy is out of date gets only that copy, as an older release may have left it.
+        // An unchanged file gets only the copies the ledger does not hold yet: its status, and its ticks and record where
+        // the receipts differ (an older release may have left them). The view runs in write(), so a changed tick is noted.
         const stage = model.derived(id).stage;
-        return current.meta.status === stage ? null : { message: `Save the status of ${id}`, changes: [[rel, setField(current.raw, 'status', stage)]], result: null };
+        const text = current.meta.status === stage ? current.raw : setField(current.raw, 'status', stage);
+        const decision = decisionOf(model, id);
+        const shown = applyView(text, decision, decision && recordOf(model, decision));
+        return shown === current.raw ? null : { message: `Save the status and acceptance of ${id}`, changes: [[rel, text]], result: null };
       }
       const changes = [[rel, content]];
       if (current && current.file !== rel) { changes.push([current.file, null]); saved.set(current.file, null); }
@@ -318,6 +657,7 @@ const commands = {
       if (changed) changes.push(newReceipt('draft', id, { taskVersion: version }, actor, 'drafter'));
       return { message: `Save ${id}`, changes, result: changed ? version : null };
     }, saved);
+    if (res.viewed.has(id)) out('stderr', `note: ${id}: the ticks and Final Summary record were set from the owner's acceptance in the ledger, not as saved\n`);
     print(opts, { id, version: res.result ?? null, ledger: res.commit, unchanged: !!res.unchanged }, res.unchanged ? `${id} unchanged` : `saved ${id}`);
   },
 
@@ -329,7 +669,14 @@ const commands = {
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
       const extra = type === 'draft' || (type === 'grill' && !fields.taskVersion) || (type === 'recheck' && fields.subject === 'task' && !fields.taskVersion) ? { taskVersion: t.version } : {};
-      return { message: `${type} ${id}`, changes: [newReceipt(type, id, { ...extra, ...fields }, actor, opts.role ?? fields.role ?? 'reviewer')] };
+      const data = { ...extra, ...fields };
+      if (type === 'verify') {
+        const heads = [...new Set(countedReceipts(model, id).valid.flatMap((r) => (r.coverage ?? []).map((c) => c.head)).filter(Boolean))];
+        data.repairedTaskHeads = heads.filter((head) => git(call.project, ['merge-base', '--is-ancestor', head, data.reviewedHead], { allowFail: true }).ok);
+        data.repairedIntegrationHeads = heads.filter((head) => git(call.project, ['merge-base', '--is-ancestor', head, data.integrated], { allowFail: true }).ok);
+      }
+      if (data.coverage !== undefined && !(type === 'review' || (type === 'recheck' && data.subject === 'code'))) throw new Error('coverage requires a code review or recheck');
+      return { message: `${type} ${id}`, changes: [newReceipt(type, id, attestCoverage(model, id, data, actor, [], type), actor, opts.role ?? fields.role ?? 'reviewer')] };
     });
     print(opts, { id, type, ledger: res.commit }, `recorded ${type} for ${id}`);
   },
@@ -340,7 +687,9 @@ const commands = {
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
       const changes = [];
-      const exists = (r) => (model.receipts.get(r.task) ?? []).some((x) => x.type === r.type && x.run && x.run === r.run && x.node === r.node);
+      const exists = (r) => (model.receipts.get(r.task) ?? []).find((x) => x.type === r.type && x.run && x.run === r.run && x.node === r.node);
+      const earlier = [];
+      const batchTime = Date.now();
       // Each round's proposal is kept as a version snapshot, so every recorded version can be read back.
       for (const content of batch.snapshots ?? []) {
         const parsed = parseTask(content.replace(/\r\n/g, '\n'));
@@ -370,7 +719,10 @@ const commands = {
         if (!r.run || !r.node || r.actor?.id !== expected) throw new Error(`${r.type} receipt for ${r.node ?? '?'} must name actor ${expected}`);
         if (exists(r)) continue;
         const { type, task: id, actor: a, role, ...fields } = r;
-        changes.push(newReceipt(type, id, fields, a, role));
+        if (fields.coverage !== undefined && !(type === 'review' || (type === 'recheck' && fields.subject === 'code'))) throw new Error('coverage requires a code review or recheck');
+        const receipt = newReceipt(type, id, attestCoverage(model, id, fields, a, earlier, type), a, role, new Date(batchTime + earlier.length).toISOString());
+        changes.push(receipt);
+        earlier.push({ ...JSON.parse(receipt[1]), file: receipt[0] });
       }
       return changes.length ? { message: batch.message ?? 'Record run', changes } : null;
     });
@@ -402,56 +754,73 @@ const commands = {
     const t = task(model, id);
     const ledger = model.commit;
     const textAt = (file) => git(call.project, ['show', `${ledger}:${file}`]).out;
-    let request, route, findings, criteria;
+    const tempFolder = () => fs.mkdtempSync(path.join(os.tmpdir(), 'hb-jev-'));
+    let answer;
     if (mode === 'adjudication') {
       const d = model.derived(id);
       const subject = selectSubject(d.stage, opts.subject);
       const open = d.open[subject];
       if (!open.length) throw new Error(`${id} has no open material ${subject} findings`);
-      const taskRef = `${ledger}:${t.file}`;
-      findings = open.map((f) => {
-        const source = { ref: `${ledger}:${f.receipt}`, text: textAt(f.receipt) };
-        const candidates = [{ ref: taskRef, text: t.raw }, source];
-        if (subject === 'code') for (const x of codeFilesAt(call.project, f.head, f.text)) candidates.push({ ref: `${f.head}:${x.path}`, text: x.text });
-        return { receipt: f.receipt, finding: f.finding, severity: f.severity, text: f.text, source, candidates };
+      const task = { ref: `${ledger}:${t.file}`, text: t.raw };
+      const findings = open.map((f) => {
+        const cites = [task, { ref: `${ledger}:${f.receipt}`, text: textAt(f.receipt) }];
+        if (subject === 'code') for (const x of codeFilesAt(call.project, f.head, f.text)) cites.push({ ref: `${f.head}:${x.path}`, text: x.text });
+        return { receipt: f.receipt, finding: f.finding, severity: f.severity, text: f.text, cites };
       });
-      ({ request } = adjudicationRequest({ goal: 'Propose one disposition (accepted, rejected or deferred) for every open finding, citing the evidence that settles it.', task: { ref: taskRef, text: t.raw }, findings }));
-      route = 'decide';
+      // The requests of the same packing and merge as the gate. Advice only: the folder is removed whatever the outcome.
+      const dir = tempFolder();
+      let outcome;
+      try {
+        outcome = askAdjudication({ task, findings, dir, env: call.env, stopOnReview: false, progress: { requests: 0 } });
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+      if (!outcome.ok) throw new Error(`Jev call failed: ${outcome.cause}`);
+      const decisions = adjudicationAnswers(findings, outcome.decisions);
+      answer = {
+        model: outcome.model,
+        route: 'decide',
+        decisions,
+        lines: decisions.map((d) => `${d.receipt}#${d.finding}: ${d.disposition} (${d.status} p=${d.probability}) cites ${d.reference}`),
+      };
     } else {
       const { valid } = countedReceipts(model, id);
       if (!valid.some((r) => r.type === 'verify')) throw new Error(`${id} has no verify receipt to check`);
-      criteria = t.sections.acceptance;
+      const criteria = t.sections.acceptance;
       if (!criteria.length) throw new Error(`${id} has no acceptance criteria to check`);
       const receipts = valid.filter((r) => ['verify', 'review', 'recheck'].includes(r.type))
         .map((r) => ({ ref: `${ledger}:${r.file}`, type: r.type, text: textAt(r.file) }));
       const pictures = files.map((f) => ({ ref: f, format: /\.png$/i.test(f) ? 'png' : 'jpeg', data_base64: fs.readFileSync(f).toString('base64') }));
-      ({ request, route } = acceptanceRequest({
+      const { request, route } = acceptanceRequest({
         goal: 'Say whether each acceptance criterion is met by the task, its final summary and the receipts in state, citing the reference that best shows it.',
         task: { ref: `${ledger}:${t.file}`, text: t.raw },
         summary: t.sections.summary,
         criteria: criteria.map((c) => ({ text: c.text })),
         receipts,
         images: pictures,
-      }));
+      });
+      const size = requestSize(request);
+      if (size > MAX_REQUEST_CHARS) throw new Error(`Jev call failed: the request is ${size} characters, over the limit of ${MAX_REQUEST_CHARS}`);
+      const dir = tempFolder();
+      let res;
+      try {
+        const file = path.join(dir, 'request.json');
+        fs.writeFileSync(file, JSON.stringify(request));
+        res = callJev(route, file, call.env);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+      if (!res.ok) throw new Error(`Jev call failed: ${res.cause}`);
+      if (typeof res.model !== 'string' || !res.model.trim()) throw new Error('Jev call failed: Jev answered without naming its model');
+      const decisions = acceptanceAnswers(criteria, res.decisions);
+      answer = {
+        model: res.model,
+        route,
+        decisions,
+        lines: decisions.map((d) => `#${d.n}: ${d.met ? 'met' : 'not met'} (${d.status} p=${d.probability}) cites ${d.reference}`),
+      };
     }
-    const size = requestSize(request);
-    if (size > MAX_REQUEST_CHARS) throw new Error(`Jev call failed: the request is ${size} characters, over the limit of ${MAX_REQUEST_CHARS}`);
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-jev-'));
-    let res;
-    try {
-      const file = path.join(dir, 'request.json');
-      fs.writeFileSync(file, `${JSON.stringify(request, null, 2)}\n`);
-      res = callJev(route, file, call.env);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-    if (!res.ok) throw new Error(`Jev call failed: ${res.cause}`);
-    if (typeof res.model !== 'string' || !res.model.trim()) throw new Error('Jev call failed: Jev answered without naming its model');
-    const decisions = mode === 'adjudication' ? adjudicationAnswers(findings, res.decisions) : acceptanceAnswers(criteria, res.decisions);
-    const lines = mode === 'adjudication'
-      ? decisions.map((d) => `${d.receipt}#${d.finding}: ${d.disposition} (${d.status} p=${d.probability}) cites ${d.reference}`)
-      : decisions.map((d) => `#${d.n}: ${d.met ? 'met' : 'not met'} (${d.status} p=${d.probability}) cites ${d.reference}`);
-    print(opts, { id: t.id, model: res.model, route, decisions }, [`Jev ${res.model}`, ...lines].join('\n'));
+    print(opts, { id: t.id, model: answer.model, route: answer.route, decisions: answer.decisions }, [`Jev ${answer.model}`, ...answer.lines].join('\n'));
   },
 
   // Records the coordinator's confirmation of an adjudication proposal. Every check runs again on each write attempt.
@@ -502,9 +871,20 @@ const commands = {
     if (!opts.channel) throw new Error('ready needs --channel with the PO\'s words and where they were said');
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
+      // A refused decision writes nothing. The order: a parent, the actor, a paused task, then the run-text budget.
+      const kids = model.children.get(id);
+      if (kids) throw refuse(`${id} is a parent task; decide one of its children instead: ${kids.join(', ')}`);
+      const globals = model.receipts.get('*') ?? [];
+      if (actor.id !== t.meta.po && !delegated([...globals, ...countedReceipts(model, id).valid], 'po', actor, t)) throw refuse(`${actor.id} may not decide ${id}; only the PO (${t.meta.po}) or a delegate it recorded may`);
+      if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused; a PO decision counts only after the task is resumed`);
       const { chars, budget, over, largest } = sizeOf(t, model.hb);
       if (over && !opts.decline) throw refuse(`${id} run text is ${chars} characters, over the budget of ${budget}; largest sections: ${largest.map((s) => `${s.section} ${s.chars}`).join(', ')}; tighten it or split it`);
-      return { message: `PO decision on ${id}`, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel: opts.channel }, actor, 'po')] };
+      // An approval must leave the task READY; the check reads the gate on the model the write would produce.
+      const check = opts.decline ? undefined : (after) => {
+        const gate = after.derived(id).gates.find((g) => g.into === 'READY');
+        if (!gate.ok) throw refuse(`${id} is not READY: ${gate.reasons.join('; ')}`);
+      };
+      return { message: `PO decision on ${id}`, check, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel: opts.channel }, actor, 'po')] };
     });
     commands.status({ ...opts, _: [id], noFetch: true, ledgerCommit: res.commit });
   },
@@ -530,16 +910,18 @@ const commands = {
     let shared = [], restart;
     const res = write(opts, actor, (model) => {
       const settings = parallelSettings(model.hb);
-      for (const t of byOrdinal(model)) {
+      const refused = new Map();
+      for (const { task: t } of proposalOrder(model)) {
         const d = model.derived(t.id);
         if (d.claim || STAGE[d.stage] > STAGE.READY) continue;
         try {
           const plan = claimPlan(model, t.id, actor, settings);
           ({ shared, restart } = plan);
           return { ...plan, result: t.id };
-        } catch (e) { if (!e.refusal) throw e; }
+        } catch (e) { if (!e.refusal) throw e; refused.set(t.id, e.message); }
       }
-      throw new Error('no task is available for this actor');
+      const lines = passedOver(model, actor, settings.exclusive, { refused }).map((l) => l.reason);
+      throw plain(`no task is available for this actor\n${lines.join('\n') || 'no unfinished task'}`);
     });
     restartNote(`hb/task/${res.result}`, restart);
     sharedNotes(res.result, shared);
@@ -564,6 +946,12 @@ const commands = {
       return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify(next, null, 2)}\n`]] };
     });
     print(opts, { key, value, ledger: res.commit ?? null, unchanged: !!res.unchanged }, res.unchanged ? `${key} unchanged` : `set ${key} to ${JSON.stringify(value)}`);
+  },
+
+  optimise(opts) {
+    const sub = opts._[0];
+    if (!Object.hasOwn(optimisation, sub)) throw new Error('usage: optimise add | confirm <id> | archive <id> | list');
+    optimisation[sub](opts);
   },
 
   heartbeat(opts) {
@@ -608,9 +996,31 @@ const commands = {
       const { valid } = countedReceipts(model, id);
       const verify = valid.filter((r) => r.type === 'verify').at(-1);
       if (!verify) throw new Error(`${id} has no verify receipt to accept`);
-      return { message: `Owner accepts ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, channel: opts.channel, scope: opts.scope ?? 'as reviewed', residuals: opts.residuals ?? 'none' }, actor, 'owner')] };
+      return { message: `Owner accepts ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, taskVersion: model.tasks.get(id).version, channel: opts.channel, scope: opts.scope ?? 'as reviewed', residuals: opts.residuals ?? 'none' }, actor, 'owner')] };
     });
     commands.status({ ...opts, _: [id], noFetch: true });
+  },
+
+  // Sets every task's ticks and Final Summary record from its owner decision, in one ledger commit. It writes no receipt,
+  // version or snapshot: a task whose decision is missing or stale is reported as skipped, not inferred.
+  'backfill-acceptance'(opts) {
+    const actor = makeActor(opts, call.env);
+    let report = null;
+    const res = write(opts, actor, (model) => {
+      const changed = [], skipped = [], changes = [];
+      for (const id of [...model.tasks.keys()].sort(idOrder)) {
+        const t = model.tasks.get(id);
+        const decision = decisionOf(model, id);
+        if (!decision && model.derived(id).stage === 'DONE') skipped.push(id);
+        const text = applyView(t.raw, decision, decision && recordOf(model, decision));
+        if (text !== t.raw) { changes.push([t.file, text]); changed.push(id); }
+      }
+      report = { changed, skipped };
+      return changes.length ? { message: 'Set acceptance ticks and records', changes, result: changed } : null;
+    });
+    const data = { ledger: res.commit, unchanged: !!res.unchanged, ...report };
+    print(opts, data, (x) => [x.unchanged ? 'nothing changed: every ticked criterion and record already follows its owner decision'
+      : `changed ${x.changed.length}: ${x.changed.join(' ')}`, x.skipped.length ? `skipped, DONE without a bound acceptance: ${x.skipped.join(' ')}` : ''].filter(Boolean).join('\n'));
   },
 
   reject(opts) {
@@ -638,6 +1048,96 @@ const commands = {
       : byOrdinal(model).filter((t) => !model.parents.has(t.id)).flatMap((t) => tree(t, 0));
     const line = (r) => `${'  '.repeat(r.depth)}${r.id.padEnd(8)} ${r.stage.padEnd(12)} ${r.claimant ?? ''} ${r.title}${r.children.length ? ` (parent, ${r.done}/${r.children.length} children DONE)` : ''}`;
     print(opts, { ledger: model.commit, tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
+  },
+
+  // Read only: the estimate of each finished task and what its last verified range delivered, with its rounds.
+  sizes(opts) {
+    const model = loadLocal(opts);
+    runBudget(model.hb);
+    const tasks = [...model.tasks.keys()].filter((id) => model.derived(id).stage === 'DONE').sort(idOrder).map((id) => {
+      const { chars, criteria, steps, paths, class: cls } = sizeOf(model.tasks.get(id), model.hb);
+      const { valid } = countedReceipts(model, id);
+      const verify = valid.filter((r) => r.type === 'verify').at(-1);
+      const diff = verify ? delivered(call.project, verify.range.base, verify.range.head) : null;
+      const runs = valid.filter((r) => r.type === 'run' && r.tokens);
+      const reviews = runs.flatMap((r) => r.tokens.nodes ?? []).filter((n) => /^review-r\d+$/.test(n.node) && n.state === 'completed').length;
+      return { id, chars, class: cls, criteria, steps, paths, files: diff?.files ?? null, lines: diff?.lines ?? { code: null, tests: null, docs: null },
+        groomRounds: valid.filter((r) => r.type === 'draft' && r.actor?.kind === 'workflow-node').length, reviewRounds: runs.length ? reviews : null };
+    });
+    print(opts, { ledger: model.commit, tasks }, () => tasks.map(sizeLine).join('\n') || 'no finished tasks');
+  },
+
+  // Read only: the ledger's half of `hb report`, from the last fetched ledger in one load. It writes nothing.
+  report(opts) {
+    const model = loadLocal(opts);
+    const now = opts.now ?? new Date().toISOString();
+    const since = opts.since ?? new Date(Date.parse(now) - 86400000).toISOString();
+    const sinceMs = Date.parse(since);
+    const settings = parallelSettings(model.hb);
+    const holders = pathHolders(model);
+    const needsYou = [], done = [], claims = [], next = [];
+    const material = (text) => text.replace(/^material:\s*/i, '').replace(/^owner:\s*/i, '').replace(/\r?\n/g, ' ').trim();
+    // AC #3: one item per reason, tasks in ordinal order and Decision before PO approval before Acceptance.
+    for (const t of byOrdinal(model)) {
+      const d = model.derived(t.id);
+      for (const q of openQuestions(t).filter((x) => x.material)) needsYou.push({ id: t.id, outcome: 'Decision', result: material(q.text) });
+      if (d.stage === 'REFINING') {
+        const ready = d.gates.find((g) => g.into === 'READY');
+        if (ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') needsYou.push({ id: t.id, outcome: 'PO approval', result: t.meta.title });
+      }
+      if (d.stage === 'ACCEPTANCE') needsYou.push({ id: t.id, outcome: 'Acceptance', result: t.meta.title });
+    }
+    // AC #4: the latest owner acceptance in the window, with the count from the verify receipt it binds.
+    for (const t of byOrdinal(model)) {
+      if (model.derived(t.id).stage !== 'DONE') continue;
+      const list = model.receipts.get(t.id) ?? [];
+      const acceptance = list.filter((r) => r.type === 'owner-decision').at(-1);
+      if (acceptance?.outcome !== 'accept' || !(Date.parse(acceptance.at) >= sinceMs)) continue;
+      const verify = list.find((r) => r.type === 'verify' && r.file === acceptance.verify);
+      const m = (verify?.checks ?? []).map((c) => String(c?.source ?? '').match(/(\d+)\s+tests?,\s*(\d+)\s+pass/i)).find(Boolean);
+      done.push({
+        id: t.id, outcome: 'accepted',
+        result: `${m ? `${m[2]}/${m[1]} tests` : 'tests not recorded'}, ${verify?.harness?.release || 'release not recorded'}`,
+        at: acceptance.at, order: acceptance.order,
+      });
+    }
+    done.sort((a, b) => ((Date.parse(b.at) || 0) - (Date.parse(a.at) || 0)) || (b.order - a.order));
+    for (const t of byOrdinal(model)) {
+      const c = model.derived(t.id).claim;
+      if (c) claims.push({ id: t.id, actor: c.actor.id, at: c.at });
+    }
+    // AC #6: every READY task that is not paused, not waiting on a dependency and does not block an active claim or an earlier pick.
+    const picked = [];
+    for (const t of byOrdinal(model)) {
+      const d = model.derived(t.id);
+      if (d.stage !== 'READY' || d.condition === 'PAUSED') continue;
+      const implementing = d.gates.find((g) => g.into === 'IMPLEMENTING');
+      if ((implementing?.reasons ?? []).some((r) => r.startsWith('dependency '))) continue;
+      const paths = t.meta.paths ?? [];
+      if (holders.some((h) => pathOverlap(paths, h.paths, settings.exclusive).blocking.length)) continue;
+      if (picked.some((p) => pathOverlap(paths, model.tasks.get(p).meta.paths ?? [], settings.exclusive).blocking.length)) continue;
+      picked.push(t.id);
+      next.push({ id: t.id, outcome: t.meta.title, result: `ordinal ${t.meta.ordinal ?? null}` });
+    }
+    // AC #7: the newest verify receipt in the window that names a test count.
+    let tests = null;
+    for (const [id, list] of model.receipts) for (const r of list) {
+      if (r.type !== 'verify' || !(Date.parse(r.at) >= sinceMs)) continue;
+      const m = (r.checks ?? []).map((c) => String(c?.source ?? '').match(/(\d+)\s+tests?,\s*(\d+)\s+pass/i)).find(Boolean);
+      if (!m) continue;
+      if (!tests || (Date.parse(r.at) > Date.parse(tests.at)) || (Date.parse(r.at) === Date.parse(tests.at) && r.order > tests.order)) {
+        tests = { at: r.at, order: r.order, task: id, pass: Number(m[2]), total: Number(m[1]), release: r.harness?.release ?? null };
+      }
+    }
+    if (tests) delete tests.order;
+    const data = { ledger: model.commit, now, since, needsYou, done, claims, next, tests };
+    const line = (kind, items) => items.map((i) => `${kind} ${i.id} ${i.outcome}: ${i.result}`);
+    print(opts, data, () => [
+      ...line('needs', needsYou), ...line('done', done),
+      ...claims.map((c) => `claim ${c.id} ${c.actor}: ${c.at}`), ...line('next', next),
+      ...(tests ? [`tests ${tests.task}: ${tests.pass}/${tests.total} ${tests.release ?? ''}`.trimEnd()] : []),
+      `ledger ${model.commit}`, `now ${now}`, `since ${since}`,
+    ].join('\n'));
   },
 
   show(opts) {
@@ -806,15 +1306,19 @@ function proposeParallel(opts) {
   const actor = opts.as || call.env.HB_ACTOR ? makeActor(opts, call.env) : null;
   const { max, inFlight, free, reason, tasks, skipped } = proposeSet(model, actor, n, settings);
   if (n > free) out('stderr', `note: --parallel ${n} exceeds the ${free} free slots (parallel.max ${max}; in flight: ${inFlight.join(', ') || 'none'})\n`);
-  const lines = tasks.map((p) => `${p.id} ${p.title}${p.shared.length ? ` (shares ${p.shared.map((s) => `${s.path} with ${s.with}`).join(', ')})` : ''}`);
-  print(opts, { ledger: model.commit, max, inFlight, free, reason, tasks, skipped },
-    [...(lines.length ? lines : [reason]), 'claim each task under its own --as name: hb task claim <id> --as <host>:<name>'].join('\n'));
+  // The line says why the task is proposed: what it unblocks, its written priority and the size of its run text.
+  const lines = tasks.map((p) => `${p.id} ${p.title} (unblocks ${p.unblocks}, ${p.priority ?? 'no priority'}, ${(p.chars / 1000).toFixed(1)}k)${p.shared.length ? ` (shares ${p.shared.map((s) => `${s.path} with ${s.with}`).join(', ')})` : ''}`);
+  // Nothing proposed: the reason, then why each task was passed over; a task that only missed the cap reads "has no free slot".
+  const text = tasks.length ? [...lines, 'claim each task under its own --as name: hb task claim <id> --as <host>:<name>'].join('\n')
+    : [reason, ...skipped.map((s) => (s.reason === 'no free slot' ? `${s.id} has no free slot` : s.reason))].join('\n');
+  print(opts, { ledger: model.commit, max, inFlight, free, reason, tasks, skipped }, text);
 }
 
 function claimPlan(model, id, actor, settings) {
   const t = task(model, id);
   const d = model.derived(id);
-  const shared = claimChecks(model, t, actor, pathHolders(model), settings.exclusive);
+  let shared;
+  try { shared = claimChecks(model, t, actor, pathHolders(model), settings.exclusive); } catch (e) { if (e.refusal) throw refuse(withId(id, e.message)); throw e; }
   const current = d.claim;
   const paths = t.meta.paths ?? [];
   const branch = `hb/task/${id}`;
@@ -886,8 +1390,15 @@ function rewrites() {
 const HELP = `usage: task.mjs <command> [args]
   init [--prefix DH] [--adopt]         create or adopt the ledger and the backlog/ checkout
   new <title> | save <id>              add a task; commit your edit of backlog/tasks/<file>
+  lesson <text> [--task ID]            add a dated line to a task's Implementation Notes (version and stage stay),
+                                       or, without --task, create an IDEA labelled improvement
+  improvement --title T --body FILE --cause C [--run IDS] [--judge]
+                                       file an improvement IDEA unless one with that cause or title is open
   list | show <id> | status <id>       read; add --json for deterministic output, --now <iso>, --ref <ref>
   groom [<id>] | who | history [--actor A] [--task T] | verify
+  sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
+  report [--json] [--since <iso>] [--now <iso>]
+                                       read only: what needs you, what finished, active claims and what is ready, for hb report
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
   record-batch --file batch.json       several receipts in one commit, idempotent per run and node; expect: {task: {version, batchBaseline, reviewedHead}} refuses the batch if those moved
   findings <id> [--subject task|code]  open material findings an adjudication weighs (read only)
@@ -903,10 +1414,13 @@ const HELP = `usage: task.mjs <command> [args]
   set parallel.max|parallel.exclusive <json>
                                        backlog-wide settings in the ledger's hb.json (a person only)
   accept <id> --channel C | reject <id> --to STAGE --reason R --channel C
+  backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit
   pause <id> --reason R | resume <id> --channel C | scope-change <id> --reason R [--regrill]
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R
   migrate <file.md> --stage ID=STATUS ... [--claim ID=actor,branch,baseline] --po A --coordinator A
 Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.
+  optimise add | confirm <id> | archive <id> | list
+                                       the optimisation log; list shows the entries highest weight first
   --dry-run   on any write: print the files, receipts, refs and stage changes it would make; write nothing`;
 
 // --- calls ---
@@ -930,10 +1444,13 @@ function prepare(args, sync) {
   return () => commands[cmd](opts);
 }
 
+const plain = (message) => Object.assign(new Error(message), { plain: true });
+
 function fail(e) {
   // A dry run ends its command after printing the report; that is success.
   if (e.dryRun) return;
-  out('stderr', `task: ${e.message}\n`);
+  // A plain message is printed as it is: next's answer starts with its own words.
+  out('stderr', e.plain ? `${e.message}\n` : `task: ${e.message}\n`);
   call.status = e.contention ? 75 : 1;
 }
 

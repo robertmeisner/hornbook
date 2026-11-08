@@ -51,7 +51,7 @@ nodes:
     loop:
       fresh_context: false
       max_iterations: 3
-      until_bash: node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" implement
+      until_bash: node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" implement
       prompt: |
         Read and follow .archon/workflows/harness/.shared/policy.md first.
 
@@ -61,19 +61,31 @@ nodes:
         Design review: $design-review.output.findings
         Previous iteration: $LOOP_PREV_OUTPUT
 
+        Failure evidence: if an earlier try's checks failed, `$ARTIFACTS_DIR/checks.json` lists each check's result. An entry failed when its exitCode is other than 0, null included. Its log is `$ARTIFACTS_DIR/check-<name>.log`, which holds that check's output; that output is not passed to you, so read each failing log in full. An entry is evidence about the current code only when its key is not null and its head is the current HEAD. Otherwise it describes uncommitted content or an earlier commit, so rerun that failing test file or focused check on its own and read its output.
+
         You are the bounded implementer for this stage. Design review findings are inputs: resolve each one in your implementation with the simplest correct choice, and record any choice in the commit message. They are not a reason to stop.
 
-        Use {{skill:ponytail}} and {{skill:ds-principles}}. When you write or change tests, follow {{skill:hb-testing}}, but run only the checks this step names. Implement the plan with tests. Run the checks closest to your change. Do not edit generated harness paths or the backlog/ folder.
+        Use {{skill:ponytail}} and {{skill:ds-principles}}. When you write or change tests, follow {{skill:hb-testing}}, and run only the checks closest to your change, one at a time: the test files that cover the files you changed, and any focused check given only those files, such as a lint or type check of those files. Never run the full project checks (npm test, a lint or build of the whole project, or node --test with no file argument), because the checks gate runs them after you and records the result. Implement the plan with tests. Run the checks closest to your change. Do not edit generated harness paths or the backlog/ folder.
+
+        Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases.
+
+        {{skill-rules:ponytail}}
+
+        {{skill-rules:ds-principles}}
+
+        {{skill-rules:hb-testing}}
 
         While this run is going, work only from the claim baseline; do not merge, rebase, pull or cherry-pick another branch into the task branch, the coordinator integrates afterwards.
 
         The deliverable of this stage is a commit on this branch. Edit the files now and commit before you end your turn. A reply without a commit fails this stage. If a command fails, fix the command and continue.
 
+        Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes.
+
   - id: verify # hb:gate
     depends_on: [implement]
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
+      node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" verify --reuse
 
   # Review, fix and re-review until the reviewer approves; hb build unrolls the rounds and the limit fails the run.
@@ -83,19 +95,20 @@ nodes:
     hb_rounds:
       max: 3
       until_bash: node .archon/workflows/harness/.shared/gate.mjs approved "$ARTIFACTS_DIR"
+      guard_bash: node .archon/workflows/harness/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
+      continue_after: fix-check
       nodes:
         - id: review-head
           bash: |
             set -euo pipefail
-            node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
-            node .archon/workflows/harness/.shared/gate.mjs head "$ARTIFACTS_DIR"
+            node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
+            node .archon/workflows/harness/.shared/gate.mjs head "$ARTIFACTS_DIR" {{round}}
 
         - id: review
           depends_on: [review-head]
           hb_resume: previous
           mutates_checkout: false
           systemPrompt: {{policy}}
-          #hb-claude skills: [ds-blast-radius]
           output_format:
             type: object
             properties:
@@ -110,18 +123,34 @@ nodes:
                     text: { type: string }
                   required: [id, severity, text]
                   additionalProperties: false
-            required: [verdict, findings]
+              coverage:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    receipt: { type: string }
+                    finding: { type: string }
+                    result: { type: string, enum: [resolved, unresolved] }
+                  required: [receipt, finding, result]
+                  additionalProperties: false
+            required: [verdict, findings, coverage]
             additionalProperties: false
           prompt: |
             You did not write this change. Read .archon/workflows/harness/.shared/egm/implementation_readiness.md for review discipline.
 
             Task: $ARGUMENTS
 
-            If $ARTIFACTS_DIR/reviews/ holds an earlier round's review, this is a re-review: read the latest review file (its `head` and `findings`) and `git diff <its head> HEAD`, recheck each of its findings, review the new commits fully, and give the verdict on the whole change at HEAD.
+            For each accepted code finding listed in the task, include a coverage entry with its receipt, finding ID and result (resolved or unresolved). Check the repair at this head. For each finding in an earlier round, use receipt `run:$WORKFLOW_ID:review-r<N>` with its actual round number and the finding ID. Return coverage: [] only when there are neither accepted code findings nor findings from earlier rounds. A resolved result requires a newer descendant of the source head. Report new findings separately.
 
-            On a first review, or when this session does not already hold the change, review the whole change: if the task names a batch baseline, the diff from that commit to HEAD; otherwise the diff against the merge base with $BASE_BRANCH. Use {{skill:ds-blast-radius}}. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
+            If $ARTIFACTS_DIR/reviews/ holds an earlier round's review, this is a re-review: read the latest review file (its `head` and `findings`) and `git diff <its head> HEAD`, recheck each of its findings, review the new commits fully, and give the verdict on the whole change at HEAD within the review range.
+
+            On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), the verdict cannot be approve: give verdict changes with a should finding that says what could not be read. Use {{skill:ds-blast-radius}}. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker or should findings. Do not edit anything.
+
+            {{skill-rules:ds-blast-radius}}
 
             When the change adds or changes tests, check them against {{skill:hb-testing}} by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows is a finding: should, or blocker when a test cannot fail or was weakened. Running time is at most a nit, and a check or test file that was already slow at the baseline is not a finding. checks.json names any check or test file over its time budget in `slowCheck` and `slowFiles`, timed while other test files ran at the same time. For a test file the change adds that is in `slowFiles`, run it alone with `node --test <file>`: it is a should finding only when that run's `duration_ms` is also over the file budget. A slow file that existed at the batch baseline is at most a nit.
+
+            {{skill-rules:hb-testing}}
 
             `verify` ran or confirmed the full checks before this review, and they passed: $ARTIFACTS_DIR/checks.json lists each check's command, exit code, log and the commit (`head`) it ran on, and $ARTIFACTS_DIR/check-<name>.log holds each check's output. Rely on these as your test evidence for that commit. Do not run the full project checks, because the final gate covers the final commit. If HEAD is not that commit, the commits after it are fixes covered only by their closest checks: read `git diff <head> HEAD` and run the tests closest to it. When a finding needs more evidence, run only the tests closest to it, such as one test file. A finding that rests on a test run names that run in its own text.
 
@@ -139,13 +168,25 @@ nodes:
           prompt: |
             Task: $ARGUMENTS
 
-            If this session continues the implementer's, .archon/workflows/harness/.shared/policy.md still applies; otherwise read and follow it first. Either way, read `git log` and `git diff origin/$BASE_BRANCH` before you edit, because earlier fixes may have changed the code.
+            If this session continues the implementer's, .archon/workflows/harness/.shared/policy.md still applies; otherwise read and follow it first. Either way, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Content outside that review range is not to be repaired, even when a finding points at it, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
 
-            The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change, such as the test files that cover the files you changed. Do not run the full project checks, because the final gate covers the final commit. When you write or change tests, follow {{skill:hb-testing}}, but run only the checks this step names.
+            The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change. Do not run the full project checks, because the final gate covers the final commit. When you write or change tests, follow {{skill:hb-testing}}, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
+
+            Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read `$ARTIFACTS_DIR/plan.md` and the latest file in `$ARTIFACTS_DIR/reviews/`.
+
+            {{skill-rules:hb-testing}}
 
             While this run is going, work only from the claim baseline; do not merge, rebase, pull or cherry-pick another branch into the task branch, the coordinator integrates afterwards.
 
+            Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes.
+
             Fix these review findings and nothing else, run the checks closest to the change, then commit: $review.output.findings
+
+        - id: fix-check
+          depends_on: [fix]
+          bash: |
+            set -euo pipefail
+            node .archon/workflows/harness/.shared/gate.mjs fixed "$ARTIFACTS_DIR" {{round}}
 
   - id: final-gate # hb:gate
     depends_on: [review-cycle]
@@ -153,7 +194,8 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
-      node .archon/workflows/harness/.shared/gate.mjs commits "origin/$BASE_BRANCH"
+      node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
+      node .archon/workflows/harness/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs approved "$ARTIFACTS_DIR"

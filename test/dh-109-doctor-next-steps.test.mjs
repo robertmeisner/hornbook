@@ -1,0 +1,338 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { TEST_TMP } from './temp-root.mjs';
+import { doctor, nextSteps, printDoctor } from '../src/doctor.mjs';
+import { toolPath } from '../src/tools.mjs';
+import { writeJson } from '../src/util.mjs';
+
+// Every case runs against a scratch project and an explicit environment: no provider, network, key or Archon call.
+const CLI = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
+const POLICY = fileURLToPath(new URL('../components/policy', import.meta.url));
+const PLAT = `${process.platform}-${process.arch}`;
+// A restricted PATH holding only git: doctor's warning checks need it, and no provider CLI or RTK can resolve.
+const GIT_BIN = path.join(TEST_TMP, 'git-bin');
+fs.mkdirSync(GIT_BIN, { recursive: true });
+const gitOnPath = (process.env.PATH ?? '').split(path.delimiter)
+  .map((dir) => path.join(dir, process.platform === 'win32' ? 'git.exe' : 'git'))
+  .find((file) => fs.existsSync(file));
+assert.ok(gitOnPath, 'git is on PATH for this test');
+try { fs.symlinkSync(gitOnPath, path.join(GIT_BIN, path.basename(gitOnPath))); }
+catch { fs.copyFileSync(gitOnPath, path.join(GIT_BIN, path.basename(gitOnPath))); }
+const ENV = {
+  ...process.env,
+  PATH: GIT_BIN,
+  HB_HOME: path.join(TEST_TMP, 'hb-home'),
+  LOCALAPPDATA: path.join(TEST_TMP, 'localappdata'),
+  HB_JEV_LAUNCHER: '',
+  DEEPSEEK_API_KEY: '',
+  ARCHON_HOME: path.join(TEST_TMP, 'archon-home'),
+};
+const EXTERNAL = { spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 0, dayTokens: 0 }), projects: () => [] };
+
+const model = (provider, name = 'opus') => ({ provider, model: name, effort: 'high' });
+const release = (over = {}) => ({
+  id: 'fixture-1.0.0',
+  components: {},
+  plugins: [],
+  skills: {},
+  tools: {},
+  agents: ['claude'],
+  archon: { provider: 'claude', providers: ['claude'], models: { 'harness-task': { implement: model('claude') } } },
+  ...over,
+});
+const deepseekRelease = (over = {}) => release({
+  archon: { provider: 'claude', providers: ['claude'], models: { 'harness-task': { implement: model('claude', 'deepseek-flash') } } },
+  ...over,
+});
+const codexRelease = (over = {}) => release({
+  archon: { provider: 'codex', providers: ['codex'], models: { 'harness-task': { implement: model('codex', 'gpt-6.1-terra') } } },
+  agents: ['codex'],
+  ...over,
+});
+
+let n = 0;
+function world(rel = release()) {
+  const dir = path.join(TEST_TMP, `dh109-${++n}`);
+  writeJson(path.join(dir, '.harness/active.json'), { release: rel.id });
+  writeJson(path.join(dir, `.harness/releases/${rel.id}/release.json`), rel);
+  return dir;
+}
+const jevOn = (dir, id = 'fixture-1.0.0') => writeJson(path.join(dir, `.harness/releases/${id}/archon/harness/.shared/jev.json`), { enabled: true });
+
+// An all-satisfied probe; each case changes one field.
+function probe(over = {}) {
+  return {
+    onPath: () => true,
+    auth: () => ({ claude: true, codex: true }),
+    plugins: () => [{ id: 'hb-core@skills-dir', enabled: true }],
+    codexTrusted: () => true,
+    claudeHook: () => ({ exe: 'rtk', bare: true, version: '1.1.0' }),
+    local: () => ({ entries: [], skipped: [] }),
+    toolInstalled: () => true,
+    jevLauncher: () => '/launcher/jev.mjs',
+    ...over,
+  };
+}
+
+const report = (dir, p = probe(), env = ENV) => doctor(dir, { probe: p, env, external: EXTERNAL });
+const ids = (r) => r.nextSteps.map((i) => i.id);
+const text = (r) => {
+  const out = [];
+  const log = console.log;
+  console.log = (...a) => out.push(a.join(' '));
+  try { printDoctor(r); } finally { console.log = log; }
+  return out.join('\n');
+};
+
+test('AC 1: next steps have exactly the documented keys, unique ids and non-empty text', () => {
+  const dir = world(release({
+    agents: ['claude'],
+    archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: model('claude') } } },
+    components: { rtk: { kind: 'tool', enabled: true, version: '1.1.0' } },
+    tools: { rtk: { version: '1.1.0', bin: { [PLAT]: 'rtk' } } },
+  }));
+  const r = report(dir, probe({ onPath: (cmd) => cmd !== 'codex', toolInstalled: () => false }));
+  assert.deepEqual(ids(r), ['codex-cli', 'tool-rtk']);
+  for (const item of r.nextSteps) {
+    assert.deepEqual(Object.keys(item), ['id', 'what', 'why', 'actor', 'step', 'check']);
+    for (const key of ['what', 'why', 'step', 'check']) assert.equal(typeof item[key], 'string');
+    for (const key of ['what', 'why', 'step', 'check']) assert.ok(item[key].length > 0, `${item.id}.${key}`);
+    assert.ok(['person', 'agent'].includes(item.actor), `${item.id} actor ${item.actor}`);
+  }
+  assert.equal(new Set(ids(r)).size, r.nextSteps.length);
+  const out = text(r);
+  assert.match(out, /Next steps \(2\):/);
+  assert.ok(out.includes('codex-cli — Codex CLI is not installed — the project runs AI steps on Codex'));
+  assert.ok(out.includes('you: npm install -g @openai/codex'));
+  assert.ok(out.includes('check: codex --version'));
+  assert.ok(out.includes('tool-rtk — pinned tool rtk is not installed — the release pins rtk and its runs use it'));
+  assert.ok(out.includes('agent: hb tools'));
+  assert.ok(out.includes('check: rtk row says installed=true'));
+
+  const satisfiedReport = report(world());
+  assert.deepEqual(satisfiedReport.nextSteps, []);
+  assert.equal(satisfiedReport.nextStepsNote, null);
+  assert.equal(text(satisfiedReport).includes('Next steps'), false);
+});
+
+test('AC 1: the items follow the documented order', () => {
+  const dir = world(release({
+    agents: ['claude', 'codex'],
+    archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: model('claude') } } },
+    plugins: [{ id: 'core', dir: 'hb-core', name: 'hb-core' }],
+    components: { archon: { kind: 'tool', enabled: true, version: '0.13.2' }, rtk: { kind: 'tool', enabled: true, version: '1.1.0' } },
+    tools: {
+      archon: { version: '0.13.2', bin: { [PLAT]: 'archon' } },
+      rtk: { version: '1.1.0', bin: { [PLAT]: 'rtk' } },
+    },
+  }));
+  jevOn(dir);
+  const p = probe({
+    onPath: (cmd) => cmd !== 'claude',
+    auth: () => ({ claude: false, codex: false }),
+    plugins: () => [],
+    claudeHook: () => null,
+    local: () => ({ entries: [], skipped: [] }),
+    toolInstalled: (name) => name !== 'archon',
+    jevLauncher: () => null,
+    codexTrusted: () => false,
+  });
+  assert.deepEqual(ids(report(dir, p)), [
+    'claude-cli', 'codex-login', 'tool-archon', 'jev-launcher', 'claude-rtk-hook', 'codex-rtk-hook', 'codex-trust',
+  ]);
+  const login = report(world(release({
+    archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: model('claude') } } },
+  })), probe({ onPath: (cmd) => cmd === 'claude', auth: () => ({ claude: false, codex: true }) }));
+  assert.deepEqual(ids(login), ['codex-cli', 'claude-login']);
+});
+
+test('AC 2: the report and the text agree, and doctor --json carries both fields without changing the exit code', () => {
+  const dir = world(release({
+    archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: model('claude') } } },
+  }));
+  const r = doctor(dir, { env: ENV, external: EXTERNAL });
+  assert.deepEqual(ids(r), ['claude-cli', 'codex-cli']);
+  assert.match(r.nextStepsNote, /No provider CLI this release needs is installed/);
+  const out = text(r);
+  const noteAt = out.indexOf('No provider CLI this release needs is installed.');
+  const listAt = out.indexOf('Next steps (2):');
+  assert.ok(noteAt >= 0 && listAt > noteAt, out);
+  for (const id of ids(r)) assert.ok(out.includes(`${id} —`), out);
+
+  const cli = spawnSync(process.execPath, [CLI, 'doctor', '--json', '--project', dir], { encoding: 'utf8', env: ENV, windowsHide: true });
+  assert.equal(cli.error, undefined);
+  assert.equal(cli.status, 0);
+  const json = JSON.parse(cli.stdout);
+  assert.deepEqual(json.nextSteps, r.nextSteps);
+  assert.equal(json.nextStepsNote, r.nextStepsNote);
+});
+
+test('AC 3: a missing provider CLI and a missing sign-in each yield one person item', () => {
+  const claudeMissing = report(world(), probe({ onPath: (cmd) => cmd !== 'claude' }));
+  assert.deepEqual(ids(claudeMissing), ['claude-cli']);
+  assert.equal(claudeMissing.nextSteps[0].actor, 'person');
+  assert.ok(claudeMissing.nextSteps[0].step.includes('npm install -g @anthropic-ai/claude-code'));
+
+  const codexMissing = report(world(codexRelease()), probe({ onPath: (cmd) => cmd !== 'codex', codexTrusted: () => true }));
+  assert.deepEqual(ids(codexMissing), ['codex-cli']);
+  assert.equal(codexMissing.nextSteps[0].actor, 'person');
+
+  const claudeLogin = report(world(), probe({ auth: () => ({ claude: false, codex: true }) }));
+  assert.deepEqual(ids(claudeLogin), ['claude-login']);
+  assert.equal(claudeLogin.nextSteps[0].actor, 'person');
+  assert.ok(claudeLogin.nextSteps[0].step.includes('claude auth login'));
+  assert.ok(claudeLogin.nextSteps[0].check.includes('"loggedIn": true'));
+
+  const codexLogin = report(world(codexRelease()), probe({ auth: () => ({ claude: true, codex: false }), codexTrusted: () => true }));
+  assert.deepEqual(ids(codexLogin), ['codex-login']);
+  assert.equal(codexLogin.nextSteps[0].actor, 'person');
+  assert.ok(codexLogin.nextSteps[0].step.includes('codex login'));
+});
+
+test('AC 4: DeepSeek asks for the key instead of a Claude login, in a release and in a manifest', () => {
+  const dir = world(deepseekRelease());
+  const missing = report(dir, probe({ auth: () => ({ claude: false, codex: false }) }));
+  assert.deepEqual(ids(missing), ['deepseek-key']);
+  assert.equal(missing.nextSteps[0].actor, 'person');
+  assert.equal(missing.nextStepsNote, null);
+
+  const set = report(dir, probe(), { ...ENV, DEEPSEEK_API_KEY: 'sk-test' });
+  assert.deepEqual(ids(set), []);
+
+  const manifest = path.join(TEST_TMP, 'manifest-deepseek');
+  writeJson(path.join(manifest, 'harness.json'), { name: 'manifest-fixture', version: '1.0.0', archon: { provider: 'claude' }, modelSet: 'deepseek-only' });
+  const steps = nextSteps(manifest, { probe: probe(), env: { ...ENV, DEEPSEEK_API_KEY: '' } });
+  assert.deepEqual(steps.items.map((i) => i.id), ['deepseek-key']);
+  assert.equal(steps.items[0].actor, 'person');
+  assert.equal(steps.note, null);
+});
+
+test('AC 5: each enabled pinned tool that is missing yields one agent item; absent and disabled tools do not', () => {
+  const tool = { version: '0.13.2', bin: { [PLAT]: 'archon' } };
+  const enabled = release({ components: { archon: { kind: 'tool', enabled: true, version: '0.13.2' } }, tools: { archon: tool } });
+  const missing = report(world(enabled), probe({ toolInstalled: () => false }));
+  assert.deepEqual(ids(missing), ['tool-archon']);
+  assert.equal(missing.nextSteps[0].actor, 'agent');
+  assert.equal(missing.nextSteps[0].step, 'hb tools');
+  assert.ok(missing.nextSteps[0].check.includes('installed=true'));
+
+  assert.deepEqual(ids(report(world(enabled), probe())), []);
+  const disabled = release({ components: { archon: { kind: 'tool', enabled: false, version: '0.13.2' } }, tools: { archon: tool } });
+  assert.deepEqual(ids(report(world(disabled), probe({ toolInstalled: () => false }))), []);
+  assert.deepEqual(ids(report(world(release()), probe({ toolInstalled: () => false }))), []);
+});
+
+test('AC 6: Jev asks for the shared launcher only when Jev is on and the launcher is missing', () => {
+  const dir = world();
+  jevOn(dir);
+  const missing = report(dir, probe({ jevLauncher: () => null }));
+  assert.deepEqual(ids(missing), ['jev-launcher']);
+  const item = missing.nextSteps[0];
+  assert.equal(item.actor, 'person');
+  assert.ok(item.step.includes('HB_JEV_LAUNCHER'));
+  assert.ok(item.step.includes('%LOCALAPPDATA%\\Jev\\bin\\jev.mjs'));
+  assert.ok(item.check.includes('no jev-launcher'));
+
+  assert.deepEqual(ids(report(dir, probe())), []);
+  assert.deepEqual(ids(report(world(), probe({ jevLauncher: () => null }))), []);
+});
+
+test('AC 7: the Claude and Codex trust and RTK hook steps name their doctor output', () => {
+  const rtkTool = { version: '1.1.0', bin: { [PLAT]: 'rtk' } };
+  const rtkComponents = { rtk: { kind: 'tool', enabled: true, version: '1.1.0' } };
+
+  const pluginsRelease = release({ plugins: [{ id: 'core', dir: 'hb-core', name: 'hb-core' }] });
+  const trust = report(world(pluginsRelease), probe({ plugins: () => [] }));
+  assert.deepEqual(ids(trust), ['claude-trust']);
+  assert.equal(trust.nextSteps[0].actor, 'person');
+  assert.ok(trust.nextSteps[0].check.includes('hb-* plugins are not loading'));
+  assert.deepEqual(ids(report(world(pluginsRelease), probe({ plugins: () => null }))), []);
+
+  const codex = report(world(codexRelease()), probe({ codexTrusted: () => false }));
+  assert.deepEqual(ids(codex), ['codex-trust']);
+  assert.equal(codex.nextSteps[0].actor, 'person');
+  assert.ok(codex.nextSteps[0].step.includes('/hooks'));
+  assert.ok(codex.nextSteps[0].check.includes('codex: config block'));
+
+  const codexHook = report(world(codexRelease({ components: rtkComponents, tools: { rtk: rtkTool } })), probe());
+  assert.deepEqual(ids(codexHook), ['codex-rtk-hook']);
+  assert.equal(codexHook.nextSteps[0].actor, 'agent');
+  assert.equal(codexHook.nextSteps[0].step, 'hb sync');
+  assert.ok(codexHook.nextSteps[0].check.includes('codex: project hook'));
+  const hooked = probe({ local: () => ({ entries: [{ kind: 'codex-hook' }], skipped: [] }) });
+  assert.deepEqual(ids(report(world(codexRelease({ components: rtkComponents, tools: { rtk: rtkTool } })), hooked)), []);
+
+  const claudeHook = report(world(release({ components: rtkComponents, tools: { rtk: rtkTool } })), probe({ claudeHook: () => null, plugins: () => [], onPath: (cmd) => cmd !== 'rtk' }));
+  assert.deepEqual(ids(claudeHook), ['claude-rtk-hook']);
+  assert.equal(claudeHook.nextSteps[0].actor, 'person');
+  assert.ok(claudeHook.nextSteps[0].step.includes(`"${toolPath('rtk', rtkTool, ENV)}" hook claude`));
+  assert.ok(claudeHook.nextSteps[0].check.includes('claude: no hook'));
+  const onPathHook = report(world(release({ components: rtkComponents, tools: { rtk: rtkTool } })), probe({ claudeHook: () => null, plugins: () => [] }));
+  assert.equal(onPathHook.nextSteps[0].step, 'rtk hook claude');
+  assert.deepEqual(ids(report(world(release({ components: rtkComponents, tools: { rtk: rtkTool } })), probe({ plugins: () => [] }))), []);
+  const notInstalled = report(world(release({ components: rtkComponents, tools: { rtk: rtkTool } })), probe({ toolInstalled: () => false, claudeHook: () => null }));
+  assert.equal(ids(notInstalled).includes('claude-rtk-hook'), false);
+});
+
+test('AC 8: the note says what still works and what fails when no required provider CLI is installed', () => {
+  const dir = world(release({
+    archon: { provider: 'claude', providers: ['claude', 'codex'], models: { 'harness-task': { implement: model('claude') } } },
+  }));
+  const r = report(dir, probe({ onPath: () => false }));
+  assert.deepEqual(ids(r), ['claude-cli', 'codex-cli']);
+  const note = r.nextStepsNote;
+  for (const part of ['hb task ...', 'hb build', 'hb install', 'hb activate', "project's own checks", 'hb run', 'provider and agent steps']) {
+    assert.ok(note.includes(part), part);
+  }
+  assert.equal(report(dir, probe({ onPath: (cmd) => cmd === 'claude' })).nextStepsNote, null);
+});
+
+test('AC 9: hb init keeps JSON on stdout and prints only the pre-release list on stderr', () => {
+  const dir = path.join(TEST_TMP, 'init-project');
+  fs.mkdirSync(dir, { recursive: true });
+  const git = spawnSync('git', ['init', '-q', '-b', 'main', dir], { encoding: 'utf8', windowsHide: true });
+  assert.equal(git.status, 0);
+  const cli = spawnSync(process.execPath, [CLI, 'init', '--project', dir], { encoding: 'utf8', env: ENV, windowsHide: true });
+  assert.equal(cli.error, undefined);
+  assert.equal(cli.status, 0);
+  const json = JSON.parse(cli.stdout);
+  assert.ok(Array.isArray(json.nextSteps));
+  assert.ok(json.nextSteps.length > 0);
+  assert.equal(typeof json.nextStepsNote, 'string');
+  assert.ok(json.nextSteps.every((i) => Object.keys(i).join(',') === 'id,what,why,actor,step,check'));
+  assert.ok(json.nextSteps.some((i) => i.id === 'codex-cli'));
+  assert.equal(json.nextSteps.some((i) => /^(tool-|-trust|-hook)/.test(i.id)), false);
+  assert.match(cli.stderr, /No provider CLI this release needs is installed/);
+  assert.match(cli.stderr, /Next steps \(\d+\):/);
+  assert.ok(cli.stderr.includes('codex-cli —'));
+});
+
+test('AC 9: hb apply keeps JSON on stdout and prints the list on stderr', () => {
+  const dir = path.join(TEST_TMP, 'apply-project');
+  writeJson(path.join(dir, 'harness.json'), {
+    name: 'apply-fixture',
+    version: '0.1.0',
+    archon: { provider: 'claude', model: 'opus', effort: 'high' },
+    checks: { test: 'true' },
+    components: { policy: { kind: 'policy', source: { type: 'local', path: POLICY } } },
+  });
+  const remote = path.join(TEST_TMP, 'apply-remote.git');
+  assert.equal(spawnSync('git', ['init', '--bare', '-q', remote], { windowsHide: true }).status, 0);
+  assert.equal(spawnSync('git', ['init', '-q', dir], { windowsHide: true }).status, 0);
+  assert.equal(spawnSync('git', ['-C', dir, 'remote', 'add', 'origin', remote], { windowsHide: true }).status, 0);
+  const cli = spawnSync(process.execPath, [CLI, 'apply', '--json', '--project', dir], { encoding: 'utf8', env: ENV, windowsHide: true });
+  assert.equal(cli.error, undefined);
+  assert.equal(cli.status, 0, cli.stderr);
+  const json = JSON.parse(cli.stdout);
+  assert.ok(Array.isArray(json.nextSteps));
+  assert.deepEqual(json.nextSteps.map((i) => i.id), ['claude-cli']);
+  assert.equal(typeof json.nextStepsNote, 'string');
+  assert.equal(json.nextSteps.some((i) => /^(tool-|-trust|-hook)/.test(i.id)), false);
+  assert.match(cli.stderr, /Next steps \(1\):/);
+  assert.ok(cli.stderr.includes('claude-cli —'));
+  assert.match(cli.stderr, /No provider CLI this release needs is installed/);
+});

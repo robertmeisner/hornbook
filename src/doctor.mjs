@@ -81,7 +81,7 @@ export function codexHookStatus(project, entries, env = process.env, home = user
   const events = ['PreModelRequest', 'PostModelRequest', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'PreCompact', 'PostCompact', 'SessionStart', 'SessionEnd', 'UserPromptSubmit', 'SubagentStart', 'SubagentStop', 'Stop', 'Interrupt'];
   const validHandler = (h) => {
     if (!object(h) || !optional(h.timeout, uint) || !optional(h.statusMessage, string)) return false;
-    if (h.type === 'command') return string(h.command) && optional(h.commandWindows, string) && optional(h.command_windows, string) && (h.async === undefined || typeof h.async === 'boolean') && optional(h.additionalContextLimit, uint);
+    if (h.type === 'command') return !(Object.hasOwn(h, 'commandWindows') && Object.hasOwn(h, 'command_windows')) && string(h.command) && optional(h.commandWindows, string) && optional(h.command_windows, string) && (h.async === undefined || typeof h.async === 'boolean') && optional(h.additionalContextLimit, uint);
     if (h.type === 'mcp_tool') return string(h.server) && string(h.tool) && (h.input === undefined || object(h.input) && !JSON.stringify(h.input).includes('null'));
     return h.type === 'prompt' || h.type === 'agent';
   };

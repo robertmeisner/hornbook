@@ -100,7 +100,10 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     const base = origin();
     // #1, #2: fast-forward from the batch baseline.
     const one = runCase();
-    const r1 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    const launch1 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    assert.equal(launch1.status, 0, launch1.stderr);
+    assert.equal(launch1.out.run, one.run);
+    const r1 = hb('--check', one.run, '--as', 'codex:w1');
     assert.equal(r1.status, 0, r1.stderr);
     assert.equal(r1.out.verdict, 'passed');
     assert.equal(origin(), one.head);
@@ -113,7 +116,10 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     // #4: origin already at the run head.
     const two = runCase({ commit: false });
     assert.equal(two.head, one.head);
-    const r2 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    const launch2 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    assert.equal(launch2.status, 0, launch2.stderr);
+    assert.equal(launch2.out.run, two.run);
+    const r2 = hb('--check', two.run, '--as', 'codex:w1');
     assert.equal(r2.status, 0, r2.stderr);
     assert.deepEqual(r2.out.recorded.delivery, { branch: 'hb/task/DH-1', from: one.head, to: one.head, outcome: 'unchanged' });
     assert.equal(receipts(two.run).find((r) => r.type === 'run').delivery.outcome, 'unchanged');
@@ -126,7 +132,10 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     assert.equal(origin(), past);
     // #3: a run cut before that commit has diverged from origin.
     const three = runCase({ from: one.head });
-    const r3 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    const launch3 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    assert.equal(launch3.status, 0, launch3.stderr);
+    assert.equal(launch3.out.run, three.run);
+    const r3 = hb('--check', three.run, '--as', 'codex:w1');
     assert.equal(r3.status, 1);
     assert.equal(r3.out.verdict, 'passed');
     const reason = `origin hb/task/DH-1 is at ${short(past)}, which is not an ancestor of run head ${short(three.head)}; not pushed`;
@@ -147,7 +156,10 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
       execution: { provenance: script, verify: spend(1000, 400, 50, 0.25), 'review-r1': spend(2000, 1500, 80, 0.5), 'final-gate': script },
       metadata: { total_tokens_in: 3000, total_cache_read_tokens: 1900, total_tokens_out: 130, total_cost_usd: 0.75 },
     });
-    const r1 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    const launch = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    assert.equal(launch.status, 0, launch.stderr);
+    assert.equal(launch.out.run, one.run);
+    const r1 = hb('--check', one.run, '--as', 'codex:w1');
     assert.equal(r1.status, 0, r1.stderr);
     const record = () => JSON.parse(fs.readFileSync(path.join(one.art, 'run-record.json'), 'utf8'));
     const first = record();

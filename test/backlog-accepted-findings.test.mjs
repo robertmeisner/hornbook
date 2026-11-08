@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { buildBatch } from '../src/archon.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -202,14 +203,24 @@ test('a branch recheck finding prevents finished release without Git', () => {
     const { project } = fixtures.claimed();
     const t = tmp();
     const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
+    const artifacts = path.join(t, 'artifacts');
+    const gate = (command, n, output) => {
+      const caller = command === 'head' ? 'review-head' : 'save-review';
+      const result = spawnSync(process.execPath, [path.resolve('components/workflows/.shared/gate.mjs'), command, artifacts, String(n)], {
+        cwd: project, input: output === undefined ? '' : JSON.stringify(output), encoding: 'utf8', windowsHide: true,
+        env: { ...process.env, WORKFLOW_ID: 'r1', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'r1', path: `${caller}-r${n}` }) },
+      });
+      assert.equal(result.status, 0, result.stderr);
+    };
     const first = commitOnTaskBranch(project, 'DH-1');
+    gate('head', 1);
+    gate('save-review', 1, { verdict: 'changes', findings: [{ id: 'A', severity: 'should', text: 'a' }, { id: 'B', severity: 'blocker', text: 'b' }] });
     const second = commitOnTaskBranch(project, 'DH-1');
-    const actor = (node) => ({ kind: 'workflow-node', id: `archon:r1:${node}`, host: 'codex', session: 'r1', model: 'm' });
-    const common = (node, head) => ({ task: 'DH-1', run: 'r1', node, head, actor: actor(node), role: 'reviewer' });
-    const batch = { receipts: [
-      { ...common('review-r1', first), type: 'review', base, findings: [{ id: 'A', severity: 'should', text: 'a' }, { id: 'B', severity: 'blocker', text: 'b' }] },
-      { ...common('review-r2', second), type: 'recheck', subject: 'code', findings: [], coverage: ['A', 'B'].map((finding) => ({ receipt: 'run:r1:review-r1', finding, result: 'resolved' })) },
-    ] };
+    gate('head', 2);
+    gate('save-review', 2, { verdict: 'approve', findings: [], coverage: ['A', 'B'].map((finding) => ({ receipt: 'run:r1:review-r1', finding, result: 'resolved' })) });
+    const { batch } = buildBatch({ workflow: 'harness-task', run: 'r1', provenance: { task: 'DH-1' }, nodes: {} },
+      { actor: 'claude:coord', artifacts, status: { batchBaseline: base }, head: second, tree: git(project, 'rev-parse', 'HEAD^{tree}') });
+    batch.receipts = batch.receipts.filter((receipt) => receipt.type !== 'run');
     const file = writeJsonFile(t, 'batch.json', batch);
     task(project, ['record-batch', '--file', file], { as: 'claude:coord' });
     const history = task(project, ['history', '--task', 'DH-1', '--json']).history;

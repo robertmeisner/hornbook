@@ -197,6 +197,13 @@ describe('markerGaps', () => {
     assert.deepEqual(markerGaps(inner), []);
   });
 
+  test('a heading and its BEGIN inside Description are content', () => {
+    const D = 'SECTION:DESCRIPTION';
+    const inner = full.replace(`${begin(D)}\n`, `${begin(D)}\n## Scope\n${begin(S)}\n`);
+    assert.equal(parseTask(inner).sections.description, `## Scope\n${begin(S)}`);
+    assert.deepEqual(markerGaps(inner), []);
+  });
+
   test('an END moved beneath a later section does not hide the headings it crosses', () => {
     const D = 'SECTION:DESCRIPTION';
     const moved = without(full, begin(S)).replace(`${end(D)}\n`, '').replace('## Implementation Notes', `${end(D)}\n\n## Implementation Notes`);

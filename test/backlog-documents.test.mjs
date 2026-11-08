@@ -85,7 +85,7 @@ test('copy rule refuses sensitive lines and accepts relative lines', () => {
   assert.equal(refused(`Run cat \`//profiles/default\`. ${prose}`), true);
   assert.equal(refused(`${prose} Run cat \`//profiles/default\`.`), true);
   assert.equal(refused('git:owner/repo@0.12//profiles/default'), false);
-  for (const line of ['token=abcdefghijklmnop', 'token=<secret>', 'a@example.com', '/home/alice/file', 'cat C:\\Users\\alice\\file', '~/nested/a@example.com', '~/nested/token=abcdefghijklmnop', '//server/share/private', 'cat //server/share/file', 'Run `cat //profiles/default`.', 'Run cat `//profiles/default`.']) assert.equal(refused(line), true, line);
+  for (const line of ['token=abcdefghijklmnop', 'token=<secret>', 'a@example.com', '/home/alice/file', 'cat C:\\Users\\alice\\file', '~/nested/a@example.com', '~/nested/token=abcdefghijklmnop', '//server/share/private', 'cat //server/share/file', 'cat <//server/share/private', 'echo secret >//server/share/private', 'Run `cat //profiles/default`.', 'Run cat `//profiles/default`.']) assert.equal(refused(line), true, line);
   for (const line of ['rounds/1/split/', 'npm test', '[guide](docs/guide.md)', 'C:/...', '~/.dev-harness', 'https://example.com/docs/guide', '`//profiles/default`']) assert.equal(refused(line), false, line);
 });
 

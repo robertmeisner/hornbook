@@ -161,7 +161,7 @@ const task = (model, id) => {
 // --- writing ---
 
 function newReceipt(type, taskId, fields, actor, role, at = new Date().toISOString()) {
-  const data = { task: taskId, type, at, actor, role, harness: harness(), ...fields };
+  const data = { ...fields, task: taskId, type, at, actor, role, harness: harness() };
   const problems = validateReceipt(data);
   if (problems.length) throw new Error(`invalid ${type} receipt: ${problems.join(', ')}`);
   const text = `${JSON.stringify(data, null, 2)}\n`;

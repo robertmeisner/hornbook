@@ -8,7 +8,7 @@ import { TEST_TMP } from './temp-root.mjs';
 const gate = path.resolve('components/workflows/.shared/gate.mjs');
 const dir = path.join(TEST_TMP, 'artifacts');
 fs.mkdirSync(dir);
-const run = (...args) => spawnSync(process.execPath, [gate, 'implement-complete', dir, ...args], { encoding: 'utf8' });
+const run = (...args) => spawnSync(process.execPath, [gate, 'implement-complete', dir, ...args], { encoding: 'utf8', windowsHide: true });
 const write = (value) => fs.writeFileSync(path.join(dir, 'implement-status.json'), value);
 
 test('completion validates and consumes each fresh report', () => {
@@ -39,4 +39,22 @@ test('workflow consumes status before gates and preserves bounded repair scope',
   assert.match(yaml, /depends_on: \[implement, implement-result\]/);
   assert.match(yaml, /fresh \$ARTIFACTS_DIR\/implement-status.json/);
   assert.match(yaml, /required behaviour that review reports missing/);
+});
+
+test('a failed commit or check cannot reuse completion on the next try', () => {
+  const yaml = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
+  const condition = yaml.match(/^      until_bash: (.*)$/m)[1];
+  const bin = path.join(TEST_TMP, 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  const wrapper = path.join(bin, 'node');
+  fs.writeFileSync(wrapper, `#!/bin/sh\ncase "$2" in\n  implement-complete) exec '${process.execPath}' '${gate}' "$2" "$3";;\n  commits) test "$FAIL_GATE" != commits;;\n  checks) test "$FAIL_GATE" != checks;;\nesac\n`);
+  fs.chmodSync(wrapper, 0o755);
+  for (const failed of ['commits', 'checks']) {
+    const attempt = () => spawnSync('sh', ['-c', condition], { env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, ARTIFACTS_DIR: dir, FAIL_GATE: failed }, encoding: 'utf8', windowsHide: true });
+    write('{"complete":true,"remaining":[]}');
+    assert.notEqual(attempt().status, 0);
+    const next = attempt();
+    assert.notEqual(next.status, 0);
+    assert.match(next.stderr, /missing implement-status.json/);
+  }
 });

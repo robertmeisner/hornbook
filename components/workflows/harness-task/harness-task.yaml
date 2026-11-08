@@ -83,7 +83,7 @@ nodes:
 
         Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes.
 
-  - id: implement-result # hb:gate
+  - id: implement-result
     depends_on: [implement]
     trigger_rule: all_done
     bash: |

@@ -221,6 +221,7 @@ process.stdin.resume();`;
   run.sock.write('complete');
   await until(() => JSON.parse(fs.readFileSync(stateFile, 'utf8')).runs[0].status === 'completed', 'the run to complete');
   const check = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', '--check', UUID, '--as', 'test:me', '--project', p], { encoding: 'utf8', env: process.env, windowsHide: true });
+  assert.equal(check.status, 1, check.stderr);
   const summary = JSON.parse(check.stdout);
   assert.equal(summary.run, UUID);
   assert.equal(summary.status, 'completed');

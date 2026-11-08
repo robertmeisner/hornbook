@@ -9,6 +9,7 @@ const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY',
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
 
 export const BUILTIN = [
+  { id: 'no-priority', check: (t, b) => b.derived(t.id).stage !== 'DONE' && !priorityOf(t) ? ['no priority: set high, medium or low'] : [] },
   { id: 'missing-ready-items', leafOnly: true, check: (t, b) => {
     if (STAGE[b.derived(t.id).stage] >= STAGE.READY) return [];
     const empty = NORMATIVE_SECTIONS.filter((k) => (SECTIONS[k].list ? !t.sections[k].length : !t.sections[k])).map((k) => SECTIONS[k].title);
@@ -191,6 +192,7 @@ export function claimChecks(model, t, actor, holders, exclusive) {
   if (!d.claim && STAGE[d.stage] >= STAGE.VERIFY) throw refuse(`${id} is ${d.stage}; finished work needs no claim`);
   const ready = d.gates.find((g) => g.into === 'READY');
   if (!ready?.ok) throw refuse(`${id} is not READY: ${ready?.reasons.join('; ')}`);
+  if (d.stage === 'READY' && !t.sections.acceptance.length) throw refuse(`${id} is READY without acceptance criteria; send it back to grooming`);
   if (d.condition === 'PAUSED') throw refuse(`${id} is paused`);
   const implementing = d.gates.find((g) => g.into === 'IMPLEMENTING');
   const depProblems = (implementing?.reasons ?? []).filter((r) => r.startsWith('dependency'));
@@ -213,7 +215,7 @@ export function claimChecks(model, t, actor, holders, exclusive) {
 
 // The priority a task writes, as text, or null. A list (`priority: [urgent]`) reads as its items, so the text shown is the
 // text ranked.
-const priorityOf = (task) => {
+export const priorityOf = (task) => {
   const v = task.meta.priority;
   const text = Array.isArray(v) ? v.join(', ') : typeof v === 'string' ? v : '';
   return text.trim() || null;

@@ -65,7 +65,7 @@ export function parseYaml(text) {
       while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || !lines[i + 1].trim())) {
         const next = lines[++i];
         const match = next.match(/^( +)(\S.*)$/);
-        if (!match || (indent !== undefined && match[1].length !== indent) || /:(?:\s|$)|\s#/.test(match[2]) || match[2].startsWith('#')) throw new Error(`unreadable multiline scalar: ${next}`);
+        if (!match || (indent !== undefined && match[1].length !== indent) || (plainContinuation ? /:(?:\s|$)|\s#/.test(match[2]) : /:$/.test(match[2])) || match[2].startsWith('#')) throw new Error(`unreadable multiline scalar: ${next}`);
         indent ??= match[1].length;
         parts.push(match[2].trimEnd());
       }

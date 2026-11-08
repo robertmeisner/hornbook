@@ -186,7 +186,11 @@ function attestCoverage(model, id, fields, actor, earlier = [], type) {
   const implementers = new Set(sources.filter((r) => r.type === 'claim').map((r) => r.actor.id));
   for (const r of sources.filter((r) => r.type === 'run')) for (const a of [r.claimant, ...(r.implementers ?? [])]) if (a) implementers.add(a);
   if (implementers.has(actor.id)) throw new Error('repair evidence must be independent of the implementer');
-  const coverage = fields.coverage.map((c) => {
+  // A finding whose receipt a scope change, reject or release invalidated needs no repair evidence; a review that
+  // still cites it (DH-25, DH-260 on 2026-11-08) drops that entry instead of failing the whole batch.
+  const cites = (c) => (r) => r.file === c?.receipt || `run:${r.run}:${r.node}` === c?.receipt;
+  const stale = (c) => typeof c?.receipt === 'string' && !sources.some(cites(c)) && (model.receipts.get(id) ?? []).some(cites(c));
+  const coverage = fields.coverage.filter((c) => !stale(c)).map((c) => {
     if (!c || typeof c.receipt !== 'string' || typeof c.finding !== 'string' || !['resolved', 'unresolved'].includes(c.result)) throw new Error('malformed coverage');
     const source = sources.find((r) => r.file === c.receipt || `run:${r.run}:${r.node}` === c.receipt);
     if (!source || !(source.type === 'review' || (source.type === 'recheck' && source.subject === 'code')) || !(source.findings ?? []).some((f) => f.id === c.finding)) throw new Error(`unknown code finding ${c.receipt}#${c.finding}`);

@@ -2,7 +2,9 @@
 // Set HB_PROP_SEED to replay or explore other seeds; a failure names the seed, the sequence and its steps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { advance, commitOnTaskBranch, fixtures, git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { advance, commitOnTaskBranch, fixtures, git, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { parseTask, renderTask, taskVersion } from '../components/backlog/lib/format.mjs';
 import { buildModel, countedReceipts, deriveTask, guardInput, stageGuard } from '../components/backlog/lib/state.mjs';
 
@@ -196,24 +198,38 @@ test('a folded front-matter block may contain colons, as existing ledger tasks d
 });
 
 test('a rejected review with an accepted finding can be reviewed and accepted again', () => {
-  const { project } = fixtures.claimed();
-  const dir = tmp();
-  const status = () => task(project, ['status', 'DH-1', '--json']);
-  const base = status().batchBaseline;
-  const firstHead = commitOnTaskBranch(project, 'DH-1');
-  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(dir, 'review.json', { base, head: firstHead, findings: [{ id: 'B1', severity: 'blocker', text: 'repair' }] })], { as: 'claude:reviewer' });
-  const review = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
-  task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(dir, 'decision.json', { subject: 'code', dispositions: [{ receipt: review, finding: 'B1', disposition: 'accepted' }] })], { as: 'claude:coord' });
-  task(project, ['reject', 'DH-1', '--to', 'REVIEW', '--reason', 'review again', '--channel', 'test'], { as: 'human:robert' });
-  const recover = (operations) => {
+  const build = () => {
+    const fixture = fixtures.claimed(), { project } = fixture, dir = tmp();
+    const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
+    const head = commitOnTaskBranch(project, 'DH-1');
+    task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(dir, 'review.json', { base, head, findings: [{ id: 'B1', severity: 'blocker', text: 'repair' }] })], { as: 'claude:reviewer' });
+    const review = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'review').at(-1).receipt;
+    task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(dir, 'decision.json', { subject: 'code', dispositions: [{ receipt: review, finding: 'B1', disposition: 'accepted' }] })], { as: 'claude:coord' });
+    task(project, ['reject', 'DH-1', '--to', 'REVIEW', '--reason', 'review again', '--channel', 'test'], { as: 'human:robert' });
+    return { ...fixture, base, review };
+  };
+  const recover = (project, base, review, head, cli) => {
+    const dir = tmp();
     const attempted = [];
-    for (const [name, run] of operations) { attempted.push(name); run(); }
-    const state = status();
+    for (const [type, data] of [['recheck', { subject: 'code', head, findings: [], coverage: [{ receipt: review, finding: 'B1', result: 'resolved' }] }], ['review', { base, head, findings: [] }]]) {
+      try { task(project, ['record', 'DH-1', type, '--file', writeJsonFile(dir, `${type}.json`, data)], { as: 'claude:reviewer', cli }); attempted.push({ type, result: 'ok' }); }
+      catch (error) { attempted.push({ type, result: error.message }); }
+    }
+    const state = task(project, ['status', 'DH-1', '--json']);
     assert.equal(state.stage, 'VERIFY', JSON.stringify({ history: task(project, ['history', '--task', 'DH-1', '--json']).history, state, attempted }));
   };
+  const broken = snapshot('rejected review recovery', build);
+  const script = path.join(broken.project, '.harness/bin/task.mjs');
+  const source = fs.readFileSync(script, 'utf8');
+  assert.ok(source.includes('const [id, type] = opts._;'));
+  fs.writeFileSync(script, source.replace('const [id, type] = opts._;', "const [id, type] = opts._; if (type === 'review') throw new Error('review route removed by fixture');"));
+  const brokenHead = commitOnTaskBranch(broken.project, 'DH-1');
+  assert.throws(() => recover(broken.project, broken.base, broken.review, brokenHead, true), /history.*state.*attempted.*review route removed by fixture/s);
+  const { project, base, review } = snapshot('rejected review recovery', build);
+  const dir = tmp();
+  const status = () => task(project, ['status', 'DH-1', '--json']);
   const head = commitOnTaskBranch(project, 'DH-1');
-  assert.throws(() => recover([['recheck', () => task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(dir, 'recheck.json', { subject: 'code', head, findings: [], coverage: [{ receipt: review, finding: 'B1', result: 'resolved' }] })], { as: 'claude:reviewer' })]]), /history.*state.*attempted.*recheck/s);
-  recover([['review', () => task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(dir, 'new-review.json', { base, head, findings: [] })], { as: 'claude:reviewer' })]]);
+  recover(project, base, review, head, false);
   assert.equal(status().stage, 'VERIFY');
   git(project, 'checkout', '-q', 'main');
   git(project, 'merge', '-q', '--squash', 'origin/hb/task/DH-1');

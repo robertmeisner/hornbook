@@ -326,7 +326,13 @@ function commits(outDir) {
   // commit limits the comparison to the run's own commits, so a commit made before the run is not compared.
   const cherry = spawnHidden('git', ['cherry', '-v', ref, 'HEAD', start], { encoding: 'utf8' });
   if (cherry.status !== 0) die(`cannot compare this branch with ${ref}: ${cherry.stderr.trim()}`);
-  const copied = cherry.stdout.split('\n').find((l) => l.startsWith('- '));
+  // An empty commit (a rerun's "work already done" record) has no patch, and git cherry matches any two empty patches.
+  const empty = (c) => {
+    const r = spawnHidden('git', ['rev-parse', `${c}^{tree}`, `${c}^^{tree}`], { encoding: 'utf8' });
+    const [tree, parent] = r.stdout.trim().split('\n');
+    return r.status === 0 && tree === parent;
+  };
+  const copied = cherry.stdout.split('\n').find((l) => l.startsWith('- ') && !empty(l.split(/\s+/)[1]));
   if (copied) die(`this branch holds ${sha(copied.split(/\s+/)[1])}, whose patch is already on ${ref}. ${DURING}`);
   console.log(`${count} commit(s) since the run started at ${short}`);
 }

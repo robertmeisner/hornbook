@@ -9,8 +9,8 @@ This skill is generated from the harness release installed here, so the map belo
 
 ## This release
 
-- Release: `hornbook-0.12.57`.
-- Lock fingerprint: `f8497214a02d7f5fd8c0b4e42cd304cb87454bd89b11d3be06ef18267c154b6a`.
+- Release: `hornbook-0.12.58`.
+- Lock fingerprint: `d4389d9ffe051a3a51c1ca2993a23dfef38c237c5148e0526368a9fe268adbd9`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -21,12 +21,12 @@ This skill is generated from the harness release installed here, so the map belo
 - `egm`: plugin, version 0.1.1, enabled.
 - `ds`: skills, version d4f1ebe72e83, enabled.
 - `shunt`: plugin, version aa252eb21df5, disabled.
-- `core`: plugin, version local-881426c9cbd3, enabled.
+- `core`: plugin, version local-002a1814a78a, enabled.
 - `read-guard`: plugin, version local-672e9871c072, enabled.
-- `policy`: policy, version local-95b3fdfd55b3, enabled.
-- `backlog`: backlog, version local-afa40d89902f, enabled.
-- `delivery`: plugin, version local-834056916bd9, enabled.
-- `workflows`: workflows, version local-00d239544750, enabled.
+- `policy`: policy, version local-f5216abfd65e, enabled.
+- `backlog`: backlog, version local-3a923ef7c43f, enabled.
+- `delivery`: plugin, version local-1df55ef9391d, enabled.
+- `workflows`: workflows, version local-78c6788dd1f5, enabled.
 
 ### Workflows
 
@@ -96,6 +96,8 @@ hb <command> [--project dir]
   guide                                 print the hb-guide skill for the active release
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
+  brief [--json] [--no-fetch] [--now <iso>]
+                                        the current state and next steps; read only
   version
 ```
 

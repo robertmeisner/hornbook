@@ -185,7 +185,7 @@ export function reconcileStream(provider, text, launchId, source, budgetUsd = nu
     try { events.push(JSON.parse(line)); } catch { reasons.push('malformed provider event'); }
   }
   let session = null, terminal = 0, turns = 0, input = 0, output = 0, usd = null, threads = 0, turnOpen = false;
-  let usageKnown = false;
+  let usageKnown = false, usageMissing = false;
   const setSession = id => {
     if (typeof id !== 'string' || !id) reasons.push('missing session id');
     else if (session && session !== id) reasons.push('conflicting session ids');
@@ -215,7 +215,7 @@ export function reconcileStream(provider, text, launchId, source, budgetUsd = nu
         turns++;
         if (number(event.usage?.input_tokens) && number(event.usage?.output_tokens)) {
           input += event.usage.input_tokens; output += event.usage.output_tokens; usageKnown = true;
-        } else reasons.push('missing turn usage');
+        } else { usageMissing = true; reasons.push('missing turn usage'); }
       } else if (!['item.started', 'item.updated', 'item.completed'].includes(event.type)) reasons.push('unsupported provider event');
     } else reasons.push('unknown provider');
   }
@@ -226,7 +226,7 @@ export function reconcileStream(provider, text, launchId, source, budgetUsd = nu
   if (provider === 'codex' && budgetUsd !== null) {
     if (number(budgetUsd)) usd = budgetUsd; else reasons.push('invalid budget usage');
   }
-  return { usage: { launch_id: launchId, provider, session_id: session, turns, input_tokens: usageKnown ? input : null, output_tokens: usageKnown ? output : null, usd, sources: [source] }, reasons };
+  return { usage: { launch_id: launchId, provider, session_id: session, turns, input_tokens: usageKnown && !usageMissing ? input : null, output_tokens: usageKnown && !usageMissing ? output : null, usd, sources: [source] }, reasons };
 }
 
 export function reconcileInventory(launches, streams, references = []) {

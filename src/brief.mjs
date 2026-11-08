@@ -321,7 +321,7 @@ function toRecordRows(toRecord) {
   if (toRecord?.unavailable && !Array.isArray(toRecord.unavailable)) return unavailableRows(toRecord);
   const entries = Array.isArray(toRecord) ? toRecord : toRecord.entries;
   return [...(toRecord.unavailable || []).map((reason) => `unavailable: ${reason}`), ...entries.map((e) => (e.kind === 'task-run'
-    ? `  ${e.task} ${e.note}`
+    ? `  ${e.task} ${e.note} ${e.run} ${e.head}`
     : `  ${String(e.run).slice(0, 8)} ${e.workflow} ${e.task ?? '-'} ${e.action}`))];
 }
 

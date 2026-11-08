@@ -531,6 +531,16 @@ test('cli: no backlog and no active harness exits 1 with the exact message', () 
   assert.equal(res.stderr.trim(), 'hb: no backlog and no active harness in this project');
 });
 
+test('cli: malformed active record without a backlog reports no active harness', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'report-bad-active-'));
+  fs.mkdirSync(path.join(dir, '.harness'));
+  fs.writeFileSync(path.join(dir, '.harness/active.json'), '{broken');
+  const res = hb(['report', '--project', dir, '--json']);
+  assert.equal(res.status, 1);
+  assert.equal(res.stdout, '');
+  assert.equal(res.stderr.trim(), 'hb: no backlog and no active harness in this project');
+});
+
 for (const flag of ['--since', '--now']) {
   test(`cli: an invalid ${flag} exits 1 with the exact message`, () => {
     const dir = fs.mkdtempSync(path.join(TEST_TMP, 'report-time-'));

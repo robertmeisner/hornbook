@@ -176,7 +176,11 @@ const commands = {
   async report() {
     const now = isoTime('--now', opts.now) ?? new Date().toISOString();
     const since = isoTime('--since', opts.since) ?? new Date(Date.parse(now) - 86400000).toISOString();
-    if (!exists(path.join(project, '.harness/bin/task.mjs')) && !readActive(project).release) throw new Error('no backlog and no active harness in this project');
+    if (!exists(path.join(project, '.harness/bin/task.mjs'))) {
+      let release;
+      try { release = readActive(project)?.release; } catch { /* An unreadable record names no current release. */ }
+      if (!release) throw new Error('no backlog and no active harness in this project');
+    }
     const data = await buildReport(project, { since, now });
     if (opts.json) show(data);
     else process.stdout.write(renderReport(data));

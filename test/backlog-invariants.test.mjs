@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { advance, commitOnTaskBranch, fixtures, git, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, clone, commitOnTaskBranch, fixtures, git, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { parseTask, renderTask, taskVersion } from '../components/backlog/lib/format.mjs';
 import { buildModel, countedReceipts, deriveTask, guardInput, stageGuard } from '../components/backlog/lib/state.mjs';
 
@@ -271,12 +271,21 @@ test('scope change discards coverage for an invalidated finding', () => {
 });
 
 test('blocked run and recheck without a range leave a route to DONE', () => {
-  const { project } = fixtures.claimed();
+  const original = fixtures.claimed();
   const dir = tmp();
+  const remote = path.join(dir, 'remote.git');
+  git(dir, 'init', '-q', '--bare', '-b', 'main', remote);
+  git(original.project, 'push', '-q', remote, 'refs/remotes/origin/main:refs/heads/main', 'refs/remotes/origin/hb/backlog:refs/heads/hb/backlog');
+  const project = clone(dir, remote, 'project');
   const status = () => task(project, ['status', 'DH-1', '--json']);
   const base = status().batchBaseline;
+  assert.equal(git(project, 'ls-remote', '--heads', 'origin', 'hb/task/DH-1'), '');
+  assert.equal(git(project, 'branch', '-r', '--list', 'origin/hb/task/DH-1'), '');
+  task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(dir, 'blocked.json', { run: 'blocked', head: base, verdict: 'blocked', claimant: 'codex:w1' })], { as: 'codex:w1' });
+  assert.equal(git(project, 'ls-remote', '--heads', 'origin', 'hb/task/DH-1'), '');
+  assert.equal(git(project, 'branch', '-r', '--list', 'origin/hb/task/DH-1'), '');
+  git(project, 'push', '-q', 'origin', `${base}:refs/heads/hb/task/DH-1`);
   const head = commitOnTaskBranch(project, 'DH-1');
-  task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(dir, 'blocked.json', { run: 'blocked', head, verdict: 'blocked', claimant: 'codex:w1' })], { as: 'codex:w1' });
   task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(dir, 'blocked-review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
   task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(dir, 'no-range.json', { subject: 'code', head, findings: [] })], { as: 'claude:reviewer' });
   assert.equal(status().stage, 'VERIFY');

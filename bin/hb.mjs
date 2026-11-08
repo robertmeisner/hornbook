@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { archonJson, checkRun, proposalRouteLine, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { launchDetached } from '../src/detach.mjs';
-import { recoverLaunch, settleLaunch } from '../src/integrate.mjs';
+import { recoverLaunch } from '../src/integrate.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
@@ -247,12 +247,6 @@ const commands = {
       const d = await launchDetached(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
       if (d.error) { console.error(`hb: ${d.error}`); process.exitCode = 1; return; }
       if (d.noWork) return console.log(d.noWork.message);
-      if (args[0] === 'harness-integrate') {
-        const detail = archonJson(project, ['workflow', 'get', d.started.run]);
-        const id = String(detail.user_message ?? '').match(/(?:^|\s)launch=([\w-]+)(?:\s|$)/)?.[1];
-        if (!id) throw new Error('integration run has no launch id; its journal remains unbound');
-        settleLaunch(project, { launch: id }, d.started.run);
-      }
       const { supervisorPid, ...started } = d.started;
       return show(started);
     }

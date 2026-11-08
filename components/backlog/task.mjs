@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { STATUSES, markerGaps, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
-import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathHolders, pathOverlap, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
@@ -53,7 +53,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
     const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge'].includes(key)) { opts[key] = true; continue; }
+    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short'].includes(key)) { opts[key] = true; continue; }
     const value = argv[++i];
     if (value === undefined) throw new Error(`${a} needs a value`);
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
@@ -504,6 +504,134 @@ const optimisation = {
   },
 };
 
+// --- brief: the read-only state a new coordination session needs ---
+
+// The task stages `next` answers for, in the order the derived stage lists them.
+const NEXT_STAGES = ['READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE'];
+const ids = (list) => (list.length ? list.join(', ') : 'none');
+
+// The one next action of a task, from its stage and derived state (acceptance point #2).
+function nextAction(model, t, d) {
+  const id = t.id;
+  if (d.condition === 'PAUSED') return 'paused: resume needs the PO, owner or a delegated human';
+  // A parent's stage follows its children and has no gates of its own; its action is to follow them.
+  if (model.children.has(id)) return `parent: follow ${model.children.get(id).join(', ')}`;
+  if (d.stage === 'READY') {
+    const dependency = d.gates.find((g) => g.into === 'IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency'));
+    return dependency ? `waits: ${dependency}` : `claim: hb task claim ${id} --as <you>`;
+  }
+  if (d.stage === 'IMPLEMENTING') {
+    return d.claim ? `run: hb run harness-task --task ${id} --as ${d.claim.actor.id}` : `claim: hb task claim ${id} --as <you> (finished work kept)`;
+  }
+  if (d.stage === 'REVIEW') {
+    if (d.open.code.length) return `adjudicate: hb run harness-adjudicate --task ${id} --subject code --as <coordinator>`;
+    return `review: ${d.gates.find((g) => g.into === 'VERIFY')?.reasons[0] ?? 'review the task branch'}`;
+  }
+  if (d.stage === 'VERIFY') return `verify: integrate into ${t.meta.integration || 'main'} and record verify`;
+  return `accept: ${t.meta.owner} runs hb task accept ${id} or reject`;
+}
+
+// The READY tasks a coordinator may claim, in ordinal order, with the claim rules that need no actor.
+function claimable(model) {
+  const out = [];
+  for (const t of byOrdinal(model)) {
+    if (model.children.has(t.id)) continue;
+    const d = model.derived(t.id);
+    if (d.stage !== 'READY' || d.claim || d.condition === 'PAUSED') continue;
+    if (d.gates.find((g) => g.into === 'IMPLEMENTING')?.reasons.some((r) => r.startsWith('dependency'))) continue;
+    out.push(t);
+  }
+  return out;
+}
+
+// What to claim, run in parallel and refine next (acceptance point #3).
+function briefPlan(model) {
+  const settings = parallelSettings(model.hb);
+  const candidates = claimable(model);
+  const holders = pathHolders(model);
+  const parallel = [], picked = [];
+  for (const t of candidates) {
+    const paths = t.meta.paths ?? [];
+    if ([...holders, ...picked].some((h) => pathOverlap(paths, h.paths ?? [], settings.exclusive).blocking.length)) continue;
+    parallel.push(t.id);
+    picked.push({ paths });
+  }
+  const refine = byOrdinal(model).filter((t) => model.derived(t.id).stage === 'REFINING').map((t) => t.id).slice(0, 5);
+  return { claim: candidates.map((t) => t.id).slice(0, 5), parallel, refine };
+}
+
+function briefDecisions(model, ordered) {
+  const out = [];
+  for (const t of ordered) {
+    const d = model.derived(t.id);
+    if (d.stage === 'DONE') continue;
+    for (const q of openQuestions(t)) if (q.text.startsWith('material: owner:')) out.push({ task: t.id, kind: 'owner-question', text: q.text });
+    if (d.stage === 'REFINING') {
+      const gate = d.gates.find((g) => g.into === 'READY');
+      if (gate && !gate.ok && gate.reasons.length === 1 && gate.reasons[0] === 'no PO approval for the current version') {
+        out.push({ task: t.id, kind: 'po-approval', text: 'no PO approval for the current version' });
+      }
+    }
+    if (d.stage === 'ACCEPTANCE') out.push({ task: t.id, kind: 'acceptance', text: `${t.meta.owner} accepts or rejects` });
+  }
+  return out;
+}
+
+// Every receipt, in ledger order.
+function receiptsInOrder(model) {
+  return [...model.receipts.entries()].flatMap(([task, list]) => list.map((r) => ({ task, r })))
+    .sort((a, b) => a.r.order - b.r.order || (a.r.file < b.r.file ? -1 : a.r.file > b.r.file ? 1 : 0));
+}
+
+// The full brief of the backlog: the JSON of acceptance point #1, its text and its short form.
+export function briefOf(model) {
+  const ordered = byOrdinal(model);
+  const stages = Object.fromEntries(STATUSES.map((s) => [s, 0]));
+  for (const t of ordered) stages[model.derived(t.id).stage] += 1;
+  const claims = ordered.flatMap((t) => {
+    const c = pathClaim(model, t.id);
+    if (!c) return [];
+    const lease = model.lease(t.id);
+    return [{ task: t.id, actor: c.actor, branch: c.branch, paths: c.paths, since: c.at,
+      lastActivity: lease?.lastActivity ?? null, expires: lease?.expires ?? null, expired: lease?.expired ?? false, legacy: c.legacy }];
+  });
+  const next = ordered.flatMap((t) => {
+    const d = model.derived(t.id);
+    return NEXT_STAGES.includes(d.stage) ? [{ id: t.id, stage: d.stage, action: nextAction(model, t, d) }] : [];
+  });
+  const plan = briefPlan(model);
+  const decisions = briefDecisions(model, ordered);
+  const rows = receiptsInOrder(model);
+  const delegations = rows.filter(({ r }) => r.type === 'delegation')
+    .map(({ r }) => ({ role: r.role ?? null, delegate: r.delegate ?? null, scope: r.scope ?? null, actor: r.actor?.id ?? null, at: r.at ?? null }));
+  const runs = rows.filter(({ r }) => r.run !== undefined)
+    .map(({ task, r }) => ({ run: r.run, task: r.task ?? task, type: r.type, verdict: r.verdict ?? null, head: r.head ?? null }));
+
+  const stagesShown = Object.entries(stages).filter(([, n]) => n > 0).map(([s, n]) => `${s} ${n}`);
+  const planCount = new Set([...plan.claim, ...plan.parallel, ...plan.refine]).size;
+  const planText = `claim ${ids(plan.claim)}; parallel ${ids(plan.parallel)}; refine ${ids(plan.refine)}`;
+  const shortLine = (part, entries, count = entries.length) => `${part}: ${count}${count ? ` — ${entries.slice(0, 3).join('; ')}` : ''}`;
+  const text = [
+    'backlog', `  ledger ${String(model.commit).slice(0, 12)}`,
+    'stages', ...(stagesShown.length ? stagesShown.map((s) => `  ${s}`) : ['  none']),
+    'claims', ...(claims.length ? claims.map((c) => `  ${c.task} ${c.actor.id} since ${c.since}${c.expired ? ' EXPIRED' : ''} last ${c.lastActivity ?? '-'} ${c.branch ?? ''}`) : ['  none']),
+    'next', ...(next.length ? next.map((n) => `  ${n.id} ${n.stage} ${n.action}`) : ['  none']),
+    'plan', `  claim ${ids(plan.claim)}`, `  parallel ${ids(plan.parallel)}`, `  refine ${ids(plan.refine)}`,
+    'decisions', ...(decisions.length ? decisions.map((d) => `  ${d.task} ${d.kind}: ${d.text}`) : ['  none']),
+    'delegations', ...(delegations.length ? delegations.map((d) => `  ${d.role} ${d.delegate} scope ${d.scope} by ${d.actor} at ${d.at}`) : ['  none']),
+  ].join('\n');
+  const short = [
+    'backlog',
+    shortLine('stages', stagesShown),
+    shortLine('next', next.map((n) => `${n.id} ${n.action}`)),
+    `plan: ${planCount}${planCount ? ` — ${planText}` : ''}`,
+    shortLine('decisions', decisions.map((d) => `${d.task} ${d.kind}`)),
+    shortLine('claims', claims.map((c) => `${c.task} ${c.actor.id}${c.expired ? ' EXPIRED' : ''}`)),
+    shortLine('delegations', delegations.map((d) => `${d.delegate} ${d.scope}`)),
+  ].join('\n');
+  return { ledger: model.commit, now: model.now, stages, claims, next, plan, decisions, delegations, runs, text, short };
+}
+
 // --- commands ---
 
 const commands = {
@@ -923,11 +1051,18 @@ const commands = {
         } catch (e) { if (!e.refusal) throw e; refused.set(t.id, e.message); }
       }
       const lines = passedOver(model, actor, settings.exclusive, { refused }).map((l) => l.reason);
-      throw plain(`no task is available for this actor\n${lines.join('\n') || 'no unfinished task'}`);
+      throw Object.assign(plain(`no task is available for this actor\n${lines.join('\n') || 'no unfinished task'}`), { refusal: true });
     });
     restartNote(`hb/task/${res.result}`, restart);
     sharedNotes(res.result, shared);
     print(opts, { id: res.result, ledger: res.commit }, `${actor.id} claimed ${res.result}`);
+  },
+
+  // Read only: the current state of the backlog and the next step of every task, for a new session.
+  brief(opts) {
+    const result = briefOf(load(opts));
+    if (opts.json) print(opts, result, result.text);
+    else out('stdout', `${opts.short ? result.short : result.text}\n`);
   },
 
   // Backlog-wide settings in the ledger's hb.json. Only a person may change them: parallel.max governs spend.
@@ -1386,6 +1521,8 @@ const HELP = `usage: task.mjs <command> [args]
   improvement --title T --body FILE --cause C [--run IDS] [--judge]
                                        file an improvement IDEA unless one with that cause or title is open
   list | show <id> | status <id>       read; add --json for deterministic output, --now <iso>, --ref <ref>
+  brief [--json] [--short] [--no-fetch] [--now ISO]
+                                       read only: current state and the next step of every task
   groom [<id>] | who | history [--actor A] [--task T] | verify
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
   report [--json] [--since <iso>] [--now <iso>]
@@ -1440,6 +1577,8 @@ function fail(e) {
   if (e.dryRun) return;
   // A plain message is printed as it is: next's answer starts with its own words.
   out('stderr', e.plain ? `${e.message}\n` : `task: ${e.message}\n`);
+  // A refused claim or next points the actor at the state a session reads first; other refusals stay as they were.
+  if (e.refusal && ((call.cmd === 'claim' && /(?: is not READY:| is claimed by | paths overlap )/.test(e.message)) || (call.cmd === 'next' && e.message.startsWith('no task is available')))) out('stderr', 'task: hb brief shows the current claims, runs and next steps\n');
   call.status = e.contention ? 75 : 1;
 }
 

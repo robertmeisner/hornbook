@@ -924,6 +924,8 @@ export function reviewProblems(nodes, reviews, events, runId) {
   const done = nodes.filter((n) => /^review-r\d+$/.test(n.nodeId) && n.state === 'completed');
   const problems = [];
   if (done.length !== reviews.length) problems.push(`review mismatch: ${reviews.length} review file(s) for ${done.length} completed review node(s)`);
+  if (reviews.some((r) => !r || typeof r !== 'object')) problems.push('review mismatch: invalid review file');
+  reviews = reviews.filter((r) => r && typeof r === 'object');
   if (new Set(reviews.map((r) => r.n)).size !== reviews.length) problems.push('review mismatch: duplicate review files');
   for (const r of reviews) {
     const node = done.find((n) => n.nodeId === `review-r${r.n}`);

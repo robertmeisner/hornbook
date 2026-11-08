@@ -23,6 +23,7 @@ test('scenario contract maps distinct tasks and evidence', () => {
     assert.match(s.allowedLedger, new RegExp(`Only the task record and receipts for ${s.task}.*Reject other task`));
     for (const rule of [s.evidenceRules.paths.evidence, s.evidenceRules.paths.pass]) {
       assert.match(rule, /hb\/backlog is exempt from the task branch restriction and may advance only for the task record and receipts permitted by allowedLedger/);
+      assert.match(rule, /compare the pre-arm and post-arm task branch trees against allowedPaths/);
       assert.match(rule, /unrelated branch changes are forbidden/);
     }
   }
@@ -94,9 +95,16 @@ const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
 if (args.length !== 5 || args[0] !== 'validate' || args[1] !== 'workflows' || args[2] !== 'echo' || args[3] !== '--cwd') process.exit(1);
 const source = fs.readFileSync(args[4] + '/.archon/workflows/harness/echo/echo.yaml', 'utf8');
-const match = source.match(/^name: ([a-z][a-z0-9-]*)\\ndescription: ([^\\n]+)\\nprovider: (claude|codex)\\nnodes:\\n  - id: ([a-z][a-z0-9-]*) # hb:gate\\n    bash: \\|\\n((?:      [^\\n]+\\n)+)$/);
-if (!match || match[1] !== args[2]) process.exit(1);
-const command = match[5].replace(/^      /gm, '');
+// shortcut: accept only this fixture's simple YAML subset; use a full parser for broader workflow forms.
+const lines = source.split('\\n');
+const name = lines[0]?.match(/^name: ([a-z][a-z0-9-]*)$/)?.[1];
+const description = lines[1]?.match(/^description: ([A-Za-z][A-Za-z0-9 .-]*)$/)?.[1];
+const provider = lines[2]?.match(/^provider: (claude|codex)$/)?.[1];
+const node = lines[4]?.match(/^  - id: ([a-z][a-z0-9-]*) # hb:gate$/)?.[1];
+if (name !== args[2] || !description || !provider || lines[3] !== 'nodes:' || !node || lines[5] !== '    bash: |' || lines.at(-1) !== '') process.exit(1);
+const body = lines.slice(6, -1);
+if (!body.length || body.some(line => !/^      [^\\x00-\\x1f]+$/.test(line))) process.exit(1);
+const command = body.map(line => line.slice(6)).join('\\n');
 const check = spawnSync('bash', ['-n'], { input: command, windowsHide: true });
 process.exit(check.status === 0 ? 0 : 1);
 `, { mode: 0o755 });
@@ -105,11 +113,18 @@ process.exit(check.status === 0 ? 0 : 1);
   release.tools = { ...release.tools, archon: { version: 'trial', bin: { [`${process.platform}-${process.arch}`]: 'archon' } } };
   fs.writeFileSync(releaseFile, JSON.stringify(release));
   const previous = Object.fromEntries(['TMPDIR', 'TEMP', 'TMP'].map(key => [key, process.env[key]]));
-  let validation, rejected, rejectedShell;
+  let validation, rejected, rejectedShell, rejectedYaml;
   try {
     Object.assign(process.env, { TMPDIR: dir, TEMP: dir, TMP: dir });
     validation = validateRelease(built.dir);
     const validSource = fs.readFileSync(workflow, 'utf8');
+    fs.writeFileSync(workflow, validSource.replace('provider: {{provider}}', 'provider: ['));
+    const malformed = await buildRelease(dir, { outDir: path.join(dir, 'malformed') });
+    const malformedReleaseFile = path.join(malformed.dir, 'release.json');
+    const malformedRelease = JSON.parse(fs.readFileSync(malformedReleaseFile, 'utf8'));
+    malformedRelease.tools = release.tools;
+    fs.writeFileSync(malformedReleaseFile, JSON.stringify(malformedRelease));
+    rejectedYaml = validateRelease(malformed.dir);
     fs.writeFileSync(workflow, validSource.replace('    bash: |', '    broken: |'));
     const invalid = await buildRelease(dir, { outDir: path.join(dir, 'invalid') });
     const invalidReleaseFile = path.join(invalid.dir, 'release.json');
@@ -130,8 +145,14 @@ process.exit(check.status === 0 ? 0 : 1);
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   }
+  const probe = path.join(dir, 'malformed-description/.archon/workflows/harness/echo');
+  fs.mkdirSync(probe, { recursive: true });
+  const renderedSource = fs.readFileSync(path.join(built.dir, 'archon/harness/echo/echo.yaml'), 'utf8');
+  fs.writeFileSync(path.join(probe, 'echo.yaml'), renderedSource.replace('description: Echo a message.', 'description: ['));
+  assert.equal(spawnSync(stub, ['validate', 'workflows', 'echo', '--cwd', path.join(dir, 'malformed-description')], { windowsHide: true }).status, 1);
   assert.equal(validation.ok, true, JSON.stringify(validation.results));
   assert.ok(rejected.results.some(r => r.name === 'archon validate echo' && !r.ok), JSON.stringify(rejected.results));
+  assert.ok(rejectedYaml.results.some(r => r.name === 'archon validate echo' && !r.ok), JSON.stringify(rejectedYaml.results));
   assert.ok(rejectedShell.results.some(r => r.name === 'archon validate echo' && !r.ok), JSON.stringify(rejectedShell.results));
   assert.deepEqual(validation.results.filter(r => r.name.startsWith('archon validate')), [{ name: 'archon validate echo', ok: true, detail: '' }]);
   const lock = JSON.parse(fs.readFileSync('harness.lock.json', 'utf8')).components.archon;

@@ -14,7 +14,7 @@ export function refused(line) {
   const text = line.replace(/<(secret|email)>/g, '<literal-$1>');
   const starts = [0, ...[...text.matchAll(/[\\/]/g)].map((m) => m.index + 1)];
   const sensitive = starts.some((start) => /<(?:secret|email)>/.test(scrub(text.slice(start))));
-  return sensitive || /(?:\b[A-Za-z]:[\\/](?!\.\.\.(?:[\\/]|$|[\s`]))[^\s'"`<>|\\/]+|\\\\[^\s\\]+\\[^\s\\]+|(?<!(?<![A-Za-z0-9+./-])[A-Za-z][A-Za-z0-9+.-]*:)(?<![^\s'"`(=<>|;&:])\/\/[^\s/'"`]+\/[^\s/'"`]+|(?<![\w./~-])(?:\/Users\/|\/home\/|\/c\/Users\/)[^\s/]+)/i.test(line);
+  return sensitive || /\bfile:\/\/(?:localhost)?\/(?:home|Users|c\/Users)\/[^\s/]+/i.test(line) || /(?:\b[A-Za-z]:[\\/](?!\.\.\.(?:[\\/]|$|[\s`]))[^\s'"`<>|\\/]+|\\\\[^\s\\]+\\[^\s\\]+|(?<!(?<![A-Za-z0-9+./-])[A-Za-z][A-Za-z0-9+.-]*:)(?<![^\s'"`(=<>|;&:])\/\/[^\s/'"`]+\/[^\s/'"`]+|(?<![\w./~-])(?:\/Users\/|\/home\/|\/c\/Users\/)[^\s/]+)/i.test(line);
 }
 
 export function documents(repo, ref, files, now) {

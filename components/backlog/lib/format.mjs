@@ -240,18 +240,27 @@ export function stamp(at) {
 const numbered = (items) => items.map((i, n) => `${n + 1}. ${i.text}`).join('\n');
 // Section key -> label in the run message, in message order.
 const RUN_BLOCKS = [['description', 'Outcome'], ['scope', 'Scope'], ['excluded', 'Excluded'], ['acceptance', 'Acceptance criteria'], ['dod', 'Definition of done'], ['plan', 'Plan']];
-const runBlocks = (sections) => RUN_BLOCKS.map(([key, label]) => ({ key, text: `${label}:\n${SECTIONS[key].list ? numbered(sections[key]) : sections[key]}` }));
+const runBlocks = (sections, meta = {}) => {
+  const blocks = RUN_BLOCKS.map(([key, label]) => ({ name: SECTIONS[key].title, text: `${label}:\n${SECTIONS[key].list ? numbered(sections[key]) : sections[key]}` }));
+  const paths = Array.isArray(meta.paths) && meta.paths.length ? `\n${meta.paths.map((p) => `- ${p}`).join('\n')}` : ' none';
+  const dependencies = Array.isArray(meta.dependencies) && meta.dependencies.length ? meta.dependencies.join(', ') : 'none';
+  blocks.push(
+    { name: 'Paths', text: `Paths (the only files and folders this task may change):${paths}` },
+    { name: 'Permissions', text: `Permissions (what this task may do beyond editing its paths and running the project's checks): ${typeof meta.permissions === 'string' && meta.permissions || 'none'}` },
+    { name: 'Environment', text: `Environment (where the acceptance checks run): ${typeof meta.environment === 'string' && meta.environment || 'none'}` },
+    { name: 'Dependencies', text: `Dependencies (tasks this one builds on): ${dependencies}` });
+  return blocks;
+};
 
 // The message hb run hands a workflow for a backlog task: its normative content, the batch baseline and the review range
 // (origin/<integration>...HEAD: the task's own change since its merge base with the integration branch).
-// The Integration line names the branch a bash node's gate reads its own changes against (DH-55); the Paths block lists the
-// task's declared paths after Excluded, one per line, or (none).
-export function runMessage({ id, version, title, sections }, { batchBaseline, integration, paths, notes } = {}) {
-  const pathsBlock = `Paths:\n${Array.isArray(paths) && paths.length ? paths.join('\n') : '(none)'}`;
-  const blocks = runBlocks(sections).flatMap((b) => (b.key === 'excluded' ? [b.text, pathsBlock] : [b.text]));
+// The Integration line identifies the branch used by the gate; the Paths block follows Excluded.
+export function runMessage({ id, version, title, sections, meta, paths: taskPaths }, { batchBaseline, integration, paths = taskPaths ?? meta?.paths, notes } = {}) {
+  const blocks = runBlocks(sections, meta);
+  blocks.splice(3, 0, { name: 'Paths', text: `Paths:\n${Array.isArray(paths) && paths.length ? paths.join('\n') : '(none)'}` });
   return [`Backlog task ${id} (version ${version.slice(0, 12)}): ${title}`,
     `Batch baseline: ${batchBaseline}\nIntegration: ${integration}\nReview range: origin/${integration}...HEAD`,
-    ...blocks, notes ? `Coordinator notes: ${notes}` : ''].filter(Boolean).join('\n\n');
+    ...blocks.map((b) => b.text), notes ? `Coordinator notes: ${notes}` : ''].filter(Boolean).join('\n\n');
 }
 
 // The run-text budget from the ledger's hb.json, 20000 when it names none.
@@ -277,8 +286,8 @@ export function taskSize(task, hb = {}) {
   const budget = runBudget(hb);
   const integration = (task.integration ?? task.meta?.integration) || 'main';
   const listed = task.paths ?? task.meta?.paths;
-  const chars = runMessage(task, { batchBaseline: '0'.repeat(40), integration, paths: listed }).length;
-  const largest = runBlocks(task.sections).map((b) => ({ section: SECTIONS[b.key].title, chars: b.text.length }))
+  const chars = runMessage(task, { batchBaseline: '0'.repeat(40), integration }).length;
+  const largest = runBlocks(task.sections, task.meta).map((b) => ({ section: b.name, chars: b.text.length }))
     .sort((a, b) => b.chars - a.chars).slice(0, 3);
   const criteria = task.sections.acceptance.length;
   const steps = task.sections.plan.split('\n').filter((l) => PLAN_STEP.test(l)).length;

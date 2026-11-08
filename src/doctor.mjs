@@ -70,7 +70,6 @@ function codexTrusted(project, env = process.env) {
 // Reconcile the local receipt with the project file before reporting the hook.
 export function codexHookStatus(project, entries, env = process.env, home = userHome(env)) {
   const commands = entries.filter((e) => e.kind === 'codex-hook' && typeof e.command === 'string').map((e) => e.command);
-  if (!commands.length) return 'no hook';
   let data;
   const invalidMcpNumber = Symbol('invalid MCP number');
   try {

@@ -14,6 +14,7 @@ test('the receipt must match a readable Bash command in the project hook file', 
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, '{');
   assert.equal(codexHookStatus(project, entries), 'hook state unknown');
+  assert.equal(codexHookStatus(project, []), 'hook state unknown');
   const write = (matcher, command) => fs.writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ matcher, hooks: [{ type: 'command', command }] }] } }));
   write('Bash', 'old');
   assert.equal(codexHookStatus(project, entries), 'no hook');

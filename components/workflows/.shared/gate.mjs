@@ -251,7 +251,7 @@ function literalTargets(from, value, files) {
 
 // The files a JavaScript or TypeScript file names: relative specifiers in import, export and require, then string literals.
 const SPECIFIER = /\b(?:from|import|require)(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))*\(?(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))*(['"`])(\.\.?\/[^'"`\n]*)\1/g;
-const LITERAL = /'([^'\n]*)'|"([^"\n]*)"|`([^`\n]*)`/g;
+const LITERAL = /'((?:\\[^\n]|[^'\\\n])*)'|"((?:\\[^\n]|[^"\\\n])*)"|`((?:\\[^\n]|[^`\\\n])*)`/g;
 function namedBy(file, text, files) {
   const out = new Set();
   for (const m of text.matchAll(SPECIFIER)) {

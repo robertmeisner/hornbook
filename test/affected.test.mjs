@@ -357,6 +357,18 @@ test('quoted changed paths fall back safely for tracked and untracked files', ()
   }
 });
 
+test('an escaped quote before a file literal does not hide a reaching test', () => {
+  const r = makeRepo();
+  r.write('test/escaped.test.mjs', String.raw`const label = "hello \" world"; const file = "src/lib.mjs";`);
+  r.git('add', 'test/escaped.test.mjs');
+  r.git('commit', '-qm', 'add reaching test');
+  r.git('update-ref', 'refs/remotes/origin/main', r.git('rev-parse', 'HEAD'));
+  task(r, { 'src/lib.mjs': 'export const v = 2;\n' });
+  const res = r.checks(['implement', '--affected']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(r.entries()[0].tests, ['test/a.test.mjs', 'test/d.test.mjs', 'test/escaped.test.mjs', 'test/f.test.mjs']);
+});
+
 test('a dynamic import written with a template literal that has no interpolation names its file', () => {
   const r = makeRepo();
   r.write('src/only.mjs', 'export const q = 1;\n');

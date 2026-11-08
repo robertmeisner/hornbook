@@ -184,3 +184,12 @@ test('offline run and receipt records retain only allowlisted facts and link ses
   for (const entry of [...row.runs, ...row.receipts]) assert.ok(!fs.readFileSync(path.join(output, entry.path), 'utf8').includes('private'));
   assert.ok(row.reasons.includes('unverified free-form record content omitted'));
 });
+
+test('an incomplete parent snapshot cannot establish that the parent is unchanged', () => {
+  const output = path.join(TEST_TMP, 'incomplete-parent');
+  const snapshot = { files: [], branches: [], ledger: [], index: 'unretained index', diff: '' };
+  const snapshots = Object.fromEntries(['sandbox_before', 'sandbox_after', 'parent_before', 'parent_after'].map(key => [key, snapshot]));
+  const row = runOfflineTrial({ output, scenarios: ['refine'], arms: ['claude'], maxUsd: 1, maxTurns: 2 }, { version: 3, scenarios: [{ id: 'refine' }] }, { rows: { 'refine:claude': { snapshots, actions: [] } } }).rows[0];
+  assert.equal(row.parent_changed, null);
+  assert.ok(row.reasons.includes('parent snapshot incomplete'));
+});

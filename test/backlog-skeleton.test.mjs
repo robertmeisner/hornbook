@@ -204,6 +204,13 @@ describe('markerGaps', () => {
     assert.deepEqual(markerGaps(inner), []);
   });
 
+  test('a BEGIN inside Description does not hide a missing Scope BEGIN', () => {
+    const D = 'SECTION:DESCRIPTION';
+    const inner = without(full, begin(S)).replace(`${begin(D)}\n`, `${begin(D)}\n${begin(S)}\n`);
+    assert.equal(parseTask(inner).sections.description, begin(S));
+    assert.deepEqual(markerGaps(inner), [{ title: 'Scope', missing: [begin(S)] }]);
+  });
+
   test('a heading and its complete marker pair inside Description are content', () => {
     const D = 'SECTION:DESCRIPTION';
     const inner = full.replace(`${begin(D)}\n`, `${begin(D)}\n## Scope\n${begin(S)}\n${end(S)}\n`);

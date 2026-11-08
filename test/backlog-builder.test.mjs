@@ -409,10 +409,15 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
   assert.equal(batch.snapshots.length, 2);
   assert.equal(batch.proposal.expectVersion, 'v0');
   assert.equal(buildBatch({ ...record, status: 'failed' }, { actor: 'claude:coord', artifacts: art, status: {} }).batch.proposal, undefined, 'a run that did not settle keeps the evidence but changes no task');
-  const reviewNodes = [{ nodeId: 'review-r1', state: 'completed', outputPreview: '{"verdict":"changes","findings":[]}' }, { nodeId: 'review-r2', state: 'completed', outputPreview: '{"verdict":"approve","findings":[]}' }];
-  assert.deepEqual(reviewProblems(reviewNodes, [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }]), []);
-  assert.match(reviewProblems(reviewNodes, [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }, { n: 3, verdict: 'approve' }]).join(), /3 review file\(s\) for 2/);
-  assert.match(reviewProblems(reviewNodes, [{ n: 1, verdict: 'approve' }, { n: 2, verdict: 'approve' }]).join(), /did not output/);
+  const reviewNodes = [{ nodeId: 'review-r1', state: 'completed' }, { nodeId: 'review-r2', state: 'completed' }];
+  const events = reviewNodes.map((n, i) => ({ workflow_run_id: 'run1', event_type: 'node_completed', step_name: n.nodeId, data: { node_output: JSON.stringify({ findings: 'x'.repeat(300), verdict: i ? 'approve' : 'changes' }) } }));
+  const reviews = [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }];
+  assert.deepEqual(reviewProblems(reviewNodes, reviews, events, 'run1'), []);
+  assert.match(reviewProblems(reviewNodes, [...reviews, { n: 3, verdict: 'approve' }], events, 'run1').join(), /3 review file\(s\) for 2/);
+  assert.match(reviewProblems(reviewNodes, [{ n: 1, verdict: 'approve' }, reviews[1]], events, 'run1').join(), /did not output/);
+  for (const invalid of [undefined, [], [...events, events[0]], [{ ...events[0], data: { node_output: '{' } }, events[1]], [{ ...events[0], data: { node_output: events[0].data.node_output, node_output_truncated: true } }, events[1]]]) {
+    assert.match(reviewProblems(reviewNodes, reviews, invalid, 'run1').join(), /review unconfirmed/);
+  }
 });
 
 test('hb upgrade: up to date, a failed validation activates nothing, a passing one activates and keeps rollback', async () => {

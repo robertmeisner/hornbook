@@ -40,6 +40,7 @@ function runHung() {
 test('suiteArgs: every build gets the per-test limit right after --test', () => {
   assert.deepEqual(suiteArgs({ cores: 20, active: 1 }), ['--test', LIMIT, 'test/**/*.test.mjs']);
   assert.deepEqual(suiteArgs({ cores: 20, active: 4 }), ['--test', LIMIT, '--test-concurrency=5', 'test/**/*.test.mjs']);
+  assert.deepEqual(suiteArgs({ cores: 20, active: 1, timeoutMs: 500 }), ['--test', '--test-timeout=500', 'test/**/*.test.mjs']);
 });
 
 test('a test that never settles fails at its limit, and the next test in its file still runs', async () => {

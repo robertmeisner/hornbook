@@ -5,7 +5,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.52 57b2ac46c8ada0055d97e74d5835cc3c349e6fdc1e6bf1202bf6c05209655ce6
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.53 3f17ac8870d24019bc5b4442204ddab565d95e31fde33010c233d14ef24e0005
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-selftest selftest
 
   - id: required-check # hb:gate
@@ -43,4 +43,4 @@ nodes:
     depends_on: [verdict-gate]
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.52 57b2ac46c8ada0055d97e74d5835cc3c349e6fdc1e6bf1202bf6c05209655ce6
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.53 3f17ac8870d24019bc5b4442204ddab565d95e31fde33010c233d14ef24e0005

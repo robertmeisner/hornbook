@@ -786,13 +786,15 @@ async function jevAdjudicate(outDir) {
   try { await jevStep(outDir); } finally { release(); }
 }
 
+const IMPLEMENT_TRIES = 5; // harness-task.yaml implement max_iterations
+
 function implementComplete(outDir, final = false) {
   const file = path.join(outDir, 'implement-status.json');
   const saved = path.join(outDir, 'implement-diagnostic.json');
   if (final) {
     if (!fs.existsSync(saved)) die('implement status was not evaluated');
     const result = readJson(saved);
-    if (!result.ok) die(`implement incomplete after 3 tries: ${result.message}`);
+    if (!result.ok) die(`implement incomplete after ${IMPLEMENT_TRIES} tries: ${result.message}`);
     return;
   }
   let status, message;
@@ -804,7 +806,9 @@ function implementComplete(outDir, final = false) {
     const remaining = status.remaining.filter((x) => typeof x === 'string' && x.trim());
     if (remaining.length) message += `; remaining: ${remaining.join('; ')}`;
   }
-  if (!message && !status.complete) message = status.remaining.join('; ');
+  // Items only the coordinator can provide at integration (verify: ...) do not keep the work incomplete.
+  const open = status && Array.isArray(status.remaining) ? status.remaining.filter((x) => typeof x === 'string' && x.trim() && !/^s*verify:/i.test(x)) : [];
+  if (!message && !status.complete && open.length) message = open.join('; ');
   writeJson(saved, { ok: !message, message: message || 'complete' });
   if (message) die(message);
 }

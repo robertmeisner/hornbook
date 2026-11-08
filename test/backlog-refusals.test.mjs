@@ -149,8 +149,8 @@ describe('backlog refusals', () => {
 
   test('a claim refused for the implementer or for agents names its task', () => {
     const { project } = ro;
-    assert.equal(refused(project, ['claim', 'DH-6'], { as: 'human:robert' }), 'task: DH-6: human:robert does not match implementer codex:w9\ntask: hb brief shows the current claims, runs and next steps\n');
-    assert.equal(refused(project, ['claim', 'DH-10'], { as: 'human:robert' }), 'task: DH-10: this task is for agents\ntask: hb brief shows the current claims, runs and next steps\n');
+    assert.equal(refused(project, ['claim', 'DH-6'], { as: 'human:robert' }), 'task: DH-6: human:robert does not match implementer codex:w9\n');
+    assert.equal(refused(project, ['claim', 'DH-10'], { as: 'human:robert' }), 'task: DH-10: this task is for agents\n');
   });
 
   test('a PO decline is recorded whatever the requirements state; a later approval, once they are met, makes the task READY', () => {

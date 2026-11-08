@@ -21,7 +21,8 @@ fs.appendFileSync(at('argv.jsonl'), `${JSON.stringify(args)}\n`);
 const db = readState('db.json', { n: 0, runs: [], details: {} });
 const [sub, ...rest] = args;
 
-if (sub === 'runs') out({ runs: db.runs });
+if (path.basename(process.argv[1] ?? '') === 'project' && sub === 'list') out({ projects: [] });
+else if (sub === 'runs') out({ runs: db.runs });
 else if (sub === 'status') out({ runs: [] });
 else if (sub === 'get') out(db.details[rest[0]]);
 else if (sub === 'run') {
@@ -69,7 +70,7 @@ else if (sub === 'run') {
     const userMessage = mode === 'message' ? `${message} x` : message;
     db.runs.push({ id, workflow_name: name, status, user_message: userMessage });
     db.details[id] = {
-      id, workflow_name: name, status, user_message: userMessage, working_path: wt,
+      id, workflow_name: name, status, user_message: userMessage, working_path: wt, checkout_baseline: { commit: target },
       transcript_path: `${STATE.replaceAll('\\', '/')}/arch/logs/${id}.jsonl`,
       nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state })),
     };

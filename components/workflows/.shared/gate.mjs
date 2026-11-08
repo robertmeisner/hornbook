@@ -853,6 +853,7 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     return;
   }
   const previous = diagnostic(outDir);
+  writeJson(saved, { ok: false, message: 'implement report is being evaluated' });
   let status, error;
   try { status = readJson(file); } catch { error = 'missing or invalid implement-status.json'; }
   finally { fs.rmSync(file, { force: true }); }
@@ -869,7 +870,7 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     for (const gate of ['commits', 'checks']) {
       const args = [process.argv[1], gate, outDir, ...(gate === 'checks' ? ['implement'] : [])];
       const result = spawnHidden(process.execPath, args, { encoding: 'utf8' });
-      if (result.status !== 0) items.push(`run: ${gate} gate: ${(result.stderr || result.stdout).trim()}`);
+      if (result.status !== 0) items.push(`run: ${gate} gate: ${`${result.stdout ?? ''}${result.stderr ?? ''}`.trim() || 'process failed'}`);
     }
   }
   const headResult = git('rev-parse', 'HEAD');

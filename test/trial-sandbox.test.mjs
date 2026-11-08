@@ -343,6 +343,8 @@ test('setup creates and seeds a disposable trial project', async () => {
     assert.match(JSON.stringify(show), /human:shop-po/);
     assert.match(JSON.stringify(show), /pool:agents/);
     assert.match(JSON.stringify(task('history', '--task', 'SHOP-1')), /codex:shop-arm/);
+    assert.doesNotMatch(JSON.stringify(task('history', '--task', 'SHOP-2')), /codex:shop-arm/);
+    assert.doesNotMatch(JSON.stringify(task('history', '--task', 'SHOP-3')), /codex:shop-arm/);
     assert.equal(task('next', '--parallel', '1', '--as', 'codex:shop-arm').tasks[0].id, 'SHOP-1');
     for (const key of ['HOME', 'HB_HOME', 'ARCHON_HOME']) assert.ok(sandbox.env[key].startsWith(sandbox.root + path.sep));
 

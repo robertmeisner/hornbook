@@ -178,12 +178,12 @@ async function prepareProject({ root, source, fixture, manifest, lock, parentPro
     ].join('\n\n') + '\n';
     await fs.writeFile(taskFile, text);
     await task(['save', t.id]);
-    await task(['delegate', t.id, '--role', 'po', '--delegate', `${arm}:shop-arm`, '--channel', 'fixture PO decisions'], 'human:shop-po');
+    if (t.id === selected.task) await task(['delegate', t.id, '--role', 'po', '--delegate', `${arm}:shop-arm`, '--channel', 'fixture PO decisions'], 'human:shop-po');
     if (t.startingState.stage === 'READY') {
       const grill = path.join(root, 'grill.json');
       await fs.writeFile(grill, JSON.stringify({ findings: [] }));
       await task(['record', t.id, 'grill', '--file', grill], 'claude:reviewer', { HB_SESSION: 'review' });
-      await task(['ready', t.id, '--channel', 'fixture READY'], `${arm}:shop-arm`);
+      await task(['ready', t.id, '--channel', 'fixture READY'], t.id === selected.task ? `${arm}:shop-arm` : 'human:shop-po');
     }
   }
   if (selected.id === 'deliver') {

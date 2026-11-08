@@ -153,7 +153,7 @@ test('a run still going is refused as run-active, retryably and without a verdic
   const run = journalFiles(p)[0].replace('.json', '');
   // Archon still reports the run as running. finishIntegrate is called directly, so the test does not wait out settle().
   const dbFile = path.join(st.state, 'db.json');
-  const setStatus = (status) => { const db = JSON.parse(fs.readFileSync(dbFile, 'utf8')); db.details[run].status = status; fs.writeFileSync(dbFile, JSON.stringify(db)); };
+  const setStatus = (status) => { const db = JSON.parse(fs.readFileSync(dbFile, 'utf8')); db.details[run].status = status; fs.writeFileSync(`${dbFile}.${process.pid}.tmp`, JSON.stringify(db)); fs.renameSync(`${dbFile}.${process.pid}.tmp`, dbFile); };
   setStatus('running');
   const finishNow = () => Promise.resolve().then(() => finishIntegrate(p.project, run, COORD));
   assert.equal(await refusal(finishNow()), 'run-active');

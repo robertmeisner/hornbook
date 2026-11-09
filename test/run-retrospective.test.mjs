@@ -612,7 +612,7 @@ test('only named task and groom messages reach task status', () => {
 });
 
 
-test('task message controls lookup and mismatched provenance cannot write receipts', () => {
+test('task message controls lookup and mismatched provenance records only a refused run', () => {
   for (const status of ['completed', 'failed', 'cancelled']) {
     const s = stage({ improvement: { retrospective: 'off' }, seed: false });
     const detail = JSON.parse(fs.readFileSync(s.detail));
@@ -625,8 +625,14 @@ test('task message controls lookup and mismatched provenance cannot write receip
       assert.notEqual(result.status, 0, result.stderr);
       assert.ok(calls(s.p).filter((args) => args[0] === 'status').every((args) => args[1] === 'DH-999'));
       assert.ok(calls(s.p).some((args) => args[0] === 'status' && args[1] === 'DH-999'));
-      assert.ok(!calls(s.p).some((args) => args[0] === 'record-batch'));
-      assert.ok(!fs.existsSync(path.join(s.artifacts, 'receipts-batch.json')));
+      assert.ok(calls(s.p).some((args) => args[0] === 'record-batch'));
+      const batch = JSON.parse(fs.readFileSync(path.join(s.artifacts, 'receipts-batch.json')));
+      assert.deepEqual(batch.receipts.map((r) => r.type), ['run']);
+      assert.equal(batch.receipts[0].task, 'DH-999');
+      assert.equal(batch.receipts[0].head, null);
+      assert.equal(batch.receipts[0].tree, null);
+      assert.equal(batch.receipts[0].delivery.outcome, 'refused');
+      assert.match(batch.receipts[0].delivery.reason, /provenance names/);
     }
   }
   const missing = stage({ improvement: { retrospective: 'off' }, stub: { status: 'missing-DH-999' }, seed: false });

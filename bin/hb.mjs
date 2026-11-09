@@ -136,8 +136,10 @@ function isoTime(flag, value) {
 }
 
 function hostForRun(id) {
-  hostRelease(project);
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('invalid run id; no host selected');
+  // The current release supplies the engine used to read the run's provenance; verify it before the first query.
+  const active = hostRelease(project);
+  releaseTools(active.release, active.dir);
   const detail = archonJson(project, ['workflow', 'get', id, '--verbose']);
   const artifacts = runArtifacts(detail, id);
   let provenance;
@@ -173,11 +175,7 @@ async function verifiedHost(bound) {
 }
 
 async function selectedHost(runId) {
-  const active = hostRelease(project);
-  if (!runId) return verifiedHost(active);
-  // The Archon reads and the run's own record use the active release's pinned tool, so its tools are proven from the
-  // lock before them; the run itself keeps the host and release recorded at its own baseline.
-  releaseTools(active.release, active.dir);
+  if (!runId) return verifiedHost(hostRelease(project));
   return verifiedHost(hostForRun(runId));
 }
 

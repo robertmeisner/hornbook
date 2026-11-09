@@ -198,6 +198,11 @@ test('checks and waits use the historical host and refuse altered provenance wit
   assert.match(badTool.stderr, /executable.*pinned asset bytes/);
   assert.equal(fs.existsSync(marker), false);
   assert.equal(fs.readFileSync(receipt, 'utf8'), 'preserved');
+  const badImport = hb('host', 'import', '--check', id, '--path', old.source);
+  assert.equal(badImport.status, 1);
+  assert.equal(fs.existsSync(marker), false, 'unverified engine must not execute');
+  assert.match(badImport.stderr, /executable.*pinned asset bytes/);
+  assert.equal(fs.readFileSync(receipt, 'utf8'), 'preserved');
   fs.writeFileSync(currentFile, JSON.stringify(current));
   const imported = hb('host', 'import', '--check', id, '--path', old.source);
   assert.equal(imported.status, 0, imported.stderr);

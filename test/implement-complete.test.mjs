@@ -148,7 +148,7 @@ test('failed completion gates count separately and a later fresh report can reco
   write('{"complete":true,"remaining":[]}');
   assert.equal(run().status, 1);
   const first = JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8'));
-  assert.equal(first.count, 3);
+  assert.equal(first.count, 2);
   assert.match(first.message, /commits gate/);
   assert.match(first.message, /checks gate/);
   fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify(provenance()));

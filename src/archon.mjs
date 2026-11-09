@@ -673,7 +673,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     return { ...finishIntegrate(project, id, actor), exitCode: code, ledgerWrites };
   }
   const ledgerWrites = ledgerChanges(project, ledgerBefore);
-  const record = await verifyAndRecord(project, id, workflow, { actor, trustedId: task, records: !!task, lock });
+  const record = await verifyAndRecord(project, id, workflow, { actor, trustedId: task, message, records: !!task, lock });
   return { ...record, exitCode: code, ledgerWrites };
   }
 }
@@ -736,7 +736,7 @@ export const finalRun = (record) => record.status === 'completed' || record.stat
 
 // The one path that verifies a finished run and records its receipts, for hb run, --check and --wait. It runs under the
 // run's record lock, so concurrent calls record once: the second one verifies and writes a batch that adds nothing.
-async function verifyAndRecord(project, runId, workflow, { actor, trustedId, records = true, digest, lock, filingExec } = {}) {
+async function verifyAndRecord(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec } = {}) {
   // Suggestions share the record lock so concurrent checks cannot file or note the same item twice.
   // The retrospective runs after release, including for confirmed adjudications but not inspections.
   const { result, record, retro, stepsError, suggestions } = await withRecordLock(project, runId, () => {
@@ -747,7 +747,7 @@ async function verifyAndRecord(project, runId, workflow, { actor, trustedId, rec
       return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record),
         suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
     }
-    const recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId);
+    const recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId, message);
     return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record),
         suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
   }, lock);
@@ -792,7 +792,7 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
   if (detail.workflow_name === INTEGRATE) return finishIntegrate(project, runId, actor, { reconcile });
   // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
   const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
-  return verifyAndRecord(project, runId, detail.workflow_name, { actor, trustedId, digest, lock, filingExec });
+  return verifyAndRecord(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec });
 }
 
 // The launch line hb run --detach wrote for a run (or for a launch), from .harness/runs.jsonl: the last one that matches.
@@ -1094,10 +1094,13 @@ export function roundProblems(nodes, artifacts, status) {
 
 // One batch of receipts from a finished run's artifacts. Pure, so it can be tested without Archon.
 // PO decisions are never taken from a run: Archon cannot tell who approved, and adjudication comes first.
-export function buildBatch(record, { actor, artifacts, status, head, tree, delivery }) {
+const batchTask = (workflow, message) => workflow === 'harness-task'
+  ? String(message ?? '').match(/^Backlog task (\S+)(?:\s|$)/)?.[1] ?? null
+  : workflow === 'harness-groom' ? String(message ?? '').trim().match(/^([A-Za-z][A-Za-z0-9]*-\d+)(?:\s|$)/)?.[1] ?? null : null;
+
+export function buildBatch(record, { actor, artifacts, status, head, tree, delivery, id = String(record.provenance.task ?? '').match(/^Backlog task (\S+)/)?.[1] ?? String(record.provenance.task ?? '').trim().split(/\s+/)[0] }) {
   const provenance = record.provenance;
-  const message = provenance.task ?? '';
-  const id = message.match(/^Backlog task (\S+)/)?.[1] ?? message.trim().split(/\s+/)[0];
+  if (!id) return { id: null, batch: null };
   const batch = { message: `Record ${record.workflow} run ${record.run.slice(0, 8)} for ${id}`, receipts: [], snapshots: [] };
   const base = { task: id, run: record.run };
   if (record.workflow === 'harness-task') {
@@ -1141,13 +1144,18 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
 }
 
 // trustedId is the task named by hb's own run message; only delivery depends on it.
-function recordRun(project, record, actor, trustedId) {
+function recordRun(project, record, actor, trustedId, message) {
   if (!actor) throw new Error('name the recording actor with --as');
   if (!['completed', 'failed', 'cancelled'].includes(record.status)) return { skipped: `run is ${record.status}; recorded nothing` };
   if (!record.artifacts || !record.provenance) return { skipped: 'run has no artifacts' };
-  const message = record.provenance.task ?? '';
-  const id = message.match(/^Backlog task (\S+)/)?.[1] ?? message.trim().split(/\s+/)[0];
+  const namedId = batchTask(record.workflow, message);
+  if (!namedId) return { skipped: `${record.workflow} records no backlog receipts` };
+  const id = namedId;
   const status = taskScript(project, ['status', id, '--json']);
+  const provenanceId = String(record.provenance.task ?? '').match(/^Backlog task (\S+)/)?.[1] ?? String(record.provenance.task ?? '').trim().split(/\s+/)[0];
+  if (record.workflow === 'harness-task' && provenanceId !== id) {
+    return { task: id, delivery: deliver(project, id, provenanceId, status, null) };
+  }
   const wt = record.workingPath;
   const reviews = readDir(path.join(record.artifacts, 'reviews'));
   let head = wt && exists(wt) ? git(wt, 'rev-parse', 'HEAD').stdout.trim() : null;
@@ -1155,7 +1163,7 @@ function recordRun(project, record, actor, trustedId) {
   if (!head && reviews.length) ({ head, tree } = readReview(path.join(record.artifacts, 'reviews', reviews.at(-1))) ?? {});
   const delivery = record.workflow === 'harness-task' && record.status === 'completed' && record.verdict === 'passed'
     ? deliver(project, trustedId, id, status, head) : undefined;
-  const { batch } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree, delivery });
+  const { batch } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree, delivery, id });
   if (!batch) return { skipped: `${record.workflow} records no backlog receipts` };
   const file = path.join(record.artifacts, 'receipts-batch.json');
   writeJsonAtomic(file, batch);

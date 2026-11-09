@@ -150,7 +150,7 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
   const script = { spend: { tokens: { source: 'unavailable', reason: 'not_applicable' } } };
   const MARKED = '# Costs\n\n<!-- hb:costs:begin -->\nold\n<!-- hb:costs:end -->\n\nhand-kept\n';
 
-  test('the run receipt keeps the first snapshot; a recheck shows the current one and rewrites no receipt; an error prints only hb: <message>', () => {
+  test('the run receipt keeps the first snapshot; a recheck rewrites no receipt; mismatched provenance refuses delivery', () => {
     const { p, hb, runCase, runReceipts, fixture } = project();
     const one = runCase({
       execution: { provenance: script, verify: spend(1000, 400, 50, 0.25), 'review-r1': spend(2000, 1500, 80, 0.5), 'final-gate': script },
@@ -207,15 +207,15 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
     assert.deepEqual(runReceipts(two.run), old);
     assert.ok(Array.isArray(JSON.parse(fs.readFileSync(path.join(two.art, 'run-record.json'), 'utf8')).tokens.nodes));
 
-    // Recording throws after the detail was read: only hb: <message>, no table, no cost-record update.
-    const before = fs.readFileSync(path.join(p, 'docs/costs.md'));
+    // The message names DH-1; mismatched provenance refuses delivery.
     const bad = runCase({ provenance: 'DH-99', execution: { verify: spend(10, 0, 1) } });
     const r4 = hb('--check', bad.run, '--as', 'claude:coord');
     assert.equal(r4.status, 1);
-    assert.equal(r4.stdout, '');
-    assert.match(r4.stderr, /^hb: task status: /);
-    assert.ok(!/Archon run total|cost record/.test(r4.stderr), r4.stderr);
-    assert.deepEqual(fs.readFileSync(path.join(p, 'docs/costs.md')), before);
+    const refused = JSON.parse(r4.stdout);
+    assert.equal(refused.recorded.task, 'DH-1');
+    assert.equal(refused.recorded.delivery.outcome, 'refused');
+    assert.match(refused.recorded.delivery.reason, /message names DH-1.*provenance names DH-99/);
+    assert.match(r4.stderr, /task branch not delivered/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(bad.art, 'run-record.json'), 'utf8')).tokens.nodes.find((n) => n.node === 'verify').input, 10);
   });
 });

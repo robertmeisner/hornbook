@@ -77,7 +77,7 @@ Every task names who does what. These are fields in the task file, filled in wit
 
 ### Where things run
 
-- **Claude Code and Codex:** the harness installs the same skills and policy into both. You use them as usual. Agents follow the hb-delivery skill for backlog work, the hb-archon skill when they create, change or validate harness workflows, and the hb-testing skill when they write or review tests. Every build also generates the `hb-guide` skill from the builder's guide, with a map of the installed release and the recovery steps. Agents load it before they work, and `hb guide` prints the same text for people.
+- **Claude Code and Codex:** the harness installs the same skills and policy into both. You use them as usual. Agents follow the hb-delivery skill for delivery and backlog work — finding, creating, editing and splitting tasks, grooming and keeping the backlog healthy, implementing, reviewing and accepting, and showing the backlog on a scratch board — the hb-archon skill when they create, change or validate harness workflows, and the hb-testing skill when they write or review tests. Every build also generates the `hb-guide` skill from the builder's guide, with a map of the installed release and the recovery steps. Agents load it before they work, and `hb guide` prints the same text for people.
 
   If skill discovery omits `hb-guide`, read the installed `SKILL.md` for the surface you run on: Claude Code uses `.claude/skills/hb-guide/SKILL.md` and Codex uses `.agents/skills/hb-guide/SKILL.md`. Only your own surface's path applies, and a project that does not configure that surface need not have it. A workflow node that cannot find its guide stops its assignment and reports the missing guide to its coordinator, without starting a workflow or silently skipping it.
 - **Archon:** runs each workflow in its own git worktree, a separate checkout on its own branch, so a run never disturbs your working copy. Its web page shows every run: run `hb ui`, then open <http://localhost:3090>.
@@ -411,6 +411,26 @@ A task too big for one run is split into smaller ones. Each piece names the orig
 - When `hb task save <id>` finds the file unchanged but its `status` copy out of date, for example on a parent written by an older release, it writes only the status copy (no draft receipt, same version) and prints `saved <id>`.
 
 `groom` reports two rules for split tasks. `parent-link` names a link to a missing task (`parent <id> does not exist`), a parent loop (`parent cycle: A -> B -> A`, on every task of the loop) and a link into one, all of which are ignored so those tasks stay leaves; a dependency that forms a loop with parent links, such as a child depending on its own parent, which is treated as a dependency cycle (`dependency <id> is in a cycle`); a parent's own dependencies; and a claim recorded before the task became a parent, which no longer counts and should be released. `parent-coverage` lists, for a parent, each acceptance criterion that names none of its children, or says it has none, so every promise of the original is delivered by a named piece.
+
+### Viewing the backlog on a scratch board
+
+Backlog.md 1.55.3 can render the task files as a browser board. Serve a disposable copy of the ledger, never the `backlog/` checkout, so nothing done on the board can change the ledger. The board shows each task's Description, Acceptance Criteria, Definition of Done, Implementation Plan, Implementation Notes, labels, milestone, priority and dependencies. It does not show Scope, Excluded, Open Questions or the role fields, and the stage it shows comes from the `status` copy, so read those with `hb task show <id>` and the stage of record with `hb task status <id>`.
+
+On Linux, from the project root:
+
+```bash
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/hb-backlog-board-XXXXXX")"
+echo "scratch: $scratch"
+mkdir -p "$scratch/backlog"
+git fetch origin "+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog"
+git archive origin/hb/backlog tasks config.yml | tar -x -C "$scratch/backlog"
+cd "$scratch"
+npx -y -p backlog.md@1.55.3 backlog browser --port 6420 --no-open
+```
+
+Open <http://127.0.0.1:6420>. The first run downloads Backlog.md 1.55.3 into npm's cache and installs nothing in the project or globally. To refresh, run the fetch and archive again after `rm -rf "$scratch/backlog"` and `mkdir -p "$scratch/backlog"`, then reload the page; replacing the whole copy is what makes a task deleted from the ledger disappear. In the scratch folder, `npx -y -p backlog.md@1.55.3 backlog search "<words>" --plain` searches, `backlog board export board.md` writes the board to a file, and `backlog task list --plain` lists the tasks. Stop the server with Ctrl+C in its terminal, or `kill <pid>` only for a server you started in the background.
+
+Windows Git Bash uses the same commands; `npx` runs Backlog.md's Windows binary, and a background server is stopped with `taskkill //PID <pid> //T //F`. Never run the board on the `backlog/` checkout, and never use its `task create`, `edit`, `archive`, `delete` or `restore` commands or its MCP server: all editing goes through `hb task save`. The [hb-delivery board reference](../components/delivery/skills/hb-delivery/board.md) has the full route and limits.
 
 ### Several agents at once
 
@@ -907,7 +927,7 @@ When an integration candidate differs from the reviewed range, an independent co
 
 Task-bound `hb run harness-groom` and `hb run harness-task` accept a run-local message as context. It reaches the drafter or the implementer, reviewer and fixer; accepted repairs follow it in order. It does not change the ledger task or grant authority: current task requirements, exclusions, permissions and explicit restrictions prevail. Conflicts with binding requirements go to the coordinator; old Implementation Notes alone do not bind the run.
 
-For coordinator delivery and recovery, see the [coordinator playbook](../components/delivery/skills/hb-delivery/coordinator-playbook.md).
+For coordinator delivery and recovery, see the [coordinator playbook](../components/delivery/skills/hb-delivery/coordinator-playbook.md). For creating, editing, splitting and grooming tasks, see the [backlog reference](../components/delivery/skills/hb-delivery/backlog.md), and for the scratch board, the [board reference](../components/delivery/skills/hb-delivery/board.md).
 
 
 ### Agent guidance after an update

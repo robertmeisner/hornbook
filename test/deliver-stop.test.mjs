@@ -222,3 +222,24 @@ test('explicit branch and no-worktree launches cannot deliver a later caller com
     assert.equal(receipts(run.run).find((r) => r.type === 'run').head, null, mode);
   }
 });
+
+test('contained heads need no claim, and missing run or task branches are refused', () => {
+  const { p, hb, runCase, origin, receipts } = project();
+  const base = origin();
+  task(p, ['release', 'DH-1', '--reason', 'stop'], { as: 'codex:w1' });
+  const contained = runCase({ commit: false, status: 'failed' });
+  const unchanged = hb('--check', contained.run, '--as', 'claude:coord');
+  assert.equal(unchanged.out.recorded.delivery.outcome, 'unchanged');
+  assert.equal(origin(), base);
+  const missing = runCase({ status: 'failed' });
+  git(p, 'update-ref', '-d', 'refs/heads/hb/harness-task-2');
+  const noRun = hb('--check', missing.run, '--as', 'claude:coord');
+  assert.match(noRun.out.recorded.delivery.reason, /run branch hb\/harness-task-2: run branch is missing/);
+  assert.equal(receipts(missing.run)[0].head, null);
+  const noTask = runCase({ status: 'failed' });
+  const remote = git(p, 'remote', 'get-url', 'origin');
+  git(p, '--git-dir', remote, 'update-ref', '-d', 'refs/heads/hb/task/DH-1');
+  const refused = hb('--check', noTask.run, '--as', 'claude:coord');
+  assert.match(refused.out.recorded.delivery.reason, /origin has no hb\/task\/DH-1/);
+  assert.equal(origin(), '');
+});

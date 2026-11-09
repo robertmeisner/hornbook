@@ -876,7 +876,7 @@ const commands = {
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
       const changes = [];
-      const exists = (r) => (model.receipts.get(r.task) ?? []).find((x) => x.type === r.type && x.run && x.run === r.run && x.node === r.node);
+      const exists = (r) => (model.receipts.get(r.task) ?? []).findLast((x) => x.type === r.type && x.run && x.run === r.run && x.node === r.node);
       const earlier = [];
       const batchTime = Date.now();
       // Each round's proposal is kept as a version snapshot, so every recorded version can be read back.
@@ -906,7 +906,10 @@ const commands = {
         // A run's receipts are bound to the node that produced them; the run and verify receipts to the recorder.
         const expected = r.type === 'run' || r.type === 'verify' ? actor.id : `archon:${r.run}:${r.node}`;
         if (!r.run || !r.node || r.actor?.id !== expected) throw new Error(`${r.type} receipt for ${r.node ?? '?'} must name actor ${expected}`);
-        if (exists(r)) continue;
+        const previous = exists(r);
+        const retry = r.type === 'run' && ['pushed', 'unchanged'].includes(r.delivery?.outcome)
+          && (previous?.delivery?.outcome === 'refused' || (previous && !previous.delivery && previous.verdict !== 'passed'));
+        if (previous && !retry) continue;
         const { type, task: id, actor: a, role, ...fields } = r;
         if (fields.coverage !== undefined && !(type === 'review' || (type === 'recheck' && fields.subject === 'code'))) throw new Error('coverage requires a code review or recheck');
         const receipt = newReceipt(type, id, attestCoverage(model, id, fields, a, earlier, type), a, role, new Date(batchTime + earlier.length).toISOString());
@@ -1255,7 +1258,7 @@ const commands = {
       const { valid } = countedReceipts(model, id);
       const verify = valid.filter((r) => r.type === 'verify').at(-1);
       const diff = verify ? delivered(call.project, verify.range.base, verify.range.head) : null;
-      const runs = valid.filter((r) => r.type === 'run' && r.tokens);
+      const runs = [...new Map(valid.filter((r) => r.type === 'run').map((r) => [r.run, r])).values()].filter((r) => r.tokens);
       const reviews = runs.flatMap((r) => r.tokens.nodes ?? []).filter((n) => /^review-r\d+$/.test(n.node) && n.state === 'completed').length;
       return { id, chars, class: cls, criteria, steps, paths, files: diff?.files ?? null, lines: diff?.lines ?? { code: null, tests: null, docs: null },
         groomRounds: valid.filter((r) => r.type === 'draft' && r.actor?.kind === 'workflow-node').length, reviewRounds: runs.length ? reviews : null };

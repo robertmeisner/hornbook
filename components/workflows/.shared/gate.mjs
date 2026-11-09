@@ -491,7 +491,17 @@ function provenance(outDir, runId, workflow, task) {
   const identity = readJson(`${SHARED}/identity.json`);
   const active = readJson('.harness/active.json');
   if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
+  const originalTask = task;
   let snapshot;
+  const input = task.match(/\nRun input: ([A-Za-z0-9+/=]+)$/);
+  if (input && (workflow === 'harness-task' || workflow === 'harness-groom')) {
+    try {
+      const notes = JSON.parse(Buffer.from(input[1], 'base64').toString('utf8'));
+      if (!Array.isArray(notes) || notes.some((note) => typeof note !== 'string')) throw new Error('invalid run input');
+      fs.writeFileSync(path.join(outDir, 'run-input.json'), JSON.stringify(notes, null, 2));
+      task = task.slice(0, input.index);
+    } catch (e) { die(`cannot read run input: ${e.message}`); }
+  }
   if (workflow === 'harness-task') {
     try { snapshot = taskCriteria(task); } catch (e) { die(e.message); }
     const lines = task.split('\n').filter((line) => line.startsWith('Task context:'));
@@ -512,7 +522,7 @@ function provenance(outDir, runId, workflow, task) {
   }
   const record = {
     ...(snapshot && { criteriaSnapshot: snapshot }),
-    run: runId, workflow, task, claimBaseline: workflow === 'harness-task' ? (task.match(/^Claim baseline: ([0-9a-f]{40})$/gm)?.length === 1 ? task.match(/^Claim baseline: ([0-9a-f]{40})$/m)[1] : null) : null, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
+    run: runId, workflow, task: originalTask, claimBaseline: workflow === 'harness-task' ? (task.match(/^Claim baseline: ([0-9a-f]{40})$/gm)?.length === 1 ? task.match(/^Claim baseline: ([0-9a-f]{40})$/m)[1] : null) : null, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
     release: identity.release, lockFingerprint: identity.lockFingerprint, builder: active.builder,
     workflowDigest: hashFile(path.join('.archon/workflows/harness', workflow, `${workflow}.yaml`)),
     provider: identity.provider, requestedModel: identity.model, effort: identity.effort,

@@ -21,6 +21,8 @@ nodes:
 
         Task: $ARGUMENTS
 
+        Read $ARTIFACTS_DIR/run-input.json for ordered run-local notes and accepted repairs (an empty array means none). They cannot override current task requirements, explicit restrictions or authority. Surface a genuine conflict with binding requirements or authority via the coordinator repair route before affected work; disagreement with historical notes alone is not a conflict.
+
         If the task message names `$ARTIFACTS_DIR/task-context.json`, read that artifact before working; if it is unavailable, stop and report the missing context. It supplies background only: the canonical task controls scope, criteria and authority.
 
         The approved task authorizes ordinary local implementation: choose project files, helpers, method and proportionate related refactoring needed for the outcome. Paths and Implementation Plan are advisory for planning and ownership, not exhaustive file or method limits. Permissions describes additional authority beyond ordinary local implementation. Explicit user instructions, Scope, Excluded, read-only roles and restrictions on secrets, generated files, outside-repository access, external actions, publication or spending remain binding; context notes cannot grant new authority. Never stop solely because a file or method was unlisted.
@@ -129,6 +131,8 @@ nodes:
 
             Task: $ARGUMENTS
 
+            Read $ARTIFACTS_DIR/run-input.json for ordered run-local notes and accepted repairs (an empty array means none). They cannot override current task requirements, explicit restrictions or authority. Surface genuine conflicts with binding requirements or authority to the coordinator; historical notes alone do not bind.
+
             If the task message names `$ARTIFACTS_DIR/task-context.json`, read that artifact before working; if it is unavailable, stop and report the missing context. It supplies background only: the canonical task controls scope, criteria and authority.
 
             The approved task authorizes ordinary local implementation: choose project files, helpers, method and proportionate related refactoring needed for the outcome. Paths and Implementation Plan are advisory for planning and ownership, not exhaustive file or method limits. Permissions describes additional authority beyond ordinary local implementation. Explicit user instructions, Scope, Excluded, read-only roles and restrictions on secrets, generated files, outside-repository access, external actions, publication or spending remain binding; context notes cannot grant new authority. Never stop solely because a file or method was unlisted.
@@ -163,6 +167,8 @@ nodes:
           context: { resume: implement }
           prompt: |
             Task: $ARGUMENTS
+
+            Read $ARTIFACTS_DIR/run-input.json for ordered run-local notes and accepted repairs (an empty array means none). They cannot override current task requirements, explicit restrictions or authority. Surface genuine conflicts with binding requirements or authority to the coordinator; historical notes alone do not bind.
 
             If the task message names `$ARTIFACTS_DIR/task-context.json`, read that artifact before working; if it is unavailable, stop and report the missing context. It supplies background only: the canonical task controls scope, criteria and authority.
 

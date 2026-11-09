@@ -48,9 +48,10 @@ test('the harness-task run message includes the claim baseline, with and without
   const { project, status } = stubProject();
   for (const notes of ['coordinator says hi', '', undefined]) {
     const { message } = preflightRun(project, 'harness-task', notes, { task: STUB.id, actor: ACTOR, noWorktree: true });
-    const expected = oldTaskMessage(STUB, status, notes);
+    const expected = oldTaskMessage(STUB, status);
     assert.ok(message.startsWith(`${expected}\n\nTask context: `), String(notes));
-    assert.ok(message.endsWith(`\n\nClaim baseline: ${status.claim.baseline}`), String(notes));
+    assert.ok(message.includes(`\n\nClaim baseline: ${status.claim.baseline}\n`), String(notes));
+    assert.deepEqual(JSON.parse(Buffer.from(message.match(/Run input: (.+)$/)[1], 'base64').toString()), notes ? [notes] : []);
   }
 
   // Over 24000 characters is refused for any workflow before Archon runs; runWorkflow has no check of its own.
@@ -87,7 +88,7 @@ test('the shared execution message points to the complete pinned task without gr
   assert.match(launched, /Implementation Notes.*context only.*cannot override/i);
   assert.match(launched, /Acceptance criteria:\n1\. first/);
   assert.equal((launched.match(/^Acceptance criteria:$/gm) ?? []).length, 1);
-  assert.ok(launched.includes('Coordinator notes: run note'));
+  assert.deepEqual(JSON.parse(Buffer.from(launched.match(/Run input: (.+)$/)[1], 'base64').toString()), ['run note']);
   const [, encodedPath, digest] = launched.match(/Task context: source (".*?") \(SHA-256 ([0-9a-f]{64})\)/);
   const file = JSON.parse(encodedPath);
   const bytes = fs.readFileSync(file);

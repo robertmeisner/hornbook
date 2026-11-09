@@ -13,7 +13,7 @@ function fixture(mode) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'leak-'));
   fs.mkdirSync(path.join(dir, 'test'));
   fs.writeFileSync(path.join(dir, 'child.cjs'), ['busy', 'shellbusy'].includes(mode)
-    ? "require('fs').writeFileSync(process.argv[2], String(process.pid)); const end = Date.now() + 10000; while (Date.now() < end) {}"
+    ? "require('fs').writeFileSync(process.argv[2], String(process.pid)); const end = performance.now() + 10000; while (performance.now() < end) {}"
     : "require('fs').writeFileSync(process.argv[2], String(process.pid)); setInterval(() => {}, 1000); setTimeout(() => process.exit(0), 10000)");
   fs.writeFileSync(path.join(dir, 'launcher.cjs'),
     "const path = require('path'); const cp = require('child_process'); cp.spawn(process.execPath, [path.join(process.cwd(), 'child.cjs'), path.join(process.cwd(), 'ready')], { detached: true, stdio: 'ignore', windowsHide: true }).unref();");
@@ -39,8 +39,8 @@ function fixture(mode) {
       c.unref();
     }
     await new Promise((resolve, reject) => {
-      const end = Date.now() + 10000;
-      const poll = () => fs.existsSync(ready) ? resolve() : Date.now() > end ? reject(Error('child not ready')) : setImmediate(poll);
+      const end = performance.now() + 10000;
+      const poll = () => fs.existsSync(ready) ? resolve() : performance.now() > end ? reject(Error('child not ready')) : setImmediate(poll);
       poll();
     });
   }`;

@@ -6,7 +6,9 @@ import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { advance, commitOnTaskBranch, git, makeReady, setup, snapshot, task, writeJsonFile } from './backlog-helpers.mjs';
 import { checkRun, runWorkflow } from '../src/archon.mjs';
-import { hashFile, treeHash, walk } from '../src/util.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { hashFile } from '../src/util.mjs';
+import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
 export const COORD = 'claude:coord';
 export const ROOT = path.resolve(import.meta.dirname, '..');
@@ -51,8 +53,10 @@ function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, b
   const preexisting = Object.fromEntries(git(project, 'ls-files', '.harness/bin').split('\n').map((f) => [f, hashFile(path.join(project, f))]));
   const rel = path.join(project, '.harness/releases/test');
   fs.mkdirSync(path.join(rel, 'archon/harness/.shared'), { recursive: true });
-  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test' }));
-  fs.writeFileSync(path.join(rel, 'release.json'), JSON.stringify({ id: 'test', skills: {}, gates: { 'harness-integrate': GATES }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+  // The release records the rendered workflow its ledger installs, so the host entry point can prove its gate facts.
+  const facts = writeWorkflows(rel, { 'harness-integrate': GATES });
+  const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+  const lockFingerprint = writeLock(rel, tools);
   // The check fails without the task's change, so it proves it ran at the candidate; FAKE_CHECK_FAIL fails it on demand.
   fs.writeFileSync(path.join(rel, 'check.cjs'), `const fs = require('fs');
 if (process.env.FAKE_CHECK_COUNTER) fs.appendFileSync(process.env.FAKE_CHECK_COUNTER, 'x');
@@ -60,18 +64,15 @@ process.exit(!fs.existsSync(${JSON.stringify(lines ? 'lines.txt' : 'src/dh-1/DH-
 `);
   fs.writeFileSync(path.join(rel, 'archon/harness/.shared/checks.json'), JSON.stringify({ test: `node "${path.join(rel, 'check.cjs').replaceAll('\\', '/')}"` }));
   fs.cpSync(path.join(project, '.harness/bin'), path.join(rel, 'bin'), { recursive: true });
-  const checksSource = path.join(rel, 'archon/harness/.shared/checks.json');
-  const checksDest = path.join(project, '.archon/workflows/harness/.shared/checks.json');
-  fs.mkdirSync(path.dirname(checksDest), { recursive: true });
-  fs.copyFileSync(checksSource, checksDest);
-  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: { '.archon/workflows/harness/.shared/checks.json': hashFile(checksSource) }, reused: {}, preexisting }));
-  git(project, 'add', 'harness.json', 'lines.txt', '.harness/ledger.json', '.archon/workflows/harness/.shared/checks.json');
+  installWorkflows(project, rel);
+  const content = releaseContent(rel);
+  const builder = builderIdentity();
+  fs.writeFileSync(path.join(rel, 'release.json'), JSON.stringify({ id: 'test', skills: {}, content, lockFingerprint, gates: facts.gates, sessions: facts.sessions, tools }));
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(rel), reused: {}, preexisting }));
+  git(project, 'add', '-f', 'harness.json', 'lines.txt', '.harness/ledger.json', '.harness/active.json', '.archon/workflows/harness');
   git(project, 'commit', '-qm', 'fixture release');
   git(project, 'push', '-q', 'origin', 'main');
-  const manifest = path.join(rel, 'release.json');
-  const release = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-  release.content = treeHash(rel, walk(rel).filter((f) => f !== 'release.json'));
-  fs.writeFileSync(manifest, JSON.stringify(release));
   makeReady(project, 'DH-1');
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   if (lines || batch) {

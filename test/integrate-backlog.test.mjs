@@ -43,6 +43,7 @@ test('integration-check passes an unchanged patch and names what a differing one
   const open = check(p, diff.base, diff.head);
   assert.equal(open.ok, false);
   assert.match(open.problems.join(), /unadjudicated material findings in the integration recheck: .*#F1/);
+  assert.match(open.problems.join(), /hb run harness-adjudicate --task DH-1 --subject code --as <coordinator>/);
   const recheck = task(p.project, ['history', '--task', ID, '--json']).history.filter((h) => h.type === 'recheck').at(-1).receipt;
   task(p.project, ['record', ID, 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions: [{ receipt: recheck, finding: 'F1', disposition: 'accepted', note: 'intended' }] })], { as: 'claude:coord' });
   assert.match(check(p, diff.base, diff.head).problems.join(), /accepted integration findings need independent repair evidence/);
@@ -52,9 +53,24 @@ test('integration-check passes an unchanged patch and names what a differing one
   const repaired = git(diff.wt, 'rev-parse', 'HEAD');
   task(p.project, ['record', ID, 'recheck', '--file', writeJsonFile(t, 'repair.json', { subject: 'code', head: repaired, findings: [], coverage: [{ receipt: recheck, finding: 'F1', result: 'resolved' }] })], { as: 'claude:reviewer' });
   assert.deepEqual(check(p, diff.base, repaired), { ...check(p, diff.base, repaired), ok: true, problems: [] });
+  task(p.project, ['record', ID, 'recheck', '--file', writeJsonFile(t, 'new.json', { subject: 'code', head: repaired, policy: 'defects-only-v1', findings: [{ id: 'B', severity: 'blocker', text: 'extra.txt:1 breaks the candidate' }], advice: [{ id: 'A', text: 'Consider simplifying' }] })], { as: 'claude:reviewer' });
+  const findings = task(p.project, ['findings', ID, '--subject', 'code', '--json']);
+  const blocker = findings.findings.find((f) => f.finding === 'B');
+  assert.equal(blocker.head, repaired);
+  assert.ok(blocker.receipt && blocker.hash);
+  assert.equal(findings.findings.some((f) => f.finding === 'A'), false);
+  assert.equal(findings.advice.find((f) => f.id === 'A').receipt, blocker.receipt);
+  assert.match(check(p, diff.base, repaired).problems.join(), /#B/);
+  task(p.project, ['record', ID, 'adjudication', '--file', writeJsonFile(t, 'reject.json', { subject: 'code', dispositions: [{ receipt: blocker.receipt, finding: 'B', disposition: 'rejected', note: 'not a defect' }] })], { as: 'claude:coord' });
+  assert.deepEqual(check(p, diff.base, repaired).problems, []);
+  const receipt = { task: ID, type: 'verify', node: 'host', run: 'candidate', role: 'coordinator', actor: { kind: 'agent', id: 'claude:coord', host: 'claude', model: 'unknown', session: 'candidate' }, integration: 'main', integrated: repaired, reviewedHead, range: { base: diff.base, head: repaired }, checks: [{ name: 'test', command: 'x', exitCode: 0, durationMs: 1, outputSha256: 'a'.repeat(64) }] };
+  task(p.project, ['record-batch', '--file', writeJsonFile(t, 'verify.json', { message: 'Verify candidate', receipts: [receipt] })], { as: 'claude:coord' });
+  git(diff.wt, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  git(p.project, 'fetch', '-q', 'origin');
+  assert.equal(task(p.project, ['status', ID, '--json']).stage, 'ACCEPTANCE');
   // The range must start at an ancestor of its head; the check stays read only and the task stays at VERIFY.
   assert.deepEqual(check(p, diff.head, same.head).problems.slice(0, 1), ['the compared range base is not an ancestor of its head']);
-  assert.equal(task(p.project, ['status', ID, '--json']).stage, 'VERIFY');
+  assert.equal(task(p.project, ['status', ID, '--json']).stage, 'ACCEPTANCE');
   assert.match(task(p.project, ['integration-check', ID, '--base', 'main', '--head', diff.head], { fail: true }), /--base must be a full commit id/);
 });
 

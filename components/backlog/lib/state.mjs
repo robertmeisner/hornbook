@@ -370,7 +370,7 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
     if (!covering.length) reasons.push('the integrated change differs from the reviewed one and has no recheck');
     else {
       open = materialUnresolved(covering, ctx.codeAdjudications);
-      if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(open)}`);
+      if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(open)}; run hb run harness-adjudicate --task ${ctx.id} --subject code --as <coordinator>`);
     }
   }
   return { reasons, open, samePatch };
@@ -547,7 +547,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
 
   // ACCEPTANCE
   const verify = last(of('verify'));
-  const ctx = { ask, batchBaseline, reviewedHead, codeRechecks, implementers, codeAdjudications };
+  const ctx = { ask, batchBaseline, reviewedHead, codeRechecks, implementers, codeAdjudications, id };
   if (ok) {
     const reasons = [];
     // Before the verify receipt, every independent recheck off the task branch is a candidate recheck (range-differs)

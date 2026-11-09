@@ -204,11 +204,11 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-334 | 1 | selftest | 2m | – | – | – | – | – |
 | DH-340 | 1 | integrate | 0m | – | – | – | – | – |
 | DH-341 | 1 | integrate | 0m | – | – | – | – | – |
-| DH-342 | 1 | task | 19m | 6.45M | 6.32M | 0.13M | 15k | – |
+| DH-342 | 2 | task, integrate | 19m | 6.45M | 6.32M | 0.13M | 15k | – |
 | DH-343 | 1 | integrate | 0m | – | – | – | – | – |
 | DH-344 | 1 | integrate | 0m | – | – | – | – | – |
 | (no task) | 45 | selftest | 1h 56m | – | – | – | – | – |
-| **Total** | 1008 | selftest, task, adjudicate, groom, integrate | 99h 01m | 1258.57M | 1151.56M | 107.01M | 5670k | $244.83 |
+| **Total** | 1009 | selftest, task, adjudicate, groom, integrate | 99h 01m | 1258.57M | 1151.56M | 107.01M | 5670k | $244.83 |
 
 ## Size per task
 
@@ -300,6 +300,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-170 | M | 10,284 | 9 | 7 | 7 | 7 | 19 | 168 | 6 | 3 | 1 | – | – | – | – |
 | DH-173 | M | 11,436 | 8 | 8 | 6 | 6 | 0 | 0 | 99 | 8 | 1 | 6 | 24m | 0.62M | – |
 | DH-176 | S | 2,607 | 3 | 3 | 1 | 1 | 0 | 0 | 24 | 1 | 1 | 3 | 15m | 0.16M | – |
+| DH-178 | M | 7,587 | 6 | 6 | 5 | 9 | 22 | 18 | 16 | 6 | 1 | 3 | 28m | 0.19M | – |
 | DH-179 | M | 6,915 | 5 | 4 | 3 | 3 | 4 | 34 | 0 | 2 | 1 | 1 | 6m | 0.10M | – |
 | DH-181 | L | 12,030 | 10 | 7 | 8 | 8 | 64 | 132 | 16 | 3 | 1 | 18 | 2h 36m | 2.82M | – |
 | DH-190 | S | 3,490 | 4 | 3 | 4 | 4 | 11 | 67 | 10 | 2 | 1 | 4 | 20m | 0.33M | – |
@@ -351,7 +352,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | Class | Tasks | Run text | Files | Lines | Runs | Time | Non-cached | USD |
 |---|---|---|---|---|---|---|---|---|
 | S | 11 | 3,072 | 3 | 57 | 6 | 35m | 0.74M | – |
-| M | 35 | 6,274 | 8 | 218 | 9 | 1h 00m | 1.18M | $10.94 |
+| M | 36 | 6,310 | 8 | 214 | 9 | 59m | 1.13M | $10.94 |
 | L | 57 | 13,445 | 15 | 866 | 9 | 1h 19m | 1.24M | $15.04 |
 | XL | 28 | 17,997 | 17 | 999 | 17 | 2h 18m | 1.84M | $25.08 |
 
@@ -1367,6 +1368,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | 0b8d265a | 2026-11-09 18:26 | harness-selftest | (no task) | completed | 4m | – | – | – | – | – |
 | e7b1505c | 2026-11-09 18:27 | harness-selftest | (no task) | failed | 0m | – | – | – | – | – |
 | a5706d36 | 2026-11-09 18:28 | harness-selftest | (no task) | failed | 4m | – | – | – | – | – |
+| 32bc9821 | 2026-11-09 18:55 | harness-integrate | DH-342 | completed | 0m | – | – | – | – | – |
 
 <!-- hb:costs:end -->
 

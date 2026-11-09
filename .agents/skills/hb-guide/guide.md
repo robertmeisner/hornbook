@@ -826,3 +826,5 @@ Offline stubs use declarative observations; executable callbacks are refused.
 Offline evidence represents unverified checkout paths, branch text and other free-form strings by length and SHA-256; launch and record links encode those facts. Provider session IDs and receipt fields must match their declared formats. Prompt text is retained only as length and SHA-256.
 
 For a task-less run, `hb run --wait` and `hb run --check` report the run verdict and record applicable run evidence without looking up a backlog task or writing task receipts. Failed or cancelled runs exit nonzero; run gates still apply.
+
+A grooming proposal refused by its format check can be repaired in the remaining rounds. The next drafter reads the refusal reason; no proposal or review receipt is invented for the refused round. The first valid reviews are initial grills, later reviews are rechecks, and an incomplete task uses its first saved proposal as the growth baseline. Repeated refusals exhaust the existing round limit and fail the final gate.

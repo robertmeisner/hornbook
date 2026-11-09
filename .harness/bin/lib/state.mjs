@@ -42,6 +42,12 @@ export function validateReceipt(r) {
   if (r.type === 'owner-decision' && r.outcome === 'reject' && !STAGE[r.returnTo]) problems.push('reject needs returnTo');
   if (r.type === 'migrated' && STAGE[r.legacyStage] === undefined) problems.push('legacyStage must be a status');
   for (const f of r.findings ?? []) if (!f.id || !f.severity) problems.push('each finding needs id and severity');
+  if (r.advice !== undefined && (!(r.type === 'review' || (r.type === 'recheck' && r.subject === 'code')) || r.policy !== 'defects-only-v1' || !Array.isArray(r.advice) || r.advice.some((f) => !f || typeof f.id !== 'string' || !f.id.trim() || typeof f.text !== 'string' || !f.text.trim()))) problems.push('malformed code review advice');
+  if (r.policy !== undefined && (r.policy !== 'defects-only-v1' || !(r.type === 'review' || (r.type === 'recheck' && r.subject === 'code')) || !Array.isArray(r.advice) || (r.findings ?? []).some((f) => f.severity !== 'blocker'))) problems.push('invalid code review policy');
+  if (r.coverage !== undefined && (!Array.isArray(r.coverage) || r.coverage.some((c) => !c?.receipt || !c.finding || !['resolved', 'unresolved'].includes(c.result) || !c.sourceHead || !c.head || c.head !== r.head))) problems.push('malformed coverage attestation');
+  if (r.type === 'recheck' && r.branch !== undefined && typeof r.branch !== 'boolean') problems.push('malformed branch attestation');
+  if (r.type === 'verify' && r.repairedTaskHeads !== undefined && (!Array.isArray(r.repairedTaskHeads) || r.repairedTaskHeads.some((h) => typeof h !== 'string' || !/^[0-9a-f]{40,64}$/.test(h)))) problems.push('malformed repaired task heads');
+  if (r.type === 'verify' && r.repairedIntegrationHeads !== undefined && (!Array.isArray(r.repairedIntegrationHeads) || r.repairedIntegrationHeads.some((h) => typeof h !== 'string' || !/^[0-9a-f]{40,64}$/.test(h)))) problems.push('malformed repaired integration heads');
   if (r.type === 'adjudication') {
     if (!Array.isArray(r.dispositions)) problems.push('dispositions must be a list');
     else if (r.dispositions.some((d) => !d?.receipt || !d.finding || !DISPOSITIONS.includes(d.disposition))) problems.push(`each disposition needs receipt, finding and one of ${DISPOSITIONS.join(', ')}`);
@@ -55,6 +61,7 @@ export function buildModel(files, order) {
   const tasks = new Map();
   const receipts = new Map();
   const errors = [];
+  const taskErrors = [];
   const versions = new Set();
   let config = {}, hb = {};
   let seq = order.size;
@@ -79,10 +86,14 @@ export function buildModel(files, order) {
         list.push({ ...data, file: name, order: pos.index, commit: pos.commit, hash: sha256(text) });
         receipts.set(data.task, list);
       }
-    } catch (e) { errors.push(`${name}: ${e.message}`); }
+    } catch (e) {
+      const diagnostic = `${name}: ${e.message}`;
+      errors.push(diagnostic);
+      if (/^tasks\/[^/]+\.md$/.test(name)) taskErrors.push(diagnostic);
+    }
   }
   for (const list of receipts.values()) list.sort((a, b) => a.order - b.order);
-  return { tasks, receipts, errors, versions, config, hb, ...linkTasks(tasks) };
+  return { tasks, receipts, errors, taskErrors, versions, config, hb, ...linkTasks(tasks) };
 }
 
 // Parent links from `parent_task_id`. A link to a missing task, a link on a parent loop and a link into one are dropped,
@@ -249,14 +260,36 @@ export function countedReceipts(model, id) {
 }
 
 // Open material findings as selection entries. The last disposition of a finding wins; deferred never resolves it.
-function materialUnresolved(sources, adjudications) {
+function materialUnresolved(sources, adjudications, evidence = [], implementers = new Set()) {
   const last = new Map();
   for (const a of adjudications) for (const d of a.dispositions) last.set(`${d.receipt}#${d.finding}`, d.disposition);
   const seen = new Set();
   return sources.flatMap((r) => (r.findings ?? []).filter((f) => MATERIAL.has(f.severity)).map((f) => ({
     receipt: r.file, hash: r.hash, finding: f.id, severity: f.severity, text: f.text ?? '', head: r.head ?? null, taskVersion: r.taskVersion ?? null,
     deferred: last.get(`${r.file}#${f.id}`) === 'deferred',
-  })).filter((e) => { const k = `${e.receipt}#${e.finding}`; const open = !seen.has(k) && (!last.has(k) || e.deferred); seen.add(k); return open; }));
+  })).filter((e) => {
+    const k = `${e.receipt}#${e.finding}`;
+    const resolved = r.policy === 'defects-only-v1' && !last.has(k) && coverageResult(r, e.finding, evidence, implementers)?.result === 'resolved';
+    const open = !seen.has(k) && (!last.has(k) || e.deferred) && !resolved;
+    seen.add(k);
+    return open;
+  }));
+}
+
+// Coverage is already validated when recorded; retain exact identity and the latest applicable result.
+function coverageResult(source, finding, evidence, implementers) {
+  return evidence.flatMap((r) => r.order > source.order && !implementers.has(r.actor.id) ? (r.coverage ?? []).filter((c) => c.receipt === source.file && c.finding === finding && c.sourceHead === source.head && c.head === r.head && c.head !== c.sourceHead).map((c) => ({ receipt: r, result: c.result })) : []).at(-1);
+}
+
+// Accepted code findings remain obligations until an independent later receipt attests a repair.
+function codeRepairs(sources, adjudications, evidence, implementers) {
+  const dispositions = new Map();
+  for (const a of adjudications) for (const d of a.dispositions) dispositions.set(`${d.receipt}#${d.finding}`, { disposition: d.disposition, rule: a.repairEvidenceRule });
+  return sources.flatMap((source) => (source.findings ?? []).filter((f) => MATERIAL.has(f.severity) && dispositions.get(`${source.file}#${f.id}`)?.disposition === 'accepted' && dispositions.get(`${source.file}#${f.id}`)?.rule === 1).map((f) => {
+    const result = coverageResult(source, f.id, evidence, implementers);
+    const repair = result?.result === 'resolved' ? result.receipt : null;
+    return { receipt: source.file, finding: f.id, severity: f.severity, text: f.text ?? '', head: source.head, repair: repair ? { receipt: repair.file, head: repair.head, order: repair.order } : null };
+  }));
 }
 
 const openText = (open) => open.map((e) => `${e.receipt}#${e.finding}${e.deferred ? ' (deferred)' : ''}`).join(', ');
@@ -318,10 +351,46 @@ export function activeClaim(valid, legacy) {
   return { claim, superseded, released };
 }
 
+// The ACCEPTANCE conditions that do not depend on the verify receipt being recorded, shared with integration-check.
+// Reachability: the integrated commit is on the target and contains the compared range head.
+function reachReasons(ctx, target, { integration, integrated, range }) {
+  const { isAncestor } = ctx.ask();
+  const reasons = [];
+  if (!target || !isAncestor(integrated, target)) reasons.push(`${integrated} is not reachable from ${integration}`);
+  if (!isAncestor(range.head, integrated)) reasons.push(`the compared range head ${range.head} is not part of ${integrated}`);
+  return reasons;
+}
+
+// The range: it names the last reviewed head, its base is an ancestor of its head, and its patch is the reviewed one,
+// or a non-implementer rechecked its head and every material finding of that recheck is adjudicated.
+export function rangeReasons(ctx, { reviewedHead: named, range }) {
+  const { isAncestor, patchId } = ctx.ask();
+  const reasons = [];
+  let open = [];
+  if (!isAncestor(range.base, range.head)) reasons.push('the compared range base is not an ancestor of its head');
+  const reviewed = patchId(ctx.batchBaseline, named);
+  const integrated = patchId(range.base, range.head);
+  if (named !== ctx.reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${ctx.reviewedHead?.slice(0, 12)}, not ${named?.slice(0, 12)}; keep it even after an integration recheck`);
+  // A patch git cannot compute is not a difference: it blocks by name, and no recheck can settle it.
+  if (reviewed === null) reasons.push(`cannot compute the patch of the reviewed range ${ctx.batchBaseline?.slice(0, 12) ?? 'none'}..${named?.slice(0, 12) ?? 'none'}`);
+  if (integrated === null) reasons.push(`cannot compute the patch of the integrated range ${range.base?.slice(0, 12) ?? 'none'}..${range.head?.slice(0, 12) ?? 'none'}`);
+  const samePatch = reviewed !== null && reviewed === integrated;
+  if (reviewed !== null && integrated !== null && !samePatch) {
+    // A recheck of the integrated head counts only when its material findings are adjudicated.
+    const covering = ctx.codeRechecks.filter((r) => r.head === range.head && !ctx.implementers.has(r.actor.id));
+    if (!covering.length) reasons.push('the integrated change differs from the reviewed one and has no recheck');
+    else {
+      open = materialUnresolved(covering, ctx.codeAdjudications, covering, ctx.implementers);
+      if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(open)}; run hb run harness-adjudicate --task ${ctx.id} --subject code --as <coordinator>`);
+    }
+  }
+  return { reasons, open, samePatch };
+}
+
 // Returns { stage, condition, gates, claim, released, inputs } for one task.
 // `ledgerOnly` derives from receipts alone (release classification): dependencies are not checked, the task head is the
 // last run's head (or the last reviewed head without runs), and VERIFY does not compare that head with the reviewed one.
-export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(), ledgerOnly = false } = {}) {
+export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(), ledgerOnly = false, probe = null } = {}) {
   if (memo.has(id)) return memo.get(id);
   const task = model.tasks.get(id);
   if (!task) throw new Error(`no task ${id}`);
@@ -454,21 +523,35 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const review = last(reviews);
   const codeRechecks = of('recheck', (r) => r.subject === 'code');
   // Only reviews of commits on the task branch cover it; a recheck of an integrated commit serves ACCEPTANCE.
-  // Ledger-only, a recheck covers the task branch only when the ledger ties its head to it: a run, a review or a
-  // verify's reviewed head. A recheck of an integrated or abandoned integration commit is never tied.
+  // Ledger-only, require a recorded branch head or a Git-verified recheck attestation.
   const branchHeads = new Set([...of('run'), ...of('review')].map((r) => r.head).concat(of('verify').map((v) => v.reviewedHead)));
   const onBranch = (h) => (ledgerOnly ? branchHeads.has(h)
     : !repo || !taskHead || h === taskHead || ask().isAncestor(h, taskHead));
-  const branchRechecks = codeRechecks.filter((r) => onBranch(r.head));
+  const branchRechecks = codeRechecks.filter((r) => onBranch(r.head) || (ledgerOnly && (r.branch === true || (r.coverage ?? []).some((c) => c.branch === true && c.head === r.head))));
   const reviewedHead = last([...reviews, ...branchRechecks].sort((a, b) => a.order - b.order))?.head ?? null;
   const codeAdjudications = of('adjudication', (r) => r.subject === 'code');
-  if (review) open.code = materialUnresolved([...reviews, ...branchRechecks.filter((r) => !implementers.has(r.actor.id))], codeAdjudications);
+  const independentRechecks = codeRechecks.filter((r) => !implementers.has(r.actor.id));
+  const allRepairs = codeRepairs([...reviews, ...independentRechecks], codeAdjudications, [...reviews, ...independentRechecks].sort((a, b) => a.order - b.order), implementers);
+  const branchSources = [...reviews, ...branchRechecks.filter((r) => !implementers.has(r.actor.id))];
+  const branchEvidence = branchSources.filter((r) => onBranch(r.head) || (ledgerOnly && branchRechecks.includes(r))).sort((a, b) => a.order - b.order);
+  const branchRepairs = codeRepairs(branchSources, codeAdjudications, branchSources.sort((a, b) => a.order - b.order), implementers);
+  const repairs = allRepairs;
+  if (review) open.code = materialUnresolved(branchSources, codeAdjudications, branchEvidence, implementers);
   if (ok) {
     const reasons = [];
     if (!review) reasons.push(batchReviews.length ? `${batchReviews.map((r) => r.file).join(', ')}: review by an implementer` : `no review covering the batch from ${batchBaseline}`);
     else {
       for (const r of branchRechecks) if (implementers.has(r.actor.id)) reasons.push(`${r.file}: recheck by an implementer`);
       if (open.code.length) reasons.push(`unadjudicated material findings: ${openText(open.code)}`);
+      if (ledgerOnly) {
+        const unknown = independentRechecks.filter((r) => r.branch !== false && !branchRechecks.includes(r));
+        const unresolved = materialUnresolved(unknown, codeAdjudications);
+        open.code.push(...unresolved);
+        const outstanding = allRepairs.filter((r) => !r.repair && unknown.some((s) => s.file === r.receipt));
+        if (unresolved.length || outstanding.length) reasons.push(`unassigned recheck findings need adjudication or repair: ${openText([...unresolved, ...outstanding])}`);
+      }
+      const outstanding = branchRepairs.filter((r) => !r.repair);
+      if (outstanding.length) reasons.push(`accepted findings need independent repair evidence: ${openText(outstanding)}`);
       if (!ledgerOnly && taskHead && reviewedHead !== taskHead) reasons.push(`task branch head ${taskHead.slice(0, 12)} is not covered by a review or recheck`);
     }
     ok = gate('VERIFY', reasons);
@@ -476,32 +559,60 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
 
   // ACCEPTANCE
   const verify = last(of('verify'));
+  const ctx = { ask, batchBaseline, reviewedHead, codeRechecks, implementers, codeAdjudications, id };
   if (ok) {
     const reasons = [];
+    // Before the verify receipt, every independent recheck off the task branch is a candidate recheck (range-differs)
+    // whose material findings integrate refuses until adjudicated; they are open here, or nothing could weigh them.
+    const integrationHead = verify && (gitSha(model, `refs/remotes/origin/${verify.integration}`) ?? gitSha(model, `refs/heads/${verify.integration}`));
+    const relevantIntegration = (r) => !verify || (r.head === verify.range.head || r.head === verify.integrated || (ledgerOnly && r.order > of('verify')[0].order) || (!ledgerOnly && repo && (ask().isAncestor(r.head, verify.integrated) || (integrationHead && ask().isAncestor(verify.integrated, r.head) && ask().isAncestor(r.head, integrationHead)))) || (r.coverage ?? []).some((c) => c.head === verify.integrated || c.head === verify.range.head));
+    const integrationSources = independentRechecks.filter((r) => !branchRechecks.includes(r) && relevantIntegration(r));
+    const integrationRepairs = repairs.filter((r) => integrationSources.some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || (r.repair && (r.repair.head === verify?.integrated || r.repair.head === verify?.range.head)));
+    const applicable = verify ? [...branchSources, ...integrationSources].sort((a, b) => a.order - b.order) : integrationSources;
+    const evidence = [...branchEvidence, ...integrationSources.filter((r) => !ledgerOnly || !verify || r.head === verify.range.head || r.head === verify.integrated || verify.repairedIntegrationHeads?.includes(r.head))].sort((a, b) => a.order - b.order);
+    const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers);
+    if (unresolved.length) reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}`);
+    const knownOpen = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
+    open.code.push(...unresolved.filter((e) => !knownOpen.has(`${e.receipt}#${e.finding}`)));
+    const outstanding = integrationRepairs.filter((r) => !r.repair);
+    if (outstanding.length) reasons.push(`accepted integration findings need independent repair evidence: ${openText(outstanding)}`);
     if (!verify) reasons.push('no verify receipt');
-    else if (repo) {
+    else {
+      for (const r of [...branchRepairs, ...integrationRepairs].filter((x) => x.repair)) if (verify.order <= r.repair.order) reasons.push(`verify must follow repair evidence ${r.repair.receipt}`);
+      for (const r of branchRepairs.filter((x) => x.repair)) if (verify.reviewedHead !== r.repair.head && !(ledgerOnly && verify.repairedTaskHeads?.includes(r.repair.head)) && (!repo || !ask().isAncestor(r.repair.head, verify.reviewedHead))) reasons.push(`verify must cover repaired task head ${r.repair.head}`);
+      for (const r of integrationRepairs.filter((x) => x.repair)) if (verify.range.head !== r.repair.head && verify.integrated !== r.repair.head && !(ledgerOnly && verify.repairedIntegrationHeads?.includes(r.repair.head)) && (!repo || !ask().isAncestor(r.repair.head, verify.integrated))) reasons.push(`verify must cover repaired integration head ${r.repair.head}`);
+      if (verify.reviewedHead !== reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${reviewedHead?.slice(0, 12)}`);
+    }
+    if (verify && repo) {
       const target = gitSha(model, `refs/remotes/origin/${verify.integration}`) ?? gitSha(model, `refs/heads/${verify.integration}`);
       inputs.integration = target;
-      const { isAncestor, patchId } = ask();
-      if (!target || !isAncestor(verify.integrated, target)) reasons.push(`${verify.integrated} is not reachable from ${verify.integration}`);
-      if (!isAncestor(verify.range.head, verify.integrated)) reasons.push(`the compared range head ${verify.range.head} is not part of ${verify.integrated}`);
-      if (!isAncestor(verify.range.base, verify.range.head)) reasons.push('the compared range base is not an ancestor of its head');
-      const reviewed = patchId(batchBaseline, verify.reviewedHead);
-      const integrated = patchId(verify.range.base, verify.range.head);
-      if (verify.reviewedHead !== reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${reviewedHead?.slice(0, 12)}, not ${verify.reviewedHead?.slice(0, 12)}; keep it even after an integration recheck`);
-      if (reviewed !== integrated) {
-        // A recheck of the integrated head counts only when its material findings are adjudicated.
-        const covering = codeRechecks.filter((r) => r.head === verify.range.head && !implementers.has(r.actor.id));
-        if (!covering.length) reasons.push('the integrated change differs from the reviewed one and has no recheck');
-        else {
-          const integrated = materialUnresolved(covering, codeAdjudications);
-          if (integrated.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(integrated)}`);
-          const known = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
-          open.code.push(...integrated.filter((e) => !known.has(`${e.receipt}#${e.finding}`)));
-        }
-      }
+      reasons.push(...reachReasons(ctx, target, verify));
+      const range = rangeReasons(ctx, verify);
+      reasons.push(...range.reasons);
+      const known = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
+      open.code.push(...range.open.filter((e) => !known.has(`${e.receipt}#${e.finding}`)));
     }
     ok = gate('ACCEPTANCE', reasons);
+  }
+  // A read-only question for an integration that has not happened yet: would a verify receipt for this range pass?
+  let probeResult;
+  if (probe) {
+    // A gate is evaluated only after every earlier gate passed, so an ok VERIFY gate means the task passed VERIFY.
+    if (!gates.find((g) => g.into === 'VERIFY')?.ok || !repo) probeResult = { ok: false, problems: [`${id} has not passed VERIFY`], samePatch: null };
+    else {
+      const range = rangeReasons(ctx, { reviewedHead, range: probe });
+      const sources = independentRechecks.filter((r) => !branchRechecks.includes(r) &&
+        (r.head === probe.head || ask().isAncestor(r.head, probe.head) || (r.coverage ?? []).some((c) => c.head === probe.head)));
+      const applicable = [...branchSources, ...sources].sort((a, b) => a.order - b.order);
+      const evidence = [...branchEvidence, ...sources].sort((a, b) => a.order - b.order);
+      const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers);
+      if (unresolved.length) range.reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}; run hb run harness-adjudicate --task ${id} --subject code --as <coordinator>`);
+      const relevant = repairs.filter((r) => sources.some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || r.repair?.head === probe.head);
+      const outstanding = relevant.filter((r) => !r.repair);
+      if (outstanding.length) range.reasons.push(`accepted integration findings need independent repair evidence: ${openText(outstanding)}`);
+      for (const r of relevant.filter((x) => x.repair)) if (r.repair.head !== probe.head && !ask().isAncestor(r.repair.head, probe.head)) range.reasons.push(`verify must cover repaired integration head ${r.repair.head}`);
+      probeResult = { ok: !range.reasons.length, problems: range.reasons, samePatch: range.samePatch };
+    }
   }
 
   // DONE
@@ -512,6 +623,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       const decision = last(of('owner-decision', (r) => r.outcome === 'accept'));
       if (!decision) reasons.push('no owner acceptance');
       else {
+        if (decision.order <= verify?.order) reasons.push('the acceptance must follow its verify receipt');
         if (decision.verify !== verify?.file) reasons.push('the acceptance does not bind the current verify receipt');
         if (decision.actor.id !== task.meta.owner && !delegated(delegations, 'owner', decision.actor, task)) reasons.push(`${decision.actor.id} is not the owner (${task.meta.owner}) or a delegate`);
       }
@@ -527,7 +639,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
   const worked = list.some((r) => r.type !== 'migrated') || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
-  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, claim: claim && summarizeClaim(claim), released: released && summarizeClaim(released), superseded, ignored, batchBaseline, reviewedHead, inputs, open, parent, children: [] };
+  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, claim: claim && summarizeClaim(claim), released: released && summarizeClaim(released), superseded, ignored, batchBaseline, reviewedHead, inputs, open, repairs, parent, children: [], ...(probe && { probe: probeResult }) };
   stack.delete(id);
   memo.set(id, result);
   return result;
@@ -551,6 +663,7 @@ export function snapshotFile(task) {
 
 // The explicit reopens a write may make for one task, in order of precedence.
 const reopenReason = (id, own, versionChanged) => (own.some((a) => a.type === 'owner-decision' && a.outcome === 'reject' && a.counted) ? 'owner reject'
+  : own.some((a) => (['adjudication', 'recheck'].includes(a.type) && a.subject === 'code') && a.counted) ? 'code review evidence'
   : own.some((a) => a.type === 'scope-change' && a.counted) ? 'scope-change'
   : versionChanged.has(id) ? 'new task version'
   : own.some((a) => a.type === 'release' && a.counted && !a.finished) ? 'unfinished release' : null);
@@ -612,7 +725,7 @@ export function guardInput(before, after, changes, derive = (m, id) => (m.derive
       }
       touched.add(r.task);
       const counted = after.tasks.has(r.task) ? countedReceipts(after, r.task) : { valid: [], finished: new Set() };
-      added.push({ task: r.task, type: r.type, outcome: r.outcome ?? null, file: f, counted: counted.valid.some((v) => v.file === f), finished: counted.finished.has(f) });
+      added.push({ task: r.task, type: r.type, outcome: r.outcome ?? null, subject: r.subject ?? null, file: f, counted: counted.valid.some((v) => v.file === f), finished: counted.finished.has(f) });
     }
     for (const m of [before, after]) for (const t of m.tasks.values()) if (t.file === f) touched.add(t.id);
   }

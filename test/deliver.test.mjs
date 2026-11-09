@@ -30,11 +30,18 @@ function project() {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(path.join(p, f), dest);
   }
+  const workflow = path.join(relDir, 'archon/harness/harness-task/harness-task.yaml');
+  fs.mkdirSync(path.dirname(workflow), { recursive: true });
+  fs.copyFileSync(path.resolve('test/fixtures/legacy-review-workflow.yaml'), workflow);
+  const surface = path.join(p, '.archon/workflows/harness/harness-task/harness-task.yaml');
+  fs.mkdirSync(path.dirname(surface), { recursive: true });
+  fs.copyFileSync(workflow, surface);
+  git(p, 'add', '-f', '.archon/workflows/harness/harness-task/harness-task.yaml');
   const relJson = JSON.parse(fs.readFileSync(path.join(relDir, 'release.json'), 'utf8'));
   fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ ...relJson, skills: {}, content: treeHash(relDir, walk(relDir).filter((x) => x !== 'release.json')) }));
   // The task branches are cut from main, so main holds the active release and the run's surfaces are unchanged.
   const preexisting = Object.fromEntries(git(p, 'ls-files', '.harness/bin').split('\n').map((f) => [f, hashFile(path.join(p, f))]));
-  fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, reused: {}, preexisting }));
+  fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: { '.archon/workflows/harness/harness-task/harness-task.yaml': hashFile(surface) }, reused: {}, preexisting }));
   git(p, 'add', '.harness/ledger.json');
   git(p, 'commit', '-qm', 'harness test');
   git(p, 'push', '-q', 'origin', 'main');
@@ -46,8 +53,10 @@ function project() {
   const shim = path.join(root, 'archon-shim.cjs');
   fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
   const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
+  let proof;
   const hb = (...args) => {
     const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'utf8', env, windowsHide: true });
+    if (args[0] === 'harness-task' && proof) fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
     let out = null;
     try { out = JSON.parse(r.stdout.slice(0, r.stdout.lastIndexOf('}') + 1)); } catch { /* not a summary */ }
     return { ...r, out };
@@ -68,14 +77,18 @@ function project() {
     }
     const head = git(wt, 'rev-parse', 'HEAD');
     const tree = git(wt, 'rev-parse', 'HEAD^{tree}');
+    const branch = `hb/harness-task-${n}`;
+    git(p, 'branch', branch, head);
+    proof = { run, workflow: 'harness-task', deliveryLaunch: { task: message, branch } };
+    fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
     const art = path.join(root, 'arch/artifacts/runs', run);
     fs.mkdirSync(path.join(art, 'reviews'), { recursive: true });
-    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ task: `Backlog task ${provenance} (version x): Task`, release: 'test', baseline: git(p, 'rev-parse', from) }));
+    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ branch, task: `Backlog task ${provenance} (version x): Task`, release: 'test', baseline: git(p, 'rev-parse', from) }));
     fs.writeFileSync(path.join(art, 'reviews/1.json'), JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
     const states = { ...Object.fromEntries(GATES.map((g) => [g, 'completed'])), 'review-r1': 'completed', ...nodes };
     fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt, checkout_baseline: { commit: git(p, 'rev-parse', from) },
-      transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, runs: [], total: 0, ...(metadata && { metadata }),
-      nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}' } : {}), ...(execution[nodeId] && { execution: execution[nodeId] }) })) }));
+      transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, events: [{ workflow_run_id: run, event_type: 'node_started', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' } } }, { workflow_run_id: run, event_type: 'node_completed', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, node_output: JSON.stringify({ verdict: 'approve' }) } }], runs: [], total: 0, ...(metadata && { metadata }),
+      nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}' } : {}), ...((execution[nodeId] || nodeId === 'review-r1') && { execution: { ...execution[nodeId], ...(nodeId === 'review-r1' && { attempt: { id: 'attempt-1' } }) } }) })) }));
     return { run, head, tree, art };
   };
   const origin = (id = 'DH-1') => git(p, 'ls-remote', 'origin', `refs/heads/hb/task/${id}`).split(/\s/)[0];
@@ -100,7 +113,10 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     const base = origin();
     // #1, #2: fast-forward from the batch baseline.
     const one = runCase();
-    const r1 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    const launch1 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    assert.equal(launch1.status, 0, launch1.stderr);
+    assert.equal(launch1.out.run, one.run);
+    const r1 = hb('--check', one.run, '--as', 'codex:w1');
     assert.equal(r1.status, 0, r1.stderr);
     assert.equal(r1.out.verdict, 'passed');
     assert.equal(origin(), one.head);
@@ -113,7 +129,10 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     // #4: origin already at the run head.
     const two = runCase({ commit: false });
     assert.equal(two.head, one.head);
-    const r2 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    const launch2 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    assert.equal(launch2.status, 0, launch2.stderr);
+    assert.equal(launch2.out.run, two.run);
+    const r2 = hb('--check', two.run, '--as', 'codex:w1');
     assert.equal(r2.status, 0, r2.stderr);
     assert.deepEqual(r2.out.recorded.delivery, { branch: 'hb/task/DH-1', from: one.head, to: one.head, outcome: 'unchanged' });
     assert.equal(receipts(two.run).find((r) => r.type === 'run').delivery.outcome, 'unchanged');
@@ -126,10 +145,13 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     assert.equal(origin(), past);
     // #3: a run cut before that commit has diverged from origin.
     const three = runCase({ from: one.head });
-    const r3 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    const launch3 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    assert.equal(launch3.status, 0, launch3.stderr);
+    assert.equal(launch3.out.run, three.run);
+    const r3 = hb('--check', three.run, '--as', 'codex:w1');
     assert.equal(r3.status, 1);
     assert.equal(r3.out.verdict, 'passed');
-    const reason = `origin hb/task/DH-1 is at ${short(past)}, which is not an ancestor of run head ${short(three.head)}; not pushed`;
+    const reason = `run branch hb/harness-task-3: origin hb/task/DH-1 is at ${short(past)}, which is not an ancestor of run head ${short(three.head)}; not pushed; fix the cause and retry with hb run --check ${three.run} --as <actor>`;
     assert.match(r3.stderr, new RegExp(`task branch not delivered: ${reason}`));
     assert.equal(origin(), past);
     assert.deepEqual(receipts(three.run).find((r) => r.type === 'run').delivery, { branch: 'hb/task/DH-1', from: past, to: null, outcome: 'refused', reason });
@@ -141,13 +163,16 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
   const script = { spend: { tokens: { source: 'unavailable', reason: 'not_applicable' } } };
   const MARKED = '# Costs\n\n<!-- hb:costs:begin -->\nold\n<!-- hb:costs:end -->\n\nhand-kept\n';
 
-  test('the run receipt keeps the first snapshot; a recheck shows the current one and rewrites no receipt; an error prints only hb: <message>', () => {
+  test('the run receipt keeps the first snapshot; a recheck rewrites no receipt; mismatched provenance refuses delivery', () => {
     const { p, hb, runCase, runReceipts, fixture } = project();
     const one = runCase({
       execution: { provenance: script, verify: spend(1000, 400, 50, 0.25), 'review-r1': spend(2000, 1500, 80, 0.5), 'final-gate': script },
       metadata: { total_tokens_in: 3000, total_cache_read_tokens: 1900, total_tokens_out: 130, total_cost_usd: 0.75 },
     });
-    const r1 = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    const launch = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1');
+    assert.equal(launch.status, 0, launch.stderr);
+    assert.equal(launch.out.run, one.run);
+    const r1 = hb('--check', one.run, '--as', 'codex:w1');
     assert.equal(r1.status, 0, r1.stderr);
     const record = () => JSON.parse(fs.readFileSync(path.join(one.art, 'run-record.json'), 'utf8'));
     const first = record();
@@ -167,7 +192,7 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
     fs.mkdirSync(path.join(p, 'docs'));
     fs.writeFileSync(path.join(p, 'docs/costs.md'), MARKED);
     const detail = JSON.parse(fs.readFileSync(fixture, 'utf8'));
-    detail.nodes.find((n) => n.nodeId === 'review-r1').execution = spend(2500, 1500, 80);
+    detail.nodes.find((n) => n.nodeId === 'review-r1').execution.spend = spend(2500, 1500, 80).spend;
     fs.writeFileSync(fixture, JSON.stringify(detail));
     const r2 = hb('--check', one.run, '--as', 'claude:coord');
     assert.equal(r2.status, 0, r2.stderr);
@@ -195,15 +220,15 @@ describe('hb run keeps per-step token accounting (DH-23)', () => {
     assert.deepEqual(runReceipts(two.run), old);
     assert.ok(Array.isArray(JSON.parse(fs.readFileSync(path.join(two.art, 'run-record.json'), 'utf8')).tokens.nodes));
 
-    // Recording throws after the detail was read: only hb: <message>, no table, no cost-record update.
-    const before = fs.readFileSync(path.join(p, 'docs/costs.md'));
+    // The message names DH-1; mismatched provenance refuses delivery.
     const bad = runCase({ provenance: 'DH-99', execution: { verify: spend(10, 0, 1) } });
     const r4 = hb('--check', bad.run, '--as', 'claude:coord');
     assert.equal(r4.status, 1);
-    assert.equal(r4.stdout, '');
-    assert.match(r4.stderr, /^hb: task status: /);
-    assert.ok(!/Archon run total|cost record/.test(r4.stderr), r4.stderr);
-    assert.deepEqual(fs.readFileSync(path.join(p, 'docs/costs.md')), before);
+    const refused = JSON.parse(r4.stdout);
+    assert.equal(refused.recorded.task, 'DH-1');
+    assert.equal(refused.recorded.delivery.outcome, 'refused');
+    assert.match(refused.recorded.delivery.reason, /message names DH-1.*provenance names DH-99/);
+    assert.match(r4.stderr, /task branch not delivered/);
     assert.equal(JSON.parse(fs.readFileSync(path.join(bad.art, 'run-record.json'), 'utf8')).tokens.nodes.find((n) => n.node === 'verify').input, 10);
   });
 });

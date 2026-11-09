@@ -8,7 +8,7 @@ import test from 'node:test';
 import { buildRelease, checkGateRules, checkSessionRules, expandRounds } from '../src/build.mjs';
 import { install, rollback, uninstall, verify } from '../src/project.mjs';
 import { hashFile, walk, writeFile, writeJson } from '../src/util.mjs';
-import { task } from './backlog-helpers.mjs';
+import { advance, makeReady, refine, task } from './backlog-helpers.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -107,10 +107,11 @@ test('built harness-groom and harness-task pass each gate call its round number,
   const task = read('harness-task');
   const node = (yaml, id) => yaml.match(new RegExp(`^  - id: ${id}\\n[^]*?(?=^  - id: |^  # )`, 'm'))?.[0] ?? '';
   for (const r of [1, 2, 3]) {
-    assert.match(node(groom, `check-proposal-r${r}`), new RegExp(`gate\\.mjs proposal "\\$ARTIFACTS_DIR" ${r}\\n`));
+    assert.match(node(groom, `check-proposal-r${r}`), new RegExp(`gate\\.mjs proposal "\\$ARTIFACTS_DIR" ${r} 2>"\\$ARTIFACTS_DIR/proposal-refusal.txt"`));
     assert.match(node(groom, `save-grills-r${r}`), new RegExp(`save-grill "\\$ARTIFACTS_DIR" grill-structure ${r}\\n[^]*save-grill "\\$ARTIFACTS_DIR" grill-risk ${r}\\n`));
     assert.match(node(groom, `save-synthesis-r${r}`), new RegExp(`save-synthesis "\\$ARTIFACTS_DIR" ${r}\\n`));
-    assert.match(node(task, `save-review-r${r}`), new RegExp(`gate\\.mjs save-review "\\$ARTIFACTS_DIR" ${r}\\n`));
+    assert.match(node(task, `fix-check-r${r}`), new RegExp(`gate\\.mjs fixed "\\$ARTIFACTS_DIR" ${r}\\n[^]*gate\\.mjs post-fix "\\$ARTIFACTS_DIR" ${r}\\n`));
+    assert.match(node(task, `save-review-r${r}`), new RegExp(`gate\\.mjs save-review "\\$ARTIFACTS_DIR" ${r} defects-only-v1 >&2\\n[^]*gate\\.mjs fix-route "\\$ARTIFACTS_DIR" ${r}\\n`));
   }
   assert.match(node(groom, 'draft-r1'), /Do not run the scripts in \.archon\/workflows\/harness\/\.shared\//);
   // Sessions: drafts and re-reviews continue their previous round, fixes continue the implementer, judges stay fresh.
@@ -118,8 +119,8 @@ test('built harness-groom and harness-task pass each gate call its round number,
   const contexts = (yaml, ids) => Object.fromEntries(ids.map((id) => [id, context(yaml, id)]));
   assert.deepEqual(contexts(groom, ['draft-r1', 'draft-r2', 'draft-r3']), { 'draft-r1': 'fresh', 'draft-r2': '{ resume: draft-r1 }', 'draft-r3': '{ resume: draft-r2 }' });
   for (const r of [1, 2, 3]) for (const id of ['grill-structure', 'grill-risk', 'synthesize']) assert.equal(context(groom, `${id}-r${r}`), 'fresh', `${id}-r${r}`);
-  assert.deepEqual(contexts(task, ['plan', 'design-review', 'implement', 'review-r1', 'review-r2', 'review-r3', 'fix-r1', 'fix-r2', 'fix-r3']), {
-    plan: 'fresh', 'design-review': 'fresh', implement: undefined, 'review-r1': 'fresh', 'review-r2': '{ resume: review-r1 }', 'review-r3': '{ resume: review-r2 }',
+  assert.deepEqual(contexts(task, ['implement', 'review-r1', 'review-r2', 'review-r3', 'fix-r1', 'fix-r2', 'fix-r3']), {
+    implement: undefined, 'review-r1': 'fresh', 'review-r2': '{ resume: review-r1 }', 'review-r3': '{ resume: review-r2 }',
     'fix-r1': '{ resume: implement }', 'fix-r2': '{ resume: implement }', 'fix-r3': '{ resume: implement }',
   });
   for (const r of [1, 2, 3]) assert.doesNotMatch(node(task, `fix-r${r}`), /systemPrompt/, `fix-r${r} shares the implementer's cache prefix`);
@@ -321,7 +322,7 @@ test('hb_rounds: the real task and groom workflows chain later rounds to the loo
   }
   assert.match(block('review-cycle'), /rounds-ok "\$ARTIFACTS_DIR"; then echo "review-cycle stopped: a round failed"; exit 1; fi\n      if node .archon\/workflows\/harness\/\.shared\/gate\.mjs approved "\$ARTIFACTS_DIR"; then echo "review-cycle settled"; else echo "review-cycle reached its limit of 3 rounds without settling"; exit 1; fi/);
   assert.match(block('final-gate'), /commits "\$ARTIFACTS_DIR"\n[^]*rounds-ok "\$ARTIFACTS_DIR"\n[^]*checks "\$ARTIFACTS_DIR" final-gate/);
-  assert.deepEqual(checkGateRules('harness-task.yaml', task), ['provenance', 'design-gate', 'verify', 'final-gate']);
+  assert.deepEqual(checkGateRules('harness-task.yaml', task), ['provenance', 'verify', 'final-gate']);
   const groom = expand('harness-groom');
   assert.equal(deps(groom, 'draft-r1'), 'load');
   assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, load');
@@ -409,10 +410,40 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
   assert.equal(batch.snapshots.length, 2);
   assert.equal(batch.proposal.expectVersion, 'v0');
   assert.equal(buildBatch({ ...record, status: 'failed' }, { actor: 'claude:coord', artifacts: art, status: {} }).batch.proposal, undefined, 'a run that did not settle keeps the evidence but changes no task');
-  const reviewNodes = [{ nodeId: 'review-r1', state: 'completed', outputPreview: '{"verdict":"changes","findings":[]}' }, { nodeId: 'review-r2', state: 'completed', outputPreview: '{"verdict":"approve","findings":[]}' }];
-  assert.deepEqual(reviewProblems(reviewNodes, [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }]), []);
-  assert.match(reviewProblems(reviewNodes, [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }, { n: 3, verdict: 'approve' }]).join(), /3 review file\(s\) for 2/);
-  assert.match(reviewProblems(reviewNodes, [{ n: 1, verdict: 'approve' }, { n: 2, verdict: 'approve' }]).join(), /did not output/);
+  const reviewNodes = [{ nodeId: 'review-r1', state: 'completed', execution: { attempt: { id: 'review-r1' } } }, { nodeId: 'review-r2', state: 'completed', execution: { attempt: { id: 'review-r2' } } }];
+  const events = reviewNodes.map((n, i) => ({ workflow_run_id: 'run1', event_type: 'node_completed', step_name: n.nodeId, data: { attempt: { id: n.nodeId }, node_output: JSON.stringify({ findings: 'x'.repeat(300), verdict: i ? 'approve' : 'changes' }) } }));
+  const starts = reviewNodes.map((n) => ({ workflow_run_id: 'run1', event_type: 'node_started', step_name: n.nodeId, data: { attempt: { id: n.nodeId } } }));
+  const check = (nodes, reviews, events, run) => reviewProblems(nodes, reviews, Array.isArray(events) ? [...events, ...starts] : events, run);
+  const reviews = [{ n: 1, verdict: 'changes' }, { n: 2, verdict: 'approve' }];
+  assert.deepEqual(check(reviewNodes, reviews, events, 'run1'), []);
+  assert.deepEqual(check(reviewNodes.map((n) => ({ ...n, attempt: { id: 'stale' } })), reviews, events, 'run1'), [], 'only the execution attempt identifies the completed node');
+  assert.match(check(reviewNodes.map((n) => ({ ...n, attempt: n.execution.attempt, execution: {} })), reviews, events, 'run1').join(), /review unconfirmed/, 'a top-level attempt cannot establish identity');
+  const withOutput = (output) => [{ ...events[0], data: { ...events[0].data, node_output: output } }, events[1]];
+  assert.match(check(reviewNodes, reviews, [{ ...events[0], data: { ...events[0].data, attempt: { id: 'old' } } }, events[1]], 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, [{ ...events[0], data: { node_output: events[0].data.node_output } }, events[1]], 'run1').join(), /review unconfirmed/);
+  assert.match(check([{ ...reviewNodes[0], execution: { attempt: { id: 'new' } } }, reviewNodes[1]], reviews, events, 'run1').join(), /review unconfirmed/);
+  assert.match(check([{ ...reviewNodes[0], execution: {} }, reviewNodes[1]], reviews, events, 'run1').join(), /review unconfirmed/);
+  const valid = JSON.stringify({ findings: [{ text: 'quoted "verdict": example', 'file\\name': 'a' }], verdict: 'changes' });
+  assert.deepEqual(check(reviewNodes, reviews, withOutput(valid), 'run1'), []);
+  assert.match(check(reviewNodes, reviews, withOutput('{"verdict":"changes","ver\\u0064ict":"approve"}'), 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, { events }, 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes.map((n) => ({ ...n, outputPreview: '{"verdict":"approve"}' })), reviews, undefined, 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, [...events, null], 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, events.map(({ workflow_run_id, ...e }) => e), undefined).join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, [...events, { workflow_run_id: 'run1', event_type: 'node_failed' }], 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, [...events, { workflow_run_id: 'run1', event_type: 'node_started', step_name: 'review-r1' }, { workflow_run_id: 'run1', event_type: 'node_started', step_name: 'review-r1' }], 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, [{ ...events[0], data: { ...events[0].data, node_output_spill_path: '/spill' } }, events[1]], 'run1').join(), /review unconfirmed/);
+  assert.match(check(reviewNodes, reviews, withOutput(JSON.stringify({ findings: 'x'.repeat(32768), verdict: 'changes' })), 'run1').join(), /review unconfirmed/);
+
+  assert.match(check(reviewNodes, [...reviews, { n: 3, verdict: 'approve' }], events, 'run1').join(), /3 review file\(s\) for 2/);
+  assert.match(check(reviewNodes, [null, reviews[1]], events, 'run1').join(), /review mismatch/);
+  writeJson(path.join(art, 'reviews/1.json'), null);
+  const blocked = { run: 'run1', workflow: 'harness-task', provenance: { task: 'DH-9' }, problems: ['review mismatch: invalid review file'] };
+  assert.deepEqual(buildBatch(blocked, { actor: 'claude:coord', artifacts: art, status: {} }).batch.receipts.map((r) => r.type), ['run']);
+  assert.match(check(reviewNodes, [{ n: 1, verdict: 'approve' }, reviews[1]], events, 'run1').join(), /did not output/);
+  for (const invalid of [undefined, [], [...events, events[0]], [{ ...events[0], data: { ...events[0].data, node_output: '{' } }, events[1]], [{ ...events[0], data: { ...events[0].data, node_output_truncated: true } }, events[1]]]) {
+    assert.match(check(reviewNodes, reviews, invalid, 'run1').join(), /review unconfirmed/);
+  }
 });
 
 test('hb upgrade: up to date, a failed validation activates nothing, a passing one activates and keeps rollback', async () => {
@@ -462,4 +493,94 @@ test('hb upgrade sees harness.json edits and restores the files after a failed v
   const passed = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
   assert.equal(passed.activated, true);
   assert.equal((await upgrade(p, { validate: () => { throw new Error('must not validate'); } })).upToDate, true);
+});
+
+test('upgrade checks an existing ledger with both release readers and restores files on refusal', async () => {
+  const { upgrade } = await import('../src/upgrade.mjs');
+  const { readActive } = await import('../src/project.mjs');
+  const p = gitProject();
+  fs.copyFileSync(path.join(builder(), 'harness.json'), path.join(p, 'harness.json'));
+  const first = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p, ['new', 'A task'], { as: 'claude:coord' });
+  refine(p, 'DH-1', 'claude:coord');
+  makeReady(p, 'DH-1');
+  task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+  advance(p, 'DH-1', 'REVIEW');
+  assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'REVIEW');
+  const m = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+  m.policy = { append: ['A changed policy.'] };
+  writeJson(path.join(p, 'harness.json'), m);
+  const second = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  assert.equal(second.activated, true);
+  assert.equal(second.previous, first.release);
+  const changed = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+  changed.policy.append.push('Another change.');
+  writeJson(path.join(p, 'harness.json'), changed);
+  const before = fs.readFileSync(path.join(p, 'harness.json'));
+  const lock = fs.readFileSync(path.join(p, 'harness.lock.json'));
+  const activeFile = path.join(p, '.harness/active.json');
+  const active = readActive(p);
+  writeJson(activeFile, { ...active, release: null });
+  await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), /existing backlog has no active reader/);
+  assert.equal(readActive(p).release, null);
+  assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before);
+  assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock);
+  writeJson(activeFile, active);
+  fs.rmSync(path.join(p, '.harness/releases', second.release, 'bin/lib/state.mjs'));
+  await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), /active backlog reader unavailable.*missing/);
+  assert.equal(readActive(p).release, second.release);
+  assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before);
+  assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock);
+});
+
+test('upgrade refuses candidate readers that lose tasks, cannot parse, change stages, or are unavailable', async () => {
+  const { upgrade } = await import('../src/upgrade.mjs');
+  const { readActive } = await import('../src/project.mjs');
+  const variants = {
+    dropped: (s) => s.replace('return { tasks, receipts, errors, taskErrors, versions, config, hb, ...linkTasks(tasks) };', 'tasks.clear(); return { tasks, receipts, errors, taskErrors, versions, config, hb, ...linkTasks(tasks) };'),
+    unparseable: (s) => s.replace('const task = parseTask(text);', "throw new Error('cannot parse task'); const task = parseTask(text);"),
+    stage: (s) => s.replace('export function deriveTask(', 'function originalDeriveTask(') + "\nexport function deriveTask(...args) { return { ...originalDeriveTask(...args), stage: 'DONE' }; }\n",
+    unavailable: (s) => s.replace('export function buildModel(', 'function buildModel('),
+  };
+  for (const [variant, modify] of Object.entries(variants)) {
+    const p = gitProject();
+    fs.copyFileSync(path.join(builder(), 'harness.json'), path.join(p, 'harness.json'));
+    const first = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+    task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+    task(p, ['new', 'A task'], { as: 'claude:coord' });
+    const dir = fs.mkdtempSync(path.join(TEST_TMP, `reader-${variant}-`));
+    fs.cpSync(components('backlog'), dir, { recursive: true });
+    const state = path.join(dir, 'lib/state.mjs');
+    fs.writeFileSync(state, modify(fs.readFileSync(state, 'utf8')));
+    const manifest = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+    manifest.components.backlog.source.path = dir;
+    writeJson(path.join(p, 'harness.json'), manifest);
+    const before = fs.readFileSync(path.join(p, 'harness.json'));
+    const lock = fs.readFileSync(path.join(p, 'harness.lock.json'));
+    await assert.rejects(upgrade(p, { validate: () => ({ ok: true, results: [] }) }), /candidate backlog reader|backlog task DH-1/, variant);
+    assert.equal(readActive(p).release, first.release, variant);
+    assert.deepEqual(fs.readFileSync(path.join(p, 'harness.json')), before, variant);
+    assert.deepEqual(fs.readFileSync(path.join(p, 'harness.lock.json')), lock, variant);
+  }
+});
+
+test('upgrade supplies both readers the complete snapshot even if the active ledger reader drops files', async () => {
+  const { upgrade } = await import('../src/upgrade.mjs');
+  const p = gitProject();
+  fs.copyFileSync(path.join(builder(), 'harness.json'), path.join(p, 'harness.json'));
+  const first = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p, ['new', 'A task'], { as: 'claude:coord' });
+  const ledger = path.join(p, '.harness/releases', first.release, 'bin/lib/ledger.mjs');
+  const text = fs.readFileSync(ledger, 'utf8');
+  fs.writeFileSync(ledger, text.replace('export function readLedger(', 'function originalReadLedger(') + `\nexport function readLedger(...args) { const result = originalReadLedger(...args); return { ...result, files: result.files.filter(([name]) => !name.startsWith('tasks/')) }; }\n`);
+  const state = path.join(p, '.harness/releases', first.release, 'bin/lib/state.mjs');
+  const stateText = fs.readFileSync(state, 'utf8');
+  fs.writeFileSync(state, stateText.replace('export function buildModel(', 'function originalBuildModel(') + `\nexport function buildModel(files, order) { if (![...files.keys()].some((name) => name.startsWith('tasks/'))) throw new Error('missing task input'); return originalBuildModel(files, order); }\n`);
+  const manifest = JSON.parse(fs.readFileSync(path.join(p, 'harness.json'), 'utf8'));
+  manifest.policy = { append: ['Changed policy.'] };
+  writeJson(path.join(p, 'harness.json'), manifest);
+  const upgraded = await upgrade(p, { validate: () => ({ ok: true, results: [] }) });
+  assert.equal(upgraded.activated, true);
 });

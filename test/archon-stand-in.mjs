@@ -28,7 +28,7 @@ export function standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD }) {
     if (has('get.hang') || (spend && has('spend.hang'))) hang();
     out(state().runs.find((r) => r.id === id) ?? {});
   }
-  if (sub === 'cancel' && !has('cancel.keep')) { try { process.kill(Number(fs.readFileSync(f('run.pid'), 'utf8'))); } catch {} set(id, 'cancelled'); }
+  if (sub === 'cancel' && !has('cancel.keep')) { if (has('cancel.refuse-live')) { try { process.kill(Number(fs.readFileSync(f('run.pid'), 'utf8')), 0); process.exit(1); } catch {} } else { try { process.kill(Number(fs.readFileSync(f('run.pid'), 'utf8'))); } catch {} } set(id, 'cancelled'); }
   if (sub === 'abandon' && !has('abandon.keep')) set(id, 'cancelled');
   if (sub === 'run') {
     if (has('ignore-term')) process.on('SIGTERM', () => {});
@@ -49,9 +49,9 @@ export function standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD }) {
     fs.writeFileSync(f('run.pid'), String(process.pid));
     if (has('run.completes')) { set(${JSON.stringify(UUID)}, 'completed'); process.exit(0); }
     const sock = require('net').connect(${JSON.stringify(PIPE)});
-    sock.write(JSON.stringify({ role: 'run', pid: process.pid }) + '\\n');
+    if (!has('run.nohello')) sock.write(JSON.stringify({ role: 'run', pid: process.pid }) + '\\n');
     if (has('run.exits')) sock.end(() => process.exit(0));
-    else sock.on('data', () => fs.writeSync(1, line.slice(20)));
+    else sock.on('data', () => { if (has('complete.on.signal')) { set(${JSON.stringify(UUID)}, 'completed'); sock.end(() => process.exit(0)); } else fs.writeSync(1, line.slice(20)); });
     // The arguments name no script: Node is kept from loading one, and the open connection keeps the run alive.
     require('module').runMain = () => {};
     return;

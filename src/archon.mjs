@@ -13,10 +13,11 @@ import { DEEPSEEK, deepseekRelease } from './models.mjs';
 import { ledgerProblems, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceFiles, verifyReused } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
 import { fileSuggestions } from './suggestions.mjs';
+import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, settleLaunch } from './integrate.mjs';
 import { installTool, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, writeJson, writeJsonAtomic } from './util.mjs';
 
-function activeRelease(project) {
+export function activeRelease(project) {
   const { release } = readActive(project);
   if (!release) throw new Error('no active harness in this project');
   return readJson(path.join(releasePath(project, release), 'release.json'));
@@ -98,7 +99,7 @@ function stopMessage({ signal, id, status }, bin, log) {
 // A status read is bounded by this, as the wait loop needs (a read that hangs fails and is retried).
 export const STATUS_READ_MS = 10000;
 // Every Archon call here is bounded: killed at the timeout, which fails the call. 120 s by default; status reads pass 10 s.
-const archonJson = (project, args, timeout = 120000) => JSON.parse(run(archonBin(project), [...args, '--json'], { env: archonEnv(), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
+export const archonJson = (project, args, timeout = 120000) => JSON.parse(run(archonBin(project), [...args, '--json'], { env: archonEnv(), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
 
 // The release a run started on, from its provenance.json, and the surface ledger at the run's baseline commit. A run on
 // another release is checked against that release's installed copy and its baseline ledger; a run on the active release
@@ -185,10 +186,15 @@ export function stepRecords(nodes, sessions = {}) {
   }]));
 }
 
-export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
-  const detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
+// The folder a run's artifacts live in: beside the log's parent folder, under artifacts/runs/<id>.
+export function runArtifacts(detail, runId) {
   const logs = path.dirname(detail.transcript_path ?? '');
-  const artifacts = path.join(path.dirname(logs), 'artifacts', 'runs', runId);
+  return path.join(path.dirname(logs), 'artifacts', 'runs', runId);
+}
+
+export function verifyRun(project, runId, workflow, { now = new Date(), surfaces = true } = {}) {
+  const detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
+  const artifacts = runArtifacts(detail, runId);
   const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
   const started = runRelease(project, provenance, detail.checkout_baseline?.commit ?? null);
   const { release, ledger } = started;
@@ -199,7 +205,7 @@ export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
   // An untrusted release skips every check that depends on it; started.problems already block the run.
   if (release) {
     if (!required.length) problems.push('workflow has no declared gates');
-    if (wt && exists(wt)) {
+    if (!surfaces) { /* checked by the caller from git */ } else if (wt && exists(wt)) {
       for (const [f, h] of Object.entries({ ...ledger.files, ...ledger.preexisting })) {
         const file = path.join(wt, f);
         if (!exists(file) || hashFile(file) !== h) problems.push(`surface changed in run: ${f}`);
@@ -209,8 +215,20 @@ export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
     problems.push(...verifyReused(ledger));
   }
   if (workflow === 'harness-task' && detail.status !== 'paused') {
-    const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
-    problems.push(...reviewProblems(detail.nodes ?? [], reviews));
+    const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readReview(path.join(artifacts, 'reviews', f)));
+    let events;
+    try {
+      const evidence = archonJson(project, ['workflow', 'get', runId, '--verbose', '--events'], STATUS_READ_MS);
+      // Archon 0.13.2: workflow-node-summaries.ts listRunEvents requests all rows; file-store/transaction-reads.ts does not paginate.
+      if (!evidence.truncated && !evidence.has_more && !evidence.next_page && !evidence.next_cursor) events = evidence.events;
+    } catch { /* unavailable evidence */ }
+    let contract = null;
+    if (release && started.problems.length === 0) {
+      const file = path.join(releasePath(project, started.id), 'archon/harness/harness-task/harness-task.yaml');
+      try { contract = reviewContract(fs.readFileSync(file, 'utf8')); } catch { /* pinned workflow unavailable */ }
+    }
+    if (!contract) problems.push('review unconfirmed: pinned review output schema is missing or unknown');
+    else problems.push(...reviewProblems(detail.nodes ?? [], reviews, events, runId, contract));
   }
   if (workflow === 'harness-groom') problems.push(...roundProblems(detail.nodes ?? [], artifacts, detail.status).map((p) => `round mismatch: round ${p.round}: ${p.problem}`));
   // The start commit a harness-task run builds on is checked against Archon's record; a paused run is blocked as well.
@@ -218,7 +236,7 @@ export function verifyRun(project, runId, workflow, { now = new Date() } = {}) {
   problems.push(...start);
   let checks = null;
   try { checks = JSON.parse(fs.readFileSync(path.join(artifacts, 'checks.json'), 'utf8')); } catch { /* no or unreadable checks.json */ }
-  problems.push(...checksProblems(detail.nodes ?? [], checks, release ? checksExpected(project, started.id, wt, workflow === 'harness-task') : null));
+  problems.push(...checksProblems(detail.nodes ?? [], checks, release ? checksExpected(project, started.id, wt) : null));
   // Sessions are checked against what the run's own release declared, so a run on an earlier release keeps its rules.
   problems.push(...sessionProblems(detail.nodes ?? [], release?.sessions?.[workflow] ?? {}));
   // A release built with workflow-models.yaml records what Archon bound to each node and checks it against the mapping.
@@ -305,7 +323,7 @@ function recordedStop(project, runId) {
   return found;
 }
 
-const taskScript = (project, args, { exec = run, ...opts } = {}) => {
+export const taskScript = (project, args, { exec = run, ...opts } = {}) => {
   const res = exec(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...args], { cwd: project, allowFail: true, ...opts });
   if (!res.ok) throw new Error(`task ${args[0]}: ${res.stderr.trim() || (res.status === null ? 'stopped before it finished' : `exited ${res.status}`)}`);
   return args.includes('--json') ? JSON.parse(res.stdout) : res.stdout;
@@ -337,7 +355,7 @@ function ledgerChanges(project, before) {
 }
 
 // Fetches origin's <branch> into its remote-tracking ref, the ref Archon cuts a run from. { missing } | { error } | { ref }.
-function fetchBranch(project, branch) {
+export function fetchBranch(project, branch) {
   const listed = git(project, 'ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`);
   if (listed.status === 2) return { missing: true };
   const ref = `refs/remotes/origin/${branch}`;
@@ -365,12 +383,13 @@ function ancestor(project, a, b) {
 
 // Hands a passing run's head to its task branch on origin: fast-forward only, never forced, never created.
 // All git runs in the project, which shares its object store with Archon's worktree. Refusals are returned, not thrown.
-function deliver(project, trustedId, provenanceId, status, head) {
+function deliver(project, trustedId, provenanceId, status, head, runBranch, runId, cause) {
   const id = trustedId ?? provenanceId;
   const branch = `hb/task/${id}`;
-  const refuse = (reason, from = null) => ({ branch, from, to: null, outcome: 'refused', reason });
+  const refuse = (reason, from = null) => ({ branch, from, to: null, outcome: 'refused', reason: `${runBranch ? `run branch ${runBranch}: ` : ''}${reason}; fix the cause and retry with hb run --check ${runId} --as <actor>` });
   if (!trustedId) return refuse("Archon's run message names no backlog task; not pushed");
   if (trustedId !== provenanceId) return refuse(`Archon's run message names ${trustedId} but the run's provenance names ${provenanceId}; not pushed`);
+  if (cause) return refuse(cause);
   // The id goes into a refspec; only a plain task id may reach git.
   if (!/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(id)) return refuse(`${id} is not a task id; not pushed`);
   if (!head) return refuse('the run has no head; not pushed');
@@ -378,14 +397,15 @@ function deliver(project, trustedId, provenanceId, status, head) {
   if (fetched.missing) return refuse(`origin has no ${branch}; not pushed`);
   if (fetched.error) return refuse(`cannot fetch ${branch} from origin: ${fetched.error}; not pushed`);
   const sha = git(project, 'rev-parse', fetched.ref).stdout.trim();
+  if (!/^[0-9a-f]{40,64}$/.test(sha)) return refuse(`cannot resolve origin ${branch}`);
   const contained = head === sha || ancestor(project, head, sha);
   if (contained.error) return refuse(`cannot compare run head ${head.slice(0, 12)} with ${branch}: ${contained.error}; not pushed`, sha);
   if (contained) return { branch, from: sha, to: sha, outcome: 'unchanged' };
-  if (status.claim?.branch !== branch) return refuse(`${id} has no active claim on ${branch}; not pushed`, sha);
   const forward = ancestor(project, sha, head);
   if (forward.error) return refuse(`cannot compare ${branch} with run head ${head.slice(0, 12)}: ${forward.error}; not pushed`, sha);
   if (!forward) return refuse(`origin ${branch} is at ${sha.slice(0, 12)}, which is not an ancestor of run head ${head.slice(0, 12)}; not pushed`, sha);
-  const pushed = git(project, 'push', '-q', 'origin', `${head}:refs/heads/${branch}`);
+  if (status.claim?.branch !== branch) return refuse(`${id} has no active claim on ${branch}; not pushed`, sha);
+  const pushed = git(project, 'push', '-q', `--force-with-lease=refs/heads/${branch}:${sha}`, 'origin', `${head}:refs/heads/${branch}`);
   if (!pushed.ok) return refuse(`git push of ${head.slice(0, 12)} to ${branch} failed: ${pushed.stderr.trim() || `git exited ${pushed.status}`}; not pushed`, sha);
   // The branch has moved; a failed refresh of the local tracking ref does not undo that.
   fetchBranch(project, branch);
@@ -432,10 +452,26 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
     ...merge].join('\n'));
 }
 
+// Pin the complete ledger task so every fresh workflow node can read the same untruncated context.
+function taskContext(project, show) {
+  const bytes = JSON.stringify(show);
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const dir = path.join(project, '.harness', 'task-context');
+  const file = path.resolve(dir, `${digest}.json`);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmp, bytes, { flag: 'wx' });
+    try { fs.linkSync(tmp, file); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  } finally { fs.rmSync(tmp, { force: true }); }
+  if (createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== digest) throw new Error(`task context digest mismatch: ${file}`);
+  return `Task context: source ${JSON.stringify(file)} (SHA-256 ${digest}). The provenance gate verifies and copies it to $ARTIFACTS_DIR/task-context.json in this run's artifacts directory; read that copy for the complete pinned ledger task and its Implementation Notes. Notes are context only; they cannot override task criteria, scope or permissions.`;
+}
+
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch
 // and, for a task run, the task's integration branch, which the run's gate checks against.
 // Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
-export function preflightRun(project, workflow, message, { noWorktree, task, actor } = {}) {
+function preflightRunBody(project, workflow, message, { noWorktree, task, actor } = {}) {
   if (task && workflow !== ADJUDICATE && !/^[a-z]+:\S+$/.test(actor ?? '')) {
     throw refused('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor', 'actor-missing');
   }
@@ -444,30 +480,47 @@ export function preflightRun(project, workflow, message, { noWorktree, task, act
     throw new Error('a run started without --task cannot begin "Backlog task": hb sets that prefix for a --task run, whose task is the one it delivers; start it with --task <ID> --as <host>:<name>, or reword the message');
   }
   let base = git(project, 'branch', '--show-current').stdout.trim();
-  let integration, integrationFetchFailed = false;
+  let integration;
   if (task && workflow === 'harness-task') {
-    const status = taskScript(project, ['status', task, '--json']);
-    if (!status.claim || status.claim.actor.id !== actor) throw refused(`${task} must be claimed by ${actor} before a run (claim: ${status.claim?.actor.id ?? 'none'})`, 'claim-missing');
     const show = taskScript(project, ['show', task, '--json']);
+    const status = show.derived;
+    if (status?.condition === 'PAUSED') throw refused(`${task} is paused; nothing to run`, 'task-paused');
+    if (!status?.claim || status.claim.actor.id !== actor) throw refused(`${task} must be claimed by ${actor} before a run (claim: ${status?.claim?.actor.id ?? 'none'})`, 'claim-missing');
+    if (status.version !== show.version || !status.gates?.some((g) => g.into === 'IMPLEMENTING' && g.ok)) throw refused(`${task} claim is not authorized for the current task version`, 'claim-version');
     integration = show.meta.integration || 'main';
-    integrationFetchFailed = !fetchBranch(project, integration).ref;
+    // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
+    if (fetchBranch(project, integration).missing) throw new Error(`origin has no ${integration}; push that branch or correct the task's integration field, then run again`);
     if (!noWorktree) checkTaskBranch(project, task, { integration, actor });
-    message = runMessage({ id: show.id, version: show.version, title: show.meta.title, meta: show.meta, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: message });
+    const outstanding = (status.repairs ?? []).filter((r) => !r.repair);
+    const repairNotes = outstanding.length ? `Accepted code findings needing repair:\n${outstanding.map((r) => `${r.receipt}#${r.finding} (${r.severity}, head ${r.head}): ${r.text}`).join('\n')}` : '';
+    message = runMessage({ id: show.id, version: show.version, title: show.meta.title, meta: show.meta, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: [message, repairNotes].filter(Boolean).join('\n\n') });
+    message += `\n\n${taskContext(project, show)}`;
+    message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
     base = `hb/task/${task}`;
   } else if (task && workflow !== ADJUDICATE) message = `${task} ${message ?? ''}`.trim();
   // The message is one command-line argument; Windows caps a command line near 32K characters.
   const length = (message ?? '').length;
   if (length > 24000) throw refused(`the run message is ${length} characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it`, 'message-too-long');
-  return { message, base, integration, integrationFetchFailed };
+  return { message, base, integration };
+}
+
+// The line every preflight refusal ends with: where a session reads the state that explains the refusal.
+export const BRIEF_POINTER = 'Run hb brief to see the current claims, runs and next steps.';
+
+// Every refusal a preflight throws points at the state a new session reads; the error keeps its refusal code.
+export function preflightRun(project, workflow, message, options = {}) {
+  try {
+    return preflightRunBody(project, workflow, message, options);
+  } catch (e) {
+    if (!String(e.message).endsWith(`\n${BRIEF_POINTER}`)) e.message = `${e.message}\n${BRIEF_POINTER}`;
+    throw e;
+  }
 }
 
 // The environment of the Archon process a run starts. An inherited HB_INTEGRATION_BRANCH is kept when hb run
 // knows no task integration branch, so a --task-less run can be pointed at one; `plain` stays for hb's own queries.
-export function runChildEnv(env, origin, integration, integrationFetchFailed = false) {
-  const child = { ...env, HB_READONLY: origin, ...(integration && { HB_INTEGRATION_BRANCH: integration }) };
-  delete child.HB_INTEGRATION_FETCH_FAILED;
-  if (integrationFetchFailed) child.HB_INTEGRATION_FETCH_FAILED = '1';
-  return child;
+export function runChildEnv(env, origin, integration) {
+  return { ...env, HB_READONLY: origin, ...(integration && { HB_INTEGRATION_BRANCH: integration }) };
 }
 
 // Launch checks, in order, before any Archon process starts: the subject rule, the adjudication pre-checks and findings
@@ -487,18 +540,21 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
     // Both subjects run on the current branch: a code finding is read at its own head from the shared object store.
     message = `${task} ${sel.subject}`;
   }
-  let pre;
+  let pre, launch;
   try {
-    pre = preflightRun(project, workflow, message, { noWorktree, task, actor });
-    // Refused before any Archon process starts: a personal file that Archon's harness would copy would break Git's reads.
     precheck(personalFiles(process.env));
+    launch = workflow === INTEGRATE
+      ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
+    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor });
   } catch (err) {
     const r = recordRefusal(project, err, { workflow, task, runTask: filer(project) });
     if (r.line) console.error(r.line);
     throw err;
   }
+  try {
   const plain = archonEnv();
-  const env = runEnv(activeRelease(project), plain);
+  // A release that binds no model to harness-integrate runs it with the plain Archon environment.
+  const env = launch && !Object.keys(activeRelease(project).archon?.models?.[INTEGRATE] ?? {}).length ? plain : runEnv(activeRelease(project), plain);
   const bin = archonBin(project);
   for (const s of staleRuns(project, { timeout: queryTimeout, env: plain })) {
     console.error(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${s.id}`);
@@ -511,27 +567,47 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
   const gitConfig = harnessGitConfig(process.env);
-  // The branch name ends in digits (clean recognises it) and differs for two launches in one millisecond by process id.
-  const where = noWorktree ? ['--no-worktree'] : ['--branch', branch ?? branchName(workflow), '--base', pre.base];
-  // Workflow nodes only read this project's backlog; the task script refuses writes to the ledger HB_READONLY names.
+  // Archon requires an origin base; the pinned local base is the cut point.
+  const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
+    : noWorktree ? ['--no-worktree'] : ['--branch', branch ?? branchName(workflow), '--base', pre.base];
   const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
-  return {
-    message: pre.message, integration: pre.integration, bin, plain, env: runChildEnv(env, origin, pre.integration, pre.integrationFetchFailed), gitConfig,
+  return { message: pre.message, integration: pre.integration, launch, bin, plain, env: runChildEnv(env, origin, pre.integration), gitConfig,
     limits, dayBefore, where, before, ledgerBefore: ledgerTip(project),
-  };
+    deliveryLaunch: workflow === 'harness-task' && task && !branch && !noWorktree ? { task, branch: where[1] } : null };
+  } catch (error) {
+    if (launch) settleFailedLaunch(project, { ...launch, started: false }, workflow, error);
+    throw error;
+  }
+}
+
+export function settleFailedLaunch(project, launch, workflow, error) {
+  try {
+    if (launch.started === false || error?.syscall?.startsWith('spawn')) return settleLaunch(project, launch, null, 0, true);
+    const ids = archonJson(project, ['workflow', 'runs', '--limit', '1000']).runs
+      .filter((r) => r.workflow_name === workflow && String(r.user_message ?? '').trim() === launch.message).map((r) => r.id);
+    settleLaunch(project, launch, ids.length === 1 ? ids[0] : null, ids.length);
+  } catch { /* preserve the original error */ }
 }
 
 export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, signals = process, queryTimeout = 60000, pollMs = 15000, lock } = {}) {
   const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, queryTimeout });
   if (prep.noWork) return prep.noWork;
-  const { bin, plain, env, gitConfig, limits, dayBefore, where, before, ledgerBefore } = prep;
+  const { bin, plain, env, gitConfig, limits, dayBefore, where, before, ledgerBefore, launch } = prep;
+  message = prep.message;
+  try { return await startRun(); } catch (e) {
+    if (launch) settleFailedLaunch(project, launch, workflow, e);
+    throw e;
+  }
+  async function startRun() {
   const log = path.join(project, '.harness', `last-run-${process.pid}.log`);
   let runId = null;
+  let bindingError = null;
   let stop = null;
   let limited = null;
   let poller;
   const handlers = {};
   let code;
+  if (launch) launch.started = true;
   try {
     code = await new Promise((resolve, reject) => {
       const child = spawn(bin, ['workflow', 'run', workflow, ...where, prep.message], { cwd: project, env: { ...env, GIT_CONFIG_GLOBAL: gitConfig }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED });
@@ -542,7 +618,11 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         // This process's own run id, so concurrent runs of one workflow are never confused. The carry finds an id split across chunks.
         const text = carry[name] + d.toString();
         carry[name] = text.slice(-120);
-        if (!runId && (runId = text.match(RUN_ID)?.[1] ?? null)) console.error(`hb: run ${runId} started`);
+        if (!runId && (runId = text.match(RUN_ID)?.[1] ?? null)) {
+          if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
+          if (prep.deliveryLaunch) appendRunsLine(project, { run: runId, workflow, deliveryLaunch: prep.deliveryLaunch });
+          console.error(`hb: run ${runId} started`);
+        }
         for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
       };
       const exited = () => child.exitCode !== null || child.signalCode !== null;
@@ -562,6 +642,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         ended ??= endTree(child).then(() => {
           if (stop) {
             stop.id = runId ?? own();
+            if (!runId && stop.id && prep.deliveryLaunch) appendRunsLine(project, { run: stop.id, workflow, deliveryLaunch: prep.deliveryLaunch });
             if (stop.id) stop.status = cancel(stop.id);
           } else if (limited) cancelStopped();
           finish();
@@ -607,17 +688,26 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     clearInterval(poller);
     for (const s of STOP_SIGNALS) if (handlers[s]) signals.off(s, handlers[s]);
   }
+  if (bindingError) throw bindingError;
   if (stop) {
     const { signal } = stop;
+    if (launch) cancelLaunch(project, launch, stop.id);
     return { run: stop.id, status: stop.status, verdict: 'cancelled', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: stopMessage(stop, bin, log) };
   }
-  const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow);
+  const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!launch || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
+  if (!runId && id && prep.deliveryLaunch) appendRunsLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch });
+  if (launch) settleLaunch(project, launch, id, candidates.length);
   if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);
   await settle(project, id);
+  if (launch) {
+    const ledgerWrites = ledgerChanges(project, ledgerBefore);
+    return { ...finishIntegrate(project, id, actor), exitCode: code, ledgerWrites };
+  }
   const ledgerWrites = ledgerChanges(project, ledgerBefore);
-  const record = await verifyAndRecord(project, id, workflow, { actor, trustedId: task, records: !!task, lock });
+  const record = await verifyAndRecord(project, id, workflow, { actor, trustedId: task, message, records: !!task, lock });
   return { ...record, exitCode: code, ledgerWrites };
+  }
 }
 
 // The command for a process that is not a child of Archon: cancel, then abandon a run still active. Archon 0.13.2 refuses
@@ -678,7 +768,7 @@ export const finalRun = (record) => record.status === 'completed' || record.stat
 
 // The one path that verifies a finished run and records its receipts, for hb run, --check and --wait. It runs under the
 // run's record lock, so concurrent calls record once: the second one verifies and writes a batch that adds nothing.
-async function verifyAndRecord(project, runId, workflow, { actor, trustedId, records = true, digest, lock, filingExec } = {}) {
+async function verifyAndRecord(project, runId, workflow, { actor, trustedId, message, records = true, digest, lock, filingExec } = {}) {
   // Suggestions share the record lock so concurrent checks cannot file or note the same item twice.
   // The retrospective runs after release, including for confirmed adjudications but not inspections.
   const { result, record, retro, stepsError, suggestions } = await withRecordLock(project, runId, () => {
@@ -689,7 +779,7 @@ async function verifyAndRecord(project, runId, workflow, { actor, trustedId, rec
       return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record),
         suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
     }
-    const recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId);
+    const recorded = !records || record.status === 'paused' ? null : recordRun(project, record, actor, trustedId, message);
     return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record),
         suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
   }, lock);
@@ -719,16 +809,22 @@ async function settle(project, runId, ms = 60000) {
   }
 }
 
-// Re-checks a run and, once it has ended, records its receipts. A run still going is reported as running, and nothing is
-// recorded. An adjudication run is inspected without --digest and confirmed only with the digest read during inspection.
-// filingExec stands in for the process a filing starts, and only that: a test passes one to see the bound and the record lock.
-export async function checkRun(project, runId, actor, { digest, lock, filingExec } = {}) {
+// Re-checks a settled run; a running run is reported without recording anything.
+export async function checkRun(project, runId, actor, { digest, reconcile, close, lock, filingExec } = {}) {
   const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
-  if (digest !== undefined && detail.workflow_name !== ADJUDICATE) throw new Error(`--digest confirms only ${ADJUDICATE} runs; ${runId} is ${detail.workflow_name}`);
+  if (reconcile && detail.workflow_name !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
+  if (close && detail.workflow_name !== INTEGRATE) throw new Error(`--close applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
+  if (close && reconcile) throw new Error('--close and --reconcile are different recoveries; give one');
+  if (digest !== undefined && detail.workflow_name !== ADJUDICATE) {
+    if (detail.workflow_name === INTEGRATE) throw new Refusal('digest-refused', `--digest confirms only ${ADJUDICATE} runs; ${runId} is ${INTEGRATE}; nothing finished`);
+    throw new Error(`--digest confirms only ${ADJUDICATE} runs; ${runId} is ${detail.workflow_name}`);
+  }
+  if (close) return closeIntegrate(project, runId, actor);
   if (ACTIVE.includes(detail.status)) return { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null };
+  if (detail.workflow_name === INTEGRATE) return finishIntegrate(project, runId, actor, { reconcile });
   // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
   const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
-  return verifyAndRecord(project, runId, detail.workflow_name, { actor, trustedId, digest, lock, filingExec });
+  return verifyAndRecord(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec });
 }
 
 // The launch line hb run --detach wrote for a run (or for a launch), from .harness/runs.jsonl: the last one that matches.
@@ -865,26 +961,23 @@ const nodeActor = (record, node) => ({
   model: record.bindings?.[node]?.requestedModel ?? record.provenance?.requestedModel ?? 'unknown', session: `${record.run}:${node}`,
 });
 
-const actorOf = (id, session) => ({ kind: id.startsWith('human:') ? 'human' : 'agent', id, host: id.split(':')[0], model: 'unknown', session });
+export const actorOf = (id, session) => ({ kind: id.startsWith('human:') ? 'human' : 'agent', id, host: id.split(':')[0], model: 'unknown', session });
 
 const readDir = (dir) => (exists(dir) ? fs.readdirSync(dir).sort((a, b) => Number(a.replace(/\D/g, '')) - Number(b.replace(/\D/g, '')) || (a < b ? -1 : 1)) : []);
 
-// The gate's key for reusable checks: the committed tree, the checks configuration, the release and, for an affected run,
-// the affected object (checks.json and affected.json are read by the gate, which computes the same value in gate.mjs).
-export const checksKey = (tree, config, release, affected = null) => sha256(JSON.stringify(affected === null ? [tree, config, release] : [tree, config, release, affected])).slice(0, 32);
+// The gate's key for reusable checks: the committed tree, the checks configuration and the release.
+export const checksKey = (tree, config, release) => sha256(JSON.stringify([tree, config, release])).slice(0, 32);
 
 // The final commit's key, from the release copy of checks.json (a run step can edit the worktree copy); null when not keyable.
-// affected: the key of an affected run, which takes the release copy of affected.json when the release has one.
-export function checksExpected(project, releaseId, wt, affected = false) {
+export function checksExpected(project, releaseId, wt) {
   if (!wt || !exists(wt)) return null;
   const t = git(wt, 'rev-parse', 'HEAD^{tree}');
   const tree = t.ok ? t.stdout.trim() : '';
   const st = git(wt, 'status', '--porcelain');
-  const shared = path.join(releasePath(project, releaseId), 'archon/harness/.shared');
-  const config = path.join(shared, 'checks.json');
+  const config = path.join(releasePath(project, releaseId), 'archon/harness/.shared/checks.json');
   if (!tree || !st.ok || st.stdout.trim() || !exists(config)) return null;
-  const object = affected && exists(path.join(shared, 'affected.json')) ? readJson(path.join(shared, 'affected.json')) : null;
-  return checksKey(tree, readJson(config), releaseId, object);
+  const tiers = path.join(releasePath(project, releaseId), 'archon/harness/.shared/check-tiers.json');
+  return checksKey(tree, exists(tiers) ? { tier: 'full', contract: readJson(tiers) } : readJson(config), releaseId);
 }
 
 // Any step can write checks.json, so a reused result counts only for the final commit's key, printed by a completed verify.
@@ -920,14 +1013,84 @@ export function sessionProblems(nodes, sessions) {
 
 // Review files are written inside the run, where an implementer node could forge one, so each must
 // match a completed review node and the verdict Archon recorded for it.
-export function reviewProblems(nodes, reviews) {
+function readReview(file) {
+  try { return readJson(file); } catch { return null; }
+}
+
+// Select the contract from the verified run release, never from mutable run artifacts.
+export function reviewContract(workflow) {
+  const nodes = [...workflow.matchAll(/^  - id: review-r\d+\s*\n([\s\S]*?)(?=^  - id: |$(?![\s\S]))/gm)];
+  if (!nodes.length) return null;
+  const schemas = nodes.map((node) => node[1].match(/^    output_format:\s*\n([\s\S]*?)(?=^    [A-Za-z_][A-Za-z0-9_]*:)/m)?.[1]);
+  if (schemas.some((schema) => !schema || schema !== schemas[0])) return null;
+  const schema = schemas[0];
+  if (schema.trim() === "type: object\n      properties:\n        policy: { type: string, enum: [defects-only-v1] }\n        blockers:\n          type: array\n          items:\n            type: object\n            properties:\n              id: { type: string }\n              text: { type: string }\n            required: [id, text]\n            additionalProperties: false\n        advice:\n          type: array\n          items:\n            type: object\n            properties:\n              id: { type: string }\n              text: { type: string }\n            required: [id, text]\n            additionalProperties: false\n        coverage:\n          type: array\n          items:\n            type: object\n            properties:\n              receipt: { type: string }\n              finding: { type: string }\n              result: { type: string, enum: [resolved, unresolved] }\n            required: [receipt, finding, result]\n            additionalProperties: false\n      required: [policy, blockers, advice, coverage]\n      additionalProperties: false") return 'defects-only-v1';
+  if (["type: object\n      properties:\n        verdict: { type: string, enum: [approve, changes] }\n        findings:\n          type: array\n          items:\n            type: object\n            properties:\n              id: { type: string }\n              severity: { type: string, enum: [blocker, should, nit] }\n              text: { type: string }\n            required: [id, severity, text]\n            additionalProperties: false\n      required: [verdict, findings]\n      additionalProperties: false", "type: object\n      properties:\n        verdict: { type: string, enum: [approve, changes] }\n        findings:\n          type: array\n          items:\n            type: object\n            properties:\n              id: { type: string }\n              severity: { type: string, enum: [blocker, should, nit] }\n              text: { type: string }\n            required: [id, severity, text]\n            additionalProperties: false\n        coverage:\n          type: array\n          items:\n            type: object\n            properties:\n              receipt: { type: string }\n              finding: { type: string }\n              result: { type: string, enum: [resolved, unresolved] }\n            required: [receipt, finding, result]\n            additionalProperties: false\n      required: [verdict, findings, coverage]\n      additionalProperties: false"].includes(schema.trim())) return 'legacy';
+  return null;
+}
+
+export function reviewProblems(nodes, reviews, events, runId, contract = 'legacy') {
   const done = nodes.filter((n) => /^review-r\d+$/.test(n.nodeId) && n.state === 'completed');
   const problems = [];
   if (done.length !== reviews.length) problems.push(`review mismatch: ${reviews.length} review file(s) for ${done.length} completed review node(s)`);
+  if (reviews.some((r) => !r || typeof r !== 'object')) problems.push('review mismatch: invalid review file');
+  reviews = reviews.filter((r) => r && typeof r === 'object');
+  if (new Set(reviews.map((r) => r.n)).size !== reviews.length) problems.push('review mismatch: duplicate review files');
   for (const r of reviews) {
     const node = done.find((n) => n.nodeId === `review-r${r.n}`);
     if (!node) problems.push(`review mismatch: review ${r.n} has no completed review-r${r.n} node`);
-    else if (!String(node.outputPreview ?? '').includes(`"verdict":"${r.verdict}"`)) problems.push(`review mismatch: review ${r.n} says ${r.verdict}, which node review-r${r.n} did not output`);
+    else {
+      const matches = Array.isArray(events) ? events.filter((e) => e?.event_type === 'node_completed' && e.step_name === node.nodeId) : [];
+      const failures = Array.isArray(events) ? events.filter((e) => e?.event_type === 'node_failed' && e.step_name === node.nodeId) : [];
+      const starts = Array.isArray(events) ? events.filter((e) => e?.event_type === 'node_started' && e.step_name === node.nodeId) : [];
+      const unidentified = typeof runId !== 'string' || !runId || (Array.isArray(events) && events.some((e) => !e || (['node_started', 'node_failed', 'node_completed'].includes(e.event_type) && (typeof e.step_name !== 'string' || !e.step_name || e.workflow_run_id !== runId))));
+      let verdict, actual;
+      try {
+        const e = matches[0];
+        const data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
+        const output = data.node_output;
+        const start = typeof starts[0]?.data === 'string' ? JSON.parse(starts[0].data) : starts[0]?.data;
+        const attempt = data.attempt?.id;
+        // Archon 0.13.2 persists at most 32 KiB of node output.
+        if (matches.length === 1 && starts.length === 1 && typeof attempt === 'string' && attempt.length > 0 && start?.attempt?.id === attempt && node.execution?.attempt?.id === attempt && failures.length === 0 && !unidentified && e.workflow_run_id === runId && typeof output === 'string' && Buffer.byteLength(output) < 32768 && !data.node_output_truncated && !data.node_output_spill_path) {
+          const value = JSON.parse(output);
+          const tokens = output.match(/"(?:[^"\\]|\\.)*"|[{}\[\]:]/g) ?? [];
+          let depth = 0, verdictKeys = 0;
+          for (let i = 0; i < tokens.length; i++) {
+            const token = tokens[i];
+            if (token === '{' || token === '[') depth++;
+            else if (token === '}' || token === ']') depth--;
+            else if (depth === 1 && token.startsWith('"') && tokens[i + 1] === ':' && JSON.parse(token) === 'verdict') verdictKeys++;
+          }
+          if (contract === 'legacy' && verdictKeys === 1 && value && !Array.isArray(value) && typeof value === 'object' && ['approve', 'changes'].includes(value.verdict)) verdict = value.verdict;
+          if (contract === 'defects-only-v1') {
+            const stack = [];
+            let duplicate = false;
+            for (let i = 0; i < tokens.length; i++) {
+              const token = tokens[i];
+              if (token === '{') stack.push(new Set());
+              else if (token === '[') stack.push(null);
+              else if (token === '}' || token === ']') stack.pop();
+              else if (token.startsWith('"') && tokens[i + 1] === ':' && stack.at(-1)) {
+                const key = JSON.parse(token), current = stack.at(-1);
+                if (current.has(key)) duplicate = true;
+                current.add(key);
+              }
+            }
+            const keys = (o) => o && typeof o === 'object' && !Array.isArray(o) ? Object.keys(o).sort().join(',') : '';
+            const item = (x) => keys(x) === 'id,text' && typeof x.id === 'string' && x.id.trim() && typeof x.text === 'string' && x.text.trim();
+            const coverage = (x) => keys(x) === 'finding,receipt,result' && typeof x.receipt === 'string' && !!x.receipt && typeof x.finding === 'string' && !!x.finding && ['resolved', 'unresolved'].includes(x.result);
+            if (!duplicate && keys(value) === 'advice,blockers,coverage,policy' && value.policy === contract && Array.isArray(value.blockers) && Array.isArray(value.advice) && Array.isArray(value.coverage) && value.blockers.every(item) && value.advice.every(item) && value.coverage.every(coverage) && new Set([...value.blockers, ...value.advice].map((f) => f.id)).size === value.blockers.length + value.advice.length) {
+              actual = value;
+              verdict = value.blockers.length ? 'changes' : 'approve';
+            }
+          }
+        }
+      } catch { /* malformed or absent evidence */ }
+      if (!verdict) problems.push(`review unconfirmed: cannot confirm output of ${node.nodeId}`);
+      else if (verdict !== r.verdict) problems.push(`review mismatch: review ${r.n} says ${r.verdict}, which node review-r${r.n} did not output`);
+      else if (contract === 'defects-only-v1' && (r.policy !== contract || JSON.stringify(r.findings) !== JSON.stringify(actual.blockers.map((f) => ({ ...f, severity: 'blocker' }))) || JSON.stringify(r.advice) !== JSON.stringify(actual.advice) || JSON.stringify(r.coverage) !== JSON.stringify(actual.coverage))) problems.push('review mismatch: saved review content differs from the completed node output');
+    }
   }
   return problems;
 }
@@ -988,8 +1151,16 @@ export function roundProblems(nodes, artifacts, status) {
     const n = Number(nodeId.match(/^check-proposal-r(\d+)$/)?.[1]);
     if (n && done(nodeId) && !numbers.includes(n)) add(n, `${nodeId} completed but rounds/${n} is missing`);
   }
+  for (let n = 1; n <= Math.max(0, ...numbers); n++) {
+    if (!numbers.includes(n) && (byId.get(`check-proposal-r${n}`)?.state !== 'failed' || !output(`check-proposal-r${n}`).includes(`round ${n}: proposal refused`))) add(n, `round ${n} is missing without a failed proposal check`);
+  }
   if (status === 'completed' && numbers.length) {
     const last = Math.max(...numbers);
+    for (const g of GRILLS) if (!exists(path.join(dir, String(last), `${g}.json`))) add(last, `${g}.json is missing from the settled round`);
+    for (const [id, node] of byId) {
+      const n = Number(id.match(/^check-proposal-r(\d+)$/)?.[1]);
+      if (n > last && node.state === 'failed') add(n, `${id} failed after the last saved round`);
+    }
     const top = path.join(artifacts, 'proposal.md');
     const snap = path.join(dir, String(last), 'proposal.md');
     if (!exists(top) || !exists(snap) || hash32(top) !== hash32(snap)) add(last, 'the final proposal.md is not this round\'s snapshot');
@@ -999,39 +1170,37 @@ export function roundProblems(nodes, artifacts, status) {
 
 // One batch of receipts from a finished run's artifacts. Pure, so it can be tested without Archon.
 // PO decisions are never taken from a run: Archon cannot tell who approved, and adjudication comes first.
-// Each check's tier, reason, selected test count and time, from the run's checks.json; null when the run wrote none (DH-55).
-function checkSummary(artifacts) {
-  const list = readJson(path.join(artifacts, 'checks.json'), null);
-  if (!Array.isArray(list)) return null;
-  return list.map((c) => ({ name: c.name, tier: c.tier, reason: c.reason, tests: Array.isArray(c.tests) ? c.tests.length : null, durationMs: c.durationMs, reused: c.reused, step: c.step }));
-}
+const batchTask = (workflow, message) => workflow === 'harness-task'
+  ? String(message ?? '').match(/^Backlog task (\S+)(?:\s|$)/)?.[1] ?? null
+  : workflow === 'harness-groom' ? String(message ?? '').trim().match(/^([A-Za-z][A-Za-z0-9]*-\d+)(?:\s|$)/)?.[1] ?? null : null;
 
-export function buildBatch(record, { actor, artifacts, status, head, tree, delivery }) {
+export function buildBatch(record, { actor, artifacts, status, head, tree, delivery, id = String(record.provenance.task ?? '').match(/^Backlog task (\S+)/)?.[1] ?? String(record.provenance.task ?? '').trim().split(/\s+/)[0] }) {
   const provenance = record.provenance;
-  const message = provenance.task ?? '';
-  const id = message.match(/^Backlog task (\S+)/)?.[1] ?? message.trim().split(/\s+/)[0];
+  if (!id) return { id: null, batch: null };
   const batch = { message: `Record ${record.workflow} run ${record.run.slice(0, 8)} for ${id}`, receipts: [], snapshots: [] };
   const base = { task: id, run: record.run };
   if (record.workflow === 'harness-task') {
     batch.receipts.push({ ...base, type: 'run', node: 'run', actor: actorOf(actor, record.run), role: 'coordinator',
       release: provenance.release, checkout_baseline: record.baseline, head, tree, verdict: record.verdict,
       claimant: status.claim?.actor.id ?? null, implementers: ['implement', 'fix'].map((n) => `archon:${record.run}:${n}`).concat(Object.keys(record.nodes ?? {}).filter((n) => /^fix-r\d+$/.test(n)).map((n) => `archon:${record.run}:${n}`)),
-      ...(delivery ? { delivery } : {}), tokens: record.tokens, checks: checkSummary(artifacts),
+      ...(delivery ? { delivery } : {}), tokens: record.tokens,
       ...(record.spend && { spend: { usd: record.spend.usd, tokens: record.spend.tokens } }), stopped: record.stopped ?? null });
+    if (record.problems?.some((p) => p.startsWith('review mismatch:') || p.startsWith('review unconfirmed:'))) return { id, batch };
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
     reviews.forEach((r, i) => {
-      const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings };
+      const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings, ...(r.policy === 'defects-only-v1' && { policy: r.policy, advice: r.advice }), ...(r.coverage !== undefined && { coverage: r.coverage }) };
       batch.receipts.push(i === 0 ? { ...common, type: 'review', base: status.batchBaseline } : { ...common, type: 'recheck', subject: 'code' });
     });
     return { id, batch };
   }
   if (record.workflow !== 'harness-groom') return { id, batch: null };
-  // Every round that matches Archon's record is evidence: its draft, then a Grill in round 1 and rechecks after it.
+  // Every validated round is evidence: its draft, then each reviewer's first Grill and subsequent rechecks.
   const nodes = Object.entries(record.nodes ?? {}).map(([nodeId, state]) => ({ nodeId, state, outputPreview: record.outputs?.[nodeId] }));
   const problems = roundProblems(nodes, artifacts, record.status);
   const bad = new Set(problems.map((p) => String(p.round)));
   const rounds = readDir(path.join(artifacts, 'rounds')).filter((n) => ROUND.test(n));
-  for (const n of rounds.filter((r) => !bad.has(r))) {
+  const reviewed = new Set();
+  for (const n of rounds.sort((a, b) => Number(a) - Number(b)).filter((r) => !bad.has(r))) {
     const dir = path.join(artifacts, 'rounds', n);
     const round = readJson(path.join(dir, 'round.json'));
     batch.snapshots.push(fs.readFileSync(path.join(dir, 'proposal.md'), 'utf8'));
@@ -1040,7 +1209,8 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
       const g = readJson(path.join(dir, `${reviewer}.json`), null);
       if (!g) continue;
       const common = { ...base, node: `${reviewer}-r${n}`, actor: nodeActor(record, `${reviewer}-r${n}`), role: 'reviewer', taskVersion: g.version, findings: g.findings, round: Number(n) };
-      batch.receipts.push(Number(n) === 1 ? { ...common, type: 'grill' } : { ...common, type: 'recheck', subject: 'task' });
+      batch.receipts.push(!reviewed.has(reviewer) ? { ...common, type: 'grill' } : { ...common, type: 'recheck', subject: 'task' });
+      reviewed.add(reviewer);
     }
   }
   // Only a settled run whose rounds all match replaces the task; it must not have changed since the run loaded it.
@@ -1052,29 +1222,54 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
 }
 
 // trustedId is the task named by hb's own run message; only delivery depends on it.
-function recordRun(project, record, actor, trustedId) {
+function recordRun(project, record, actor, trustedId, message) {
   if (!actor) throw new Error('name the recording actor with --as');
   if (!['completed', 'failed', 'cancelled'].includes(record.status)) return { skipped: `run is ${record.status}; recorded nothing` };
-  if (!record.artifacts || !record.provenance) return { skipped: 'run has no artifacts' };
-  const message = record.provenance.task ?? '';
-  const id = message.match(/^Backlog task (\S+)/)?.[1] ?? message.trim().split(/\s+/)[0];
+  if (!record.artifacts || !record.provenance) {
+    if (record.workflow === 'harness-task' && (trustedId || record.verdict === 'passed')) return { task: trustedId, delivery: deliver(project, trustedId, trustedId, {}, null, null, record.run, 'run has no artifacts or provenance') };
+    return { skipped: 'run has no artifacts' };
+  }
+  const namedId = batchTask(record.workflow, message);
+  if (!namedId) {
+    if (record.workflow === 'harness-task' && record.verdict === 'passed') return { delivery: deliver(project, null, null, {}, null, record.provenance.branch, record.run) };
+    return { skipped: `${record.workflow} records no backlog receipts` };
+  }
+  const id = namedId;
   const status = taskScript(project, ['status', id, '--json']);
+  const provenanceId = String(record.provenance.task ?? '').match(/^Backlog task (\S+)/)?.[1] ?? String(record.provenance.task ?? '').trim().split(/\s+/)[0];
   const wt = record.workingPath;
   const reviews = readDir(path.join(record.artifacts, 'reviews'));
   let head = wt && exists(wt) ? git(wt, 'rev-parse', 'HEAD').stdout.trim() : null;
   let tree = head ? git(wt, 'rev-parse', `${head}^{tree}`).stdout.trim() : null;
-  if (!head && reviews.length) ({ head, tree } = readJson(path.join(record.artifacts, 'reviews', reviews.at(-1))));
-  const delivery = record.workflow === 'harness-task' && record.status === 'completed' && record.verdict === 'passed'
-    ? deliver(project, trustedId, id, status, head) : undefined;
-  const { batch } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree, delivery });
+  if (!head && reviews.length) ({ head, tree } = readReview(path.join(record.artifacts, 'reviews', reviews.at(-1))) ?? {});
+  let delivery;
+  if (record.workflow === 'harness-task' && (trustedId || record.verdict === 'passed')) {
+    const runBranch = record.provenance.branch;
+    let proof = null;
+    for (const line of (exists(RUNS(project)) ? fs.readFileSync(RUNS(project), 'utf8').split('\n') : [])) {
+      try { const row = JSON.parse(line); if (row.run === record.run && row.workflow === 'harness-task' && row.deliveryLaunch) proof = row.deliveryLaunch; } catch { /* partial journal line */ }
+    }
+    let cause = !runBranch ? 'provenance names no run branch' : !proof || proof.task !== trustedId || proof.branch !== runBranch || !/^hb\/harness-task-\d+$/.test(runBranch) ? 'missing or mismatched host launch proof' : null;
+    const resolved = cause ? null : git(project, 'rev-parse', '--verify', `refs/heads/${runBranch}^{commit}`);
+    if (!cause && !resolved.ok) cause = 'run branch is missing';
+    head = cause ? null : resolved.stdout.trim();
+    tree = head ? git(project, 'rev-parse', `${head}^{tree}`).stdout.trim() : null;
+    delivery = deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause);
+    if (delivery.outcome === 'refused') { head = null; tree = null; }
+  }
+  const { batch } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree, delivery, id });
   if (!batch) return { skipped: `${record.workflow} records no backlog receipts` };
-  // Review files that do not match Archon's review nodes are not evidence; only the run itself is recorded.
-  const mismatch = record.workflow === 'harness-task' && record.problems.some((p) => p.startsWith('review mismatch:'));
-  if (mismatch) batch.receipts = batch.receipts.filter((r) => r.type === 'run');
+  const deferred = [];
+  if (delivery) batch.receipts = batch.receipts.filter((receipt) => {
+    if (receipt.type === 'run') return true;
+    if (delivery.outcome !== 'refused' && receipt.head && ancestor(project, receipt.head, delivery.to) === true) return true;
+    deferred.push(`review ${receipt.node} head ${receipt.head ?? '(missing)'} is not contained in the delivered task branch`);
+    return false;
+  });
   const file = path.join(record.artifacts, 'receipts-batch.json');
   writeJsonAtomic(file, batch);
   const written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);
-  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, status: taskScript(project, ['status', id, '--json']).stage, delivery, unchanged: !!written.unchanged };
+  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged };
 }
 
 const COSTS_BEGIN = /^<!-- hb:costs:begin -->\r?\n/m;

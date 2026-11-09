@@ -2,8 +2,11 @@
 import { adoptBacklog, applyProject, printApply } from '../src/apply.mjs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { checkRun, proposalRouteLine, runWorkflow, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
-import { launchDetached } from '../src/detach.mjs';
+import { archonJson, checkRun, proposalRouteLine, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { deliver } from '../src/deliver.mjs';
+import { brief, briefText } from '../src/brief.mjs';
+import { cancelDetached, launchDetached } from '../src/detach.mjs';
+import { recoverLaunch } from '../src/integrate.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
@@ -25,7 +28,7 @@ const USAGE = `hb <command> [--project dir]
   init [--local-remote]                 write harness.json for this project
   apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
-  upgrade [component...] [--bump patch|minor|major] [--no-activate]
+  upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate]
                                         update pins, build, validate, activate; one step
   update [component...]                 re-resolve remote versions and show the diff
   diff <release-a> <release-b> [--json] compare two releases
@@ -45,8 +48,10 @@ const USAGE = `hb <command> [--project dir]
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
   component remove|enable|disable <id>
   component set <id> <key> <json>
+  deliver <task> --as host:name         run a claimed task through host integration; owner acceptance follows
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
-                                        --detach starts the run in the background and prints its run id
+                                        starts in the background and prints its run id (--detach is optional)
+  run --cancel <run-id>                cancel a supervised run and confirm its outcome
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
   run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts;
                                         a run still going is reported as running and nothing is recorded
@@ -54,11 +59,25 @@ const USAGE = `hb <command> [--project dir]
                                         propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
                                         adjudication: print the proposal; with --digest, confirm it
+  run --recover-launch <launch-id> --as host:name
+                                        bind an interrupted integration launch to its unique matching run
+  run harness-integrate --task ID --as host:name
+                                        merge a VERIFY task in a worktree; the host checks it, updates
+                                        the integration branch and records the verify receipt. Only the
+                                        task's coordinator or PO may launch and finish it
+  run --check <run-id> --as host:name [--reconcile | --close]
+                                        integration: finish or retry; --reconcile settles, once, an update
+                                        this clone pushed but the run cannot prove. The candidate is kept
+                                        at refs/hb/integrate/<run>; --close, by the launch actor, ends a run
+                                        that has not pushed, so the task can be launched again. See
+                                        docs/workflows.md for the recovery
   runs report [--days <n>] [--end <date>] [--json]
                                         report past runs by UTC day and workflow
   guide                                 print the hb-guide skill for the active release
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
+  brief [--json] [--no-fetch] [--now <iso>]
+                                        the current state and next steps; read only
   version`;
 
 // hb task forwards to the project's pinned script, after checking it against the installed release.
@@ -81,9 +100,9 @@ const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
-    'no-activate': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
-    detach: { type: 'boolean' }, wait: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
-    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, yes: { type: 'boolean' },
+    locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
+    detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
+    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
   },
 });
 const [cmd, ...args] = positionals;
@@ -91,7 +110,7 @@ const project = path.resolve(opts.project ?? '.');
 const show = (o) => console.log(JSON.stringify(o, null, 2));
 const toStderr = (line) => console.error(line);
 
-// Strict ISO 8601 for hb report's clocks: the written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
+// The written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
 function isoTime(flag, value) {
   if (value === undefined) return undefined;
@@ -134,7 +153,7 @@ const commands = {
     show({ release: b.id, dir: b.dir, unchanged: b.unchanged, modelSource: b.modelSource, sessionFallbacks: b.sessionFallbacks, lockDiff: b.diff });
   },
   async upgrade() {
-    const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'] });
+    const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked });
     if (opts.json) show(r);
     else {
       for (const line of r.lockDiff ?? []) console.log(`  ${line}`);
@@ -208,9 +227,22 @@ const commands = {
     else throw new Error(USAGE);
     console.log(`harness.json updated; run hb build to produce a candidate`);
   },
+  async deliver() {
+    if (args.length !== 1) throw new Error('usage: hb deliver <task> --as host:name');
+    await recoverRelease(project);
+    const drift = verify(project).filter((p) => /\.harness\/(bin|rules)\//.test(p));
+    if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
+    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR);
+    show(result);
+    if (result.outcome === 'blocked') process.exitCode = 1;
+  },
   async run() {
     const actor = opts.as ?? process.env.HB_ACTOR;
     const given = (k) => opts[k] !== undefined;
+    if (opts.cancel !== undefined) {
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'close', 'recover-launch'].some(given)) throw new Error('--cancel takes only a run id');
+      return show(await cancelDetached(project, opts.cancel));
+    }
     // Refusals come before any work: a run is started, checked or waited for, never two of these at once.
     if (opts.detach && ['check', 'wait', 'digest'].some(given)) throw new Error('--detach starts a new run; it goes with neither --check, --wait nor --digest');
     if (opts.wait !== undefined) {
@@ -219,9 +251,15 @@ const commands = {
       if (!actor) throw new Error('--wait <run-id> needs --as host:name: the actor its receipts are recorded as');
     }
     if (opts.digest !== undefined && !opts.check) throw new Error('--digest goes with --check <run-id>');
+    if (opts.reconcile && !opts.check) throw new Error('--reconcile goes with --check <run-id>');
+    if (opts.close && !opts.check) throw new Error('--close goes with --check <run-id>');
     if (opts.subject !== undefined && opts.check) throw new Error('--subject goes with a new run; --check takes the subject from the run');
+    if (opts['recover-launch'] !== undefined) {
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'close'].some(given)) throw new Error('--recover-launch takes only a launch id and --as');
+      return show(recoverLaunch(project, opts['recover-launch'], actor, () => archonJson(project, ['workflow', 'runs', '--limit', '1000'])));
+    }
     await recoverRelease(project);
-    if (opts.detach) {
+    if (opts.wait === undefined && !opts.check) {
       const d = await launchDetached(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
       if (d.error) { console.error(`hb: ${d.error}`); process.exitCode = 1; return; }
       if (d.noWork) return console.log(d.noWork.message);
@@ -229,8 +267,42 @@ const commands = {
       return show(started);
     }
     const r = opts.wait !== undefined ? await waitRun(project, opts.wait, actor)
-      : opts.check ? await checkRun(project, opts.check, actor, { digest: opts.digest })
-        : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
+      : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close });
+    if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
+    if (opts.check && opts.json) {
+      const reference = { kind: 'run', value: r.artifacts && exists(path.join(r.artifacts, 'run-record.json')) ? `${r.run}:run-record.json` : r.run };
+      const references = r.run ? [reference] : [];
+      if (r.proposal && r.artifacts && exists(path.join(r.artifacts, 'proposal.json'))) references.push({ kind: 'run', value: `${r.run}:proposal.json` });
+      const delivery = r.recorded?.delivery;
+      const blockers = (r.problems ?? []).map((message) => ({ message, references }));
+      if (['failed', 'blocked'].includes(r.verdict) && !blockers.length) blockers.push({ message: `Run status is ${r.status}; no problem details recorded`, references });
+      if (r.verdict === 'paused') blockers.push({ message: 'Run is paused', references });
+      if (delivery?.outcome === 'refused') blockers.push({ message: `Delivery refused: ${delivery.reason}`, references });
+      const check = `hb run --check ${r.run} --as <you>`;
+      const next_action = r.verdict === 'running' ? `Check again later: ${check}`
+        : r.verdict === 'paused' ? `Resolve the pause in the run, then check again: ${check}`
+          : delivery?.outcome === 'refused' ? `Inspect the delivery refusal and retry: ${check}`
+            : r.proposal ? `Inspect the proposal and confirm it: ${check} --digest ${r.proposal.digest}`
+              : r.verdict === 'passed' ? null : `Inspect the run evidence, then check again: ${check}`;
+      const summary = { run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates,
+        ...(r.tokens && { tokens: { total: r.tokens.total, run: r.tokens.run } }),
+        ...(r.spend !== undefined && { spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens } }),
+        stopped: r.stopped, recorded: r.recorded, retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
+        suggestions: r.suggestions ?? null,
+        ...(r.proposal && { proposal: { text: r.proposal.bytes.toString('utf8'), digest: r.proposal.digest, ...(r.proposal.by && { by: r.proposal.by }) } }),
+        actionable: { blockers, next_action, references } };
+      show(summary);
+      if (r.verdict !== 'running' && r.tokens) {
+        console.error(stepTable(r.tokens));
+        if (r.retrospective?.line) console.error(r.retrospective.line);
+        const c = updateCostRecord(project);
+        if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
+        else if (c.error) console.error(`cost record not updated: ${c.error}`);
+      }
+      if (delivery?.outcome === 'refused' || !['passed', 'paused', 'running'].includes(r.verdict)) process.exitCode = r.exitCode ?? 1;
+      return;
+    }
+    if (opts.close) return show(r);
     if (r.status === 'no-work') return console.log(r.message);
     // A run stopped by a signal was cancelled in Archon, or is left running by a wait; its receipts are not recorded.
     if (r.verdict === 'cancelled' || r.verdict === 'interrupted') { console.error(r.message); process.exitCode = r.exitCode; return; }
@@ -298,6 +370,13 @@ const commands = {
     process.stdout.write(readGuide(found.dir));
   },
   async ui() { process.exitCode = await serve(project, opts.port); },
+  // Read only: the state a new session needs. Every part either answers or says why it could not.
+  brief() {
+    const now = isoTime('--now', opts.now);
+    const result = brief(project, { fetch: !opts['no-fetch'], ...(now && { now }) });
+    if (opts.json) show(result);
+    else console.log(briefText(result));
+  },
   version: () => show({ builder: builderIdentity(), activeHarness: readActive(project).release }),
 };
 
@@ -309,6 +388,7 @@ if (!handler) {
   try {
     await handler();
   } catch (err) {
+    if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
     console.error(`hb: ${err.message}`);
     process.exitCode = 1;
   }

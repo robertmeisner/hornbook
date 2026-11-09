@@ -21,6 +21,9 @@ function setup(archon) {
   const p = path.join(root, 'p');
   writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
   writeJson(path.join(p, '.harness/releases/test/release.json'), { id: 'test', gates: { 'harness-task': ['final-gate'] }, tools: { archon: archonTool }, archon });
+  const workflow = path.join(p, '.harness/releases/test/archon/harness/harness-task/harness-task.yaml');
+  fs.mkdirSync(path.dirname(workflow), { recursive: true });
+  fs.copyFileSync(path.resolve('test/fixtures/legacy-review-workflow.yaml'), workflow);
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   const tool = toolPath('archon', archonTool);
   fs.mkdirSync(path.dirname(tool), { recursive: true });
@@ -68,13 +71,13 @@ test('verifyRun records bindings and blocks a mapped node that ran elsewhere or 
       const shim = path.join(root, 'archon-fixture.cjs');
       writeFile(shim, `if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(detail)}, 'utf8')); process.exit(0);`);
       process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
-      writeJson(detail, { status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), checkout_baseline: { commit: START }, nodes });
+      writeJson(detail, { events: [{ workflow_run_id: RUN, event_type: 'node_started', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' } } }, { workflow_run_id: RUN, event_type: 'node_completed', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, node_output: JSON.stringify({ verdict: 'approve' }) } }], status: 'completed', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), checkout_baseline: { commit: START }, nodes });
       return verifyRun(p, RUN, 'harness-task');
     };
     const nodes = [
       { nodeId: 'provenance', state: 'completed', execution: { binding: {} } },
       { nodeId: 'plan', state: 'completed' },
-      { nodeId: 'review-r1', state: 'completed', outputPreview: '{"verdict":"approve","findings":[]}', sessionIds: ['s1'], execution: bound('claude', 'opus', 'claude-opus-5-5') },
+      { nodeId: 'review-r1', state: 'completed', outputPreview: '{"verdict":"approve","findings":[]}', sessionIds: ['s1'], execution: { ...bound('claude', 'opus', 'claude-opus-5-5'), attempt: { id: 'attempt-1' } } },
       { nodeId: 'review-r2', state: 'skipped' },
       { nodeId: 'final-gate', state: 'completed', execution: { binding: {} } },
     ];
@@ -88,7 +91,7 @@ test('verifyRun records bindings and blocks a mapped node that ran elsewhere or 
     ]);
     assert.equal(mapped.verdict, 'blocked');
 
-    const codex = nodes.map((n) => (n.nodeId === 'review-r1' ? { ...n, execution: bound('codex', 'gpt-6.1-sol') } : n.nodeId === 'plan' ? { ...n, execution: bound('claude', 'opus') } : n));
+    const codex = nodes.map((n) => (n.nodeId === 'review-r1' ? { ...n, execution: { ...bound('codex', 'gpt-6.1-sol'), attempt: { id: 'attempt-1' } } } : n.nodeId === 'plan' ? { ...n, execution: bound('claude', 'opus') } : n));
     const ok = run({ provider: 'claude', models: MODELS }, codex);
     assert.equal(ok.bindings['review-r1'].resolvedModel, null);
     assert.deepEqual(ok.problems, []);

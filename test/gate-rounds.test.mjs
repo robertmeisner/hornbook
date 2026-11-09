@@ -1,5 +1,6 @@
 // The round-aware gate commands, run for real in a temporary git repository, with stdout and stderr read apart.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,6 +32,9 @@ const TEMPLATE = (() => {
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'config', 'user.name', 't');
   git(dir, 'config', 'user.email', 't@t');
+  fs.appendFileSync(path.join(dir, '.git/info/exclude'), '\nart/\n.archon/\n');
+  writeJson(path.join(dir, '.archon/workflows/harness/.shared/checks.json'), { test: 'node -e ""' });
+  writeJson(path.join(dir, '.archon/workflows/harness/.shared/identity.json'), { release: 'r1' });
   fs.writeFileSync(path.join(dir, 'f'), '0\n');
   git(dir, 'add', '-A');
   git(dir, 'commit', '-qm', 'c0');
@@ -42,6 +46,25 @@ const repo = () => {
   return dir;
 };
 
+test('review and fix transitions reject a changed or missing pinned task context', () => {
+  const cwd = repo();
+  const context = JSON.stringify({ notes: 'Baseline measured.' });
+  const digest = createHash('sha256').update(context).digest('hex');
+  writeJson(path.join(art(cwd), 'provenance.json'), { task: `Backlog task DH-1\n\nTask context: source "/tmp/source.json" (SHA-256 ${digest}).` });
+  const file = path.join(art(cwd), 'task-context.json');
+  fs.writeFileSync(file, context);
+  ok(gate(cwd, ['head', 'art', '1'], as('review-head-r1')));
+  writeJson(path.join(art(cwd), 'reviews/01.json'), { verdict: 'changes' });
+  assert.equal(ok(gate(cwd, ['fix-route', 'art', '1'])).stdout, 'fix\n');
+  fs.writeFileSync(file, 'changed');
+  assert.match(gate(cwd, ['head', 'art', '2'], as('review-head-r2')).stderr, /task context artifact: digest mismatch/);
+  assert.match(gate(cwd, ['fix-route', 'art', '1']).stderr, /task context artifact: digest mismatch/);
+  fs.unlinkSync(file);
+  assert.match(gate(cwd, ['fix-route', 'art', '1']).stderr, /cannot check task context artifact/);
+  writeJson(path.join(art(cwd), 'provenance.json'), { task: 'legacy task' });
+  assert.equal(ok(gate(cwd, ['fix-route', 'art', '1'])).stdout, 'fix\n');
+});
+
 const commit = (cwd, msg) => {
   fs.appendFileSync(path.join(cwd, 'f'), `${msg}\n`);
   git(cwd, 'add', '-A');
@@ -51,7 +74,11 @@ const commit = (cwd, msg) => {
 const head = (cwd) => git(cwd, 'rev-parse', 'HEAD');
 const capture = (cwd, n) => ok(gate(cwd, ['head', 'art', String(n)], as(`review-head-r${n}`)));
 const save = (cwd, n, verdict, findings = []) => gate(cwd, ['save-review', 'art', String(n)], as(`save-review-r${n}`), JSON.stringify({ verdict, findings }));
-const fixCheck = (cwd, n) => gate(cwd, ['fixed', 'art', String(n)], as(`fix-check-r${n}`));
+const fixCheck = (cwd, n) => {
+  const result = gate(cwd, ['fixed', 'art', String(n)], as(`fix-check-r${n}`));
+  if (result.status === 0) ok(gate(cwd, ['post-fix', 'art', String(n)], as(`fix-check-r${n}`)));
+  return result;
+};
 const roundsOk = (cwd) => gate(cwd, ['rounds-ok', 'art']);
 const approved = (cwd) => gate(cwd, ['approved', 'art']);
 const finding = (id, severity, text) => ({ id, severity, text });
@@ -134,7 +161,8 @@ test('rounds-ok accepts a receipt only when it was made from the review and reac
   reason(/round 1 failed: fixes\/01\.json did not move HEAD from [0-9a-f]{40}$/);
   write({ n: 1, reviewed: moved, head: moved, tree: 't' });
   reason(/round 1 failed: fixes\/01\.json was made from [0-9a-f]{40}, not review head [0-9a-f]{40}$/);
-  write({ n: 1, reviewed: review.head, head: moved, tree: 't' });
+  write({ n: 1, reviewed: review.head, head: moved, tree: git(cwd, 'rev-parse', 'HEAD^{tree}') });
+  ok(gate(cwd, ['post-fix', 'art', '1'], as('fix-check-r1')));
   ok(roundsOk(cwd));
 
   const later = commit(cwd, 'fix2');
@@ -237,7 +265,7 @@ test('fixed refuses a missing or bad review and clears a stale receipt first', (
 
   const approve = repo();
   writeReview(approve, { n: 1, head: head(approve), tree: 't', verdict: 'approve', findings: [] });
-  refused(approve, /reviews\/01\.json says approve, not changes/);
+  refused(approve, /fix-r1 committed nothing/);
 
   const malformed = repo();
   writeReview(malformed, { n: 1, head: head(malformed), tree: 't', verdict: 'changes', findings: [{ id: 'F', severity: 'big', text: 't' }] });
@@ -331,4 +359,29 @@ test('rounds-ok checks every pairing and the latest receipt, and names only the 
   assert.equal(res.status, 1);
   assert.equal(res.stderr.match(/GATE FAILED: /g).length, 1);
   assert.match(res.stderr.trimEnd(), /GATE FAILED: round 1 failed: review 1 says changes but fixes\/01\.json is missing$/);
+});
+
+test('empty coverage survives saving a review', () => {
+  const cwd = repo();
+  capture(cwd, 1);
+  ok(gate(cwd, ['save-review', 'art', '1'], as('save-review-r1'), JSON.stringify({ verdict: 'approve', findings: [], coverage: [] })));
+  assert.deepEqual(readJson(path.join(art(cwd), 'reviews/01.json')).coverage, []);
+});
+
+test('approval independently rejects failed, missing and malformed post-fix evidence', () => {
+  const cwd = repo();
+  reviewed(cwd, 1);
+  commit(cwd, 'fix');
+  ok(fixCheck(cwd, 1));
+  reviewed(cwd, 2, 'approve');
+  ok(approved(cwd));
+  const file = path.join(art(cwd), 'post-fix/1/checks.json');
+  const entries = readJson(file);
+  writeJson(file, entries.map((entry) => ({ ...entry, exitCode: 1 })));
+  assert.notEqual(approved(cwd).status, 0);
+  assert.equal(gate(cwd, ['fix-route', 'art', '2']).stdout, 'fix\n');
+  writeJson(file, entries.map((entry) => ({ ...entry, exitCode: null })));
+  assert.match(approved(cwd).stderr, /invalid check evidence/);
+  fs.rmSync(file);
+  assert.match(approved(cwd).stderr, /missing or malformed evidence/);
 });

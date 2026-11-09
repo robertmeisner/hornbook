@@ -105,6 +105,20 @@ test('an implementer push to origin\'s task branch does not fail the check: the 
   assert.equal(res.stdout.trim(), `1 commit(s) since the run started at ${short(r.base)}`);
 });
 
+test('an empty verification commit passes even when the integration branch also holds an empty commit', () => {
+  // DH-181, 2026-11-08: git cherry matches any two empty patches, so a rerun's empty "work already done" commit was
+  // refused as a copy of another task's empty commit on the integration branch.
+  const r = mkRepo();
+  r.git('checkout', '-q', r.integration);
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'Verify DH-9: complete');
+  r.git('update-ref', `refs/remotes/${INTEGRATION_REF}`, r.git('rev-parse', 'HEAD'));
+  r.git('checkout', '-q', 'task');
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'Verify DH-1: complete');
+  const res = r.commits();
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout.trim(), `2 commit(s) since the run started at ${short(r.base)}`);
+});
+
 test('a branch with no commit beyond the start commit fails, naming the start commit', () => {
   const r = mkRepo();
   r.git('checkout', '-q', 'empty');
@@ -228,6 +242,68 @@ test('commits without a run folder prints its usage instead of throwing', () => 
   assert.equal(res.status, 1);
   assert.match(res.stderr, /usage: commits <run artifacts folder>/);
   assert.doesNotMatch(res.stderr, /TypeError/);
+});
+
+// A rerun's folder: provenance.json holds the run message with its batch baseline, and implement-diagnostic.json
+// what implement-complete recorded (null leaves it out).
+const rerunFolder = (start, batch, diagnostic) => {
+  const task = `Backlog task DH-1 (version 0123456789ab): t\n\nBatch baseline: ${batch}\nReview range: ${INTEGRATION_REF}...HEAD`;
+  const dir = runFolder(JSON.stringify({ baseline: start, task }));
+  if (diagnostic) fs.writeFileSync(path.join(dir, 'implement-diagnostic.json'), JSON.stringify(diagnostic));
+  return dir;
+};
+const COMPLETE = { ok: true, message: 'complete' };
+
+test('a rerun that adds no commit passes when the implementer reported complete and the branch has its own commits since the batch baseline', () => {
+  const r = mkRepo();
+  // The task branch already holds its work (task) when the run starts; the run adds nothing.
+  const res = r.gate(rerunFolder(r.task, r.base, COMPLETE));
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout.trim(), `no commit since the run started at ${short(r.task)}; the implementer reported the work complete and the branch holds 1 commit(s) of its own since the batch baseline ${short(r.base)}`);
+});
+
+test('a rerun that adds no commit still fails without a complete report, or without own commits since the batch baseline', () => {
+  const r = mkRepo();
+  for (const diagnostic of [null, { ok: false, message: 'finish tests' }]) {
+    const res = r.gate(rerunFolder(r.task, r.base, diagnostic));
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, new RegExp(`no commits on this branch since the run started at ${short(r.task)}`));
+  }
+  // A message without a batch baseline line gives nothing to count from.
+  const plain = runFolder(JSON.stringify({ baseline: r.task, task: 'Backlog task DH-1: t' }));
+  fs.writeFileSync(path.join(plain, 'implement-diagnostic.json'), JSON.stringify(COMPLETE));
+  assert.match(r.gate(plain).stderr, new RegExp(`no commits on this branch since the run started at ${short(r.task)}`));
+  // The batch baseline is the branch head: the branch has no work of its own.
+  const none = r.gate(rerunFolder(r.task, r.task, COMPLETE));
+  assert.equal(none.status, 1);
+  assert.match(none.stderr, new RegExp(`none of its own since the batch baseline ${short(r.task)}`));
+  // The branch's only commit beyond the batch baseline is the integration branch's own.
+  r.git('checkout', '-q', '-B', 'onintegration', r.integration);
+  const theirs = r.gate(rerunFolder(r.integration, r.base, COMPLETE));
+  assert.equal(theirs.status, 1);
+  assert.match(theirs.stderr, new RegExp(`none of its own since the batch baseline ${short(r.base)}`));
+});
+
+test('a complete rerun keeps the start-commit and provenance refusals', () => {
+  const r = mkRepo();
+  // The run started on the integration head, which the task branch does not hold: a rewritten start.
+  const moved = r.gate(rerunFolder(r.integration, r.base, COMPLETE));
+  assert.equal(moved.status, 1);
+  assert.match(moved.stderr, new RegExp(`the run's start commit ${short(r.integration)} is no longer on this branch`));
+  const bad = r.gate(rerunFolder('0'.repeat(40), r.base, COMPLETE));
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /not a commit in this repository/);
+  const unset = r.gate(rerunFolder(r.task, r.base, COMPLETE), null);
+  assert.equal(unset.status, 1);
+  assert.match(unset.stderr, /HB_INTEGRATION_BRANCH is not set/);
+});
+
+test('a blocked implement diagnostic passes commits through, so the implement loop ends', () => {
+  const r = mkRepo();
+  r.git('checkout', '-q', 'empty');
+  const res = r.gate(rerunFolder(r.base, r.base, { ok: false, blocked: true, message: 'coordinator: approve' }));
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /commits passed through: implement needs a coordinator decision/);
 });
 
 test('the empty branch keeps its own message even with an integration branch set', () => {

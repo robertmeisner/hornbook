@@ -26,8 +26,9 @@ const sol = (effort) => ({ ...SOL, effort });
 const MIX = {
   'harness-adjudicate': { propose: sol('high') },
   'harness-groom': { draft: repo(OPUS), 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: repo(OPUS) },
+  'harness-integrate': {},
   'harness-selftest': {},
-  'harness-task': { plan: repo(OPUS), 'design-review': sol('high'), implement: repo(OPUS), review: sol('high'), fix: repo(OPUS) },
+  'harness-task': { implement: repo(OPUS), review: sol('high'), fix: repo(OPUS) },
 };
 
 // A copy of the fixture project; modelSet undefined leaves harness.json without the key.
@@ -60,7 +61,6 @@ test('the builder ships claude-only, deepseek-only, mix and openai-only, each wi
   assert.deepEqual(body('deepseek-only'), ['default: claude/deepseek-flash']);
   assert.deepEqual(body('mix'), [
     'default: claude/opus',
-    'harness-task.design-review: codex/gpt-6.1-sol high',
     'harness-task.review: codex/gpt-6.1-sol high',
     'harness-groom.grill-risk: codex/gpt-6.1-sol high',
     'harness-groom.grill-structure: codex/gpt-6.1-sol medium',
@@ -143,7 +143,7 @@ test('a set that cannot be applied is refused naming the set and its line', asyn
   const line = lineOf('openai-only', 'default');
   await assert.rejects(build(dir), { message: new RegExp(`node review keeps skills: on line ${at + 1}, which Codex cannot load; model set openai-only:${line}: default maps it to codex`) });
 
-  await assert.rejects(build(project({ modelSet: 'mix' })), { message: new RegExp(`model set mix:${lineOf('mix', 'harness-task.design-review')}: harness-task\\.design-review: no workflow harness-task in this release`) });
+  await assert.rejects(build(project({ modelSet: 'mix' })), { message: new RegExp(`model set mix:${lineOf('mix', 'harness-task.review')}: harness-task\\.review: no workflow harness-task in this release`) });
   await assert.rejects(build(project({ modelSet: 'openai-only', agents: ['claude'] })), { message: new RegExp(`model set openai-only:${line}: default: provider codex is not in harness\\.json agents`) });
 });
 

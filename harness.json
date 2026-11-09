@@ -1,16 +1,12 @@
 {
-  "name": "dev-harness",
-  "version": "0.12.48",
+  "name": "hornbook",
+  "version": "0.12.85",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
   },
   "testBudget": {
     "fileSeconds": 180
-  },
-  "affected": {
-    "commands": { "test": "node --test {tests}" },
-    "tests": ["test/**/*.test.mjs"]
   },
   "archon": {
     "provider": "claude",
@@ -30,5 +26,16 @@
   "jev": true,
   "limits": {
     "dayTokens": 2500000000
+  },
+  "implementMaxTries": 7,
+  "integration": {
+    "allow": [
+      {
+        "target": "hb/task/DH-2",
+        "actors": [
+          "claude:dh-coordinator"
+        ]
+      }
+    ]
   }
 }

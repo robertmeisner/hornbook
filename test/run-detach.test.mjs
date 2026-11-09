@@ -2,7 +2,7 @@
 // supervisor enforces the spend limit, and a launch that is not confirmed fails with one reason and no retry.
 import { after, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -52,11 +52,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Polls a condition the code reaches on its own; the limit only turns a missing event into a failure. It is generous
 // because the stand-in Archon starts in about a second on Windows and several suite files share the machine.
 async function until(check, what, ms = 60000) {
-  const end = Date.now() + ms;
+  const end = performance.now() + ms;
   for (;;) {
     const v = check();
     if (v) return v;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    if (performance.now() > end) throw new Error(`timed out waiting for ${what}`);
     await sleep(50);
   }
 }
@@ -81,6 +81,11 @@ const started = [];
 const cleanup = async () => {
   // The pids the stand-in wrote to STATE are ended too, so a case that fails before it finds them still leaves nothing.
   for (const name of fs.existsSync(STATE) ? fs.readdirSync(STATE) : []) if (name.endsWith('.pid')) started.push(Number(fs.readFileSync(path.join(STATE, name), 'utf8')));
+  const logs = path.join(p, '.harness');
+  for (const name of fs.readdirSync(logs).filter((f) => f.startsWith('last-run-'))) {
+    const pid = fs.readFileSync(path.join(logs, name), 'utf8').match(/supervisor-pid (\d+)/)?.[1];
+    if (pid) started.push(Number(pid));
+  }
   for (const pid of started.splice(0)) await endTree(pid);
   for (const x of peers) x.sock.destroy();
   peers.length = 0;
@@ -124,6 +129,26 @@ ${fs.readFileSync(log, 'utf8')}`);
     // The wait sees a real launch as supervised, which needs the launch line to name the log the supervisor writes to.
     await until(() => supervisionOf(p, UUID).spendEnforced, 'a spend check line');
     assert.equal(supervisionOf(p, UUID).state, 'supervised');
+  });
+
+  test('polling survives a forward wall clock jump after it starts', async () => {
+    const now = Date.now;
+    let ready = false;
+    const pending = until(() => ready, 'condition', 1000);
+    Date.now = () => now() + 120000;
+    setTimeout(() => { ready = true; }, 100);
+    try { await pending; } finally { Date.now = now; }
+  });
+
+  test('a forward wall clock jump does not end confirmation early', async () => {
+    const now = Date.now;
+    const pending = launch();
+    Date.now = () => now() + 120000;
+    let r;
+    try { r = await pending; } finally { Date.now = now; }
+    started.push(r.supervisorPid);
+    assert.ok(r.started, JSON.stringify(r));
+    assert.equal(r.started.run, UUID);
   });
 
   test('a launch Archon exits without naming a run fails with the reason, the log and no retry', async () => {
@@ -171,6 +196,58 @@ ${fs.readFileSync(log, 'utf8')}`);
     await sleep(400);
     assert.equal(fs.statSync(r.started.log).size, size, 'the supervisor has exited: no heartbeat follows the cancel');
   });
+});
+
+test('a default CLI launch survives its session and a later check records completion', async (t) => {
+  t.after(cleanup);
+  flag('complete.on.signal');
+  // The wrapper is the session leader and remains alive after hb returns, like a shell running a long-lived job.
+  const wrapper = `const { spawn } = require('node:child_process');
+const child = spawn(process.execPath, process.argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+let stdout = '', stderr = '';
+child.stdout.on('data', d => stdout += d);
+child.stderr.on('data', d => stderr += d);
+child.on('error', e => { process.stdout.write(JSON.stringify({ error: e.message }) + '\\n'); });
+child.on('close', code => { process.stdout.write(JSON.stringify({ code, stdout, stderr }) + '\\n'); });
+process.stdin.resume();`;
+  const child = spawn(process.execPath, ['-e', wrapper, path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, detached: true, windowsHide: true });
+  t.after(async () => { if (child.exitCode === null && child.signalCode === null) await endTree(child, { graceMs: 0 }); });
+  let stdout = '', wrapperError = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { wrapperError += d; });
+  await until(() => stdout.includes('\n') || child.exitCode !== null || child.signalCode !== null, 'the session launcher to return');
+  assert.ok(stdout.includes('\n'), wrapperError);
+  const launched = JSON.parse(stdout);
+  assert.equal(launched.code, 0, launched.stderr ?? launched.error);
+  const result = JSON.parse(launched.stdout);
+  assert.equal(result.run, UUID);
+  assert.match(result.wait, new RegExp(`hb run --wait ${UUID}`));
+  const ended = new Promise((resolve) => child.on('close', resolve));
+  await endTree(child, { graceMs: 0 });
+  await ended;
+  assert.notEqual(child.signalCode ?? child.exitCode, null, 'the launching session ended');
+  const run = await peer('run');
+  started.push(run.pid);
+  assert.ok(alive(run.pid));
+  const supervisor = Number(fs.readFileSync(result.log, 'utf8').match(/supervisor-pid (\d+)/)?.[1]);
+  assert.ok(supervisor && alive(supervisor), 'the supervisor survives the session');
+  const stateFile = path.join(STATE, 'state.json');
+  const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  state.runs[0].transcript_path = path.join(root, 'arch', 'logs', `${UUID}.jsonl`);
+  state.runs[0].working_path = p;
+  fs.writeFileSync(stateFile, JSON.stringify(state));
+  const artifacts = path.join(root, 'arch', 'artifacts', 'runs', UUID);
+  fs.mkdirSync(artifacts, { recursive: true });
+  run.sock.write('complete');
+  // the stand-in Archon rewrites the state file while the test polls it, so a partial read means not yet
+  await until(() => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')).runs[0].status === 'completed'; } catch { return false; } }, 'the run to complete');
+  const check = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', '--check', UUID, '--as', 'test:me', '--project', p], { encoding: 'utf8', env: process.env, windowsHide: true });
+  assert.equal(check.status, 1, check.stderr);
+  const summary = JSON.parse(check.stdout);
+  assert.equal(summary.run, UUID);
+  assert.equal(summary.status, 'completed');
+  assert.notEqual(summary.verdict, 'running');
+  assert.ok(fs.existsSync(path.join(artifacts, 'run-record.json')));
 });
 
 // The pid a stand-in process wrote to its file in STATE: a bounded wait, so a missing pid fails the case.

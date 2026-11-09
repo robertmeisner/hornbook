@@ -49,7 +49,7 @@ test('checks: a passing result is reused only for the same tree, checks and rele
   const tree = r.git('rev-parse', 'HEAD^{tree}');
   const key = checksKey(tree, r.config, 'r1');
   let [e] = r.entries();
-  assert.deepEqual({ ...e, log: undefined, durationMs: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false, durationMs: undefined, slowCheck: false, slowFiles: [], testConcurrency: null, tier: 'full', reason: 'full: not an affected run', tests: null, base: null });
+  assert.deepEqual({ ...e, log: undefined, durationMs: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false, durationMs: undefined, slowCheck: false, slowFiles: [], testConcurrency: null });
   assert.ok(Number.isInteger(e.durationMs));
   assert.ok(fs.existsSync(e.log));
   assert.ok(res.stdout.startsWith(`checks key ${key}\n`), res.stdout);
@@ -94,7 +94,7 @@ test('checks: a passing result is reused only for the same tree, checks and rele
 
   res = r.gate('--reuse');
   assert.notEqual(res.status, 0);
-  assert.match(res.stderr, /GATE FAILED: usage: checks <outDir> \[<step>\] \[--reuse\] \[--affected\]/);
+  assert.match(res.stderr, /GATE FAILED: usage: checks <outDir> \[<step>\] \[--reuse\]/);
   assert.equal(r.marks(), marks);
 
   r.setConfig({ test: 'node -e "process.exit(3)"' });
@@ -161,7 +161,7 @@ test('checksProblems: reused results count only for the final key printed by a c
 const REVIEW = ['$ARTIFACTS_DIR/checks.json', '$ARTIFACTS_DIR/check-<name>.log', 'Do not run the full project checks', 'closest'];
 const NO_MERGE = 'do not merge, rebase, pull or cherry-pick another branch';
 const COMMITS = 'gate.mjs commits "$ARTIFACTS_DIR"';
-const FIX_LAST = (ref) => `Fix these review findings and nothing else, run the checks closest to the change, then commit: ${ref}.output.findings`;
+const FIX_LAST = (ref) => `Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: ${ref}.output.blockers`;
 const lastLine = (block) => block.split('\n').map((l) => l.trim()).filter(Boolean).at(-1);
 
 // The block of a node: from its id line to the next node or node-level comment.
@@ -174,7 +174,7 @@ function block(text, id, indent = '  ') {
   return lines.slice(start, end).join('\n');
 }
 
-function workflowProblems(source) {
+function workflowProblems(source, gateSource = fs.readFileSync(path.join(root, 'components/workflows/.shared/gate.mjs'), 'utf8')) {
   const src = source.replace(/\r\n/g, '\n');
   const text = expandRounds(src, 'harness-task.yaml');
   const problems = [];
@@ -194,11 +194,12 @@ function workflowProblems(source) {
   }
   const sourceFix = block(src, 'fix', '        ');
   need('fix', sourceFix, NO_MERGE);
-  if (lastLine(sourceFix ?? '') !== FIX_LAST('$review')) problems.push('fix: the source block does not end with $review.output.findings');
+  if (lastLine(sourceFix ?? '') !== FIX_LAST('$review')) problems.push('fix: the source block does not end with $review.output.blockers');
   const implement = block(text, 'implement');
-  need('implement', implement, 'gate.mjs checks "$ARTIFACTS_DIR" implement');
+  need('implement', implement, 'gate.mjs implement-complete "$ARTIFACTS_DIR"');
+  need('implement', gateSource, "[process.argv[1], 'checks', outDir, 'implement']");
   need('implement', implement, NO_MERGE);
-  if (implement?.includes('--reuse')) problems.push('implement: the stop check must not reuse');
+  if (gateSource.includes("[process.argv[1], 'checks', outDir, 'implement', '--reuse']")) problems.push('implement: the stop check must not reuse');
   need('verify', block(text, 'verify'), COMMITS);
   need('verify', block(text, 'verify'), 'gate.mjs checks "$ARTIFACTS_DIR" verify --reuse');
   need('final-gate', block(text, 'final-gate'), COMMITS);
@@ -218,9 +219,10 @@ test('harness-task: the stop check always runs, verify and final-gate reuse, rev
   assert.notEqual(noFixLiteral, src);
   assert.ok(workflowProblems(noFixLiteral).length >= 3);
   assert.ok(workflowProblems(noFixLiteral).every((p) => /^fix-r\d: /.test(p)));
-  const reusingStop = editLine('until_bash: node', 'checks "$ARTIFACTS_DIR" implement', 'checks "$ARTIFACTS_DIR" implement --reuse');
-  assert.notEqual(reusingStop, src);
-  assert.deepEqual(workflowProblems(reusingStop), ['implement: the stop check must not reuse']);
+  const gateSource = fs.readFileSync(path.join(root, 'components/workflows/.shared/gate.mjs'), 'utf8');
+  const reusingStop = gateSource.replace("[process.argv[1], 'checks', outDir, 'implement']", "[process.argv[1], 'checks', outDir, 'implement', '--reuse']");
+  assert.notEqual(reusingStop, gateSource);
+  assert.ok(workflowProblems(src, reusingStop).includes('implement: the stop check must not reuse'));
 });
 
 test('hb-delivery step 7 carries the rule for the coordinator and its builds', () => {
@@ -229,4 +231,25 @@ test('hb-delivery step 7 carries the rule for the coordinator and its builds', (
   const line = skill.split('\n').find((l) => l.startsWith('7. **Implement**'));
   assert.ok(line, 'hb-delivery has no step 7');
   assert.ok(line.includes(NO_MERGE), line);
+});
+
+test('post-fix evidence does not replace the final gate check', () => {
+  const r = mkRepo();
+  const head = r.git('rev-parse', 'HEAD');
+  const tree = r.git('rev-parse', 'HEAD^{tree}');
+  const fixDir = path.join(r.out, 'fixes');
+  fs.mkdirSync(fixDir);
+  fs.writeFileSync(path.join(fixDir, '01.json'), JSON.stringify({ n: 1, reviewed: head, head, tree }));
+  const env = { ...process.env, WORKFLOW_ID: 'run1', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run1', path: 'fix-check-r1' }) };
+  const result = spawnSync(process.execPath, [GATE, 'post-fix', r.out, '1'], { cwd: r.repo, env, encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(r.marks(), 1);
+  assert.equal(r.gate('final-gate', '--reuse').status, 0);
+  assert.equal(r.marks(), 2);
+  assert.equal(r.entries()[0].step, 'final-gate');
+  fs.writeFileSync(path.join(r.repo, 'change'), 'new tree');
+  r.git('add', 'change');
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'change');
+  assert.equal(r.gate('final-gate', '--reuse').status, 0);
+  assert.equal(r.marks(), 3);
 });

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { STOP_SIGNALS, endTree } from './process-tree.mjs';
+import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 
 const SHARED = '.archon/workflows/harness/.shared';
 // Every process the gate starts hides its console window on Windows (DH-152); the caller's options pass through unchanged.
@@ -71,7 +71,7 @@ function testConcurrencyOf(text) {
 }
 
 // The child that runs now (a check, or the Jev launcher), and the signal that stopped the gate. Both run in this process's
-// group, not detached, so a stop of the run's group ends them too (DH-154). A check whose output passes OUTPUT_CAP bytes on
+// supervision. Checks lead their own POSIX group so ending their shell also ends its children. Output above OUTPUT_CAP on
 // one stream is ended and fails.
 const OUTPUT_CAP = 1 << 28;
 let running = null;
@@ -81,6 +81,7 @@ let running = null;
 let runningGrace = {};
 const JEV_GRACE = { graceMs: 1000 };
 let stopped = null;
+let baselineWorktree = null;
 // setTimeout fires at once for a delay above this, so a longer limit is re-armed until its deadline (DH-166).
 const TIMER_MAX = 2 ** 31 - 1;
 const exited = (c) => c.exitCode !== null || c.signalCode !== null;
@@ -109,29 +110,39 @@ const drained = (streams, ms) => new Promise((resolve) => {
 // tree and recorded as timed out, with exit code null whatever the process reported. The gate waits for the check's own
 // exit, not for its output to close. A check whose own process has already exited keeps its status, and the first exit
 // (or failure to start) settles the result; the limit owns the end once it starts.
-function runCheck(name, command, env, seconds) {
+function runCheck(name, command, env, seconds, options = {}) {
+  // Test seam (DH-224): with HB_TEST_CHECK_READY naming a folder, the limit starts once the check has written
+  // <folder>/<name>.ready, so a check that is still starting under load is not ended before it has recorded itself.
+  const readyFile = process.env.HB_TEST_CHECK_READY ? path.join(process.env.HB_TEST_CHECK_READY, `${name}.ready`) : '';
+  if (readyFile) fs.rmSync(readyFile, { force: true });
   return new Promise((resolve) => {
-    const child = spawn(command, [], { shell: true, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env });
+    const child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], { shell: !Array.isArray(command), cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED, env });
     running = child;
-    runningGrace = {};
+    runningGrace = JEV_GRACE;
     const parts = { stdout: [], stderr: [] };
     const size = { stdout: 0, stderr: 0 };
     let capped = null;
+    let ending = null;
+    const end = () => (ending ??= endTree(child, JEV_GRACE));
     let timedOut = false;
     let ended = false;
     let timer;
-    const deadline = Date.now() + seconds * 1000;
+    let deadline;
+    let cancelReady = () => {};
     const take = (stream) => (d) => {
       parts[stream].push(d);
       size[stream] += d.length;
-      if (size[stream] > OUTPUT_CAP && !capped) { capped = stream; endTree(child); }
+      if (size[stream] > OUTPUT_CAP && !capped) { capped = stream; end(); }
     };
     child.stdout.on('data', take('stdout'));
     child.stderr.on('data', take('stderr'));
     const settle = async (status, error) => {
       if (ended) return;
       ended = true;
+      cancelReady();
       clearTimeout(timer);
+      // Keep supervising the group until its descendants have ended, including after the shell exits.
+      await end();
       if (running === child) running = null;
       await drained([child.stdout, child.stderr], DRAIN_MS);
       child.stdout.destroy();
@@ -146,12 +157,13 @@ function runCheck(name, command, env, seconds) {
     const limit = async () => {
       if (exited(child)) return;
       timedOut = true;
-      await endTree(child);
+      await end();
       await exitedWithin(child, 5000);
       if (!exited(child)) die(`check ${name} (pid ${child.pid}) did not exit after its tree was ended; no further check runs`);
     };
-    const arm = () => { timer = setTimeout(() => (Date.now() < deadline ? arm() : limit()), Math.min(Math.max(deadline - Date.now(), 0), TIMER_MAX)); };
-    arm();
+    // A monotonic clock: a step of the wall clock neither ends a check early nor extends its limit.
+    const arm = () => { timer = setTimeout(() => (performance.now() < deadline ? arm() : limit()), Math.min(Math.max(deadline - performance.now(), 0), TIMER_MAX)); };
+    cancelReady = whenReady(readyFile, () => { if (ended) return; deadline = performance.now() + seconds * 1000; arm(); });
     child.on('error', (e) => settle(null, e));
     child.on('exit', (code) => settle(code));
   });
@@ -161,7 +173,14 @@ function runCheck(name, command, env, seconds) {
 function stopGate(signal) {
   if (stopped) return;
   stopped = signal;
-  (running ? endTree(running, runningGrace) : Promise.resolve()).then(() => process.exit(128 + os.constants.signals[signal]));
+  (running ? endTree(running, runningGrace) : Promise.resolve()).then(() => {
+    if (baselineWorktree) {
+      const removed = git('worktree', 'remove', '--force', baselineWorktree.worktree);
+      if (removed.status === 0) fs.rmSync(baselineWorktree.temp, { recursive: true, force: true });
+      else console.error(`cannot remove baseline worktree ${baselineWorktree.worktree}`);
+    }
+    process.exit(128 + os.constants.signals[signal]);
+  });
 }
 
 // Installs the stop handlers until the returned function is called.
@@ -182,247 +201,134 @@ function checkLimit(budget) {
   return s;
 }
 
-// Affected runs (DH-55). A check runs only the tests its own changes reach, or its full command with the reason it cannot
-// narrow. The files that differ from the merge base with the integration branch are the task's own changes.
-const BUILTIN_FULL = ['**/package.json', '**/package-lock.json', '**/npm-shrinkwrap.json', '**/yarn.lock', '**/pnpm-lock.yaml', '**/pyproject.toml', '**/poetry.lock', '**/requirements*.txt', '**/Cargo.toml', '**/Cargo.lock', '**/go.mod', '**/go.sum', 'harness.json'];
-const EXTS = ['.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx'];
-const SOURCE = /\.(?:js|mjs|cjs|jsx|ts|mts|cts|tsx)$/;
-const SAFE_PATH = /^[A-Za-z0-9._@+/ -]+$/;
-const USAGE_CHECKS = 'usage: checks <outDir> [<step>] [--reuse] [--affected]';
-// The key src/archon.mjs computes too (checksKey): affected null keeps DH-69's value.
-const checksKeyOf = (tree, config, release, affected = null) => sha256(JSON.stringify(affected === null ? [tree, config, release] : [tree, config, release, affected])).slice(0, 32);
+// Tier identity includes the whole contract, so a quick result cannot satisfy a full gate.
+const tierConfig = () => fs.existsSync(`${SHARED}/check-tiers.json`) ? readJson(`${SHARED}/check-tiers.json`) : null;
+const selectedChecks = (tiers, step) => tiers ? (step === 'implement' ? tiers.quick : tiers.full) : readJson(`${SHARED}/checks.json`);
+const checkKeyConfig = (tiers, step, config) => tiers ? { tier: step === 'implement' ? 'quick' : 'full', contract: tiers } : config;
 
-// A glob over repository paths: `**/` is zero or more folders, `*` and `?` stay within one, and an entry ending in `/` is a folder.
-function globRe(glob) {
-  let re = '';
-  for (let i = 0; i < glob.length; i++) {
-    if (glob.startsWith('**/', i)) { re += '(?:.*/)?'; i += 2; }
-    else if (glob.startsWith('**', i)) { re += '.*'; i += 1; }
-    else if (glob[i] === '*') re += '[^/]*';
-    else if (glob[i] === '?') re += '[^/]';
-    else re += glob[i].replace(/[\\^$.|+()[\]{}]/g, '\\$&');
+function testResults(file) {
+  try {
+    const list = readJson(file);
+    if (!Array.isArray(list) || list.some((x) => !x || typeof x !== 'object' || Array.isArray(x) || Object.keys(x).sort().join() !== 'id,status' || typeof x.id !== 'string' || !x.id.trim() || !['passed', 'failed'].includes(x.status)) || new Set(list.map((x) => x.id)).size !== list.length) return null;
+    return list;
+  } catch { return null; }
+}
+
+async function baselineEvidence(root, tiers, release, seconds, env) {
+  const dir = path.resolve(root, 'baseline');
+  fs.mkdirSync(dir, { recursive: true });
+  let baseline;
+  try { baseline = readJson(path.join(root, 'provenance.json')).claimBaseline; } catch {}
+  const key = sha256(JSON.stringify([baseline, tiers, release]));
+  const file = path.join(dir, 'results.json');
+  try {
+    const saved = readJson(file);
+    if (saved.key === key && saved.complete && (!tiers.baselineSetup || (saved.setup?.exitCode === 0 && fs.existsSync(saved.setup.log))) && saved.checks.length === Object.keys(tiers.full).length && saved.checks.every((x) => fs.existsSync(x.log) && testResults(x.results))) return saved;
+  } catch {}
+  const record = { key, baseline, complete: false, checks: [], reason: 'baseline unavailable' };
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-baseline-'));
+  const worktree = path.join(temp, 'checkout');
+  let added = false;
+  try {
+    if (typeof baseline !== 'string' || !/^[0-9a-f]{40}$/.test(baseline) || !release) throw new Error('missing baseline or release');
+    const add = git('worktree', 'add', '--detach', worktree, baseline);
+    if (add.status !== 0) throw new Error('cannot create baseline worktree');
+    added = true;
+    baselineWorktree = { worktree, temp };
+    if (tiers.baselineSetup) {
+      const setup = await runCheck('baseline-setup', tiers.baselineSetup, env, seconds, { cwd: worktree });
+      record.setup = { exitCode: setup.status, timedOut: setup.timedOut, log: path.join(dir, 'setup.log') };
+      fs.writeFileSync(record.setup.log, `${setup.stdout}${setup.stderr}`);
+      if (setup.status !== 0) throw new Error('baseline setup failed or timed out');
+    }
+    for (const [name, command] of Object.entries(tiers.full)) {
+      const stem = sha256(name).slice(0, 16);
+      const results = path.join(dir, `${stem}.json`), log = path.join(dir, `${stem}.log`);
+      fs.rmSync(results, { force: true });
+      const res = await runCheck(`baseline-${stem}`, command, { ...env, HB_TEST_RESULTS: results }, seconds, { cwd: worktree });
+      fs.writeFileSync(log, `${res.stdout}${res.stderr}`);
+      record.checks.push({ name, exitCode: res.status, timedOut: res.timedOut, results, log });
+    }
+    record.complete = record.checks.every((x) => !x.timedOut && x.exitCode !== null && testResults(x.results));
+    record.reason = record.complete && record.checks.every((x) => x.exitCode === 0) ? null : 'baseline suite failed or evidence unavailable';
+  } catch (e) { record.reason = e.message; }
+  finally {
+    if (added) {
+      const removed = git('worktree', 'remove', '--force', worktree);
+      if (removed.status !== 0) { record.complete = false; record.reason = 'cannot remove baseline worktree'; }
+      else baselineWorktree = null;
+    }
+    if (!fs.existsSync(worktree)) fs.rmSync(temp, { recursive: true, force: true });
+    fs.writeFileSync(file, JSON.stringify(record, null, 2));
   }
-  return new RegExp(`^${re}${glob.endsWith('/') ? '' : '$'}`);
+  return record;
 }
 
-const isFile = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } };
-const isDir = (f) => { try { return fs.statSync(f).isDirectory(); } catch { return false; } };
-
-// The existing repository files, tracked or untracked and not ignored, sorted (one git call: each call is a process start).
-function repoFiles() {
-  const result = git('ls-files', '-z', '-co', '--exclude-standard');
-  if (result.status !== 0) return null;
-  return [...new Set(result.stdout.split('\0').filter(Boolean))].filter(isFile).sort();
-}
-
-// The untracked files of a porcelain status that lists every file (--untracked-files=all).
-const untrackedOf = (st) => st.stdout.split('\0').filter((l) => l.startsWith('?? ')).map((l) => l.slice(3));
-
-// The files that differ from base, the working tree included; an untracked file counts as added. null when git cannot diff.
-function changesFrom(base, untracked) {
-  const diff = git('diff', '--name-status', '-z', '--no-renames', base);
-  if (diff.status !== 0) return null;
-  const changed = new Map();
-  const parts = diff.stdout.split('\0');
-  for (let i = 0; i + 1 < parts.length; i += 2) changed.set(parts[i + 1], parts[i][0]);
-  for (const file of untracked) changed.set(file, 'A');
-  return [...changed].map(([file, status]) => ({ file, status })).sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
-}
-
-// A relative specifier's file: the exact path, then with each extension, then its index file; null when none exists.
-function resolveRel(from, spec) {
-  const base = path.posix.normalize(path.posix.join(path.posix.dirname(from), spec));
-  if (base === '..' || base.startsWith('../')) return null;
-  return [base, ...EXTS.map((e) => base + e), ...EXTS.map((e) => `${base}/index${e}`)].map((c) => path.posix.normalize(c)).find(isFile) ?? null;
-}
-
-// A literal's file, or every file under its folder, read from the repository root or from the file's own folder.
-// shortcut: a computed specifier (import(`./${x}`), require(p)) is not followed; a file only such a specifier reaches is missed.
-function literalTargets(from, value, files) {
-  if (!value) return [];
-  const out = [];
-  for (const p of new Set([path.posix.normalize(value), path.posix.normalize(path.posix.join(path.posix.dirname(from), value))])) {
-    if (p === '.' || p === '..' || p.startsWith('../') || path.posix.isAbsolute(p)) continue;
-    if (isFile(p)) out.push(p);
-    else if (isDir(p)) out.push(...files.filter((f) => f.startsWith(`${p}/`)));
+async function classify(root, tiers, baseline, results, seconds, env) {
+  const dir = path.resolve(root, 'classification');
+  fs.mkdirSync(dir, { recursive: true });
+  const evidence = [];
+  const failures = [];
+  for (const check of results.filter((x) => x.exitCode !== 0)) {
+    const list = check.timedOut || check.exitCode === null ? null : testResults(check.testResults);
+    const ids = list?.filter((x) => x.status === 'failed') ?? [];
+    if (!ids.length) evidence.push({ check: check.name, classification: 'unknown', reason: 'no identifiable failed tests', guidance: 'Inspect the full check log and restore valid test results.' });
+    for (const x of ids) failures.push({ check, id: x.id });
   }
-  return out;
-}
-
-// The files a JavaScript or TypeScript file names: relative specifiers in import, export and require, then string literals.
-const SPECIFIER = /\b(?:from|import|require)(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))*\(?(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))*(['"`])(\.\.?\/[^'"`\n]*)\1/g;
-function decodeLiteral(s) {
-  return s.replace(/\\(?:\r\n|[\n\r]|u\{([\da-fA-F]+)\}|u([\da-fA-F]{4})|x([\da-fA-F]{2})|([\s\S]))/g, (_, u, u4, x, c) => {
-    if (u || u4 || x) { const n = parseInt(u || u4 || x, 16); return n <= 0x10ffff ? String.fromCodePoint(n) : ''; }
-    return c === undefined ? '' : ({ n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', '0': '\0' }[c] ?? c);
-  });
-}
-function namedBy(file, text, files) {
-  const out = new Set();
-  for (const m of text.matchAll(SPECIFIER)) {
-    if (m[1] === '`' && m[2].includes('${')) continue;
-    const t = resolveRel(file, decodeLiteral(m[2])); if (t) out.add(t);
-  }
-  let i = 0, uncertain = false;
-  function scan(expression = false) {
-    let depth = 0, afterControl = false;
-    const parens = [];
-    while (i < text.length) {
-      const c = text[i++];
-      const regexAfterControl = afterControl;
-      if (!/\s/.test(c)) afterControl = false;
-      if (c === '(') parens.push(/\b(?:if|while|for|with|switch|catch)\s*$/.test(text.slice(0, i - 1).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ')));
-      if (c === ')') afterControl = parens.pop() ?? false;
-      if (c === '/' && text[i] === '/') { i++; while (i < text.length && text[i] !== '\n') i++; }
-      else if (c === '/' && text[i] === '*') { i++; while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++; i += 2; }
-      else if (c === '/' && (regexAfterControl || /(?:^|[=(:,!&|?;{\[+*%~<>^-]|\b(?:return|throw|case|yield|await|typeof|void|delete|in|of|else))\s*$/.test(text.slice(0, i - 1)))) {
-        let inClass = false;
-        while (i < text.length) {
-          const ch = text[i++];
-          if (ch === '\\') i++;
-          else if (ch === '[') inClass = true;
-          else if (ch === ']') inClass = false;
-          else if (ch === '/' && !inClass) break;
-          else if (ch === '\n' || ch === '\r') break;
-        }
+  failures.sort((a, b) => a.check.name < b.check.name ? -1 : a.check.name > b.check.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  for (const [i, { check, id }] of failures.entries()) {
+    const item = { check: check.name, id, classification: 'unknown', baseline: null, isolated: null };
+    const base = baseline.checks.find((x) => x.name === check.name);
+    const baseList = base && !base.timedOut ? testResults(base.results) : null;
+    item.baseline = baseList?.find((x) => x.id === id)?.status ?? null;
+    if (i < 20) {
+      const log = path.join(dir, `${i}.log`);
+      const res = await runCheck(`isolated-${i}`, tiers.singleTest.map((x) => x === '{test}' ? id : x), env, seconds);
+      fs.writeFileSync(log, `${res.stdout}${res.stderr}`);
+      item.isolated = { exitCode: res.status, timedOut: res.timedOut, log };
+      if (res.status !== null && !res.timedOut) {
+        if (item.baseline === 'failed') item.classification = 'baseline';
+        else if (item.baseline === 'passed' && res.status === 0) item.classification = 'suite-only';
+        else if (item.baseline === 'passed') item.classification = 'regression';
       }
-      else if (c === '/') { uncertain = true; }
-      else if (c === "'" || c === '"' || c === '`') {
-        let value = '', interpolated = false;
-        while (i < text.length) {
-          const ch = text[i++];
-          if (ch === '\\' && i < text.length) { value += ch + text[i++]; continue; }
-          if (ch === c) break;
-          if (c === '`' && ch === '$' && text[i] === '{') { i++; interpolated = true; scan(true); }
-          else value += ch;
-        }
-        if (!interpolated) for (const t of literalTargets(file, decodeLiteral(value), files)) out.add(t);
-      } else if (expression && c === '{') depth++;
-      else if (expression && c === '}' && depth-- === 0) return;
-    }
+    } else item.reason = '20 isolated rerun limit reached';
+    item.guidance = { baseline: 'Investigate the pre-existing failure.', 'suite-only': 'Investigate suite ordering or shared state.', regression: 'Investigate the change affecting this test.', unknown: 'Inspect logs and restore missing or ambiguous evidence.' }[item.classification];
+    evidence.push(item);
   }
-  scan();
-  return uncertain ? null : [...out];
+  const output = { baseline: { reason: baseline.reason, checks: baseline.checks }, evidence, limitReached: failures.length > 20 };
+  fs.writeFileSync(path.join(dir, 'results.json'), JSON.stringify(output, null, 2));
+  console.log(`failure classifications: ${path.join(dir, 'results.json')}${output.limitReached ? ' (20 rerun limit reached)' : ''}`);
 }
 
-// The selection's inputs for one base: the changed files, the test files and what each test reaches (itself included).
-function contextFor(base, affected, status) {
-  if (status.status !== 0) return { base, blocked: 'full: cannot enumerate untracked files' };
-  const changed = changesFrom(base, untrackedOf(status)) ?? [];
-  const files = repoFiles();
-  if (!files) return { base, blocked: 'full: cannot enumerate repository files' };
-  const testRes = (affected?.tests ?? []).map(globRe);
-  const isTest = (f) => testRes.some((re) => re.test(f));
-  const testFiles = files.filter(isTest);
-  const memo = new Map();
-  const named = (f) => {
-    if (!memo.has(f)) memo.set(f, SOURCE.test(f) && isFile(f) ? namedBy(f, fs.readFileSync(f, 'utf8'), files) : []);
-    return memo.get(f);
-  };
-  const reach = new Map(testFiles.map((t) => {
-    const seen = new Set([t]);
-    const stack = [t];
-    while (stack.length) {
-      const targets = named(stack.pop());
-      if (!targets) { for (const f of files) seen.add(f); continue; }
-      for (const g of targets) if (!seen.has(g)) { seen.add(g); stack.push(g); }
-    }
-    return [t, seen];
-  }));
-  const reached = new Set([...reach.values()].flatMap((s) => [...s]));
-  return { base, blocked: null, changed, existing: changed.filter((c) => fs.existsSync(c.file)), isTest, testFiles, reach, reached };
-}
-
-// The tier and reason of one check (DH-55 Scope 2). ctx.blocked is the reason an affected run cannot start narrowing.
-function selectCheck(name, fullCommand, affected, ctx) {
-  const full = (reason) => ({ tier: 'full', reason, tests: null, base: ctx.base, command: fullCommand });
-  if (ctx.blocked) return full(ctx.blocked);
-  const cmd = affected?.commands?.[name];
-  if (!cmd) return full(`full: no affected command for ${name}`);
-  if (!ctx.changed.length) return full('full: no changed files');
-  const globs = [...BUILTIN_FULL, ...(affected.full ?? [])];
-  const usesTests = cmd.includes('{tests}');
-  for (const { file, status } of ctx.changed) {
-    const test = ctx.isTest(file);
-    if (status === 'D' && !test) return full(`full: ${file} was deleted`);
-    const glob = globs.find((g) => globRe(g).test(file));
-    if (glob) return full(`full: ${file} matches ${glob}`);
-    if (!SAFE_PATH.test(file)) return full(`full: ${file} has characters the shell would change`);
-    if (usesTests && !test && !ctx.reached.has(file)) return full(`full: no test reaches ${file}`);
-  }
-  const present = ctx.existing.map((c) => c.file);
-  const have = new Set(present);
-  const tests = usesTests ? ctx.testFiles.filter((t) => [...ctx.reach.get(t)].some((f) => have.has(f))) : null;
-  if (tests?.length === 0) return full('full: no tests selected');
-  // A selected test is interpolated into the command too, so one whose path the shell would change runs the full command.
-  const unsafe = tests?.find((t) => !SAFE_PATH.test(t));
-  if (unsafe) return full(`full: ${unsafe} has characters the shell would change`);
-  if (cmd.includes('{files}') && !present.length) return full('full: no changed files');
-  const quote = (list) => list.map((f) => `"${f}"`).join(' ');
-  const command = cmd.replaceAll('{tests}', quote(tests ?? [])).replaceAll('{files}', quote(present)).replaceAll('{base}', ctx.base);
-  if (command.length > 8000) return full('full: the affected command is longer than 8000 characters');
-  const n = ctx.changed.length;
-  return { tier: 'affected', reason: usesTests ? `affected: ${tests.length} test file(s) for ${n} changed file(s)` : `affected: ${n} changed file(s)`, tests, base: ctx.base, command };
-}
-
-// The affected object the run's release copy holds, or null when the file is missing or holds null.
-const readAffected = () => { try { return readJson(`${SHARED}/affected.json`) ?? null; } catch { return null; } };
-
-// The run's merge base with its integration branch, or the reason an affected run cannot narrow any check. The branch
-// is the Integration line of the run message, which Archon exposes to a bash node as ARGUMENTS.
-function mergeBase() {
-  const branch = process.env.ARGUMENTS?.match(/^Integration: ([^\r\n]*)$/m)?.[1].trim() ?? '';
-  if (!/^[A-Za-z0-9._/-]+$/.test(branch)) return { reason: 'full: no integration branch in the run message' };
-  if (process.env.HB_INTEGRATION_FETCH_FAILED === '1') return { reason: `full: no merge base with origin/${branch}` };
-  const r = git('merge-base', 'HEAD', `refs/remotes/origin/${branch}`);
-  const base = r.status === 0 ? r.stdout.trim() : '';
-  return base ? { base } : { reason: `full: no merge base with origin/${branch}` };
-}
-
-// The selection of every check from <base> to the working tree. It runs nothing (gate.mjs affected <base>).
-function affectedPreview(base) {
-  const sha = base ? git('rev-parse', '--verify', '--quiet', `${base}^{commit}`) : { status: 1 };
-  if (sha.status !== 0) die('usage: affected <base>, a commit to compare the working tree with');
-  const affected = readAffected();
-  const ctx = contextFor(sha.stdout.trim(), affected, git('status', '--porcelain', '-z', '--untracked-files=all'));
-  const rows = Object.entries(readJson(`${SHARED}/checks.json`)).map(([name, command]) => {
-    const s = selectCheck(name, command, affected, ctx);
-    return { name, tier: s.tier, reason: s.reason, tests: s.tests, command: s.command };
-  });
-  console.log(JSON.stringify(rows, null, 2));
-}
-
-// A result is reusable only for the same committed tree, checks, release and affected object, on a clean worktree, after a
-// pass. An affected result is reused only for the same command; a full result covers any selection of the same tree.
-async function checks(outDir, ...rest) {
-  const switches = rest.filter((a) => a.startsWith('--'));
-  const named = rest.filter((a) => !a.startsWith('--'));
-  const step = named[0] ?? null;
-  if (named.length > 1 || switches.some((f) => f !== '--reuse' && f !== '--affected') || (switches.length && !step)) die(USAGE_CHECKS);
-  const revs = git('rev-parse', 'HEAD', 'HEAD^{tree}');
-  const [head, tree] = revs.status === 0 ? revs.stdout.trim().split('\n') : [null, null];
-  const st = git('status', '--porcelain', '-z', '--untracked-files=all');
+// A result is reusable only for the same committed tree, checks and release, on a clean worktree, after a pass.
+async function checks(outDir, step = null, flag) {
+  if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
+  if (step === 'implement' && blocked(outDir)) return console.log('checks passed through: implement needs a coordinator decision');
+  const out = (...a) => { const r = git(...a); return r.status === 0 ? r.stdout.trim() || null : null; };
+  const head = out('rev-parse', 'HEAD'), tree = out('rev-parse', 'HEAD^{tree}');
+  const st = git('status', '--porcelain');
   const clean = st.status === 0 && !st.stdout.trim();
   const release = fs.existsSync(`${SHARED}/identity.json`) ? readJson(`${SHARED}/identity.json`).release ?? null : null;
-  const config = readJson(`${SHARED}/checks.json`);
+  const tiers = tierConfig();
+  const config = selectedChecks(tiers, step);
   const list = Object.entries(config);
-  const affectedRun = switches.includes('--affected');
-  const affected = affectedRun ? readAffected() : null;
-  const key = tree && clean && release ? checksKeyOf(tree, config, release, affected) : null;
+  const keyConfig = checkKeyConfig(tiers, step, config);
+  const key = tree && clean && release ? sha256(JSON.stringify([tree, keyConfig, release])).slice(0, 32) : null;
   const file = path.join(outDir, 'checks.json');
   let prev = null;
   try { prev = readJson(file); } catch {}
-  const found = affectedRun ? mergeBase() : { reason: 'full: not an affected run' };
-  const ctx = found.reason ? { base: null, blocked: found.reason } : { base: found.base, blocked: null, ...(affected && contextFor(found.base, affected, st)) };
-  const sel = new Map(list.map(([name, command]) => [name, selectCheck(name, command, affected, ctx)]));
-  const reusable = (r) => {
-    const s = sel.get(r?.name);
-    return r?.exitCode === 0 && !!key && r.key === key && !!s && (r.tier === 'full' || r.command === s.command);
-  };
-  if (switches.includes('--reuse') && key && list.length && Array.isArray(prev) && prev.length === list.length && prev.every(reusable)) {
+  const root = step === 'post-fix' ? path.resolve(outDir, '../..') : outDir;
+  let baseline = null;
+  if (tiers) {
+    let budget = {};
+    try { budget = readJson(`${SHARED}/test-budget.json`); } catch {}
+    const releaseStop = stoppable();
+    try { baseline = await baselineEvidence(root, tiers, release, checkLimit(budget), process.env); } finally { releaseStop(); }
+  }
+  if (flag === '--reuse' && key && list.length && Array.isArray(prev) && prev.length === list.length && prev.every((r) => r?.exitCode === 0 && r.key === key)) {
     fs.writeFileSync(file, JSON.stringify(prev.map((r) => ({ ...r, reused: true })), null, 2));
     console.log(`checks key ${key} reused from ${prev[0].step}`);
-    for (const r of prev) { console.log(`reused ${r.name} (${r.command})`); console.log(`${r.name}: ${r.reason}, ${(r.durationMs / 1000).toFixed(1)}s`); slow(r); }
+    for (const r of prev) { console.log(`reused ${r.name} (${r.command})`); slow(r); }
     return;
   }
   console.log(`checks key ${key ?? 'none'}`);
@@ -437,10 +343,12 @@ async function checks(outDir, ...rest) {
   const env = { ...process.env, ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
   const results = [];
   const stopHandlers = stoppable();
-  for (const [name] of list) {
-    const s = sel.get(name);
+  if (baseline?.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
+  for (const [name, command] of list) {
     const t = performance.now();
-    const res = await runCheck(name, s.command, env, seconds);
+    const testFile = tiers && step !== 'implement' ? path.resolve(outDir, `test-results-${sha256(name).slice(0, 16)}.json`) : null;
+    if (testFile) fs.rmSync(testFile, { force: true });
+    const res = await runCheck(name, command, testFile ? { ...env, HB_TEST_RESULTS: testFile } : env, seconds);
     if (stopped) return;
     const durationMs = Math.round(performance.now() - t);
     const log = path.join(outDir, `check-${name}.log`);
@@ -451,20 +359,25 @@ async function checks(outDir, ...rest) {
     if (timed) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);
     const slowCheck = on(budget.suiteSeconds) && durationMs > budget.suiteSeconds * 1000;
     const slowFiles = on(budget.fileSeconds) ? Object.entries(fileMs).filter(([, ms]) => ms > budget.fileSeconds * 1000).sort((a, b) => b[1] - a[1]).map(([file, ms]) => ({ file, ms })) : [];
-    const r = { name, command: s.command, exitCode: res.status, log, head, tree, key, step, reused: false, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text), tier: s.tier, reason: s.reason, tests: s.tests, base: s.base };
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
-    if (res.timedOut) Object.assign(r, { timedOut: true });
+    if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
+    if (testFile) {
+      r.testResults = testFile;
+      r.testEvidenceAvailable = testResults(testFile) !== null && !res.timedOut && res.status !== null;
+      if (!r.testEvidenceAvailable) console.log(`test evidence unavailable for ${name}: missing, invalid or timed out results`);
+    }
     results.push(r);
-    console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${s.command})`);
-    console.log(`${name}: ${s.reason}, ${(durationMs / 1000).toFixed(1)}s`);
+    console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${command})`);
     slow(r);
     if (res.status !== 0) console.log(text.replace(/^# hb-test-file .*\r?\n?/gm, '').slice(-2000));
   }
+  if (tiers && step !== 'implement' && results.some((r) => r.exitCode !== 0)) await classify(root, tiers, baseline, results, seconds, env);
   stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));
   if (!list.length) die('set checks in harness.json');
-  if (results.some((r) => r.exitCode !== 0)) process.exit(1);
+  if (results.some((r) => !Number.isInteger(r.exitCode)) || (step !== 'post-fix' && results.some((r) => r.exitCode !== 0))) process.exit(1);
 }
 
 // The rule an honest build follows; the three violation messages below carry it.
@@ -485,11 +398,26 @@ function startCommit(outDir) {
   return baseline;
 }
 
+const diagnostic = (outDir) => { try { return readJson(path.join(outDir, 'implement-diagnostic.json')); } catch { return {}; } };
+// implement-complete wrote a blocked diagnostic: the implement loop ends, and implement-result fails the run.
+const blocked = (outDir) => diagnostic(outDir).blocked === true;
+
+// A rerun whose branch already holds the task's work: the batch baseline the run message names (provenance.json
+// keeps the message as task), used only when the implementer reported the work complete.
+function batchBaseline(outDir) {
+  if (diagnostic(outDir).ok !== true && diagnostic(outDir).completeReport !== true) return null;
+  let task;
+  try { task = readJson(path.join(outDir, 'provenance.json')).task; } catch { return null; }
+  const m = typeof task === 'string' && task.match(/^Batch baseline: ([0-9a-f]{40})$/m);
+  return m && spawnHidden('git', ['merge-base', '--is-ancestor', m[1], 'HEAD'], { encoding: 'utf8' }).status === 0 ? m[1] : null;
+}
+
 // A build may only add its own work on the run's start commit, the claim baseline. The start commit comes from the
 // run's own provenance.json, not from origin: an implementer's push moves origin's task branch, and must not fail
 // this check. hb run sets HB_INTEGRATION_BRANCH from the task's integration field (main when empty); a node never sets it.
 function commits(outDir) {
   if (!outDir) die('usage: commits <run artifacts folder>');
+  if (blocked(outDir)) return console.log('commits passed through: implement needs a coordinator decision');
   const start = startCommit(outDir);
   const short = start.slice(0, 7);
   const git = (...a) => spawnHidden('git', ['rev-list', ...a], { encoding: 'utf8' });
@@ -499,7 +427,8 @@ function commits(outDir) {
   const res = git('--count', `${start}..HEAD`);
   if (res.status !== 0) die(`cannot compare with ${short}: ${res.stderr.trim()}`);
   const count = res.stdout.trim();
-  if (Number(count) === 0) die(`no commits on this branch since the run started at ${short}`);
+  const batch = Number(count) === 0 && batchBaseline(outDir);
+  if (Number(count) === 0 && !batch) die(`no commits on this branch since the run started at ${short}`);
   const integration = (process.env.HB_INTEGRATION_BRANCH ?? '').trim();
   if (!integration) die("HB_INTEGRATION_BRANCH is not set: start the run through hb run harness-task --task <ID> --as <actor>, or set it to the task's integration branch");
   const ref = `origin/${integration}`;
@@ -512,6 +441,12 @@ function commits(outDir) {
     return r.stdout.trim().split('\n').filter(Boolean);
   };
   const sha = (c) => c.slice(0, 7);
+  if (batch) {
+    // The run added nothing; the branch's own (non-merge) commits since the batch baseline are the work it reported.
+    const own = list('--no-merges', 'HEAD', '--not', batch, ref).length;
+    if (!own) die(`no commits on this branch since the run started at ${short}, and none of its own since the batch baseline ${sha(batch)}`);
+    return console.log(`no commit since the run started at ${short}; the implementer reported the work complete and the branch holds ${own} commit(s) of its own since the batch baseline ${sha(batch)}`);
+  }
   const merges = list('--merges', `${start}..HEAD`);
   if (merges.length) die(`this branch holds merge commit ${sha(merges[0])} since ${short}: another branch's commit came into this branch. ${DURING}`);
   const theirs = new Set(list(ref, '--not', start));
@@ -521,9 +456,34 @@ function commits(outDir) {
   // commit limits the comparison to the run's own commits, so a commit made before the run is not compared.
   const cherry = spawnHidden('git', ['cherry', '-v', ref, 'HEAD', start], { encoding: 'utf8' });
   if (cherry.status !== 0) die(`cannot compare this branch with ${ref}: ${cherry.stderr.trim()}`);
-  const copied = cherry.stdout.split('\n').find((l) => l.startsWith('- '));
+  // An empty commit (a rerun's "work already done" record) has no patch, and git cherry matches any two empty patches.
+  const empty = (c) => {
+    const r = spawnHidden('git', ['rev-parse', `${c}^{tree}`, `${c}^^{tree}`], { encoding: 'utf8' });
+    const [tree, parent] = r.stdout.trim().split('\n');
+    return r.status === 0 && tree === parent;
+  };
+  const copied = cherry.stdout.split('\n').find((l) => l.startsWith('- ') && !empty(l.split(/\s+/)[1]));
   if (copied) die(`this branch holds ${sha(copied.split(/\s+/)[1])}, whose patch is already on ${ref}. ${DURING}`);
   console.log(`${count} commit(s) since the run started at ${short}`);
+}
+
+function taskCriteria(task) {
+  if (typeof task !== 'string') throw new Error('missing claimed task');
+  const identities = [...task.matchAll(/^Backlog task ([A-Za-z][A-Za-z0-9_-]*-\d+) \(version ([0-9a-f]{12})\): .+$/gm)];
+  const sections = [...task.matchAll(/^Acceptance criteria:\n([\s\S]*?)(?=\n\nDefinition of done:\n)/gm)];
+  if ((task.match(/^Backlog task /gm) ?? []).length !== 1 || (task.match(/^Acceptance criteria:$/gm) ?? []).length !== 1 || (task.match(/^Definition of done:$/gm) ?? []).length !== 1 || identities.length !== 1 || sections.length !== 1) throw new Error('missing or ambiguous task identity, version or criteria');
+  const lines = sections[0][1].split('\n');
+  const criteria = [];
+  for (const line of lines) {
+    const match = line.match(/^(\d+)\. (\S.*)$/);
+    if (match) {
+      if (Number(match[1]) !== criteria.length + 1) throw new Error('invalid or ambiguous numbered criteria');
+      criteria.push({ number: Number(match[1]), text: match[2] });
+    } else if (criteria.length && !/^\d+[.)]/.test(line)) criteria.at(-1).text += `\n${line}`;
+    else throw new Error('invalid or ambiguous numbered criteria');
+  }
+  if (!criteria.length) throw new Error('missing criteria');
+  return { id: identities[0][1], version: identities[0][2], criteria };
 }
 
 function provenance(outDir, runId, workflow, task) {
@@ -531,8 +491,28 @@ function provenance(outDir, runId, workflow, task) {
   const identity = readJson(`${SHARED}/identity.json`);
   const active = readJson('.harness/active.json');
   if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
+  let snapshot;
+  if (workflow === 'harness-task') {
+    try { snapshot = taskCriteria(task); } catch (e) { die(e.message); }
+    const lines = task.split('\n').filter((line) => line.startsWith('Task context:'));
+    if (lines.length) {
+      try {
+        if (lines.length !== 1) throw new Error('ambiguous task context reference');
+        const match = lines[0].match(/^Task context: source (".*") \(SHA-256 ([0-9a-f]{64})\)\./);
+        if (!match) throw new Error('invalid task context reference');
+        const file = JSON.parse(match[1]);
+        if (typeof file !== 'string' || !path.isAbsolute(file)) throw new Error('invalid task context path');
+        const bytes = fs.readFileSync(file);
+        if (sha256(bytes) !== match[2]) throw new Error('task context digest mismatch');
+        const context = JSON.parse(bytes);
+        if (context.id !== snapshot.id || typeof context.version !== 'string' || context.version.slice(0, 12) !== snapshot.version || context.derived?.version !== context.version) throw new Error('task context identity or version mismatch');
+        fs.writeFileSync(path.join(outDir, 'task-context.json'), bytes);
+      } catch (e) { die(`cannot retain task context: ${e.message}`); }
+    }
+  }
   const record = {
-    run: runId, workflow, task, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
+    ...(snapshot && { criteriaSnapshot: snapshot }),
+    run: runId, workflow, task, claimBaseline: workflow === 'harness-task' ? (task.match(/^Claim baseline: ([0-9a-f]{40})$/gm)?.length === 1 ? task.match(/^Claim baseline: ([0-9a-f]{40})$/m)[1] : null) : null, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
     release: identity.release, lockFingerprint: identity.lockFingerprint, builder: active.builder,
     workflowDigest: hashFile(path.join('.archon/workflows/harness', workflow, `${workflow}.yaml`)),
     provider: identity.provider, requestedModel: identity.model, effort: identity.effort,
@@ -595,6 +575,7 @@ function receiptProblem(data, n, { strings = ['head', 'tree'], verdict, findings
   for (const k of strings) if (typeof data[k] !== 'string') return `has no string ${k}`;
   if (verdict && !verdict.includes(data.verdict)) return `says ${data.verdict}, not ${verdict.join(' or ')}`;
   if (!findings) return null;
+  if (data.coverage !== undefined && (!Array.isArray(data.coverage) || data.coverage.some((c) => !c || typeof c.receipt !== 'string' || !c.receipt || typeof c.finding !== 'string' || !c.finding || !['resolved', 'unresolved'].includes(c.result)))) return 'has malformed coverage';
   if (!Array.isArray(data.findings)) return 'has no findings array';
   for (const f of data.findings) {
     if (!f || typeof f !== 'object' || typeof f.id !== 'string' || !SEVERITIES.has(f.severity) || typeof f.text !== 'string') return 'has a malformed finding';
@@ -608,14 +589,30 @@ function commitOf(head) {
   return res.status === 0 && res.stdout.trim() === head ? head : null;
 }
 
+// The provenance message pins the artifact's bytes; legacy runs have no context reference.
+function checkTaskContext(outDir) {
+  const file = path.join(outDir, 'provenance.json');
+  if (!fs.existsSync(file)) return;
+  let provenance;
+  try { provenance = readJson(file); } catch (e) { die(`cannot check task context provenance: ${e.message}`); }
+  const lines = typeof provenance.task === 'string' ? provenance.task.split('\n').filter((line) => line.startsWith('Task context:')) : [];
+  if (!lines.length) return;
+  const match = lines.length === 1 && lines[0].match(/^Task context: source (".*") \(SHA-256 ([0-9a-f]{64})\)\./);
+  if (!match) die('invalid task context reference in provenance');
+  try {
+    if (sha256(fs.readFileSync(path.join(outDir, 'task-context.json'))) !== match[2]) throw new Error('digest mismatch');
+  } catch (e) { die(`cannot check task context artifact: ${e.message}`); }
+}
+
 function head(outDir, raw) {
+  checkTaskContext(outDir);
   const n = roundCall('review-head', raw);
   const file = roundFile(outDir, 'review-heads', n);
   if (fs.existsSync(file)) die(`round: review head ${n} is already saved`);
   writeJson(file, { n, head: git('rev-parse', 'HEAD').stdout.trim(), tree: git('rev-parse', 'HEAD^{tree}').stdout.trim() });
 }
 
-function saveReview(outDir, raw) {
+function saveReview(outDir, raw, contract = 'legacy') {
   const n = roundCall('save-review', raw);
   const file = (k) => roundFile(outDir, 'reviews', k);
   if (fs.existsSync(file(n))) die(`round: review ${n} is already saved`);
@@ -629,7 +626,14 @@ function saveReview(outDir, raw) {
   const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
   if (captured.head !== now || captured.tree !== tree) die(`round: review head ${n} was captured at ${captured.head}, but HEAD is ${now}`);
   const out = JSON.parse(stdin());
-  const review = { n, head: now, tree, verdict: out.verdict, findings: out.findings ?? [] };
+  let review;
+  if (contract === 'legacy' && out.policy === undefined) {
+    review = { n, head: now, tree, verdict: out.verdict, findings: out.findings ?? [], ...(out.coverage !== undefined && { coverage: out.coverage }) };
+  } else {
+    const strict = (x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).sort().join(',') === 'id,text' && typeof x.id === 'string' && x.id.trim() && typeof x.text === 'string' && x.text.trim();
+    if (contract !== 'defects-only-v1' || out.policy !== contract || Object.keys(out).sort().join(',') !== 'advice,blockers,coverage,policy' || !Array.isArray(out.blockers) || !Array.isArray(out.advice) || !Array.isArray(out.coverage) || !out.blockers.every(strict) || !out.advice.every(strict) || new Set([...out.blockers, ...out.advice].map((f) => f.id)).size !== out.blockers.length + out.advice.length) die('round: invalid defects-only-v1 review output');
+    review = { n, head: now, tree, policy: out.policy, verdict: out.blockers.length ? 'changes' : 'approve', findings: out.blockers.map((f) => ({ ...f, severity: 'blocker' })), advice: out.advice, coverage: out.coverage };
+  }
   const bad = receiptProblem(review, n, { verdict: ['approve', 'changes'], findings: true });
   if (bad) die(`round: the review output ${bad}`);
   writeJson(file(n), review);
@@ -645,16 +649,71 @@ function fixed(outDir, raw) {
   if (!fs.existsSync(reviewFile)) die(`round: review ${n} is not saved`);
   let review;
   try { review = readJson(reviewFile); } catch (e) { die(`round: reviews/${page(n)}.json is not readable: ${e.message}`); }
-  const problem = receiptProblem(review, n, { verdict: ['changes'], findings: true });
+  const problem = receiptProblem(review, n, { verdict: ['approve', 'changes'], findings: true });
   if (problem) die(`round: reviews/${page(n)}.json ${problem}`);
   if (!commitOf(review.head)) die(`round: reviews/${page(n)}.json head ${review.head} is not a commit`);
   const now = git('rev-parse', 'HEAD').stdout.trim();
+  // A fix may decline findings with a reason each (declined/NN.json); the next review checks the reasons.
+  const declinedFile = path.join(outDir, 'declined', `${page(n)}.json`);
+  let declined = [];
+  try { declined = fs.existsSync(declinedFile) ? readJson(declinedFile) : []; } catch { die(`round ${n}: declined/${page(n)}.json is not readable JSON`); }
+  const reasons = new Map((Array.isArray(declined) ? declined : []).filter((d) => d && typeof d.id === 'string' && typeof d.reason === 'string' && d.reason.trim()).map((d) => [d.id, d.reason]));
+  if (now === review.head && review.findings.length && review.findings.every((f) => reasons.has(f.id))) {
+    writeJson(receipt, { n, reviewed: review.head, head: now, tree: git('rev-parse', 'HEAD^{tree}').stdout.trim(), declined: [...reasons.keys()] });
+    console.log(`round ${n}: fix declined ${reasons.size} finding(s) with reasons; HEAD unchanged`);
+    return;
+  }
   if (now === review.head) {
     for (const f of review.findings) console.error(`${oneLine(f.id)} ${f.severity}: ${oneLine(f.text)}`);
     die(`round ${n}: fix-r${n} committed nothing; HEAD is still ${review.head}; findings in reviews/${page(n)}.json`);
   }
   writeJson(receipt, { n, reviewed: review.head, head: now, tree: git('rev-parse', 'HEAD^{tree}').stdout.trim() });
   console.log(`round ${n}: fix moved HEAD from ${review.head} to ${now}`);
+}
+
+// A fix's evidence must describe the committed tree and the current checks and release.
+function postFix(outDir, n) {
+  const fixFile = roundFile(outDir, 'fixes', n);
+  if (!fs.existsSync(fixFile)) return null;
+  let fix, entries, config, release;
+  const dir = path.join(outDir, 'post-fix', String(n));
+  try {
+    fix = readJson(fixFile);
+    entries = readJson(path.join(dir, 'checks.json'));
+    config = selectedChecks(tierConfig(), 'post-fix');
+    release = readJson(`${SHARED}/identity.json`).release;
+  } catch (e) { die(`post-fix ${n}: missing or malformed evidence: ${e.message}`); }
+  const problem = receiptProblem(fix, n, { strings: ['reviewed', 'head', 'tree'] });
+  if (problem || !commitOf(fix.head) || git('rev-parse', `${fix.head}^{tree}`).stdout.trim() !== fix.tree) die(`post-fix ${n}: invalid fix receipt`);
+  const list = Object.entries(config);
+  const key = release && fix.tree ? sha256(JSON.stringify([fix.tree, checkKeyConfig(tierConfig(), 'post-fix', config), release])).slice(0, 32) : null;
+  if (!key || !list.length || !Array.isArray(entries) || entries.length !== list.length ||
+      entries.some((r, i) => !r || r.name !== list[i][0] || r.command !== list[i][1] ||
+        r.head !== fix.head || r.tree !== fix.tree || r.key !== key || !Number.isInteger(r.exitCode) ||
+        r.log !== path.join(dir, `check-${r.name}.log`) || !fs.existsSync(r.log))) {
+    die(`post-fix ${n}: invalid check evidence`);
+  }
+  return entries.every((r) => r.exitCode === 0);
+}
+
+async function postFixChecks(outDir, raw) {
+  const n = roundCall('fix-check', raw);
+  const fix = readJson(roundFile(outDir, 'fixes', n));
+  const now = git('rev-parse', 'HEAD').stdout.trim();
+  const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
+  if (fix.head !== now || fix.tree !== tree || git('status', '--porcelain').stdout.trim()) die(`post-fix ${n}: fix tree is not clean and current`);
+  const dir = path.join(outDir, 'post-fix', String(n));
+  fs.mkdirSync(dir, { recursive: true });
+  await checks(dir, 'post-fix');
+  postFix(outDir, n);
+}
+
+function fixRoute(outDir, raw) {
+  checkTaskContext(outDir);
+  const n = Number(raw);
+  const review = readJson(roundFile(outDir, 'reviews', n));
+  const previous = n > 1 ? postFix(outDir, n - 1) : null;
+  console.log(review.verdict === 'changes' || previous === false ? 'fix' : 'skip');
 }
 
 // Every round's evidence must agree, and a fix must have moved HEAD; an unreadable or malformed file fails closed.
@@ -690,12 +749,18 @@ function roundsOk(outDir) {
     if (!captured) failRound(n, review, `reviews/${page(n)}.json has no review-heads/${page(n)}.json`);
     if (!review) failRound(n, null, `review-heads/${page(n)}.json has no reviews/${page(n)}.json`);
     if (captured.head !== review.head || captured.tree !== review.tree) failRound(n, review, `review-heads/${page(n)}.json does not match reviews/${page(n)}.json`);
-    if (review.verdict !== 'changes') continue;
-    if (!nums('fixes').includes(n)) failRound(n, review, `review ${n} says changes but fixes/${page(n)}.json is missing`);
+    const needsFix = review.verdict === 'changes' || (n > 1 && postFix(outDir, n - 1) === false);
+    if (n > 1) {
+      const prior = read('fixes', n - 1, { strings: ['reviewed', 'head', 'tree'] }, review, (d) => d);
+      if (prior.head !== review.head || prior.tree !== review.tree) failRound(n, review, `review ${n} does not match the previous fix`);
+    }
+    if (!needsFix && !nums('fixes').includes(n)) continue;
+    if (!nums('fixes').includes(n)) failRound(n, review, `review ${n} ${review.verdict === 'changes' ? 'says changes' : 'requires a fix'} but fixes/${page(n)}.json is missing`);
     const fix = read('fixes', n, { strings: ['reviewed', 'head', 'tree'] }, review, (d) => d);
     if (fix.reviewed !== review.head) failRound(n, review, `fixes/${page(n)}.json was made from ${fix.reviewed}, not review head ${review.head}`);
-    if (fix.head === fix.reviewed) failRound(n, review, `fixes/${page(n)}.json did not move HEAD from ${fix.reviewed}`);
+    if (fix.head === fix.reviewed && !(Array.isArray(fix.declined) && fix.declined.length)) failRound(n, review, `fixes/${page(n)}.json did not move HEAD from ${fix.reviewed}`);
     if (n === latest && fix.head !== now) failRound(n, review, `fixes/${page(n)}.json head ${fix.head} is not the current HEAD ${now}`);
+    postFix(outDir, n);
   }
 }
 
@@ -707,6 +772,11 @@ function approved(outDir) {
   const r = readJson(path.join(dir, last));
   const now = git('rev-parse', 'HEAD').stdout.trim();
   if (r.verdict !== 'approve' || r.head !== now) process.exit(1);
+  if (r.n > 1) {
+    if (postFix(outDir, r.n - 1) !== true) process.exit(1);
+    const fix = readJson(roundFile(outDir, 'fixes', r.n - 1));
+    if (fix.head !== now || fix.tree !== r.tree || git('status', '--porcelain').stdout.trim()) process.exit(1);
+  }
   console.log(`review ${r.n} approved ${now}`);
 }
 
@@ -783,7 +853,9 @@ async function proposal(outDir, raw) {
   const rounds = path.join(outDir, 'rounds');
   const dir = path.join(rounds, String(n));
   if (fs.existsSync(path.join(dir, 'round.json'))) die(`round: round ${n} is already saved`);
-  if (n > 1 && !fs.existsSync(path.join(rounds, String(n - 1), 'round.json'))) die(`round: round ${n - 1} is not saved`);
+  for (let prior = 1; prior < n; prior++) {
+    if (!fs.existsSync(path.join(rounds, String(prior), 'round.json')) && !fs.existsSync(path.join(outDir, 'refusals', `${prior}.txt`))) die(`round: round ${prior} is not saved or refused`);
+  }
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(file, path.join(dir, 'proposal.md'));
   // The drafts belong to this round only; a later round has drafts only if its drafter writes them again.
@@ -828,7 +900,7 @@ async function saveSynthesis(outDir, raw) {
   const task = readJson(path.join(outDir, 'task.json'));
   const { NORMATIVE_SECTIONS, SECTIONS } = await format();
   const complete = NORMATIVE_SECTIONS.every((k) => (SECTIONS[k].list ? task.sections[k].length > 0 : !!task.sections[k]));
-  const [base, from] = complete ? [task.size.chars, 'the task'] : [(await roundSizes(outDir, 1))[0].size.chars, 'the round 1 proposal'];
+  const [base, from] = complete ? [task.size.chars, 'the task'] : [(await roundSizes(outDir, Math.min(...fs.readdirSync(path.join(outDir, 'rounds')).filter((x) => /^[1-9]\d*$/.test(x)).map(Number))))[0].size.chars, 'the first saved proposal'];
   if (2 * proposal.chars > 3 * base) {
     data.findings.push({ id: 'GROWTH', severity: 'nit', text: `proposal.md is ${proposal.chars} characters, ${(proposal.chars / base).toFixed(1)} times ${from} of ${base} characters; the grooming grew the task` });
   }
@@ -842,7 +914,7 @@ async function saveSynthesis(outDir, raw) {
 // and its proposal and split drafts fit the budget. Size is decided from the round's own files, never a saved SIZE finding.
 async function settled(outDir) {
   const file = path.join(outDir, 'synthesis.json');
-  if (!fs.existsSync(file)) process.exit(1);
+  if (!fs.existsSync(file) || !fs.existsSync(path.join(outDir, 'round/round.json'))) process.exit(1);
   const s = readJson(file);
   const round = readJson(path.join(outDir, 'round/round.json'));
   const grills = ['grill-structure', 'grill-risk'].map((n) => readJson(path.join(outDir, 'round', `${n}.json`)));
@@ -965,21 +1037,110 @@ async function jevStep(outDir) {
   }
 }
 
+// harness-integrate: the run message hb builds, "<task> target=<sha> reviewed=<sha> launch=<id> actor=<host>:<name>".
+// The actor is part of Archon's record of the run, so a finish can check the launch actor without trusting the journal.
+function integrateArgs(message) {
+  const m = String(message ?? '').trim().match(/^(\S+) target=([0-9a-f]{40}) reviewed=([0-9a-f]{40}) launch=([\w-]+) actor=(\S+)$/);
+  if (!m) die('the run message is not "<task> target=<sha> reviewed=<sha> launch=<id> actor=<host>:<name>"');
+  return { task: m[1], target: m[2], reviewed: m[3] };
+}
+const gitOut = (...a) => { const r = git(...a); return r.status === 0 ? r.stdout.trim() : null; };
+const IDENTITY = { GIT_AUTHOR_NAME: 'hb-integrate', GIT_AUTHOR_EMAIL: 'hb-integrate@localhost', GIT_COMMITTER_NAME: 'hb-integrate', GIT_COMMITTER_EMAIL: 'hb-integrate@localhost' };
+
+// A real two-parent merge of the reviewed head into the pinned target, in this worktree only. It never writes the
+// backlog, pushes or judges authority; a conflict is aborted so the worktree stays clean.
+function integrateMerge(message) {
+  const { task, target, reviewed } = integrateArgs(message);
+  if (gitOut('rev-parse', 'HEAD') !== target) die(`HEAD is not the pinned target ${target}`);
+  if (git('status', '--porcelain').stdout.trim()) die('the worktree is not clean');
+  if (git('merge-base', '--is-ancestor', reviewed, target).status === 0) die(`the target already contains ${reviewed}`);
+  const res = spawnSync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-edit', '--no-verify', '-m', `Integrate ${task} (${reviewed.slice(0, 12)})`, reviewed],
+    { encoding: 'utf8', env: { ...process.env, ...IDENTITY }, windowsHide: true });
+  if (res.status !== 0) {
+    git('merge', '--abort');
+    die(`merging ${reviewed} into ${target} failed: ${(res.stdout + res.stderr).trim().split('\n').slice(-3).join(' ')}`);
+  }
+  console.log(`merged ${reviewed} into ${target}: ${gitOut('rev-parse', 'HEAD')}`);
+}
+
+// The candidate is exactly that merge: parents [target, reviewed], git's own merge tree, and a clean worktree.
+function integrateCandidate(message) {
+  const { target, reviewed } = integrateArgs(message);
+  const head = gitOut('rev-parse', 'HEAD');
+  const parents = (gitOut('rev-list', '--parents', '-n', '1', 'HEAD') ?? '').split(' ').slice(1);
+  if (parents.join(' ') !== `${target} ${reviewed}`) die(`HEAD ${head} has parents ${parents.join(' ') || 'none'}, not ${target} ${reviewed}`);
+  const merged = gitOut('merge-tree', '--write-tree', target, reviewed)?.split('\n')[0];
+  const tree = gitOut('rev-parse', 'HEAD^{tree}');
+  if (!merged || merged !== tree) die(`HEAD tree ${tree} is not the merge tree ${merged ?? '(conflict)'} of ${target} and ${reviewed}`);
+  if (git('status', '--porcelain').stdout.trim()) die('the worktree is not clean');
+  console.log(`candidate ${head} tree ${tree}`);
+}
+
 // The Jev step, with the stop handlers in place while its launcher runs (DH-154).
 async function jevAdjudicate(outDir) {
   const release = stoppable();
   try { await jevStep(outDir); } finally { release(); }
 }
 
+async function implementComplete(outDir, final = false, maxTries = '5') {
+  checkTaskContext(outDir);
+  const file = path.join(outDir, 'implement-status.json');
+  const saved = path.join(outDir, 'implement-diagnostic.json');
+  if (final) {
+    const result = diagnostic(outDir);
+    if (!result.ok) die(result.blocked ? result.message : `implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`);
+    return;
+  }
+  writeJson(saved, { ok: false, message: 'implement report is being evaluated' });
+  let status, error;
+  try { status = readJson(file); } catch { error = 'missing or invalid implement-status.json'; }
+  finally { fs.rmSync(file, { force: true }); }
+  if (!error && (!status || typeof status.complete !== 'boolean' || !Array.isArray(status.remaining)
+      || !status.remaining.every((x) => typeof x === 'string' && /^\s*(run|coordinator|verify):\s*\S/i.test(x))
+      || (status.complete && status.remaining.some((x) => !/^\s*verify:/i.test(x)))
+      || (!status.complete && !status.remaining.some((x) => !/^\s*verify:/i.test(x))))) error = 'invalid or contradictory implement-status.json';
+  const reported = Array.isArray(status?.remaining) ? status.remaining.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()) : [];
+  const decisions = reported.filter((x) => /^coordinator:\s*\S/i.test(x));
+  const items = error ? [`run: ${error}`, ...reported] : reported.filter((x) => !/^verify:/i.test(x));
+  if (!decisions.length) {
+    if (!error && status.complete) writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running' });
+    if (!error && status.complete) {
+      const result = spawnHidden(process.execPath, [process.argv[1], 'commits', outDir], { encoding: 'utf8' });
+      if (result.status !== 0) items.push(`run: commits gate: ${(result.stdout + result.stderr).trim() || 'process failed'}`);
+    }
+    fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
+    const result = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'implement'], { encoding: 'utf8' });
+    if (result.status !== 0) items.push(`run: checks gate: ${(result.stdout + result.stderr).trim() || 'process failed'}`);
+    if (!error && status.complete && result.status === 0 && tierConfig()) {
+      fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
+      const full = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'verify'], { encoding: 'utf8' });
+      if (full.status !== 0) items.push(`run: full checks failed; read classification/results.json and checks.json: ${`${full.stdout ?? ''}${full.stderr ?? ''}`.trim()}`);
+    }
+
+  }
+  const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x))];
+  const rule = decisions.length ? 'coordinator-owned work stops retries' : '';
+  const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
+  const ok = !error && status.complete && !items.length && !rule;
+  writeJson(saved, { ok, blocked: !!rule, message, count: items.length });
+  if (rule) return console.log(message);
+  if (!ok) die(message);
+}
+
 const [cmd, ...args] = process.argv.slice(2);
-if (cmd === 'verify') verify(...args);
+if (cmd === 'implement-complete') await implementComplete(...args);
+else if (cmd === 'verify') verify(...args);
 else if (cmd === 'checks') await checks(...args);
 else if (cmd === 'commits') commits(...args);
 else if (cmd === 'provenance') provenance(...args);
 else if (cmd === 'untouched') untouched(...args);
+else if (cmd === 'integrate-merge') integrateMerge(args.join(' '));
+else if (cmd === 'integrate-candidate') integrateCandidate(args.join(' '));
 else if (cmd === 'head') head(...args);
 else if (cmd === 'save-review') saveReview(...args);
 else if (cmd === 'fixed') fixed(...args);
+else if (cmd === 'post-fix') await postFixChecks(...args);
+else if (cmd === 'fix-route') fixRoute(...args);
 else if (cmd === 'rounds-ok') roundsOk(...args);
 else if (cmd === 'approved') approved(...args);
 else if (cmd === 'load-task') await loadTask(args[0], args.slice(1).join(' '));
@@ -991,5 +1152,4 @@ else if (cmd === 'load-findings') await loadFindings(args[0], args.slice(1).join
 else if (cmd === 'save-adjudication') await saveAdjudication(...args);
 else if (cmd === 'check-adjudication') await finalAdjudication(...args);
 else if (cmd === 'jev-adjudicate') await jevAdjudicate(...args);
-else if (cmd === 'affected') affectedPreview(args[0]);
 else die(`unknown command ${cmd}`);

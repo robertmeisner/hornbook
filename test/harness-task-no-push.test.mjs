@@ -13,7 +13,7 @@ const YAML = read('components/workflows/harness-task/harness-task.yaml');
 const FIELDS = read('components/workflows/.shared/task-fields.md');
 const NO_MERGE = 'do not merge, rebase, pull or cherry-pick another branch';
 const NO_PUSH = 'Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes.';
-const FIX_LAST = 'Fix these review findings and nothing else, run the checks closest to the change, then commit: $review.output.findings';
+const FIX_LAST = 'Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: $review.output.blockers';
 const lastLine = (text) => text.split('\n').map((l) => l.trim()).filter(Boolean).at(-1);
 
 // The text of a node, from its `- id:` line to the next node (two to eight spaces, then `- id:`).
@@ -36,9 +36,11 @@ test('the implement and fix prompts say never to push, and keep the rule against
   assert.equal(lastLine(fix), FIX_LAST);
 });
 
-test('the four commit checks count from the run\'s artifacts folder, never from origin\'s task branch', () => {
+test('commit checks count from the run\'s artifacts folder, never from origin\'s task branch', () => {
   const lines = YAML.split('\n').filter((l) => l.includes('gate.mjs commits'));
-  assert.equal(lines.length, 4, lines.join('\n'));
+  assert.equal(lines.length, 3, lines.join('\n'));
+  assert.match(read('components/workflows/.shared/gate.mjs'), /\[process\.argv\[1\], 'commits', outDir\]/);
+  assert.match(read('components/workflows/.shared/gate.mjs'), /\[process\.argv\[1\], 'checks', outDir, 'implement'\]/);
   for (const line of lines) {
     assert.ok(line.includes('gate.mjs commits "$ARTIFACTS_DIR"'), line);
     assert.doesNotMatch(line, /origin\//, line);

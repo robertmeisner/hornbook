@@ -95,6 +95,11 @@ test('AC1: an offline build carries the guide, byte for byte, with the skill reg
   assert.equal('component' in rel.skills['hb-guide'], false);
 });
 
+test('generated guide gives the foreground coordinator route and exact-result handoff', () => {
+  const skill = skillOf(base.release);
+  for (const phrase of ['hb brief', 'hb task claim <id> --as <actor>', 'hb deliver <id> --as <same-actor>', 'positional', 'integration authority', 'path-ownership', 'not a reservation', 'acceptance-required', 'remote integration candidate', 'clean checkout', 'owner or existing authorized delegate', 'never retry a coordinator-blocked task unchanged', 'hb run --cancel <run-id>', 'builder-only', 'PO or recorded PO delegate changes scope']) assert.ok(skill.includes(phrase), phrase);
+});
+
 test('AC2: SKILL.md has front matter naming the skill, a load-when description, the body and a size limit', async () => {
   const release = base.release;
   const skill = skillOf(release);
@@ -332,11 +337,11 @@ const RECOVERY = [
   ['A task branch built on an older release', ['hb task release', 'hb task ready', '--as <po>', 'claim it again', 'no commit of its own', 'merge the integration head']],
   ['An integration conflict', ['integration branch', 'Resolve only the files that conflict', 'independent code recheck']],
   ['A clean merge that still fails a check', ['no textual conflict', 'do not merge any further task']],
-  ['Stopping a run', ['Ctrl+C', 'SIGTERM', '`hb ui`', 'workflow cancel <run-id>', 'cancels nothing', 'forced kill', 'prints the abandon command']],
+  ['Stopping a run', ['`hb run --wait <run-id>', 'Interrupting the launcher or wait does not cancel it', '`hb run --cancel <run-id>`', 'forced kill', 'prints the abandon command']],
   ['Abandoning a run left without an owner', ['workflow abandon <run-id>', 'owner process has gone', 'abandons only a run it has just cancelled']],
   ['Activating a release while runs are in flight', ['each run is checked against the release it started on', 'wait for the runs']],
   ['A task split into children', ['rounds/<n>/split/', 'hb task new', 'parent_task_id: <parent id>', 'hb task save', 'Never claim the parent', 'its own `dependencies` do not move it', 'put each dependency on each child that needs it', 'waits on its children\'s dependencies', 'copies every section', 'except `id` and `status`', 'hb run harness-groom --task <child id>']],
-  ['A criterion quotes text that later changed', ['hb task scope-change', '--regrill', 'Only the PO changes scope']],
+  ['A criterion quotes text that later changed', ['hb task scope-change', '--regrill', 'PO or recorded PO delegate changes scope']],
   ['Reading a failed run when the shell log is gone', ['.harness/last-run-<pid>.log', 'hb ui', 'run-record.json', 'provenance.json', 'logs/<run-id>.jsonl', 'workflow get <run-id> --json', 'the node logs the nodes wrote there', '`checks.json`', '`check-<name>.log`']],
   ['A request for paid spend or a new data recipient', ['paid heavy run', 'data to a new service', 'Ask the person']],
 ];
@@ -377,6 +382,11 @@ test('AC11: the built policy holds the guide bullet first, and the other bullets
   for (const file of ['policy.md', 'archon/harness/.shared/policy.md']) {
     const built = fs.readFileSync(path.join(release.dir, file), 'utf8').split('\n').filter((l) => l.startsWith('- '));
     assert.equal(built[0], guideBullets[0], `${file} starts with the guide bullet`);
+    assert.match(built[0], /project root/);
+    assert.match(built[0], /Claude Code.*\.claude\/skills\/hb-guide\/SKILL\.md/);
+    assert.match(built[0], /Codex.*\.agents\/skills\/hb-guide\/SKILL\.md/);
+    assert.match(built[0], /discovery.*omits/);
+    assert.match(built[0], /cannot read.*report.*missing path.*friction.*coordinator/);
     assert.deepEqual(built.slice(1), repo.filter((l) => l !== guideBullets[0]), `${file} keeps every other bullet`);
   }
 });

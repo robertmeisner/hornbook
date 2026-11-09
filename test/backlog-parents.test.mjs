@@ -225,12 +225,12 @@ describe('parent commands', () => {
   test('status and show give the parent and child links; a parent is never claimed (AC 1, 6)', () => {
     const { project } = family();
     const p = status(project, 'DH-1');
-    assert.deepEqual(Object.keys(p), ['ledger', 'now', ...PARENT_FIELDS, 'lease']);
+    assert.deepEqual(Object.keys(p), ['ledger', 'now', ...PARENT_FIELDS, 'priority', 'lease', 'actionable']);
     assert.deepEqual([p.stage, p.parent, p.children, p.gates, p.claim, p.superseded, p.inputs, p.open, Array.isArray(p.ignored), 'cycle' in p],
       ['READY', null, [{ id: 'DH-2', stage: 'DONE' }, { id: 'DH-3', stage: 'READY' }], [], null, [], {}, { task: [], code: [] }, true, false]);
     const c = status(project, 'DH-3');
     assert.deepEqual([c.parent, c.children], ['DH-1', []]);
-    assert.match(status(project, 'DH-1', []), /^DH-1 READY\nparent of DH-2 DONE, DH-3 READY; its stage follows its children\n/);
+    assert.match(status(project, 'DH-1', []), /^DH-1 READY\npriority: none\nparent of DH-2 DONE, DH-3 READY; its stage follows its children\n/);
     assert.match(read(project, ['show', 'DH-3']), /\nDH-3 READY\nchild of DH-1\n/);
 
     assert.match(task(project, ['claim', 'DH-1'], { as: 'codex:w1', fail: true }), /DH-1 is a parent task; claim one of its children: DH-2, DH-3/);
@@ -300,6 +300,73 @@ describe('parent commands', () => {
     advance(p.project, 'DH-12', 'DONE');
     assert.equal(status(p.project, 'DH-11').stage, 'DONE');
     assert.equal(ledgerStatus(p, 'DH-11'), 'DONE');
+  });
+
+  test('a newly linked child cannot disturb an owner acceptance', () => {
+    const p = family();
+    advance(p.project, 'DH-12', 'DONE');
+    const before = git(p.project, 'rev-parse', 'origin/hb/backlog');
+    const file = taskPath(p.project, 'DH-7');
+    fs.writeFileSync(file, setField(fs.readFileSync(file, 'utf8'), 'parent_task_id', 'DH-12'));
+    const dry = run(p.project, ['save', 'DH-7', '--dry-run'], { as: COORD });
+    assert.notEqual(dry.status, 0);
+    assert.match(dry.stderr, /DH-7.*DH-12.*accepted task DH-12/);
+    const result = link(p.project, 'DH-7', 'DH-12');
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /DH-7.*DH-12.*accepted task DH-12.*dependency or separate follow-up/);
+    assert.equal(git(p.project, 'rev-parse', 'origin/hb/backlog'), before);
+    assert.equal(status(p.project, 'DH-12').stage, 'DONE');
+  });
+
+  test('reparenting a DONE child to an accepted task is refused without changing the ledger', () => {
+    const p = family();
+    advance(p.project, 'DH-12', 'DONE');
+    const before = git(p.remote, 'rev-parse', 'hb/backlog');
+    const accepted = git(p.remote, 'show', `hb/backlog:tasks/${path.basename(taskPath(p.project, 'DH-12'))}`);
+    assert.match(accepted, /```hb-acceptance/);
+    assert.match(accepted, /- \[x\]/);
+    const result = link(p.project, 'DH-2', 'DH-12');
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /DH-2.*DH-12.*accepted task DH-12/);
+    assert.equal(git(p.remote, 'rev-parse', 'hb/backlog'), before);
+    assert.equal(git(p.remote, 'show', `hb/backlog:tasks/${path.basename(taskPath(p.project, 'DH-12'))}`), accepted);
+    assert.equal(status(p.project, 'DH-2').parent, 'DH-1');
+  });
+
+  test('a new link cannot invalidate an accepted ancestor above an unaccepted DONE target', () => {
+    const p = family();
+    advance(p.project, 'DH-12', 'DONE');
+    // Construct historical links directly: this situation predates the save guard.
+    const file = taskPath(p.project, 'DH-13');
+    fs.writeFileSync(file, setField(fs.readFileSync(file, 'utf8'), 'parent_task_id', 'DH-12'));
+    const dir = path.join(p.project, 'backlog');
+    git(dir, 'commit', '-qam', 'historical link');
+    git(dir, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+    assert.equal(task(p.project, ['save', 'DH-13'], { as: COORD }).trim(), 'DH-13 unchanged');
+    const before = git(p.remote, 'rev-parse', 'hb/backlog');
+    const result = link(p.project, 'DH-7', 'DH-13');
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /DH-7.*DH-13.*accepted task DH-12/);
+    assert.equal(git(p.remote, 'rev-parse', 'hb/backlog'), before);
+    ok(run(p.project, ['reject', 'DH-13', '--to', 'IMPLEMENTING', '--reason', 'reopen', '--channel', 'c'], { as: 'human:robert' }));
+    assert.notEqual(status(p.project, 'DH-12').stage, 'DONE');
+  });
+
+  test('unlinking a cycle cannot activate a link to an accepted task', () => {
+    const p = family();
+    advance(p.project, 'DH-12', 'DONE');
+    const dir = path.join(p.project, 'backlog');
+    for (const [id, parent] of [['DH-12', 'DH-7'], ['DH-7', 'DH-12']]) {
+      const file = taskPath(p.project, id);
+      fs.writeFileSync(file, setField(fs.readFileSync(file, 'utf8'), 'parent_task_id', parent));
+    }
+    git(dir, 'commit', '-qam', 'historical cycle');
+    git(dir, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+    const before = git(p.remote, 'rev-parse', 'hb/backlog');
+    const result = link(p.project, 'DH-12', null);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /DH-7.*DH-12.*accepted task DH-12/);
+    assert.equal(git(p.remote, 'rev-parse', 'hb/backlog'), before);
   });
 
   test('a new child reopens a DONE parent (AC 4)', () => {

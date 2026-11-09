@@ -19,6 +19,10 @@ test('npm test runs the project test script, so a fixture that exits 1 without a
   // DH-155: the wrapper and the module it imports, at the paths the repository uses.
   fs.copyFileSync(path.join(repoRoot, 'test', 'run-suite.mjs'), path.join(project, 'test', 'run-suite.mjs'));
   fs.copyFileSync(path.join(repoRoot, 'test', 'test-root.mjs'), path.join(project, 'test', 'test-root.mjs'));
+  fs.copyFileSync(path.join(repoRoot, 'test', 'process-leaks.mjs'), path.join(project, 'test', 'process-leaks.mjs'));
+  const lib = path.join(project, 'components', 'backlog', 'lib');
+  fs.mkdirSync(lib, { recursive: true });
+  fs.copyFileSync(path.join(repoRoot, 'components', 'backlog', 'lib', 'process-tree.mjs'), path.join(lib, 'process-tree.mjs'));
 
   // Nested runs: the child must not inherit the parent runner's context or options (docs/testing.md, Nested test runs).
   // The probe counts only its own runs: it takes a test root of its own, so the build's real registry is not touched.

@@ -369,6 +369,17 @@ test('read-guard denies unbounded reads of large files only', () => {
 });
 
 
+test('installed harness ignores retained task context snapshots', async () => {
+  const { dir: rel } = await buildRelease(builderProject());
+  const p = userProject();
+  install(p, rel);
+  sh(p, 'init', '-q');
+  const file = path.join(p, '.harness/task-context/packet.json');
+  writeFile(file, '{"retained":true}\n');
+  assert.equal(sh(p, 'check-ignore', '.harness/task-context/packet.json').trim(), '.harness/task-context/packet.json');
+  assert.equal(fs.readFileSync(file, 'utf8'), '{"retained":true}\n');
+});
+
 test('clone sync preserves tracked state and local ownership', async () => {
   const { dir: rel } = await buildRelease(builderProject());
   for (const mode of ['absent', 'tracked', 'conflict', 'becomes-tracked', 'legacy-ignore']) {

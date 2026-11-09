@@ -57,3 +57,73 @@ describe('documentation', () => {
     for (const c of commands) assert.ok(readme.includes(`hb ${c}`) || guide.includes(`hb ${c}`), `document hb ${c} in README.md or docs/guide.md`);
   });
 });
+
+test('wrapped front matter preserves values and rejects ambiguous scalars', () => {
+  const read = (front) => parseTask(`---\n${front}\n---\n`).meta;
+  const meta = read("title: a\n  groom funnel\ndependencies:\n  - DH-1\n  - 'DH, 2'\npaths:\n  - src/a\n  - 'src/it''s'\nenvironment: >\n  alpha\n  beta\npermissions: >-\n  alpha\n  beta");
+  assert.equal(meta.title, 'a groom funnel');
+  assert.deepEqual(meta.dependencies, ['DH-1', 'DH, 2']);
+  assert.deepEqual(meta.paths, ['src/a', "src/it's"]);
+  assert.equal(meta.environment, 'alpha beta\n');
+  assert.equal(meta.permissions, 'alpha beta');
+  assert.deepEqual(parseTask(renderTask(meta, {})).meta, meta);
+  for (const value of ['>+', '>2', '>\n  alpha\n\n  beta', '>\n  alpha\n    beta', '>\n  # comment', 'a\n  b\n\n  c', 'a\n  b\n    c', 'a\n  b # c', 'a: b\n  c', 'a\n  # comment', 'a\n  b: c', '>-0']) {
+    assert.throws(() => read(`title: ${value}`), value);
+  }
+});
+
+test('a folded line may hold a colon or a hash mid-line, as valid YAML and existing ledger tasks do', () => {
+  assert.equal(parseTask("---\ntitle: >\n  a: b\n---\n").meta.title, 'a: b\n');
+  assert.equal(parseTask("---\ntitle: >\n  a # b\n---\n").meta.title, 'a # b\n');
+});
+
+test('multiline scalar lines ending in a colon are rejected', () => {
+  for (const value of ['>\n  alpha:\n  beta', '>-\n  alpha:\n  beta', 'alpha:\n  beta', 'alpha\n  beta:\n  gamma']) {
+    assert.throws(() => parseTask(`---\ntitle: ${value}\n---\n`), value);
+  }
+});
+
+test('single-line scalars starting with greater-than retain their values', () => {
+  for (const value of ['>foo', '> hello', '>+foo', '>2 things']) {
+    const meta = parseTask(`---\ntitle: ${value}\n---\n`).meta;
+    assert.equal(meta.title, value);
+    assert.deepEqual(parseTask(renderTask(meta, {})).meta, meta);
+  }
+  for (const value of ['>+', '>2', '>-2', '>2+', '>+2']) {
+    assert.throws(() => parseTask(`---\ntitle: ${value}\n---\n`), value);
+  }
+});
+
+test('plain scalar continuation reads as a single value', () => {
+  assert.equal(parseTask('---\ntitle: a\n  groom funnel\n---\n').meta.title, 'a groom funnel');
+  assert.throws(() => parseTask('---\ntitle: alpha: \n  beta\n---\n'));
+});
+
+test('literal blocks keep dash-prefixed lines as text', () => {
+  const meta = parseTask('---\ntitle: |-\n  - alpha\n  beta\n---\n').meta;
+  assert.equal(meta.title, '- alpha\nbeta');
+  assert.deepEqual(parseTask(renderTask(meta, {})).meta, meta);
+});
+
+test('task diagnostics distinguish missing metadata from a malformed line', async () => {
+  const { buildModel } = await import('../components/backlog/lib/state.mjs');
+  const files = new Map([
+    ['tasks/no-front.md', 'broken'],
+    ['tasks/no-id.md', '---\ntitle: missing\n---\n'],
+    ['tasks/bad.md', '---\nid: X-1\nbad line\n---\n'],
+    ['tasks/good.md', '---\nid: X-2\nstatus: DONE\n---\n'],
+  ]);
+  const model = buildModel(files, new Map());
+  assert.deepEqual(model.taskErrors, [
+    'tasks/bad.md: unreadable front matter line: bad line (line 3: bad line)',
+    'tasks/no-front.md: task file has no front matter',
+    'tasks/no-id.md: no id',
+  ]);
+  assert.deepEqual(model.errors, model.taskErrors);
+  assert.equal(model.tasks.get('X-2').meta.status, 'DONE');
+});
+
+test('malformed first line of a continued scalar reports that line', () => {
+  assert.throws(() => parseTask('---\nid: DH-1\ntitle: bad: value\n  continuation\n---\n'),
+    /unreadable multiline scalar: title: bad: value \(line 3: title: bad: value\)/);
+});

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { runWorkflow } from '../src/archon.mjs';
-import { launchDetached, runEnvOf } from '../src/detach.mjs';
+import { cancelDetached, launchDetached, runEnvOf } from '../src/detach.mjs';
 import { harnessPath, personalSources } from '../src/archon-gitconfig.mjs';
 
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -66,17 +66,30 @@ test('a run gives its Archon child the harness; hb queries keep the person\'s se
   assert.ok(calls().filter((c) => c.sub !== 'run').every((c) => c.git === person && c.helper === null));
 });
 
-test('a detached run gives the harness to its run child only; the supervisor and hb keep the person\'s setting', async () => {
+test('a detached run gives the harness to its run child only; the supervisor and hb keep the person\'s setting', async (t) => {
   reset();
   process.env.DH156_RUN = '1';
   const harness = harnessPath(personalSources(process.env), process.env);
   const person = process.env.GIT_CONFIG_GLOBAL;
   const result = await launchDetached(project, 'w', 'x', { noWorktree: true, timing: FAST });
+  const alive = () => { try { process.kill(result.supervisorPid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+  const settled = async () => {
+    const deadline = performance.now() + 10000;
+    while (alive() && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(!alive(), 'the owned supervisor must exit before fixture teardown');
+  };
+  t.after(async () => {
+    if (!alive()) return;
+    // Authenticated cancellation, rather than signalling a PID that could have been reused.
+    if (result.started) await cancelDetached(project, result.started.run).catch(() => {});
+    await settled();
+  });
   assert.ok(result.started, JSON.stringify(result));
   const run = calls().filter((c) => c.sub === 'run');
   assert.deepEqual(run, [{ sub: 'run', git: harness, helper: null }]);
   assert.ok(calls().filter((c) => c.sub !== 'run').every((c) => c.git === person && c.helper === null));
   delete process.env.DH156_RUN;
+  await settled();
 });
 
 test('runEnvOf gives the run child the harness the launch named, and drops that name', () => {

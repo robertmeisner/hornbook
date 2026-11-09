@@ -203,15 +203,23 @@ const readText = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch
 const holderOf = (text) => { try { const h = JSON.parse(text ?? ''); return Number.isInteger(h?.pid) ? h : null; } catch { return null; } };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
-// The start time of a process, or null where the platform does not say. A pid that a later process reuses starts at another
-// time, so the start time tells the first holder of a pid from a later process that has its number.
+// A process identity, or null when it cannot be read. Linux uses boot ID and kernel start ticks; other platforms retain
+// the previous start-time representation. A changed identity lets a reused PID be distinguished from its former holder.
 export function processStart(pid) {
+  if (process.platform === 'linux') {
+    const boot = readText('/proc/sys/kernel/random/boot_id')?.trim();
+    const stat = readText(`/proc/${pid}/stat`);
+    const end = stat?.lastIndexOf(')') ?? -1;
+    const ticks = end < 0 ? null : stat.slice(end + 1).trim().split(/\s+/)[19];
+    return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(boot ?? '') && /^\d+$/.test(ticks ?? '')
+      ? `linux:${boot.toLowerCase()}:${ticks}` : null;
+  }
   const r = process.platform === 'win32'
     ? spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`], { encoding: 'utf8', timeout: 30_000, windowsHide: true })
     : spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
   return (r.status === 0 && r.stdout.trim()) || null;
 }
-let own; // this process's start time, read once: the claims it writes carry it
+let own; // this process's identity, read once: the claims it writes carry it
 const selfStart = () => (own === undefined ? (own = processStart(process.pid)) : own);
 
 // A claim is live while its holder is alive and still the process that wrote it. A claim whose holder is this process was
@@ -220,6 +228,12 @@ const selfStart = () => (own === undefined ? (own = processStart(process.pid)) :
 const liveHolder = (text) => {
   const h = holderOf(text);
   if (!h || h.pid === process.pid || !alive(h.pid)) return null;
+  if (process.platform === 'linux') {
+    // Legacy and unreadable identities cannot prove PID reuse. Older readers see start:null and also keep live claims.
+    if (typeof h.identity !== 'string' || !/^linux:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:\d+$/.test(h.identity)) return h;
+    const now = processStart(h.pid);
+    return now == null || now === h.identity ? h : null;
+  }
   const now = h.start == null ? null : processStart(h.pid);
   return h.start == null || now == null || now === h.start ? h : null;
 };
@@ -244,7 +258,9 @@ function takeClaim(project, cause, n) {
   const file = claimFile(project, cause, n);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify({ pid: process.pid, start: selfStart(), at: new Date().toISOString() })}\n`, { flag: 'wx' });
+  const identity = selfStart();
+  const owner = process.platform === 'linux' ? { start: null, identity } : { start: identity };
+  fs.writeFileSync(tmp, `${JSON.stringify({ pid: process.pid, ...owner, at: new Date().toISOString() })}\n`, { flag: 'wx' });
   try {
     fs.linkSync(tmp, file);
     return true;

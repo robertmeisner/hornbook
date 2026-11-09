@@ -96,13 +96,21 @@ process.stdout.write(JSON.stringify(stub[process.argv[2]]));
 `);
   fs.writeFileSync(path.join(project, '.harness/stub.json'), JSON.stringify({
     status: { id: ID, claim: claim ? { actor: { id: claim }, baseline: a } : null, batchBaseline: a },
-    show: { id: ID, version: 'f'.repeat(64), meta: { title: 'Stub task', integration }, sections: { description: 'd', scope: 's', excluded: 'e', acceptance: [{ text: 'a' }], dod: [{ text: 'd' }], plan: 'p' } },
+    show: { id: ID, version: 'f'.repeat(64), derived: { version: 'f'.repeat(64), claim: claim ? { actor: { id: claim }, baseline: a } : null, batchBaseline: a, gates: [{ into: 'IMPLEMENTING', ok: true }] }, meta: { title: 'Stub task', integration }, sections: { description: 'd', scope: 's', excluded: 'e', acceptance: [{ text: 'a' }], dod: [{ text: 'd' }], plan: 'p' } },
   }));
   return { root, remote, project, other, a, b };
 }
 
 const stale = (project) => preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR });
-const refusal = (fn) => { try { fn(); } catch (e) { return e.message; } assert.fail('expected a refusal'); };
+const POINTER = 'Run hb brief to see the current claims, runs and next steps.';
+// Every refusal a preflight throws ends with the pointer, wherever its own words stop.
+const refusal = (fn) => {
+  try { fn(); } catch (e) {
+    assert.ok(e.message.endsWith(`\n${POINTER}`), e.message);
+    return e.message;
+  }
+  assert.fail('expected a refusal');
+};
 const commands = (msg) => msg.split('\n').filter((l) => /^(git|hb) /.test(l));
 const tmp = `"${TMP.replace(/\\/g, '/')}"`;
 const MERGE = ['git fetch origin', `git worktree add --detach ${tmp} origin/${BRANCH}`, `git -C ${tmp} merge --no-edit origin/main`,
@@ -162,18 +170,12 @@ test('when origin/<integration> does not hold the active release, neither route 
   }
 });
 
-test('a task whose integration branch origin lacks can start in both run modes', () => {
+test('a task whose integration branch origin lacks is refused before start, in both run modes', () => {
+  const fix = "origin has no release; push that branch or correct the task's integration field, then run again";
   for (const noWorktree of [false, true]) {
     const { project } = setup({ integration: 'release' });
-    git(project, 'update-ref', 'refs/remotes/origin/release', 'HEAD');
-    git(project, 'push', '-q', 'origin', `main:refs/heads/${BRANCH}`);
     const opts = { task: ID, actor: ACTOR, ...(noWorktree && { noWorktree: true }) };
-    const result = preflightRun(project, 'harness-task', '', opts);
-    assert.equal(result.integration, 'release', String(noWorktree));
-    assert.equal(result.integrationFetchFailed, true);
-    assert.equal(runChildEnv({}, 'url', result.integration, result.integrationFetchFailed).HB_INTEGRATION_FETCH_FAILED, '1');
-    assert.match(result.message, /\nIntegration: release\n/);
-    assert.equal(result.base, BRANCH);
+    assert.equal(refusal(() => preflightRun(project, 'harness-task', '', opts)), `${fix}\n${POINTER}`, String(noWorktree));
   }
 });
 
@@ -183,12 +185,11 @@ test('matching releases pass with the task message, the task branch as base and 
   const { message, base, integration } = stale(fx.project);
   assert.equal(base, BRANCH);
   assert.equal(integration, 'main');
+  assert.match(message, /\nClaim baseline: [0-9a-f]{40}$/);
   assert.match(message, new RegExp(`^Backlog task ${ID} \\(version f{12}\\): Stub task`));
-  // The integration line follows the batch baseline line, then the review range, which names the same branch.
-  assert.match(message, /\nBatch baseline: [0-9a-f]{40}\nIntegration: main\nReview range: origin\/main\.\.\.HEAD\n/);
-  // The Paths block follows Excluded and lists one path per line, or (none).
-  assert.match(message, /\nExcluded:\n[\s\S]*?\n\nPaths:\n(?:\(none\)|[^\n]+(?:\n[^\n]+)*)\n\nAcceptance criteria:\n/);
-  // A named integration branch is returned as it is.
+  // The review range line follows the batch baseline line and names the integration branch.
+  assert.match(message, /\nBatch baseline: [0-9a-f]{40}\nReview range: origin\/main\.\.\.HEAD\n/);
+  // A named integration branch is returned as it is, and an absent one is refused.
   fx = setup({ integration: 'release' });
   git(fx.project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`, 'main:refs/heads/release');
   const named = stale(fx.project);
@@ -214,7 +215,6 @@ test('runChildEnv adds the integration branch only when one is known, and keeps 
   assert.deepEqual(runChildEnv({ A: '1' }, 'url', 'main'), { A: '1', HB_READONLY: 'url', HB_INTEGRATION_BRANCH: 'main' });
   assert.deepEqual(runChildEnv({ A: '1' }, 'url'), { A: '1', HB_READONLY: 'url' });
   assert.deepEqual(runChildEnv({ HB_INTEGRATION_BRANCH: 'kept' }, 'url'), { HB_INTEGRATION_BRANCH: 'kept', HB_READONLY: 'url' });
-  assert.deepEqual(runChildEnv({ HB_INTEGRATION_FETCH_FAILED: '1' }, 'url', 'main'), { HB_READONLY: 'url', HB_INTEGRATION_BRANCH: 'main' });
 });
 
 test('runWorkflow gives the task integration branch to the Archon child', async () => {
@@ -237,7 +237,7 @@ test('runWorkflow gives the task integration branch to the Archon child', async 
 test('no active release, a missing branch, an unreadable origin or a missing ledger each refuse with their cause', () => {
   let fx = setup();
   fs.rmSync(path.join(fx.project, '.harness/active.json'));
-  assert.match(refusal(() => stale(fx.project)), /^no active harness in this project$/);
+  assert.match(refusal(() => stale(fx.project)), /^no active harness in this project$/m);
   fx = setup();
   git(fx.project, 'push', '-q', 'origin', '--delete', BRANCH);
   assert.match(refusal(() => stale(fx.project)), new RegExp(`origin has no ${BRANCH}`));

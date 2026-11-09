@@ -3,7 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LOCK, checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
-import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
+import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
@@ -13,24 +13,27 @@ import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, t
 export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const builderVersion = () => readJson(path.join(builderRoot, 'package.json')).version;
 
-// The builder's inputs: the host's own code, and the components/backlog/lib modules it imports (format, jev, process-tree).
-export const BUILDER_INPUTS = ['bin', 'src', 'components/backlog/lib', 'package.json'];
-const INPUT_FILE = /^(bin|src|components\/backlog\/lib)\/|^package\.json$/;
 export function builderIdentity() {
-  const files = walk(builderRoot).filter((f) => INPUT_FILE.test(f));
+  const files = walk(builderRoot).filter((f) => /^(bin|src)\/|^package\.json$/.test(f));
   const head = git(builderRoot, 'rev-parse', 'HEAD');
-  const clean = head.ok && git(builderRoot, 'status', '--porcelain', '--', ...BUILDER_INPUTS).stdout.trim() === '';
+  const clean = head.ok && git(builderRoot, 'status', '--porcelain', '--', 'bin', 'src', 'package.json').stdout.trim() === '';
   return { version: builderVersion(), fingerprint: treeHash(builderRoot, files), revision: clean ? head.stdout.trim() : null };
 }
 
 export const BASES_FILE = 'bases.json';
 
 // `hb update <component>` names components only, so it leaves every base at its pin.
-export async function lockProject(dir, { refresh = false, only, write = true } = {}) {
-  const manifest = loadManifest(dir, { refresh: refresh && !only?.length });
+export async function lockProject(dir, { refresh = false, only, write = true, locked = false } = {}) {
+  const manifest = loadManifest(dir, { refresh: refresh && !only?.length, locked });
   const file = path.join(dir, LOCK);
   const saved = readJson(file, { components: {} });
-  const before = saved.components;
+  const before = saved.components ?? {};
+  if (locked) for (const [id, c] of Object.entries(manifest.components)) {
+    if (c.source.type === 'local') continue;
+    const pin = before?.[id];
+    if (!pin || pin.kind !== c.kind || JSON.stringify(pin.source) !== JSON.stringify(sourceKey(c.source)) || !/^([0-9a-f]{40})$/.test(pin.commit ?? '') || !pin.version || (c.kind === 'tool' ? !pin.assets || Object.entries(c.assets ?? {}).some(([platform, name]) => pin.assets?.[platform]?.name !== name || !pin.assets?.[platform]?.sha256) : !pin.treeSha256 || JSON.stringify(pin.include ?? null) !== JSON.stringify(c.include ?? null)))
+      throw new Error(`${id}: missing or stale external lock; run hb update first`);
+  }
   const components = {};
   for (const [id, c] of Object.entries(manifest.components)) {
     const reresolve = refresh && (!only?.length || only.includes(id));
@@ -540,8 +543,8 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
     }
     // Loop nodes ignore systemPrompt, so they read the policy from this file.
     writeFile(path.join(tmp, 'archon/harness/.shared/policy.md'), policy);
-    writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), manifest.checks ?? {});
-    writeJson(path.join(tmp, 'archon/harness/.shared/affected.json'), manifest.affected ?? null);
+    writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), manifest.checkTiers?.full ?? manifest.checks ?? {});
+    if (manifest.checkTiers) writeJson(path.join(tmp, 'archon/harness/.shared/check-tiers.json'), manifest.checkTiers);
     writeJson(path.join(tmp, 'archon/harness/.shared/test-budget.json'), manifest.testBudget ?? {});
     writeJson(path.join(tmp, 'archon/harness/.shared/check-limit.json'), { seconds: checkLimitSeconds(manifest) });
     writeJson(path.join(tmp, 'archon/harness/.shared/identity.json'), {
@@ -550,7 +553,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
     });
     ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, {
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
-      releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
+      implementMaxTries: manifest.implementMaxTries ?? 5, releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
     }, mapping, agents, limits.stepUsd));
   }
 
@@ -562,7 +565,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
   const guideDocs = guideSources ?? readGuideSources();
   const guide = renderGuide({
     id, lockFingerprint: lock.fingerprint, builder: { version: builder.version }, components, gates, descriptions,
-    checks: manifest.checks ?? {}, usage: usageBlock(fs.readFileSync(path.join(builderRoot, 'bin/hb.mjs'), 'utf8')),
+    checks: manifest.checkTiers?.full ?? manifest.checks ?? {}, usage: usageBlock(fs.readFileSync(path.join(builderRoot, 'bin/hb.mjs'), 'utf8')),
   }, guideDocs);
   writeFile(path.join(tmp, GUIDE_DIR, 'SKILL.md'), guide.skill);
   if (guideSources) writeFile(path.join(tmp, GUIDE_DIR, 'guide.md'), guide.guide);

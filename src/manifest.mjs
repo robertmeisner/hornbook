@@ -30,21 +30,6 @@ function checkOptimisation(o) {
   }
 }
 
-// The affected settings (DH-55), checked per layer: a layer's own object replaces the base's, so each must be complete.
-// Its command names are checked against checks after the merge, in validate.
-const isGlobs = (v) => Array.isArray(v) && v.every((g) => typeof g === 'string' && g.trim() !== '');
-function checkAffected(a) {
-  const fail = (msg) => { throw new Error(`${MANIFEST}: ${msg}`); };
-  if (a === null || typeof a !== 'object' || Array.isArray(a)) fail('affected must be an object');
-  for (const k of Object.keys(a)) if (!['commands', 'tests', 'full'].includes(k)) fail(`affected.${k} is not a setting`);
-  const commands = a.commands;
-  if (commands === null || typeof commands !== 'object' || Array.isArray(commands)) fail('affected.commands must be an object from check names to commands');
-  for (const [name, cmd] of Object.entries(commands)) if (typeof cmd !== 'string' || !cmd.trim()) fail(`affected.commands.${name} must be a non-empty command string`);
-  if ('tests' in a && !isGlobs(a.tests)) fail('affected.tests must be an array of non-empty glob strings');
-  if ('full' in a && !isGlobs(a.full)) fail('affected.full must be an array of non-empty glob strings');
-  if (Object.values(commands).some((c) => c.includes('{tests}')) && !('tests' in a)) fail('affected.tests is required because a command uses {tests}');
-}
-
 // The shipped profiles pin every outside component, so an update is an edit of its pin. Checked per file, before
 // the merge, so a project's own override cannot hide a range in the profile it extends.
 export function checkShippedPins(file, components) {
@@ -110,7 +95,7 @@ export function parseGitRef(text) {
 
 // Merge order is base first, then the extending project; components merge by id.
 // A git base is used at the commit its lock entry pins. refresh re-resolves every git base; a reference with no pin is pinned.
-export function loadManifest(projectDir, { refresh = false } = {}) {
+export function loadManifest(projectDir, { refresh = false, locked = false } = {}) {
   // The lock is read only when a git base is loaded, so a build with no git base never parses it.
   let pinsRead;
   const pinsOf = () => (pinsRead ??= readJson(path.join(projectDir, LOCK), {}).bases ?? {});
@@ -127,6 +112,7 @@ export function loadManifest(projectDir, { refresh = false } = {}) {
     let file;
     try {
       const pins = refresh ? {} : pinsOf();
+      if (locked && !pins[ref]) throw new Error('missing locked base; run hb update first');
       const pin = !pins[ref] ? pinRemote(ref, { url, constraint }) : pins[ref];
       if (!SHA.test(pin.commit ?? '') || typeof pin.version !== 'string') throw new Error('the pinned commit is not a 40-character SHA; run hb update');
       bases[ref] = { version: pin.version, tag: pin.tag ?? null, commit: pin.commit };
@@ -145,7 +131,6 @@ export function loadManifest(projectDir, { refresh = false } = {}) {
     const tb = raw.testBudget;
     if ('testBudget' in raw && (tb === null || typeof tb !== 'object' || Array.isArray(tb))) throw new Error(`${MANIFEST}: testBudget must be an object`);
     if ('optimisation' in raw) checkOptimisation(raw.optimisation);
-    if ('affected' in raw) checkAffected(raw.affected);
     const lim = raw.limits;
     if ('limits' in raw && (lim === null || typeof lim !== 'object' || Array.isArray(lim))) throw new Error(`${MANIFEST}: limits must be an object`);
     const imp = raw.improvement;
@@ -196,6 +181,7 @@ export function validate(m) {
   };
   if (!m.name) fail('name is required');
   if (!/^\d+\.\d+\.\d+$/.test(m.version ?? '')) fail('version must be x.y.z');
+  if (m.implementMaxTries !== undefined && (!Number.isInteger(m.implementMaxTries) || m.implementMaxTries < 1)) fail('implementMaxTries must be a positive integer');
   if (m.jev !== undefined && typeof m.jev !== 'boolean') fail('jev must be true or false');
   for (const [id, c] of Object.entries(m.components)) {
     if (!KINDS.has(c.kind)) fail(`${id}: unknown kind ${c.kind}`);
@@ -218,12 +204,21 @@ export function validate(m) {
     if (!ALLOWED[k].includes(v)) fail(`improvement.${k} must be ${ALLOWED[k].slice(0, -1).join(', ')} or ${ALLOWED[k].at(-1)}`);
   }
   if (m.optimisation !== undefined) checkOptimisation(m.optimisation);
-  if (m.affected !== undefined) {
-    for (const name of Object.keys(m.affected.commands)) if (!(name in (m.checks ?? {}))) fail(`affected.commands.${name} names no check in checks`);
-  }
   for (const [k, v] of Object.entries(m.testBudget ?? {})) {
     if (!['suiteSeconds', 'fileSeconds'].includes(k)) fail(`testBudget.${k} is not a setting`);
     if (v !== null && !(typeof v === 'number' && v > 0)) fail(`testBudget.${k} must be a positive number or null`);
+  }
+  if (m.checkTiers !== undefined) {
+    const tiers = m.checkTiers;
+    const object = (v) => v && typeof v === 'object' && !Array.isArray(v);
+    const argv = (v) => Array.isArray(v) && v.length && v.every((x) => typeof x === 'string' && x.trim());
+    if (!object(tiers) || Object.keys(tiers).some((k) => !['quick', 'full', 'singleTest', 'baselineSetup'].includes(k))) fail('checkTiers must contain quick, full, singleTest and optional baselineSetup');
+    for (const tier of ['quick', 'full']) {
+      const checks = tiers[tier];
+      if (!object(checks) || !Object.keys(checks).length || Object.entries(checks).some(([k, v]) => !k.trim() || typeof v !== 'string' || !v.trim())) fail(`checkTiers.${tier} must be a nonempty map of commands`);
+    }
+    if (!argv(tiers.singleTest) || tiers.singleTest.filter((x) => x === '{test}').length !== 1 || tiers.singleTest.some((x) => x !== '{test}' && x.includes('{test}'))) fail('checkTiers.singleTest must contain exactly one whole-argument {test}');
+    if (tiers.baselineSetup !== undefined && !argv(tiers.baselineSetup)) fail('checkTiers.baselineSetup must be a nonempty argv array');
   }
   if (m.checkLimitSeconds !== undefined && !(typeof m.checkLimitSeconds === 'number' && m.checkLimitSeconds > 0)) fail('checkLimitSeconds must be a positive number of seconds');
 }

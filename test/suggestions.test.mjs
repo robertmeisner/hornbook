@@ -65,7 +65,7 @@ test('hb build puts the instruction right after every block prompt, with that no
       seen.add(node.id);
     }
   }
-  for (const id of ['plan', 'implement', 'review-r1', 'fix-r2', 'draft-r1', 'grill-structure-r1', 'synthesize-r1', 'propose']) assert.ok(seen.has(id), id);
+  for (const id of ['implement', 'review-r1', 'fix-r2', 'draft-r1', 'grill-structure-r1', 'synthesize-r1', 'propose']) assert.ok(seen.has(id), id);
 });
 
 test('a block prompt outside a node and an inline prompt text stay byte for byte', () => {

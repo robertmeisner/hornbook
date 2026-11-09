@@ -98,7 +98,7 @@ test('checks: with a file budget, the gate adds its reporters after the inherite
   assert.ok(e.fileMs['fixture-ok.mjs'] > 1, 'the 50 ms wait is over the 1 ms budget');
   assert.equal(e.slowCheck, true);
   assert.deepEqual(e.slowFiles, [{ file: 'fixture-ok.mjs', ms: e.fileMs['fixture-ok.mjs'] }]);
-  assert.match(res.stdout, /^pass test \(node --test fixture-ok\.mjs\)\ntest: full: not an affected run, \d+\.\ds\nslow check test: \d+\.\d s, budget 0\.001 s\nslow test file fixture-ok\.mjs: \d+\.\d s, budget 0\.001 s$/m);
+  assert.match(res.stdout, /^pass test \(node --test fixture-ok\.mjs\)\nslow check test: \d+\.\d s, budget 0\.001 s\nslow test file fixture-ok\.mjs: \d+\.\d s, budget 0\.001 s$/m);
   assert.deepEqual(res.seen(), { options: `${r.requireFlag} ${FLAGS}`, required: true });
   keyWithBudget = res.key;
 });

@@ -73,9 +73,9 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     fs.writeFileSync(f('run.pid'), String(process.pid));
     fs.writeSync(1, 'run log logs/' + ${JSON.stringify(RUN)} + '.jsonl\\n');
     const wait = json('wait.json', null);
-    const end = Date.now() + json('run.ms', 0), limit = Date.now() + ${LIMIT_MS};
+    const end = performance.now() + json('run.ms', 0), limit = performance.now() + ${LIMIT_MS};
     const ended = () => (wait?.answers ? answered() >= wait.answers : false);
-    while (wait ? !ended() && Date.now() < limit : Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    while (wait ? !ended() && performance.now() < limit : performance.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     if (wait && !ended()) fs.writeFileSync(f('limit.json'), JSON.stringify({ mode: wait.answers ? 'answers' : 'hold', answered: answered(), expected: wait.answers ?? null }));
   }
   process.exit(0);
@@ -320,11 +320,13 @@ describe('builds beside runs', { concurrency: true }, () => {
       const named = new Set(WORKFLOWS.flatMap((w) => [...text(claude, w).matchAll(/^ +skills: \[(.*)\]$/gm)].flatMap((m) => m[1].split(',').map((x) => x.trim()))));
       for (const s of named) writeFile(path.join(project, '.claude/skills', s, 'SKILL.md'), `---\nname: ${s}\ndescription: stub\n---\nstub\n`);
       // The test's own Archon home (temp-root) starts with no provider plugins, and `provider add` downloads one. Validation
-      // reads only the provider's install receipt, so the Claude receipt of the pinned Archon version (a repository fixture,
+      // reads only the provider's install receipt, so a version-matched Claude receipt (based on a repository fixture,
       // see test/fixtures/archon/provider-claude/README.md) goes into that home: no network, and the person's home is not read.
       const receipt = path.join(process.env.ARCHON_HOME, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
       fs.mkdirSync(path.dirname(receipt), { recursive: true });
-      fs.copyFileSync(path.join(ROOT, 'test/fixtures/archon/provider-claude/receipt.json'), receipt);
+      const provider = readJson(path.join(ROOT, 'test/fixtures/archon/provider-claude/receipt.json'));
+      provider.descriptor.version = repoArchon.version;
+      writeJson(receipt, provider);
       const validate = (w) => new Promise((resolve) => {
         const child = spawn(archon, ['validate', 'workflows', w, '--cwd', project], { env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, windowsHide: true });
         let output = '';
@@ -553,10 +555,13 @@ describe('builds beside runs', { concurrency: true }, () => {
         const r = hb(['run', 'w', 'x', '--no-worktree', '--project', p], p);
         assert.equal(calls('run').length, 1);
         assert.equal(r.status, 0, r.stderr);
-        const summary = JSON.parse(r.stdout);
+        assert.equal(JSON.parse(r.stdout).run, RUN);
+        const checked = hb(['run', '--check', RUN, '--as', 'test:me', '--project', p], p);
+        assert.equal(checked.status, 0, checked.stderr);
+        const summary = JSON.parse(checked.stdout);
         assert.deepEqual(summary.spend, { usd: 0.5, tokens: 100 });
         assert.equal(summary.stopped, null);
-        assert.match(r.stderr, /^unmetered steps: quiet$/m);
+        assert.match(checked.stderr, /^unmetered steps: quiet$/m);
         assert.deepEqual(readJson(path.join(ARTIFACTS, 'run-record.json')).limits, DEFAULT_LIMITS);
       });
     });
@@ -570,7 +575,7 @@ describe('builds beside runs', { concurrency: true }, () => {
         assert.deepEqual(spend, { usd: 2, tokens: 500, runs: 2, dayUsd: 50, dayTokens: 1500000000 });
         const out = [];
         t.mock.method(console, 'log', (m) => out.push(String(m)));
-        const report = { project: p, active: 'test', previous: null, backlog: { state: 'not installed' }, components: [], warnings: [], drift: [] };
+        const report = { project: p, active: 'test', previous: null, backlog: { state: 'not installed' }, claimReleases: { state: 'unavailable', reason: 'backlog unavailable', guidance: '', claims: [] }, components: [], warnings: [], drift: [] };
         printDoctor({ ...report, spend });
         printDoctor({ ...report, spend: { unavailable: 'Archon is not installed; run: hb tools' } });
         t.mock.restoreAll();

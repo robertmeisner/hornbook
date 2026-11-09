@@ -41,6 +41,10 @@ test('npm test gives a test process that never imports temp-root an isolated env
   // The runner and the module it imports, at the paths the repository uses (as npm-test-script.test.mjs copies them).
   fs.copyFileSync(path.join(repoRoot, 'test', 'run-suite.mjs'), path.join(project, 'test', 'run-suite.mjs'));
   fs.copyFileSync(path.join(repoRoot, 'test', 'test-root.mjs'), path.join(project, 'test', 'test-root.mjs'));
+  fs.copyFileSync(path.join(repoRoot, 'test', 'process-leaks.mjs'), path.join(project, 'test', 'process-leaks.mjs'));
+  const lib = path.join(project, 'components', 'backlog', 'lib');
+  fs.mkdirSync(lib, { recursive: true });
+  fs.copyFileSync(path.join(repoRoot, 'components', 'backlog', 'lib', 'process-tree.mjs'), path.join(lib, 'process-tree.mjs'));
   // The probe imports only Node built-ins: it is isolated by the runner, not by temp-root.
   fs.writeFileSync(path.join(project, 'test', 'env.test.mjs'), `import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

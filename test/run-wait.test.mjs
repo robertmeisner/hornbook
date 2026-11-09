@@ -76,6 +76,28 @@ beforeEach(() => {
 });
 
 describe('hb run --wait reports progress and ends when the run pauses or ends', () => {
+  test('checking a running run as JSON gives one actionable object', () => {
+    const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p, '--json'], { encoding: 'utf8', windowsHide: true });
+    assert.equal(cli.status, 0, cli.stderr);
+    const result = JSON.parse(cli.stdout);
+    assert.equal(result.verdict, 'running');
+    assert.match(result.actionable.next_action, /check.*later/i);
+    assert.deepEqual(result.actionable.blockers, []);
+  });
+
+  test('paused and blocked checks report their recorded state without inventing an artifact', () => {
+    for (const status of ['paused', 'failed']) {
+      runs([run(status, { working_path: p, nodes: [] })]);
+      const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p, '--json'], { encoding: 'utf8', windowsHide: true });
+      const result = JSON.parse(cli.stdout);
+      assert.equal(result.verdict, status === 'paused' ? 'paused' : 'blocked');
+      assert.equal(cli.status, status === 'paused' ? 0 : 1);
+      assert.ok(result.actionable.blockers.length);
+      assert.ok(result.actionable.references.every((r) => r.kind === 'run' && r.value === UUID));
+      assert.match(result.actionable.next_action, status === 'paused' ? /resolve.*pause/i : /inspect.*run/i);
+    }
+  });
+
   test('progress lines come while the run goes, then the run is recorded as --check does', async () => {
     const log = progress();
     const wait = waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, say: log.say });
@@ -93,12 +115,12 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     flag('get.hang');
     const log = progress();
     const sig = new EventEmitter();
-    const started = Date.now();
+    const started = performance.now();
     const wait = waitRun(p, UUID, 'claude:wait', { signals: sig, ...FAST, readMs: 500, say: log.say });
     await log.next(/status not read/);
     sig.emit('SIGINT');
     const r = await wait;
-    assert.ok(Date.now() - started < 12000, 'the wait ends within the bound of the status read in progress');
+    assert.ok(performance.now() - started < 12000, 'the wait ends within the bound of the status read in progress');
     assert.equal(r.verdict, 'interrupted');
     assert.equal(r.exitCode, 130);
     assert.match(r.message, new RegExp(`^hb: SIGINT received; run ${UUID} is not reported and keeps going; nothing cancelled; wait again with: hb run --wait ${UUID} --as claude:wait$`));

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { archonProjects, todaySpend } from './archon.mjs';
@@ -16,7 +17,7 @@ import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util
 function backlogReport(project) {
   const script = path.resolve(project, '.harness/bin/task.mjs');
   if (!exists(script)) return { state: 'not installed' };
-  const calls = [['list', '--json'], ['who', '--json', '--no-fetch'], ['verify', '--ref', 'origin/hb/backlog', '--json']];
+  const calls = [['list', '--json', '--no-fetch'], ['who', '--json', '--no-fetch'], ['verify', '--ref', 'origin/hb/backlog', '--json']];
   const results = [];
   for (const args of calls) {
     const result = spawnSync(process.execPath, [script, ...args], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: path.resolve(project) }, windowsHide: true });
@@ -45,6 +46,23 @@ function backlogReport(project) {
   return { state: 'ok', ledger: list.ledger, stages, parents: list.tasks.length - leaves.length, claims, verify: verifyResult };
 }
 
+const claimRefresh = 'git fetch --prune origin "+refs/heads/hb/*:refs/remotes/origin/hb/*"';
+const claimGuidance = `Comparison uses local origin-tracking refs. Before relying on it, run ${claimRefresh}; this updates and prunes cached hb refs, including deleted task branches, regardless of configured fetch refspecs. A failed fetch leaves the comparison unverified. Run preflight remains authoritative; follow its stale-branch recovery guidance or see the guide's "A task branch built on an older release".`;
+
+function claimReleases(project, backlog, active) {
+  if (backlog.state !== 'ok') return { state: 'unavailable', reason: 'backlog unavailable', guidance: claimGuidance, claims: [] };
+  if (!active) return { state: 'unavailable', reason: 'active release unavailable', guidance: claimGuidance, claims: [] };
+  const claims = backlog.claims.filter((c) => !c.expired).map(({ task, actor }) => {
+    const branch = `hb/task/${task}`;
+    const shown = /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(task) && git(project, 'show', `refs/remotes/origin/${branch}:.harness/ledger.json`);
+    let release;
+    try { release = shown?.ok && JSON.parse(shown.stdout).release; } catch { /* unreadable ledger */ }
+    if (typeof release !== 'string' || !release) return { task, actor, branch, state: 'unavailable', reason: 'cached branch or release unreadable', activeRelease: active };
+    return { task, actor, branch, state: release === active ? 'matching' : 'stale', branchRelease: release, activeRelease: active };
+  });
+  return { state: 'ok', guidance: claimGuidance, claims };
+}
+
 function agentAuth(env = process.env) {
   const claude = run('claude', ['auth', 'status'], { allowFail: true, env });
   let loggedIn = false;
@@ -64,6 +82,99 @@ function codexTrusted(project, env = process.env) {
   const key = project.replaceAll('\\', '\\\\').toLowerCase();
   const text = fs.readFileSync(file, 'utf8').toLowerCase();
   return text.includes(`[projects.'${project.toLowerCase()}']`) || text.includes(`[projects."${key}"]`);
+}
+
+// Reconcile the local receipt with the project file before reporting the hook.
+export function codexHookStatus(project, entries, env = process.env, home = userHome(env)) {
+  const commands = entries.filter((e) => e.kind === 'codex-hook' && typeof e.command === 'string').map((e) => e.command);
+  let data;
+  const invalidMcpNumber = Symbol('invalid MCP number');
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(path.join(project, '.codex/hooks.json')));
+    data = JSON.parse(text, (_key, value, context) => {
+      if (typeof value === 'number' && /^(?:0|[1-9]\d*)$/.test(context.source) && value >= 2 ** 63) {
+        const n = BigInt(context.source);
+        if (n >= 2n ** 63n && n < 2n ** 64n) return invalidMcpNumber;
+      }
+      return value;
+    });
+    const tokens = text.match(/"(?:\\.|[^"\\])*"|[{}\[\]:,]/g) ?? [];
+    const stack = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (token === '{') stack.push(new Set());
+      else if (token === '[') stack.push(null);
+      else if (token === '}' || token === ']') stack.pop();
+      else if (token.startsWith('"') && tokens[i + 1] === ':') {
+        const key = JSON.parse(token);
+        const keys = stack.at(-1);
+        if (keys.has(key)) throw new Error('duplicate field');
+        keys.add(key);
+      }
+    }
+  }
+  catch (e) { return e.code === 'ENOENT' ? 'no hook' : 'hook state unknown'; }
+  const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const optional = (v, check) => v == null || check(v);
+  const string = (v) => typeof v === 'string';
+  const uint = (v) => Number.isSafeInteger(v) && v >= 0;
+  const events = ['PreModelRequest', 'PostModelRequest', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'PreCompact', 'PostCompact', 'SessionStart', 'SessionEnd', 'UserPromptSubmit', 'SubagentStart', 'SubagentStop', 'Stop', 'Interrupt'];
+  const validMcpValue = (v) => v !== null && v !== invalidMcpNumber && (typeof v !== 'object' || Object.values(v).every(validMcpValue));
+  const validHandler = (h) => {
+    if (!object(h) || !optional(h.timeout, uint) || !optional(h.statusMessage, string)) return false;
+    if (h.type === 'command') return !(Object.hasOwn(h, 'commandWindows') && Object.hasOwn(h, 'command_windows')) && string(h.command) && optional(h.commandWindows, string) && optional(h.command_windows, string) && (h.async === undefined || typeof h.async === 'boolean') && optional(h.additionalContextLimit, uint);
+    if (h.type === 'mcp_tool') return string(h.server) && string(h.tool) && (h.input === undefined || object(h.input) && validMcpValue(h.input));
+    return h.type === 'prompt' || h.type === 'agent';
+  };
+  if (!object(data) || Object.keys(data).some((k) => !['description', 'hooks'].includes(k)) || !optional(data.description, string) || (data.hooks !== undefined && !object(data.hooks))) return 'hook state unknown';
+  if (data.hooks === undefined) return 'no hook';
+  if (Object.entries(data.hooks).some(([event, list]) => events.includes(event) && (!Array.isArray(list) || list.some((g) => !object(g) || !optional(g.matcher, string) || (g.hooks !== undefined && (!Array.isArray(g.hooks) || g.hooks.some((h) => !validHandler(h)))))))) return 'hook state unknown';
+  const groups = data.hooks.PreToolUse;
+  if (groups === undefined) return 'no hook';
+  const effectiveCommand = (h) => process.platform === 'win32' ? (h.commandWindows ?? h.command_windows ?? h.command) : h.command;
+  const matches = [];
+  groups.forEach((g, i) => (g.hooks ?? []).forEach((h, j) => {
+    if (g.matcher === 'Bash' && h.type === 'command' && effectiveCommand(h).trim() && commands.includes(effectiveCommand(h))) matches.push([h, i, j]);
+  }));
+  if (!matches.length) return 'no hook';
+  let config;
+  try { config = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(path.join(env.CODEX_HOME || path.join(home, '.codex'), 'config.toml'))); }
+  catch (e) { return e.code === 'ENOENT' ? 'project hook (needs /hooks trust)' : 'project hook (trust state unknown)'; }
+  // Python's standard TOML parser validates the entire config before any approval is used.
+  const args = ['-c', "import sys,json,tomllib; print(json.dumps(tomllib.loads(sys.stdin.read()), default=str))"];
+  let parser = spawnSync(process.platform === 'win32' ? 'python' : 'python3', args, { input: config, encoding: 'utf8', windowsHide: true });
+  if (parser.error && process.platform !== 'win32') parser = spawnSync('/usr/bin/python3', args, { input: config, encoding: 'utf8', windowsHide: true });
+  let state;
+  try {
+    if (parser.status !== 0) throw new Error();
+    const parsed = JSON.parse(parser.stdout);
+    if (parsed.hooks !== undefined && (parsed.hooks === null || typeof parsed.hooks !== 'object' || Array.isArray(parsed.hooks))) throw new Error();
+    state = parsed.hooks?.state === undefined ? {} : parsed.hooks.state;
+    if (state === null || typeof state !== 'object' || Array.isArray(state)) throw new Error();
+    if (Object.values(state).some((entry) => !object(entry) || (entry.enabled !== undefined && typeof entry.enabled !== 'boolean') || (entry.trusted_hash !== undefined && typeof entry.trusted_hash !== 'string') || (entry.trusted_content_hash !== undefined && typeof entry.trusted_content_hash !== 'string'))) throw new Error();
+  } catch { return 'project hook (trust state unknown)'; }
+  // Codex 0.167.0 hashes the normalized handler and keys trust by file, event and positions.
+  // https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/hooks/src/engine/discovery.rs
+  const hookFile = path.resolve(project, '.codex/hooks.json');
+  let unknown = false;
+  for (const [handler, i, j] of matches) {
+    const key = `${hookFile}:pre_tool_use:${i}:${j}`;
+    const entry = state[key];
+    if (entry === undefined) continue;
+    const allowed = ['type', 'command', 'commandWindows', 'command_windows', 'timeout', 'async', 'statusMessage', 'additionalContextLimit'];
+    if (Object.keys(handler).some((k) => !allowed.includes(k)) || (handler.timeout != null && (!Number.isSafeInteger(handler.timeout) || handler.timeout < 0)) || (handler.async !== undefined && typeof handler.async !== 'boolean') || (handler.statusMessage != null && typeof handler.statusMessage !== 'string') || (handler.additionalContextLimit != null && (!Number.isSafeInteger(handler.additionalContextLimit) || handler.additionalContextLimit < 0))) { unknown = true; continue; }
+    const command = effectiveCommand(handler);
+    if (typeof command !== 'string') { unknown = true; continue; }
+    const normalized = { async: handler.async ?? false, command, timeout: Math.max(1, handler.timeout ?? 600), type: 'command' };
+    if (handler.statusMessage != null) normalized.statusMessage = handler.statusMessage;
+    if (handler.additionalContextLimit != null && handler.additionalContextLimit !== 2500) normalized.additionalContextLimit = handler.additionalContextLimit;
+    const sortedHandler = Object.fromEntries(Object.entries(normalized).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+    const identity = { event_name: 'pre_tool_use', hooks: [sortedHandler], matcher: 'Bash' };
+    const hash = 'sha256:' + createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+    if (entry.trusted_hash !== undefined && !/^sha256:[0-9a-f]{64}$/.test(entry.trusted_hash)) { unknown = true; continue; }
+    if (entry.trusted_hash === hash) return 'project hook (trusted)';
+  }
+  return unknown ? 'project hook (trust state unknown)' : 'project hook (needs /hooks trust)';
 }
 
 // The RTK that the user's Claude hook runs: its executable (a bare rtk resolves on PATH) and its version.
@@ -310,6 +421,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const active = readActive(project);
   const ledger = readLedger(project);
   const report = { project, active: active.release, previous: active.previous ?? null, components: [], warnings: [], drift: verify(project), backlog: backlogReport(project) };
+  report.claimReleases = claimReleases(project, report.backlog, active.release);
   const steps = nextSteps(project, { probe, env });
   const manualFile = active.release && path.join(releasePath(project, active.release), 'release.json');
   const manualRelease = manualFile && exists(manualFile) ? readJson(manualFile) : null;
@@ -367,7 +479,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
         row.active = hook.active;
         report.warnings.push(...hook.warnings);
         row.exercised = rtk.reason ? `${rtk.value} (${rtk.reason})` : rtk.value;
-        row.active += local.entries.some((e) => e.kind === 'codex-hook') ? ', codex: project hook (needs /hooks trust)' : ', codex: no hook';
+        row.active += `, codex: ${codexHookStatus(project, local.entries, env, home)}`;
       }
       if (id === 'archon') row.authenticated = `codex ${authState.codex}, claude ${authState.claude}`;
     } else if (c.kind === 'plugin' && c.enabled) {
@@ -412,6 +524,9 @@ export function printDoctor(r) {
   if (r.archonProjects) console.log(`archon projects unavailable: ${r.archonProjects.unavailable}`);
   console.log(r.backlog.state === 'ok' ? `backlog ledger ${r.backlog.ledger} stages ${JSON.stringify(r.backlog.stages)} parents ${r.backlog.parents} claims ${r.backlog.claims.length}` : `backlog ${r.backlog.state}${r.backlog.reason ? `: ${r.backlog.reason}` : ''}`);
   if (r.backlog.state === 'ok') for (const c of r.backlog.claims) console.log(`claim ${c.task} ${c.actor} expires=${c.expires ?? 'none'} expired=${c.expired}`);
+  console.log(r.claimReleases.guidance);
+  if (r.claimReleases.state !== 'ok') console.log(`claim release comparison unavailable: ${r.claimReleases.reason}`);
+  for (const c of r.claimReleases.claims.filter((c) => c.state !== 'matching')) console.log(`claim release ${c.state}: ${c.task} ${c.actor} ${c.branch} branch=${c.branchRelease ?? 'unavailable'} active=${c.activeRelease}${c.reason ? ` (${c.reason})` : ''}`);
   for (const c of r.components) {
     console.log(`${c.id.padEnd(11)} ${String(c.version).padEnd(20)} enabled=${c.enabled} installed=${c.installed} auth=${c.authenticated} active=${c.active} exercised=${c.exercised}`);
   }

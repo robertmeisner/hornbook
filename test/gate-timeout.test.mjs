@@ -16,14 +16,18 @@ const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
 const SHARED = '.archon/workflows/harness/.shared';
 const LIMIT = 2;
 const LIMIT_TEXT = `timed out after ${LIMIT} s`;
-// Windows starts a grandchild for the tree case. Linux runs the check's own process alone: a child of a timed-out check
-// keeps running there until it ends or the run stops (DH-166 Open Questions).
-const TREE = WINDOWS ? 'tree' : 'sleep';
+// A gate run fails in time when it returns before any process the checks leave holds for 120 s. The bound has room for
+// eight checks that start slowly under the suite's own load, since each limit starts only once its check is ready.
+const GATE_MS = 90000;
+// Both platforms exercise a real shell -> check -> grandchild tree.
+const TREE = 'tree';
 // The check writes its records under <prefix>.<kind>: own (its pid), grandchild (a process it started), runs (one line a run).
 const CHECK = `const fs = require('fs');
 const { spawn } = require('child_process');
 const [mode, prefix, token] = process.argv.slice(2);
 const HOLD = 'setTimeout(() => {}, 120000)';
+// The gate starts the limit once this file exists (HB_TEST_CHECK_READY): the check has recorded what the test reads.
+const ready = () => fs.writeFileSync(prefix + '.ready', '');
 fs.appendFileSync(prefix + '.runs', 'run\\n');
 fs.appendFileSync(prefix + '.own', process.pid + '\\n');
 if (mode === 'tree' || mode === 'sleep') {
@@ -31,13 +35,16 @@ if (mode === 'tree' || mode === 'sleep') {
     const gc = spawn(process.execPath, ['-e', HOLD, token], { stdio: 'ignore', windowsHide: true });
     fs.appendFileSync(prefix + '.grandchild', gc.pid + '\\n');
   }
+  ready();
   setTimeout(() => {}, 120000);
 } else if (mode === 'loop') {
   fs.writeSync(1, 'started\\n');
+  ready();
   for (;;) {}
 } else if (mode === 'stubborn') {
   // Exits with 0 once the gate's stop has begun (Windows cannot catch the stop, so it ends by force with another status).
   process.on('SIGTERM', () => setTimeout(() => process.exit(0), 500));
+  ready();
   setTimeout(() => {}, 120000);
 } else if (mode === 'probe') {
   // Runs as the check after the timed-out one: records whether that check's own process and its grandchild still run
@@ -50,6 +57,7 @@ if (mode === 'tree' || mode === 'sleep') {
   const own = state(Number(last(watched + '.own')));
   const grand = fs.existsSync(watched + '.grandchild') ? state(Number(last(watched + '.grandchild'))) : 'none';
   fs.writeFileSync(prefix + '.seen', 'own ' + own + '\\ngrandchild ' + grand + '\\n');
+  ready();
 } else if (mode === 'leak') {
   // Exits at once, but its grandchild holds the output open: the gate must not wait for that output to close. The
   // grandchild is detached, because on Windows a child without it dies with this process and holds nothing open.
@@ -128,7 +136,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
   const script = path.join(dir, 'check.cjs').replace(/\\/g, '/');
   const prefix = (name) => path.join(dir, name).replace(/\\/g, '/');
   // A probe is given the prefix of the check it watches as its fourth argument.
-  const command = (mode, name, watched = '') => `${WINDOWS ? '' : 'exec '}"${process.execPath}" "${script}" ${mode} "${prefix(name)}" ${token}${watched ? ` "${prefix(watched)}"` : ''}`;
+  const command = (mode, name, watched = '') => `"${process.execPath}" "${script}" ${mode} "${prefix(name)}" ${token}${watched ? ` "${prefix(watched)}"` : ''}`;
   const git = (...a) => {
     const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8', windowsHide: true });
     assert.equal(r.status, 0, r.stderr);
@@ -140,14 +148,14 @@ describe('a check past its limit is ended and recorded as failed', () => {
     const files = ['stdout', 'stderr'].map((n) => path.join(dir, `${n}-${runs}.txt`));
     runs += 1;
     const fds = files.map((f) => fs.openSync(f, 'w'));
-    const began = Date.now();
+    const began = performance.now();
     let r;
     try {
-      r = spawnSync(process.execPath, [GATE, 'checks', out, ...step], { cwd: repo, stdio: ['ignore', ...fds], windowsHide: true, timeout: 30000 });
+      r = spawnSync(process.execPath, [GATE, 'checks', out, ...step], { cwd: repo, env: { ...process.env, HB_TEST_CHECK_READY: dir }, stdio: ['ignore', ...fds], windowsHide: true, timeout: GATE_MS });
     } finally {
       for (const fd of fds) fs.closeSync(fd);
     }
-    return { status: r.status, ms: Date.now() - began, stdout: fs.readFileSync(files[0], 'utf8'), stderr: fs.readFileSync(files[1], 'utf8') };
+    return { status: r.status, ms: Math.round(performance.now() - began), stdout: fs.readFileSync(files[0], 'utf8'), stderr: fs.readFileSync(files[1], 'utf8') };
   };
   const entries = () => JSON.parse(fs.readFileSync(path.join(out, 'checks.json'), 'utf8'));
   const entry = (name) => entries().find((e) => e.name === name);
@@ -200,11 +208,11 @@ describe('a check past its limit is ended and recorded as failed', () => {
 
   test('a1: a check past its limit is recorded as timed out, and the gate fails in time', () => {
     assert.equal(first.status, 1, first.stderr);
-    assert.ok(first.ms < 30000, `the gate took ${first.ms} ms`);
+    assert.ok(first.ms < GATE_MS, `the gate took ${first.ms} ms`);
     const tree = entry('tree');
     assert.equal(tree.exitCode, null);
     assert.equal(tree.timedOut, true);
-    assert.equal(tree.reason, 'full: not an affected run');
+    assert.equal(tree.reason, LIMIT_TEXT);
     assert.match(first.stdout, /^FAIL tree /m);
     assert.match(first.stdout, new RegExp(LIMIT_TEXT));
     assert.match(fs.readFileSync(tree.log, 'utf8'), new RegExp(LIMIT_TEXT));
@@ -216,7 +224,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     assert.equal(lines(`${prefix('marker')}.runs`).length, 1);
   });
 
-  test('a2: on Windows, a grandchild of a timed-out check is gone too, when the gate returns and when the next check starts', { skip: !WINDOWS && 'Linux: a child of a timed-out check keeps running until it ends or the run stops (DH-166 Open Questions; DH-160)' }, () => {
+  test('a2: a grandchild of a timed-out shell check is gone before the next check starts and when the gate returns', () => {
     assert.match(seen.tree, /^grandchild gone$/m, `the grandchild ran when the next check started:\n${seen.tree}`);
     assertEnded(at.grandchild, 'the grandchild');
   });
@@ -225,8 +233,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     const loop = entry('loop');
     assert.equal(loop.exitCode, null);
     assert.equal(loop.timedOut, true);
-    assert.equal(loop.reason, 'full: not an affected run');
-    assert.match(fs.readFileSync(loop.log, 'utf8'), new RegExp(LIMIT_TEXT));
+    assert.equal(loop.reason, LIMIT_TEXT);
     assert.match(fs.readFileSync(loop.log, 'utf8'), /^started$/m);
     assert.match(seen.loop, /^own gone$/m, `the next check started while the looping check ran:\n${seen.loop}`);
     assertEnded(at.loop, 'the looping process');
@@ -238,8 +245,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     const stubborn = entry('stubborn');
     assert.equal(stubborn.exitCode, null);
     assert.equal(stubborn.timedOut, true);
-    assert.equal(stubborn.reason, 'full: not an affected run');
-    assert.match(fs.readFileSync(stubborn.log, 'utf8'), new RegExp(LIMIT_TEXT));
+    assert.equal(stubborn.reason, LIMIT_TEXT);
     assert.match(seen.stubborn, /^own gone$/m, `the next check started while the stubborn check ran:\n${seen.stubborn}`);
     assertEnded(at.stubborn, 'the stubborn check process');
   });
@@ -250,7 +256,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     const leak = entry('leak');
     assert.equal(leak.exitCode, 0);
     assert.equal('timedOut' in leak, false);
-    assert.equal(leak.reason, 'full: not an affected run');
+    assert.equal(leak.reason, undefined);
     assert.ok(leak.durationMs < LIMIT * 1000, `the gate waited ${leak.durationMs} ms for a check that had exited`);
   });
 

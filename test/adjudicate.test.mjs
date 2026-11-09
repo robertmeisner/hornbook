@@ -196,12 +196,24 @@ describe('hb run with harness-adjudicate', () => {
     assert.ok(inspect.stdout.equals(prop.bytes), 'stdout is exactly the proposal bytes');
     assert.match(err(inspect), new RegExp(`sha256 ${prop.digest}\\nnothing recorded`));
     assert.equal(tip(p), before, 'inspection records nothing');
-    // The end of hb run --task only inspects, too.
+    const jsonInspect = hb('--check', run, '--as', 'claude:coord', '--json');
+    const object = JSON.parse(jsonInspect.stdout);
+    assert.equal(object.proposal.text, prop.bytes.toString());
+    assert.equal(object.proposal.digest, prop.digest);
+    assert.match(object.actionable.next_action, new RegExp(`--digest ${prop.digest}`));
+    assert.equal(tip(p), before);
+    // Launch confirms the run; a later check inspects it.
     const started = hb('harness-adjudicate', '--task', 'DH-1', '--as', 'claude:coord');
     assert.equal(started.status, 0, err(started));
-    assert.ok(started.stdout.equals(prop.bytes));
+    assert.equal(JSON.parse(started.stdout.toString()).run, run);
+    const later = hb('--check', run, '--as', 'claude:coord');
+    assert.ok(later.stdout.equals(prop.bytes));
     assert.equal(tip(p), before, 'the end of a run records nothing');
     assert.match(err(hb('--check', run, '--as', 'claude:coord', '--digest', 'xyz')), /64-character/);
+    const badJson = hb('--check', run, '--as', 'claude:coord', '--digest', 'xyz', '--json');
+    assert.equal(badJson.status, 1);
+    assert.deepEqual(JSON.parse(badJson.stdout).actionable.references, []);
+
     assert.match(err(hb('--check', run, '--as', 'claude:coord', '--digest', sha('x'))), /no longer has sha256/);
     // Both the proposal and a digest stored next to it are replaced after inspection.
     const forged = Buffer.from(prop.bytes.toString().replace('the finding is right', 'forged'));
@@ -219,6 +231,8 @@ describe('hb run with harness-adjudicate', () => {
     assert.match(err(hb('--check', run, '--as', 'codex:w1', '--digest', prop.digest)), /codex:w1 is not the coordinator/);
     assert.equal(tip(p), before, 'no refusal wrote anything');
     const ok = hb('--check', run, '--as', 'claude:coord', '--digest', prop.digest);
+    const confirmed = hb('--check', run, '--as', 'claude:coord', '--digest', prop.digest, '--json');
+    assert.equal(JSON.parse(confirmed.stdout).actionable.next_action, null);
     assert.equal(ok.status, 0, err(ok));
     assert.match(JSON.parse(ok.stdout).recorded.receipt, /-adjudication-/);
     assert.equal(history(p).filter((r) => r.type === 'adjudication' && r.actor.id === 'claude:coord').length, 1);

@@ -61,7 +61,7 @@ components ──► hb build ──► release ──► hb activate ──► 
 | **Release** | A built, numbered harness that never changes once built. It is named after your project and the version in `harness.json`, for example `my-project-0.1.0`. |
 | **Active harness** | The release your project currently uses. Only commands that activate a release change it: `hb apply`, `hb install`, `hb activate`, `hb upgrade` and `hb rollback`. |
 | **Policy** | The one set of working rules every agent receives, for example "questions to people carry context", "evidence names the command that was run" and "write in the task's language". |
-| **Workflow** | A fixed sequence of steps that Archon runs, for example `harness-task`: plan, design review, implement, review, fix, re-review. |
+| **Workflow** | A fixed sequence of steps that Archon runs, for example `harness-task`: implement, review, fix, re-review. |
 | **Gate** | A check a workflow or task must pass before it moves on. A failing gate blocks; it is never skipped. |
 | **Backlog** | The shared task list. It lives on its own git branch, `hb/backlog`, and appears as the `backlog/` folder in your project. |
 | **Receipt** | A small record of one step in a task's life: a review, a decision, a claim, a run. A task's stage is worked out from its receipts. |
@@ -564,7 +564,7 @@ By default, every AI step of every workflow runs on the provider, model and effo
 - `claude-only` runs every AI step on `claude/opus`.
 - `openai-only` runs every AI step on `codex/gpt-6.1-sol`. It runs no step with the Claude plugins, so no step gets the policy at session start or the read guard; see [What guards a Codex step](#what-guards-a-codex-step) below.
 - `deepseek-only` runs every AI step on `claude/deepseek-flash`, DeepSeek V4.1 Flash; see **DeepSeek** below.
-- `mix` splits the default workflows: Codex `gpt-6.1-sol` for `harness-task` design-review and review, `harness-groom` grill-risk and grill-structure and `harness-adjudicate` propose, Claude `opus` for every other AI step.
+- `mix` splits the default workflows: Codex `gpt-6.1-sol` for `harness-task` review, `harness-groom` grill-risk and grill-structure and `harness-adjudicate` propose, Claude `opus` for every other AI step.
 
 The sets live in the builder's `model-sets/` folder, use the same syntax and get the same checks as the file. An error names the set instead of the file, for example `model set openai-only:2: default maps it to codex`. A set without an effort uses `archon.effort`, so loop steps keep their effort in any project. `mix` names the default workflows, so a project with other workflows gets a `no workflow` or `matches no AI node` error and writes its own file. A project's workflow-models.yaml wins over `modelSet`; `hb build` then prints `modelSet <name> ignored: workflow-models.yaml takes precedence` to stderr. `hb build` reports where the mapping came from as `modelSource`, `set:<name>` or `workflow-models.yaml`, and `release.json` (`archon.modelSource`) and the run record keep it, so runs can be compared per set. Changing the source gives the release a new content hash. `modelSet` is inherited from an `extends` profile, and `null` clears it.
 
@@ -574,7 +574,6 @@ The `mix` set (`model-sets/mix.yaml`):
 
 ```yaml
 default: claude/opus
-harness-task.design-review: codex/gpt-6.1-sol high
 harness-task.review: codex/gpt-6.1-sol high
 harness-groom.grill-risk: codex/gpt-6.1-sol high
 harness-groom.grill-structure: codex/gpt-6.1-sol medium
@@ -828,9 +827,7 @@ For harness-task reviews, `hb run` and `hb run --check` compare each review file
 
 Code adjudications recorded before the repair-evidence rule, without its rule indicator, are legacy: their accepted findings do not require repair evidence. New adjudications apply the rule even to older findings; the last counted disposition controls. Before the next activation, the coordinator must record all DONE task stages, compare them immediately after activation, and record the comparison and result in the task. If any task leaves DONE, stop the release and roll back.
 
-The plan ends with a `## Commit sequence` JSON fence listing numbered items with files, a one- or two-sentence change, and a proving test; design review checks that the first item is one small behavior, and the design gate validates the structure. The implementer starts at the first unfinished item and records its commit and passing test in `progress.md`; a partial checkpoint leaves it unfinished. The first empty try (HEAD unchanged from the run start or preceding try) receives a directive with commit 1’s files and change. This recovery is available once per run; a later empty try stops if neither criteria nor comparable checks improve. Invalid Git baselines or Git failures fail closed. Coordinator blocks and the configured retry limit take precedence.
-
-Before planning, `harness-task` records the claimed task identity, version and numbered acceptance criteria in provenance. The plan creates `criteria.json` from that snapshot, and the implementer maintains it with evidence for each implementation requirement and any pending coordinator verification, alongside `progress.md`. Verification-only criteria remain pending for the coordinator. Completion requires a valid checklist, a fresh `implement-status.json`, a task commit and passing configured checks. After each incomplete unblocked try, checks run and their results are saved. The first valid try establishes a baseline; later tries must change the tree in a descendant commit, meet a previously unmet criterion with evidence, or reduce failing commands across comparable check results; otherwise they stop. The implementer writes a fresh `implement-status.json` after each try with boolean `complete` and nonempty `remaining` strings prefixed `run:`, `coordinator:`, or `verify:`; a complete report may contain only `verify:` items. Coordinator decisions stop retries; the final diagnostic reports the stop or the configured `implementMaxTries` limit (default 5).
+Before implementation, `harness-task` records the claimed task identity, version and numbered acceptance criteria in provenance. The implementer works directly from the approved task and reports a fresh `implement-status.json` after each try, with `run:`, `coordinator:` or `verify:` items. External, historical and operator-only verification stays pending for delivery; unknown source work is not complete. A coordinator item stops without running checks. Completion requires a task commit and passing configured checks. The first empty try receives one recovery directive; later tries need a changed descendant commit or fewer failing comparable checks, otherwise they stop. The configured `implementMaxTries` defaults to 5.
 
 Task front matter accepts inline lists or indented block lists of scalar values. Plain scalars may continue on equally indented nonblank lines; `>` folds such lines with a trailing newline, and `>-` omits it. These multiline scalars reject blank or more-indented lines, comments, a colon followed by whitespace, and whitespace followed by `#`; other folded indicators are unsupported. Existing `|` and `|-` literal blocks remain supported. Serialization writes lists in block form and quotes scalar values as needed, preserving trailing newlines.
 

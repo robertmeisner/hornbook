@@ -36,7 +36,7 @@ const SHARED = [
 ];
 const REQUIRED = {
   implement: [...SHARED, 'null included', 'key is not null', 'in full', 'head', 'HEAD'],
-  fix: [...SHARED, '$ARTIFACTS_DIR/plan.md', '$ARTIFACTS_DIR/reviews/'],
+  fix: [...SHARED, '$ARTIFACTS_DIR/reviews/'],
 };
 const FORBIDDEN = {
   implement: ['run only the checks this step names', '--reuse'],
@@ -74,20 +74,23 @@ test('each required phrase is reported when it is removed from its prompt', () =
   }
 });
 
-test('plan and implement prompts specify criterion evidence and progress', () => {
+test('implement works from the approved task and distinguishes delivery verification', () => {
   const yaml = fs.readFileSync(YAML, 'utf8');
-  const plan = section(yaml, '  - id: plan', '  - id: design-review');
   const implement = nodes(yaml).implement;
-  for (const phrase of ['provenance.json', 'criteria.json', 'number and exact text', 'implementation_required', 'implementation_met (false)', 'evidence (empty string)', 'verify (empty string)', 'concrete design and check']) assert.ok(plan.includes(phrase), phrase);
-  for (const phrase of ['progress.md', 'criteria.json', 'check and result', 'coordinator-only verification', 'Commit checkpoints']) assert.ok(implement.includes(phrase), phrase);
+  for (const phrase of ['approved task', 'source requirements', 'External, historical and operator-only verification belongs to delivery', 'Do not assume an unknown source requirement is complete', 'coordinator block immediately']) assert.ok(implement.includes(phrase), phrase);
+  assert.doesNotMatch(yaml, /criteria.json|commit sequence|design-review|design-gate/);
 });
 
-test('planning and implementation prompts require a small evidenced commit sequence', () => {
+test('each task agent reads the named verified context as background', () => {
   const yaml = fs.readFileSync(YAML, 'utf8');
-  const plan = section(yaml, '  - id: plan', '  - id: design-review');
-  const review = section(yaml, '  - id: design-review', '  - id: design-gate');
-  const implement = nodes(yaml).implement;
-  for (const phrase of ['## Commit sequence', 'fenced JSON array', 'consecutive integer number', 'commit 1 covers one behaviour']) assert.ok(plan.includes(phrase), phrase);
-  assert.match(review, /Review the commit sequence/);
-  for (const phrase of ['first unfinished commit sequence item', 'proving test passes', 'partial checkpoint does not advance', 'coordinator blocks immediately']) assert.ok(implement.includes(phrase), phrase);
+  for (const [start, end] of [
+    ['  - id: implement', '  - id: implement-result'],
+    ['        - id: review', '        - id: save-review'],
+    ['        - id: fix\n', '        - id: fix-check'],
+  ]) {
+    const prompt = section(yaml, start, end);
+    assert.match(prompt, /task-context\.json/);
+    assert.match(prompt, /if it is unavailable, stop and report the missing context/);
+    assert.match(prompt, /canonical task controls scope, criteria and authority/);
+  }
 });

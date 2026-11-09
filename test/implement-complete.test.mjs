@@ -25,11 +25,11 @@ git('config', 'user.email', 'test@example.invalid');
 git('commit', '--allow-empty', '-qm', 'baseline');
 const baseline = git('rev-parse', 'HEAD');
 git('update-ref', 'refs/remotes/origin/main', baseline);
-git('commit', '--allow-empty', '-qm', 'work');
+fs.writeFileSync(path.join(repo, 'source.txt'), 'implemented');
+git('add', 'source.txt');
+git('commit', '-qm', 'work');
 const task = 'Backlog task DH-1 (version abcdef012345): Example\n\nAcceptance criteria:\n1. Works\n\nDefinition of done:\n1. Done';
 const provenance = (base = baseline) => ({ baseline: base, task, criteriaSnapshot: { id: 'DH-1', version: 'abcdef012345', criteria: [{ number: 1, text: 'Works' }] } });
-const criterion = { number: 1, text: 'Works', implementation_required: true, implementation_met: true, evidence: 'test passed', verify: '' };
-fs.writeFileSync(path.join(dir, 'criteria.json'), JSON.stringify([criterion]));
 fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify(provenance()));
 const config = (command) => fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify({ test: command }));
 config('node -e "process.exit(0)"');
@@ -158,48 +158,12 @@ test('failed completion gates count separately and a later fresh report can reco
   const second = JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8'));
   assert.equal(second.count, 1);
   assert.match(second.message, /checks gate/);
-  assert.doesNotMatch(second.message, /no commit, no newly met criterion and no fewer failing checks/);
+  assert.doesNotMatch(second.message, /no changed commit and no fewer failing checks/);
   config('node -e "process.exit(0)"');
   git('commit', '--allow-empty', '-qm', 'repair checks');
   write('{"complete":true,"remaining":[]}');
   assert.equal(run().status, 0);
   assert.equal(run('final').status, 0);
-});
-
-test('checklist must match provenance and carry implementation evidence', () => {
-  const cases = [
-    [[], /missing or extra/],
-    [[{ ...criterion, text: 'changed' }], /invalid criterion/],
-    [[{ ...criterion, evidence: '' }], /needs evidence/],
-    [[{ ...criterion, implementation_required: false }], /verification-only/],
-    [[{ ...criterion, implementation_met: 'true' }], /invalid criterion/],
-  ];
-  for (const [entries, expected] of cases) {
-    clear();
-    fs.writeFileSync(path.join(dir, 'criteria.json'), JSON.stringify(entries));
-    write('{"complete":true,"remaining":[]}');
-    assert.notEqual(run().status, 0);
-    assert.match(run('final').stderr, expected);
-  }
-  for (const entry of [
-    { ...criterion, verify: 'Windows integration' },
-    { ...criterion, implementation_required: false, implementation_met: false, evidence: '', verify: 'Windows integration' },
-  ]) {
-    clear();
-    fs.writeFileSync(path.join(dir, 'criteria.json'), JSON.stringify([entry]));
-    write('{"complete":true,"remaining":[]}');
-    assert.equal(run().status, 0);
-    assert.match(JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'))).message, /verify: criterion 1: Windows integration/);
-  }
-  fs.writeFileSync(path.join(dir, 'criteria.json'), JSON.stringify([criterion]));
-  clear();
-  const altered = provenance();
-  altered.criteriaSnapshot.criteria[0].text = 'altered';
-  fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify(altered));
-  write('{"complete":true,"remaining":[]}');
-  assert.notEqual(run().status, 0);
-  assert.match(run('final').stderr, /snapshot does not match/);
-  fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify(provenance()));
 });
 
 test('provenance captures only unambiguous task criteria', () => {
@@ -263,24 +227,37 @@ test('built workflow retains completion and repair instructions', async () => {
   assert.match(configuredYaml, /implement-complete "\$ARTIFACTS_DIR" final 7/);
 });
 
-test('design gate validates the final commit sequence independently', () => {
-  const invoke = () => spawnSync(process.execPath, [gate, 'commit-sequence', dir], { cwd: repo, encoding: 'utf8', windowsHide: true });
-  const item = { number: 1, files: ['src/a'], change: 'Add one behavior.', test: 'run test' };
-  const plan = (sequence) => fs.writeFileSync(path.join(dir, 'plan.md'), `# Plan\n\n## Commit sequence\n\n\`\`\`json\n${sequence}\n\`\`\`\n`);
+test('source completion with delivery verification pending needs no plan or model checklist', () => {
+  clear();
+  fs.rmSync(path.join(dir, 'criteria.json'), { force: true });
   fs.rmSync(path.join(dir, 'plan.md'), { force: true });
-  assert.notEqual(invoke().status, 0);
-  for (const invalid of ['{', '[]', JSON.stringify([{ ...item, number: 2 }]), JSON.stringify([{ ...item, files: [] }]), JSON.stringify([{ ...item, files: [' '] }]), JSON.stringify([{ ...item, change: 'One. Two. Three.' }]), JSON.stringify([{ ...item, test: '' }])]) {
-    plan(invalid);
-    assert.notEqual(invoke().status, 0, invalid);
-  }
-  plan(JSON.stringify([{ ...item, change: 'Update gate.mjs to validate plans.' }, { ...item, number: 2, change: 'Update src/a.test.mjs. Run the tests!' }]));
-  assert.equal(invoke().status, 0, 'periods in filenames do not end sentences');
-  plan(JSON.stringify([{ ...item, change: 'Update gate.mjs. Check it. Finish.' }]));
-  assert.notEqual(invoke().status, 0, 'three sentences remain invalid');
-  plan(JSON.stringify([item, { ...item, number: 2, change: 'Add another. Check it.' }]));
-  assert.equal(invoke().status, 0);
-  fs.appendFileSync(path.join(dir, 'plan.md'), 'extra\n');
-  assert.notEqual(invoke().status, 0);
+  write(JSON.stringify({ complete: true, remaining: ['verify: Windows integration'] }));
+  assert.equal(run().status, 0);
+  assert.equal(run('final').status, 0);
   const yaml = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
-  assert.match(yaml, /id: design-gate[\s\S]*?commit-sequence "\$ARTIFACTS_DIR"/);
+  assert.match(yaml, /id: implement\s+depends_on: \[provenance\]/);
+  assert.match(yaml, /id: review-cycle\s+depends_on: \[verify\]/);
+  assert.doesNotMatch(yaml, /id: (plan|design-review|design-gate)\b/);
+});
+test('a completed rerun can use its existing batch commit without an empty-try repair', () => {
+  clear();
+  const head = git('rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify({ ...provenance(head), task: task + '\nBatch baseline: ' + baseline }));
+  write(JSON.stringify({ complete: true, remaining: ['verify: Windows integration'] }));
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(run('final').status, 0);
+  fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify(provenance()));
+});
+
+test('a coordinator block does not run configured checks', () => {
+  clear();
+  const marker = path.join(dir, 'block-check-ran');
+  fs.rmSync(marker, { force: true });
+  config(`node -e "require('fs').writeFileSync('${marker}', 'ran')"`);
+  write(JSON.stringify({ complete: false, remaining: ['coordinator: resolve scope'] }));
+  assert.equal(run().status, 0);
+  assert.notEqual(run('final').status, 0);
+  assert.equal(fs.existsSync(marker), false);
+  config('node -e "process.exit(0)"');
 });

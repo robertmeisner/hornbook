@@ -222,6 +222,12 @@ test('provenance captures only unambiguous task criteria', () => {
   fs.writeFileSync(file, bytes);
   assert.equal(invoke(packet).status, 0);
   assert.equal(fs.readFileSync(path.join(dir, 'task-context.json'), 'utf8'), bytes);
+  const reviewEnv = { ...process.env, WORKFLOW_ID: 'run', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run', path: 'review-head-r1' }) };
+  const transition = (command, env = process.env) => spawnSync(process.execPath, [gate, command, dir, '1'], { cwd: repo, env, encoding: 'utf8', windowsHide: true });
+  assert.equal(transition('head', reviewEnv).status, 0);
+  fs.writeFileSync(path.join(dir, 'task-context.json'), 'changed after provenance');
+  assert.match(transition('fix-route').stderr, /task context artifact: digest mismatch/);
+  fs.writeFileSync(path.join(dir, 'task-context.json'), bytes);
   fs.writeFileSync(file, 'tampered');
   assert.match(invoke(packet).stderr, /task context digest mismatch/);
   fs.unlinkSync(file);

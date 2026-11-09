@@ -247,7 +247,7 @@ async function checks(outDir, step = null, flag) {
   stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));
   if (!list.length) die('set checks in harness.json');
-  if (results.some((r) => r.exitCode === null) || (step !== 'post-fix' && results.some((r) => r.exitCode !== 0))) process.exit(1);
+  if (results.some((r) => !Number.isInteger(r.exitCode)) || (step !== 'post-fix' && results.some((r) => r.exitCode !== 0))) process.exit(1);
 }
 
 // The rule an honest build follows; the three violation messages below carry it.
@@ -491,6 +491,8 @@ function postFix(outDir, n) {
     config = readJson(`${SHARED}/checks.json`);
     release = readJson(`${SHARED}/identity.json`).release;
   } catch (e) { die(`post-fix ${n}: missing or malformed evidence: ${e.message}`); }
+  const problem = receiptProblem(fix, n, { strings: ['reviewed', 'head', 'tree'] });
+  if (problem || !commitOf(fix.head) || git('rev-parse', `${fix.head}^{tree}`).stdout.trim() !== fix.tree) die(`post-fix ${n}: invalid fix receipt`);
   const list = Object.entries(config);
   const key = release && fix.tree ? sha256(JSON.stringify([fix.tree, config, release])).slice(0, 32) : null;
   if (!key || !list.length || !Array.isArray(entries) || entries.length !== list.length ||
@@ -555,8 +557,12 @@ function roundsOk(outDir) {
     if (!review) failRound(n, null, `review-heads/${page(n)}.json has no reviews/${page(n)}.json`);
     if (captured.head !== review.head || captured.tree !== review.tree) failRound(n, review, `review-heads/${page(n)}.json does not match reviews/${page(n)}.json`);
     const needsFix = review.verdict === 'changes' || (n > 1 && postFix(outDir, n - 1) === false);
+    if (n > 1) {
+      const prior = read('fixes', n - 1, { strings: ['reviewed', 'head', 'tree'] }, review, (d) => d);
+      if (prior.head !== review.head || prior.tree !== review.tree) failRound(n, review, `review ${n} does not match the previous fix`);
+    }
     if (!needsFix && !nums('fixes').includes(n)) continue;
-    if (!nums('fixes').includes(n)) failRound(n, review, `review ${n} requires a fix but fixes/${page(n)}.json is missing`);
+    if (!nums('fixes').includes(n)) failRound(n, review, `review ${n} ${review.verdict === 'changes' ? 'says changes' : 'requires a fix'} but fixes/${page(n)}.json is missing`);
     const fix = read('fixes', n, { strings: ['reviewed', 'head', 'tree'] }, review, (d) => d);
     if (fix.reviewed !== review.head) failRound(n, review, `fixes/${page(n)}.json was made from ${fix.reviewed}, not review head ${review.head}`);
     if (fix.head === fix.reviewed && !(Array.isArray(fix.declined) && fix.declined.length)) failRound(n, review, `fixes/${page(n)}.json did not move HEAD from ${fix.reviewed}`);
@@ -573,7 +579,11 @@ function approved(outDir) {
   const r = readJson(path.join(dir, last));
   const now = git('rev-parse', 'HEAD').stdout.trim();
   if (r.verdict !== 'approve' || r.head !== now) process.exit(1);
-  if (r.n > 1 && postFix(outDir, r.n - 1) !== true) process.exit(1);
+  if (r.n > 1) {
+    if (postFix(outDir, r.n - 1) !== true) process.exit(1);
+    const fix = readJson(roundFile(outDir, 'fixes', r.n - 1));
+    if (fix.head !== now || fix.tree !== r.tree || git('status', '--porcelain').stdout.trim()) process.exit(1);
+  }
   console.log(`review ${r.n} approved ${now}`);
 }
 

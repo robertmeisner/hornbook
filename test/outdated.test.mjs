@@ -442,6 +442,25 @@ test('AC 10: a stale cache starts one detached refresh; fresh cache, live lock, 
   assert.equal(spawned.length, 2);
 });
 
+test('AC 10: hb doctor starts the real detached refresh, which writes its entry and removes its lock', async () => {
+  // A non-GitHub source is cached as unknown without a lookup, so the child reaches no network while still proving
+  // the whole path: hb doctor, the trigger, the detached child with the project as its cwd, the lock and its release.
+  const store = storeOf('ac10-e2e');
+  const source = { type: 'git', url: 'https://gitlab.com/team/repo', constraint: '1.0.0' };
+  const p = project({ remote: { kind: 'skills', source } });
+  const env = { ...envOf(store), PATH: gitBin, ARCHON_HOME: path.join(TEST_TMP, 'archon-e2e') };
+  const run = spawnSync(process.execPath, [CLI, 'doctor', '--project', p], { encoding: 'utf8', env, windowsHide: true, cwd: TEST_TMP });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /^outdated: no pinned component could be checked/m);
+  const file = entryOf(store, source);
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline && (!fs.existsSync(file) || fs.existsSync(lockOf(store)))) await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(fs.existsSync(file), true, 'the detached refresh wrote its entry');
+  assert.equal(fs.existsSync(lockOf(store)), false, 'the refresh removed its lock');
+  const entry = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual([entry.result.state, entry.result.reason], ['unknown', 'not checked: gitlab.com is not GitHub']);
+});
+
 test('AC 10: the refresh holds one lock, removes it, and takes over a stale one', async () => {
   const { lookups, calls } = fakes({ refs: { [URL_TAGGED]: refsTagged }, heads: { [URL_TAGGED]: second } });
   const p = project({ up: gitComponent('fake/tagged', { constraint: '1.0.0' }) });

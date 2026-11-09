@@ -616,6 +616,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         ended ??= endTree(child).then(() => {
           if (stop) {
             stop.id = runId ?? own();
+            if (!runId && stop.id && prep.deliveryLaunch) appendRunsLine(project, { run: stop.id, workflow, deliveryLaunch: prep.deliveryLaunch });
             if (stop.id) stop.status = cancel(stop.id);
           } else if (limited) cancelStopped();
           finish();

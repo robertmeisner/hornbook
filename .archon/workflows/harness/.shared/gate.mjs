@@ -247,7 +247,7 @@ async function checks(outDir, step = null, flag) {
   stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));
   if (!list.length) die('set checks in harness.json');
-  if (results.some((r) => r.exitCode !== 0)) process.exit(1);
+  if (results.some((r) => !Number.isInteger(r.exitCode)) || (step !== 'post-fix' && results.some((r) => r.exitCode !== 0))) process.exit(1);
 }
 
 // The rule an honest build follows; the three violation messages below carry it.
@@ -337,12 +337,36 @@ function commits(outDir) {
   console.log(`${count} commit(s) since the run started at ${short}`);
 }
 
+function taskCriteria(task) {
+  if (typeof task !== 'string') throw new Error('missing claimed task');
+  const identities = [...task.matchAll(/^Backlog task ([A-Za-z][A-Za-z0-9_-]*-\d+) \(version ([0-9a-f]{12})\): .+$/gm)];
+  const sections = [...task.matchAll(/^Acceptance criteria:\n([\s\S]*?)(?=\n\nDefinition of done:\n)/gm)];
+  if ((task.match(/^Backlog task /gm) ?? []).length !== 1 || (task.match(/^Acceptance criteria:$/gm) ?? []).length !== 1 || (task.match(/^Definition of done:$/gm) ?? []).length !== 1 || identities.length !== 1 || sections.length !== 1) throw new Error('missing or ambiguous task identity, version or criteria');
+  const lines = sections[0][1].split('\n');
+  const criteria = [];
+  for (const line of lines) {
+    const match = line.match(/^(\d+)\. (\S.*)$/);
+    if (match) {
+      if (Number(match[1]) !== criteria.length + 1) throw new Error('invalid or ambiguous numbered criteria');
+      criteria.push({ number: Number(match[1]), text: match[2] });
+    } else if (criteria.length && !/^\d+[.)]/.test(line)) criteria.at(-1).text += `\n${line}`;
+    else throw new Error('invalid or ambiguous numbered criteria');
+  }
+  if (!criteria.length) throw new Error('missing criteria');
+  return { id: identities[0][1], version: identities[0][2], criteria };
+}
+
 function provenance(outDir, runId, workflow, task) {
   const git = (...a) => spawnHidden('git', a, { encoding: 'utf8' }).stdout.trim();
   const identity = readJson(`${SHARED}/identity.json`);
   const active = readJson('.harness/active.json');
   if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
+  let snapshot;
+  if (workflow === 'harness-task') {
+    try { snapshot = taskCriteria(task); } catch (e) { die(e.message); }
+  }
   const record = {
+    ...(snapshot && { criteriaSnapshot: snapshot }),
     run: runId, workflow, task, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
     release: identity.release, lockFingerprint: identity.lockFingerprint, builder: active.builder,
     workflowDigest: hashFile(path.join('.archon/workflows/harness', workflow, `${workflow}.yaml`)),
@@ -457,7 +481,7 @@ function fixed(outDir, raw) {
   if (!fs.existsSync(reviewFile)) die(`round: review ${n} is not saved`);
   let review;
   try { review = readJson(reviewFile); } catch (e) { die(`round: reviews/${page(n)}.json is not readable: ${e.message}`); }
-  const problem = receiptProblem(review, n, { verdict: ['changes'], findings: true });
+  const problem = receiptProblem(review, n, { verdict: ['approve', 'changes'], findings: true });
   if (problem) die(`round: reviews/${page(n)}.json ${problem}`);
   if (!commitOf(review.head)) die(`round: reviews/${page(n)}.json head ${review.head} is not a commit`);
   const now = git('rev-parse', 'HEAD').stdout.trim();
@@ -477,6 +501,50 @@ function fixed(outDir, raw) {
   }
   writeJson(receipt, { n, reviewed: review.head, head: now, tree: git('rev-parse', 'HEAD^{tree}').stdout.trim() });
   console.log(`round ${n}: fix moved HEAD from ${review.head} to ${now}`);
+}
+
+// A fix's evidence must describe the committed tree and the current checks and release.
+function postFix(outDir, n) {
+  const fixFile = roundFile(outDir, 'fixes', n);
+  if (!fs.existsSync(fixFile)) return null;
+  let fix, entries, config, release;
+  const dir = path.join(outDir, 'post-fix', String(n));
+  try {
+    fix = readJson(fixFile);
+    entries = readJson(path.join(dir, 'checks.json'));
+    config = readJson(`${SHARED}/checks.json`);
+    release = readJson(`${SHARED}/identity.json`).release;
+  } catch (e) { die(`post-fix ${n}: missing or malformed evidence: ${e.message}`); }
+  const problem = receiptProblem(fix, n, { strings: ['reviewed', 'head', 'tree'] });
+  if (problem || !commitOf(fix.head) || git('rev-parse', `${fix.head}^{tree}`).stdout.trim() !== fix.tree) die(`post-fix ${n}: invalid fix receipt`);
+  const list = Object.entries(config);
+  const key = release && fix.tree ? sha256(JSON.stringify([fix.tree, config, release])).slice(0, 32) : null;
+  if (!key || !list.length || !Array.isArray(entries) || entries.length !== list.length ||
+      entries.some((r, i) => !r || r.name !== list[i][0] || r.command !== list[i][1] ||
+        r.head !== fix.head || r.tree !== fix.tree || r.key !== key || !Number.isInteger(r.exitCode) ||
+        r.log !== path.join(dir, `check-${r.name}.log`) || !fs.existsSync(r.log))) {
+    die(`post-fix ${n}: invalid check evidence`);
+  }
+  return entries.every((r) => r.exitCode === 0);
+}
+
+async function postFixChecks(outDir, raw) {
+  const n = roundCall('fix-check', raw);
+  const fix = readJson(roundFile(outDir, 'fixes', n));
+  const now = git('rev-parse', 'HEAD').stdout.trim();
+  const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
+  if (fix.head !== now || fix.tree !== tree || git('status', '--porcelain').stdout.trim()) die(`post-fix ${n}: fix tree is not clean and current`);
+  const dir = path.join(outDir, 'post-fix', String(n));
+  fs.mkdirSync(dir, { recursive: true });
+  await checks(dir, 'post-fix');
+  postFix(outDir, n);
+}
+
+function fixRoute(outDir, raw) {
+  const n = Number(raw);
+  const review = readJson(roundFile(outDir, 'reviews', n));
+  const previous = n > 1 ? postFix(outDir, n - 1) : null;
+  console.log(review.verdict === 'changes' || previous === false ? 'fix' : 'skip');
 }
 
 // Every round's evidence must agree, and a fix must have moved HEAD; an unreadable or malformed file fails closed.
@@ -512,12 +580,18 @@ function roundsOk(outDir) {
     if (!captured) failRound(n, review, `reviews/${page(n)}.json has no review-heads/${page(n)}.json`);
     if (!review) failRound(n, null, `review-heads/${page(n)}.json has no reviews/${page(n)}.json`);
     if (captured.head !== review.head || captured.tree !== review.tree) failRound(n, review, `review-heads/${page(n)}.json does not match reviews/${page(n)}.json`);
-    if (review.verdict !== 'changes') continue;
-    if (!nums('fixes').includes(n)) failRound(n, review, `review ${n} says changes but fixes/${page(n)}.json is missing`);
+    const needsFix = review.verdict === 'changes' || (n > 1 && postFix(outDir, n - 1) === false);
+    if (n > 1) {
+      const prior = read('fixes', n - 1, { strings: ['reviewed', 'head', 'tree'] }, review, (d) => d);
+      if (prior.head !== review.head || prior.tree !== review.tree) failRound(n, review, `review ${n} does not match the previous fix`);
+    }
+    if (!needsFix && !nums('fixes').includes(n)) continue;
+    if (!nums('fixes').includes(n)) failRound(n, review, `review ${n} ${review.verdict === 'changes' ? 'says changes' : 'requires a fix'} but fixes/${page(n)}.json is missing`);
     const fix = read('fixes', n, { strings: ['reviewed', 'head', 'tree'] }, review, (d) => d);
     if (fix.reviewed !== review.head) failRound(n, review, `fixes/${page(n)}.json was made from ${fix.reviewed}, not review head ${review.head}`);
     if (fix.head === fix.reviewed && !(Array.isArray(fix.declined) && fix.declined.length)) failRound(n, review, `fixes/${page(n)}.json did not move HEAD from ${fix.reviewed}`);
     if (n === latest && fix.head !== now) failRound(n, review, `fixes/${page(n)}.json head ${fix.head} is not the current HEAD ${now}`);
+    postFix(outDir, n);
   }
 }
 
@@ -529,6 +603,11 @@ function approved(outDir) {
   const r = readJson(path.join(dir, last));
   const now = git('rev-parse', 'HEAD').stdout.trim();
   if (r.verdict !== 'approve' || r.head !== now) process.exit(1);
+  if (r.n > 1) {
+    if (postFix(outDir, r.n - 1) !== true) process.exit(1);
+    const fix = readJson(roundFile(outDir, 'fixes', r.n - 1));
+    if (fix.head !== now || fix.tree !== r.tree || git('status', '--porcelain').stdout.trim()) process.exit(1);
+  }
   console.log(`review ${r.n} approved ${now}`);
 }
 
@@ -844,17 +923,54 @@ async function jevAdjudicate(outDir) {
   try { await jevStep(outDir); } finally { release(); }
 }
 
+function checklist(outDir) {
+  const provenance = readJson(path.join(outDir, 'provenance.json'));
+  const snapshot = taskCriteria(provenance.task);
+  if (JSON.stringify(snapshot) !== JSON.stringify(provenance.criteriaSnapshot)) throw new Error('provenance criteria snapshot does not match task');
+  const entries = readJson(path.join(outDir, 'criteria.json'));
+  if (!Array.isArray(entries) || entries.length !== snapshot.criteria.length) throw new Error('criteria.json has missing or extra entries');
+  const met = [], pending = [], verify = [];
+  for (const expected of snapshot.criteria) {
+    const matches = entries.filter((x) => x?.number === expected.number);
+    if (matches.length !== 1) throw new Error(`criterion ${expected.number} missing or duplicated`);
+    const e = matches[0];
+    if (Object.keys(e).sort().join(',') !== 'evidence,implementation_met,implementation_required,number,text,verify' || e.text !== expected.text || typeof e.implementation_required !== 'boolean' || typeof e.implementation_met !== 'boolean' || typeof e.evidence !== 'string' || typeof e.verify !== 'string') throw new Error(`invalid criterion ${expected.number}`);
+    if (!e.implementation_required) {
+      if (e.implementation_met || e.evidence !== '' || !e.verify.trim()) throw new Error(`invalid verification-only criterion ${expected.number}`);
+    } else if (e.implementation_met) {
+      if (!e.evidence.trim()) throw new Error(`criterion ${expected.number} needs evidence`);
+      met.push(e.number);
+    } else {
+      if (e.evidence.trim()) throw new Error(`unmet criterion ${expected.number} has evidence`);
+      pending.push(e.number);
+    }
+    if (e.verify.trim()) verify.push(`verify: criterion ${e.number}: ${e.verify.trim()}`);
+  }
+  return { met, pending, verify, numbers: snapshot.criteria.map((e) => e.number) };
+}
+
+function comparable(results, head) {
+  if (!Array.isArray(results) || !results.length || !head) return null;
+  const names = new Set();
+  for (const r of results) {
+    if (!r || typeof r.name !== 'string' || !r.name || names.has(r.name) || typeof r.command !== 'string' || !r.command || !Number.isInteger(r.exitCode) || typeof r.key !== 'string' || !r.key || r.head !== head || r.timedOut) return null;
+    names.add(r.name);
+  }
+  return results.map(({ name, command }) => [name, command]).sort((a, b) => a[0].localeCompare(b[0]));
+}
+
 async function implementComplete(outDir, final = false, maxTries = '5') {
   const file = path.join(outDir, 'implement-status.json');
   const saved = path.join(outDir, 'implement-diagnostic.json');
+  const progressFile = path.join(outDir, 'implement-progress.json');
   if (final) {
     const result = diagnostic(outDir);
     if (!result.ok) die(result.blocked ? result.message : `implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`);
     return;
   }
-  const previous = diagnostic(outDir);
+  const prior = diagnostic(outDir);
   writeJson(saved, { ok: false, message: 'implement report is being evaluated' });
-  let status, error;
+  let status, error, current, previous;
   try { status = readJson(file); } catch { error = 'missing or invalid implement-status.json'; }
   finally { fs.rmSync(file, { force: true }); }
   if (!error && (!status || typeof status.complete !== 'boolean' || !Array.isArray(status.remaining)
@@ -862,28 +978,49 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
       || (status.complete && status.remaining.some((x) => !/^\s*verify:/i.test(x)))
       || (!status.complete && !status.remaining.some((x) => !/^\s*verify:/i.test(x))))) error = 'invalid or contradictory implement-status.json';
   const reported = Array.isArray(status?.remaining) ? status.remaining.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()) : [];
+  const decisions = reported.filter((x) => /^coordinator:\s*\S/i.test(x));
   const items = error ? [`run: ${error}`, ...reported] : reported.filter((x) => !/^verify:/i.test(x));
-  const decisions = items.filter((x) => /^coordinator:\s*\S/i.test(x));
-  if (!error && status.complete) {
-    // Permit the existing batch-baseline check to inspect a valid complete report.
-    writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running' });
-    for (const gate of ['commits', 'checks']) {
-      const args = [process.argv[1], gate, outDir, ...(gate === 'checks' ? ['implement'] : [])];
-      const result = spawnHidden(process.execPath, args, { encoding: 'utf8' });
-      if (result.status !== 0) items.push(`run: ${gate} gate: ${`${result.stdout ?? ''}${result.stderr ?? ''}`.trim() || 'process failed'}`);
+  if (!decisions.length) {
+    try { current = checklist(outDir); } catch (e) { items.push(`run: repair checklist or provenance: ${e.message}`); }
+    if (current?.pending.length) items.push(`run: unmet criteria ${current.pending.join(', ')}`);
+    if (!fs.existsSync(progressFile) && prior.hasProgress) {
+      items.push('run: repair missing previous progress snapshot');
+      current = null;
+    }
+    if (fs.existsSync(progressFile)) {
+      try {
+        previous = readJson(progressFile);
+        if (!previous || !Array.isArray(previous.met) || !previous.met.every((n) => Number.isInteger(n) && n > 0 && (!current || current.numbers.includes(n))) || new Set(previous.met).size !== previous.met.length || !Array.isArray(previous.checks) || !previous.checks.every((r) => r && typeof r.name === 'string' && typeof r.command === 'string' && (r.exitCode === null || Number.isInteger(r.exitCode)) && (r.key === null || typeof r.key === 'string') && (r.head === null || typeof r.head === 'string')) || typeof previous.head !== 'string' || !previous.head) throw new Error('invalid snapshot');
+      } catch { items.push('run: repair invalid previous progress snapshot'); current = null; }
+    }
+    if (!error && status.complete) writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running' });
+    if (!error && status.complete) {
+      const result = spawnHidden(process.execPath, [process.argv[1], 'commits', outDir], { encoding: 'utf8' });
+      if (result.status !== 0) items.push(`run: commits gate: ${(result.stdout + result.stderr).trim() || 'process failed'}`);
+    }
+    fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
+    const result = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'implement'], { encoding: 'utf8' });
+    if (result.status !== 0) items.push(`run: checks gate: ${(result.stdout + result.stderr).trim() || 'process failed'}`);
+    const headResult = git('rev-parse', 'HEAD');
+    const head = headResult.status === 0 ? headResult.stdout.trim() : null;
+    let checkResults = [];
+    try { checkResults = readJson(path.join(outDir, 'checks.json')); } catch {}
+    if (current && !error) {
+      const shape = comparable(checkResults, head);
+      if (previous && items.length) {
+        const previousShape = comparable(previous.checks, previous.head);
+        const criterionProgress = current.met.some((n) => !previous.met.includes(n));
+        const checkProgress = shape && previousShape && JSON.stringify(shape) === JSON.stringify(previousShape) && checkResults.filter((r) => r.exitCode !== 0).length < previous.checks.filter((r) => r.exitCode !== 0).length;
+        if (!criterionProgress && !checkProgress) decisions.push('no criterion or comparable checks progress since the preceding try');
+      }
+      writeJson(progressFile, { met: current.met, checks: checkResults, head });
     }
   }
-  const headResult = git('rev-parse', 'HEAD');
-  const head = headResult.status === 0 ? headResult.stdout.trim() : null;
-  const ordered = [...decisions, ...items.filter((x) => !decisions.includes(x)), ...reported.filter((x) => /^verify:/i.test(x) && !items.includes(x))];
-  let rule = decisions.length ? 'coordinator-owned work stops retries' : '';
-  if (!rule && items.length && previous.head !== undefined) {
-    if (!head || head === previous.head) rule = 'no new commit since the preceding try';
-    // a try that commits is progress, even when its remaining items are reworded rather than fewer (DH-294, 2026-11-08)
-  }
+  const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x)), ...(current?.verify ?? [])];
+  const rule = decisions.length ? (decisions[0].startsWith('no criterion') ? decisions[0] : 'coordinator-owned work stops retries') : '';
   const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
-  const ok = !error && status.complete && !items.length;
-  writeJson(saved, { ok, blocked: !!rule, message, head, count: items.length });
+  const ok = !error && status.complete && !items.length && !rule;
+  writeJson(saved, { ok, blocked: !!rule, message, count: items.length, hasProgress: fs.existsSync(progressFile) || !!prior.hasProgress });
   if (rule) return console.log(message);
   if (!ok) die(message);
 }
@@ -900,6 +1037,8 @@ else if (cmd === 'integrate-candidate') integrateCandidate(args.join(' '));
 else if (cmd === 'head') head(...args);
 else if (cmd === 'save-review') saveReview(...args);
 else if (cmd === 'fixed') fixed(...args);
+else if (cmd === 'post-fix') await postFixChecks(...args);
+else if (cmd === 'fix-route') fixRoute(...args);
 else if (cmd === 'rounds-ok') roundsOk(...args);
 else if (cmd === 'approved') approved(...args);
 else if (cmd === 'load-task') await loadTask(args[0], args.slice(1).join(' '));

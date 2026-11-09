@@ -197,9 +197,9 @@ function workflowProblems(source, gateSource = fs.readFileSync(path.join(root, '
   if (lastLine(sourceFix ?? '') !== FIX_LAST('$review')) problems.push('fix: the source block does not end with $review.output.findings');
   const implement = block(text, 'implement');
   need('implement', implement, 'gate.mjs implement-complete "$ARTIFACTS_DIR"');
-  need('implement', gateSource, "...(gate === 'checks' ? ['implement'] : [])");
+  need('implement', gateSource, "[process.argv[1], 'checks', outDir, 'implement']");
   need('implement', implement, NO_MERGE);
-  if (gateSource.includes("...(gate === 'checks' ? ['implement', '--reuse'] : [])")) problems.push('implement: the stop check must not reuse');
+  if (gateSource.includes("[process.argv[1], 'checks', outDir, 'implement', '--reuse']")) problems.push('implement: the stop check must not reuse');
   need('verify', block(text, 'verify'), COMMITS);
   need('verify', block(text, 'verify'), 'gate.mjs checks "$ARTIFACTS_DIR" verify --reuse');
   need('final-gate', block(text, 'final-gate'), COMMITS);
@@ -220,7 +220,7 @@ test('harness-task: the stop check always runs, verify and final-gate reuse, rev
   assert.ok(workflowProblems(noFixLiteral).length >= 3);
   assert.ok(workflowProblems(noFixLiteral).every((p) => /^fix-r\d: /.test(p)));
   const gateSource = fs.readFileSync(path.join(root, 'components/workflows/.shared/gate.mjs'), 'utf8');
-  const reusingStop = gateSource.replace("['implement']", "['implement', '--reuse']");
+  const reusingStop = gateSource.replace("[process.argv[1], 'checks', outDir, 'implement']", "[process.argv[1], 'checks', outDir, 'implement', '--reuse']");
   assert.notEqual(reusingStop, gateSource);
   assert.ok(workflowProblems(src, reusingStop).includes('implement: the stop check must not reuse'));
 });

@@ -162,6 +162,8 @@ hb uninstall
 
 `hb guide` prints the agent guide of the active release: its map of this installation (release, components, workflows, checks, commands and roles), the route for improving the harness, and the recovery steps for a refused gate or a blocked run. Every build also ships that guide as the generated `hb-guide` skill for Claude Code and Codex, so agents load it before they work. `hb guide` exits 1 and names the missing step when no release is active or the release has no guide.
 
+If skill discovery omits `hb-guide`, read its installed path relative to the project root: Claude Code uses `.claude/skills/hb-guide/SKILL.md` and Codex uses `.agents/skills/hb-guide/SKILL.md`. A workflow node that cannot read its applicable guide reports the missing path as friction to its coordinator without starting a workflow or silently skipping it.
+
 Every workflow run leaves a branch and a worktree behind. To see what can go, and then remove it:
 
 ```bash

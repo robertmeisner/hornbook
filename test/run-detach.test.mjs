@@ -131,6 +131,17 @@ ${fs.readFileSync(log, 'utf8')}`);
     assert.equal(supervisionOf(p, UUID).state, 'supervised');
   });
 
+  test('a forward wall clock jump does not end confirmation early', async () => {
+    const now = Date.now;
+    const pending = launch();
+    Date.now = () => now() + 120000;
+    let r;
+    try { r = await pending; } finally { Date.now = now; }
+    started.push(r.supervisorPid);
+    assert.ok(r.started, JSON.stringify(r));
+    assert.equal(r.started.run, UUID);
+  });
+
   test('a launch Archon exits without naming a run fails with the reason, the log and no retry', async () => {
     flag('print.none', 'run.completes');
     const r = await launch();

@@ -90,17 +90,17 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     supervisorPid: child.pid,
   });
   // The deadline bounds every wait and read: none starts after it, and none runs past it.
-  const deadline = Date.now() + timing.confirmMs;
+  const deadline = performance.now() + timing.confirmMs;
   let line;
   for (;;) {
     line = launchLine(project, (r) => r.launch === launch);
     if (line) break;
     if (exit) return fail('Archon exited before naming a run');
-    if (Date.now() >= deadline) return fail('no confirmation within 60 seconds');
-    await sleep(Math.min(timing.pollMs, Math.max(0, deadline - Date.now())));
+    if (performance.now() >= deadline) return fail('no confirmation within 60 seconds');
+    await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
   }
   for (;;) {
-    const remaining = deadline - Date.now();
+    const remaining = deadline - performance.now();
     if (remaining <= 0) return fail(`no confirmation within 60 seconds: run ${line.run} was named but its status was not read in time`, line.run);
     const detail = archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], Math.min(timing.readMs, remaining), prep.plain);
     if (detail) {
@@ -110,7 +110,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
       if (prep.launch) settleLaunch(project, prep.launch, line.run);
       return { started: { run: line.run, workflow, status: detail.status, launch, log, wait: `hb run --wait ${line.run} --as ${opts.actor ?? '<you>'}` }, supervisorPid: child.pid };
     }
-    await sleep(Math.min(1000, Math.max(0, deadline - Date.now())));
+    await sleep(Math.min(1000, Math.max(0, deadline - performance.now())));
   }
 }
 

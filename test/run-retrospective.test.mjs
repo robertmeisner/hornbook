@@ -15,6 +15,8 @@ import { hashFile, treeHash, writeJson } from '../src/util.mjs';
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const RUN = '0a1b2c3d-0000-4000-8000-000000000001';
 const MIN = 60_000;
+const WORKFLOW_SURFACE = '.archon/workflows/harness/harness-task/harness-task.yaml';
+const LEGACY_WORKFLOW = path.resolve('test/fixtures/legacy-review-workflow.yaml');
 const platform = `${process.platform}-${process.arch}`;
 const exe = path.basename(process.execPath);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
@@ -36,6 +38,9 @@ function project(root, improvement, stub, legacy = false) {
   const dir = path.join(p, '.harness/releases/rel-1');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'marker.txt'), 'x\n');
+  const workflow = path.join(dir, 'archon/harness/harness-task/harness-task.yaml');
+  fs.mkdirSync(path.dirname(workflow), { recursive: true });
+  fs.copyFileSync(LEGACY_WORKFLOW, workflow);
   // As build writes them: the hashed settings file carries the setting that release.json repeats, and the hash covers it.
   // A legacy release is one an earlier build wrote: the Jev marker, no settings file, and no improvement or jev field in release.json.
   if (legacy) writeJson(path.join(dir, 'archon/harness/.shared/jev.json'), { enabled: true });
@@ -47,7 +52,7 @@ function project(root, improvement, stub, legacy = false) {
   writeJson(path.join(p, '.harness/active.json'), { release: 'rel-1', history: [] });
   // An installed release whose content no longer matches its hash: a run that names it cannot be verified against it.
   writeJson(path.join(p, '.harness/releases/rel-tampered/release.json'), { id: 'rel-tampered', content: 'not the content hash', gates: {}, jev: false });
-  writeJson(path.join(p, '.harness/ledger.json'), { release: 'rel-1', files: {}, preexisting: {}, reused: {} });
+  writeJson(path.join(p, '.harness/ledger.json'), { release: 'rel-1', files: { [WORKFLOW_SURFACE]: hashFile(LEGACY_WORKFLOW) }, preexisting: {}, reused: {} });
   fs.mkdirSync(path.join(p, '.harness/bin'), { recursive: true });
   fs.writeFileSync(path.join(p, '.harness/bin/task.mjs'), TASK_STUB);
   writeJson(path.join(p, '.harness/stub.json'), stub);
@@ -94,7 +99,7 @@ const baseRepos = {};
 function baselineRepo(legacy = false) {
   if (baseRepos[legacy]) return baseRepos[legacy];
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-base-'));
-  const files = {};
+  const files = { [WORKFLOW_SURFACE]: hashFile(LEGACY_WORKFLOW) };
   if (legacy) {
     writeJson(path.join(dir, 'marker.json'), { enabled: true });
     files['.archon/workflows/harness/.shared/jev.json'] = hashFile(path.join(dir, 'marker.json'));
@@ -117,7 +122,8 @@ function stage({ improvement, stub = { improvement: { filed: true, task: 'DH-9' 
   const baseline = base.commit;
   if (projectSetting) writeJson(path.join(p, 'harness.json'), { name: 'p', version: '1.0.0', improvement: projectSetting });
   const wt = path.join(root, 'wt');
-  fs.mkdirSync(wt);
+  fs.mkdirSync(path.join(wt, path.dirname(WORKFLOW_SURFACE)), { recursive: true });
+  fs.copyFileSync(LEGACY_WORKFLOW, path.join(wt, WORKFLOW_SURFACE));
   const artifacts = path.join(root, 'artifacts/runs', RUN);
   fs.mkdirSync(artifacts, { recursive: true });
   writeJson(path.join(artifacts, 'provenance.json'), { run: RUN, workflow, task: 'DH-1', release, baseline });

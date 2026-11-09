@@ -45,6 +45,7 @@ nodes:
       verdict=$design-review.output.verdict
       test -n "$verdict"
       test "$verdict" != reject
+      node .archon/workflows/harness/.shared/gate.mjs commit-sequence "$ARTIFACTS_DIR"
 
   - id: implement
     depends_on: [design-gate]

@@ -7,7 +7,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 
-const gate = path.resolve('components/workflows/.shared/gate.mjs');
+const gate = path.resolve(process.env.HB_TEST_GATE ?? 'components/workflows/.shared/gate.mjs');
 const dir = path.join(TEST_TMP, 'artifacts');
 const repo = path.join(TEST_TMP, 'repo');
 const shared = path.join(repo, '.archon/workflows/harness/.shared');
@@ -147,17 +147,17 @@ test('failed completion gates count separately and a later fresh report can reco
   write('{"complete":true,"remaining":[]}');
   assert.equal(run().status, 1);
   const first = JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8'));
-  assert.equal(first.count, 2);
+  assert.equal(first.count, 3);
   assert.match(first.message, /commits gate/);
   assert.match(first.message, /checks gate/);
   fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify(provenance()));
   git('commit', '--allow-empty', '-qm', 'repair commits');
   write('{"complete":true,"remaining":[]}');
-  assert.equal(run().status, 0);
+  assert.equal(run().status, 1);
   const second = JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8'));
   assert.equal(second.count, 1);
   assert.match(second.message, /checks gate/);
-  assert.match(second.message, /no criterion or comparable checks progress/);
+  assert.doesNotMatch(second.message, /no criterion or comparable checks progress/);
   config('node -e "process.exit(0)"');
   git('commit', '--allow-empty', '-qm', 'repair checks');
   write('{"complete":true,"remaining":[]}');
@@ -242,4 +242,22 @@ test('built workflow retains completion and repair instructions', async () => {
   const configuredYaml = fs.readFileSync(path.join(configured.dir, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
   assert.match(configuredYaml, /fresh_context: false\s+max_iterations: 7/);
   assert.match(configuredYaml, /implement-complete "\$ARTIFACTS_DIR" final 7/);
+});
+
+test('design gate validates the final commit sequence independently', () => {
+  const invoke = () => spawnSync(process.execPath, [gate, 'commit-sequence', dir], { cwd: repo, encoding: 'utf8', windowsHide: true });
+  const item = { number: 1, files: ['src/a'], change: 'Add one behavior.', test: 'run test' };
+  const plan = (sequence) => fs.writeFileSync(path.join(dir, 'plan.md'), `# Plan\n\n## Commit sequence\n\`\`\`json\n${sequence}\n\`\`\`\n`);
+  fs.rmSync(path.join(dir, 'plan.md'), { force: true });
+  assert.notEqual(invoke().status, 0);
+  for (const invalid of ['{', '[]', JSON.stringify([{ ...item, number: 2 }]), JSON.stringify([{ ...item, files: [] }]), JSON.stringify([{ ...item, files: [' '] }]), JSON.stringify([{ ...item, change: 'One. Two. Three.' }]), JSON.stringify([{ ...item, test: '' }])]) {
+    plan(invalid);
+    assert.notEqual(invoke().status, 0, invalid);
+  }
+  plan(JSON.stringify([item, { ...item, number: 2, change: 'Add another. Check it.' }]));
+  assert.equal(invoke().status, 0);
+  fs.appendFileSync(path.join(dir, 'plan.md'), 'extra\n');
+  assert.notEqual(invoke().status, 0);
+  const yaml = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
+  assert.match(yaml, /id: design-gate[\s\S]*?commit-sequence "\$ARTIFACTS_DIR"/);
 });

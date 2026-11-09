@@ -238,7 +238,11 @@ const commands = {
   },
   diff() {
     if (args.length !== 2) throw new Error('diff requires two release directories');
-    const result = diffReleases(path.resolve(args[0]), path.resolve(args[1]));
+    const dirs = args.map((arg) => path.resolve(arg));
+    if (dirs.some((dir) => !exists(path.join(dir, 'release.json')))) {
+      throw new Error('release history unavailable: a release directory is missing; read the current hb guide and available history');
+    }
+    const result = diffReleases(dirs[0], dirs[1], readActive(project).history ?? []);
     if (opts.json) show(result);
     else printDiff(result);
   },

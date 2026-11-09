@@ -15,6 +15,7 @@ const components = (c) => path.join(repoRoot, 'components', c);
 const SKILLS = ['ds-blast-radius', 'ds-principles', 'hb-testing', 'ponytail'];
 const SURFACES = ['.claude', '.agents'];
 let project;
+let installed;
 let release;
 
 before(async () => {
@@ -31,11 +32,13 @@ before(async () => {
     },
   });
   release = await buildRelease(project);
-  install(project, release.dir);
+  installed = path.join(tmp, 'installed');
+  fs.mkdirSync(installed);
+  install(installed, release.dir);
 });
 
 test('AC1 and AC2: the installed policy names the guide paths, the own-surface rule and the missing-guide stop', () => {
-  const policy = fs.readFileSync(path.join(project, '.archon/workflows/harness/.shared/policy.md'), 'utf8');
+  const policy = fs.readFileSync(path.join(installed, '.archon/workflows/harness/.shared/policy.md'), 'utf8');
   assert.equal(policy, fs.readFileSync(path.join(release.dir, 'policy.md'), 'utf8'), 'the workflow policy is the built policy');
   const bullet = policy.split('\n').find((l) => l.startsWith('- Guide: '));
   assert.match(bullet, /load the `hb-guide` skill/);
@@ -48,12 +51,12 @@ test('AC1 and AC2: the installed policy names the guide paths, the own-surface r
 });
 
 test('AC3: the installed workflow reads that policy, and each stated path holds the guide built for this installation', () => {
-  const workflow = fs.readFileSync(path.join(project, '.archon/workflows/harness/harness-task/harness-task.yaml'), 'utf8');
+  const workflow = fs.readFileSync(path.join(installed, '.archon/workflows/harness/harness-task/harness-task.yaml'), 'utf8');
   assert.ok(workflow.includes('.archon/workflows/harness/.shared/policy.md'), 'the installed workflow node reads the policy file');
   const built = fs.readFileSync(path.join(release.dir, 'skills/hb-guide/SKILL.md'), 'utf8');
   const id = readJson(path.join(release.dir, 'release.json')).id;
   for (const surface of SURFACES) {
-    const file = path.join(project, surface, 'skills/hb-guide/SKILL.md');
+    const file = path.join(installed, surface, 'skills/hb-guide/SKILL.md');
     assert.equal(fs.readFileSync(file, 'utf8'), built, `${surface} holds the generated guide`);
     assert.ok(built.includes(id), `${surface} guide names this installation`);
   }

@@ -20,6 +20,11 @@ git('config', 'user.email', 'test@example.invalid');
 git('commit', '--allow-empty', '-qm', 'initial');
 const baseline = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8', windowsHide: true }).stdout.trim();
 git('update-ref', 'refs/remotes/origin/main', baseline);
+const task = 'Backlog task DH-1 (version abcdef012345): Example\n\nAcceptance criteria:\n1. Works\n\nDefinition of done:\n1. Done';
+const provenance = (base = baseline) => ({ baseline: base, task, criteriaSnapshot: { id: 'DH-1', version: 'abcdef012345', criteria: [{ number: 1, text: 'Works' }] } });
+const criterion = { number: 1, text: 'Works', implementation_required: true, implementation_met: true, evidence: 'test passed', verify: '' };
+fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance()));
+fs.writeFileSync(path.join(artifacts, 'criteria.json'), JSON.stringify([criterion]));
 const workflow = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
 const loop = workflow.match(/until_bash: (.+)/)[1];
 const final = workflow.match(/- id: implement-result[\s\S]*?      (node .+final .+)/)[1].replace('{{implementMaxTries}}', '7');
@@ -29,7 +34,7 @@ fs.copyFileSync(gate, path.join(installed, 'gate.mjs'));
 fs.cpSync('components/workflows/.shared', installed, { recursive: true, force: false });
 const run = (...args) => spawnSync('bash', ['-c', args.length ? final : loop], { cwd: repo, env: { ...process.env, ARTIFACTS_DIR: artifacts, HB_INTEGRATION_BRANCH: 'main' }, encoding: 'utf8', windowsHide: true });
 const report = (complete, remaining) => fs.writeFileSync(path.join(artifacts, 'implement-status.json'), JSON.stringify({ complete, remaining }));
-const clear = () => fs.rmSync(path.join(artifacts, 'implement-diagnostic.json'), { force: true });
+const clear = () => { for (const f of ['implement-diagnostic.json', 'implement-progress.json']) fs.rmSync(path.join(artifacts, f), { force: true }); };
 const commit = () => git('commit', '--allow-empty', '-qm', 'progress');
 
 test('coordinator stops immediately and lists every item, coordinator first', () => {
@@ -50,25 +55,25 @@ test('a valid coordinator item stops even when the report is malformed', () => {
   assert.match(run('final').stderr, /coordinator-owned work stops retries; coordinator: scope decision/);
 });
 
-test('unfinished tries require both a new commit and fewer items', () => {
+test('unfinished tries stop without criterion or check progress', () => {
   clear();
   report(false, ['run: one', 'run: two']);
   assert.equal(run().status, 1);
   commit();
   report(false, ['run: one']);
-  assert.equal(run().status, 1);
+  assert.equal(run().status, 0);
   report(false, ['run: one']);
-  assert.match(run().stdout, /no new commit since the preceding try; run: one/);
-  assert.match(run('final', '7').stderr, /no new commit/);
+  assert.match(run().stdout, /no criterion or comparable checks progress since the preceding try; run: one/);
+  assert.match(run('final', '7').stderr, /no criterion or comparable checks progress/);
   clear();
   report(false, ['run: one']);
   assert.equal(run().status, 1);
   commit();
   report(false, ['run: one']);
-  // a new commit is progress even when the remaining count stays the same (DH-294 run 11b8acee was stopped wrongly)
+  // A commit alone is not criterion or checks progress.
   const progressed = run();
-  assert.equal(progressed.status, 1);
-  assert.doesNotMatch(progressed.stdout, /no new commit|did not strictly decrease/);
+  assert.equal(progressed.status, 0);
+  assert.match(progressed.stdout, /no criterion or comparable checks progress/);
 });
 
 test('invalid and contradictory fresh reports never pass the final gate', () => {
@@ -91,9 +96,92 @@ test('workflow blocks later stages and reports the configured exhaustion limit',
   assert.match(run('final').stderr, /implement incomplete after 7 tries:.*run: unfinished/);
 });
 
+test('newly met criterion advances a retry and malformed checklist preserves the baseline', () => {
+  clear();
+  const checklist = (entry) => fs.writeFileSync(path.join(artifacts, 'criteria.json'), JSON.stringify([entry]));
+  checklist({ ...criterion, implementation_met: false, evidence: '' });
+  report(false, ['run: implement']);
+  assert.equal(run().status, 1);
+  const first = fs.readFileSync(path.join(artifacts, 'implement-progress.json'), 'utf8');
+  checklist({ ...criterion, text: 'changed' });
+  report(false, ['run: repair']);
+  assert.equal(run().status, 1);
+  assert.equal(fs.readFileSync(path.join(artifacts, 'implement-progress.json'), 'utf8'), first);
+  checklist(criterion);
+  report(false, ['run: finish']);
+  const progressed = run();
+  assert.equal(progressed.status, 1);
+  assert.doesNotMatch(progressed.stderr + progressed.stdout, /no criterion or comparable checks progress/);
+  report(false, ['run: finish']);
+  assert.match(run().stdout, /no criterion or comparable checks progress/);
+});
+
+test('missing or malformed prior progress cannot pass', () => {
+  for (const damage of ['missing', 'malformed']) {
+    clear();
+    report(false, ['run: finish']);
+    assert.equal(run().status, 1);
+    const file = path.join(artifacts, 'implement-progress.json');
+    if (damage === 'missing') fs.rmSync(file);
+    else fs.writeFileSync(file, '{');
+    report(true, []);
+    assert.equal(run().status, 1);
+    assert.match(run('final').stderr, /repair .*previous progress snapshot/);
+  }
+});
+
+test('fewer failing commands advance only comparable clean snapshots', () => {
+  clear();
+  fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n.archon/\n');
+  fs.writeFileSync(path.join(installed, 'identity.json'), JSON.stringify({ release: 'fixture' }));
+  const result = path.join(artifacts, 'exit-code');
+  const command = `node -e "process.exit(Number(require('fs').readFileSync(${JSON.stringify(result).replaceAll('"', "'")}, 'utf8')))"`;
+  fs.writeFileSync(path.join(installed, 'checks.json'), JSON.stringify({ test: command }));
+  fs.writeFileSync(result, '1');
+  report(false, ['run: fix check']);
+  assert.equal(run().status, 1);
+  fs.writeFileSync(result, '0');
+  commit();
+  report(false, ['run: finish']);
+  const improved = run();
+  assert.equal(improved.status, 1);
+  assert.doesNotMatch(improved.stdout + improved.stderr, /no criterion or comparable checks progress/);
+  report(false, ['run: finish']);
+  assert.match(run().stdout, /no criterion or comparable checks progress/);
+  clear();
+  fs.writeFileSync(result, '1');
+  report(false, ['run: fix check']);
+  assert.equal(run().status, 1);
+  fs.writeFileSync(path.join(installed, 'checks.json'), JSON.stringify({ changed: command }));
+  fs.writeFileSync(result, '0');
+  report(false, ['run: finish']);
+  assert.match(run().stdout, /no criterion or comparable checks progress/);
+});
+
+test('stale, null, timed-out and duplicate check results do not establish check progress', () => {
+  for (const damage of [
+    (p) => { p.checks[0].head = 'stale'; },
+    (p) => { p.checks[0].key = null; },
+    (p) => { p.checks[0].exitCode = null; },
+    (p) => { p.checks[0].timedOut = true; },
+    (p) => { p.checks.push({ ...p.checks[0] }); },
+  ]) {
+    clear();
+    report(false, ['run: finish']);
+    assert.equal(run().status, 1);
+    const file = path.join(artifacts, 'implement-progress.json');
+    const prior = JSON.parse(fs.readFileSync(file));
+    prior.checks[0].exitCode = 1;
+    damage(prior);
+    fs.writeFileSync(file, JSON.stringify(prior));
+    report(false, ['run: finish']);
+    assert.match(run().stdout, /no criterion or comparable checks progress/);
+  }
+});
+
 test('workflow commands retry failed completion gates and recover', () => {
   clear();
-  fs.writeFileSync(path.join(artifacts, 'provenance.json'), '{}');
+  fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance(null)));
   const config = (command) => fs.writeFileSync(path.join(installed, 'checks.json'), JSON.stringify({ test: command }));
   config('node -e "process.exit(1)"');
   report(true, []);
@@ -102,10 +190,10 @@ test('workflow commands retry failed completion gates and recover', () => {
   assert.equal(diagnostic.count, 2);
   assert.match(diagnostic.message, /commits gate/);
   assert.match(diagnostic.message, /checks gate/);
-  fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ baseline }));
+  fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance()));
   commit();
   report(true, []);
-  assert.equal(run().status, 1);
+  assert.equal(run().status, 0);
   diagnostic = JSON.parse(fs.readFileSync(path.join(artifacts, 'implement-diagnostic.json')));
   assert.equal(diagnostic.count, 1);
   assert.match(diagnostic.message, /checks gate/);

@@ -247,7 +247,7 @@ test('built workflow retains completion and repair instructions', async () => {
 test('design gate validates the final commit sequence independently', () => {
   const invoke = () => spawnSync(process.execPath, [gate, 'commit-sequence', dir], { cwd: repo, encoding: 'utf8', windowsHide: true });
   const item = { number: 1, files: ['src/a'], change: 'Add one behavior.', test: 'run test' };
-  const plan = (sequence) => fs.writeFileSync(path.join(dir, 'plan.md'), `# Plan\n\n## Commit sequence\n\`\`\`json\n${sequence}\n\`\`\`\n`);
+  const plan = (sequence) => fs.writeFileSync(path.join(dir, 'plan.md'), `# Plan\n\n## Commit sequence\n\n\`\`\`json\n${sequence}\n\`\`\`\n`);
   fs.rmSync(path.join(dir, 'plan.md'), { force: true });
   assert.notEqual(invoke().status, 0);
   for (const invalid of ['{', '[]', JSON.stringify([{ ...item, number: 2 }]), JSON.stringify([{ ...item, files: [] }]), JSON.stringify([{ ...item, files: [' '] }]), JSON.stringify([{ ...item, change: 'One. Two. Three.' }]), JSON.stringify([{ ...item, test: '' }])]) {

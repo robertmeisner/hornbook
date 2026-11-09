@@ -1089,7 +1089,8 @@ function comparable(results, head) {
 
 function commitSequence(outDir) {
   const plan = fs.readFileSync(path.join(outDir, 'plan.md'), 'utf8');
-  const match = plan.match(/(?:^|\n)## Commit sequence[ \t]*\r?\n```json[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*(?:\r?\n[ \t]*)*$/);
+  // blank lines between the heading and the fence are allowed: planners write Markdown that way
+  const match = plan.match(/(?:^|\n)## Commit sequence[ \t]*\r?\n(?:[ \t]*\r?\n)*```json[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*(?:\r?\n[ \t]*)*$/);
   if (!match) throw new Error('plan must end with ## Commit sequence and a fenced JSON array');
   let sequence;
   try { sequence = JSON.parse(match[1]); } catch { throw new Error('malformed commit sequence JSON'); }

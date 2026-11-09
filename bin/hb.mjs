@@ -3,6 +3,7 @@ import { adoptBacklog, applyProject, printApply } from '../src/apply.mjs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { archonJson, checkRun, proposalRouteLine, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { deliver } from '../src/deliver.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
@@ -47,6 +48,7 @@ const USAGE = `hb <command> [--project dir]
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
   component remove|enable|disable <id>
   component set <id> <key> <json>
+  deliver <task> --as host:name         run a claimed task through host integration; owner acceptance follows
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
                                         starts in the background and prints its run id (--detach is optional)
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
@@ -224,6 +226,15 @@ const commands = {
     else if (sub === 'set') setComponent(project, id, { [rest[0]]: JSON.parse(rest[1]) });
     else throw new Error(USAGE);
     console.log(`harness.json updated; run hb build to produce a candidate`);
+  },
+  async deliver() {
+    if (args.length !== 1) throw new Error('usage: hb deliver <task> --as host:name');
+    await recoverRelease(project);
+    const drift = verify(project).filter((p) => /\.harness\/(bin|rules)\//.test(p));
+    if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
+    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR);
+    show(result);
+    if (result.outcome === 'blocked') process.exitCode = 1;
   },
   async run() {
     const actor = opts.as ?? process.env.HB_ACTOR;

@@ -2,6 +2,7 @@
 import { adoptBacklog, applyProject, printApply } from '../src/apply.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import { parseArgs } from 'node:util';
 import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
@@ -15,7 +16,7 @@ import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
 import { doctor, nextSteps, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { readGuide } from '../src/guide.mjs';
 import { hostPath, hostRelease, importHost, verifyHost } from '../src/host.mjs';
@@ -151,6 +152,22 @@ function selectedHost(runId) {
   const snapshot = hostPath(builder);
   if (!exists(snapshot)) return importHost(builderRoot, builder);
   return verifyHost(snapshot, builder);
+}
+
+async function runHost(snapshot) {
+  const child = spawn(process.execPath, [path.join(snapshot, 'bin/hb.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', windowsHide: true });
+  const handlers = new Map();
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])]) {
+    const forward = () => { if (!child.killed) child.kill(signal); };
+    handlers.set(signal, forward);
+    process.on(signal, forward);
+  }
+  try {
+    return await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code, signal) => resolve(code ?? 128 + (os.constants.signals[signal] ?? 1)));
+    });
+  } finally { for (const [signal, handler] of handlers) process.off(signal, handler); }
 }
 
 const commands = {
@@ -417,9 +434,7 @@ if (!handler) {
     if (cmd === 'deliver' || (cmd === 'run' && opts.cancel === undefined && opts['recover-launch'] === undefined)) {
       const snapshot = selectedHost(opts.wait ?? opts.check);
       if (fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
-        const child = spawnSync(process.execPath, [path.join(snapshot, 'bin/hb.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', windowsHide: true });
-        if (child.error) throw child.error;
-        process.exitCode = child.status ?? 1;
+        process.exitCode = await runHost(snapshot);
       } else await handler();
     } else await handler();
   } catch (err) {

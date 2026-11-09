@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { hostRelease, importHost, verifyHost } from '../src/host.mjs';
 import { treeHash, walk } from '../src/util.mjs';
 
@@ -22,10 +22,14 @@ test('imports and rechecks the complete host, including paths with spaces', () =
   const env = { HB_HOME: path.join(root, 'home with spaces') };
   const snapshot = importHost(source, builder, env);
   assert.equal(importHost(source, builder, env), snapshot);
+  fs.chmodSync(path.join(snapshot, 'src/util.mjs'), 0o644);
   fs.writeFileSync(path.join(snapshot, 'src/util.mjs'), 'changed');
   assert.throws(() => verifyHost(snapshot, builder), /fingerprint differs/);
   assert.throws(() => importHost(source, builder, env), /fingerprint differs/);
   assert.throws(() => verifyHost(source, {}), /no complete host fingerprint/);
+  fs.writeFileSync(path.join(source, 'bin/hb.mjs'), "import '../src/missing.mjs';\n");
+  const incomplete = { hostFingerprint: treeHash(source, walk(source)) };
+  assert.throws(() => verifyHost(source, incomplete), /missing host import src\/missing.mjs/);
 });
 
 
@@ -48,7 +52,10 @@ test('retains the complete host from a locally recorded legacy revision', () => 
   const env = { HB_HOME: path.join(root, 'legacy home') };
   const snapshot = importHost(source, builder, env);
   fs.writeFileSync(path.join(source, 'src/util.mjs'), 'new source');
+  const gc = spawnSync('git', ['--git-dir', path.join(snapshot, '.git'), 'gc', '--prune=now'], { encoding: 'utf8', windowsHide: true });
+  assert.equal(gc.status, 0, gc.stderr);
   assert.equal(verifyHost(snapshot, builder), snapshot);
+  fs.chmodSync(path.join(snapshot, 'components/backlog/lib/process-tree.mjs'), 0o644);
   fs.writeFileSync(path.join(snapshot, 'components/backlog/lib/process-tree.mjs'), 'changed');
   assert.throws(() => verifyHost(snapshot, builder), /recorded revision differs/);
   assert.throws(() => importHost(source, { ...builder, revision: '0'.repeat(40) }, env), /recorded revision .* unavailable/);
@@ -116,9 +123,98 @@ test('ordinary CLI imports and invokes the recorded host while source differs', 
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /paired host invoked/);
   }
+  fs.chmodSync(path.join(JSON.parse(imported.stdout).host, 'src/util.mjs'), 0o644);
   fs.writeFileSync(path.join(JSON.parse(imported.stdout).host, 'src/util.mjs'), 'tampered');
   const refused = hb('run', 'workflow');
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /fingerprint differs/);
   assert.doesNotMatch(refused.stdout, /paired host invoked/);
+});
+
+test('checks and waits use the historical host and refuse altered provenance without writing receipts', async () => {
+  const project = path.join(root, 'historic project');
+  const home = path.join(root, 'historic home');
+  const tools = path.join(home, '.dev-harness/tools/archon/test');
+  fs.mkdirSync(tools, { recursive: true });
+  fs.copyFileSync(process.execPath, path.join(tools, path.basename(process.execPath)));
+  fs.mkdirSync(path.join(project, '.harness/releases'), { recursive: true });
+  const git = (...args) => {
+    const r = spawnSync('git', args, { cwd: project, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  git('init', '-q');
+  const install = (id) => {
+    const source = path.join(root, `${id} source`);
+    for (const f of ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json']) {
+      fs.mkdirSync(path.dirname(path.join(source, f)), { recursive: true });
+      fs.writeFileSync(path.join(source, f), f === 'bin/hb.mjs' ? `if (process.env.HB_HOST_SIGNAL_TEST) { process.on('SIGINT', () => { console.error('wait interrupted'); process.exit(130); }); console.log('wait ready', process.pid); process.stdin.resume(); } else console.log(${JSON.stringify(`host ${id}`)})` : `${id} ${f}`);
+    }
+    const builder = { hostFingerprint: treeHash(source, walk(source)) };
+    const dir = path.join(project, '.harness/releases', id);
+    fs.mkdirSync(dir, { recursive: true });
+    const content = treeHash(dir);
+    const release = { id, content, lockFingerprint: 'lock', skills: {}, gates: {}, tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } } } };
+    fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify(release));
+    fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: id, content, lockFingerprint: 'lock', builder }));
+    fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: id, files: {}, preexisting: {}, reused: {} }));
+    git('add', '-f', '.harness/active.json', '.harness/ledger.json');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', id);
+    return { source, builder, baseline: git('rev-parse', 'HEAD') };
+  };
+  const old = install('old');
+  install('current');
+  const id = '12345678-1234-4123-8123-123456789abc';
+  const artifacts = path.join(root, 'historic artifacts', 'artifacts/runs', id);
+  fs.mkdirSync(artifacts, { recursive: true });
+  const provenance = { release: 'old', lockFingerprint: 'lock', builder: old.builder, baseline: old.baseline };
+  fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance));
+  const receipt = path.join(artifacts, 'receipt.json');
+  fs.writeFileSync(receipt, 'preserved');
+  const detail = { checkout_baseline: { commit: old.baseline }, transcript_path: path.join(root, 'historic artifacts/logs', `${id}.jsonl`) };
+  const shim = path.join(root, 'historic-shim.cjs');
+  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { process.stdout.write(${JSON.stringify(JSON.stringify(detail))}); process.exit(0); }`);
+  const env = { ...process.env, HB_HOME: home, NODE_OPTIONS: `--require=${JSON.stringify(shim)}` };
+  const cli = path.resolve('bin/hb.mjs');
+  const hb = (...args) => spawnSync(process.execPath, [cli, ...args, '--project', project], { encoding: 'utf8', env, windowsHide: true });
+  const imported = hb('host', 'import', '--check', id, '--path', old.source);
+  assert.equal(imported.status, 0, imported.stderr);
+  for (const op of ['--check', '--wait']) {
+    const result = hb('run', op, id, '--as', 'test:me');
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /host old/);
+  }
+  const waiting = spawn(process.execPath, [cli, 'run', '--wait', id, '--as', 'test:me', '--project', project], { env: { ...env, HB_HOST_SIGNAL_TEST: '1' }, windowsHide: true });
+  let output = '', errors = '', hostPid;
+  waiting.stderr.on('data', (bytes) => { errors += bytes; });
+  waiting.stdout.on('data', (bytes) => {
+    output += bytes;
+    const ready = output.match(/wait ready (\d+)/);
+    if (ready && !hostPid) { hostPid = Number(ready[1]); waiting.kill('SIGINT'); }
+  });
+  waiting.once('exit', (code) => { if (code !== 130 && hostPid) { try { process.kill(hostPid, 'SIGTERM'); } catch { /* already exited */ } } });
+  const status = await new Promise((resolve, reject) => { waiting.once('error', reject); waiting.once('close', resolve); });
+  assert.equal(status, 130, errors);
+  assert.match(errors, /wait interrupted/);
+  fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ ...provenance, builder: { hostFingerprint: 'b'.repeat(64) } }));
+  const refused = hb('run', '--check', id, '--as', 'test:me');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /provenance differs/);
+  fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance));
+  fs.writeFileSync(path.join(project, '.harness/releases/old/tampered'), 'changed');
+  const releaseRefused = hb('run', '--wait', id, '--as', 'test:me');
+  assert.equal(releaseRefused.status, 1);
+  assert.match(releaseRefused.stderr, /release old is missing or changed/);
+  fs.rmSync(path.join(project, '.harness/releases/old/tampered'));
+  const retained = JSON.parse(imported.stdout).host;
+  fs.chmodSync(path.join(retained, 'src/util.mjs'), 0o644);
+  fs.writeFileSync(path.join(retained, 'src/util.mjs'), 'changed');
+  const hostRefused = hb('run', '--check', id, '--as', 'test:me');
+  assert.equal(hostRefused.status, 1);
+  assert.match(hostRefused.stderr, /fingerprint differs/);
+  fs.rmSync(path.join(artifacts, 'provenance.json'));
+  const missing = hb('run', '--wait', id, '--as', 'test:me');
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /no readable provenance/);
+  assert.equal(fs.readFileSync(receipt, 'utf8'), 'preserved');
 });

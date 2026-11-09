@@ -31,6 +31,14 @@ export function verifyHost(root, builder) {
   try {
     const files = hostFiles(root);
     if (required.some((f) => !files.includes(f)) || files.some((f) => !fs.lstatSync(path.join(root, f)).isFile())) throw new Error('missing or non-regular host file');
+    for (const file of files.filter((f) => f.endsWith('.mjs'))) {
+      const text = fs.readFileSync(path.join(root, file), 'utf8');
+      const imports = text.matchAll(/^\s*(?:import|export)\s+(?:[^'\"\n]*?\s+from\s*)?['\"](\.{1,2}\/[^'\"]+)['\"]/gm);
+      for (const [, specifier] of imports) {
+        const target = path.relative(root, path.resolve(root, path.dirname(file), specifier)).split(path.sep).join('/');
+        if (!files.includes(target)) throw new Error(`missing host import ${target}`);
+      }
+    }
     if (fullHash(builder)) {
       if (treeHash(root, files) !== builder.hostFingerprint) throw new Error('host fingerprint differs');
     } else {
@@ -69,6 +77,7 @@ export function importHost(source, builder, env = process.env) {
       gitBytes(['init', '--bare', '--quiet', repo]);
       try { gitBytes(['--git-dir', repo, '-c', 'protocol.file.allow=always', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', path.resolve(source), builder.revision]); }
       catch { throw new Error(`recorded revision ${builder.revision} is unavailable in ${source}; ${recovery}`); }
+      gitBytes(['--git-dir', repo, 'update-ref', 'refs/hb/host', builder.revision]);
       for (const { hash, file } of revisionFiles(repo, builder)) {
         const target = path.join(temp, file);
         fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -77,7 +86,9 @@ export function importHost(source, builder, env = process.env) {
     }
     verifyHost(temp, builder);
     try { fs.renameSync(temp, dest); } catch (e) { if (!fs.existsSync(dest)) throw e; }
-    return verifyHost(dest, builder);
+    verifyHost(dest, builder);
+    if (process.platform !== 'win32') for (const file of hostFiles(dest)) fs.chmodSync(path.join(dest, file), 0o444);
+    return dest;
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
 }
 

@@ -1180,19 +1180,25 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
           items.push(`run: commit 1: ${first.change} Files: ${first.files.join(', ')}. Test: ${first.test}`);
           recoveryUsed = true;
         } catch (e) { items.push(`run: repair commit sequence: ${e.message}`); }
-      } else if (empty && recoveryUsed) {
-        decisions.push('no criterion or comparable checks progress since the preceding try');
       } else if (previous && items.length) {
         const previousShape = comparable(previous.checks, previous.head);
         const criterionProgress = current.met.some((n) => !previous.met.includes(n));
         const checkProgress = shape && previousShape && JSON.stringify(shape) === JSON.stringify(previousShape) && checkResults.filter((r) => r.exitCode !== 0).length < previous.checks.filter((r) => r.exitCode !== 0).length;
-        if (!criterionProgress && !checkProgress) decisions.push('no criterion or comparable checks progress since the preceding try');
+        const ancestor = git('merge-base', '--is-ancestor', baseline, head);
+        const oldTree = git('rev-parse', `${baseline}^{tree}`);
+        const newTree = git('rev-parse', `${head}^{tree}`);
+        if (![0, 1].includes(ancestor.status) || oldTree.status !== 0 || newTree.status !== 0) {
+          items.push('run: Git could not compare preceding try trees');
+        } else {
+          const commitProgress = ancestor.status === 0 && oldTree.stdout.trim() !== newTree.stdout.trim();
+          if (!commitProgress && !criterionProgress && !checkProgress) decisions.push('no commit, no newly met criterion and no fewer failing checks since the preceding try');
+        }
       }
       writeJson(progressFile, { met: current.met, checks: checkResults, head, recoveryUsed });
     }
   }
   const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x)), ...(current?.verify ?? [])];
-  const rule = decisions.length ? (decisions[0].startsWith('no criterion') ? decisions[0] : 'coordinator-owned work stops retries') : '';
+  const rule = decisions.length ? (decisions[0].startsWith('no commit') ? decisions[0] : 'coordinator-owned work stops retries') : '';
   const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length && !rule;
   writeJson(saved, { ok, blocked: !!rule, message, count: items.length, hasProgress: fs.existsSync(progressFile) || !!prior.hasProgress });

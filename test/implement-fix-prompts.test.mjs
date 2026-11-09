@@ -81,3 +81,13 @@ test('plan and implement prompts specify criterion evidence and progress', () =>
   for (const phrase of ['provenance.json', 'criteria.json', 'number and exact text', 'implementation_required', 'implementation_met (false)', 'evidence (empty string)', 'verify (empty string)', 'concrete design and check']) assert.ok(plan.includes(phrase), phrase);
   for (const phrase of ['progress.md', 'criteria.json', 'check and result', 'coordinator-only verification', 'Commit checkpoints']) assert.ok(implement.includes(phrase), phrase);
 });
+
+test('planning and implementation prompts require a small evidenced commit sequence', () => {
+  const yaml = fs.readFileSync(YAML, 'utf8');
+  const plan = section(yaml, '  - id: plan', '  - id: design-review');
+  const review = section(yaml, '  - id: design-review', '  - id: design-gate');
+  const implement = nodes(yaml).implement;
+  for (const phrase of ['## Commit sequence', 'fenced JSON array', 'consecutive integer number', 'commit 1 covers one behaviour']) assert.ok(plan.includes(phrase), phrase);
+  assert.match(review, /Review the commit sequence/);
+  for (const phrase of ['first unfinished commit sequence item', 'proving test passes', 'partial checkpoint does not advance', 'coordinator blocks immediately']) assert.ok(implement.includes(phrase), phrase);
+});

@@ -19,7 +19,7 @@ nodes:
     prompt: |
       Task: $ARGUMENTS
 
-      Use {{skill:ds-blueprint}} and {{skill:ds-principles}}. Read the code this task touches. Write a short plan to $ARTIFACTS_DIR/plan.md: the files to change, the shape of the change, and how each acceptance point will be checked. Read the immutable criteria snapshot in $ARTIFACTS_DIR/provenance.json. Write $ARTIFACTS_DIR/criteria.json as an array with exactly one entry per snapshot criterion: number and exact text, implementation_required (boolean), implementation_met (false), evidence (empty string), and verify (empty string). Classify coordinator-only verification explicitly in the plan. Give a concrete design and check for every criterion in plan.md. Do not edit the repository.
+      Use {{skill:ds-blueprint}} and {{skill:ds-principles}}. Read the code this task touches. Write a short plan to $ARTIFACTS_DIR/plan.md: the files to change, the shape of the change, and how each acceptance point will be checked. Read the immutable criteria snapshot in $ARTIFACTS_DIR/provenance.json. Write $ARTIFACTS_DIR/criteria.json as an array with exactly one entry per snapshot criterion: number and exact text, implementation_required (boolean), implementation_met (false), evidence (empty string), and verify (empty string). Classify coordinator-only verification explicitly in the plan. Give a concrete design and check for every criterion in plan.md. End the plan with ## Commit sequence and a fenced JSON array of objects with consecutive integer number values starting at 1, nonempty files arrays of nonempty path strings, and nonempty change and test strings. Each change is one or two sentences; commit 1 covers one behaviour and fits one try. Do not edit the repository.
 
   - id: design-review
     depends_on: [plan]
@@ -36,7 +36,7 @@ nodes:
     prompt: |
       You have no earlier context. Read .archon/workflows/harness/.shared/egm/design_critic.md and apply it in Mode: REVIEW, read-only, to $ARTIFACTS_DIR/plan.md against this task: $ARGUMENTS
 
-      Use verdict "reject" only if the plan cannot meet the task. Use "changes" for material gaps, with concrete findings.
+      Review the commit sequence, including whether commit 1 covers one behaviour and fits one try. Use verdict "reject" only if the plan cannot meet the task. Use "changes" for material gaps, with concrete findings.
 
   - id: design-gate # hb:gate
     depends_on: [design-review]
@@ -45,6 +45,7 @@ nodes:
       verdict=$design-review.output.verdict
       test -n "$verdict"
       test "$verdict" != reject
+      node .archon/workflows/harness/.shared/gate.mjs commit-sequence "$ARTIFACTS_DIR"
 
   - id: implement
     depends_on: [design-gate]
@@ -56,6 +57,8 @@ nodes:
         On your first try, read and follow .archon/workflows/harness/.shared/policy.md and the skills named below. On a later try you are continuing the same session: do not reread them, continue the work from where you stopped (see the previous iteration below and your last implement-status.json). If $ARTIFACTS_DIR/implement-gate.txt exists, read it first: it says why the last try was not accepted, and fixing that is the first job of this try. Start with the first remaining run: item and continue from your progress notes. The file is missing when no try has been refused yet; that is normal and never a reason to stop.
 
         Task: $ARGUMENTS
+
+        Start with commit 1 and work on the first unfinished commit sequence item. Track each item in progress.md as unfinished until its planned change is committed and its proving test passes; record the commit and test evidence. A partial checkpoint does not advance the item. Report progress and status after a commit in the try, except report coordinator blocks immediately even without a commit.
 
         Maintain $ARTIFACTS_DIR/progress.md across tries with completed work, next action and blockers. Work through every criterion in $ARTIFACTS_DIR/criteria.json, recording evidence that names a check and result or other concrete proof. Preserve descriptions of pending coordinator-only verification in verify; never mark that verification complete. Commit checkpoints and continue until all implementation requirements pass or a coordinator decision blocks you.
 

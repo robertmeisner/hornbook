@@ -1090,8 +1090,16 @@ export function roundProblems(nodes, artifacts, status) {
     const n = Number(nodeId.match(/^check-proposal-r(\d+)$/)?.[1]);
     if (n && done(nodeId) && !numbers.includes(n)) add(n, `${nodeId} completed but rounds/${n} is missing`);
   }
+  for (let n = 1; n <= Math.max(0, ...numbers); n++) {
+    if (!numbers.includes(n) && (byId.get(`check-proposal-r${n}`)?.state !== 'failed' || !output(`check-proposal-r${n}`).includes(`round ${n}: proposal refused`))) add(n, `round ${n} is missing without a failed proposal check`);
+  }
   if (status === 'completed' && numbers.length) {
     const last = Math.max(...numbers);
+    for (const g of GRILLS) if (!exists(path.join(dir, String(last), `${g}.json`))) add(last, `${g}.json is missing from the settled round`);
+    for (const [id, node] of byId) {
+      const n = Number(id.match(/^check-proposal-r(\d+)$/)?.[1]);
+      if (n > last && node.state === 'failed') add(n, `${id} failed after the last saved round`);
+    }
     const top = path.join(artifacts, 'proposal.md');
     const snap = path.join(dir, String(last), 'proposal.md');
     if (!exists(top) || !exists(snap) || hash32(top) !== hash32(snap)) add(last, 'the final proposal.md is not this round\'s snapshot');
@@ -1125,12 +1133,13 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
     return { id, batch };
   }
   if (record.workflow !== 'harness-groom') return { id, batch: null };
-  // Every round that matches Archon's record is evidence: its draft, then a Grill in round 1 and rechecks after it.
+  // Every validated round is evidence: its draft, then each reviewer's first Grill and subsequent rechecks.
   const nodes = Object.entries(record.nodes ?? {}).map(([nodeId, state]) => ({ nodeId, state, outputPreview: record.outputs?.[nodeId] }));
   const problems = roundProblems(nodes, artifacts, record.status);
   const bad = new Set(problems.map((p) => String(p.round)));
   const rounds = readDir(path.join(artifacts, 'rounds')).filter((n) => ROUND.test(n));
-  for (const n of rounds.filter((r) => !bad.has(r))) {
+  const reviewed = new Set();
+  for (const n of rounds.sort((a, b) => Number(a) - Number(b)).filter((r) => !bad.has(r))) {
     const dir = path.join(artifacts, 'rounds', n);
     const round = readJson(path.join(dir, 'round.json'));
     batch.snapshots.push(fs.readFileSync(path.join(dir, 'proposal.md'), 'utf8'));
@@ -1139,7 +1148,8 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
       const g = readJson(path.join(dir, `${reviewer}.json`), null);
       if (!g) continue;
       const common = { ...base, node: `${reviewer}-r${n}`, actor: nodeActor(record, `${reviewer}-r${n}`), role: 'reviewer', taskVersion: g.version, findings: g.findings, round: Number(n) };
-      batch.receipts.push(Number(n) === 1 ? { ...common, type: 'grill' } : { ...common, type: 'recheck', subject: 'task' });
+      batch.receipts.push(!reviewed.has(reviewer) ? { ...common, type: 'grill' } : { ...common, type: 'recheck', subject: 'task' });
+      reviewed.add(reviewer);
     }
   }
   // Only a settled run whose rounds all match replaces the task; it must not have changed since the run loaded it.

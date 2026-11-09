@@ -18,3 +18,5 @@ Drafters and reviewers of a backlog task use these meanings.
 - **Split decision:** before the drafter writes the full task, it decides whether the work is one task or a split into outcomes, each its own task. It records the decision in Implementation Notes as a line that starts `Split decision: one task` or `Split decision: split into <m>`, followed by each outcome, its paths and its expected size class. The drafter splits when the work has more than 6 acceptance criteria or more than 6 plan steps, unless the task's notes record a coordinator decision to keep it whole. Reviewers check that decision as part of their review. A finding that a task should or should not be split is a nit.
 
 A finding is material, a blocker or should, only when an implementer would have to guess, or the acceptance criteria could pass while the outcome fails. Wording, style and nice-to-haves are nits.
+
+A split parent has acceptance criteria naming its children, a definition of done, and an ordered plan to deliver those children.

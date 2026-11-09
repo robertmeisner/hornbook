@@ -822,7 +822,9 @@ async function proposal(outDir, raw) {
   const rounds = path.join(outDir, 'rounds');
   const dir = path.join(rounds, String(n));
   if (fs.existsSync(path.join(dir, 'round.json'))) die(`round: round ${n} is already saved`);
-  if (n > 1 && !fs.existsSync(path.join(rounds, String(n - 1), 'round.json'))) die(`round: round ${n - 1} is not saved`);
+  for (let prior = 1; prior < n; prior++) {
+    if (!fs.existsSync(path.join(rounds, String(prior), 'round.json')) && !fs.existsSync(path.join(outDir, 'refusals', `${prior}.txt`))) die(`round: round ${prior} is not saved or refused`);
+  }
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(file, path.join(dir, 'proposal.md'));
   // The drafts belong to this round only; a later round has drafts only if its drafter writes them again.
@@ -867,7 +869,7 @@ async function saveSynthesis(outDir, raw) {
   const task = readJson(path.join(outDir, 'task.json'));
   const { NORMATIVE_SECTIONS, SECTIONS } = await format();
   const complete = NORMATIVE_SECTIONS.every((k) => (SECTIONS[k].list ? task.sections[k].length > 0 : !!task.sections[k]));
-  const [base, from] = complete ? [task.size.chars, 'the task'] : [(await roundSizes(outDir, 1))[0].size.chars, 'the round 1 proposal'];
+  const [base, from] = complete ? [task.size.chars, 'the task'] : [(await roundSizes(outDir, Math.min(...fs.readdirSync(path.join(outDir, 'rounds')).filter((x) => /^[1-9]\d*$/.test(x)).map(Number))))[0].size.chars, 'the first saved proposal'];
   if (2 * proposal.chars > 3 * base) {
     data.findings.push({ id: 'GROWTH', severity: 'nit', text: `proposal.md is ${proposal.chars} characters, ${(proposal.chars / base).toFixed(1)} times ${from} of ${base} characters; the grooming grew the task` });
   }
@@ -881,7 +883,7 @@ async function saveSynthesis(outDir, raw) {
 // and its proposal and split drafts fit the budget. Size is decided from the round's own files, never a saved SIZE finding.
 async function settled(outDir) {
   const file = path.join(outDir, 'synthesis.json');
-  if (!fs.existsSync(file)) process.exit(1);
+  if (!fs.existsSync(file) || !fs.existsSync(path.join(outDir, 'round/round.json'))) process.exit(1);
   const s = readJson(file);
   const round = readJson(path.join(outDir, 'round/round.json'));
   const grills = ['grill-structure', 'grill-risk'].map((n) => readJson(path.join(outDir, 'round', `${n}.json`)));

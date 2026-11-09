@@ -90,8 +90,34 @@ test('gate proposal saves the round it is given, prints its full version and has
   refused(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')), /GATE FAILED: round: round 1 is already saved/);
   assert.deepEqual(snapshot(path.join(art, 'rounds/1')), before);
 
-  refused(gate(cwd, ['proposal', 'art', '3'], as('check-proposal-r3')), /GATE FAILED: round: round 2 is not saved/);
+  refused(gate(cwd, ['proposal', 'art', '3'], as('check-proposal-r3')), /GATE FAILED: round: round 2 is not saved or refused/);
   assert.ok(!fs.existsSync(path.join(art, 'rounds/3')));
+});
+
+test('a refused first proposal permits repair and uses the first saved proposal as the stub baseline', () => {
+  const { cwd, art } = gateDir();
+  const original = proposalOf(padTo(10000, SMALL, []), []);
+  const task = readJson(path.join(art, 'task.json'));
+  task.sections.acceptance = [];
+  writeJson(path.join(art, 'task.json'), task);
+  fs.writeFileSync(path.join(art, 'proposal.md'), 'invalid');
+  const refusal = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+  assert.notEqual(refusal.status, 0);
+  assert.match(refusal.stderr, /GATE FAILED/);
+  assert.ok(!fs.existsSync(path.join(art, 'rounds/1')));
+  writeFile(path.join(art, 'refusals/1.txt'), refusal.stderr);
+  fs.writeFileSync(path.join(art, 'proposal.md'), original);
+  assert.equal(gate(cwd, ['proposal', 'art', '2'], as('check-proposal-r2')).status, 0);
+  for (const g of ['grill-structure', 'grill-risk']) assert.equal(gate(cwd, ['save-grill', 'art', g, '2'], as('save-grills-r2'), '{"findings":[]}').status, 0);
+  const result = gate(cwd, ['save-synthesis', 'art', '2'], as('save-synthesis-r2'), '{"findings":[]}');
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!readJson(path.join(art, 'synthesis.json')).findings.some((f) => f.id === 'GROWTH'));
+  assert.equal(settledCode(cwd), 0);
+  fs.writeFileSync(path.join(art, 'proposal.md'), proposalOf(padTo(16000, SMALL, []), []));
+  assert.equal(gate(cwd, ['proposal', 'art', '3'], as('check-proposal-r3')).status, 0);
+  const next = gate(cwd, ['save-synthesis', 'art', '3'], as('save-synthesis-r3'), '{"findings":[]}');
+  assert.equal(next.status, 0, next.stderr);
+  assert.match(readJson(path.join(art, 'synthesis.json')).findings.find((f) => f.id === 'GROWTH').text, /first saved proposal of 10000 characters/);
 });
 
 test('gate save-grill and save-synthesis print what they saved and refuse a wrong node or round', () => {
@@ -230,9 +256,20 @@ test('a changed round-1 file or an unfinished round-1 node blocks round 1 only',
     mutate(nodes, art);
     assert.deepEqual(rounds(roundProblems(nodes, art, 'completed')), [1], name);
     const batch = batchOf(nodes, art, 'completed');
-    assert.deepEqual(receipts(batch), ['draft:draft-r2', 'recheck:grill-structure-r2', 'recheck:grill-risk-r2'], name);
+    assert.deepEqual(receipts(batch), ['draft:draft-r2', 'grill:grill-structure-r2', 'grill:grill-risk-r2'], name);
     assert.equal(batch.proposal, undefined, name);
   }
+});
+
+test('a refused first round records later first reviews as grills and never fabricates a receipt', () => {
+  const { art, nodes } = renumbered();
+  fs.rmSync(path.join(art, 'rounds/1'), { recursive: true });
+  const check = nodes.find((n) => n.nodeId === 'check-proposal-r1');
+  Object.assign(check, { state: 'failed', outputPreview: 'round 1: proposal refused' });
+  assert.deepEqual(roundProblems(nodes, art, 'completed'), []);
+  assert.deepEqual(receipts(batchOf(nodes, art, 'completed')), ['draft:draft-r2', 'grill:grill-structure-r2', 'grill:grill-risk-r2']);
+  check.outputPreview = 'unexpected failure';
+  assert.ok(rounds(roundProblems(nodes, art, 'completed')).includes(1));
 });
 
 test('a missing round folder or proposal check, or a changed final proposal, blocks that round', () => {
@@ -391,6 +428,14 @@ test('gate proposal prints the split hash second and the sizes after it; the hos
     outputs.push(res.stdout.trim());
     nodes.push({ nodeId: `check-proposal-r${n}`, state: 'completed', outputPreview: preview(res.stdout.trim()) });
   }
+  const saved = [];
+  for (const g of ['grill-structure', 'grill-risk']) {
+    const res = gate(cwd, ['save-grill', 'art', g, '3'], as('save-grills-r3'), '{"findings":[]}');
+    assert.equal(res.status, 0, res.stderr);
+    saved.push(res.stdout.trim());
+    nodes.push({ nodeId: `${g}-r3`, state: 'completed' });
+  }
+  nodes.push({ nodeId: 'save-grills-r3', state: 'completed', outputPreview: saved.join('\n') });
   const lines = outputs[2].split('\n');
   const dir = path.join(art, 'rounds/3/split');
   assert.match(lines[0], /^round 3: proposal version [0-9a-f]{64} sha256 [0-9a-f]{32}$/);
@@ -511,7 +556,7 @@ const SMALL = { description: 'Short.', scope: 'The change.', excluded: 'Nothing 
 
 test('the independent criteria and plan boundaries reach L at 11, with a recorded keep-whole exception', () => {
   const prompt = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
-  assert.match(prompt, /either acceptance criteria or plan steps reach L or XL by the existing size thresholds \(more than 10 of either\), regardless of character or path size, unless Implementation Notes record a coordinator decision to keep the task whole/);
+  assert.match(prompt, /either acceptance criteria or plan steps exceed 6, regardless of character or path size, unless Implementation Notes record a coordinator decision to keep the task whole/);
   assert.match(prompt, /For smaller tasks retain the split decision and budget rules/);
   for (const field of ['criteria', 'steps']) {
     for (const [count, cls] of [[10, 'M'], [11, 'L'], [field === 'criteria' ? 16 : 21, 'XL']]) {
@@ -594,7 +639,7 @@ test('round 1 of a stub groom never has GROWTH, and round 3 compares with the ro
   }
   const res = gate(cwd, ['save-synthesis', 'art', '3'], as('save-synthesis-r3'), JSON.stringify({ findings: [] }));
   assert.equal(res.status, 0, res.stderr);
-  assert.deepEqual(readJson(path.join(art, 'synthesis.json')).findings, [{ id: 'GROWTH', severity: 'nit', text: `proposal.md is 16000 characters, 1.6 times the round 1 proposal of 10000 characters; the grooming grew the task` }]);
+  assert.deepEqual(readJson(path.join(art, 'synthesis.json')).findings, [{ id: 'GROWTH', severity: 'nit', text: `proposal.md is 16000 characters, 1.6 times the first saved proposal of 10000 characters; the grooming grew the task` }]);
 });
 
 test('SPLIT and GROWTH findings a model writes are dropped, and neither changes settled', () => {
@@ -644,7 +689,7 @@ test('the harness-groom drafter and grills name covering tests and docs in paths
     'search the test folder for the functions, modules, messages, configuration, workflow prompts, CLI options and output the plan changes',
     'a matching test that needs no change stays out.',
     'When the change is visible to people, also include docs/guide.md and README.md.',
-    'more than 10 of either), regardless of character or path size, unless Implementation Notes record a coordinator decision to keep the task whole.',
+    'either acceptance criteria or plan steps exceed 6, regardless of character or path size, unless Implementation Notes record a coordinator decision to keep the task whole.',
     'If the task cannot fit, or the split rule above applies, split it:',
     'every front-matter list written inline',
   ]) assert.ok(draftPrompt.includes(s), s);
@@ -823,4 +868,9 @@ test('proposal gate accepts wrapped front matter in parent and split drafts', ()
       assert.deepEqual(parseTask(renderTask(meta, {})).meta, meta);
     }
   }
+});
+
+test('groom reviewers check task defects, budgets, and complete split parents', () => {
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  for (const phrase of ['material contradictions between scope, criteria and plan', 'another task coordinator or unavailable resources', 'integration-branch code and tests', 'intentional changes to existing behavior', 'states, operations and runtime', 'missing or disabled limits impose no numeric threshold', 'unbounded or impractical exponential workloads', 'parent must have acceptance criteria naming its children', 'ordered delivery plan', 'proposal-refusal.txt']) assert.ok(yaml.includes(phrase), phrase);
 });

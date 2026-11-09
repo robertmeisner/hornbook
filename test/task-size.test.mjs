@@ -419,3 +419,15 @@ test('numstatCounts reads each category from the path and gives no lines to a da
 test('idOrder sorts ids by prefix, then by number', () => {
   assert.deepEqual(['DH-10', 'DH-9', 'AB-3', 'DH-2'].sort(idOrder), ['AB-3', 'DH-2', 'DH-9', 'DH-10']);
 });
+
+test('sizes counts only the latest receipt of a retried run', () => {
+  const p = fixtures.at('DONE');
+  const dir = tmp();
+  const head = git(p.project, 'rev-parse', 'origin/hb/task/DH-1');
+  const tokens = { nodes: [{ node: 'review-r1', state: 'completed' }] };
+  const common = { run: 'run-retry', head, verdict: 'blocked', claimant: 'codex:w1', role: 'implementer', tokens };
+  task(p.project, ['record', 'DH-1', 'run', '--file', writeJsonFile(dir, 'refused.json', { ...common, delivery: { branch: 'hb/task/DH-1', from: head, to: null, outcome: 'refused', reason: 'test' } })], { as: 'codex:w1' });
+  task(p.project, ['record', 'DH-1', 'run', '--file', writeJsonFile(dir, 'pushed.json', { ...common, delivery: { branch: 'hb/task/DH-1', from: head, to: head, outcome: 'unchanged' } })], { as: 'codex:w1' });
+  const [t] = task(p.project, ['sizes', '--json']).tasks;
+  assert.equal(t.reviewRounds, 1);
+});

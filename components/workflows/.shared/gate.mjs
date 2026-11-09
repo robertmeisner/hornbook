@@ -1082,36 +1082,17 @@ async function jevAdjudicate(outDir) {
   try { await jevStep(outDir); } finally { release(); }
 }
 
-function comparable(results, head) {
-  if (!Array.isArray(results) || !results.length || !head) return null;
-  const names = new Set();
-  for (const r of results) {
-    if (!r || typeof r.name !== 'string' || !r.name || names.has(r.name) || typeof r.command !== 'string' || !r.command || !Number.isInteger(r.exitCode) || typeof r.key !== 'string' || !r.key || r.head !== head || r.timedOut) return null;
-    names.add(r.name);
-  }
-  return results.map(({ name, command }) => [name, command]).sort((a, b) => a[0].localeCompare(b[0]));
-}
-
-function checkedCommit(value, label) {
-  if (typeof value !== 'string' || !/^[0-9a-f]{40}$/.test(value)) throw new Error(`repair missing or invalid ${label} commit`);
-  const result = git('cat-file', '-t', value);
-  if (result.status !== 0 || result.stdout.trim() !== 'commit') throw new Error(`repair ${label}: Git could not verify commit ${value}`);
-  return value;
-}
-
 async function implementComplete(outDir, final = false, maxTries = '5') {
   checkTaskContext(outDir);
   const file = path.join(outDir, 'implement-status.json');
   const saved = path.join(outDir, 'implement-diagnostic.json');
-  const progressFile = path.join(outDir, 'implement-progress.json');
   if (final) {
     const result = diagnostic(outDir);
     if (!result.ok) die(result.blocked ? result.message : `implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`);
     return;
   }
-  const prior = diagnostic(outDir);
   writeJson(saved, { ok: false, message: 'implement report is being evaluated' });
-  let status, error, previous, validProgress = true;
+  let status, error;
   try { status = readJson(file); } catch { error = 'missing or invalid implement-status.json'; }
   finally { fs.rmSync(file, { force: true }); }
   if (!error && (!status || typeof status.complete !== 'boolean' || !Array.isArray(status.remaining)
@@ -1122,16 +1103,6 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   const decisions = reported.filter((x) => /^coordinator:\s*\S/i.test(x));
   const items = error ? [`run: ${error}`, ...reported] : reported.filter((x) => !/^verify:/i.test(x));
   if (!decisions.length) {
-    if (!fs.existsSync(progressFile) && prior.hasProgress) {
-      items.push('run: repair missing previous progress snapshot');
-      validProgress = false;
-    }
-    if (fs.existsSync(progressFile)) {
-      try {
-        previous = readJson(progressFile);
-        if (!previous || !Array.isArray(previous.checks) || !previous.checks.every((r) => r && typeof r.name === 'string' && typeof r.command === 'string' && (r.exitCode === null || Number.isInteger(r.exitCode)) && (r.key === null || typeof r.key === 'string') && (r.head === null || typeof r.head === 'string')) || typeof previous.head !== 'string' || !previous.head) throw new Error('invalid snapshot');
-      } catch { items.push('run: repair invalid previous progress snapshot'); validProgress = false; }
-    }
     if (!error && status.complete) writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running' });
     if (!error && status.complete) {
       const result = spawnHidden(process.execPath, [process.argv[1], 'commits', outDir], { encoding: 'utf8' });
@@ -1145,48 +1116,13 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
       const full = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'verify'], { encoding: 'utf8' });
       if (full.status !== 0) items.push(`run: full checks failed; read classification/results.json and checks.json: ${`${full.stdout ?? ''}${full.stderr ?? ''}`.trim()}`);
     }
-    let head, baseline;
-    try {
-      const headResult = git('rev-parse', 'HEAD');
-      if (headResult.status !== 0) throw new Error('Git could not read HEAD; repair the checkout');
-      head = checkedCommit(headResult.stdout.trim(), 'HEAD');
-      let provenance;
-      try { provenance = readJson(path.join(outDir, 'provenance.json')); } catch { throw new Error('repair missing or invalid provenance.json run start'); }
-      const start = checkedCommit(provenance.baseline, 'run start');
-      baseline = previous ? checkedCommit(previous.head, 'preceding try HEAD') : start;
-      if (previous && typeof previous.recoveryUsed !== 'boolean') throw new Error('repair missing or invalid empty recovery state in previous progress snapshot');
-    } catch (e) { items.push(`run: ${e.message}`); validProgress = false; }
 
-    let checkResults = [];
-    try { checkResults = readJson(path.join(outDir, 'checks.json')); } catch {}
-    if (validProgress && !error) {
-      const shape = comparable(checkResults, head);
-      let recoveryUsed = previous?.recoveryUsed ?? false;
-      const empty = head === baseline;
-      if (empty && !recoveryUsed && items.length) {
-        items.push('run: make a focused source change for the approved task and commit it');
-        recoveryUsed = true;
-      } else if (previous && items.length) {
-        const previousShape = comparable(previous.checks, previous.head);
-        const checkProgress = shape && previousShape && JSON.stringify(shape) === JSON.stringify(previousShape) && checkResults.filter((r) => r.exitCode !== 0).length < previous.checks.filter((r) => r.exitCode !== 0).length;
-        const ancestor = git('merge-base', '--is-ancestor', baseline, head);
-        const oldTree = git('rev-parse', `${baseline}^{tree}`);
-        const newTree = git('rev-parse', `${head}^{tree}`);
-        if (![0, 1].includes(ancestor.status) || oldTree.status !== 0 || newTree.status !== 0) {
-          items.push('run: Git could not compare preceding try trees');
-        } else {
-          const commitProgress = ancestor.status === 0 && oldTree.stdout.trim() !== newTree.stdout.trim();
-          if (!commitProgress && !checkProgress) decisions.push('no changed commit and no fewer failing checks since the preceding try');
-        }
-      }
-      writeJson(progressFile, { checks: checkResults, head, recoveryUsed });
-    }
   }
   const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x))];
-  const rule = decisions.length ? (decisions[0].startsWith('no changed commit') ? decisions[0] : 'coordinator-owned work stops retries') : '';
+  const rule = decisions.length ? 'coordinator-owned work stops retries' : '';
   const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length && !rule;
-  writeJson(saved, { ok, blocked: !!rule, message, count: items.length, hasProgress: fs.existsSync(progressFile) || !!prior.hasProgress });
+  writeJson(saved, { ok, blocked: !!rule, message, count: items.length });
   if (rule) return console.log(message);
   if (!ok) die(message);
 }

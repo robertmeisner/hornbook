@@ -101,7 +101,8 @@ export function hostRelease(project, { baseline = 'HEAD', provenance } = {}) {
   }
   const found = readRelease(project, active.release);
   if (found.missing || found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) refuse(`release ${active.release} is missing or changed`);
-  if (ledgerProblems(found.release, found.dir, ledger).length) refuse(`release ${active.release} differs from the baseline ledger`);
+  const problems = ledgerProblems(found.release, found.dir, ledger);
+  if (problems.length) refuse(`release ${active.release} differs from the baseline ledger: ${problems.join(', ')}`);
   if (!fullHash(active.builder) && !revision(active.builder)) refuse(`release ${active.release} has no complete host identity`);
   return { release: found.release, builder: active.builder };
 }

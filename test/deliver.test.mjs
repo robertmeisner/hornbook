@@ -7,6 +7,8 @@ import path from 'node:path';
 import { commitOnTaskBranch, git, makeReady, setup, task } from './backlog-helpers.mjs';
 import { buildBatch } from '../src/archon.mjs';
 import { hashFile, treeHash, walk } from '../src/util.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATES = ['provenance', 'verify', 'final-gate'];
@@ -38,11 +40,15 @@ function project() {
   fs.copyFileSync(workflow, surface);
   git(p, 'add', '-f', '.archon/workflows/harness/harness-task/harness-task.yaml');
   const relJson = JSON.parse(fs.readFileSync(path.join(relDir, 'release.json'), 'utf8'));
-  fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ ...relJson, skills: {}, content: treeHash(relDir, walk(relDir).filter((x) => x !== 'release.json')) }));
+  const content = treeHash(relDir, walk(relDir).filter((x) => x !== 'release.json'));
+  const builder = builderIdentity();
+  fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ ...relJson, skills: {}, content, lockFingerprint: 'lock' }));
+  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint: 'lock', builder }));
+  importHost(ROOT, builder, { HB_HOME: home });
   // The task branches are cut from main, so main holds the active release and the run's surfaces are unchanged.
   const preexisting = Object.fromEntries(git(p, 'ls-files', '.harness/bin').split('\n').map((f) => [f, hashFile(path.join(p, f))]));
   fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: { '.archon/workflows/harness/harness-task/harness-task.yaml': hashFile(surface) }, reused: {}, preexisting }));
-  git(p, 'add', '.harness/ledger.json');
+  git(p, 'add', '.harness/ledger.json', '.harness/active.json');
   git(p, 'commit', '-qm', 'harness test');
   git(p, 'push', '-q', 'origin', 'main');
   for (const id of ['DH-1', 'DH-2']) {
@@ -83,7 +89,7 @@ function project() {
     fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
     const art = path.join(root, 'arch/artifacts/runs', run);
     fs.mkdirSync(path.join(art, 'reviews'), { recursive: true });
-    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ branch, task: `Backlog task ${provenance} (version x): Task`, release: 'test', baseline: git(p, 'rev-parse', from) }));
+    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ branch, task: `Backlog task ${provenance} (version x): Task`, release: 'test', lockFingerprint: 'lock', builder, baseline: git(p, 'rev-parse', from) }));
     fs.writeFileSync(path.join(art, 'reviews/1.json'), JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
     const states = { ...Object.fromEntries(GATES.map((g) => [g, 'completed'])), 'review-r1': 'completed', ...nodes };
     fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt, checkout_baseline: { commit: git(p, 'rev-parse', from) },

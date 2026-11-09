@@ -11,8 +11,12 @@ import { finalRun, runWorkflow } from '../src/archon.mjs';
 import { suggestionTitle } from '../src/suggestions.mjs';
 import { SETTINGS_FILE } from '../src/project.mjs';
 import { treeHash, writeJson } from '../src/util.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+const ROOT = path.resolve(import.meta.dirname, '..');
+const BUILDER = builderIdentity();
 const RUN = '0a1b2c3d-0000-4000-8000-000000000111';
 const platform = `${process.platform}-${process.arch}`;
 const exe = path.basename(process.execPath);
@@ -47,11 +51,11 @@ function project(root, stub = { improvement: IMPROVEMENT, lesson: {}, adjudicate
   const improvement = { retrospective: 'off', file_to: 'project' };
   writeJson(path.join(dir, SETTINGS_FILE), { improvement, jev: false });
   writeJson(path.join(dir, 'release.json'), {
-    id: 'rel-1', content: treeHash(dir), skills: {}, improvement, jev: false,
+    id: 'rel-1', content: treeHash(dir), lockFingerprint: 'lock', skills: {}, improvement, jev: false,
     gates: { 'harness-check': ['final-gate'], 'harness-adjudicate': ['provenance', 'final-gate'] },
     tools: { archon: { version: 'test', bin: { [platform]: exe } } },
   });
-  writeJson(path.join(p, '.harness/active.json'), { release: 'rel-1', history: [] });
+  writeJson(path.join(p, '.harness/active.json'), { release: 'rel-1', content: treeHash(dir, ['harness-settings.json', 'marker.txt']), lockFingerprint: 'lock', builder: BUILDER, history: [] });
   writeJson(path.join(p, '.harness/ledger.json'), { release: 'rel-1', files: {}, preexisting: {}, reused: {} });
   fs.mkdirSync(path.join(p, '.harness/bin'), { recursive: true });
   fs.writeFileSync(path.join(p, '.harness/bin/task.mjs'), TASK_STUB);
@@ -83,6 +87,7 @@ function archon() {
   fs.writeSync(1, sub === 'get' ? fs.readFileSync(process.env.HB_TEST_DETAIL, 'utf8') : JSON.stringify({ runs: [] }));
   process.exit(0);
 }`);
+  importHost(ROOT, BUILDER, { HB_HOME: home });
   fake = { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
   return fake;
 }
@@ -92,11 +97,11 @@ let base;
 function baseline() {
   if (base) return base;
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'run-sg-base-'));
-  writeJson(path.join(dir, '.harness/ledger.json'), { release: 'rel-1', files: {}, preexisting: {}, reused: {} });
-  git(dir, 'init', '-q', '-b', 'main');
-  git(dir, 'add', '.harness/ledger.json');
-  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', 'commit', '-q', '-m', 'baseline', '--', '.harness/ledger.json');
-  base = { git: path.join(dir, '.git'), commit: git(dir, 'rev-parse', 'HEAD') };
+  const p = project(dir);
+  git(p, 'init', '-q', '-b', 'main');
+  git(p, 'add', '-f', '.harness/ledger.json', '.harness/active.json');
+  git(p, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', 'commit', '-q', '-m', 'baseline', '--', '.harness/ledger.json', '.harness/active.json');
+  base = { git: path.join(p, '.git'), commit: git(p, 'rev-parse', 'HEAD') };
   return base;
 }
 
@@ -112,7 +117,7 @@ function stage({ status = 'completed', workflow = 'harness-check', stub, suggest
   fs.mkdirSync(wt);
   const artifacts = path.join(root, 'artifacts/runs', RUN);
   fs.mkdirSync(artifacts, { recursive: true });
-  writeJson(path.join(artifacts, 'provenance.json'), { run: RUN, workflow, task: 'DH-1', release: 'rel-1', baseline: baseRepo.commit });
+  writeJson(path.join(artifacts, 'provenance.json'), { run: RUN, workflow, task: 'DH-1', release: 'rel-1', lockFingerprint: 'lock', builder: BUILDER, baseline: baseRepo.commit });
   const nodes = workflow === 'harness-adjudicate'
     ? [nodeOf('provenance', 'completed'), nodeOf('propose', 'completed'), nodeOf('final-gate', status === 'completed' ? 'completed' : 'failed')]
     : [nodeOf('implement', 'completed'), nodeOf('final-gate', status === 'completed' ? 'completed' : 'failed')];

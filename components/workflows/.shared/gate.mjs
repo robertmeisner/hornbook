@@ -284,7 +284,7 @@ async function classify(root, tiers, baseline, results, seconds, env) {
       item.isolated = { exitCode: res.status, timedOut: res.timedOut, log };
       if (res.status !== null && !res.timedOut) {
         if (item.baseline === 'failed') item.classification = 'baseline';
-        else if (item.baseline === 'passed' && res.status === 0) item.classification = 'suite-only';
+        else if (res.status === 0) item.classification = 'suite-only';
         else if (item.baseline === 'passed') item.classification = 'regression';
       }
     } else item.reason = '20 isolated rerun limit reached';

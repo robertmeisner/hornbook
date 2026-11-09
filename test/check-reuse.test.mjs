@@ -161,7 +161,7 @@ test('checksProblems: reused results count only for the final key printed by a c
 const REVIEW = ['$ARTIFACTS_DIR/checks.json', '$ARTIFACTS_DIR/check-<name>.log', 'Do not run the full project checks', 'closest'];
 const NO_MERGE = 'do not merge, rebase, pull or cherry-pick another branch';
 const COMMITS = 'gate.mjs commits "$ARTIFACTS_DIR"';
-const FIX_LAST = (ref) => `Fix these review findings and nothing else, run the checks closest to the change, then commit: ${ref}.output.findings`;
+const FIX_LAST = (ref) => `Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: ${ref}.output.findings`;
 const lastLine = (block) => block.split('\n').map((l) => l.trim()).filter(Boolean).at(-1);
 
 // The block of a node: from its id line to the next node or node-level comment.
@@ -231,4 +231,25 @@ test('hb-delivery step 7 carries the rule for the coordinator and its builds', (
   const line = skill.split('\n').find((l) => l.startsWith('7. **Implement**'));
   assert.ok(line, 'hb-delivery has no step 7');
   assert.ok(line.includes(NO_MERGE), line);
+});
+
+test('post-fix evidence does not replace the final gate check', () => {
+  const r = mkRepo();
+  const head = r.git('rev-parse', 'HEAD');
+  const tree = r.git('rev-parse', 'HEAD^{tree}');
+  const fixDir = path.join(r.out, 'fixes');
+  fs.mkdirSync(fixDir);
+  fs.writeFileSync(path.join(fixDir, '01.json'), JSON.stringify({ n: 1, reviewed: head, head, tree }));
+  const env = { ...process.env, WORKFLOW_ID: 'run1', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run1', path: 'fix-check-r1' }) };
+  const result = spawnSync(process.execPath, [GATE, 'post-fix', r.out, '1'], { cwd: r.repo, env, encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(r.marks(), 1);
+  assert.equal(r.gate('final-gate', '--reuse').status, 0);
+  assert.equal(r.marks(), 2);
+  assert.equal(r.entries()[0].step, 'final-gate');
+  fs.writeFileSync(path.join(r.repo, 'change'), 'new tree');
+  r.git('add', 'change');
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'change');
+  assert.equal(r.gate('final-gate', '--reuse').status, 0);
+  assert.equal(r.marks(), 3);
 });

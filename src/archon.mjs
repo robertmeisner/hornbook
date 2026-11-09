@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { runMessage } from '../components/backlog/lib/format.mjs';
 import { harnessGitConfig, personalFiles, precheck } from './archon-gitconfig.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
@@ -517,10 +518,12 @@ export function preflightRun(project, workflow, message, options = {}) {
   }
 }
 
-// The environment of the Archon process a run starts. An inherited HB_INTEGRATION_BRANCH is kept when hb run
-// knows no task integration branch, so a --task-less run can be pointed at one; `plain` stays for hb's own queries.
+// The environment of the Archon process a run starts. HB_CLI is the absolute entry point of the CLI that started the
+// run, so a node whose shell cannot find hb on PATH can run it with node; an inherited value is replaced, so the
+// variable can never be redirected to another CLI. An inherited HB_INTEGRATION_BRANCH is kept when hb run knows no
+// task integration branch, so a --task-less run can be pointed at one; `plain` stays for hb's own queries.
 export function runChildEnv(env, origin, integration) {
-  return { ...env, HB_READONLY: origin, ...(integration && { HB_INTEGRATION_BRANCH: integration }) };
+  return { ...env, HB_READONLY: origin, HB_CLI: fileURLToPath(new URL('../bin/hb.mjs', import.meta.url)), ...(integration && { HB_INTEGRATION_BRANCH: integration }) };
 }
 
 // Launch checks, in order, before any Archon process starts: the subject rule, the adjudication pre-checks and findings

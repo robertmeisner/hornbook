@@ -356,3 +356,53 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
   assert.match(agents, /goes through a task, tracked by DH-151/);
   assert.match(agents, /an exact pin whose release has moved is refused rather than taken/);
 });
+
+test('locked upgrade reuses a cached pin and refuses missing or changed pins and component arguments', async () => {
+  const { upgrade } = await import('../src/upgrade.mjs');
+  const upstream = fork('locked');
+  const policy = path.join(tmp, 'locked-policy');
+  fs.cpSync(path.join(repoRoot, 'components/policy'), policy, { recursive: true });
+  const dir = project('locked', { up: gitUp(upstream, { constraint: '1.0.0' }), archon: { ...tool(upstream, '1.0.0'), bin: { 'linux-x64': 'archon' } }, policy: { kind: 'policy', source: { type: 'local', path: policy } } });
+  releaseSums('a'.repeat(64));
+  await lockProject(dir);
+  writeFile(path.join(process.env.HB_HOME, '.dev-harness/tools/archon/1.0.0/archon'), 'cached fixture');
+  const original = bytes(dir);
+  await assert.rejects(upgrade(dir, { locked: true, only: ['up'] }), /cannot be combined/);
+  const cli = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'upgrade', 'up', '--locked', '--project', dir], { encoding: 'utf8' });
+  assert.notEqual(cli.status, 0);
+  assert.match(cli.stderr, /cannot be combined/);
+  editHarness(dir, (m) => { m.components.up.source.constraint = '1.1.0'; });
+  const changed = bytes(dir);
+  await assert.rejects(upgrade(dir, { locked: true }), /stale external lock/);
+  assert.deepEqual(bytes(dir), changed);
+  fs.writeFileSync(path.join(dir, 'harness.json'), original[0]);
+  fs.rmSync(path.join(dir, 'harness.lock.json'));
+  await assert.rejects(upgrade(dir, { locked: true }), /missing or stale external lock/);
+  assert.equal(fs.existsSync(path.join(dir, 'harness.lock.json')), false);
+  fs.writeFileSync(path.join(dir, 'harness.lock.json'), original[1]);
+  sh(upstream, 'tag', '-f', 'v1.0.0', 'v1.1.0');
+  const result = await upgrade(dir, { locked: true, bump: 'patch' });
+  assert.equal(result.activated, true);
+  assert.equal(lockOf(dir).up.version, '1.0.0');
+  fs.rmSync(upstream, { recursive: true, force: true });
+  fs.appendFileSync(path.join(policy, 'policy.md'), '\nA local change.\n');
+  const beforeFailure = bytes(dir);
+  const failed = await upgrade(dir, { locked: true, bump: 'patch', validate: () => ({ ok: false, results: [{ ok: false }] }) });
+  assert.equal(failed.activated, false);
+  assert.deepEqual(bytes(dir), beforeFailure);
+  const released = await upgrade(dir, { locked: true, bump: 'patch' });
+  assert.equal(released.activated, true);
+  assert.notEqual(released.release, result.release);
+});
+
+test('locked resolution reuses tool checksums and refuses changed asset names', async () => {
+  const upstream = fork('locked-tool');
+  const dir = project('locked-tool', { tool: tool(upstream, '1.0.0') });
+  releaseSums('a'.repeat(64));
+  await lockProject(dir, { refresh: true });
+  globalThis.fetch = () => { throw new Error('unexpected checksum fetch'); };
+  sh(upstream, 'tag', '-f', 'v1.0.0', 'v1.1.0');
+  await lockProject(dir, { locked: true });
+  editHarness(dir, (m) => { m.components.tool.assets['linux-x64'] = 'changed.tar.gz'; });
+  await assert.rejects(lockProject(dir, { locked: true }), /stale external lock/);
+});

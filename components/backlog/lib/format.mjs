@@ -304,8 +304,8 @@ const runBlocks = (sections, meta = {}) => {
   const paths = Array.isArray(meta.paths) && meta.paths.length ? `\n${meta.paths.map((p) => `- ${p}`).join('\n')}` : ' none';
   const dependencies = Array.isArray(meta.dependencies) && meta.dependencies.length ? meta.dependencies.join(', ') : 'none';
   blocks.splice(3, 0,
-    { name: 'Paths', text: `Paths (the only files and folders this task may change):${paths}` },
-    { name: 'Permissions', text: `Permissions (what this task may do beyond editing its paths and running the project's checks): ${typeof meta.permissions === 'string' && meta.permissions || 'none'}` },
+    { name: 'Paths', text: `Paths (listed files; unlisted source requires explicit approved Permissions; covering tests, fixtures and docs remain allowed unless explicitly restricted):${paths}` },
+    { name: 'Permissions', text: `Permissions (approved authority, including any related edits beyond Paths): ${typeof meta.permissions === 'string' && meta.permissions || 'none'}` },
     { name: 'Environment', text: `Environment (where the acceptance checks run): ${typeof meta.environment === 'string' && meta.environment || 'none'}` },
     { name: 'Dependencies', text: `Dependencies (tasks this one builds on): ${dependencies}` });
   return blocks;

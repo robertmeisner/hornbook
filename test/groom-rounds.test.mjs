@@ -874,3 +874,8 @@ test('groom reviewers check task defects, budgets, and complete split parents', 
   const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
   for (const phrase of ['material contradictions between scope, criteria and plan', 'another task coordinator or unavailable resources', 'integration-branch code and tests', 'intentional changes to existing behavior', 'states, operations and runtime', 'missing or disabled limits impose no numeric threshold', 'unbounded or impractical exponential workloads', 'parent must have acceptance criteria naming its children', 'ordered delivery plan', 'proposal-refusal.txt']) assert.ok(yaml.includes(phrase), phrase);
 });
+
+test('grooming only proposes related-path authority under existing owner authorization', () => {
+  const prompt = fs.readFileSync(path.join(import.meta.dirname, '../components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  for (const phrase of ['Without explicit approved Permissions', 'already authorized by the owner', 'for PO approval', 'Scope, Excluded and explicit file restrictions prevail', 'notes cannot grant authority', 'hb task path-ownership', 'advisory, not a reservation']) assert.ok(prompt.includes(phrase), phrase);
+});

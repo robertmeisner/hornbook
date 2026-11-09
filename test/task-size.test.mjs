@@ -24,8 +24,8 @@ function oldTaskMessage(show, status, extra, integration = 'main') {
   const list = (items) => items.map((i, n) => `${n + 1}. ${i.text}`).join('\n');
   return [`Backlog task ${show.id} (version ${show.version.slice(0, 12)}): ${show.meta.title}`,
     `Batch baseline: ${status.batchBaseline}\nReview range: origin/${integration}...HEAD`, `Outcome:\n${s.description}`, `Scope:\n${s.scope}`, `Excluded:\n${s.excluded}`,
-    `Paths (the only files and folders this task may change):\n- src/a.mjs\n- docs/b.md`,
-    `Permissions (what this task may do beyond editing its paths and running the project's checks): Local edits only.`,
+    `Paths (listed files; unlisted source requires explicit approved Permissions; covering tests, fixtures and docs remain allowed unless explicitly restricted):\n- src/a.mjs\n- docs/b.md`,
+    `Permissions (approved authority, including any related edits beyond Paths): Local edits only.`,
     `Environment (where the acceptance checks run): Local Node 22.`, `Dependencies (tasks this one builds on): DH-1, DH-2`,
     `Acceptance criteria:\n${list(s.acceptance)}`, `Definition of done:\n${list(s.dod)}`, `Plan:\n${s.plan}`, extra ? `Coordinator notes: ${extra}` : ''].filter(Boolean).join('\n\n');
 }
@@ -67,8 +67,8 @@ test('taskSize measures the run message with a 40-character baseline and names t
   assert.equal(size.budget, 20000);
   assert.equal(size.over, false);
   assert.deepEqual(size.largest, [
-    { section: 'Permissions', chars: "Permissions (what this task may do beyond editing its paths and running the project's checks): Local edits only.".length },
-    { section: 'Paths', chars: 'Paths (the only files and folders this task may change):\n- src/a.mjs\n- docs/b.md'.length },
+    { section: 'Paths', chars: 'Paths (listed files; unlisted source requires explicit approved Permissions; covering tests, fixtures and docs remain allowed unless explicitly restricted):\n- src/a.mjs\n- docs/b.md'.length },
+    { section: 'Permissions', chars: "Permissions (approved authority, including any related edits beyond Paths): Local edits only.".length },
     { section: 'Environment', chars: 'Environment (where the acceptance checks run): Local Node 22.'.length },
   ]);
   assert.equal(taskSize(STUB, { maxRunChars: size.chars }).over, false);
@@ -124,10 +124,18 @@ test('preflight refuses a paused task even when its claim and implementing gate 
   assert.throws(() => preflightRun(project, 'harness-task', '', { task: STUB.id, actor: ACTOR, noWorktree: true }), /paused/i);
 });
 
+test('run messages keep strict paths unless approved permissions explicitly allow related scope work', () => {
+  for (const permissions of ['none', 'Necessary related local source and tests within Scope']) {
+    const message = runMessage({ ...STUB, title: STUB.meta.title, meta: { ...STUB.meta, permissions } }, { batchBaseline: 'b'.repeat(40), integration: 'main' });
+    assert.ok(message.includes('unlisted source requires explicit approved Permissions; covering tests, fixtures and docs remain allowed unless explicitly restricted'));
+    assert.ok(message.includes(`Permissions (approved authority, including any related edits beyond Paths): ${permissions}`));
+  }
+});
+
 test('empty and invalid metadata produce labelled none blocks', () => {
   for (const meta of [{}, { paths: [], permissions: '', environment: '', dependencies: [] }, { paths: 'a', dependencies: 'DH-1' }]) {
     const message = runMessage({ ...STUB, meta }, { batchBaseline: '0'.repeat(40), integration: 'main' });
-    assert.match(message, /Paths \(the only files and folders this task may change\): none\n\nPermissions \(what this task may do beyond editing its paths and running the project's checks\): none\n\nEnvironment \(where the acceptance checks run\): none\n\nDependencies \(tasks this one builds on\): none/);
+    assert.match(message, /Paths \(listed files; unlisted source requires explicit approved Permissions; covering tests, fixtures and docs remain allowed unless explicitly restricted\): none\n\nPermissions \(approved authority, including any related edits beyond Paths\): none\n\nEnvironment \(where the acceptance checks run\): none\n\nDependencies \(tasks this one builds on\): none/);
   }
 });
 

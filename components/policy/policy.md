@@ -2,7 +2,7 @@
 
 This is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.
 
-- Guide: before starting work in a project, load the `hb-guide` skill (Claude Code and Codex install it as `hb-guide`). It gives this installation's release, components, workflows, checks, `hb` commands, roles and the recovery steps for a refused gate, a blocked run or a stale branch. Loading it starts no workflow, and a workflow node still performs only its own assignment.
+- Guide: before starting work in a project, load the `hb-guide` skill (Claude Code and Codex install it as `hb-guide`). If skill discovery omits it, read the installed path relative to the project root: Claude Code `.claude/skills/hb-guide/SKILL.md`, or Codex `.agents/skills/hb-guide/SKILL.md`. A workflow node that cannot read its applicable guide must report the missing path as friction to its coordinator, without silently skipping it. It gives this installation's release, components, workflows, checks, `hb` commands, roles and the recovery steps for a refused gate, a blocked run or a stale branch. Loading it starts no workflow, and a workflow node still performs only its own assignment.
 - Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.
 - Questions to people: assume the person has no context. Before the question, explain in about three plain sentences what is being done, why it needs their decision, and what each answer would change. Then ask one clear question, with a recommendation when you have one.
 - Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.

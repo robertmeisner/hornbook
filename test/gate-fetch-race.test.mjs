@@ -56,9 +56,9 @@ const gateArgs = (cmd) => {
 function startGates(project, act) {
   const runs = Object.keys(MSG).map((cmd) => ({ cmd, ...gateArgs(cmd) }));
   let acted = !act;
-  const guard = Date.now() + 20000;
+  const guard = performance.now() + 20000;
   const timer = setInterval(() => {
-    if (!acted && (runs.every((r) => failed(lines(r.log))) || Date.now() > guard)) { acted = true; act(); }
+    if (!acted && (runs.every((r) => failed(lines(r.log))) || performance.now() > guard)) { acted = true; act(); }
   }, 10);
   return Promise.all(runs.map(({ cmd, art, log, full, env }) => new Promise((resolve) => {
     const child = spawn(process.execPath, full, { cwd: project, env, windowsHide: true });

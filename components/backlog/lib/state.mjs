@@ -260,14 +260,25 @@ export function countedReceipts(model, id) {
 }
 
 // Open material findings as selection entries. The last disposition of a finding wins; deferred never resolves it.
-function materialUnresolved(sources, adjudications) {
+function materialUnresolved(sources, adjudications, evidence = [], implementers = new Set()) {
   const last = new Map();
   for (const a of adjudications) for (const d of a.dispositions) last.set(`${d.receipt}#${d.finding}`, d.disposition);
   const seen = new Set();
   return sources.flatMap((r) => (r.findings ?? []).filter((f) => MATERIAL.has(f.severity)).map((f) => ({
     receipt: r.file, hash: r.hash, finding: f.id, severity: f.severity, text: f.text ?? '', head: r.head ?? null, taskVersion: r.taskVersion ?? null,
     deferred: last.get(`${r.file}#${f.id}`) === 'deferred',
-  })).filter((e) => { const k = `${e.receipt}#${e.finding}`; const open = !seen.has(k) && (!last.has(k) || e.deferred); seen.add(k); return open; }));
+  })).filter((e) => {
+    const k = `${e.receipt}#${e.finding}`;
+    const resolved = r.policy === 'defects-only-v1' && !last.has(k) && coverageResult(r, e.finding, evidence, implementers)?.result === 'resolved';
+    const open = !seen.has(k) && (!last.has(k) || e.deferred) && !resolved;
+    seen.add(k);
+    return open;
+  }));
+}
+
+// Coverage is already validated when recorded; retain exact identity and the latest applicable result.
+function coverageResult(source, finding, evidence, implementers) {
+  return evidence.flatMap((r) => r.order > source.order && !implementers.has(r.actor.id) ? (r.coverage ?? []).filter((c) => c.receipt === source.file && c.finding === finding && c.sourceHead === source.head && c.head === r.head && c.head !== c.sourceHead).map((c) => ({ receipt: r, result: c.result })) : []).at(-1);
 }
 
 // Accepted code findings remain obligations until an independent later receipt attests a repair.
@@ -275,7 +286,7 @@ function codeRepairs(sources, adjudications, evidence, implementers) {
   const dispositions = new Map();
   for (const a of adjudications) for (const d of a.dispositions) dispositions.set(`${d.receipt}#${d.finding}`, { disposition: d.disposition, rule: a.repairEvidenceRule });
   return sources.flatMap((source) => (source.findings ?? []).filter((f) => MATERIAL.has(f.severity) && dispositions.get(`${source.file}#${f.id}`)?.disposition === 'accepted' && dispositions.get(`${source.file}#${f.id}`)?.rule === 1).map((f) => {
-    const result = evidence.flatMap((r) => r.order > source.order && !implementers.has(r.actor.id) ? (r.coverage ?? []).filter((c) => c.receipt === source.file && c.finding === f.id && c.sourceHead === source.head && c.head === r.head && c.head !== c.sourceHead).map((c) => ({ receipt: r, result: c.result })) : []).at(-1);
+    const result = coverageResult(source, f.id, evidence, implementers);
     const repair = result?.result === 'resolved' ? result.receipt : null;
     return { receipt: source.file, finding: f.id, severity: f.severity, text: f.text ?? '', head: source.head, repair: repair ? { receipt: repair.file, head: repair.head, order: repair.order } : null };
   }));
@@ -369,7 +380,7 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
     const covering = ctx.codeRechecks.filter((r) => r.head === range.head && !ctx.implementers.has(r.actor.id));
     if (!covering.length) reasons.push('the integrated change differs from the reviewed one and has no recheck');
     else {
-      open = materialUnresolved(covering, ctx.codeAdjudications);
+      open = materialUnresolved(covering, ctx.codeAdjudications, covering, ctx.implementers);
       if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(open)}; run hb run harness-adjudicate --task ${ctx.id} --subject code --as <coordinator>`);
     }
   }
@@ -522,9 +533,10 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const independentRechecks = codeRechecks.filter((r) => !implementers.has(r.actor.id));
   const allRepairs = codeRepairs([...reviews, ...independentRechecks], codeAdjudications, [...reviews, ...independentRechecks].sort((a, b) => a.order - b.order), implementers);
   const branchSources = [...reviews, ...branchRechecks.filter((r) => !implementers.has(r.actor.id))];
+  const branchEvidence = branchSources.filter((r) => onBranch(r.head) || (ledgerOnly && branchRechecks.includes(r))).sort((a, b) => a.order - b.order);
   const branchRepairs = codeRepairs(branchSources, codeAdjudications, branchSources.sort((a, b) => a.order - b.order), implementers);
   const repairs = allRepairs;
-  if (review) open.code = materialUnresolved([...reviews, ...branchRechecks.filter((r) => !implementers.has(r.actor.id))], codeAdjudications);
+  if (review) open.code = materialUnresolved(branchSources, codeAdjudications, branchEvidence, implementers);
   if (ok) {
     const reasons = [];
     if (!review) reasons.push(batchReviews.length ? `${batchReviews.map((r) => r.file).join(', ')}: review by an implementer` : `no review covering the batch from ${batchBaseline}`);
@@ -556,7 +568,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const relevantIntegration = (r) => !verify || (r.head === verify.range.head || r.head === verify.integrated || (ledgerOnly && r.order > of('verify')[0].order) || (!ledgerOnly && repo && (ask().isAncestor(r.head, verify.integrated) || (integrationHead && ask().isAncestor(verify.integrated, r.head) && ask().isAncestor(r.head, integrationHead)))) || (r.coverage ?? []).some((c) => c.head === verify.integrated || c.head === verify.range.head));
     const integrationSources = independentRechecks.filter((r) => !branchRechecks.includes(r) && relevantIntegration(r));
     const integrationRepairs = repairs.filter((r) => integrationSources.some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || (r.repair && (r.repair.head === verify?.integrated || r.repair.head === verify?.range.head)));
-    const unresolved = materialUnresolved(integrationSources, codeAdjudications);
+    const applicable = verify ? [...branchSources, ...integrationSources].sort((a, b) => a.order - b.order) : integrationSources;
+    const evidence = [...branchEvidence, ...integrationSources.filter((r) => !ledgerOnly || !verify || r.head === verify.range.head || r.head === verify.integrated || verify.repairedIntegrationHeads?.includes(r.head))].sort((a, b) => a.order - b.order);
+    const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers);
     if (unresolved.length) reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}`);
     const knownOpen = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
     open.code.push(...unresolved.filter((e) => !knownOpen.has(`${e.receipt}#${e.finding}`)));
@@ -589,7 +603,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       const range = rangeReasons(ctx, { reviewedHead, range: probe });
       const sources = independentRechecks.filter((r) => !branchRechecks.includes(r) &&
         (r.head === probe.head || ask().isAncestor(r.head, probe.head) || (r.coverage ?? []).some((c) => c.head === probe.head)));
-      const unresolved = materialUnresolved(sources, codeAdjudications);
+      const applicable = [...branchSources, ...sources].sort((a, b) => a.order - b.order);
+      const evidence = [...branchEvidence, ...sources].sort((a, b) => a.order - b.order);
+      const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers);
       if (unresolved.length) range.reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}; run hb run harness-adjudicate --task ${id} --subject code --as <coordinator>`);
       const relevant = repairs.filter((r) => sources.some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || r.repair?.head === probe.head);
       const outstanding = relevant.filter((r) => !r.repair);

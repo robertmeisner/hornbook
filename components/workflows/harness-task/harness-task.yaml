@@ -19,7 +19,7 @@ nodes:
     prompt: |
       Task: $ARGUMENTS
 
-      Use {{skill:ds-blueprint}} and {{skill:ds-principles}}. Read the code this task touches. Write a short plan to $ARTIFACTS_DIR/plan.md: the files to change, the shape of the change, and how each acceptance point will be checked. Do not edit the repository.
+      Use {{skill:ds-blueprint}} and {{skill:ds-principles}}. Read the code this task touches. Write a short plan to $ARTIFACTS_DIR/plan.md: the files to change, the shape of the change, and how each acceptance point will be checked. Read the immutable criteria snapshot in $ARTIFACTS_DIR/provenance.json. Write $ARTIFACTS_DIR/criteria.json as an array with exactly one entry per snapshot criterion: number and exact text, implementation_required (boolean), implementation_met (false), evidence (empty string), and verify (empty string). Classify coordinator-only verification explicitly in the plan. Give a concrete design and check for every criterion in plan.md. Do not edit the repository.
 
   - id: design-review
     depends_on: [plan]
@@ -56,6 +56,8 @@ nodes:
         On your first try, read and follow .archon/workflows/harness/.shared/policy.md and the skills named below. On a later try you are continuing the same session: do not reread them, continue the work from where you stopped (see the previous iteration below and your last implement-status.json). If $ARTIFACTS_DIR/implement-gate.txt exists, read it first: it says why the last try was not accepted, and fixing that is the first job of this try. If the last try ended with run: items and no new commit, do not reread the task or the code you already read: start at once on the first run: item and commit it. The file is missing when no try has been refused yet; that is normal and never a reason to stop.
 
         Task: $ARGUMENTS
+
+        Maintain $ARTIFACTS_DIR/progress.md across tries with completed work, next action and blockers. Work through every criterion in $ARTIFACTS_DIR/criteria.json, recording evidence that names a check and result or other concrete proof. Preserve descriptions of pending coordinator-only verification in verify; never mark that verification complete. Commit checkpoints and continue until all implementation requirements pass or a coordinator decision blocks you.
 
         Plan: $ARTIFACTS_DIR/plan.md
         Design review: $design-review.output.findings

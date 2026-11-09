@@ -214,6 +214,15 @@ test('checks and waits use the historical host and refuse altered provenance wit
   assert.equal(releaseRefused.status, 1);
   assert.match(releaseRefused.stderr, /release old is missing or changed/);
   fs.rmSync(path.join(project, '.harness/releases/old/tampered'));
+  // release.json is outside the content hash, so its fields are refused when the release's own files do not prove them.
+  const releaseFile = path.join(project, '.harness/releases/old/release.json');
+  const original = JSON.parse(fs.readFileSync(releaseFile, 'utf8'));
+  fs.writeFileSync(releaseFile, JSON.stringify({ ...original, gates: { tampered: ['gate'] } }));
+  const metadataRefused = hb('run', '--check', id, '--as', 'test:me');
+  assert.equal(metadataRefused.status, 1);
+  assert.match(metadataRefused.stderr, /gates cannot be verified from its recorded release files .*nothing was started and no receipt was written/);
+  assert.equal(fs.readFileSync(receipt, 'utf8'), 'preserved');
+  fs.writeFileSync(releaseFile, JSON.stringify(original));
   const retained = JSON.parse(imported.stdout).host;
   fs.chmodSync(path.join(retained, 'src/util.mjs'), 0o644);
   fs.writeFileSync(path.join(retained, 'src/util.mjs'), 'changed');

@@ -125,7 +125,7 @@ async function resolveTool(id, c, pinned, locked) {
 }
 
 // Returns the lock entry; a pinned remote entry is reused unless `refresh` is set.
-const sourceKey = (s) => Object.fromEntries(['type', 'repo', 'url', 'path', 'constraint', 'commit'].filter((k) => s[k] !== undefined).map((k) => [k, s[k]]));
+export const sourceKey = (s) => Object.fromEntries(['type', 'repo', 'url', 'path', 'constraint', 'commit'].filter((k) => s[k] !== undefined).map((k) => [k, s[k]]));
 
 export async function resolveComponent(id, c, pinned, refresh = false) {
   const source = sourceKey(c.source);

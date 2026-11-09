@@ -17,6 +17,8 @@ const git = (...args) => {
 git('init', '-q');
 git('config', 'user.name', 'Test');
 git('config', 'user.email', 'test@example.invalid');
+// The gate's shared files are test fixtures, not the implementer's uncommitted work.
+fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n.archon/\n.harness/\n');
 git('commit', '--allow-empty', '-qm', 'initial');
 const baseline = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8', windowsHide: true }).stdout.trim();
 git('update-ref', 'refs/remotes/origin/main', baseline);
@@ -74,6 +76,7 @@ test('workflow blocks later stages and reports the configured exhaustion limit',
   assert.match(run('final').stderr, /implement incomplete after 7 tries:.*run: unfinished/);
 });
 
+// DH-55 AC1: a commit-gate failure starts no configured check, so its diagnostic is one item, not two.
 test('workflow commands retry failed completion gates and recover', () => {
   clear();
   fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance(null)));
@@ -82,9 +85,10 @@ test('workflow commands retry failed completion gates and recover', () => {
   report(true, []);
   assert.equal(run().status, 1);
   let diagnostic = JSON.parse(fs.readFileSync(path.join(artifacts, 'implement-diagnostic.json')));
-  assert.equal(diagnostic.count, 2);
+  assert.equal(diagnostic.count, 1);
   assert.match(diagnostic.message, /commits gate/);
-  assert.match(diagnostic.message, /checks gate/);
+  assert.doesNotMatch(diagnostic.message, /checks gate/);
+  assert.equal(diagnostic.checks, 'not-run');
   fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance()));
   commit();
   report(true, []);
@@ -92,6 +96,7 @@ test('workflow commands retry failed completion gates and recover', () => {
   diagnostic = JSON.parse(fs.readFileSync(path.join(artifacts, 'implement-diagnostic.json')));
   assert.equal(diagnostic.count, 1);
   assert.match(diagnostic.message, /checks gate/);
+  assert.equal(diagnostic.checks, 'failed');
   config('node -e "process.exit(0)"');
   commit();
   report(true, []);
@@ -99,9 +104,11 @@ test('workflow commands retry failed completion gates and recover', () => {
   assert.equal(run('final').status, 0);
 });
 
-test('unfinished work with unchanged head and passing checks continues until the configured cap', () => {
+// DH-55 AC1: while work is unfinished the stop check records not-run and never launches the suite. This replaces the
+// earlier expectation that every incomplete try ran the configured checks.
+test('unfinished work with unchanged head continues until the configured cap without running checks', () => {
   clear();
-  fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n.archon/\n');
+  fs.rmSync(path.join(artifacts, 'checks.json'), { force: true });
   fs.writeFileSync(path.join(installed, 'checks.json'), JSON.stringify({ test: 'node -e "process.exit(0)"' }));
   for (let i = 0; i < 3; i++) {
     report(false, ['run: unfinished implementation']);
@@ -110,8 +117,8 @@ test('unfinished work with unchanged head and passing checks continues until the
     const diagnostic = JSON.parse(fs.readFileSync(path.join(artifacts, 'implement-diagnostic.json')));
     assert.equal(diagnostic.blocked, false);
     assert.equal(diagnostic.ok, false);
-    const checks = JSON.parse(fs.readFileSync(path.join(artifacts, 'checks.json')));
-    assert.equal(checks[0].exitCode, 0);
+    assert.equal(diagnostic.checks, 'not-run');
+    assert.equal(fs.existsSync(path.join(artifacts, 'checks.json')), false, 'an incomplete report ran the configured checks');
   }
   assert.match(run('final').stderr, /implement incomplete after 7 tries.*unfinished implementation/);
 });

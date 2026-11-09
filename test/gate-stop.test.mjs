@@ -27,7 +27,10 @@ require('fs').writeFileSync(file + '.check', String(process.pid));
 require('fs').writeFileSync(file + '.parent', String(process.ppid));
 if (mode === 'resist') process.on('SIGTERM', () => {});
 if (mode === 'tree') spawn(process.execPath, ['-e', hold, file + '.grandchild'], { stdio: 'ignore', windowsHide: true });
-if (mode === 'orphan') { spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); " + hold, file + '.grandchild'], { stdio: 'inherit', windowsHide: true }).unref(); process.exit(0); }
+if (mode === 'orphan') {
+  spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); " + hold, file + '.grandchild'], { stdio: 'inherit', windowsHide: true }).unref();
+  const ready = setInterval(() => { if (require('fs').existsSync(file + '.grandchild')) { clearInterval(ready); process.exit(0); } }, 10);
+}
 if (mode !== 'orphan') setTimeout(() => {}, 120000);
 `;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

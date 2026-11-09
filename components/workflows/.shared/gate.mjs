@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
+import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 
 const SHARED = '.archon/workflows/harness/.shared';
 // Every process the gate starts hides its console window on Windows (DH-152); the caller's options pass through unchanged.
@@ -71,7 +71,7 @@ function testConcurrencyOf(text) {
 }
 
 // The child that runs now (a check, or the Jev launcher), and the signal that stopped the gate. Both run in this process's
-// group, not detached, so a stop of the run's group ends them too (DH-154). A check whose output passes OUTPUT_CAP bytes on
+// supervision. Checks lead their own POSIX group so ending their shell also ends its children. Output above OUTPUT_CAP on
 // one stream is ended and fails.
 const OUTPUT_CAP = 1 << 28;
 let running = null;
@@ -116,12 +116,14 @@ function runCheck(name, command, env, seconds, options = {}) {
   const readyFile = process.env.HB_TEST_CHECK_READY ? path.join(process.env.HB_TEST_CHECK_READY, `${name}.ready`) : '';
   if (readyFile) fs.rmSync(readyFile, { force: true });
   return new Promise((resolve) => {
-    const child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], { shell: !Array.isArray(command), cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env });
+    const child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], { shell: !Array.isArray(command), cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED, env });
     running = child;
-    runningGrace = {};
+    runningGrace = JEV_GRACE;
     const parts = { stdout: [], stderr: [] };
     const size = { stdout: 0, stderr: 0 };
     let capped = null;
+    let ending = null;
+    const end = () => (ending ??= endTree(child, JEV_GRACE));
     let timedOut = false;
     let ended = false;
     let timer;
@@ -130,7 +132,7 @@ function runCheck(name, command, env, seconds, options = {}) {
     const take = (stream) => (d) => {
       parts[stream].push(d);
       size[stream] += d.length;
-      if (size[stream] > OUTPUT_CAP && !capped) { capped = stream; endTree(child); }
+      if (size[stream] > OUTPUT_CAP && !capped) { capped = stream; end(); }
     };
     child.stdout.on('data', take('stdout'));
     child.stderr.on('data', take('stderr'));
@@ -139,6 +141,8 @@ function runCheck(name, command, env, seconds, options = {}) {
       ended = true;
       cancelReady();
       clearTimeout(timer);
+      // Keep supervising the group until its descendants have ended, including after the shell exits.
+      await end();
       if (running === child) running = null;
       await drained([child.stdout, child.stderr], DRAIN_MS);
       child.stdout.destroy();
@@ -153,7 +157,7 @@ function runCheck(name, command, env, seconds, options = {}) {
     const limit = async () => {
       if (exited(child)) return;
       timedOut = true;
-      await endTree(child);
+      await end();
       await exitedWithin(child, 5000);
       if (!exited(child)) die(`check ${name} (pid ${child.pid}) did not exit after its tree was ended; no further check runs`);
     };

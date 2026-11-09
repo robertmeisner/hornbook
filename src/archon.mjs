@@ -544,7 +544,8 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
     : noWorktree ? ['--no-worktree'] : ['--branch', branch ?? branchName(workflow), '--base', pre.base];
   const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
   return { message: pre.message, integration: pre.integration, launch, bin, plain, env: runChildEnv(env, origin, pre.integration), gitConfig,
-    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project) };
+    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project),
+    deliveryLaunch: workflow === 'harness-task' && task && !branch && !noWorktree ? { task, branch: where[1] } : null };
   } catch (error) {
     if (launch) settleFailedLaunch(project, { ...launch, started: false }, workflow, error);
     throw error;
@@ -591,6 +592,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         carry[name] = text.slice(-120);
         if (!runId && (runId = text.match(RUN_ID)?.[1] ?? null)) {
           if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
+          if (prep.deliveryLaunch) appendRunsLine(project, { run: runId, workflow, deliveryLaunch: prep.deliveryLaunch });
           console.error(`hb: run ${runId} started`);
         }
         for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
@@ -665,6 +667,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   }
   const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!launch || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
+  if (!runId && id && prep.deliveryLaunch) appendRunsLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch });
   if (launch) settleLaunch(project, launch, id, candidates.length);
   if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);
   await settle(project, id);

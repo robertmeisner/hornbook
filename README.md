@@ -113,6 +113,8 @@ hb upgrade
 
 Before installing a candidate, `hb upgrade` compares every task and its derived stage in one frozen backlog snapshot using both releases’ readers. A missing or incompatible reader, unreadable task, or changed stage refuses the upgrade and restores the manifest and lock; an existing ledger requires an active reader. A project without a ledger can install its first release.
 
+`hb update` and `hb upgrade` download each tool's checksum file on every refresh, even when its pin is unchanged, so a re-uploaded asset is still refused. A transient failure (HTTP 408, 429, 500, 502, 503 or 504, a network or body-read failure, or a 5-second timeout) is retried, at most three attempts in total, after 200 ms and then 400 ms; `Retry-After` does not extend those waits. Any other HTTP error fails at once, and a failure after the last attempt names the component and the last error. A sustained outage still blocks a full refresh, while `hb upgrade --locked` reuses the lock without downloading checksums.
+
 The same steps one by one:
 
 ```bash

@@ -22,6 +22,8 @@ const git = (...args) => {
 git('init', '-q');
 git('config', 'user.name', 'Test');
 git('config', 'user.email', 'test@example.invalid');
+// The gate's shared files are test fixtures, not the implementer's uncommitted work.
+fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n.archon/\n.harness/\n');
 git('commit', '--allow-empty', '-qm', 'baseline');
 const baseline = git('rev-parse', 'HEAD');
 git('update-ref', 'refs/remotes/origin/main', baseline);
@@ -158,6 +160,8 @@ test('a reported run-note authority conflict takes the coordinator route while h
   assert.equal(run('final').status, 0);
 });
 
+// DH-55 AC1: a report with no qualifying clean committed candidate starts no configured checks. The commit gate runs
+// first, and a commit failure is itself the whole diagnostic (the earlier rule also ran the checks then).
 test('failed completion gates count separately and a later fresh report can recover', () => {
   clear();
   fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify(provenance(null)));
@@ -165,9 +169,10 @@ test('failed completion gates count separately and a later fresh report can reco
   write('{"complete":true,"remaining":[]}');
   assert.equal(run().status, 1);
   const first = JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8'));
-  assert.equal(first.count, 2);
+  assert.equal(first.count, 1);
   assert.match(first.message, /commits gate/);
-  assert.match(first.message, /checks gate/);
+  assert.doesNotMatch(first.message, /checks gate/);
+  assert.equal(first.checks, 'not-run');
   fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify(provenance()));
   git('commit', '--allow-empty', '-qm', 'repair commits');
   write('{"complete":true,"remaining":[]}');
@@ -175,12 +180,66 @@ test('failed completion gates count separately and a later fresh report can reco
   const second = JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8'));
   assert.equal(second.count, 1);
   assert.match(second.message, /checks gate/);
+  assert.equal(second.checks, 'failed');
   assert.doesNotMatch(second.message, /no changed commit and no fewer failing checks/);
   config('node -e "process.exit(0)"');
   git('commit', '--allow-empty', '-qm', 'repair checks');
   write('{"complete":true,"remaining":[]}');
   assert.equal(run().status, 0);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8')).checks, 'passed');
   assert.equal(run('final').status, 0);
+});
+
+// DH-55 AC1: an incomplete or malformed report records that the checks did not run, and no configured check starts.
+test('an incomplete or malformed report records a not-run state and starts no configured check', () => {
+  const marker = path.join(dir, 'incomplete-check-ran');
+  config(`node -e "require('fs').writeFileSync('${marker}', 'ran')"`);
+  try {
+    for (const [input, expected] of [
+      ['{"complete":false,"remaining":["run: finish tests"]}', /finish tests/],
+      ['{', /invalid/],
+      ['{"complete":true,"remaining":["run: not done"]}', /invalid/],
+      [null, /missing/],
+    ]) {
+      clear();
+      fs.rmSync(marker, { force: true });
+      fs.rmSync(path.join(dir, 'checks.json'), { force: true });
+      if (input !== null) write(input);
+      const result = run();
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, expected);
+      assert.equal(fs.existsSync(marker), false, 'a configured check ran without a ready candidate');
+      assert.equal(fs.existsSync(path.join(dir, 'checks.json')), false, 'a check result was written without a ready candidate');
+      assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8')).checks, 'not-run');
+    }
+  } finally {
+    config('node -e "process.exit(0)"');
+    fs.rmSync(marker, { force: true });
+  }
+});
+
+// DH-55 AC1/AC4: a complete report on a dirty worktree has no qualifying candidate; it fails honestly without the suite.
+test('a complete report on a dirty worktree starts no configured check', () => {
+  const marker = path.join(dir, 'dirty-check-ran');
+  config(`node -e "require('fs').writeFileSync('${marker}', 'ran')"`);
+  clear();
+  fs.rmSync(marker, { force: true });
+  fs.rmSync(path.join(dir, 'checks.json'), { force: true });
+  fs.writeFileSync(path.join(repo, 'uncommitted.txt'), 'x');
+  try {
+    write('{"complete":true,"remaining":[]}');
+    const result = run();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /worktree is not clean/);
+    assert.equal(fs.existsSync(marker), false);
+    const diagnostic = JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8'));
+    assert.equal(diagnostic.checks, 'not-run');
+    assert.equal(diagnostic.ok, false);
+  } finally {
+    fs.rmSync(path.join(repo, 'uncommitted.txt'), { force: true });
+    config('node -e "process.exit(0)"');
+    fs.rmSync(marker, { force: true });
+  }
 });
 
 test('provenance captures only unambiguous task criteria', () => {

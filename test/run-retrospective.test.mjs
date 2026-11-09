@@ -25,6 +25,7 @@ const TASK_STUB = `import fs from 'node:fs';
 const stub = JSON.parse(fs.readFileSync(new URL('../stub.json', import.meta.url), 'utf8'));
 fs.appendFileSync(new URL('../calls.jsonl', import.meta.url), JSON.stringify(process.argv.slice(2)) + '\\n');
 const answer = stub[process.argv[2]];
+if (answer === 'missing-DH-999' && process.argv[3] === 'DH-999') { process.stderr.write('task: no task DH-999\\n'); process.exit(1); }
 if (answer === 'exit1') { process.stderr.write('task: refused by the stub\\n'); process.exit(1); }
 process.stdout.write(JSON.stringify(answer ?? {}));
 `;
@@ -40,7 +41,7 @@ function project(root, improvement, stub, legacy = false) {
   if (legacy) writeJson(path.join(dir, 'archon/harness/.shared/jev.json'), { enabled: true });
   else writeJson(path.join(dir, SETTINGS_FILE), { improvement, jev: false });
   writeJson(path.join(dir, 'release.json'), {
-    id: 'rel-1', content: treeHash(dir), skills: {}, gates: { 'harness-task': ['final-gate'], 'harness-check': ['final-gate'] }, ...(!legacy && { improvement, jev: false }),
+    id: 'rel-1', content: treeHash(dir), skills: {}, gates: { 'harness-task': ['final-gate'], 'harness-check': ['final-gate'], 'harness-selftest': ['final-gate'] }, ...(!legacy && { improvement, jev: false }),
     tools: { archon: { version: 'test', bin: { [platform]: exe } } },
   });
   writeJson(path.join(p, '.harness/active.json'), { release: 'rel-1', history: [] });
@@ -550,4 +551,100 @@ test('a release built before the settings file is judged by its Jev marker: its 
   assert.equal(calls.length, 1);
   assert.ok(calls[0].includes('--judge'), calls[0].join(' '));
   assert.match(out.line, /filed DH-9 for final-gate-failed/);
+});
+
+
+test('task-less checks and waits record the run without looking up a task', () => {
+  const s = stage({ workflow: 'harness-selftest', improvement: { retrospective: 'off' }, seed: false });
+  const detail = JSON.parse(fs.readFileSync(s.detail));
+  detail.user_message = 'selftest';
+  fs.writeFileSync(s.detail, JSON.stringify(detail));
+  for (const command of ['--check', '--wait']) {
+    const result = spawnSync(process.execPath, [HB, 'run', command, RUN, '--as', 'claude:tester', '--project', s.p], {
+      cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail }, windowsHide: true,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).verdict, 'passed');
+    assert.ok(fs.existsSync(path.join(s.artifacts, 'run-record.json')));
+    assert.ok(!fs.existsSync(path.join(s.artifacts, 'receipts-batch.json')));
+    assert.ok(!calls(s.p).some((args) => args[0] === 'status'));
+  }
+});
+
+
+test('task-less non-passing checks and waits retain gates and do not look up a task', () => {
+  for (const status of ['failed', 'cancelled', 'completed']) {
+    const s = stage({ workflow: 'harness-check', improvement: { retrospective: 'off' }, gate: 'failed', seed: false });
+    const detail = JSON.parse(fs.readFileSync(s.detail));
+    Object.assign(detail, { status, user_message: 'DH-999 free text' });
+    fs.writeFileSync(s.detail, JSON.stringify(detail));
+    for (const command of ['--check', '--wait']) {
+      const result = spawnSync(process.execPath, [HB, 'run', command, RUN, '--as', 'claude:tester', '--project', s.p], {
+        cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail }, windowsHide: true,
+      });
+      assert.notEqual(result.status, 0, result.stderr);
+      const summary = JSON.parse(result.stdout);
+      assert.equal(summary.status, status);
+      assert.equal(summary.verdict, 'blocked');
+      assert.ok(summary.problems.some((p) => p.includes('gate final-gate')));
+      assert.ok(!calls(s.p).some((args) => args[0] === 'status'));
+    }
+  }
+});
+
+
+test('only named task and groom messages reach task status', () => {
+  for (const [workflow, message, named] of [
+    ['harness-groom', 'DH-999 ambiguous text', true],
+    ['harness-groom', 'free text DH-999', false],
+    ['harness-task', 'Backlog task DH-999 version', true],
+    ['harness-task', 'free text DH-999', false],
+    ['harness-check', 'Backlog task DH-999 version', false],
+  ]) {
+    const s = stage({ workflow, improvement: { retrospective: 'off' }, stub: { status: 'exit1' }, seed: false });
+    const detail = JSON.parse(fs.readFileSync(s.detail));
+    detail.user_message = message;
+    fs.writeFileSync(s.detail, JSON.stringify(detail));
+    const result = checkRun(s);
+    assert.equal(calls(s.p).some((args) => args[0] === 'status'), named, result.stderr);
+    if (named) assert.notEqual(result.status, 0);
+  }
+});
+
+
+test('task message controls lookup and mismatched provenance cannot write receipts', () => {
+  for (const status of ['completed', 'failed', 'cancelled']) {
+    const s = stage({ improvement: { retrospective: 'off' }, seed: false });
+    const detail = JSON.parse(fs.readFileSync(s.detail));
+    Object.assign(detail, { status, user_message: 'Backlog task DH-999 version' });
+    fs.writeFileSync(s.detail, JSON.stringify(detail));
+    for (const command of ['--check', '--wait']) {
+      const result = spawnSync(process.execPath, [HB, 'run', command, RUN, '--as', 'claude:tester', '--project', s.p], {
+        cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(s.p, 'archon-home'), HB_TEST_DETAIL: s.detail }, windowsHide: true,
+      });
+      assert.notEqual(result.status, 0, result.stderr);
+      assert.ok(calls(s.p).filter((args) => args[0] === 'status').every((args) => args[1] === 'DH-999'));
+      assert.ok(calls(s.p).some((args) => args[0] === 'status' && args[1] === 'DH-999'));
+      assert.ok(!calls(s.p).some((args) => args[0] === 'record-batch'));
+      assert.ok(!fs.existsSync(path.join(s.artifacts, 'receipts-batch.json')));
+    }
+  }
+  const missing = stage({ improvement: { retrospective: 'off' }, stub: { status: 'missing-DH-999' }, seed: false });
+  const detail = JSON.parse(fs.readFileSync(missing.detail));
+  detail.user_message = 'Backlog task DH-999 version';
+  fs.writeFileSync(missing.detail, JSON.stringify(detail));
+  for (const status of ['completed', 'failed', 'cancelled']) {
+    detail.status = status;
+    fs.writeFileSync(missing.detail, JSON.stringify(detail));
+    for (const command of ['--check', '--wait']) {
+      const result = spawnSync(process.execPath, [HB, 'run', command, RUN, '--as', 'claude:tester', '--project', missing.p], {
+        cwd: missing.p, encoding: 'utf8', env: { ...process.env, ...archon(), ARCHON_HOME: path.join(missing.p, 'archon-home'), HB_TEST_DETAIL: missing.detail }, windowsHide: true,
+      });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /no task DH-999/);
+      assert.ok(calls(missing.p).some((args) => args[0] === 'status' && args[1] === 'DH-999'));
+      assert.ok(!calls(missing.p).some((args) => args[0] === 'record-batch'));
+      assert.ok(!fs.existsSync(path.join(missing.artifacts, 'receipts-batch.json')));
+    }
+  }
 });

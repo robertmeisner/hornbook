@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { taskIdOf } from './suggestions.mjs';
 import { oneLine } from '../components/backlog/lib/jev.mjs';
 import { readActive, readRelease, releaseJev } from './project.mjs';
 import { exists, readJson, writeFile, writeJson } from './util.mjs';
@@ -287,7 +288,7 @@ function draft(f, g) {
 // another live process is filing goes to busy. Every attempt passes --judge when Jev is on; the task script decides whether Jev is asked,
 // and saves each attempt before the call, so an attempt interrupted during the call is never judged again.
 // beforeClaim exists so a test can interleave.
-export function fileImprovements(project, { findings, config, jev = false, runTask, beforeClaim = () => {} }) {
+export function fileImprovements(project, { findings, config, jev = false, runTask, sourceTask, beforeClaim = () => {} }) {
   const res = { filed: [], alreadyOpen: [], upstream: [], busy: [], errors: [] };
   const seen = new Set();
   for (const f of findings) {
@@ -317,7 +318,7 @@ export function fileImprovements(project, { findings, config, jev = false, runTa
       const file = path.join(project, '.harness/retrospective', `${safeCause(f.cause)}.md`);
       writeFile(file, body(f, now));
       const out = runTask(['improvement', '--title', f.title, '--body', file, '--cause', f.cause, '--run', now.evidence.map((e) => e.evidence).join(','),
-        '--as', 'hb:retrospective', '--json', ...(jev ? ['--judge'] : [])]);
+        ...(sourceTask ? ['--source-task', sourceTask] : []), '--as', 'hb:retrospective', '--json', ...(jev ? ['--judge'] : [])]);
       const at = new Date().toISOString();
       if (out?.filed || out?.reason === 'duplicate') {
         appendFriction(project, [{ kind: 'filed', cause: f.cause, evidence: out.task, at, detail: out.filed ? 'filed' : 'duplicate' }]);
@@ -365,7 +366,7 @@ export function afterRun(project, { record, runTask }) {
     const findings = detect(record, { history: (wf, node) => history(project, wf, node, record.run) });
     const at = record.completedAt ?? new Date().toISOString();
     appendFriction(project, findings.map((f) => ({ kind: 'run', cause: f.cause, evidence: record.run, at, detail: f.detail })));
-    const res = fileImprovements(project, { findings, config, jev: record.settings.jev === true, runTask });
+    const res = fileImprovements(project, { findings, config, jev: record.settings.jev === true, runTask, sourceTask: taskIdOf(record) });
     const out = { line: summaryLine(findings, res), findings, filed: res.filed, alreadyOpen: res.alreadyOpen, upstream: res.upstream, busy: res.busy, ...(res.errors.length && { errors: res.errors }) };
     if (record.artifacts && exists(record.artifacts)) writeJson(path.join(record.artifacts, 'retrospective.json'), out);
     return out;

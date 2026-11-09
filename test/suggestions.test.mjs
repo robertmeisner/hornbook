@@ -220,6 +220,7 @@ test('a task item notes the run task; another kind and a selftest run do not', (
   const item = { kind: 'task', change: 'tighten the gate', evidence: 'gate.mjs:12' };
   const noted = stub((a) => (a[0] === 'lesson' ? { id: 'DH-7' } : { filed: true, task: 'DH-9' }));
   const out = fileSuggestions('/p', recordOf(artifactsOf({ plan: [item] }), { provenance: { task: 'Backlog task DH-7 v1' } }), { runTask: noted.runTask });
+  assert.equal(improvements(noted.calls)[0][improvements(noted.calls)[0].indexOf('--source-task') + 1], 'DH-7');
   const lessons = noted.calls.filter((a) => a[0] === 'lesson');
   assert.equal(lessons.length, 1);
   assert.equal(lessons[0].length, 6);
@@ -237,6 +238,7 @@ test('a task item notes the run task; another kind and a selftest run do not', (
   const selftestArtifacts = artifactsOf({ plan: [item] });
   const selftestOut = fileSuggestions('/p', recordOf(selftestArtifacts, { provenance: { task: 'selftest' } }), { runTask: selftest.runTask });
   assert.deepEqual(selftest.calls.filter((a) => a[0] === 'lesson'), []);
+  assert.ok(!improvements(selftest.calls)[0].includes('--source-task'));
   assert.equal(selftestOut.filed, 1);
   // With no task to note it on, filing is all a task item can do, so it does not stay failed forever.
   assert.equal(selftestOut.failed, 0);

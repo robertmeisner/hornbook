@@ -43,7 +43,7 @@ function backlogReport(project) {
   for (const task of leaves) counts.set(task.stage, (counts.get(task.stage) ?? 0) + 1);
   const stages = Object.fromEntries(counts);
   const claims = who.claims.map((c) => ({ task: c.task, actor: c.actor.id, expires: c.expires, expired: c.expired }));
-  return { state: 'ok', ledger: list.ledger, stages, parents: list.tasks.length - leaves.length, claims, verify: verifyResult };
+  return { state: 'ok', ledger: list.ledger, stages, parents: list.tasks.length - leaves.length, claims, mismatches: list.mismatches ?? [], verify: verifyResult };
 }
 
 const claimRefresh = 'git fetch --prune origin "+refs/heads/hb/*:refs/remotes/origin/hb/*"';
@@ -523,6 +523,7 @@ export function printDoctor(r) {
   console.log(r.spend.unavailable ? `spend unavailable: ${r.spend.unavailable}` : spendLine(r.spend, r.spend));
   if (r.archonProjects) console.log(`archon projects unavailable: ${r.archonProjects.unavailable}`);
   console.log(r.backlog.state === 'ok' ? `backlog ledger ${r.backlog.ledger} stages ${JSON.stringify(r.backlog.stages)} parents ${r.backlog.parents} claims ${r.backlog.claims.length}` : `backlog ${r.backlog.state}${r.backlog.reason ? `: ${r.backlog.reason}` : ''}`);
+  if (r.backlog.state === 'ok') for (const m of r.backlog.mismatches) console.log(`branch mismatch ${m.task} ${m.field}: ${m.actual}; configured ${m.configured}`);
   if (r.backlog.state === 'ok') for (const c of r.backlog.claims) console.log(`claim ${c.task} ${c.actor} expires=${c.expires ?? 'none'} expired=${c.expired}`);
   console.log(r.claimReleases.guidance);
   if (r.claimReleases.state !== 'ok') console.log(`claim release comparison unavailable: ${r.claimReleases.reason}`);

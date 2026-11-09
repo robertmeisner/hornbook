@@ -130,7 +130,7 @@ export function fileSuggestions(project, record, { runTask }) {
           const bodyFile = path.join(record.artifacts, 'suggestion-bodies', `${i + 1}-${safeCause(cause)}.md`);
           writeFile(bodyFile, suggestionBody(item, record.run));
           const out = runTask(['improvement', '--title', suggestionTitle(item), '--body', bodyFile, '--cause', cause,
-            '--run', record.run, '--as', 'hb:retrospective', '--json']);
+            '--run', record.run, ...(taskId ? ['--source-task', taskId] : []), '--as', 'hb:retrospective', '--json']);
           if (out?.filed) { entry.status = 'filed'; entry.task = out.task ?? null; }
           else if (out?.reason === 'duplicate') { entry.status = 'alreadyOpen'; entry.task = out.task ?? null; }
           else entry.status = 'failed';

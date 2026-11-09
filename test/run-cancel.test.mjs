@@ -62,11 +62,13 @@ const within = (promise, what, ms = 30000) => {
   return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
 };
 // The first entry of list that matches, now or when the emitter announces a new one.
-const first = (list, emitter, ok, what) => within(new Promise((resolve) => {
-  const check = () => { const x = list.find(ok); if (x) { emitter.off('new', check); resolve(x); } };
+const first = (list, emitter, ok, what) => new Promise((resolve, reject) => {
+  const cleanup = () => { clearTimeout(timer); emitter.off('new', check); };
+  const check = () => { const x = list.find(ok); if (x) { cleanup(); resolve(x); } };
+  const timer = setTimeout(() => { cleanup(); reject(new Error(`timed out waiting for ${what}`)); }, 30000);
   emitter.on('new', check);
   check();
-}), what);
+});
 
 const peers = [];
 const arrived = new EventEmitter();
@@ -108,13 +110,46 @@ function start(t, queryTimeout = 30000) {
   t.mock.method(console, 'error', (m) => { errors.push({ m: String(m), afterRun: calls('run').length > 0 }); said.emit('new'); });
   t.mock.method(console, 'log', (m) => { logs.push(String(m)); said.emit('new'); });
   const run = runWorkflow(p, 'harness-selftest', 'x', { noWorktree: true, signals, queryTimeout });
+  let settled = false, result;
+  const runEvents = new EventEmitter();
+  const outcome = run.then((value) => ({ value }), (error) => ({ error })).then((r) => {
+    settled = true;
+    result = r;
+    runEvents.emit('settled', r);
+    return r;
+  });
+  const evidence = () => {
+    const files = fs.existsSync(STATE) ? fs.readdirSync(STATE) : [];
+    const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return '(unavailable)'; } };
+    return `flags/files: ${files.join(', ')}\nargv: ${read(path.join(STATE, 'argv.jsonl'))}\nstate: ${read(path.join(STATE, 'state.json'))}\nlast-run: ${read(path.join(p, '.harness', `last-run-${process.pid}.log`))}`;
+  };
+  const cleanup = async () => {
+    if (!settled) { process.stderr.write(`owned run cleanup before fixture reset: ${evidence()}\n`); signals.emit('SIGINT'); }
+    await outcome;
+  };
+  t.after(cleanup);
+  const ownedPeer = (role, ms = 30000) => new Promise((resolve, reject) => {
+    let finished = false;
+    const close = () => { finished = true; clearTimeout(timer); arrived.off('new', check); runEvents.off('settled', ended); };
+    const check = () => {
+      const x = peers.find((y) => y.role === role && !y.taken);
+      if (x) { x.taken = true; close(); resolve(x); }
+    };
+    const fail = (text) => { if (!finished) { close(); reject(new Error(`${text}\n${evidence()}`)); } };
+    const timer = setTimeout(() => fail(`timed out waiting for the stand-in ${role}`), ms);
+    const ended = (r) => fail(`owned run ended before stand-in ${role}: ${r.error ? r.error.stack : JSON.stringify(r.value)}`);
+    arrived.on('new', check);
+    runEvents.on('settled', ended);
+    check();
+    if (settled && !finished) ended(result);
+  });
   const done = async () => {
     const r = await run;
     for (const s of SIGNALS) assert.equal(signals.listenerCount(s), 0, `${s} listener left`);
     return r;
   };
   return {
-    signals, done,
+    signals, done, peer: ownedPeer, cleanup,
     lines: (re) => errors.filter((e) => re.test(e.m)),
     line: (re) => first(errors, said, (e) => re.test(e.m), String(re)),
     logged: (re) => first(logs, said, (m) => re.test(m), String(re)),
@@ -133,7 +168,7 @@ describe('a signal while the Archon run is alive', () => {
     test(`names the run as soon as Archon prints its log path (${mode}), then SIGINT cancels it and records nothing`, async (t) => {
       if (mode === 'split') flag('print.split');
       const s = start(t);
-      const { pid, sock } = await peer('run');
+      const { pid, sock } = await s.peer('run');
       if (mode === 'split') {
         // hb has handled the first part of the log path before the stand-in writes the rest.
         await s.logged(/\[stand-in\] Started/);
@@ -156,7 +191,7 @@ describe('a signal while the Archon run is alive', () => {
 
   test('SIGTERM exits 143 and a second signal cancels nothing more', async (t) => {
     const s = start(t);
-    await peer('run');
+    await s.peer('run');
     s.signals.emit('SIGTERM');
     s.signals.emit('SIGINT');
     const r = await s.done();
@@ -168,7 +203,7 @@ describe('a signal while the Archon run is alive', () => {
   test('a run still running after cancel is abandoned; still running after both, the abandon command is printed', async (t) => {
     flag('cancel.keep');
     let s = start(t);
-    await peer('run');
+    await s.peer('run');
     s.signals.emit('SIGINT');
     let r = await s.done();
     assert.deepEqual(calls().filter((a) => ['cancel', 'abandon'].includes(a[0])), [['cancel', UUID], ['abandon', UUID]]);
@@ -178,7 +213,7 @@ describe('a signal while the Archon run is alive', () => {
     state([]);
     flag('abandon.keep');
     s = start(t);
-    const { pid } = await peer('run');
+    const { pid } = await s.peer('run');
     s.signals.emit('SIGINT');
     r = await s.done();
     assert.equal(r.message, `hb: run ${UUID} is still running after SIGINT; release it with: "${bin}" workflow abandon ${UUID}`);
@@ -189,7 +224,7 @@ describe('a signal while the Archon run is alive', () => {
   test('a hanging status read leads to no abandon and a check command', async (t) => {
     flag('get.hang');
     const s = start(t, 2000);
-    const { pid } = await peer('run');
+    const { pid } = await s.peer('run');
     // The run's id is known before the signal, so the cancel reads the status alone; the ownership read is not the one under test.
     await s.line(/started/);
     s.signals.emit('SIGINT');
@@ -204,7 +239,7 @@ describe('a signal while the Archon run is alive', () => {
   test('an Archon process that ignores SIGTERM is still stopped', async (t) => {
     flag('ignore-term', 'cancel.keep', 'abandon.keep');
     const s = start(t);
-    const { pid } = await peer('run');
+    const { pid } = await s.peer('run');
     s.signals.emit('SIGINT');
     await s.done();
     assert.ok(!alive(pid));
@@ -213,7 +248,7 @@ describe('a signal while the Archon run is alive', () => {
   test('a signal after Archon exits but while a descendant holds its output still cancels and returns', async (t) => {
     flag('grandchild', 'run.exits');
     const s = start(t);
-    const run = await peer('run');
+    const run = await s.peer('run');
     const grandchild = await peer('grandchild');
     t.after(() => end(grandchild));
     await within(run.closed, 'the stand-in to exit');
@@ -226,7 +261,7 @@ describe('a signal while the Archon run is alive', () => {
   test('a SIGINT that stops the run leaves neither its stand-in Archon nor a grandchild running, even one that ignores SIGTERM', async (t) => {
     flag('grandchild.tree', 'grandchild.resists');
     const s = start(t);
-    const run = await peer('run');
+    const run = await s.peer('run');
     const grandchild = await peer('grandchild');
     t.after(() => endTree(grandchild.pid));
     s.signals.emit('SIGINT');
@@ -241,7 +276,7 @@ describe('a signal before Archon names the run', () => {
   test('cancels the one new run this Archon process owns', async (t) => {
     flag('print.none');
     const s = start(t);
-    await peer('run');
+    await s.peer('run');
     s.signals.emit('SIGINT');
     const r = await s.done();
     assert.deepEqual(calls('cancel'), [['cancel', UUID]]);
@@ -254,7 +289,7 @@ describe('a signal before Archon names the run', () => {
       flag('print.none', ...flags);
       fs.writeFileSync(path.join(STATE, 'owner.pid'), String(process.pid));
       const s = start(t);
-      const { pid } = await peer('run');
+      const { pid } = await s.peer('run');
       s.signals.emit('SIGINT');
       const r = await s.done();
       assert.equal(calls('cancel').length + calls('abandon').length, 0);
@@ -264,6 +299,34 @@ describe('a signal before Archon names the run', () => {
       assert.ok(r.message.startsWith('hb: SIGINT received before Archon named the run; nothing cancelled'), r.message);
     });
   }
+});
+
+test('readiness reports the actual early run result without waiting for the timeout', async (t) => {
+  flag('run.completes');
+  const s = start(t);
+  await assert.rejects(s.peer('run'), /owned run ended before stand-in run: .*"status":"completed"/);
+  const result = await s.done();
+  assert.equal(result.status, 'completed');
+  assert.equal(arrived.listenerCount('new'), 0);
+});
+
+test('a readiness timeout keeps evidence and settles the owned run before state reset', async (t) => {
+  flag('run.nohello');
+  const s = start(t);
+  await s.line(/started/);
+  await assert.rejects(s.peer('run', 100), (error) => {
+    assert.match(error.message, /timed out waiting for the stand-in run/);
+    assert.match(error.message, /run.nohello/);
+    assert.match(error.message, /argv:/);
+    assert.match(error.message, /state:/);
+    assert.match(error.message, /last-run:/);
+    return true;
+  });
+  assert.equal(arrived.listenerCount('new'), 0);
+  t.after(async () => {
+    assert.equal((await s.done()).verdict, 'cancelled');
+    assert.equal(calls('cancel').length, 1);
+  });
 });
 
 test('without a signal a run ends as before and leaves no listeners', async (t) => {
@@ -289,7 +352,7 @@ describe('stale runs', () => {
     ]);
     assert.deepEqual(staleRuns(p, { timeout: 30000 }), [{ id: 'run-a', workflow: 'harness-groom', pid: dead }]);
     const s = start(t);
-    await peer('run');
+    await s.peer('run');
     const stale = s.lines(/marked running/);
     assert.deepEqual(stale, [{ m: `hb: run run-a (harness-groom) is marked running but its owner, process ${dead} on this machine, has gone; release it with: "${bin}" workflow abandon run-a`, afterRun: false }]);
     s.signals.emit('SIGINT');
@@ -304,7 +367,7 @@ describe('stale runs', () => {
       flag(`status.${mode}`);
       assert.deepEqual(staleRuns(p, { timeout: 1000 }), []);
       const s = start(t, mode === 'hang' ? 2000 : 30000);
-      await peer('run');
+      await s.peer('run');
       assert.equal(s.lines(/marked running/).length, 0);
       s.signals.emit('SIGINT');
       await s.done();

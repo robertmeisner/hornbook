@@ -75,6 +75,6 @@ Starting git or Node is the slow part of most tests here: one profiled file star
 
 ## Leaked test processes
 
-`npm test` fails and names the owning test file when its process guard finds a live direct child or an inheriting Node descendant after the file or suite finishes. Direct children are tracked by their actual ChildProcess handles and ended with the shared process-tree helper. Reparented Node descendants inherit a preload and register a local nonce endpoint; only the authenticated process stops itself. An unresponsive registered process is reported as not safely stopped.
+`npm test` fails and names the owning test file when its process guard finds a live direct child or an inheriting Node descendant after the file or suite finishes. Direct children are tracked by their actual ChildProcess handles and ended with the shared process-tree helper. Reparented Node descendants inherit a preload and register a local nonce endpoint on an unreferenced worker thread, so it remains responsive if the main event loop is blocked; only the authenticated process stops itself. An unresponsive registered process is reported as not safely stopped.
 
 This catches unfinished fixtures rather than proving arbitrary program containment. Children that erase the preload environment, reparented non-Node descendants and abrupt death of the suite wrapper still require explicit owned fixture cleanup. The guard does not replace finally/test teardown. It opens local loopback endpoints only; no process arguments or environment secrets are logged.

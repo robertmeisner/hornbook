@@ -944,7 +944,8 @@ export function checksExpected(project, releaseId, wt) {
   const st = git(wt, 'status', '--porcelain');
   const config = path.join(releasePath(project, releaseId), 'archon/harness/.shared/checks.json');
   if (!tree || !st.ok || st.stdout.trim() || !exists(config)) return null;
-  return checksKey(tree, readJson(config), releaseId);
+  const tiers = path.join(releasePath(project, releaseId), 'archon/harness/.shared/check-tiers.json');
+  return checksKey(tree, exists(tiers) ? { tier: 'full', contract: readJson(tiers) } : readJson(config), releaseId);
 }
 
 // Any step can write checks.json, so a reused result counts only for the final commit's key, printed by a completed verify.

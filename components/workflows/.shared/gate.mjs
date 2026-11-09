@@ -109,13 +109,13 @@ const drained = (streams, ms) => new Promise((resolve) => {
 // tree and recorded as timed out, with exit code null whatever the process reported. The gate waits for the check's own
 // exit, not for its output to close. A check whose own process has already exited keeps its status, and the first exit
 // (or failure to start) settles the result; the limit owns the end once it starts.
-function runCheck(name, command, env, seconds) {
+function runCheck(name, command, env, seconds, options = {}) {
   // Test seam (DH-224): with HB_TEST_CHECK_READY naming a folder, the limit starts once the check has written
   // <folder>/<name>.ready, so a check that is still starting under load is not ended before it has recorded itself.
   const readyFile = process.env.HB_TEST_CHECK_READY ? path.join(process.env.HB_TEST_CHECK_READY, `${name}.ready`) : '';
   if (readyFile) fs.rmSync(readyFile, { force: true });
   return new Promise((resolve) => {
-    const child = spawn(command, [], { shell: true, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env });
+    const child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], { shell: !Array.isArray(command), cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env });
     running = child;
     runningGrace = {};
     const parts = { stdout: [], stderr: [] };
@@ -189,6 +189,103 @@ function checkLimit(budget) {
   return s;
 }
 
+// Tier identity includes the whole contract, so a quick result cannot satisfy a full gate.
+const tierConfig = () => fs.existsSync(`${SHARED}/check-tiers.json`) ? readJson(`${SHARED}/check-tiers.json`) : null;
+const selectedChecks = (tiers, step) => tiers ? (step === 'implement' ? tiers.quick : tiers.full) : readJson(`${SHARED}/checks.json`);
+const checkKeyConfig = (tiers, step, config) => tiers ? { tier: step === 'implement' ? 'quick' : 'full', contract: tiers } : config;
+
+function testResults(file) {
+  try {
+    const list = readJson(file);
+    if (!Array.isArray(list) || list.some((x) => !x || typeof x !== 'object' || Array.isArray(x) || Object.keys(x).sort().join() !== 'id,status' || typeof x.id !== 'string' || !x.id.trim() || !['passed', 'failed'].includes(x.status)) || new Set(list.map((x) => x.id)).size !== list.length) return null;
+    return list;
+  } catch { return null; }
+}
+
+async function baselineEvidence(root, tiers, release, seconds, env) {
+  const dir = path.resolve(root, 'baseline');
+  fs.mkdirSync(dir, { recursive: true });
+  let baseline;
+  try { baseline = readJson(path.join(root, 'provenance.json')).baseline; } catch {}
+  const key = sha256(JSON.stringify([baseline, tiers, release]));
+  const file = path.join(dir, 'results.json');
+  try {
+    const saved = readJson(file);
+    if (saved.key === key && saved.complete && (!tiers.baselineSetup || (saved.setup?.exitCode === 0 && fs.existsSync(saved.setup.log))) && saved.checks.length === Object.keys(tiers.full).length && saved.checks.every((x) => fs.existsSync(x.log) && testResults(x.results))) return saved;
+  } catch {}
+  const record = { key, baseline, complete: false, checks: [], reason: 'baseline unavailable' };
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-baseline-'));
+  const worktree = path.join(temp, 'checkout');
+  let added = false;
+  try {
+    if (typeof baseline !== 'string' || !/^[0-9a-f]{40}$/.test(baseline) || !release) throw new Error('missing baseline or release');
+    const add = git('worktree', 'add', '--detach', worktree, baseline);
+    if (add.status !== 0) throw new Error('cannot create baseline worktree');
+    added = true;
+    if (tiers.baselineSetup) {
+      const setup = await runCheck('baseline-setup', tiers.baselineSetup, env, seconds, { cwd: worktree });
+      record.setup = { exitCode: setup.status, timedOut: setup.timedOut, log: path.join(dir, 'setup.log') };
+      fs.writeFileSync(record.setup.log, `${setup.stdout}${setup.stderr}`);
+      if (setup.status !== 0) throw new Error('baseline setup failed or timed out');
+    }
+    for (const [name, command] of Object.entries(tiers.full)) {
+      const stem = sha256(name).slice(0, 16);
+      const results = path.join(dir, `${stem}.json`), log = path.join(dir, `${stem}.log`);
+      fs.rmSync(results, { force: true });
+      const res = await runCheck(`baseline-${stem}`, command, { ...env, HB_TEST_RESULTS: results }, seconds, { cwd: worktree });
+      fs.writeFileSync(log, `${res.stdout}${res.stderr}`);
+      record.checks.push({ name, exitCode: res.status, timedOut: res.timedOut, results, log });
+    }
+    record.complete = record.checks.every((x) => !x.timedOut && x.exitCode !== null && testResults(x.results));
+    record.reason = record.complete && record.checks.every((x) => x.exitCode === 0) ? null : 'baseline suite failed or evidence unavailable';
+  } catch (e) { record.reason = e.message; }
+  finally {
+    if (added) {
+      const removed = git('worktree', 'remove', '--force', worktree);
+      if (removed.status !== 0) { record.complete = false; record.reason = 'cannot remove baseline worktree'; }
+    }
+    if (!fs.existsSync(worktree)) fs.rmSync(temp, { recursive: true, force: true });
+    fs.writeFileSync(file, JSON.stringify(record, null, 2));
+  }
+  return record;
+}
+
+async function classify(root, tiers, baseline, results, seconds, env) {
+  const dir = path.resolve(root, 'classification');
+  fs.mkdirSync(dir, { recursive: true });
+  const evidence = [];
+  const failures = [];
+  for (const check of results.filter((x) => x.exitCode !== 0)) {
+    const list = testResults(check.testResults);
+    const ids = list?.filter((x) => x.status === 'failed') ?? [];
+    if (!ids.length) evidence.push({ check: check.name, classification: 'unknown', reason: 'no identifiable failed tests', guidance: 'Inspect the full check log and restore valid test results.' });
+    for (const x of ids) failures.push({ check, id: x.id });
+  }
+  failures.sort((a, b) => a.check.name < b.check.name ? -1 : a.check.name > b.check.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  for (const [i, { check, id }] of failures.entries()) {
+    const item = { check: check.name, id, classification: 'unknown', baseline: null, isolated: null };
+    const base = baseline.checks.find((x) => x.name === check.name);
+    const baseList = base && !base.timedOut ? testResults(base.results) : null;
+    item.baseline = baseList?.find((x) => x.id === id)?.status ?? null;
+    if (i < 20) {
+      const log = path.join(dir, `${i}.log`);
+      const res = await runCheck(`isolated-${i}`, tiers.singleTest.map((x) => x === '{test}' ? id : x), env, seconds);
+      fs.writeFileSync(log, `${res.stdout}${res.stderr}`);
+      item.isolated = { exitCode: res.status, timedOut: res.timedOut, log };
+      if (res.status !== null && !res.timedOut) {
+        if (item.baseline === 'failed') item.classification = 'baseline';
+        else if (item.baseline === 'passed' && res.status === 0) item.classification = 'suite-only';
+        else if (item.baseline === 'passed') item.classification = 'regression';
+      }
+    } else item.reason = '20 isolated rerun limit reached';
+    item.guidance = { baseline: 'Investigate the pre-existing failure.', 'suite-only': 'Investigate suite ordering or shared state.', regression: 'Investigate the change affecting this test.', unknown: 'Inspect logs and restore missing or ambiguous evidence.' }[item.classification];
+    evidence.push(item);
+  }
+  const output = { baseline: { reason: baseline.reason, checks: baseline.checks }, evidence, limitReached: failures.length > 20 };
+  fs.writeFileSync(path.join(dir, 'results.json'), JSON.stringify(output, null, 2));
+  console.log(`failure classifications: ${path.join(dir, 'results.json')}${output.limitReached ? ' (20 rerun limit reached)' : ''}`);
+}
+
 // A result is reusable only for the same committed tree, checks and release, on a clean worktree, after a pass.
 async function checks(outDir, step = null, flag) {
   if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
@@ -198,9 +295,11 @@ async function checks(outDir, step = null, flag) {
   const st = git('status', '--porcelain');
   const clean = st.status === 0 && !st.stdout.trim();
   const release = fs.existsSync(`${SHARED}/identity.json`) ? readJson(`${SHARED}/identity.json`).release ?? null : null;
-  const config = readJson(`${SHARED}/checks.json`);
+  const tiers = tierConfig();
+  const config = selectedChecks(tiers, step);
   const list = Object.entries(config);
-  const key = tree && clean && release ? sha256(JSON.stringify([tree, config, release])).slice(0, 32) : null;
+  const keyConfig = checkKeyConfig(tiers, step, config);
+  const key = tree && clean && release ? sha256(JSON.stringify([tree, keyConfig, release])).slice(0, 32) : null;
   const file = path.join(outDir, 'checks.json');
   let prev = null;
   try { prev = readJson(file); } catch {}
@@ -222,9 +321,14 @@ async function checks(outDir, step = null, flag) {
   const env = { ...process.env, ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
   const results = [];
   const stopHandlers = stoppable();
+  const root = step === 'post-fix' ? path.resolve(outDir, '../..') : outDir;
+  const baseline = tiers ? await baselineEvidence(root, tiers, release, seconds, env) : null;
+  if (baseline?.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
   for (const [name, command] of list) {
     const t = performance.now();
-    const res = await runCheck(name, command, env, seconds);
+    const testFile = tiers && step !== 'implement' ? path.resolve(outDir, `test-results-${sha256(name).slice(0, 16)}.json`) : null;
+    if (testFile) fs.rmSync(testFile, { force: true });
+    const res = await runCheck(name, command, testFile ? { ...env, HB_TEST_RESULTS: testFile } : env, seconds);
     if (stopped) return;
     const durationMs = Math.round(performance.now() - t);
     const log = path.join(outDir, `check-${name}.log`);
@@ -239,11 +343,13 @@ async function checks(outDir, step = null, flag) {
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
     if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
+    if (testFile) r.testResults = testFile;
     results.push(r);
     console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${command})`);
     slow(r);
     if (res.status !== 0) console.log(text.replace(/^# hb-test-file .*\r?\n?/gm, '').slice(-2000));
   }
+  if (tiers && step !== 'implement' && results.some((r) => r.exitCode !== 0)) await classify(root, tiers, baseline, results, seconds, env);
   stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));
   if (!list.length) die('set checks in harness.json');
@@ -488,13 +594,13 @@ function postFix(outDir, n) {
   try {
     fix = readJson(fixFile);
     entries = readJson(path.join(dir, 'checks.json'));
-    config = readJson(`${SHARED}/checks.json`);
+    config = selectedChecks(tierConfig(), 'post-fix');
     release = readJson(`${SHARED}/identity.json`).release;
   } catch (e) { die(`post-fix ${n}: missing or malformed evidence: ${e.message}`); }
   const problem = receiptProblem(fix, n, { strings: ['reviewed', 'head', 'tree'] });
   if (problem || !commitOf(fix.head) || git('rev-parse', `${fix.head}^{tree}`).stdout.trim() !== fix.tree) die(`post-fix ${n}: invalid fix receipt`);
   const list = Object.entries(config);
-  const key = release && fix.tree ? sha256(JSON.stringify([fix.tree, config, release])).slice(0, 32) : null;
+  const key = release && fix.tree ? sha256(JSON.stringify([fix.tree, checkKeyConfig(tierConfig(), 'post-fix', config), release])).slice(0, 32) : null;
   if (!key || !list.length || !Array.isArray(entries) || entries.length !== list.length ||
       entries.some((r, i) => !r || r.name !== list[i][0] || r.command !== list[i][1] ||
         r.head !== fix.head || r.tree !== fix.tree || r.key !== key || !Number.isInteger(r.exitCode) ||
@@ -926,6 +1032,10 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
       const args = [process.argv[1], gate, outDir, ...(gate === 'checks' ? ['implement'] : [])];
       const result = spawnHidden(process.execPath, args, { encoding: 'utf8' });
       if (result.status !== 0) items.push(`run: ${gate} gate: ${`${result.stdout ?? ''}${result.stderr ?? ''}`.trim() || 'process failed'}`);
+      if (gate === 'checks' && result.status === 0 && tierConfig()) {
+        const full = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'verify'], { encoding: 'utf8' });
+        if (full.status !== 0) items.push(`run: full checks failed; read classification/results.json and checks.json: ${`${full.stdout ?? ''}${full.stderr ?? ''}`.trim()}`);
+      }
     }
   }
   const headResult = git('rev-parse', 'HEAD');

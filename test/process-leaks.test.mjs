@@ -12,7 +12,7 @@ const wrapper = path.join(path.dirname(fileURLToPath(import.meta.url)), 'run-sui
 function fixture(mode) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'leak-'));
   fs.mkdirSync(path.join(dir, 'test'));
-  fs.writeFileSync(path.join(dir, 'child.cjs'), mode === 'busy'
+  fs.writeFileSync(path.join(dir, 'child.cjs'), ['busy', 'shellbusy'].includes(mode)
     ? "require('fs').writeFileSync(process.argv[2], String(process.pid)); const end = Date.now() + 10000; while (Date.now() < end) {}"
     : "require('fs').writeFileSync(process.argv[2], String(process.pid)); setInterval(() => {}, 1000); setTimeout(() => process.exit(0), 10000)");
   fs.writeFileSync(path.join(dir, 'launcher.cjs'),
@@ -30,7 +30,7 @@ function fixture(mode) {
   } else {
     const ready = path.join(process.cwd(), 'ready');
     const program = path.join(process.cwd(), 'child.cjs');
-    if (${mode === 'shell'}) {
+    if (${['shell', 'shellbusy'].includes(mode)}) {
       const launcher = path.join(process.cwd(), 'launcher.cjs');
       const result = spawnSync([process.execPath, launcher].map(x => JSON.stringify(x)).join(' '), { shell: true, stdio: 'ignore', windowsHide: true });
       if (result.status !== 0) throw Error('launcher failed');
@@ -52,7 +52,7 @@ test('fixture', async () => { ${body} });
 `);
   return dir;
 }
-for (const mode of ['clean', 'direct', 'shell', 'busy', 'nonnode']) {
+for (const mode of ['clean', 'direct', 'shell', 'busy', 'shellbusy', 'nonnode']) {
   test('suite reports ' + mode + ' descendants', async () => {
     const dir = fixture(mode);
     const env = { ...process.env, HB_TEST_TMP: path.join(dir, 'tmp') };
@@ -61,8 +61,13 @@ for (const mode of ['clean', 'direct', 'shell', 'busy', 'nonnode']) {
     delete env.HB_TEST_PROCESS_REGISTRY;
     delete env.HB_TEST_PROCESS_OWNER;
     let run;
+    let endedAtReturn = false;
     try {
       run = spawnSync(process.execPath, [wrapper], { cwd: dir, env, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+      if (mode !== 'clean' && fs.existsSync(path.join(dir, 'ready'))) {
+        const pid = Number(fs.readFileSync(path.join(dir, 'ready'), 'utf8'));
+        try { process.kill(pid, 0); } catch (error) { endedAtReturn = error.code === 'ESRCH'; }
+      }
     } finally {
       // On a wrapper failure, authenticate and stop any responsive processes from this fixture only.
       const tmp = path.join(dir, 'tmp');
@@ -88,9 +93,6 @@ for (const mode of ['clean', 'direct', 'shell', 'busy', 'nonnode']) {
     assert.ifError(run.error);
     assert.equal(run.status, mode === 'clean' ? 0 : 1, run.stdout + run.stderr);
     if (mode !== 'clean') assert.match(run.stdout + run.stderr, /leaked (?:Node |child )process from .*owned\.test\.mjs/);
-    if (['direct', 'busy'].includes(mode)) {
-      const pid = Number(fs.readFileSync(path.join(dir, 'ready'), 'utf8'));
-      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'owned child must be gone');
-    }
+    if (mode !== 'clean') assert.equal(endedAtReturn, true, 'guard must end the child before returning, before fixture cleanup');
   });
 }

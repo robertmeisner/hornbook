@@ -3,11 +3,23 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { isMainThread, parentPort, workerData, Worker } from 'node:worker_threads';
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 const registry = process.env.HB_TEST_PROCESS_REGISTRY;
-if (registry) {
+if (!isMainThread && workerData?.leakGuard) {
+  // The control endpoint stays responsive even when the owned process's main event loop is blocked.
+  const server = net.createServer((socket) => {
+    socket.setEncoding('utf8');
+    socket.once('data', (data) => {
+      if (data.trim() !== workerData.nonce) return socket.destroy();
+      socket.end('owned\n', () => process.kill(process.pid, 'SIGKILL'));
+    });
+  });
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  parentPort.postMessage(server.address().port);
+} else if (registry) {
   if (process.argv[1]?.endsWith('.test.mjs')) {
     process.env.HB_TEST_PROCESS_OWNER = path.resolve(process.argv[1]);
     const children = new Set();
@@ -57,17 +69,17 @@ if (registry) {
   const owner = process.env.HB_TEST_PROCESS_OWNER;
   if (owner) {
     const nonce = randomBytes(24).toString('hex');
-    const server = net.createServer((socket) => {
-      socket.setEncoding('utf8');
-      socket.once('data', (data) => {
-        if (data.trim() !== nonce) return socket.destroy();
-        socket.end('owned\n', () => process.kill(process.pid, 'SIGKILL'));
-      });
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: { leakGuard: true, nonce }, execArgv: [], env: { NODE_OPTIONS: '' },
     });
-    await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
-    server.unref();
+    const port = await new Promise((resolve, reject) => {
+      worker.once('message', resolve);
+      worker.once('error', reject);
+      worker.once('exit', (code) => reject(new Error('leak guard stopped before registration: ' + code)));
+    });
+    worker.unref();
     const file = path.join(registry, process.pid + '-' + nonce + '.json');
-    fs.writeFileSync(file, JSON.stringify({ owner, pid: process.pid, nonce, port: server.address().port }));
+    fs.writeFileSync(file, JSON.stringify({ owner, pid: process.pid, nonce, port }));
     process.once('exit', () => { try { fs.unlinkSync(file); } catch {} });
   }
 }
@@ -88,8 +100,19 @@ export async function collectLeaks(dir) {
       socket.once('error', () => {});
     });
   }));
+  await Promise.all(results.map(async (entry) => {
+    if (!entry) return;
+    const deadline = performance.now() + 3000;
+    while (performance.now() < deadline) {
+      try { process.kill(entry.pid, 0); } catch (error) {
+        if (error.code === 'ESRCH') { entry.stopped = true; return; }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    entry.stopped = false;
+  }));
   return entries.flatMap((file, i) => {
-    if (results[i]) return [{ ...results[i], stopped: true }];
+    if (results[i]) return [results[i]];
     try {
       const entry = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
       process.kill(entry.pid, 0);

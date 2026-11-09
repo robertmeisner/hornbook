@@ -38,11 +38,12 @@ Environment tested: Windows 11, Node 24, Claude Code 2.1.312, Codex CLI 0.165.0,
 | A build never pushes; a terminal run is published for a claimed task | Enforced publish, Guided no-push rule | `hb run` publishes a terminal run for a claimed task, a run started without `--task` is never published; a refused publish is retried with `hb run --check <run-id>` once its cause is fixed; explicit `--branch` and `--no-worktree` runs are refused; the implement and fix prompts say never to push | `test/harness-task-no-push.test.mjs`, `test/deliver.test.mjs` |
 | No nested orchestrators in workflows | Enforced at build | `archon.workflowSkills` allowlist | `build rejects a skill` test |
 | Nested orchestration inside a model's own turn | Guided | Policy text | None; models can ignore it |
-| Effective policy in workflow nodes | Enforced delivery, Guided compliance | Generated `systemPrompt`; loop nodes ignore it, so they read `.shared/policy.md` | PoC token test; run transcripts |
+| Effective policy in workflow nodes | Guided compliance | Generated `systemPrompt`; Codex application is unconfirmed, and loop nodes read `.shared/policy.md` | PoC token test; run transcripts |
 | Effective policy in interactive Claude | Enforced delivery, Guided compliance | `hb-core` `SessionStart` hook | PoC; hook fired in worktree and main |
 | Effective policy in interactive Codex | Guided | `.codex/config.toml` block; needs trust | Not exercised |
 | Lean code | Guided | Ponytail skill and hooks; review node | Review findings |
 | Quiet tools | Guided, partly Enforced | Policy; `read-guard` on Claude; gate logs to artifacts | `read-guard` test |
+| Unsafe commands by agents | Guided | Policy, delivery skill and guides describe safer calls | Documentation |
 | RTK command rewriting, Claude | Enforced | User-level `rtk hook claude`, fails open | Existing hook; `rtk gain` |
 | RTK rewrites of piped shell calls, Claude steps | Measured, not enforced | `hb doctor` step lines count rewritten calls and piped calls with a rewritten part from each step's own transcript. Run 51e898c4 (DH-14), recounted 2026-11-07: implement had 80 piped calls, 1 with a rewritten part (partly); fix-r1 had 37, 1 with a rewritten part (partly); a source call copied into its own rows is not counted (45 and 39 under the plain row rule, decision record). The RTK row names the version the user's hook runs, 1.1.0 on PATH here; the builds differ (decision record) | `hb doctor` step lines and RTK row; `doctor-evidence` tests |
 | Skill rules in prompts | Enforced for inlined steps | `{{skill-rules:NAME}}` inlines the rules of implement, fix and review; plan and groom draft keep their `skills` lists | `skill-text` tests; release build fails on a missing or unlisted skill |

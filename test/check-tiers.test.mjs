@@ -77,11 +77,17 @@ test('tiers isolate and cache baseline and classify full failures without changi
   write(path.join(shared, 'check-tiers.json'), JSON.stringify(tiers));
   result = gate('implement'); assert.equal(result.status, 1);
   assert.match(JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))).reason, /setup failed/);
+  tiers.singleTest = ['node', '-e', 'process.exit(0)', '{test}'];
+  write(path.join(shared, 'check-tiers.json'), JSON.stringify(tiers));
   result = gate('verify'); assert.equal(result.status, 1);
   const unavailable = JSON.parse(fs.readFileSync(path.join(out, 'classification/results.json')));
   assert.match(unavailable.baseline.reason, /setup failed/);
   assert.equal(unavailable.evidence[0].classification, 'unknown');
+  assert.equal(unavailable.evidence[0].baseline, null);
+  assert.equal(unavailable.evidence[0].isolated.exitCode, 0);
+  assert.match(unavailable.evidence[0].guidance, /logs.*evidence/);
   assert.equal(git('worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1);
+  tiers.singleTest = ['node', 'one.cjs', '{test}'];
   tiers.baselineSetup = ['node', '-e', `require('fs').appendFileSync(${JSON.stringify(path.join(temp, 'setup'))},'s')`];
   write(path.join(shared, 'check-tiers.json'), JSON.stringify(tiers));
   write(path.join(out, 'provenance.json'), JSON.stringify({ claimBaseline: batch, task: `Batch baseline: ${baseline}` }));

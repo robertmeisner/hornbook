@@ -43,11 +43,11 @@ process.stdout.write(JSON.stringify(stub[process.argv[2]]));
   return { project, status };
 }
 
-test('the harness-task run message is the removed taskMessage, byte for byte, with and without notes', () => {
+test('the harness-task run message includes the claim baseline, with and without notes', () => {
   const { project, status } = stubProject();
   for (const notes of ['coordinator says hi', '', undefined]) {
     const { message } = preflightRun(project, 'harness-task', notes, { task: STUB.id, actor: ACTOR, noWorktree: true });
-    assert.equal(message, oldTaskMessage(STUB, status, notes), String(notes));
+    assert.equal(message, `${oldTaskMessage(STUB, status, notes)}\n\nClaim baseline: ${status.claim.baseline}`, String(notes));
   }
 
   // Over 24000 characters is refused for any workflow before Archon runs; runWorkflow has no check of its own.

@@ -928,8 +928,9 @@ const commands = {
     const d = model.derived(t.id);
     const subject = selectSubject(d.stage, opts.subject);
     const findings = d.open[subject].map(({ deferred, ...f }) => f);
-    print(opts, { id: t.id, stage: d.stage, condition: d.condition, subject, taskVersion: t.version, ledger: model.commit, findings },
-      (x) => x.findings.map((e) => `${e.severity.padEnd(8)} ${e.receipt}#${e.finding} ${e.text}`).join('\n') || `no open material ${subject} findings`);
+    const advice = subject === 'code' ? countedReceipts(model, t.id).valid.flatMap((r) => (r.advice ?? []).map((f) => ({ receipt: r.file, id: f.id, text: f.text }))) : [];
+    print(opts, { id: t.id, stage: d.stage, condition: d.condition, subject, taskVersion: t.version, ledger: model.commit, findings, advice },
+      (x) => [...x.findings.map((e) => e.severity.padEnd(8) + ' ' + e.receipt + '#' + e.finding + ' ' + e.text), ...x.advice.map((e) => 'advice   ' + e.receipt + '#' + e.id + ' ' + e.text)].join('\n') || 'no open material ' + subject + ' findings');
   },
 
   // Asks Jev for a second opinion on the open findings or on acceptance. It advises and writes nothing.

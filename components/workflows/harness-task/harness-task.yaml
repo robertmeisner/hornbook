@@ -128,16 +128,24 @@ nodes:
           output_format:
             type: object
             properties:
-              verdict: { type: string, enum: [approve, changes] }
-              findings:
+              policy: { type: string, enum: [defects-only-v1] }
+              blockers:
                 type: array
                 items:
                   type: object
                   properties:
                     id: { type: string }
-                    severity: { type: string, enum: [blocker, should, nit] }
                     text: { type: string }
-                  required: [id, severity, text]
+                  required: [id, text]
+                  additionalProperties: false
+              advice:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string }
+                    text: { type: string }
+                  required: [id, text]
                   additionalProperties: false
               coverage:
                 type: array
@@ -149,24 +157,24 @@ nodes:
                     result: { type: string, enum: [resolved, unresolved] }
                   required: [receipt, finding, result]
                   additionalProperties: false
-            required: [verdict, findings, coverage]
+            required: [policy, blockers, advice, coverage]
             additionalProperties: false
           prompt: |
             You did not write this change. Read .archon/workflows/harness/.shared/egm/implementation_readiness.md for review discipline.
 
             Task: $ARGUMENTS
 
-            For each accepted code finding listed in the task, include a coverage entry with its receipt, finding ID and result (resolved or unresolved). Check the repair at this head. For each finding in an earlier round, use receipt `run:$WORKFLOW_ID:review-r<N>` with its actual round number and the finding ID. Return coverage: [] only when there are neither accepted code findings nor findings from earlier rounds. A resolved result requires a newer descendant of the source head. Report new findings separately.
+            For each accepted code finding listed in the task, include a coverage entry with its receipt, finding ID and result (resolved or unresolved). Check the repair at this head. For each blocker in an earlier round, use receipt `run:$WORKFLOW_ID:review-r<N>` with its actual round number and the finding ID. Return coverage: [] only when there are neither accepted code findings nor blockers from earlier rounds. A resolved result requires a newer descendant of the source head. Report new blockers and advice separately. Set policy to defects-only-v1.
 
-            Read the latest applicable $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs when present; failed checks remain open even if you approve.
+            Read the latest applicable $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs when present; failed checks remain open even when blockers is empty.
 
-            If $ARTIFACTS_DIR/reviews/ holds an earlier round's review, this is a re-review: read the latest review file (its `head` and `findings`) and `git diff <its head> HEAD`, recheck each of its findings (and any reasons in $ARTIFACTS_DIR/declined/ for findings the fix declined) and review only the new commits for blocker defects they introduce. Do not raise new findings on code the earlier round already reviewed. Give verdict approve when the earlier blockers are resolved or validly declined and the new commits add none.
+            If $ARTIFACTS_DIR/reviews/ holds an earlier round's review, this is a re-review: read the latest review file (its `head` and `findings`) and `git diff <its head> HEAD`, recheck each of its findings (and any reasons in $ARTIFACTS_DIR/declined/ for findings the fix declined) and review only the new commits for blocker defects they introduce. Do not raise new findings on code the earlier round already reviewed. Return unresolved earlier blockers in blockers; when they are resolved or validly declined and no new blockers exist, return an empty blockers array.
 
-            On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), the verdict cannot be approve: give verdict changes with a blocker finding that says what could not be read, because the change was not seen. Use {{skill:ds-blast-radius}}. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Use verdict "changes" only for blocker findings: a defect that makes the change wrong, breaks an acceptance criterion, weakens a test, or risks data or safety, each citing file:line and how it fails. Record should and nit findings with verdict approve; they go to adjudication after the run. Evidence that only the coordinator produces at integration (several full-suite passes, another platform, live provider runs, a release) is never a finding, and tests, fixtures and docs that cover the change are in scope even when they are not in the task's paths. Do not edit anything.
+            On a first review, or when this session does not already hold the change, review the whole change: `git diff origin/<integration>...HEAD` (three dots), the review range the task message's Review range line names. That is the task branch's own change since its merge base with the integration branch. Content the integration branch already had at the merge base of HEAD and origin/<integration> is outside the review and must not be raised or repaired. Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed. Read each merge the task branch made since the batch baseline named in the message, listed by `git rev-list --merges HEAD --not <batch baseline> origin/<integration>`, with `git show --remerge-diff <merge>`. A resolution that dropped or changed the task's own work shows there: examine it for a defect, such as task work lost where it should stay or a conflict resolved wrongly, and do not treat the change as a defect in itself, because a correct resolution may adapt the task's code to integrated changes. A re-review that continues this session does not repeat the merge walk. If the message names no review range, review the diff against the merge base with $BASE_BRANCH and read no merges. If a range or the merge walk cannot be read (the message names no batch baseline, or git rejects a command), return a blocker that says what could not be read, because the change was not seen. Use {{skill:ds-blast-radius}}. Look for wrong behavior, broken callers, missing tests and unrequested code. Anything the task excludes is not a finding. Put in blockers only a blocker: a defect that makes the change wrong, breaks an acceptance criterion, weakens a test, or risks data or safety, each citing file:line and how it fails. Put nonblocking suggestions in advice, with an ID and text; they remain visible and do not stop delivery. Evidence that only the coordinator produces at integration (several full-suite passes, another platform, live provider runs, a release) is never a finding, and tests, fixtures and docs that cover the change are in scope even when they are not in the task's paths. Do not edit anything.
 
             {{skill-rules:ds-blast-radius}}
 
-            When the change adds or changes tests, check them against {{skill:hb-testing}} by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows is a finding: should, or blocker when a test cannot fail or was weakened. Running time is at most a nit, and a check or test file that was already slow at the baseline is not a finding. checks.json names any check or test file over its time budget in `slowCheck` and `slowFiles`, timed while other test files ran at the same time. For a test file the change adds that is in `slowFiles`, run it alone with `node --test <file>`: it is a should finding only when that run's `duration_ms` is also over the file budget. A slow file that existed at the batch baseline is at most a nit.
+            When the change adds or changes tests, check them against {{skill:hb-testing}} by reading the diff; do not rerun tests against the baseline or time them for this check. A breach the diff shows belongs in advice, or blockers when a test cannot fail or was weakened. Running time is at most advice, and a check or test file that was already slow at the baseline is not a finding. checks.json names any check or test file over its time budget in `slowCheck` and `slowFiles`, timed while other test files ran at the same time. For a test file the change adds that is in `slowFiles`, run it alone with `node --test <file>`: it belongs in advice only when that run's `duration_ms` is also over the file budget. A slow file that existed at the batch baseline is at most advice.
 
             {{skill-rules:hb-testing}}
 
@@ -177,7 +185,7 @@ nodes:
           bash: |
             set -euo pipefail
             out=$review.output
-            printf '%s' "$out" | node .archon/workflows/harness/.shared/gate.mjs save-review "$ARTIFACTS_DIR" {{round}} >&2
+            printf '%s' "$out" | node .archon/workflows/harness/.shared/gate.mjs save-review "$ARTIFACTS_DIR" {{round}} defects-only-v1 >&2
             node .archon/workflows/harness/.shared/gate.mjs fix-route "$ARTIFACTS_DIR" {{round}}
 
         - id: fix
@@ -203,7 +211,7 @@ nodes:
 
             For a finding you will not fix, because it is outside the task, mistaken, or asks for evidence only the coordinator produces at integration, change no code for it: write $ARTIFACTS_DIR/declined/{{round}}.json (the round number padded to two digits, as reviews/ uses) as a JSON array of {"id": "<finding id>", "reason": "<why>"}. The next review checks those reasons. Every finding is either fixed in a commit or declined there.
 
-            Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: $review.output.findings
+            Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: $review.output.blockers
 
         - id: fix-check
           depends_on: [fix]

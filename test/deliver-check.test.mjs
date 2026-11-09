@@ -29,11 +29,18 @@ function project() {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(path.join(p, f), dest);
   }
+  const workflow = path.join(relDir, 'archon/harness/harness-task/harness-task.yaml');
+  fs.mkdirSync(path.dirname(workflow), { recursive: true });
+  fs.writeFileSync(workflow, 'nodes:\n  - id: review-r1\n    output_format:\n      type: object\n      required: [verdict, findings, coverage]\n    prompt: legacy\n');
+  const surface = path.join(p, '.archon/workflows/harness/harness-task/harness-task.yaml');
+  fs.mkdirSync(path.dirname(surface), { recursive: true });
+  fs.copyFileSync(workflow, surface);
+  git(p, 'add', '-f', '.archon/workflows/harness/harness-task/harness-task.yaml');
   const relJson = JSON.parse(fs.readFileSync(path.join(relDir, 'release.json'), 'utf8'));
   fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ ...relJson, skills: {}, content: treeHash(relDir, walk(relDir).filter((x) => x !== 'release.json')) }));
   // The task branches are cut from main, so main holds the active release and the run's surfaces are unchanged.
   const preexisting = Object.fromEntries(git(p, 'ls-files', '.harness/bin').split('\n').map((f) => [f, hashFile(path.join(p, f))]));
-  fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, reused: {}, preexisting }));
+  fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: { '.archon/workflows/harness/harness-task/harness-task.yaml': hashFile(surface) }, reused: {}, preexisting }));
   git(p, 'add', '.harness/ledger.json');
   git(p, 'commit', '-qm', 'harness test');
   git(p, 'push', '-q', 'origin', 'main');

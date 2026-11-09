@@ -311,14 +311,14 @@ Some work needs no workflow: reading, answering questions, reporting status, run
 
 ### Running hb inside a workflow node
 
-A workflow node's shell can have a different `PATH` from the one that started the run, so `hb` may be missing there. For every run it starts, in the foreground or with `--detach`, `hb run` sets `HB_CLI` to the absolute path of the CLI entry point that started it; a value inherited from your environment is replaced, so it always names that installation. A node can then read its task and the status panel without `hb` on `PATH`:
+A workflow node's shell can have a different `PATH` from the one that started the run, so `hb` may be missing there. Both launch paths set `HB_CLI` to the absolute path of the CLI entry point that started the run: the foreground run `hb deliver` starts, and the supervisor `hb run` starts. A value inherited from your environment is replaced, so it always names that installation. A node can then read its task and the status panel without `hb` on `PATH`:
 
 ```bash
 node "$HB_CLI" task show APP-1
 node "$HB_CLI" report
 ```
 
-Quote the variable: an installation path may contain spaces. In cmd.exe write `node "%HB_CLI%" task show APP-1`, and in PowerShell `node "$env:HB_CLI" task show APP-1`. The fallback is the same CLI under the run's `HB_READONLY`, so it grants no additional authority: it reads the backlog only, refuses a write such as `hb task claim` with the read-only message, and does not let a node start a workflow run.
+Quote the variable: an installation path may contain spaces. In cmd.exe write `node "%HB_CLI%" task show APP-1`, and in PowerShell `node "$env:HB_CLI" task show APP-1`. The fallback is the same CLI under the run's `HB_READONLY`, so it grants no additional authority: the read-only guard refuses a backlog write such as `hb task claim` with the read-only message. A node still never starts a workflow run; that is the workflow rule above, and the harness does not check which workflow was chosen.
 
 ### Seeing what is going on
 

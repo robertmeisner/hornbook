@@ -17,9 +17,10 @@ import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
 import { doctor, nextSteps, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { spawn, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { readGuide } from '../src/guide.mjs';
-import { hostPath, hostRelease, importHost, verifyHost } from '../src/host.mjs';
+import { hostPath, hostRelease, importHost, releaseFacts, releaseTools, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
 import { report as buildReport, render as renderReport } from '../src/report.mjs';
 import { exists } from '../src/util.mjs';
@@ -147,11 +148,37 @@ function hostForRun(id) {
   return hostRelease(project, { baseline, provenance });
 }
 
-function selectedHost(runId) {
-  const { builder } = runId ? hostForRun(runId) : hostRelease(project);
+function hostSnapshot(builder) {
   const snapshot = hostPath(builder);
   if (!exists(snapshot)) return importHost(builderRoot, builder);
   return verifyHost(snapshot, builder);
+}
+
+// The parser of the host recorded for the release, so an older release is read the way its own builder wrote it. The
+// snapshot is verified before its code is loaded, so what parses is the code the release names.
+async function hostParser(snapshot, release) {
+  try {
+    const build = await import(pathToFileURL(path.join(snapshot, 'src/build.mjs')).href);
+    const models = await import(pathToFileURL(path.join(snapshot, 'src/models.mjs')).href);
+    return { checkGateRules: build.checkGateRules, checkSessionRules: build.checkSessionRules, parseNodes: models.parseNodes };
+  } catch (e) {
+    throw new Error(`host ${snapshot} cannot read the rendered workflows of release ${release} (${e.message}); restore the recorded host snapshot with hb host import`);
+  }
+}
+
+async function verifiedHost(bound) {
+  const snapshot = hostSnapshot(bound.builder);
+  releaseFacts(bound.release, bound.dir, await hostParser(snapshot, bound.release.id));
+  return snapshot;
+}
+
+async function selectedHost(runId) {
+  const active = hostRelease(project);
+  if (!runId) return verifiedHost(active);
+  // The Archon reads and the run's own record use the active release's pinned tool, so its tools are proven from the
+  // lock before them; the run itself keeps the host and release recorded at its own baseline.
+  releaseTools(active.release, active.dir);
+  return verifiedHost(hostForRun(runId));
 }
 
 async function runHost(snapshot) {
@@ -432,7 +459,7 @@ if (!handler) {
 } else {
   try {
     if (cmd === 'deliver' || (cmd === 'run' && opts.cancel === undefined && opts['recover-launch'] === undefined)) {
-      const snapshot = selectedHost(opts.wait ?? opts.check);
+      const snapshot = await selectedHost(opts.wait ?? opts.check);
       if (fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
         process.exitCode = await runHost(snapshot);
       } else await handler();

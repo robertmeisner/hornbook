@@ -2,11 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ledgerProblems, readActive, readRelease } from './project.mjs';
+import { lockFingerprint } from './resolve.mjs';
 import { copyFile, git, storeDir, treeHash, walk } from './util.mjs';
 
 const hostFiles = (root) => walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
 const required = ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json'];
 const recovery = 'restore the recorded host bytes locally and register them with hb host import';
+const stable = (value) => Array.isArray(value) ? value.map(stable)
+  : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map((k) => [k, stable(value[k])])) : value;
+const same = (a, b) => JSON.stringify(stable(a ?? {})) === JSON.stringify(stable(b ?? {}));
 const fullHash = (builder) => /^[a-f0-9]{64}$/.test(builder?.hostFingerprint ?? '');
 const revision = (builder) => /^[a-f0-9]{40}$/.test(builder?.revision ?? '') && /^[a-f0-9]{64}$/.test(builder?.fingerprint ?? '');
 const normal = (bytes) => bytes.toString('latin1').replace(/\r\n/g, '\n');
@@ -92,6 +96,98 @@ export function importHost(source, builder, env = process.env) {
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
 }
 
+// release.json is not covered by the content hash, so a field a run operation reads must be proven by something the
+// release does record. Tools are proven by the lock file, whose fingerprint the trusted activation records: rebuilding
+// it from the pinned components must reproduce exactly the fingerprint release.json names. The executable names are a
+// project setting, so they cannot be derived; they are accepted only as plain file names under the pinned version.
+export function releaseTools(release, dir) {
+  const id = release?.id ?? '(unknown)';
+  const artifact = `.harness/releases/${id}`;
+  const refuse = (why) => { throw new Error(`release ${id} tools cannot be verified from its pinned lock (${why}); nothing was started and no receipt was written; restore ${artifact} from the recorded local release and retry`); };
+  const tools = release?.tools ?? {};
+  const names = Object.keys(tools);
+  if (!names.length) return {};
+  let lock;
+  try { lock = JSON.parse(fs.readFileSync(path.join(dir, 'harness.lock.json'), 'utf8')); } catch { refuse('harness.lock.json is missing or unreadable'); }
+  let fingerprint;
+  try { fingerprint = lockFingerprint(lock?.components ?? {}, lock?.bases ?? {}); } catch { refuse('its lock is malformed'); }
+  if (fingerprint !== release.lockFingerprint) refuse('its lock does not hash to the recorded lock fingerprint');
+  const pinned = Object.entries(lock?.components ?? {}).filter(([, component]) => component?.kind === 'tool').map(([name]) => name).sort();
+  if (JSON.stringify(pinned) !== JSON.stringify([...names].sort())) refuse(`release.json records ${names.sort().join(', ')} but the lock pins ${pinned.join(', ') || 'no tools'}`);
+  const out = {};
+  for (const name of names) {
+    const tool = tools[name] ?? {};
+    const entry = lock.components[name];
+    if (tool.version !== entry.version) refuse(`${name} records version ${JSON.stringify(tool.version)} but the lock pins ${JSON.stringify(entry.version)}`);
+    if (!tool.bin || typeof tool.bin !== 'object' || !Object.keys(tool.bin).length) refuse(`${name} records no executable names`);
+    for (const [platform, file] of Object.entries(tool.bin)) {
+      if (typeof file !== 'string' || !file || file === '.' || file === '..' || /[\\/]/.test(file)) refuse(`${name} records an unsafe executable name for ${platform}`);
+    }
+    out[name] = { ...tool, version: entry.version };
+  }
+  return out;
+}
+
+// The fields a check, wait, launch or delivery reads from release.json, derived from the release's own recorded files:
+// gates and sessions from the rendered workflows (inside the content hash) through the parser of the host recorded for
+// the release, node provider bindings from the same workflows, and tools from the pinned lock. Any release.json field
+// the operation uses must match; a field that cannot be derived refuses the operation before provider work or a receipt.
+export function releaseFacts(release, dir, parser = {}) {
+  const id = release?.id ?? '(unknown)';
+  const artifact = `.harness/releases/${id}`;
+  const refuse = (field, why) => { throw new Error(`release ${id} ${field} cannot be verified from its recorded release files (${why}); nothing was started and no receipt was written; restore ${artifact} from the recorded local release and retry`); };
+  if (!release || typeof release !== 'object') refuse('metadata', 'release.json is unreadable');
+  if (typeof parser.checkGateRules !== 'function') refuse('gates', 'the recorded builder cannot parse rendered workflows; retain its host snapshot with hb host import');
+  const root = path.join(dir, 'archon/harness');
+  const parseNodes = typeof parser.parseNodes === 'function' ? parser.parseNodes : null;
+  const gates = {};
+  const sessions = {};
+  const models = {};
+  for (const file of walk(root).filter((f) => f.endsWith('.yaml'))) {
+    const name = path.basename(file, '.yaml');
+    const text = fs.readFileSync(path.join(root, file), 'utf8');
+    models[name] = {};
+    try { gates[name] = parser.checkGateRules(name, text); } catch (e) { refuse(`gates for ${name}`, e.message); }
+    if (typeof parser.checkSessionRules === 'function') {
+      try { sessions[name] = parser.checkSessionRules(name, text); } catch (e) { refuse(`sessions for ${name}`, e.message); }
+    } else if (release.sessions?.[name] && Object.keys(release.sessions[name]).length) {
+      refuse(`sessions for ${name}`, 'the recorded builder cannot read them; retain its host snapshot with hb host import');
+    }
+    if (!parseNodes) continue;
+    let parsed;
+    try { parsed = parseNodes(text); } catch (e) { refuse(`archon.models for ${name}`, e.message); }
+    const value = (node, key) => {
+      const found = node.keys.find((x) => x.name === key && !x.claudeOnly);
+      if (!found) return undefined;
+      const line = parsed.lines[found.line];
+      const raw = line.slice(line.indexOf(':') + 1).replace(/#.*$/, '').trim();
+      if (raw === '') return '';
+      if (/^".*"$/.test(raw) || /^'.*'$/.test(raw)) { try { return JSON.parse(raw); } catch { return raw.slice(1, -1); } }
+      return raw;
+    };
+    for (const node of parsed.nodes.filter((n) => n.ai)) {
+      const provider = value(node, 'provider');
+      const model = value(node, 'model');
+      if (provider === undefined && model === undefined) continue;
+      if (provider === undefined || model === undefined) refuse(`archon.models for ${name}`, `node ${node.id} has an incomplete provider or model binding`);
+      const logical = node.id.replace(/-r\d+$/, '');
+      if (models[name][logical] && !same(models[name][logical], { provider, model })) refuse(`archon.models for ${name}`, `node ${logical} has conflicting round bindings`);
+      models[name][logical] = { provider, model };
+    }
+  }
+  if (!same(release.gates ?? {}, gates)) refuse('gates', 'release.json disagrees with the gates in its rendered workflows');
+  if (typeof parser.checkSessionRules === 'function' && !same(release.sessions ?? {}, sessions)) refuse('sessions', 'release.json disagrees with the sessions in its rendered workflows');
+  const recorded = release.archon?.models;
+  const picks = (mapping) => Object.fromEntries(Object.entries(mapping ?? {}).map(([workflow, nodes]) => [workflow, Object.fromEntries(Object.entries(nodes ?? {}).map(([node, pick]) => [node, { provider: pick?.provider ?? null, model: pick?.model ?? null }]))]));
+  if (recorded && Object.keys(recorded).length) {
+    if (!parseNodes) refuse('archon.models', 'the recorded builder cannot read node bindings; retain its host snapshot with hb host import');
+    if (!same(picks(recorded), picks(models))) refuse('archon.models', 'release.json disagrees with the provider bindings in its rendered workflows');
+  } else if (Object.values(models).some((workflow) => Object.keys(workflow).length)) {
+    refuse('archon.models', 'its rendered workflows bind node models but release.json records no mapping');
+  }
+  return { gates, sessions, models, tools: releaseTools(release, dir) };
+}
+
 // Bind the host to the activation at the run's own Git baseline, not the unhashed release.json builder.
 export function hostRelease(project, { baseline = 'HEAD', provenance } = {}) {
   const refuse = (why) => { throw new Error(`${why}; restore the recorded release and its baseline before retrying`); };
@@ -115,5 +211,5 @@ export function hostRelease(project, { baseline = 'HEAD', provenance } = {}) {
   const problems = ledgerProblems(found.release, found.dir, ledger);
   if (problems.length) refuse(`release ${active.release} differs from the baseline ledger: ${problems.join(', ')}`);
   if (!fullHash(active.builder) && !revision(active.builder)) refuse(`release ${active.release} has no complete host identity`);
-  return { release: found.release, builder: active.builder };
+  return { release: found.release, dir: found.dir, builder: active.builder };
 }

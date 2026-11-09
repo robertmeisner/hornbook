@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { hostRelease, importHost, verifyHost } from '../src/host.mjs';
 import { treeHash, walk } from '../src/util.mjs';
+import { releaseContent, writeLock } from './release-fixture.mjs';
 
 const base = process.env.HB_TEST_TMP ?? path.join(os.tmpdir(), 'hb-test-tmp');
 fs.mkdirSync(base, { recursive: true });
@@ -101,6 +102,9 @@ test('ordinary CLI imports and invokes the recorded host while source differs', 
     fs.mkdirSync(path.dirname(path.join(source, f)), { recursive: true });
     fs.writeFileSync(path.join(source, f), f === 'bin/hb.mjs' ? 'console.log("paired host invoked")' : f);
   }
+  // The host entry point reads a release's rendered workflows with the parsers of the host recorded for it.
+  fs.writeFileSync(path.join(source, 'src/build.mjs'), 'export function checkGateRules() { return []; }\nexport function checkSessionRules() { return {}; }\n');
+  fs.writeFileSync(path.join(source, 'src/models.mjs'), 'export function parseNodes() { return { lines: [], nodes: [] }; }\n');
   const builder = { hostFingerprint: treeHash(source, walk(source)) };
   const content = treeHash(rel);
   fs.writeFileSync(path.join(rel, 'release.json'), JSON.stringify({ id: 'test', content, lockFingerprint: 'lock', skills: {}, gates: {} }));
@@ -150,24 +154,28 @@ test('checks and waits use the historical host and refuse altered provenance wit
       fs.mkdirSync(path.dirname(path.join(source, f)), { recursive: true });
       fs.writeFileSync(path.join(source, f), f === 'bin/hb.mjs' ? `if (process.env.HB_HOST_SIGNAL_TEST) { process.on('SIGINT', () => { console.error('wait interrupted'); process.exit(130); }); console.log('wait ready', process.pid); process.stdin.resume(); } else console.log(${JSON.stringify(`host ${id}`)})` : `${id} ${f}`);
     }
+    fs.writeFileSync(path.join(source, 'src/build.mjs'), 'export function checkGateRules() { return []; }\nexport function checkSessionRules() { return {}; }\n');
+    fs.writeFileSync(path.join(source, 'src/models.mjs'), 'export function parseNodes() { return { lines: [], nodes: [] }; }\n');
     const builder = { hostFingerprint: treeHash(source, walk(source)) };
     const dir = path.join(project, '.harness/releases', id);
     fs.mkdirSync(dir, { recursive: true });
-    const content = treeHash(dir);
-    const release = { id, content, lockFingerprint: 'lock', skills: {}, gates: {}, tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } } } };
+    const content = releaseContent(dir);
+    const tools = { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } } };
+    const lockFingerprint = writeLock(dir, tools);
+    const release = { id, content, lockFingerprint, skills: {}, gates: {}, tools };
     fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify(release));
-    fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: id, content, lockFingerprint: 'lock', builder }));
+    fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: id, content, lockFingerprint, builder }));
     fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: id, files: {}, preexisting: {}, reused: {} }));
     git('add', '-f', '.harness/active.json', '.harness/ledger.json');
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', id);
-    return { source, builder, baseline: git('rev-parse', 'HEAD') };
+    return { source, builder, baseline: git('rev-parse', 'HEAD'), lockFingerprint };
   };
   const old = install('old');
   install('current');
   const id = '12345678-1234-4123-8123-123456789abc';
   const artifacts = path.join(root, 'historic artifacts', 'artifacts/runs', id);
   fs.mkdirSync(artifacts, { recursive: true });
-  const provenance = { release: 'old', lockFingerprint: 'lock', builder: old.builder, baseline: old.baseline };
+  const provenance = { release: 'old', lockFingerprint: old.lockFingerprint, builder: old.builder, baseline: old.baseline };
   fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance));
   const receipt = path.join(artifacts, 'receipt.json');
   fs.writeFileSync(receipt, 'preserved');

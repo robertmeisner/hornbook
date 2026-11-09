@@ -5,8 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { git, ledgerTip, setup, snapshot, task } from './backlog-helpers.mjs';
+import { clone, git, ledgerTip, makeProject, setup, snapshot, snapshotCopyError, task } from './backlog-helpers.mjs';
 import { TEST_TMP, testRoot } from './temp-root.mjs';
+import { gitSnapshotWarnings } from '../src/doctor.mjs';
+import { gitVersion } from '../src/git-version.mjs';
 
 const inside = (p, root) => path.relative(root, p).split(path.sep)[0] !== '..' && !path.isAbsolute(path.relative(root, p));
 const rows = (p) => task(p, ['list', '--json']).tasks.map((r) => [r.id, r.stage]);
@@ -43,6 +45,80 @@ describe('fixture snapshots', () => {
       assert.deepEqual(rows(c.project), rows(built.project));
     }
     assert.ok(inside(git(path.join(built.project, 'backlog'), 'rev-parse', '--absolute-git-dir'), built.root));
+  });
+
+  test('a copy leaves the original snapshot usable', () => {
+    const original = setup(1);
+    const copied = snapshot('original usable', () => original);
+    const ledger = ledgerTip(original.remote);
+    fs.writeFileSync(path.join(original.project, 'after.txt'), 'after\n');
+    git(original.project, 'add', 'after.txt');
+    git(original.project, 'commit', '-qm', 'after the copy');
+    git(original.project, 'push', '-q', 'origin', 'main');
+    assert.notEqual(git(original.remote, 'rev-parse', 'main'), git(copied.remote, 'rev-parse', 'main'));
+    assert.equal(ledgerTip(original.remote), ledger);
+    assert.deepEqual(rows(original.project).map(([id]) => id), ['DH-1']);
+    assert.ok(inside(git(path.join(original.project, 'backlog'), 'rev-parse', '--absolute-git-dir'), original.root));
+    assert.ok(inside(git(path.join(copied.project, 'backlog'), 'rev-parse', '--absolute-git-dir'), copied.root));
+  });
+});
+
+describe('snapshot copy failures', () => {
+  // An admin entry whose worktree folder was inside the source but is absent from the copy makes `git worktree repair` fail.
+  const unrepairable = () => {
+    const p = makeProject();
+    const admin = path.join(p.project, '.git/worktrees/ghost');
+    fs.mkdirSync(admin, { recursive: true });
+    fs.writeFileSync(path.join(admin, 'gitdir'), `${path.join(p.root, 'missing', 'wt')}\n`);
+    return p;
+  };
+  const escapes = () => {
+    const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-escape-'));
+    const outside = fs.mkdtempSync(path.join(TEST_TMP, 'hb-outside-'));
+    const remote = path.join(outside, 'remote.git');
+    git(outside, 'init', '-q', '--bare', '-b', 'main', remote);
+    return { root, project: clone(root, remote, 'p') };
+  };
+
+  test('a copy Git cannot repair fails with the Git version and the snapshot folders', () => {
+    assert.throws(() => snapshot('unrepairable', unrepairable), (e) => {
+      assert.match(e.message, /snapshot "unrepairable" is not a self-contained copy/);
+      assert.match(e.message, new RegExp(`Git ${gitVersion().replaceAll('.', '\\.')}: Git 2\\.43 was observed`));
+      assert.match(e.message, /source .+, copy .+/);
+      return true;
+    });
+  });
+
+  test('a snapshot whose remote lies outside its root is refused', () => {
+    assert.throws(() => snapshot('escapes', escapes), /lies outside the snapshot root/);
+  });
+
+  test('a copy failure names the Git version, or says it is unreadable', () => {
+    const cause = new Error('worktree /copy/w still uses /source/w, outside the copy /copy');
+    const known = snapshotCopyError({ name: 'x', from: '/source', to: '/copy', cause, version: '2.43.0' }).message;
+    assert.match(known, /Git 2\.43\.0: Git 2\.43 was observed/);
+    const unreadable = snapshotCopyError({ name: 'x', from: '/source', to: '/copy', cause, version: null }).message;
+    assert.match(unreadable, /Git version unreadable/);
+  });
+});
+
+describe('Git version and doctor guidance', () => {
+  test('gitVersion reads the installed Git and reports an unreadable one as null', () => {
+    assert.match(gitVersion(), /^\d+\.\d+/);
+    const empty = fs.mkdtempSync(path.join(TEST_TMP, 'no-git-'));
+    const saved = process.env.PATH;
+    process.env.PATH = empty;
+    try { assert.equal(gitVersion(), null); } finally { process.env.PATH = saved; }
+  });
+
+  test('doctor names the observed Git 2.43 limitation and claims no minimum', () => {
+    const warning = gitSnapshotWarnings('2.43.0').join('\n');
+    assert.match(warning, /Git 2\.43 was observed/);
+    assert.match(warning, /Git 2\.56 was observed to pass/);
+    assert.match(warning, /No other release was measured/);
+    assert.doesNotMatch(warning, /2\.35\.2/);
+    assert.deepEqual(gitSnapshotWarnings('2.56.0'), []);
+    assert.match(gitSnapshotWarnings(null).join('\n'), /could not be read/);
   });
 });
 

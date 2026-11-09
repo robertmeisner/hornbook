@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runSync } from '../components/backlog/task.mjs';
 import { setField } from '../components/backlog/lib/format.mjs';
+import { gitVersion } from '../src/git-version.mjs';
 
 const COMPONENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../components/backlog');
 
@@ -209,24 +210,38 @@ const clones = (dir) => fs.readdirSync(dir, { withFileTypes: true }).filter((e) 
   .flatMap((e) => clones(path.join(dir, e.name)))
   .concat(fs.statSync(path.join(dir, '.git'), { throwIfNoEntry: false })?.isDirectory() ? [dir] : []);
 
+// A copy Git cannot make self-contained is refused, never returned. The Git release is named because
+// `git worktree repair` on a copied worktree was observed to leave it on the original with Git 2.43.
+export function snapshotCopyError({ name, from, to, cause, version }) {
+  return new Error([
+    `snapshot "${name}" is not a self-contained copy: ${cause instanceof Error ? cause.message : String(cause)}`,
+    `source ${from}, copy ${to}`,
+    `Git ${version ?? 'version unreadable'}: Git 2.43 was observed to leave a copied backlog worktree pointing at the original after "git worktree repair", and Git 2.56 was observed to pass. No other release was measured, so this is not a minimum version.`,
+  ].join('\n'));
+}
+
 export function snapshot(name, build) {
   if (!snapshots.has(name)) snapshots.set(name, build());
   const from = snapshots.get(name);
   const to = fs.mkdtempSync(path.join(TEST_TMP, 'copy-'));
   // Timestamps are kept because the backlog cache picks its newest snapshot and prunes by mtime.
   fs.cpSync(from.root, to, { recursive: true, preserveTimestamps: true });
-  for (const c of clones(to)) {
-    git(c, 'remote', 'set-url', 'origin', move(git(c, 'remote', 'get-url', 'origin'), from.root, to));
-    const admin = path.join(c, '.git/worktrees');
-    for (const w of fs.existsSync(admin) ? fs.readdirSync(admin) : []) {
-      const wt = move(path.dirname(fs.readFileSync(path.join(admin, w, 'gitdir'), 'utf8').trim()), from.root, to);
-      // Piped: git prints "repair: gitdir incorrect" on stderr for every moved worktree.
-      execFileSync('git', ['worktree', 'repair', wt], { cwd: c, stdio: 'pipe', windowsHide: true });
-      const dir = git(wt, 'rev-parse', '--absolute-git-dir');
-      if (!under(dir, to)) throw new Error(`worktree ${wt} still uses ${dir}, outside the copy ${to}`);
+  try {
+    for (const c of clones(to)) {
+      git(c, 'remote', 'set-url', 'origin', move(git(c, 'remote', 'get-url', 'origin'), from.root, to));
+      const admin = path.join(c, '.git/worktrees');
+      for (const w of fs.existsSync(admin) ? fs.readdirSync(admin) : []) {
+        const wt = move(path.dirname(fs.readFileSync(path.join(admin, w, 'gitdir'), 'utf8').trim()), from.root, to);
+        // Piped: git prints "repair: gitdir incorrect" on stderr for every moved worktree.
+        execFileSync('git', ['worktree', 'repair', wt], { cwd: c, stdio: 'pipe', windowsHide: true });
+        const dir = git(wt, 'rev-parse', '--absolute-git-dir');
+        if (!under(dir, to)) throw new Error(`worktree ${wt} still uses ${dir}, outside the copy ${to}`);
+      }
     }
+    return Object.fromEntries(Object.entries(from).map(([k, v]) => [k, typeof v === 'string' && path.isAbsolute(v) && under(v, from.root) ? move(v, from.root, to) : v]));
+  } catch (e) {
+    throw snapshotCopyError({ name, from: from.root, to, cause: e, version: gitVersion() });
   }
-  return Object.fromEntries(Object.entries(from).map(([k, v]) => [k, typeof v === 'string' && path.isAbsolute(v) && under(v, from.root) ? move(v, from.root, to) : v]));
 }
 
 // Named states, each built by the same commands as the tests' own setup; each level starts from a copy of the one before.

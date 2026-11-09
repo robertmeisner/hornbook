@@ -13,6 +13,7 @@ import { deepseekRelease, onDeepseek, readModelSet, readModels } from './models.
 import { JEV_MARKER, readActive, readLedger, readLocal, releasePath, verify } from './project.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util.mjs';
+import { gitVersion } from './git-version.mjs';
 
 function backlogReport(project) {
   const script = path.resolve(project, '.harness/bin/task.mjs');
@@ -291,6 +292,14 @@ export function gitConfigWarnings(counts) {
   return counts.filter((c) => c.count > 0).map(({ origin, count }) => `${count} stale Archon worktree entr${count === 1 ? 'y' : 'ies'} in ${origin}; hb never edits this file, remove those lines yourself`);
 }
 
+// Only the releases below were observed repairing a copied backlog fixture worktree; this is evidence, not a minimum.
+export function gitSnapshotWarnings(version) {
+  if (!version) return ['the Git version could not be read (git --version); copied backlog fixture worktrees were observed to fail on Git 2.43 and pass on Git 2.56, and no other release was measured'];
+  const [, major, minor] = version.match(/^(\d+)\.(\d+)/) ?? [];
+  if (Number(major) !== 2 || Number(minor) !== 43) return [];
+  return ['Git 2.43 was observed to leave a copied backlog fixture worktree pointing at the original after git worktree repair, so backlog test files that use fixture snapshots fail there; Git 2.56 was observed to pass. No other release was measured, so hb states no minimum Git version for this'];
+}
+
 // The checks the next steps ask for, bound to one project and environment. `home` and `versionOf` are the user's home
 // and the RTK version reader, injected by tests.
 export function doctorProbe(project, env = process.env, { home = userHome(env), versionOf = rtkVersion } = {}) {
@@ -439,6 +448,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   if (report.backlog.state === 'ok') report.warnings.push(...report.backlog.verify.problems.map((p) => `backlog: ${p}`));
   report.warnings.push(...skillWarnings(project, ledger));
   report.warnings.push(...instructionWarnings(project));
+  report.warnings.push(...gitSnapshotWarnings(gitVersion()));
   // Probe and scratch runs leave projects in temporary folders; the person's Archon home is the one listed here.
   try {
     const roots = [os.tmpdir(), process.env.HB_TEST_TMP, path.join(userHome(), '.dev-harness', 'test-tmp'), path.join(os.homedir(), '.dev-harness', 'test-tmp')];

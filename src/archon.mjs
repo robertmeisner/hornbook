@@ -377,12 +377,13 @@ function ancestor(project, a, b) {
 
 // Hands a passing run's head to its task branch on origin: fast-forward only, never forced, never created.
 // All git runs in the project, which shares its object store with Archon's worktree. Refusals are returned, not thrown.
-function deliver(project, trustedId, provenanceId, status, head) {
+function deliver(project, trustedId, provenanceId, status, head, runBranch, runId, cause) {
   const id = trustedId ?? provenanceId;
   const branch = `hb/task/${id}`;
-  const refuse = (reason, from = null) => ({ branch, from, to: null, outcome: 'refused', reason });
+  const refuse = (reason, from = null) => ({ branch, from, to: null, outcome: 'refused', reason: `${runBranch ? `run branch ${runBranch}: ` : ''}${reason}; fix the cause and retry with hb run --check ${runId} --as <actor>` });
   if (!trustedId) return refuse("Archon's run message names no backlog task; not pushed");
   if (trustedId !== provenanceId) return refuse(`Archon's run message names ${trustedId} but the run's provenance names ${provenanceId}; not pushed`);
+  if (cause) return refuse(cause);
   // The id goes into a refspec; only a plain task id may reach git.
   if (!/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(id)) return refuse(`${id} is not a task id; not pushed`);
   if (!head) return refuse('the run has no head; not pushed');
@@ -390,14 +391,15 @@ function deliver(project, trustedId, provenanceId, status, head) {
   if (fetched.missing) return refuse(`origin has no ${branch}; not pushed`);
   if (fetched.error) return refuse(`cannot fetch ${branch} from origin: ${fetched.error}; not pushed`);
   const sha = git(project, 'rev-parse', fetched.ref).stdout.trim();
+  if (!/^[0-9a-f]{40,64}$/.test(sha)) return refuse(`cannot resolve origin ${branch}`);
   const contained = head === sha || ancestor(project, head, sha);
   if (contained.error) return refuse(`cannot compare run head ${head.slice(0, 12)} with ${branch}: ${contained.error}; not pushed`, sha);
   if (contained) return { branch, from: sha, to: sha, outcome: 'unchanged' };
-  if (status.claim?.branch !== branch) return refuse(`${id} has no active claim on ${branch}; not pushed`, sha);
   const forward = ancestor(project, sha, head);
   if (forward.error) return refuse(`cannot compare ${branch} with run head ${head.slice(0, 12)}: ${forward.error}; not pushed`, sha);
   if (!forward) return refuse(`origin ${branch} is at ${sha.slice(0, 12)}, which is not an ancestor of run head ${head.slice(0, 12)}; not pushed`, sha);
-  const pushed = git(project, 'push', '-q', 'origin', `${head}:refs/heads/${branch}`);
+  if (status.claim?.branch !== branch) return refuse(`${id} has no active claim on ${branch}; not pushed`, sha);
+  const pushed = git(project, 'push', '-q', `--force-with-lease=refs/heads/${branch}:${sha}`, 'origin', `${head}:refs/heads/${branch}`);
   if (!pushed.ok) return refuse(`git push of ${head.slice(0, 12)} to ${branch} failed: ${pushed.stderr.trim() || `git exited ${pushed.status}`}; not pushed`, sha);
   // The branch has moved; a failed refresh of the local tracking ref does not undo that.
   fetchBranch(project, branch);
@@ -1150,28 +1152,51 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
 function recordRun(project, record, actor, trustedId, message) {
   if (!actor) throw new Error('name the recording actor with --as');
   if (!['completed', 'failed', 'cancelled'].includes(record.status)) return { skipped: `run is ${record.status}; recorded nothing` };
-  if (!record.artifacts || !record.provenance) return { skipped: 'run has no artifacts' };
+  if (!record.artifacts || !record.provenance) {
+    if (record.workflow === 'harness-task' && (trustedId || record.verdict === 'passed')) return { task: trustedId, delivery: deliver(project, trustedId, trustedId, {}, null, null, record.run, 'run has no artifacts or provenance') };
+    return { skipped: 'run has no artifacts' };
+  }
   const namedId = batchTask(record.workflow, message);
-  if (!namedId) return { skipped: `${record.workflow} records no backlog receipts` };
+  if (!namedId) {
+    if (record.workflow === 'harness-task' && record.verdict === 'passed') return { delivery: deliver(project, null, null, {}, null, record.provenance.branch, record.run) };
+    return { skipped: `${record.workflow} records no backlog receipts` };
+  }
   const id = namedId;
   const status = taskScript(project, ['status', id, '--json']);
   const provenanceId = String(record.provenance.task ?? '').match(/^Backlog task (\S+)/)?.[1] ?? String(record.provenance.task ?? '').trim().split(/\s+/)[0];
-  if (record.workflow === 'harness-task' && provenanceId !== id) {
-    return { task: id, delivery: deliver(project, id, provenanceId, status, null) };
-  }
   const wt = record.workingPath;
   const reviews = readDir(path.join(record.artifacts, 'reviews'));
   let head = wt && exists(wt) ? git(wt, 'rev-parse', 'HEAD').stdout.trim() : null;
   let tree = head ? git(wt, 'rev-parse', `${head}^{tree}`).stdout.trim() : null;
   if (!head && reviews.length) ({ head, tree } = readReview(path.join(record.artifacts, 'reviews', reviews.at(-1))) ?? {});
-  const delivery = record.workflow === 'harness-task' && record.status === 'completed' && record.verdict === 'passed'
-    ? deliver(project, trustedId, id, status, head) : undefined;
+  let delivery;
+  if (record.workflow === 'harness-task' && (trustedId || record.verdict === 'passed')) {
+    const runBranch = record.provenance.branch;
+    let proof = null;
+    for (const line of (exists(RUNS(project)) ? fs.readFileSync(RUNS(project), 'utf8').split('\n') : [])) {
+      try { const row = JSON.parse(line); if (row.run === record.run && row.workflow === 'harness-task' && row.deliveryLaunch) proof = row.deliveryLaunch; } catch { /* partial journal line */ }
+    }
+    let cause = !runBranch ? 'provenance names no run branch' : !proof || proof.task !== trustedId || proof.branch !== runBranch || !/^hb\/harness-task-\d+$/.test(runBranch) ? 'missing or mismatched host launch proof' : null;
+    const resolved = cause ? null : git(project, 'rev-parse', '--verify', `refs/heads/${runBranch}^{commit}`);
+    if (!cause && !resolved.ok) cause = 'run branch is missing';
+    head = cause ? null : resolved.stdout.trim();
+    tree = head ? git(project, 'rev-parse', `${head}^{tree}`).stdout.trim() : null;
+    delivery = deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause);
+    if (delivery.outcome === 'refused') { head = null; tree = null; }
+  }
   const { batch } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree, delivery, id });
   if (!batch) return { skipped: `${record.workflow} records no backlog receipts` };
+  const deferred = [];
+  if (delivery) batch.receipts = batch.receipts.filter((receipt) => {
+    if (receipt.type === 'run') return true;
+    if (delivery.outcome !== 'refused' && receipt.head && ancestor(project, receipt.head, delivery.to) === true) return true;
+    deferred.push(`review ${receipt.node} head ${receipt.head ?? '(missing)'} is not contained in the delivered task branch`);
+    return false;
+  });
   const file = path.join(record.artifacts, 'receipts-batch.json');
   writeJsonAtomic(file, batch);
   const written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);
-  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, status: taskScript(project, ['status', id, '--json']).stage, delivery, unchanged: !!written.unchanged };
+  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged };
 }
 
 const COSTS_BEGIN = /^<!-- hb:costs:begin -->\r?\n/m;

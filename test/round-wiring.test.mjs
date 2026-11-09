@@ -93,6 +93,7 @@ const TEMPLATE = (() => {
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'config', 'user.name', 't');
   git(dir, 'config', 'user.email', 't@t');
+  fs.appendFileSync(path.join(dir, '.git/info/exclude'), '\n.archon/\n');
   fs.writeFileSync(path.join(dir, 'f'), '0\n');
   git(dir, 'add', '-A');
   git(dir, 'commit', '-qm', 'c0');
@@ -105,6 +106,11 @@ function taskScenario(scenario) {
   const cwd = tmp('hb-rw-');
   fs.cpSync(TEMPLATE, cwd, { recursive: true });
   const art = tmp('hb-rw-art-');
+  const shared = path.join(cwd, '.archon/workflows/harness/.shared');
+  writeJson(path.join(shared, 'identity.json'), { release: 'r1' });
+  const command = scenario.infrastructure ? 'node -e "while(true) {}"' : `node -e "process.exit(require('fs').readFileSync('f','utf8').trim().split('\\n').length <= ${scenario.failUntil ?? 0} ? 1 : 0)"`;
+  writeJson(path.join(shared, 'checks.json'), { test: command });
+  if (scenario.infrastructure) writeJson(path.join(shared, 'check-limit.json'), { seconds: 0.1 });
   const forge = (n) => {
     const review = readJson(path.join(art, `reviews/${page(n)}.json`));
     writeJson(path.join(art, `fixes/${page(n)}.json`), { n: Number(n), reviewed: review.head, head: head(cwd), tree: git(cwd, 'rev-parse', 'HEAD^{tree}') });
@@ -129,7 +135,9 @@ function taskScenario(scenario) {
     m = id.match(/^save-review-r(\d+)$/);
     if (m) {
       const r = gate(cwd, ['save-review', art, m[1]], as(id), JSON.stringify({ verdict: scenario.reviews[m[1]], findings: scenario.findings?.[m[1]] ?? [] }));
-      return r.status === 0 ? { state: 'completed' } : { state: 'failed', stderr: r.stderr };
+      if (r.status !== 0) return { state: 'failed', stderr: r.stderr };
+      const route = gate(cwd, ['fix-route', art, m[1]]);
+      return route.status === 0 ? { state: 'completed', output: route.stdout.trim() } : { state: 'failed', stderr: route.stderr };
     }
     m = id.match(/^fix-r(\d+)$/);
     if (m) {
@@ -141,7 +149,8 @@ function taskScenario(scenario) {
     }
     m = id.match(/^fix-check-r(\d+)$/);
     if (m) {
-      const r = gate(cwd, ['fixed', art, m[1]], as(id));
+      let r = gate(cwd, ['fixed', art, m[1]], as(id));
+      if (r.status === 0) r = gate(cwd, ['post-fix', art, m[1]], as(id));
       return { state: r.status === 0 ? 'completed' : 'failed', output: r.stdout.trim(), stderr: r.stderr };
     }
     if (/^review-cycle-check-r\d+$/.test(id)) return roundCheck();
@@ -193,6 +202,9 @@ test('the expanded harness-task guards every check and waits on the previous fix
     assert.equal(graph.get(`review-cycle-check-r${r}`).rule, 'all_done');
     assert.match(graph.get(`review-cycle-check-r${r}`).body, /rounds-ok "\$ARTIFACTS_DIR"; then echo failed; exit 1; fi/);
     assert.match(graph.get(`review-cycle-check-r${r}`).body, /approved "\$ARTIFACTS_DIR"; then echo settled; else echo open; fi/);
+    assert.match(graph.get(`fix-check-r${r}`).body, /gate\.mjs post-fix/);
+    assert.match(graph.get(`review-r${r}`).body, /post-fix\/<round>\/checks\.json/);
+    assert.match(graph.get(`fix-r${r}`).body, /post-fix\/<round>\/checks\.json/);
     assert.match(graph.get(`fix-check-r${r}`).body, new RegExp(`gate\\.mjs fixed "\\$ARTIFACTS_DIR" ${r}\\n`));
     assert.match(graph.get(`review-head-r${r}`).body, new RegExp(`gate\\.mjs head "\\$ARTIFACTS_DIR" ${r}\\n`));
   }
@@ -259,15 +271,15 @@ test('a failed fix skips its check and stops the loop at the guard', () => {
   assert.equal(state.get('final-gate'), 'failed');
 });
 
-test('a failed fix whose receipt reaches the current HEAD passes rounds-ok but still fails the loop and final gate', () => {
+test('a failed fix with a forged receipt but no checks fails the guard and final gate', () => {
   const { state, output } = taskScenario({ reviews: { 1: 'changes' }, fix: { 1: 'commit-fail' }, forge: [1] });
   assert.equal(state.get('fix-r1'), 'failed');
   assert.equal(state.get('fix-check-r1'), 'skipped');
-  assert.equal(state.get('review-cycle-check-r1'), 'completed');
-  assert.equal(output.get('review-cycle-check-r1'), 'open');
+  assert.equal(state.get('review-cycle-check-r1'), 'failed');
+  assert.equal(output.get('review-cycle-check-r1'), 'failed');
   for (const r of [2, 3]) assert.equal(state.get(`review-head-r${r}`), 'skipped');
   assert.equal(state.get('review-cycle'), 'failed');
-  assert.equal(output.get('review-cycle'), 'review-cycle reached its limit of 3 rounds without settling');
+  assert.equal(output.get('review-cycle'), 'review-cycle stopped: a round failed');
   assert.equal(state.get('final-gate'), 'failed', 'final-gate fails at its approved check');
 });
 
@@ -341,6 +353,33 @@ test('three changed rounds that keep moving HEAD reach the limit without a fourt
   assert.equal(state.get('review-cycle'), 'failed');
   assert.equal(output.get('review-cycle'), 'review-cycle reached its limit of 3 rounds without settling');
   assert.equal(state.get('final-gate'), 'failed');
+});
+
+test('failed checks force a fix after approval and the repaired tree settles', () => {
+  let first;
+  const { state, output } = taskScenario({ reviews: { 1: 'changes', 2: 'approve', 3: 'approve' }, failUntil: 2,
+    after: (id, { art }) => { if (id === 'fix-check-r1') first = readJson(path.join(art, 'post-fix/1/checks.json'))[0]; },
+  });
+  assert.equal(first.exitCode, 1);
+  assert.equal(first.step, 'post-fix');
+  assert.ok(first.command && first.head && fs.existsSync(first.log));
+  assert.equal(output.get('review-cycle-check-r1'), 'open');
+  assert.equal(state.get('fix-r2'), 'completed');
+  assert.equal(state.get('fix-check-r2'), 'completed');
+  assert.equal(output.get('review-cycle-check-r2'), 'open');
+  assert.equal(state.get('final-gate'), 'completed');
+});
+
+test('failed checks exhaust the review limit and a timeout blocks the next review', () => {
+  const exhausted = taskScenario({ reviews: { 1: 'changes', 2: 'approve', 3: 'approve' }, failUntil: 9 });
+  assert.equal(exhausted.state.get('fix-r3'), 'completed');
+  assert.equal(exhausted.state.get('review-cycle'), 'failed');
+  assert.match(exhausted.output.get('review-cycle'), /reached its limit/);
+  assert.equal(exhausted.state.get('final-gate'), 'failed');
+  const timed = taskScenario({ reviews: { 1: 'changes' }, infrastructure: true });
+  assert.equal(timed.state.get('fix-check-r1'), 'failed');
+  assert.equal(timed.state.get('review-head-r2'), 'skipped');
+  assert.equal(timed.state.get('final-gate'), 'failed');
 });
 
 test('harness-groom settles in round 2 without a round 3, or fails at its limit without extra rounds', () => {

@@ -97,8 +97,10 @@ test('the shared execution message points to the complete pinned task without gr
   const again = preflightRun(project, 'harness-task', 'run note', { task: task.id, actor: ACTOR, noWorktree: true }).message;
   assert.equal(again, launched);
   const yaml = fs.readFileSync(path.join(import.meta.dirname, '../components/workflows/harness-task/harness-task.yaml'), 'utf8');
-  for (const id of ['plan', 'design-review', 'implement', 'review', 'fix']) {
-    const node = yaml.slice(yaml.indexOf(`id: ${id}\n`));
+  for (const id of ['implement', 'review', 'fix']) {
+    const at = yaml.indexOf(`id: ${id}\n`);
+    assert.ok(at >= 0, `${id} exists in the direct build workflow`);
+    const node = yaml.slice(at);
     assert.match(node.slice(0, node.indexOf('prompt: |') + 1000), /Task: \$ARGUMENTS|against this task: \$ARGUMENTS/, id);
   }
   fs.writeFileSync(stubFile, JSON.stringify({ status, show: { ...task, derived: { ...task.derived, gates: [{ into: 'IMPLEMENTING', ok: false }] } } }));

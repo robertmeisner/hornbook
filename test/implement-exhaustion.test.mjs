@@ -25,6 +25,7 @@ const provenance = (base = baseline) => ({ baseline: base, task, criteriaSnapsho
 const criterion = { number: 1, text: 'Works', implementation_required: true, implementation_met: true, evidence: 'test passed', verify: '' };
 fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance()));
 fs.writeFileSync(path.join(artifacts, 'criteria.json'), JSON.stringify([criterion]));
+fs.writeFileSync(path.join(artifacts, 'plan.md'), '## Commit sequence\n```json\n' + JSON.stringify([{ number: 1, files: ['src/a'], change: 'Add one behavior.', test: 'run test' }]) + '\n```\n');
 const workflow = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
 const loop = workflow.match(/until_bash: (.+)/)[1];
 const final = workflow.match(/- id: implement-result[\s\S]*?      (node .+final .+)/)[1].replace('{{implementMaxTries}}', '7');
@@ -59,9 +60,6 @@ test('unfinished tries stop without criterion or check progress', () => {
   clear();
   report(false, ['run: one', 'run: two']);
   assert.equal(run().status, 1);
-  commit();
-  report(false, ['run: one']);
-  assert.equal(run().status, 0);
   report(false, ['run: one']);
   assert.match(run().stdout, /no criterion or comparable checks progress since the preceding try; run: one/);
   assert.match(run('final', '7').stderr, /no criterion or comparable checks progress/);
@@ -112,6 +110,7 @@ test('newly met criterion advances a retry and malformed checklist preserves the
   const progressed = run();
   assert.equal(progressed.status, 1);
   assert.doesNotMatch(progressed.stderr + progressed.stdout, /no criterion or comparable checks progress/);
+  commit();
   report(false, ['run: finish']);
   assert.match(run().stdout, /no criterion or comparable checks progress/);
 });
@@ -146,6 +145,7 @@ test('fewer failing commands advance only comparable clean snapshots', () => {
   const improved = run();
   assert.equal(improved.status, 1);
   assert.doesNotMatch(improved.stdout + improved.stderr, /no criterion or comparable checks progress/);
+  commit();
   report(false, ['run: finish']);
   assert.match(run().stdout, /no criterion or comparable checks progress/);
   clear();
@@ -154,6 +154,7 @@ test('fewer failing commands advance only comparable clean snapshots', () => {
   assert.equal(run().status, 1);
   fs.writeFileSync(path.join(installed, 'checks.json'), JSON.stringify({ changed: command }));
   fs.writeFileSync(result, '0');
+  commit();
   report(false, ['run: finish']);
   assert.match(run().stdout, /no criterion or comparable checks progress/);
 });
@@ -174,6 +175,7 @@ test('stale, null, timed-out and duplicate check results do not establish check 
     prior.checks[0].exitCode = 1;
     damage(prior);
     fs.writeFileSync(file, JSON.stringify(prior));
+    commit();
     report(false, ['run: finish']);
     assert.match(run().stdout, /no criterion or comparable checks progress/);
   }
@@ -187,13 +189,13 @@ test('workflow commands retry failed completion gates and recover', () => {
   report(true, []);
   assert.equal(run().status, 1);
   let diagnostic = JSON.parse(fs.readFileSync(path.join(artifacts, 'implement-diagnostic.json')));
-  assert.equal(diagnostic.count, 2);
+  assert.equal(diagnostic.count, 3);
   assert.match(diagnostic.message, /commits gate/);
   assert.match(diagnostic.message, /checks gate/);
   fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance()));
   commit();
   report(true, []);
-  assert.equal(run().status, 0);
+  assert.equal(run().status, 1);
   diagnostic = JSON.parse(fs.readFileSync(path.join(artifacts, 'implement-diagnostic.json')));
   assert.equal(diagnostic.count, 1);
   assert.match(diagnostic.message, /checks gate/);
@@ -223,7 +225,79 @@ test('full-check progress permits another try after quick checks pass', () => {
     const improved = run();
     assert.equal(improved.status, 1);
     assert.doesNotMatch(improved.stdout + improved.stderr, /no criterion or comparable checks progress/);
+    commit();
     report(true, []);
     assert.match(run().stdout, /no criterion or comparable checks progress/);
   } finally { fs.rmSync(tiersFile, { force: true }); }
+});
+
+test('empty recovery is used once per run, including after committed progress', () => {
+  clear();
+  fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance(spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8', windowsHide: true }).stdout.trim())));
+  fs.writeFileSync(path.join(artifacts, 'criteria.json'), JSON.stringify([{ ...criterion, implementation_met: false, evidence: '' }]));
+  report(false, ['run: implement']);
+  let result = run();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /commit 1: Add one behavior\. Files: src\/a\. Test: run test/);
+  commit();
+  fs.writeFileSync(path.join(artifacts, 'criteria.json'), JSON.stringify([criterion]));
+  report(false, ['run: finish']);
+  result = run();
+  assert.equal(result.status, 1);
+  assert.doesNotMatch(result.stderr, /no criterion or comparable checks progress/);
+  report(false, ['run: finish']);
+  result = run();
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /no criterion or comparable checks progress/);
+  fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance()));
+});
+
+test('first empty after a committed try takes precedence over no progress', () => {
+  clear();
+  commit();
+  report(false, ['run: finish']);
+  assert.equal(run().status, 1);
+  report(false, ['run: finish']);
+  const result = run();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /commit 1: Add one behavior\. Files: src\/a/);
+  assert.doesNotMatch(result.stderr, /no criterion or comparable checks progress/);
+  report(false, ['run: finish']);
+  assert.match(run().stdout, /no criterion or comparable checks progress/);
+});
+
+test('invalid baseline and previous HEAD fail closed', () => {
+  for (const invalid of [null, 'bad', '0'.repeat(40)]) {
+    clear();
+    fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance(invalid)));
+    report(false, ['run: finish']);
+    const result = run();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /repair .*run start/);
+    assert.doesNotMatch(result.stderr, /commit 1:/);
+  }
+  fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance()));
+  clear();
+  report(false, ['run: finish']);
+  assert.equal(run().status, 1);
+  const file = path.join(artifacts, 'implement-progress.json');
+  const previous = JSON.parse(fs.readFileSync(file));
+  previous.head = '0'.repeat(40);
+  fs.writeFileSync(file, JSON.stringify(previous));
+  report(false, ['run: finish']);
+  const result = run();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /repair preceding try HEAD/);
+  assert.doesNotMatch(result.stderr, /commit 1:/);
+});
+
+test('Git failure fails closed instead of classifying an empty try', () => {
+  clear();
+  report(false, ['run: finish']);
+  const result = spawnSync(process.execPath, [gate, 'implement-complete', artifacts], {
+    cwd: repo, env: { ...process.env, PATH: path.join(TEST_TMP, 'no-git'), HB_INTEGRATION_BRANCH: 'main' }, encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Git could not read HEAD/);
+  assert.doesNotMatch(result.stderr, /commit 1:/);
 });

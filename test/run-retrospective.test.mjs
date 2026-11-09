@@ -316,8 +316,8 @@ function staleTemplate() {
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
   git(root, 'clone', '-q', remote, path.join(root, 'p'));
   const p = project(root, { retrospective: 'blocked-only', file_to: 'project' }, {
-    status: { id: 'DH-1', claim: { actor: { id: 'claude:tester' } }, batchBaseline: null },
-    show: { id: 'DH-1', version: 'f'.repeat(64), meta: { title: 'Stub', integration: '' }, sections: {} },
+    show: { id: 'DH-1', version: 'f'.repeat(64), meta: { title: 'Stub', integration: '' }, sections: {},
+      derived: { version: 'f'.repeat(64), claim: { actor: { id: 'claude:tester' } }, batchBaseline: null, gates: [{ into: 'IMPLEMENTING', ok: true }] } },
     improvement: { filed: true, task: 'DH-9' },
   });
   // Each git process costs about a second on a busy Windows machine, so the history is made in as few as possible.
@@ -364,7 +364,7 @@ test('preflight refusals carry their code and runWorkflow records them, rethrowi
   assert.equal(filed.length, 1);
   assert.equal(filed[0][filed[0].indexOf('--cause') + 1], 'refusal:stale-task-branch');
   // An unclaimed task is refused and recorded as claim-missing.
-  writeJson(path.join(p, '.harness/stub.json'), { status: { id: 'DH-1', claim: null }, improvement: { filed: true, task: 'DH-9' } });
+  writeJson(path.join(p, '.harness/stub.json'), { show: { id: 'DH-1', version: 'f'.repeat(64), derived: { version: 'f'.repeat(64), claim: null } }, improvement: { filed: true, task: 'DH-9' } });
   assert.equal((await thrown(() => runWorkflow(p, 'harness-task', '', opts))).refusal, 'claim-missing');
   assert.ok(fs.readFileSync(path.join(p, '.harness/friction.jsonl'), 'utf8').includes('refusal:claim-missing'));
 });

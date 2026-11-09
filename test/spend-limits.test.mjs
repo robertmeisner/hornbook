@@ -73,9 +73,9 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     fs.writeFileSync(f('run.pid'), String(process.pid));
     fs.writeSync(1, 'run log logs/' + ${JSON.stringify(RUN)} + '.jsonl\\n');
     const wait = json('wait.json', null);
-    const end = Date.now() + json('run.ms', 0), limit = Date.now() + ${LIMIT_MS};
+    const end = performance.now() + json('run.ms', 0), limit = performance.now() + ${LIMIT_MS};
     const ended = () => (wait?.answers ? answered() >= wait.answers : false);
-    while (wait ? !ended() && Date.now() < limit : Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    while (wait ? !ended() && performance.now() < limit : performance.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     if (wait && !ended()) fs.writeFileSync(f('limit.json'), JSON.stringify({ mode: wait.answers ? 'answers' : 'hold', answered: answered(), expected: wait.answers ?? null }));
   }
   process.exit(0);

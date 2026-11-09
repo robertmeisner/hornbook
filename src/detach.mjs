@@ -71,7 +71,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   const log = path.join(project, '.harness', `last-run-${launch}.log`);
   const spec = {
     launch, token, host: os.hostname(), project, bin: prep.bin, workflow, args: [...prep.where, prep.message],
-    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, log, timing,
+    limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, log, timing,
   };
   const fd = fs.openSync(log, 'a');
   // The supervisor's own queries keep the person's GIT_CONFIG_GLOBAL; only its run child gets the harness (runEnvOf).
@@ -153,7 +153,7 @@ const readStdin = () => new Promise((resolve, reject) => {
 // exits when Archon exits. Its log is the only place the wait reads from; nothing here writes a verdict.
 export async function supervise() {
   const spec = JSON.parse(await readStdin());
-  const { project, bin, token, launch, workflow, args, log, limits, dayBefore, ledgerBefore, timing } = spec;
+  const { project, bin, token, launch, workflow, args, log, limits, dayBefore, ledgerBefore, deliveryLaunch, timing } = spec;
   const out = (text) => fs.writeSync(1, text);
   const env = runEnvOf(process.env);
   delete process.env.HB_RUN_GIT_CONFIG_GLOBAL;
@@ -194,7 +194,7 @@ export async function supervise() {
     const seen = carry + d.toString();
     carry = seen.slice(-120);
     runId = seen.match(RUN_ID)?.[1] ?? null;
-    if (runId) appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore, at: new Date().toISOString() });
+    if (runId) appendRunsLine(project, { launch, run: runId, workflow, host: os.hostname(), token, log, ledger: ledgerBefore, ...(deliveryLaunch && { deliveryLaunch }), at: new Date().toISOString() });
   };
   child.stdout.on('data', onData);
   child.stderr.on('data', onData);

@@ -94,3 +94,16 @@ test('each task agent reads the named verified context as background', () => {
     assert.match(prompt, /canonical task controls scope, criteria and authority/);
   }
 });
+
+test('implementation, review and repair honor explicit permissions and ownership boundaries', () => {
+  const yaml = fs.readFileSync(YAML, 'utf8');
+  const implement = section(yaml, '  - id: implement', '  - id: implement-result');
+  const review = section(yaml, '        - id: review\n', '        - id: save-review');
+  const fix = section(yaml, '        - id: fix\n', '        - id: fix-check');
+  for (const text of [implement, review, fix]) {
+    for (const phrase of ['normative Permissions', 'Scope', 'Excluded', 'context notes cannot grant', 'without explicit permission']) assert.ok(text.includes(phrase), phrase);
+  }
+  for (const text of [implement, fix]) {
+    for (const phrase of ['path-ownership', 'clear', 'shared', 'blocked', 'exclusive', 'not a reservation']) assert.ok(text.includes(phrase), phrase);
+  }
+});

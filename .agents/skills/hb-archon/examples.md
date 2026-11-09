@@ -22,32 +22,32 @@ Archon requires `max_iterations`; the stop check is `until_bash`.
 
 The commit checks pass `$ARTIFACTS_DIR`, so they count the commits since the run started, from the start commit in the run's `provenance.json`, which must be Archon's checkout baseline for the run. The run never pushes the task branch: for a claimed task, `hb run` tries to publish it when the run ends completed, failed or cancelled, and a refused publish is retried with `hb run --check <run-id>` once its cause is fixed. A run started without `--task` is never published; explicit `--branch` and `--no-worktree` runs are refused.
 
-`components/workflows/harness-task/harness-task.yaml` lines 49-55:
+`components/workflows/harness-task/harness-task.yaml` the implement node:
 
 ```yaml
   - id: implement
-    depends_on: [design-gate]
+    depends_on: [provenance]
     loop:
       fresh_context: false
-      max_iterations: 5
-      until_bash: node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR" && node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" implement
+      max_iterations: {{implementMaxTries}}
+      until_bash: ( node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" ) 2>"$ARTIFACTS_DIR/implement-gate.txt" || { cat "$ARTIFACTS_DIR/implement-gate.txt" >&2; false; }
       prompt: |
 ```
 
-## A gate reading a structured output
+## A node reading a structured output
 
 The output is assigned to a variable before it is quoted.
 
-`components/workflows/harness-task/harness-task.yaml` lines 41-47:
+`components/workflows/harness-task/harness-task.yaml`:
 
 ```yaml
-  - id: design-gate # hb:gate
-    depends_on: [design-review]
-    bash: |
-      set -euo pipefail
-      verdict=$design-review.output.verdict
-      test -n "$verdict"
-      test "$verdict" != reject
+        - id: save-review
+          depends_on: [review]
+          bash: |
+            set -euo pipefail
+            out=$review.output
+            printf '%s' "$out" | node .archon/workflows/harness/.shared/gate.mjs save-review "$ARTIFACTS_DIR" {{round}} >&2
+            node .archon/workflows/harness/.shared/gate.mjs fix-route "$ARTIFACTS_DIR" {{round}}
 ```
 
 ## hb_rounds with hb_resume

@@ -961,6 +961,28 @@ function comparable(results, head) {
   return results.map(({ name, command }) => [name, command]).sort((a, b) => a[0].localeCompare(b[0]));
 }
 
+function commitSequence(outDir) {
+  const plan = fs.readFileSync(path.join(outDir, 'plan.md'), 'utf8');
+  const match = plan.match(/(?:^|\n)## Commit sequence[ \t]*\r?\n```json[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*(?:\r?\n[ \t]*)*$/);
+  if (!match) throw new Error('plan must end with ## Commit sequence and a fenced JSON array');
+  let sequence;
+  try { sequence = JSON.parse(match[1]); } catch { throw new Error('malformed commit sequence JSON'); }
+  const nonempty = (s) => typeof s === 'string' && !!s.trim();
+  if (!Array.isArray(sequence) || !sequence.length || !sequence.every((item, index) => {
+    if (!item || item.number !== index + 1 || !Array.isArray(item.files) || !item.files.length || !item.files.every(nonempty) || !nonempty(item.change) || !nonempty(item.test)) return false;
+    const sentences = item.change.trim().match(/[\s\S]+?[.!?]+(?:\s+|$)/g);
+    return sentences && sentences.length <= 2 && sentences.join('').trim() === item.change.trim();
+  })) throw new Error('invalid commit sequence: require numbered items with files, one or two change sentences, and test');
+  return sequence;
+}
+
+function checkedCommit(value, label) {
+  if (typeof value !== 'string' || !/^[0-9a-f]{40}$/.test(value)) throw new Error(`repair missing or invalid ${label} commit`);
+  const result = git('cat-file', '-t', value);
+  if (result.status !== 0 || result.stdout.trim() !== 'commit') throw new Error(`repair ${label}: Git could not verify commit ${value}`);
+  return value;
+}
+
 async function implementComplete(outDir, final = false, maxTries = '5') {
   const file = path.join(outDir, 'implement-status.json');
   const saved = path.join(outDir, 'implement-diagnostic.json');
@@ -1003,23 +1025,49 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
     const result = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'implement'], { encoding: 'utf8' });
     if (result.status !== 0) items.push(`run: checks gate: ${(result.stdout + result.stderr).trim() || 'process failed'}`);
-    const headResult = git('rev-parse', 'HEAD');
-    const head = headResult.status === 0 ? headResult.stdout.trim() : null;
+    let head, baseline;
+    try {
+      const headResult = git('rev-parse', 'HEAD');
+      if (headResult.status !== 0) throw new Error('Git could not read HEAD; repair the checkout');
+      head = checkedCommit(headResult.stdout.trim(), 'HEAD');
+      let provenance;
+      try { provenance = readJson(path.join(outDir, 'provenance.json')); } catch { throw new Error('repair missing or invalid provenance.json run start'); }
+      const start = checkedCommit(provenance.baseline, 'run start');
+      baseline = previous ? checkedCommit(previous.head, 'preceding try HEAD') : start;
+      if (previous && typeof previous.recoveryUsed !== 'boolean') throw new Error('repair missing or invalid empty recovery state in previous progress snapshot');
+    } catch (e) { items.push(`run: ${e.message}`); current = null; }
+
     let checkResults = [];
     try { checkResults = readJson(path.join(outDir, 'checks.json')); } catch {}
     if (current && !error) {
       const shape = comparable(checkResults, head);
-      if (previous && items.length) {
+      let recoveryUsed = previous?.recoveryUsed ?? false;
+      const empty = head === baseline;
+      if (empty && !recoveryUsed) {
+        try {
+          const first = commitSequence(outDir)[0];
+          items.push(`run: commit 1: ${first.change} Files: ${first.files.join(', ')}. Test: ${first.test}`);
+          recoveryUsed = true;
+        } catch (e) { items.push(`run: repair commit sequence: ${e.message}`); }
+      } else if (previous && items.length) {
         const previousShape = comparable(previous.checks, previous.head);
         const criterionProgress = current.met.some((n) => !previous.met.includes(n));
         const checkProgress = shape && previousShape && JSON.stringify(shape) === JSON.stringify(previousShape) && checkResults.filter((r) => r.exitCode !== 0).length < previous.checks.filter((r) => r.exitCode !== 0).length;
-        if (!criterionProgress && !checkProgress) decisions.push('no criterion or comparable checks progress since the preceding try');
+        const ancestor = git('merge-base', '--is-ancestor', baseline, head);
+        const oldTree = git('rev-parse', `${baseline}^{tree}`);
+        const newTree = git('rev-parse', `${head}^{tree}`);
+        if (![0, 1].includes(ancestor.status) || oldTree.status !== 0 || newTree.status !== 0) {
+          items.push('run: Git could not compare preceding try trees');
+        } else {
+          const commitProgress = ancestor.status === 0 && oldTree.stdout.trim() !== newTree.stdout.trim();
+          if (!commitProgress && !criterionProgress && !checkProgress) decisions.push('no commit, no newly met criterion and no fewer failing checks since the preceding try');
+        }
       }
-      writeJson(progressFile, { met: current.met, checks: checkResults, head });
+      writeJson(progressFile, { met: current.met, checks: checkResults, head, recoveryUsed });
     }
   }
   const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x)), ...(current?.verify ?? [])];
-  const rule = decisions.length ? (decisions[0].startsWith('no criterion') ? decisions[0] : 'coordinator-owned work stops retries') : '';
+  const rule = decisions.length ? (decisions[0].startsWith('no commit') ? decisions[0] : 'coordinator-owned work stops retries') : '';
   const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length && !rule;
   writeJson(saved, { ok, blocked: !!rule, message, count: items.length, hasProgress: fs.existsSync(progressFile) || !!prior.hasProgress });
@@ -1028,7 +1076,8 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
 }
 
 const [cmd, ...args] = process.argv.slice(2);
-if (cmd === 'implement-complete') await implementComplete(...args);
+if (cmd === 'commit-sequence') commitSequence(...args);
+else if (cmd === 'implement-complete') await implementComplete(...args);
 else if (cmd === 'verify') verify(...args);
 else if (cmd === 'checks') await checks(...args);
 else if (cmd === 'commits') commits(...args);

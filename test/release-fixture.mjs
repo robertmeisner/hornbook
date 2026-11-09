@@ -3,8 +3,9 @@
 // Tests that go through the host entry point use these, so the release facts can be proven before they are used.
 import fs from 'node:fs';
 import path from 'node:path';
+import { checkGateRules, checkSessionRules } from '../src/build.mjs';
 import { lockFingerprint } from '../src/resolve.mjs';
-import { treeHash, walk } from '../src/util.mjs';
+import { hashFile, treeHash, walk } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const LEGACY_WORKFLOW = path.join(ROOT, 'test/fixtures/legacy-review-workflow.yaml');
@@ -28,9 +29,17 @@ export function writeWorkflow(dir, name, text) {
   fs.writeFileSync(file, text);
 }
 
-// Every workflow release.json names is a rendered workflow with exactly those gates.
+// Every workflow release.json names is a rendered workflow with exactly those gates. Returns the gate and session
+// facts the builder would record for the written files, so release.json carries what its own content proves.
 export function writeWorkflows(dir, gates, texts = {}) {
-  for (const [name, ids] of Object.entries(gates)) writeWorkflow(dir, name, texts[name] ?? gateWorkflow(ids, { name }));
+  const facts = { gates: {}, sessions: {} };
+  for (const [name, ids] of Object.entries(gates)) {
+    const text = texts[name] ?? gateWorkflow(ids, { name });
+    writeWorkflow(dir, name, text);
+    facts.gates[name] = checkGateRules(name, text);
+    facts.sessions[name] = checkSessionRules(name, text);
+  }
+  return facts;
 }
 
 // The lock pins the tool versions the release records, and its fingerprint authenticates them.
@@ -43,3 +52,19 @@ export function writeLock(dir, tools) {
 
 // The release content: every file the release record hashes, which excludes release.json and its lock.
 export const releaseContent = (dir) => treeHash(dir, walk(dir).filter((f) => f !== 'release.json' && f !== 'harness.lock.json'));
+
+// The ledger a project activation would record for this release: the installed copies of its rendered workflows, so a
+// baseline ledger and the release agree before a run starts.
+export function ledgerFiles(dir) {
+  return Object.fromEntries(walk(path.join(dir, 'archon/harness')).map((f) => [`.archon/workflows/harness/${f}`, hashFile(path.join(dir, 'archon/harness', f))]));
+}
+
+// The installed surface those ledger entries name, as activate() installs it.
+export function installWorkflows(project, dir) {
+  const source = path.join(dir, 'archon/harness');
+  for (const f of walk(source)) {
+    const target = path.join(project, '.archon/workflows/harness', f);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(source, f), target);
+  }
+}

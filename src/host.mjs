@@ -176,7 +176,9 @@ export function releaseFacts(release, dir, parser = {}) {
     }
   }
   if (!same(release.gates ?? {}, gates)) refuse('gates', 'release.json disagrees with the gates in its rendered workflows');
-  if (typeof parser.checkSessionRules === 'function' && !same(release.sessions ?? {}, sessions)) refuse('sessions', 'release.json disagrees with the sessions in its rendered workflows');
+  // A workflow that declares no session carries no fact to prove, so an omitted or empty entry loses nothing.
+  const bound = (m) => Object.fromEntries(Object.entries(m ?? {}).filter(([, nodes]) => nodes && Object.keys(nodes).length));
+  if (typeof parser.checkSessionRules === 'function' && !same(bound(release.sessions), bound(sessions))) refuse('sessions', 'release.json disagrees with the sessions in its rendered workflows');
   const recorded = release.archon?.models;
   const picks = (mapping) => Object.fromEntries(Object.entries(mapping ?? {}).map(([workflow, nodes]) => [workflow, Object.fromEntries(Object.entries(nodes ?? {}).map(([node, pick]) => [node, { provider: pick?.provider ?? null, model: pick?.model ?? null }]))]));
   if (recorded && Object.keys(recorded).length) {

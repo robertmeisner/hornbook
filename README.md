@@ -339,7 +339,9 @@ The trial driver in `src/trial.mjs` validates scenario and arm selections and
 positive trial-wide USD and turn limits. Live provider and Archon trial launches
 are refused: descendant observation and enforcement have not been established.
 The offline simulator retains redacted partial accounting evidence; it does not
-establish live coverage or approval for spending.
+establish live coverage or approval for spending. A fixture without `tasks.json`
+is refused with an error naming the missing file, and the partial sandbox root
+is removed.
 
 Offline stubs use declarative observations; executable callbacks are refused.
 

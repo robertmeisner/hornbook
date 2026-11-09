@@ -328,8 +328,9 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
       throw new Error('sandbox: unknown scenario or arm');
     }
     const scratch = await rebuildCandidate({ root, source, parentProject, candidate, manifest, release, lock, env });
-    try { await fs.access(path.join(fixture, 'tasks.json')); }
-    catch { throw new Error('sandbox: candidate rebuild, derivation and ledger seeding are not implemented'); }
+    const tasksFile = path.join(fixture, 'tasks.json');
+    try { await fs.access(tasksFile); }
+    catch (error) { throw new Error(`sandbox: fixture tasks.json is missing: ${tasksFile}`, { cause: error }); }
     const prepared = await prepareProject({ root, source, fixture, manifest, lock, parentProject: scratch, env, arm, selected });
     return { root, ...prepared, env, parent: { id: release.id, content: release.content, builder: release.builder } }; 
   } catch (error) {

@@ -67,9 +67,12 @@ function project() {
     }
     const head = git(wt, 'rev-parse', 'HEAD');
     const tree = git(wt, 'rev-parse', 'HEAD^{tree}');
+    const branch = `hb/harness-task-${n}`;
+    git(p, 'branch', branch, head);
+    fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify({ run, workflow: 'harness-task', deliveryLaunch: { task: message, branch } }) + '\n');
     const art = path.join(root, 'arch/artifacts/runs', run);
     fs.mkdirSync(path.join(art, 'reviews'), { recursive: true });
-    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ task: `Backlog task ${provenance} (version x): Task`, release: 'test', baseline: git(p, 'rev-parse', from) }));
+    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ branch, task: `Backlog task ${provenance} (version x): Task`, release: 'test', baseline: git(p, 'rev-parse', from) }));
     fs.writeFileSync(path.join(art, 'reviews/1.json'), invalidReview ? '{' : JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
     const states = { ...Object.fromEntries(GATES.map((g) => [g, 'completed'])), 'review-r1': 'completed', ...nodes };
     fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt, checkout_baseline: { commit: git(p, 'rev-parse', from) },

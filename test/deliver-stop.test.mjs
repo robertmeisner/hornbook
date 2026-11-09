@@ -48,7 +48,7 @@ function project() {
   let proof;
   const hb = (...args) => {
     const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', ...args, '--project', p], { encoding: 'utf8', env, windowsHide: true });
-    if (args[0] === 'harness-task' && proof) fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
+    if (args[0] === 'harness-task' && proof && !args.includes('--no-worktree') && !args.includes('--branch')) fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
     let out = null;
     try { out = JSON.parse(r.stdout.slice(0, r.stdout.lastIndexOf('}') + 1)); } catch { /* not a summary */ }
     return { ...r, out };
@@ -171,4 +171,54 @@ test('mismatched launch proof refuses and an outside review remains deferred', (
   assert.match(result.out.recorded.deferred.join(' '), /not contained/);
   assert.ok(receipts(run.run).every((r) => r.type === 'run'));
   assert.equal(fs.existsSync(reviewFile), true);
+});
+
+test('remote deletion or movement after fetch cannot create or overwrite the task branch', () => {
+  const { p, hb, runCase, origin, receipts, fixture } = project();
+  const remote = git(p, 'remote', 'get-url', 'origin');
+  const hooks = path.join(p, '.git', 'hooks');
+  const hook = path.join(hooks, 'pre-push');
+  for (const mode of ['delete', 'move']) {
+    const base = origin();
+    const run = runCase({ status: 'failed' });
+    const detail = fs.readFileSync(fixture);
+    const other = runCase({ status: 'failed' });
+    fs.writeFileSync(fixture, detail);
+    git(p, 'push', '-q', 'origin', `${other.head}:refs/heads/test/other-${mode}`);
+    const update = mode === 'delete' ? `-d refs/heads/hb/task/DH-1 ${base}` : `refs/heads/hb/task/DH-1 ${other.head} ${base}`;
+    fs.writeFileSync(hook, `#!/bin/sh\nwhile read local_ref local_sha remote_ref remote_sha; do\n  if [ "$remote_ref" = refs/heads/hb/task/DH-1 ]; then git --git-dir=${JSON.stringify(remote)} update-ref ${update}; fi\ndone\n`);
+    fs.chmodSync(hook, 0o755);
+    const result = hb('--check', run.run, '--as', 'claude:coord');
+    fs.rmSync(hook);
+    assert.ok(result.out, result.stderr);
+    assert.equal(result.out.recorded.delivery.outcome, 'refused', mode);
+    assert.match(result.out.recorded.delivery.reason, /run branch hb\/harness-task-\d+:/, mode);
+    assert.deepEqual(receipts(run.run).map((r) => r.type), ['run'], mode);
+    assert.equal(origin(), mode === 'delete' ? '' : other.head, mode);
+    if (mode === 'delete') git(p, 'push', '-q', 'origin', `${base}:refs/heads/hb/task/DH-1`);
+  }
+});
+
+
+test('explicit branch and no-worktree launches cannot deliver a later caller commit', () => {
+  const { p, hb, runCase, origin, receipts } = project();
+  const base = origin();
+  for (const mode of ['--branch', '--no-worktree']) {
+    const run = runCase();
+    const branch = `hb/harness-task-${Number(run.run.slice(-12))}`;
+    fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), '');
+    const args = mode === '--branch' ? ['--branch', branch] : ['--no-worktree'];
+    const launched = hb('harness-task', '--task', 'DH-1', '--as', 'codex:w1', ...args);
+    assert.equal(launched.status, 0, launched.stderr);
+    fs.writeFileSync(path.join(run.wt, 'src/dh-1/later.txt'), 'later\n');
+    git(run.wt, 'add', 'src/dh-1/later.txt');
+    git(run.wt, 'commit', '-qm', 'later caller commit');
+    const later = git(run.wt, 'rev-parse', 'HEAD');
+    git(p, 'branch', '-f', branch, later);
+    const checked = hb('--check', run.run, '--as', 'claude:coord');
+    assert.equal(checked.out.recorded.delivery.outcome, 'refused', mode);
+    assert.match(checked.out.recorded.delivery.reason, /missing or mismatched host launch proof/, mode);
+    assert.equal(origin(), base, mode);
+    assert.equal(receipts(run.run).find((r) => r.type === 'run').head, null, mode);
+  }
 });

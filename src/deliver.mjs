@@ -1,12 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { sha256 } from './util.mjs';
+import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { ACTIVE, archonJson, runWorkflow, taskScript } from './archon.mjs';
 import { journals, REFUSALS } from './integrate.mjs';
 
 export async function deliver(project, id, actor, { task = taskScript, runs = archonJson, launch = runWorkflow, readJournals = journals } = {}) {
   if (!id || !/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('deliver needs a task id and --as <host>:<name>');
-  const lock = path.join(project, '.harness', 'integration', 'locks', `delivery-${sha256(id)}.lock`);
+  const common = commonDir(project);
+  if (!common) throw new Error('cannot identify the project Git common directory; nothing launched');
+  const lock = path.join(common, 'hb', 'delivery.lock');
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   try {
     fs.writeFileSync(lock, `pid ${process.pid}\n`, { flag: 'wx' });

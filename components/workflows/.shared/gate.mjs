@@ -1129,12 +1129,13 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     if (result.status !== 0) items.push(`run: checks gate: ${(result.stdout + result.stderr).trim() || 'process failed'}`);
     const headResult = git('rev-parse', 'HEAD');
     const head = headResult.status === 0 ? headResult.stdout.trim() : null;
-    let checkResults = [];
-    try { checkResults = readJson(path.join(outDir, 'checks.json')); } catch {}
     if (!error && status.complete && result.status === 0 && tierConfig()) {
+      fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
       const full = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'verify'], { encoding: 'utf8' });
       if (full.status !== 0) items.push(`run: full checks failed; read classification/results.json and checks.json: ${`${full.stdout ?? ''}${full.stderr ?? ''}`.trim()}`);
     }
+    let checkResults = [];
+    try { checkResults = readJson(path.join(outDir, 'checks.json')); } catch {}
     if (current && !error) {
       const shape = comparable(checkResults, head);
       if (previous && items.length) {

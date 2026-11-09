@@ -470,6 +470,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor 
     const outstanding = (status.repairs ?? []).filter((r) => !r.repair);
     const repairNotes = outstanding.length ? `Accepted code findings needing repair:\n${outstanding.map((r) => `${r.receipt}#${r.finding} (${r.severity}, head ${r.head}): ${r.text}`).join('\n')}` : '';
     message = runMessage({ id: show.id, version: show.version, title: show.meta.title, meta: show.meta, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: [message, repairNotes].filter(Boolean).join('\n\n') });
+    message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
     base = `hb/task/${task}`;
   } else if (task && workflow !== ADJUDICATE) message = `${task} ${message ?? ''}`.trim();
   // The message is one command-line argument; Windows caps a command line near 32K characters.
@@ -950,7 +951,8 @@ export function checksExpected(project, releaseId, wt) {
   const st = git(wt, 'status', '--porcelain');
   const config = path.join(releasePath(project, releaseId), 'archon/harness/.shared/checks.json');
   if (!tree || !st.ok || st.stdout.trim() || !exists(config)) return null;
-  return checksKey(tree, readJson(config), releaseId);
+  const tiers = path.join(releasePath(project, releaseId), 'archon/harness/.shared/check-tiers.json');
+  return checksKey(tree, exists(tiers) ? { tier: 'full', contract: readJson(tiers) } : readJson(config), releaseId);
 }
 
 // Any step can write checks.json, so a reused result counts only for the final commit's key, printed by a completed verify.

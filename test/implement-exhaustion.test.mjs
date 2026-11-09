@@ -225,6 +225,31 @@ test('workflow commands retry failed completion gates and recover', () => {
   assert.equal(run('final').status, 0);
 });
 
+test('full-check progress permits another try after quick checks pass', () => {
+  clear();
+  const state = path.join(artifacts, 'full-state');
+  const command = (index) => `node -e "process.exit(Number(require('fs').readFileSync('${state}', 'utf8')[${index}]))"`;
+  const tiers = { quick: { quick: 'node -e ""' }, full: { first: command(0), second: command(1) }, singleTest: ['node', '-e', '', '{test}'] };
+  const tiersFile = path.join(installed, 'check-tiers.json');
+  fs.writeFileSync(tiersFile, JSON.stringify(tiers));
+  try {
+    fs.writeFileSync(state, '11');
+    commit();
+    report(true, []);
+    assert.equal(run().status, 1);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(artifacts, 'implement-progress.json'))).checks.map((x) => x.name), ['first', 'second']);
+    fs.writeFileSync(state, '01');
+    commit();
+    report(true, []);
+    const improved = run();
+    assert.equal(improved.status, 1);
+    assert.doesNotMatch(improved.stdout + improved.stderr, /no commit, no newly met criterion and no fewer failing checks/);
+    commit();
+    report(true, []);
+    assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
+  } finally { fs.rmSync(tiersFile, { force: true }); }
+});
+
 test('empty recovery is used once per run, including after committed progress', () => {
   clear();
   fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance(spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8', windowsHide: true }).stdout.trim())));

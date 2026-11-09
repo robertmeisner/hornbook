@@ -537,7 +537,8 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
     }
     // Loop nodes ignore systemPrompt, so they read the policy from this file.
     writeFile(path.join(tmp, 'archon/harness/.shared/policy.md'), policy);
-    writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), manifest.checks ?? {});
+    writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), manifest.checkTiers?.full ?? manifest.checks ?? {});
+    if (manifest.checkTiers) writeJson(path.join(tmp, 'archon/harness/.shared/check-tiers.json'), manifest.checkTiers);
     writeJson(path.join(tmp, 'archon/harness/.shared/test-budget.json'), manifest.testBudget ?? {});
     writeJson(path.join(tmp, 'archon/harness/.shared/check-limit.json'), { seconds: checkLimitSeconds(manifest) });
     writeJson(path.join(tmp, 'archon/harness/.shared/identity.json'), {
@@ -558,7 +559,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
   const guideDocs = guideSources ?? readGuideSources();
   const guide = renderGuide({
     id, lockFingerprint: lock.fingerprint, builder: { version: builder.version }, components, gates, descriptions,
-    checks: manifest.checks ?? {}, usage: usageBlock(fs.readFileSync(path.join(builderRoot, 'bin/hb.mjs'), 'utf8')),
+    checks: manifest.checkTiers?.full ?? manifest.checks ?? {}, usage: usageBlock(fs.readFileSync(path.join(builderRoot, 'bin/hb.mjs'), 'utf8')),
   }, guideDocs);
   writeFile(path.join(tmp, GUIDE_DIR, 'SKILL.md'), guide.skill);
   if (guideSources) writeFile(path.join(tmp, GUIDE_DIR, 'guide.md'), guide.guide);

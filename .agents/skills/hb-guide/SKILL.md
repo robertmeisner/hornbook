@@ -9,8 +9,8 @@ The map describes this release; `guide.md` is the full user guide.
 
 ## This release
 
-- Release: `hornbook-0.12.80`.
-- Lock fingerprint: `aa7323a14fd1fcbd2ec43e060397d5e91306b8237e7bab4c43387857210f8c0e`.
+- Release: `hornbook-0.12.81`.
+- Lock fingerprint: `847993946439c969d2213547af16883c40e289c3d18ef4838eaf6b3d9644ffca`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -24,7 +24,7 @@ The map describes this release; `guide.md` is the full user guide.
 - `core`: plugin, version local-002a1814a78a, enabled.
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `policy`: policy, version local-49212eef2086, enabled.
-- `backlog`: backlog, version local-f5dee17b9400, enabled.
+- `backlog`: backlog, version local-55610ec8fb8c, enabled.
 - `delivery`: plugin, version local-e9ab2aec281c, enabled.
 - `workflows`: workflows, version local-00ab3f4c093c, enabled.
 

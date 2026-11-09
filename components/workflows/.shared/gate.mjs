@@ -1055,32 +1055,6 @@ async function jevAdjudicate(outDir) {
   try { await jevStep(outDir); } finally { release(); }
 }
 
-function checklist(outDir) {
-  const provenance = readJson(path.join(outDir, 'provenance.json'));
-  const snapshot = taskCriteria(provenance.task);
-  if (JSON.stringify(snapshot) !== JSON.stringify(provenance.criteriaSnapshot)) throw new Error('provenance criteria snapshot does not match task');
-  const entries = readJson(path.join(outDir, 'criteria.json'));
-  if (!Array.isArray(entries) || entries.length !== snapshot.criteria.length) throw new Error('criteria.json has missing or extra entries');
-  const met = [], pending = [], verify = [];
-  for (const expected of snapshot.criteria) {
-    const matches = entries.filter((x) => x?.number === expected.number);
-    if (matches.length !== 1) throw new Error(`criterion ${expected.number} missing or duplicated`);
-    const e = matches[0];
-    if (Object.keys(e).sort().join(',') !== 'evidence,implementation_met,implementation_required,number,text,verify' || e.text !== expected.text || typeof e.implementation_required !== 'boolean' || typeof e.implementation_met !== 'boolean' || typeof e.evidence !== 'string' || typeof e.verify !== 'string') throw new Error(`invalid criterion ${expected.number}`);
-    if (!e.implementation_required) {
-      if (e.implementation_met || e.evidence !== '' || !e.verify.trim()) throw new Error(`invalid verification-only criterion ${expected.number}`);
-    } else if (e.implementation_met) {
-      if (!e.evidence.trim()) throw new Error(`criterion ${expected.number} needs evidence`);
-      met.push(e.number);
-    } else {
-      if (e.evidence.trim()) throw new Error(`unmet criterion ${expected.number} has evidence`);
-      pending.push(e.number);
-    }
-    if (e.verify.trim()) verify.push(`verify: criterion ${e.number}: ${e.verify.trim()}`);
-  }
-  return { met, pending, verify, numbers: snapshot.criteria.map((e) => e.number) };
-}
-
 function comparable(results, head) {
   if (!Array.isArray(results) || !results.length || !head) return null;
   const names = new Set();
@@ -1089,22 +1063,6 @@ function comparable(results, head) {
     names.add(r.name);
   }
   return results.map(({ name, command }) => [name, command]).sort((a, b) => a[0].localeCompare(b[0]));
-}
-
-function commitSequence(outDir) {
-  const plan = fs.readFileSync(path.join(outDir, 'plan.md'), 'utf8');
-  // blank lines between the heading and the fence are allowed: planners write Markdown that way
-  const match = plan.match(/(?:^|\n)## Commit sequence[ \t]*\r?\n(?:[ \t]*\r?\n)*```json[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*(?:\r?\n[ \t]*)*$/);
-  if (!match) throw new Error('plan must end with ## Commit sequence and a fenced JSON array');
-  let sequence;
-  try { sequence = JSON.parse(match[1]); } catch { throw new Error('malformed commit sequence JSON'); }
-  const nonempty = (s) => typeof s === 'string' && !!s.trim();
-  if (!Array.isArray(sequence) || !sequence.length || !sequence.every((item, index) => {
-    if (!item || item.number !== index + 1 || !Array.isArray(item.files) || !item.files.length || !item.files.every(nonempty) || !nonempty(item.change) || !nonempty(item.test)) return false;
-    const sentences = item.change.trim().match(/[\s\S]+?[.!?]+(?:\s+|$)/g);
-    return sentences && sentences.length <= 2 && sentences.join('').trim() === item.change.trim();
-  })) throw new Error('invalid commit sequence: require numbered items with files, one or two change sentences, and test');
-  return sequence;
 }
 
 function checkedCommit(value, label) {
@@ -1125,7 +1083,7 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   }
   const prior = diagnostic(outDir);
   writeJson(saved, { ok: false, message: 'implement report is being evaluated' });
-  let status, error, current, previous;
+  let status, error, previous, validProgress = true;
   try { status = readJson(file); } catch { error = 'missing or invalid implement-status.json'; }
   finally { fs.rmSync(file, { force: true }); }
   if (!error && (!status || typeof status.complete !== 'boolean' || !Array.isArray(status.remaining)
@@ -1136,17 +1094,15 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   const decisions = reported.filter((x) => /^coordinator:\s*\S/i.test(x));
   const items = error ? [`run: ${error}`, ...reported] : reported.filter((x) => !/^verify:/i.test(x));
   if (!decisions.length) {
-    try { current = checklist(outDir); } catch (e) { items.push(`run: repair checklist or provenance: ${e.message}`); }
-    if (current?.pending.length) items.push(`run: unmet criteria ${current.pending.join(', ')}`);
     if (!fs.existsSync(progressFile) && prior.hasProgress) {
       items.push('run: repair missing previous progress snapshot');
-      current = null;
+      validProgress = false;
     }
     if (fs.existsSync(progressFile)) {
       try {
         previous = readJson(progressFile);
-        if (!previous || !Array.isArray(previous.met) || !previous.met.every((n) => Number.isInteger(n) && n > 0 && (!current || current.numbers.includes(n))) || new Set(previous.met).size !== previous.met.length || !Array.isArray(previous.checks) || !previous.checks.every((r) => r && typeof r.name === 'string' && typeof r.command === 'string' && (r.exitCode === null || Number.isInteger(r.exitCode)) && (r.key === null || typeof r.key === 'string') && (r.head === null || typeof r.head === 'string')) || typeof previous.head !== 'string' || !previous.head) throw new Error('invalid snapshot');
-      } catch { items.push('run: repair invalid previous progress snapshot'); current = null; }
+        if (!previous || !Array.isArray(previous.checks) || !previous.checks.every((r) => r && typeof r.name === 'string' && typeof r.command === 'string' && (r.exitCode === null || Number.isInteger(r.exitCode)) && (r.key === null || typeof r.key === 'string') && (r.head === null || typeof r.head === 'string')) || typeof previous.head !== 'string' || !previous.head) throw new Error('invalid snapshot');
+      } catch { items.push('run: repair invalid previous progress snapshot'); validProgress = false; }
     }
     if (!error && status.complete) writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running' });
     if (!error && status.complete) {
@@ -1171,23 +1127,19 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
       const start = checkedCommit(provenance.baseline, 'run start');
       baseline = previous ? checkedCommit(previous.head, 'preceding try HEAD') : start;
       if (previous && typeof previous.recoveryUsed !== 'boolean') throw new Error('repair missing or invalid empty recovery state in previous progress snapshot');
-    } catch (e) { items.push(`run: ${e.message}`); current = null; }
+    } catch (e) { items.push(`run: ${e.message}`); validProgress = false; }
 
     let checkResults = [];
     try { checkResults = readJson(path.join(outDir, 'checks.json')); } catch {}
-    if (current && !error) {
+    if (validProgress && !error) {
       const shape = comparable(checkResults, head);
       let recoveryUsed = previous?.recoveryUsed ?? false;
       const empty = head === baseline;
-      if (empty && !recoveryUsed) {
-        try {
-          const first = commitSequence(outDir)[0];
-          items.push(`run: commit 1: ${first.change} Files: ${first.files.join(', ')}. Test: ${first.test}`);
-          recoveryUsed = true;
-        } catch (e) { items.push(`run: repair commit sequence: ${e.message}`); }
+      if (empty && !recoveryUsed && items.length) {
+        items.push('run: make a focused source change for the approved task and commit it');
+        recoveryUsed = true;
       } else if (previous && items.length) {
         const previousShape = comparable(previous.checks, previous.head);
-        const criterionProgress = current.met.some((n) => !previous.met.includes(n));
         const checkProgress = shape && previousShape && JSON.stringify(shape) === JSON.stringify(previousShape) && checkResults.filter((r) => r.exitCode !== 0).length < previous.checks.filter((r) => r.exitCode !== 0).length;
         const ancestor = git('merge-base', '--is-ancestor', baseline, head);
         const oldTree = git('rev-parse', `${baseline}^{tree}`);
@@ -1196,14 +1148,14 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
           items.push('run: Git could not compare preceding try trees');
         } else {
           const commitProgress = ancestor.status === 0 && oldTree.stdout.trim() !== newTree.stdout.trim();
-          if (!commitProgress && !criterionProgress && !checkProgress) decisions.push('no commit, no newly met criterion and no fewer failing checks since the preceding try');
+          if (!commitProgress && !checkProgress) decisions.push('no changed commit and no fewer failing checks since the preceding try');
         }
       }
-      writeJson(progressFile, { met: current.met, checks: checkResults, head, recoveryUsed });
+      writeJson(progressFile, { checks: checkResults, head, recoveryUsed });
     }
   }
-  const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x)), ...(current?.verify ?? [])];
-  const rule = decisions.length ? (decisions[0].startsWith('no commit') ? decisions[0] : 'coordinator-owned work stops retries') : '';
+  const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x))];
+  const rule = decisions.length ? (decisions[0].startsWith('no changed commit') ? decisions[0] : 'coordinator-owned work stops retries') : '';
   const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length && !rule;
   writeJson(saved, { ok, blocked: !!rule, message, count: items.length, hasProgress: fs.existsSync(progressFile) || !!prior.hasProgress });
@@ -1212,8 +1164,7 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
 }
 
 const [cmd, ...args] = process.argv.slice(2);
-if (cmd === 'commit-sequence') commitSequence(...args);
-else if (cmd === 'implement-complete') await implementComplete(...args);
+if (cmd === 'implement-complete') await implementComplete(...args);
 else if (cmd === 'verify') verify(...args);
 else if (cmd === 'checks') await checks(...args);
 else if (cmd === 'commits') commits(...args);

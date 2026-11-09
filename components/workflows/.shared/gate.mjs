@@ -341,7 +341,7 @@ function taskCriteria(task) {
   if (typeof task !== 'string') throw new Error('missing claimed task');
   const identities = [...task.matchAll(/^Backlog task ([A-Za-z][A-Za-z0-9_-]*-\d+) \(version ([0-9a-f]{12})\): .+$/gm)];
   const sections = [...task.matchAll(/^Acceptance criteria:\n([\s\S]*?)(?=\n\nDefinition of done:\n)/gm)];
-  if (identities.length !== 1 || sections.length !== 1) throw new Error('missing or ambiguous task identity, version or criteria');
+  if ((task.match(/^Backlog task /gm) ?? []).length !== 1 || (task.match(/^Acceptance criteria:$/gm) ?? []).length !== 1 || (task.match(/^Definition of done:$/gm) ?? []).length !== 1 || identities.length !== 1 || sections.length !== 1) throw new Error('missing or ambiguous task identity, version or criteria');
   const lines = sections[0][1].split('\n');
   const criteria = [];
   for (const line of lines) {
@@ -349,7 +349,7 @@ function taskCriteria(task) {
     if (match) {
       if (Number(match[1]) !== criteria.length + 1) throw new Error('invalid or ambiguous numbered criteria');
       criteria.push({ number: Number(match[1]), text: match[2] });
-    } else if (criteria.length && line.trim() && !/^\d+[.)]/.test(line)) criteria.at(-1).text += `\n${line}`;
+    } else if (criteria.length && !/^\d+[.)]/.test(line)) criteria.at(-1).text += `\n${line}`;
     else throw new Error('invalid or ambiguous numbered criteria');
   }
   if (!criteria.length) throw new Error('missing criteria');
@@ -946,14 +946,14 @@ function checklist(outDir) {
     }
     if (e.verify.trim()) verify.push(`verify: criterion ${e.number}: ${e.verify.trim()}`);
   }
-  return { met, pending, verify };
+  return { met, pending, verify, numbers: snapshot.criteria.map((e) => e.number) };
 }
 
 function comparable(results, head) {
   if (!Array.isArray(results) || !results.length || !head) return null;
   const names = new Set();
   for (const r of results) {
-    if (!r || typeof r.name !== 'string' || !r.name || names.has(r.name) || typeof r.command !== 'string' || !r.command || !Number.isInteger(r.exitCode) || !r.key || r.head !== head || r.timedOut) return null;
+    if (!r || typeof r.name !== 'string' || !r.name || names.has(r.name) || typeof r.command !== 'string' || !r.command || !Number.isInteger(r.exitCode) || typeof r.key !== 'string' || !r.key || r.head !== head || r.timedOut) return null;
     names.add(r.name);
   }
   return results.map(({ name, command }) => [name, command]).sort((a, b) => a[0].localeCompare(b[0]));
@@ -968,6 +968,7 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     if (!result.ok) die(result.blocked ? result.message : `implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`);
     return;
   }
+  const prior = diagnostic(outDir);
   writeJson(saved, { ok: false, message: 'implement report is being evaluated' });
   let status, error, current, previous;
   try { status = readJson(file); } catch { error = 'missing or invalid implement-status.json'; }
@@ -982,10 +983,14 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   if (!decisions.length) {
     try { current = checklist(outDir); } catch (e) { items.push(`run: repair checklist or provenance: ${e.message}`); }
     if (current?.pending.length) items.push(`run: unmet criteria ${current.pending.join(', ')}`);
+    if (!fs.existsSync(progressFile) && prior.hasProgress) {
+      items.push('run: repair missing previous progress snapshot');
+      current = null;
+    }
     if (fs.existsSync(progressFile)) {
       try {
         previous = readJson(progressFile);
-        if (!previous || !Array.isArray(previous.met) || !previous.met.every(Number.isInteger) || !Array.isArray(previous.checks) || typeof previous.head !== 'string') throw new Error('invalid snapshot');
+        if (!previous || !Array.isArray(previous.met) || !previous.met.every((n) => Number.isInteger(n) && n > 0 && (!current || current.numbers.includes(n))) || new Set(previous.met).size !== previous.met.length || !Array.isArray(previous.checks) || !previous.checks.every((r) => r && typeof r.name === 'string' && typeof r.command === 'string' && (r.exitCode === null || Number.isInteger(r.exitCode)) && (r.key === null || typeof r.key === 'string') && (r.head === null || typeof r.head === 'string')) || typeof previous.head !== 'string' || !previous.head) throw new Error('invalid snapshot');
       } catch { items.push('run: repair invalid previous progress snapshot'); current = null; }
     }
     if (!error && status.complete) writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running' });
@@ -1015,7 +1020,7 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   const rule = decisions.length ? (decisions[0].startsWith('no criterion') ? decisions[0] : 'coordinator-owned work stops retries') : '';
   const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length && !rule;
-  writeJson(saved, { ok, blocked: !!rule, message, count: items.length });
+  writeJson(saved, { ok, blocked: !!rule, message, count: items.length, hasProgress: fs.existsSync(progressFile) || !!prior.hasProgress });
   if (rule) return console.log(message);
   if (!ok) die(message);
 }

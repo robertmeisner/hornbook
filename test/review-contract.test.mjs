@@ -22,8 +22,12 @@ const saved = (o) => ({ n: 1, head: 'h', tree: 't', policy: o.policy, verdict: o
 test('the pinned workflow identifies the output contract', () => {
   assert.equal(reviewContract(expanded), 'defects-only-v1');
   assert.equal(reviewContract(expanded.replace('defects-only-v1', 'unknown')), null);
-  const old = expanded.replaceAll('required: [policy, blockers, advice, coverage]', 'required: [verdict, findings, coverage]').replaceAll('policy: { type: string, enum: [defects-only-v1] }', 'verdict: { type: string }');
+  const old = fs.readFileSync('test/fixtures/legacy-review-workflow.yaml', 'utf8');
   assert.equal(reviewContract(old), 'legacy');
+  assert.equal(reviewContract(old.replace('    prompt:', '    maxBudgetUsd: 10\n    prompt:')), 'legacy');
+  assert.equal(reviewContract(old.replace('type: array', 'type: string')), null);
+  assert.equal(reviewContract(old.replace('[approve, changes]', '[approve, reject]')), null);
+  assert.equal(reviewContract(old.replace('required: [verdict, findings]', 'required: [verdict]')), null);
 });
 
 test('node output, blockers, advice and coverage must match the saved evidence', () => {
@@ -43,11 +47,11 @@ test('node output, blockers, advice and coverage must match the saved evidence',
 
 test('a gate routes advice-only forward and a blocker to repair', () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'review-contract-'));
-  const git = (...args) => { const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  const git = (...args) => { const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); };
   git('init', '-q'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid'); git('commit', '--allow-empty', '-qm', 'base');
   const gate = path.resolve('components/workflows/.shared/gate.mjs');
   const call = (cmd, n, payload) => spawnSync(process.execPath, [gate, cmd, 'art', String(n), ...(cmd === 'save-review' ? ['defects-only-v1'] : [])], {
-    cwd: dir, input: payload === undefined ? '' : JSON.stringify(payload), encoding: 'utf8',
+    cwd: dir, input: payload === undefined ? '' : JSON.stringify(payload), encoding: 'utf8', windowsHide: true,
     env: { ...process.env, WORKFLOW_ID: run, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: run, path: (cmd === 'head' ? 'review-head' : cmd) + '-r' + n }) },
   });
   assert.equal(call('head', 1).status, 0);

@@ -680,44 +680,19 @@ test('the harness-groom drafter and synthesis prompts state the size budget and 
   assert.ok(synthPrompt.includes('A finding that needs more text in the task says what can be shortened or replaced.'));
 });
 
-test('the harness-groom drafter and grills name covering tests and docs in paths, and split work too large for one build', () => {
+test('groom asks for meaningful checks without treating the path inventory as exhaustive', () => {
   const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
-  const part = (from, to) => yaml.slice(yaml.indexOf(from), yaml.indexOf(to));
-  const draftPrompt = part('- id: draft', '- id: check-proposal');
-  for (const s of [
-    'include each existing test file and fixture that exercises them and must change with them',
-    'search the test folder for the functions, modules, messages, configuration, workflow prompts, CLI options and output the plan changes',
-    'a matching test that needs no change stays out.',
-    'When the change is visible to people, also include docs/guide.md and README.md.',
-    'either acceptance criteria or plan steps exceed 6, regardless of character or path size, unless Implementation Notes record a coordinator decision to keep the task whole.',
-    'If the task cannot fit, or the split rule above applies, split it:',
-    'every front-matter list written inline',
-  ]) assert.ok(draftPrompt.includes(s), s);
-  const risk = part('- id: grill-risk', '- id: save-grills');
-  const first = risk.slice(risk.indexOf('this is the first round'), risk.indexOf('this is a recheck'));
-  assert.ok(first.includes('an existing test or fixture that must change but is missing from paths, or a missing docs/guide.md or README.md for a change people see, is a should finding.'));
-  assert.ok(risk.includes('Add a new finding only if it is a blocker.'), 'the recheck rule is unchanged');
-  const structure = part('- id: grill-structure', '- id: grill-risk');
-  assert.ok(structure.includes('source changes whose paths lack the tests that cover them, is a should finding.'));
+  for (const phrase of ['not an exhaustive file or method restriction', 'Specify meaningful checks for the outcome', 'Scope, Excluded, explicit user and file restrictions', 'notes alone grant no authority', 'missing meaningful check is a should finding']) assert.ok(yaml.includes(phrase), phrase);
 });
 
-test('gate proposal refuses a proposal or split draft whose paths name source files but no test file', () => {
+test('proposal and split drafts do not require test filenames in advisory paths', () => {
   const withPaths = (text, paths) => { const t = parseTask(text); return renderTask({ ...t.meta, paths }, t.sections); };
-  const run = (mutate) => {
-    const { cwd, art } = gateDir();
-    mutate(art);
-    return { res: gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')), art };
-  };
-  const proposalFile = (art) => path.join(art, 'proposal.md');
-  let { res, art } = run((a) => fs.writeFileSync(proposalFile(a), withPaths(fs.readFileSync(proposalFile(a), 'utf8'), ['src/archon.mjs', 'README.md'])));
-  refused(res, /GATE FAILED: proposal\.md: paths name source files \(src\/archon\.mjs\) but no test file/);
-  assert.ok(!fs.existsSync(path.join(art, 'rounds')), 'nothing is written');
-  ({ res } = run((a) => writeDrafts(a, { '1.md': withPaths(draft(a, 1), ['lib/x.py']) })));
-  refused(res, /GATE FAILED: split\/1\.md: paths name source files \(lib\/x\.py\) but no test file/);
-  for (const paths of [['docs/guide.md', 'README.md'], ['src/a.mjs', 'src/a.test.mjs'], ['src/a.go', 'tests/a.txt'], []]) {
-    ({ res } = run((a) => fs.writeFileSync(proposalFile(a), withPaths(fs.readFileSync(proposalFile(a), 'utf8'), paths))));
-    assert.equal(res.status, 0, `${paths}: ${res.stderr}`);
-  }
+  const { cwd, art } = gateDir();
+  const file = path.join(art, 'proposal.md');
+  fs.writeFileSync(file, withPaths(fs.readFileSync(file, 'utf8'), ['src/archon.mjs']));
+  writeDrafts(art, { '1.md': withPaths(draft(art, 1), ['lib/x.py']) });
+  const res = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+  assert.equal(res.status, 0, res.stderr);
 });
 
 test('task-fields states the size classes and the split decision, and the drafter decides before it drafts', () => {
@@ -875,7 +850,7 @@ test('groom reviewers check task defects, budgets, and complete split parents', 
   for (const phrase of ['material contradictions between scope, criteria and plan', 'another task coordinator or unavailable resources', 'integration-branch code and tests', 'intentional changes to existing behavior', 'states, operations and runtime', 'missing or disabled limits impose no numeric threshold', 'unbounded or impractical exponential workloads', 'parent must have acceptance criteria naming its children', 'ordered delivery plan', 'proposal-refusal.txt']) assert.ok(yaml.includes(phrase), phrase);
 });
 
-test('grooming only proposes related-path authority under existing owner authorization', () => {
-  const prompt = fs.readFileSync(path.join(import.meta.dirname, '../components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
-  for (const phrase of ['Without explicit approved Permissions', 'already authorized by the owner', 'for PO approval', 'Scope, Excluded and explicit file restrictions prevail', 'notes cannot grant authority', 'hb task path-ownership', 'advisory, not a reservation']) assert.ok(prompt.includes(phrase), phrase);
+test('grooming preserves authority and batches current ownership checks', () => {
+  const prompt = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  for (const phrase of ['not an exhaustive file or method restriction', 'Scope, Excluded', 'notes alone grant no authority', 'hb task path-ownership', 'grants no permission or reservation']) assert.ok(prompt.includes(phrase), phrase);
 });

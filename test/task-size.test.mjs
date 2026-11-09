@@ -24,10 +24,10 @@ function oldTaskMessage(show, status, extra, integration = 'main') {
   const list = (items) => items.map((i, n) => `${n + 1}. ${i.text}`).join('\n');
   return [`Backlog task ${show.id} (version ${show.version.slice(0, 12)}): ${show.meta.title}`,
     `Batch baseline: ${status.batchBaseline}\nReview range: origin/${integration}...HEAD`, `Outcome:\n${s.description}`, `Scope:\n${s.scope}`, `Excluded:\n${s.excluded}`,
-    `Paths (listed files; unlisted source requires explicit approved Permissions; covering tests, fixtures and docs remain allowed unless explicitly restricted):\n- src/a.mjs\n- docs/b.md`,
-    `Permissions (approved authority, including any related edits beyond Paths): Local edits only.`,
+    `Paths (planning and ownership inventory; not an exhaustive file restriction):\n- src/a.mjs\n- docs/b.md`,
+    `Permissions (additional authority beyond ordinary local implementation): Local edits only.`,
     `Environment (where the acceptance checks run): Local Node 22.`, `Dependencies (tasks this one builds on): DH-1, DH-2`,
-    `Acceptance criteria:\n${list(s.acceptance)}`, `Definition of done:\n${list(s.dod)}`, `Plan:\n${s.plan}`, extra ? `Coordinator notes: ${extra}` : ''].filter(Boolean).join('\n\n');
+    `Acceptance criteria:\n${list(s.acceptance)}`, `Definition of done:\n${list(s.dod)}`, `Plan (advisory):\n${s.plan}`, extra ? `Coordinator notes: ${extra}` : ''].filter(Boolean).join('\n\n');
 }
 
 // A git repository whose stub task script answers status and show for a task claimed by ACTOR.
@@ -67,10 +67,10 @@ test('taskSize measures the run message with a 40-character baseline and names t
   assert.equal(size.budget, 20000);
   assert.equal(size.over, false);
   assert.deepEqual(size.largest, [
-    { section: 'Paths', chars: 'Paths (listed files; unlisted source requires explicit approved Permissions; covering tests, fixtures and docs remain allowed unless explicitly restricted):\n- src/a.mjs\n- docs/b.md'.length },
-    { section: 'Permissions', chars: "Permissions (approved authority, including any related edits beyond Paths): Local edits only.".length },
+    { section: 'Paths', chars: 'Paths (planning and ownership inventory; not an exhaustive file restriction):\n- src/a.mjs\n- docs/b.md'.length },
+    { section: 'Permissions', chars: "Permissions (additional authority beyond ordinary local implementation): Local edits only.".length },
     { section: 'Environment', chars: 'Environment (where the acceptance checks run): Local Node 22.'.length },
-  ]);
+  ].sort((a, b) => b.chars - a.chars));
   assert.equal(taskSize(STUB, { maxRunChars: size.chars }).over, false);
   assert.deepEqual(taskSize(STUB, { maxRunChars: size.chars - 1 }), { ...size, budget: size.chars - 1, over: true });
   for (const bad of [0, -1, 1.5, '20000', null]) assert.throws(() => taskSize(STUB, { maxRunChars: bad }), { message: 'hb.json maxRunChars must be a positive integer' }, String(bad));
@@ -124,18 +124,19 @@ test('preflight refuses a paused task even when its claim and implementing gate 
   assert.throws(() => preflightRun(project, 'harness-task', '', { task: STUB.id, actor: ACTOR, noWorktree: true }), /paused/i);
 });
 
-test('run messages keep strict paths unless approved permissions explicitly allow related scope work', () => {
+test('run messages describe paths and plans as advisory without an extra-permission phrase', () => {
   for (const permissions of ['none', 'Necessary related local source and tests within Scope']) {
     const message = runMessage({ ...STUB, title: STUB.meta.title, meta: { ...STUB.meta, permissions } }, { batchBaseline: 'b'.repeat(40), integration: 'main' });
-    assert.ok(message.includes('unlisted source requires explicit approved Permissions; covering tests, fixtures and docs remain allowed unless explicitly restricted'));
-    assert.ok(message.includes(`Permissions (approved authority, including any related edits beyond Paths): ${permissions}`));
+    assert.ok(message.includes('planning and ownership inventory; not an exhaustive file restriction'));
+    assert.ok(message.includes(`Permissions (additional authority beyond ordinary local implementation): ${permissions}`));
+    assert.ok(message.includes('Plan (advisory):'));
   }
 });
 
 test('empty and invalid metadata produce labelled none blocks', () => {
   for (const meta of [{}, { paths: [], permissions: '', environment: '', dependencies: [] }, { paths: 'a', dependencies: 'DH-1' }]) {
     const message = runMessage({ ...STUB, meta }, { batchBaseline: '0'.repeat(40), integration: 'main' });
-    assert.match(message, /Paths \(listed files; unlisted source requires explicit approved Permissions; covering tests, fixtures and docs remain allowed unless explicitly restricted\): none\n\nPermissions \(approved authority, including any related edits beyond Paths\): none\n\nEnvironment \(where the acceptance checks run\): none\n\nDependencies \(tasks this one builds on\): none/);
+    assert.match(message, /Paths \(planning and ownership inventory; not an exhaustive file restriction\): none\n\nPermissions \(additional authority beyond ordinary local implementation\): none\n\nEnvironment \(where the acceptance checks run\): none\n\nDependencies \(tasks this one builds on\): none/);
   }
 });
 

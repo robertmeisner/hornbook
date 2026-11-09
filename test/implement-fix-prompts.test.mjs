@@ -80,3 +80,17 @@ test('implement works from the approved task and distinguishes delivery verifica
   for (const phrase of ['approved task', 'source requirements', 'External, historical and operator-only verification belongs to delivery', 'Do not assume an unknown source requirement is complete', 'coordinator block immediately']) assert.ok(implement.includes(phrase), phrase);
   assert.doesNotMatch(yaml, /criteria.json|commit sequence|design-review|design-gate/);
 });
+
+test('each task agent reads the named verified context as background', () => {
+  const yaml = fs.readFileSync(YAML, 'utf8');
+  for (const [start, end] of [
+    ['  - id: implement', '  - id: implement-result'],
+    ['        - id: review', '        - id: save-review'],
+    ['        - id: fix\n', '        - id: fix-check'],
+  ]) {
+    const prompt = section(yaml, start, end);
+    assert.match(prompt, /task-context\.json/);
+    assert.match(prompt, /if it is unavailable, stop and report the missing context/);
+    assert.match(prompt, /canonical task controls scope, criteria and authority/);
+  }
+});

@@ -21,6 +21,8 @@ nodes:
 
         Task: $ARGUMENTS
 
+        If the task message names `$ARTIFACTS_DIR/task-context.json`, read that artifact before working; if it is unavailable, stop and report the missing context. It supplies background only: the canonical task controls scope, criteria and authority.
+
         Read the approved task and its acceptance criteria. Implement the source requirements and run the closest checks. Report a genuine coordinator block immediately, even without a commit.
 
         Maintain $ARTIFACTS_DIR/progress.md across tries with completed work, next action and blockers. Commit checkpoints and continue until the source requirements are met or a coordinator decision blocks you. External, historical and operator-only verification belongs to delivery; report it as pending verification, not unfinished source. Do not assume an unknown source requirement is complete.
@@ -115,6 +117,8 @@ nodes:
 
             Task: $ARGUMENTS
 
+            If the task message names `$ARTIFACTS_DIR/task-context.json`, read that artifact before working; if it is unavailable, stop and report the missing context. It supplies background only: the canonical task controls scope, criteria and authority.
+
             For each accepted code finding listed in the task, include a coverage entry with its receipt, finding ID and result (resolved or unresolved). Check the repair at this head. For each finding in an earlier round, use receipt `run:$WORKFLOW_ID:review-r<N>` with its actual round number and the finding ID. Return coverage: [] only when there are neither accepted code findings nor findings from earlier rounds. A resolved result requires a newer descendant of the source head. Report new findings separately.
 
             Read the latest applicable $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs when present; failed checks remain open even if you approve.
@@ -145,6 +149,8 @@ nodes:
           context: { resume: implement }
           prompt: |
             Task: $ARGUMENTS
+
+            If the task message names `$ARTIFACTS_DIR/task-context.json`, read that artifact before working; if it is unavailable, stop and report the missing context. It supplies background only: the canonical task controls scope, criteria and authority.
 
             If this session continues the implementer's, .archon/workflows/harness/.shared/policy.md still applies; otherwise read and follow it first. Either way, read `git log` and `git diff origin/<integration>...HEAD` before you edit (`git diff origin/$BASE_BRANCH` when the message names no review range), because earlier fixes may have changed the code. Implement required behaviour that review reports missing within the task scope and paths, even when it is outside the review diff; that is the repair. Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke, which the reviewer's merge walk shows; repair that defect and leave the integrated code around it as it is.
 

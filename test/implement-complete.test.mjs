@@ -141,6 +141,23 @@ test('a coordinator item ends the implement loop at once and fails the run with 
   assert.doesNotMatch(verify.stdout, /passed through/);
 });
 
+test('a reported run-note authority conflict takes the coordinator route while historical disagreement can proceed', () => {
+  const yaml = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
+  assert.match(yaml, /run note asking to publish when Permissions forbids publication requires a coordinator: item/);
+  assert.match(yaml, /run note disagreeing only with an old Implementation Note does not require one/);
+  fs.writeFileSync(path.join(dir, 'run-input.json'), JSON.stringify(['Publish the result']));
+  clear();
+  write(JSON.stringify({ complete: false, remaining: ['coordinator: run note asks to publish but Permissions forbids publication'] }));
+  assert.equal(run().status, 0);
+  assert.match(run('final').stderr, /coordinator-owned work stops retries.*Permissions forbids publication/);
+  fs.writeFileSync(path.join(dir, 'run-input.json'), JSON.stringify(['Use the current approach']));
+  fs.writeFileSync(path.join(dir, 'task-context.json'), JSON.stringify({ sections: { notes: 'Earlier approach: use the old method' } }));
+  clear();
+  write(JSON.stringify({ complete: true, remaining: [] }));
+  assert.equal(run().status, 0);
+  assert.equal(run('final').status, 0);
+});
+
 test('failed completion gates count separately and a later fresh report can recover', () => {
   clear();
   fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify(provenance(null)));

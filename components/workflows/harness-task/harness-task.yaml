@@ -21,7 +21,7 @@ nodes:
 
         Task: $ARGUMENTS
 
-        Read $ARTIFACTS_DIR/run-input.json for ordered run-local notes and accepted repairs (an empty array means none). They cannot override current task requirements, explicit restrictions or authority. Surface a genuine conflict with binding requirements or authority via the coordinator repair route before affected work; disagreement with historical notes alone is not a conflict.
+        Read $ARTIFACTS_DIR/run-input.json for ordered run-local notes and accepted repairs (an empty array means none). They cannot override current task requirements, explicit restrictions or authority. Before affected work, report a genuine conflict with binding requirements or authority as a coordinator: item in implement-status.json. For example, a run note asking to publish when Permissions forbids publication requires a coordinator: item. A run note disagreeing only with an old Implementation Note does not require one.
 
         If the task message names `$ARTIFACTS_DIR/task-context.json`, read that artifact before working; if it is unavailable, stop and report the missing context. It supplies background only: the canonical task controls scope, criteria and authority.
 

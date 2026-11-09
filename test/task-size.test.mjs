@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { BRIEF_POINTER, preflightRun } from '../src/archon.mjs';
-import { runMessage, taskSize } from '../components/backlog/lib/format.mjs';
+import { openQuestions, runMessage, taskSize } from '../components/backlog/lib/format.mjs';
 import { advance, commitOnTaskBranch, fixtures, git, link, makeProject, makeReady, refine, run, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { delivered, idOrder, numstatCounts } from '../components/backlog/task.mjs';
 
@@ -53,7 +53,10 @@ test('task-bound runs retain multiline input and ordered accepted repairs', () =
   assert.deepEqual(decode(preflightRun(project, 'harness-groom', note, { task: STUB.id, actor: ACTOR }).message), [note]);
   assert.deepEqual(decode(preflightRun(project, 'harness-groom', '', { task: STUB.id, actor: ACTOR }).message), []);
   const groom = fs.readFileSync(path.join(import.meta.dirname, '../components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
-  assert.match(groom, /run-input\.json.*genuine conflict.*historical Implementation Notes/);
+  assert.match(groom, /run note asking to publish when Permissions forbids publication requires a material: question/);
+  assert.match(groom, /run note disagreeing only with an old Implementation Note does not require one/);
+  assert.equal(openQuestions({ sections: { questions: '- [ ] material: run note requests publication forbidden by Permissions' } })[0].material, true);
+  assert.deepEqual(openQuestions({ sections: { questions: '' } }), []);
   const build = preflightRun(project, 'harness-task', note, { task: STUB.id, actor: ACTOR, noWorktree: true }).message;
   assert.deepEqual(decode(build), [note, 'Accepted code findings needing repair:\nr#f (blocker, head abc): repair this']);
 });

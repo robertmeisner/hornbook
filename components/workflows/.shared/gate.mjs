@@ -214,7 +214,7 @@ async function baselineEvidence(root, tiers, release, seconds, env) {
   const dir = path.resolve(root, 'baseline');
   fs.mkdirSync(dir, { recursive: true });
   let baseline;
-  try { baseline = readJson(path.join(root, 'provenance.json')).baseline; } catch {}
+  try { baseline = readJson(path.join(root, 'provenance.json')).claimBaseline; } catch {}
   const key = sha256(JSON.stringify([baseline, tiers, release]));
   const file = path.join(dir, 'results.json');
   try {
@@ -493,7 +493,7 @@ function provenance(outDir, runId, workflow, task) {
   }
   const record = {
     ...(snapshot && { criteriaSnapshot: snapshot }),
-    run: runId, workflow, task, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
+    run: runId, workflow, task, claimBaseline: workflow === 'harness-task' ? (task.match(/^Claim baseline: ([0-9a-f]{40})$/gm)?.length === 1 ? task.match(/^Claim baseline: ([0-9a-f]{40})$/m)[1] : null) : null, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
     release: identity.release, lockFingerprint: identity.lockFingerprint, builder: active.builder,
     workflowDigest: hashFile(path.join('.archon/workflows/harness', workflow, `${workflow}.yaml`)),
     provider: identity.provider, requestedModel: identity.model, effort: identity.effort,

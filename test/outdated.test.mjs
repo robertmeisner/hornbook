@@ -107,8 +107,15 @@ before(() => {
   headPlain = commit(plain, 'only');
   refsPlain = refsOf(plain);
 
-  const which = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['git'], { encoding: 'utf8', windowsHide: true });
-  gitBin = path.dirname(which.stdout.split(/\r?\n/)[0]);
+  // A PATH holding only git, so doctor's probes resolve no provider CLI (the convention of the other doctor tests).
+  gitBin = path.join(TEST_TMP, 'git-bin');
+  fs.mkdirSync(gitBin, { recursive: true });
+  const gitOnPath = (process.env.PATH ?? '').split(path.delimiter)
+    .map((dir) => path.join(dir, process.platform === 'win32' ? 'git.exe' : 'git'))
+    .find((file) => fs.existsSync(file));
+  assert.ok(gitOnPath, 'git is on PATH for this test');
+  try { fs.symlinkSync(gitOnPath, path.join(gitBin, path.basename(gitOnPath))); }
+  catch { fs.copyFileSync(gitOnPath, path.join(gitBin, path.basename(gitOnPath))); }
 });
 
 test('AC 1: one row for each remote component of this repository, printed and as --json', async () => {

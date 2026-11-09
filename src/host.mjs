@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { copyFile, storeDir, treeHash, walk } from './util.mjs';
+import { ledgerProblems, readActive, readRelease } from './project.mjs';
+import { copyFile, git, storeDir, treeHash, walk } from './util.mjs';
 
 const hostFiles = (root) => walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
 const required = ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json'];
@@ -71,4 +72,29 @@ export function importHost(source, builder, env = process.env) {
     try { fs.renameSync(temp, dest); } catch (e) { if (!fs.existsSync(dest)) throw e; }
     return verifyHost(dest, builder);
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+}
+
+// Bind the host to the activation at the run's own Git baseline, not the unhashed release.json builder.
+export function hostRelease(project, { baseline = 'HEAD', provenance } = {}) {
+  const refuse = (why) => { throw new Error(`${why}; restore the recorded release and its baseline before retrying`); };
+  if (baseline !== 'HEAD' && !/^[a-f0-9]{40,64}$/.test(baseline ?? '')) refuse('run baseline is missing or ambiguous');
+  const at = (file) => {
+    const result = git(project, 'show', `${baseline}:.harness/${file}.json`);
+    if (!result.ok) refuse(`run baseline has no ${file} record`);
+    try { return JSON.parse(result.stdout); } catch { return refuse(`run baseline has an unreadable ${file} record`); }
+  };
+  const active = at('active');
+  const ledger = at('ledger');
+  if (!active?.release || ledger?.release !== active.release) refuse('baseline release and ledger do not agree');
+  if (!provenance) {
+    const current = readActive(project);
+    if (['release', 'content', 'lockFingerprint', 'builder'].some((k) => JSON.stringify(current[k]) !== JSON.stringify(active[k]))) refuse('active release differs from the project baseline');
+  } else {
+    if (provenance.release !== active.release || provenance.lockFingerprint !== active.lockFingerprint || JSON.stringify(provenance.builder) !== JSON.stringify(active.builder)) refuse('run provenance differs from its baseline activation');
+  }
+  const found = readRelease(project, active.release);
+  if (found.missing || found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) refuse(`release ${active.release} is missing or changed`);
+  if (ledgerProblems(found.release, found.dir, ledger).length) refuse(`release ${active.release} differs from the baseline ledger`);
+  if (!fullHash(active.builder) && !revision(active.builder)) refuse(`release ${active.release} has no complete host identity`);
+  return { release: found.release, builder: active.builder };
 }

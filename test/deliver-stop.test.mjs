@@ -90,10 +90,10 @@ function project() {
     const { ledger, history } = task(p, ['history', '--json']);
     return history.map((h) => JSON.parse(git(p, 'show', `${ledger}:${h.receipt}`))).filter((r) => r.run === run);
   };
-  return { p, hb, runCase, origin, receipts };
+  return { p, hb, runCase, origin, receipts, fixture };
 }
 
-test('a stopped run keeps its fix after its worktree is removed', () => {
+test('a token-limit stop keeps its fix after its worktree is removed', () => {
   const { p, hb, runCase, origin, receipts } = project();
   const base = origin();
   const stopped = runCase({ status: 'cancelled', nodes: { 'fix-r1': 'completed' } });
@@ -106,7 +106,9 @@ test('a stopped run keeps its fix after its worktree is removed', () => {
   git(p, 'worktree', 'remove', stopped.wt);
   const journal = path.join(p, '.harness/runs.jsonl');
   const proof = fs.readFileSync(journal, 'utf8');
-  fs.writeFileSync(journal, '');
+  const reason = 'run limit 66321308 of 60000000 tokens reached after step fix-r1';
+  const stop = JSON.stringify({ run: stopped.run, stopped: reason }) + '\n';
+  fs.writeFileSync(journal, stop);
   const refused = hb('--check', stopped.run, '--as', 'claude:coord');
   assert.equal(refused.out.recorded.delivery.outcome, 'refused');
   const before = receipts(stopped.run);
@@ -114,15 +116,59 @@ test('a stopped run keeps its fix after its worktree is removed', () => {
   assert.equal(before[0].head, null);
   assert.equal(before[0].tree, null);
   assert.equal(origin(), base);
-  fs.writeFileSync(journal, proof);
+  fs.writeFileSync(journal, proof + stop);
   const result = hb('--check', stopped.run, '--as', 'claude:coord');
   assert.equal(result.out.verdict, 'blocked');
+  assert.equal(result.out.stopped, reason);
+  assert.ok(result.out.problems.includes(`spend limit: ${reason}`));
   assert.deepEqual(result.out.recorded.delivery, { branch: 'hb/task/DH-1', from: base, to: tip, outcome: 'pushed' });
   assert.equal(origin(), tip);
   const written = receipts(stopped.run);
   assert.equal(written.filter((r) => r.type === 'run').at(-1).head, tip);
+  assert.equal(written.filter((r) => r.type === 'run').at(-1).stopped, reason);
   assert.equal(written.find((r) => r.type === 'review').head, review);
   const again = hb('--check', stopped.run, '--as', 'claude:coord');
   assert.equal(again.out.recorded.delivery.outcome, 'unchanged');
   assert.equal(receipts(stopped.run).length, written.length);
+});
+
+test('missing provenance or artifacts refuses delivery without receipts', () => {
+  const { hb, runCase, origin, receipts } = project();
+  const base = origin();
+  for (const missing of ['provenance', 'artifacts']) {
+    const run = runCase({ status: 'failed' });
+    if (missing === 'provenance') fs.rmSync(path.join(run.art, 'provenance.json'));
+    else fs.rmSync(run.art, { recursive: true });
+    const result = hb('--check', run.run, '--as', 'claude:coord');
+    assert.equal(result.out.recorded.delivery.outcome, 'refused', missing);
+    assert.match(result.out.recorded.delivery.reason, /artifacts or provenance/, missing);
+    assert.equal(origin(), base, missing);
+    assert.deepEqual(receipts(run.run), [], missing);
+  }
+});
+
+test('mismatched launch proof refuses and an outside review remains deferred', () => {
+  const { p, hb, runCase, origin, receipts, fixture } = project();
+  const base = origin();
+  const run = runCase({ status: 'failed' });
+  const journal = path.join(p, '.harness/runs.jsonl');
+  const proof = fs.readFileSync(journal, 'utf8');
+  fs.appendFileSync(journal, JSON.stringify({ run: run.run, workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-999' } }) + '\n');
+  const refused = hb('--check', run.run, '--as', 'claude:coord');
+  assert.match(refused.out.recorded.delivery.reason, /run branch hb\/harness-task-1: missing or mismatched host launch proof/);
+  assert.equal(origin(), base);
+  assert.deepEqual(receipts(run.run).map((r) => r.type), ['run']);
+  fs.writeFileSync(journal, proof);
+  const originalDetail = fs.readFileSync(fixture);
+  const other = runCase({ status: 'failed' });
+  const reviewFile = path.join(run.art, 'reviews/1.json');
+  const review = JSON.parse(fs.readFileSync(reviewFile));
+  fs.writeFileSync(reviewFile, JSON.stringify({ ...review, head: other.head, tree: other.tree }));
+  fs.writeFileSync(fixture, originalDetail);
+  const result = hb('--check', run.run, '--as', 'claude:coord');
+  assert.equal(result.out.recorded.delivery.outcome, 'pushed');
+  assert.equal(origin(), run.head);
+  assert.match(result.out.recorded.deferred.join(' '), /not contained/);
+  assert.ok(receipts(run.run).every((r) => r.type === 'run'));
+  assert.equal(fs.existsSync(reviewFile), true);
 });

@@ -348,3 +348,5 @@ For a task-less run, `hb run --wait` and `hb run --check` report the run verdict
 Grooming can repair a refused proposal in a remaining round: the drafter sees the refusal reason, and the first valid reviews are recorded as grills. Repeated refusals exhaust the existing round limit and fail the gate.
 
 To release local source changes using existing external pins, run `hb upgrade --locked --bump patch`. This reuses the matching lock and caches; it does not attest that upstream releases remain unchanged. Run ordinary `hb upgrade` to refresh and verify pins deliberately. Missing or stale locks require an update first.
+
+When an integration candidate differs from the reviewed range, an independent code recheck must cover the candidate before verify. New blocker defects require adjudication; new should and nit advice stays visible without blocking. Legacy should findings remain binding. Run `hb run harness-adjudicate --task <id> --subject code --as <coordinator>` to decide open findings. Rejected findings resolve; accepted findings require a repair and independent recheck with resolved coverage on a newer head before verify.

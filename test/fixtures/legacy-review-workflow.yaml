@@ -1,0 +1,19 @@
+nodes:
+  - id: review-r1
+    output_format:
+      type: object
+      properties:
+        verdict: { type: string, enum: [approve, changes] }
+        findings:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              severity: { type: string, enum: [blocker, should, nit] }
+              text: { type: string }
+            required: [id, severity, text]
+            additionalProperties: false
+      required: [verdict, findings]
+      additionalProperties: false
+    prompt: legacy

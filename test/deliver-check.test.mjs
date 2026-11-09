@@ -31,7 +31,7 @@ function project() {
   }
   const workflow = path.join(relDir, 'archon/harness/harness-task/harness-task.yaml');
   fs.mkdirSync(path.dirname(workflow), { recursive: true });
-  fs.writeFileSync(workflow, 'nodes:\n  - id: review-r1\n    output_format:\n      type: object\n      required: [verdict, findings, coverage]\n    prompt: legacy\n');
+  fs.copyFileSync(path.resolve('test/fixtures/legacy-review-workflow.yaml'), workflow);
   const surface = path.join(p, '.archon/workflows/harness/harness-task/harness-task.yaml');
   fs.mkdirSync(path.dirname(surface), { recursive: true });
   fs.copyFileSync(workflow, surface);

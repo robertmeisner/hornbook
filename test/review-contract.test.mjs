@@ -22,8 +22,12 @@ const saved = (o) => ({ n: 1, head: 'h', tree: 't', policy: o.policy, verdict: o
 test('the pinned workflow identifies the output contract', () => {
   assert.equal(reviewContract(expanded), 'defects-only-v1');
   assert.equal(reviewContract(expanded.replace('defects-only-v1', 'unknown')), null);
-  const old = expanded.replaceAll('required: [policy, blockers, advice, coverage]', 'required: [verdict, findings, coverage]').replaceAll('policy: { type: string, enum: [defects-only-v1] }', 'verdict: { type: string }');
+  const old = fs.readFileSync('test/fixtures/legacy-review-workflow.yaml', 'utf8');
   assert.equal(reviewContract(old), 'legacy');
+  assert.equal(reviewContract(old.replace('    prompt:', '    maxBudgetUsd: 10\n    prompt:')), 'legacy');
+  assert.equal(reviewContract(old.replace('type: array', 'type: string')), null);
+  assert.equal(reviewContract(old.replace('[approve, changes]', '[approve, reject]')), null);
+  assert.equal(reviewContract(old.replace('required: [verdict, findings]', 'required: [verdict]')), null);
 });
 
 test('node output, blockers, advice and coverage must match the saved evidence', () => {

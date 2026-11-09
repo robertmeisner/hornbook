@@ -1,6 +1,6 @@
 ---
 name: hb-delivery
-description: Deliver work in a project that uses the Hornbook backlog. Covers taking a task, refining it to READY, implementing, independent review, verifying the integrated result and owner acceptance, recorded with hb task. Use whenever you start, groom, claim, implement, review or close a backlog task here.
+description: Deliver and manage work in a project that uses the Hornbook backlog. Covers finding, creating, editing and splitting tasks; refining them to READY; implementing, independent review, verifying the integrated result and owner acceptance; keeping the backlog healthy; and viewing it on a scratch board. Recorded with hb task. Use whenever you start, create, edit, split, groom, claim, implement, review or close a backlog task here, or show the backlog to a person.
 ---
 
 # Delivery with the harness backlog
@@ -41,6 +41,12 @@ Run `hb brief` first, before anything else. It prints, read only: the active rel
   - **paths:** known files for planning and claim overlap, not an exhaustive write restriction. Scope, Excluded and explicit restrictions bind. Before editing newly identified paths, batch them in `hb task path-ownership <task> <path...> --json`; stop for blocked or unknown ownership. This is a snapshot, not a reservation or authority. Example: `paths: [src/export.mjs, test/export.test.mjs]`.
   - **permissions:** additional authority beyond ordinary local implementation, committing on the task branch and running checks. Notes do not grant authority; external, sensitive and spending actions require actual owner authorization. Example: `permissions: network access to the staging API for the checks`.
 - READY requires the nine fields `po`, `owner`, `coordinator`, `implementer`, `baseline`, `integration`, `environment`, `permissions` and `paths`, and the six sections Description, Scope, Excluded, Acceptance Criteria, Definition of Done and Implementation Plan with text in them.
+
+## Creating, editing and maintaining the backlog
+
+Delivery is half of backlog work; the other half is one authoritative list that a person and the next agent can read. Read [Managing the backlog](backlog.md) before you create, edit, split or groom a task. It covers finding an existing task first, the roles and delegations a task names, baseline and integration targets, environment, ownership paths and permissions, milestone and priority, dependencies, the parser's headings and marker lines, a complete task example that parses and round-trips, normative versus non-normative edits and their effect on the task version, grill and approval, safe front-matter edits including a possible BOM and the `status` copy, the existing size budget and split procedure, decline records and backlog health. Its examples are placeholders; use the project's own prefix, recorded actors and configured target.
+
+When a person wants to see the backlog, read [Viewing the backlog on a scratch board](board.md) and serve it from a disposable copy of the ledger with `npx -y -p backlog.md@1.55.3 backlog browser`. Give them the link, refresh the copy instead of writing to the ledger, and stop the server when they are done.
 
 ## Stages and what moves a task
 
@@ -158,4 +164,4 @@ The log only records. It never changes a rule, workflow or setting by itself.
 
 If `.harness/bin/task.mjs` is unavailable, follow the same stages in plain text in the task and say which receipts are missing. The gates will refuse such work until the receipts exist, which is intended.
 
-For coordinator delivery and recovery, see the [coordinator playbook](coordinator-playbook.md).
+For coordinator delivery and recovery, see the [coordinator playbook](coordinator-playbook.md). For creating, editing and maintaining tasks, see [Managing the backlog](backlog.md). For a browser view of the backlog, see [Viewing the backlog on a scratch board](board.md).

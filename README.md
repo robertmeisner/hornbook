@@ -166,7 +166,7 @@ hb uninstall
 
 Agents choose safer calls as described in [Unsafe commands](docs/guide.md#unsafe-commands).
 
-If skill discovery omits `hb-guide`, read its installed path relative to the project root: Claude Code uses `.claude/skills/hb-guide/SKILL.md` and Codex uses `.agents/skills/hb-guide/SKILL.md`. A workflow node that cannot read its applicable guide reports the missing path as friction to its coordinator without starting a workflow or silently skipping it.
+If skill discovery omits `hb-guide`, read the installed `SKILL.md` for the surface you run on: Claude Code uses `.claude/skills/hb-guide/SKILL.md` and Codex uses `.agents/skills/hb-guide/SKILL.md`. Only your own surface's path applies, and a project that does not configure that surface need not have it. A workflow node that cannot find its guide stops its assignment and reports the missing guide to its coordinator, without starting a workflow or silently skipping it.
 
 Every workflow run leaves a branch and a worktree behind. To see what can go, and then remove it:
 

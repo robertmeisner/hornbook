@@ -61,6 +61,14 @@ test('integration-check passes an unchanged patch and names what a differing one
   assert.equal(findings.findings.some((f) => f.finding === 'A'), false);
   assert.equal(findings.advice.find((f) => f.id === 'A').receipt, blocker.receipt);
   assert.match(check(p, diff.base, repaired).problems.join(), /#B/);
+  fs.writeFileSync(path.join(diff.wt, 'extra.txt'), 'descendant\n');
+  git(diff.wt, 'add', 'extra.txt');
+  git(diff.wt, 'commit', '-qm', 'descendant candidate');
+  const descendant = git(diff.wt, 'rev-parse', 'HEAD');
+  task(p.project, ['record', ID, 'recheck', '--file', writeJsonFile(t, 'clean.json', { subject: 'code', head: descendant, policy: 'defects-only-v1', findings: [], advice: [] })], { as: 'claude:reviewer' });
+  const ancestorRefusal = check(p, diff.base, descendant).problems.join();
+  assert.match(ancestorRefusal, /#B/);
+  assert.match(ancestorRefusal, /hb run harness-adjudicate --task DH-1 --subject code --as <coordinator>/);
   task(p.project, ['record', ID, 'adjudication', '--file', writeJsonFile(t, 'reject.json', { subject: 'code', dispositions: [{ receipt: blocker.receipt, finding: 'B', disposition: 'rejected', note: 'not a defect' }] })], { as: 'claude:coord' });
   assert.deepEqual(check(p, diff.base, repaired).problems, []);
   const receipt = { task: ID, type: 'verify', node: 'host', run: 'candidate', role: 'coordinator', actor: { kind: 'agent', id: 'claude:coord', host: 'claude', model: 'unknown', session: 'candidate' }, integration: 'main', integrated: repaired, reviewedHead, range: { base: diff.base, head: repaired }, checks: [{ name: 'test', command: 'x', exitCode: 0, durationMs: 1, outputSha256: 'a'.repeat(64) }] };

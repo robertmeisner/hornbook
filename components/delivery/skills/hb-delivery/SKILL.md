@@ -157,3 +157,5 @@ The log only records. It never changes a rule, workflow or setting by itself.
 ## Without the script
 
 If `.harness/bin/task.mjs` is unavailable, follow the same stages in plain text in the task and say which receipts are missing. The gates will refuse such work until the receipts exist, which is intended.
+
+For coordinator delivery and recovery, see the [coordinator playbook](coordinator-playbook.md).

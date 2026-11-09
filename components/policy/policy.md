@@ -26,3 +26,5 @@ This is the one policy for this harness. Project instruction files (AGENTS.md, C
 - Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.
 - Secrets stay out of run records, logs and commits.
 - Reporting: a report to a person uses the hb-report skill and `hb report`, in the status-panel shape, not free chat.
+
+For coordinator delivery and recovery, see the [coordinator playbook](../delivery/skills/hb-delivery/coordinator-playbook.md).

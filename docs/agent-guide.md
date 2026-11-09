@@ -64,3 +64,5 @@ These steps follow the claim baseline of the release this guide was built from. 
 - `hb-testing`: writing fast, focused tests.
 - `hb-archon`: creating, changing and validating workflows.
 - `hb task help` lists every backlog command, and `hb` with no arguments prints the top-level commands.
+
+For coordinator delivery and recovery, see the [coordinator playbook](../components/delivery/skills/hb-delivery/coordinator-playbook.md).

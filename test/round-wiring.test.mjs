@@ -399,3 +399,25 @@ test('harness-groom settles in round 2 without a round 3, or fails at its limit 
   assert.equal(limit.output.get('refine-cycle'), 'refine-cycle reached its limit of 3 rounds without settling');
   assert.ok(!parseNodes(GROOM).has('draft-r4'), 'no round past the limit exists');
 });
+
+test('groom continues after a proposal refusal and stops after three refusals', () => {
+  const graph = parseNodes(GROOM);
+  assert.match(graph.get('check-proposal-r1').body, /proposal-refusal\.txt/);
+  const run = (refuseThrough) => simulate(graph, (id) => {
+    const check = id.match(/^check-proposal-r(\d+)$/);
+    if (check && Number(check[1]) <= refuseThrough) return { state: 'failed' };
+    const cycle = id.match(/^refine-cycle-check-r(\d+)$/);
+    if (cycle) return { state: 'completed', output: Number(cycle[1]) > refuseThrough ? 'settled' : 'open' };
+    if (id === 'refine-cycle' || id === 'final-gate') return { state: refuseThrough === 3 ? 'failed' : 'completed' };
+    return { state: 'completed' };
+  });
+  const repaired = run(1);
+  assert.equal(repaired.state.get('grill-risk-r1'), 'skipped');
+  assert.equal(repaired.state.get('draft-r2'), 'completed');
+  assert.equal(repaired.state.get('grill-risk-r2'), 'completed');
+  assert.equal(repaired.state.get('final-gate'), 'completed');
+  const exhausted = run(3);
+  for (const n of [1, 2, 3]) assert.equal(exhausted.state.get(`check-proposal-r${n}`), 'failed');
+  assert.equal(exhausted.state.get('final-gate'), 'failed');
+  assert.ok(!graph.has('draft-r4'));
+});

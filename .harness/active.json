@@ -1,11 +1,11 @@
 {
-  "release": "hornbook-0.12.70",
-  "content": "d40261455f7c7bcfa4015980b7fada970f8ce505571fab9a38d3f0923e733756",
-  "lockFingerprint": "f46ba951052acf145aa3ca03d32f36253b619054dd068f21e2b65547cb2dcefa",
+  "release": "hornbook-0.12.71",
+  "content": "115f234ad6de5c51d8bd5a0f566a3e3d5f557938cece3dd90531f96713ae5477",
+  "lockFingerprint": "f4080f3d36a1f893ac048998134ab8c339047f4c0329c2339b9101bf8602e5ee",
   "builder": {
     "version": "0.8.0",
     "fingerprint": "7f0b50ca8d33128951b577b9985487b1f26ec9e1d38dc5ad9d0a0d784c396d9b",
-    "revision": "6170a181a2ca64b70be9c2038cddd6f7a4a0c186"
+    "revision": "8a64213c5e93fa601eae7781831585af155026a2"
   },
   "previous": null,
   "history": []

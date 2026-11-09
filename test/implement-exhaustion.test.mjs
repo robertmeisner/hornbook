@@ -243,10 +243,10 @@ test('full-check progress permits another try after quick checks pass', () => {
     report(true, []);
     const improved = run();
     assert.equal(improved.status, 1);
-    assert.doesNotMatch(improved.stdout + improved.stderr, /no criterion or comparable checks progress/);
+    assert.doesNotMatch(improved.stdout + improved.stderr, /no commit, no newly met criterion and no fewer failing checks/);
     commit();
     report(true, []);
-    assert.match(run().stdout, /no criterion or comparable checks progress/);
+    assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
   } finally { fs.rmSync(tiersFile, { force: true }); }
 });
 

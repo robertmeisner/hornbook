@@ -42,8 +42,17 @@ test('tiers isolate and cache baseline and classify full failures without changi
   write(path.join(repo, 'state'), 'baseline');
   git('add', 'state'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'claim baseline');
   const claim = git('rev-parse', 'HEAD');
-  write(path.join(out, 'provenance.json'), JSON.stringify({ baseline: claim, task: `Batch baseline: ${batch}` }));
   write(path.join(repo, 'state'), 'changed');
+  git('add', 'state'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'implementation');
+  fs.mkdirSync(path.join(repo, '.harness'), { recursive: true });
+  write(path.join(repo, '.harness/active.json'), JSON.stringify({ release: 'r1' }));
+  fs.mkdirSync(path.join(repo, '.archon/workflows/harness/harness-task'), { recursive: true });
+  write(path.join(repo, '.archon/workflows/harness/harness-task/harness-task.yaml'), 'workflow');
+  const task = `Backlog task DH-1 (version abcdef012345): test\n\nAcceptance criteria:\n1. Works\n\nDefinition of done:\n1. Done\n\nClaim baseline: ${claim}`;
+  const provenance = run(process.execPath, [gateFile, 'provenance', out, 'run', 'harness-task', task]);
+  assert.equal(provenance.status, 0, provenance.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'provenance.json'))).baseline, git('rev-parse', 'HEAD'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'provenance.json'))).claimBaseline, claim);
   const gate = (...args) => run(process.execPath, [gateFile, 'checks', out, ...args]);
   let result = gate('implement'); assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.readFileSync(path.join(temp, 'runs'), 'utf8'), 'b');
@@ -64,6 +73,10 @@ test('tiers isolate and cache baseline and classify full failures without changi
   assert.equal(fs.readFileSync(path.join(temp, 'setup'), 'utf8'), 'ss');
   tiers.baselineSetup = ['node', '-e', 'process.exit(1)'];
   write(path.join(shared, 'check-tiers.json'), JSON.stringify(tiers));
+  tiers.quick.quick = 'node -e "process.exit(1)"';
+  write(path.join(shared, 'check-tiers.json'), JSON.stringify(tiers));
+  result = gate('implement'); assert.equal(result.status, 1);
+  assert.match(JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))).reason, /setup failed/);
   result = gate('verify'); assert.equal(result.status, 1);
   const unavailable = JSON.parse(fs.readFileSync(path.join(out, 'classification/results.json')));
   assert.match(unavailable.baseline.reason, /setup failed/);
@@ -71,7 +84,7 @@ test('tiers isolate and cache baseline and classify full failures without changi
   assert.equal(git('worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1);
   tiers.baselineSetup = ['node', '-e', `require('fs').appendFileSync(${JSON.stringify(path.join(temp, 'setup'))},'s')`];
   write(path.join(shared, 'check-tiers.json'), JSON.stringify(tiers));
-  write(path.join(out, 'provenance.json'), JSON.stringify({ baseline: batch, task: `Batch baseline: ${baseline}` }));
+  write(path.join(out, 'provenance.json'), JSON.stringify({ claimBaseline: batch, task: `Batch baseline: ${baseline}` }));
   result = gate('verify'); assert.equal(result.status, 1);
   const next = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json')));
   assert.equal(next.baseline, batch);
@@ -93,7 +106,7 @@ test('failure classifications use valid same-check baseline evidence and cap iso
   write(path.join(repo, 'suite.cjs'), `const fs=require('fs'); const data=JSON.parse(fs.readFileSync('state.json')); fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify(data)); process.exit(1)`);
   write(path.join(repo, 'one.cjs'), `process.exit(process.argv[2]==='01-suite'?0:1)`);
   git('add', 'state.json', 'suite.cjs', 'one.cjs'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
-  write(path.join(out, 'provenance.json'), JSON.stringify({ baseline: git('rev-parse', 'HEAD') }));
+  write(path.join(out, 'provenance.json'), JSON.stringify({ claimBaseline: git('rev-parse', 'HEAD') }));
   write(path.join(shared, 'checks.json'), '{}'); write(path.join(shared, 'identity.json'), '{"release":"r1"}');
   write(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: { q: 'node -e ""' }, full: { f: 'node suite.cjs' }, singleTest: ['node', 'one.cjs', '{test}'] }));
   write(path.join(repo, 'state.json'), JSON.stringify(ids.map((id) => ({ id, status: 'failed' }))));
@@ -131,7 +144,7 @@ test('quick passes never satisfy a full gate even when commands are identical', 
   git('init', '-q'); fs.writeFileSync(path.join(repo, '.git/info/exclude'), '.archon/\n');
   fs.writeFileSync(path.join(repo, 'check.cjs'), `const fs=require('fs'); fs.appendFileSync(${JSON.stringify(path.join(temp, 'marker'))},'x'); if(process.env.HB_TEST_RESULTS) fs.writeFileSync(process.env.HB_TEST_RESULTS,'[]');`);
   git('add', 'check.cjs'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init');
-  fs.writeFileSync(path.join(out, 'provenance.json'), JSON.stringify({ baseline: git('rev-parse', 'HEAD') }));
+  fs.writeFileSync(path.join(out, 'provenance.json'), JSON.stringify({ claimBaseline: git('rev-parse', 'HEAD') }));
   fs.writeFileSync(path.join(shared, 'checks.json'), '{}'); fs.writeFileSync(path.join(shared, 'identity.json'), '{"release":"r1"}');
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: { t: 'node check.cjs' }, full: { t: 'node check.cjs' }, singleTest: ['node', '{test}'] }));
   const gate = (...args) => run(process.execPath, [gateFile, 'checks', out, ...args]);
@@ -149,6 +162,6 @@ test('quick passes never satisfy a full gate even when commands are identical', 
 test('workflow prompts direct retries to evidence and groom changed expectations', () => {
   const task = fs.readFileSync(path.join(root, 'components/workflows/harness-task/harness-task.yaml'), 'utf8');
   const groom = fs.readFileSync(path.join(root, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
-  for (const word of ['baseline', 'suite-only', 'regression', 'unknown', 'classification/results.json']) assert.ok(task.includes(word), word);
+  for (const word of ['baseline', 'suite-only', 'regression', 'unknown', 'classification/results.json', 'baseline/results.json']) assert.ok(task.includes(word), word);
   assert.match(groom, /Name existing tests whose expectations must change/);
 });

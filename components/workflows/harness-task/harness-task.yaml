@@ -65,7 +65,7 @@ nodes:
 
         Failure evidence: if an earlier try's checks failed, `$ARTIFACTS_DIR/checks.json` lists each check's result. An entry failed when its exitCode is other than 0, null included. Its log is `$ARTIFACTS_DIR/check-<name>.log`, which holds that check's output; that output is not passed to you, so read each failing log in full. An entry is evidence about the current code only when its key is not null and its head is the current HEAD. Otherwise it describes uncommitted content or an earlier commit, so rerun that failing test file or focused check on its own and read its output.
 
-        When present, read `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs. Follow each item’s guidance: investigate baseline failures, shared state for suite-only failures, changed behavior for regressions, and missing or ambiguous evidence for unknown results. A classification never makes a failing gate pass.
+        When present, read `$ARTIFACTS_DIR/baseline/results.json` for unavailable baseline evidence, and `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs. Follow each item’s guidance: investigate baseline failures, shared state for suite-only failures, changed behavior for regressions, and missing or ambiguous evidence for unknown results. A classification never makes a failing gate pass.
 
         You are the bounded implementer for this stage. Design review findings are inputs: resolve each one in your implementation with the simplest correct choice, and record any choice in the commit message. They are not a reason to stop.
 

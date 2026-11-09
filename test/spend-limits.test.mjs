@@ -320,11 +320,13 @@ describe('builds beside runs', { concurrency: true }, () => {
       const named = new Set(WORKFLOWS.flatMap((w) => [...text(claude, w).matchAll(/^ +skills: \[(.*)\]$/gm)].flatMap((m) => m[1].split(',').map((x) => x.trim()))));
       for (const s of named) writeFile(path.join(project, '.claude/skills', s, 'SKILL.md'), `---\nname: ${s}\ndescription: stub\n---\nstub\n`);
       // The test's own Archon home (temp-root) starts with no provider plugins, and `provider add` downloads one. Validation
-      // reads only the provider's install receipt, so the Claude receipt of the pinned Archon version (a repository fixture,
+      // reads only the provider's install receipt, so a version-matched Claude receipt (based on a repository fixture,
       // see test/fixtures/archon/provider-claude/README.md) goes into that home: no network, and the person's home is not read.
       const receipt = path.join(process.env.ARCHON_HOME, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
       fs.mkdirSync(path.dirname(receipt), { recursive: true });
-      fs.copyFileSync(path.join(ROOT, 'test/fixtures/archon/provider-claude/receipt.json'), receipt);
+      const provider = readJson(path.join(ROOT, 'test/fixtures/archon/provider-claude/receipt.json'));
+      provider.descriptor.version = repoArchon.version;
+      writeJson(receipt, provider);
       const validate = (w) => new Promise((resolve) => {
         const child = spawn(archon, ['validate', 'workflows', w, '--cwd', project], { env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, windowsHide: true });
         let output = '';

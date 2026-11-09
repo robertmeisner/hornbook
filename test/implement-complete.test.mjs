@@ -220,7 +220,7 @@ test('built workflow retains completion and repair instructions', async () => {
   assert.match(yaml, /until_bash:.*implement-complete/);
   assert.match(yaml, /implement-complete \"\$ARTIFACTS_DIR\" final 5/);
   assert.match(yaml, /fresh \$ARTIFACTS_DIR\/implement-status.json/);
-  assert.match(yaml, /Implement required behaviour that review reports missing within the task scope and paths, even when it is outside the review diff/);
+  assert.match(yaml, /Implement required behaviour that review reports missing within the task Scope and authorized paths, even when it is outside the review diff/);
   assert.match(yaml, /id: implement-result\s+depends_on: \[implement\]\s+trigger_rule: all_done/);
   assert.match(yaml, /id: verify[^\n]*\n    depends_on: \[implement, implement-result\]/);
   const manifestFile = path.join(project, 'harness.json');
@@ -266,4 +266,51 @@ test('a coordinator block does not run configured checks', () => {
   assert.notEqual(run('final').status, 0);
   assert.equal(fs.existsSync(marker), false);
   config('node -e "process.exit(0)"');
+});
+
+test('the real final gate stops before checks on incomplete source', () => {
+  const yaml = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
+  const body = yaml.split('  - id: final-gate # hb:gate')[1].split('    bash: |\n')[1]
+    .split('\n').map((line) => line.startsWith('      ') ? line.slice(6) : line).join('\n')
+    .replaceAll('{{releaseId}}', 'fixture').replaceAll('{{coreDigest}}', 'fixture').replaceAll('{{implementMaxTries}}', '5');
+  const fixture = fs.mkdtempSync(path.join(TEST_TMP, 'final-gate-'));
+  const marker = path.join(fixture, 'check-ran');
+  fs.writeFileSync(path.join(shared, 'identity.json'), JSON.stringify({ release: 'fixture' }));
+  config('node -e "require(\'fs\').writeFileSync(process.env.DH336_CHECK_MARKER,\'ran\')"');
+  const runBody = (diagnostic, approve = true) => {
+    fs.rmSync(marker, { force: true });
+    fs.rmSync(path.join(fixture, 'checks.json'), { force: true });
+    const file = path.join(fixture, 'implement-diagnostic.json');
+    if (diagnostic === null) fs.rmSync(file, { force: true });
+    else fs.writeFileSync(file, JSON.stringify(diagnostic));
+    const shim = [
+      'node() {',
+      '  shift',
+      '  case "$1" in',
+      '    implement-complete|checks) "$REAL_NODE" "$REAL_GATE" "$@" ;;',
+      '    approved) test "$ALLOW_APPROVAL" = yes ;;',
+      '    *) return 0 ;;',
+      '  esac',
+      '}',
+    ].join('\n');
+    return spawnSync('bash', ['-c', shim + '\n' + body], {
+      cwd: repo, encoding: 'utf8', windowsHide: true,
+      env: { ...process.env, ARTIFACTS_DIR: fixture, REAL_NODE: process.execPath, REAL_GATE: gate,
+        DH336_CHECK_MARKER: marker, ALLOW_APPROVAL: approve ? 'yes' : 'no' },
+    });
+  };
+  try {
+    for (const diagnostic of [{ ok: false, blocked: true, message: 'coordinator: scope' }, { ok: false, message: 'unfinished' }, null]) {
+      const result = runBody(diagnostic);
+      assert.notEqual(result.status, 0);
+      assert.equal(fs.existsSync(marker), false, 'configured check must not run');
+    }
+    assert.equal(runBody({ ok: true }).status, 0);
+    assert.equal(fs.existsSync(marker), true, 'completed source still runs configured checks');
+    assert.notEqual(runBody({ ok: true }, false).status, 0, 'review approval remains required');
+    assert.equal(fs.existsSync(marker), true);
+  } finally {
+    config('node -e "process.exit(0)"');
+    fs.rmSync(fixture, { recursive: true, force: true });
+  }
 });

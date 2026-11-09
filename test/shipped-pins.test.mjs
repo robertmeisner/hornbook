@@ -368,7 +368,7 @@ test('locked upgrade reuses a cached pin and refuses missing or changed pins and
   writeFile(path.join(process.env.HB_HOME, '.dev-harness/tools/archon/1.0.0/archon'), 'cached fixture');
   const original = bytes(dir);
   await assert.rejects(upgrade(dir, { locked: true, only: ['up'] }), /cannot be combined/);
-  const cli = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'upgrade', 'up', '--locked', '--project', dir], { encoding: 'utf8' });
+  const cli = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'upgrade', 'up', '--locked', '--project', dir], { encoding: 'utf8', windowsHide: true });
   assert.notEqual(cli.status, 0);
   assert.match(cli.stderr, /cannot be combined/);
   editHarness(dir, (m) => { m.components.up.source.constraint = '1.1.0'; });

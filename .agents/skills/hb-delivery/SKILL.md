@@ -125,6 +125,21 @@ The following work needs no workflow: reading, answering questions, reporting st
 - Record friction instead of working around it. When a command, gate, workflow or rule gets in your way, record it with `hb task lesson "<text>" --task <id> --as <you>`, which adds a dated line to that task's Implementation Notes without changing its version or stage, or without `--task`, which creates an idea labelled `improvement` for the PO to triage. A workflow node does not write the backlog: it reports the friction in its output, and the coordinator files it. After each run, `hb run` also files a problem seen in two runs itself, with `hb task improvement --as hb:retrospective`, and reports it in the summary's `retrospective` field; `improvement` in `harness.json` sets it (`retrospective`: `off`, `blocked-only` by default, or `always`; `file_to`: `project` by default, `upstream` or `both`).
 - When you need a person's decision, assume they have no context. In about three plain sentences, say what is being done, why it needs them and what each answer would change. Then ask one question, with your recommendation.
 
+## Unsafe commands and safer calls
+
+Try not to run unsafe commands as a rule in harness. Choose the safest call that does the job, so no permission prompt, sandbox refusal or permission judge stops a run or session. An unsafe command can end, delete or rewrite something the agent did not create in this task.
+
+| Kind | Safer call |
+| --- | --- |
+| Ending processes by name, pattern or parent, or a tree from a PID you did not start | End only a process you started, by the PID obtained at its start. If unsure, leave it alone and report. |
+| Git state: worktree prune, removing another worktree, force or deletion pushes, deleting another branch, rewriting published history, hard reset or forced clean in another checkout | Add and remove only your own worktree; never run `git worktree prune`. Push without force or deletion; delete only your own branch with `git branch -d`; add a commit instead of rewriting published history. Before restoring a named file, inspect status and its staged and unstaged diffs and verify every change discarded is yours from this task. If uncertain, leave it untouched and report. |
+| Deleting recursively outside task scratch, or emptying caches or run records | Remove exact files you created one path at a time without recursion. Keep scratch in a folder named `hb-...` directly under the system temporary folder; delete recursively only inside it after verifying it was created for this task. If uncertain, leave it untouched and report. Keep caches and run records unless the owner asks. |
+| Global or machine settings, shell profiles, user-level agent settings, system settings or software installation | Do not change them; say what is needed and ask the person. |
+
+Prefer dedicated read, search and edit tools to shell equivalents. Name exact paths and PIDs, not patterns; keep one risky step per command, since a chain is judged by its riskiest part. Use the host's wait or background facilities instead of sleep chains, and run read-only checks before a write. When a command is refused, use the safer form it names; do not retry or work around it.
+
+Every subagent prompt for a Grill, review, recheck, repair or test run carries these rules: end only processes you started, by PID, never by name, pattern or parent; use git worktree add and remove only for your own folder, never prune; delete only your own temporary folders; do not change global settings. Before controlling a process or run, verify its identity and ownership and use its specific PID or run ID. Never stop or alter another agent's process or run. Clean up owned child processes when appropriate; if ownership is uncertain, leave it alone and report. Ordinary work and test-subagent starts need no global before-and-after inventory of runs; an unavailable global inventory does not block local work.
+
 ## Optimisation log
 
 At least daily and after each batch of acceptances, the coordinator runs `hb runs report`, compares it with the previous period, records each change worth acting on with evidence, proposes and tests adjustments to model sets and effort per step, test selection, parallelism, workflow steps or a new workflow, and measures each against the report before keeping it.

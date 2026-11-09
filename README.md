@@ -164,6 +164,8 @@ hb uninstall
 
 `hb guide` prints the agent guide of the active release: its map of this installation (release, components, workflows, checks, commands and roles), the route for improving the harness, and the recovery steps for a refused gate or a blocked run. Every build also ships that guide as the generated `hb-guide` skill for Claude Code and Codex, so agents load it before they work. `hb guide` exits 1 and names the missing step when no release is active or the release has no guide.
 
+Agents choose safer calls as described in [Unsafe commands](docs/guide.md#unsafe-commands).
+
 If skill discovery omits `hb-guide`, read its installed path relative to the project root: Claude Code uses `.claude/skills/hb-guide/SKILL.md` and Codex uses `.agents/skills/hb-guide/SKILL.md`. A workflow node that cannot read its applicable guide reports the missing path as friction to its coordinator without starting a workflow or silently skipping it.
 
 Every workflow run leaves a branch and a worktree behind. To see what can go, and then remove it:
@@ -172,6 +174,8 @@ Every workflow run leaves a branch and a worktree behind. To see what can go, an
 hb clean          # lists only; it fetches origin and changes nothing else
 hb clean --yes    # removes exactly what the listing shows for removal
 ```
+
+Agents may list candidates but leave removal of others' worktrees and branches to the person.
 
 `hb clean` lists, each with its reason, the merged run branches (`hb/<workflow>-<digits>`) and task branches of DONE tasks, and the worktrees of finished runs that hb has checked, with their sizes. It also lists every run or task branch and run worktree it keeps. It always keeps run records and logs (Archon's artifacts, logs and workflow sources, `.harness/runs.jsonl`, `.harness/last-run-*.log`), open tasks' branches, branches with commits no kept branch holds, and worktrees of unfinished or unchecked runs or with uncommitted changes. Origin branches are removed only when origin is the local remote that `hb init --local-remote` made. A failed run keeps its worktree until `archon workflow abandon <run-id>` finishes it. `--json` gives the same result as JSON, and `--yes` cannot run inside a workflow run. `hb run --check` of a run whose worktree was removed reports the worktree as gone.
 
@@ -227,7 +231,7 @@ Each task also has a size class, S, M, L or XL, from its run-text characters, ac
 
 A task whose front matter has `parent_task_id: <id>` is a child of that task, and a task with children is a parent. Linking or unlinking never changes a task's version. A parent's stage is the earliest stage of its children, so it closes by itself once every child is DONE; its own receipts and `dependencies` are ignored. A parent cannot be claimed (`<id> is a parent task; claim one of its children: <ids>`), `next` skips it, and `hb doctor` counts only leaf tasks, printing the parents as `parents <n>`. `list` shows each parent with its children indented beneath it and `(parent, <done>/<n> children DONE)`; `list --status <stage>` lists leaf tasks only. `groom` applies its work rules to leaf tasks only and adds `parent-link` (a missing parent, a parent loop, a dependency that loops through parent links and is treated as a cycle, a parent's own dependencies, a claim kept from before the split) and `parent-coverage` (each acceptance criterion of a parent that names none of its children). A parent's `status` copy follows its children; when it is out of date on an unchanged file, `hb task save <id>` writes only that copy and prints `saved <id>`. See "Splitting a task" in [docs/guide.md](docs/guide.md).
 
-Reads reuse a fetch of the backlog made in the last 30 seconds: set `HB_FETCH_WINDOW` to change that (`0` fetches every time), or add `--no-fetch` to skip the fetch. Writes always fetch. A backlog fetch or ref update that collides with another git process in the same repository is tried again, up to five times within about two seconds; a workflow gate's fetch of the backlog or of origin's branches is retried the same way. The cache under `.git/hb/cache` may be deleted at any time, for example after a git upgrade.
+Reads reuse a fetch of the backlog made in the last 30 seconds: set `HB_FETCH_WINDOW` to change that (`0` fetches every time), or add `--no-fetch` to skip the fetch. Writes always fetch. A backlog fetch or ref update that collides with another git process in the same repository is tried again, up to five times within about two seconds; a workflow gate's fetch of the backlog or of origin's branches is retried the same way. A person may delete the cache under `.git/hb/cache`, for example after a git upgrade; agents leave caches intact unless the owner asks.
 
 `hb task lesson <text> --task <id>` adds a dated line to that task's Implementation Notes without changing its version or stage; without `--task` it creates an IDEA labelled `improvement`. Use it to record friction instead of working around it. `hb task improvement --title T --body FILE --cause C --run IDS --as A [--judge] [--json]` is how the retrospective files an improvement idea: it creates an IDEA labelled `improvement` whose Description ends with `Cause: C`, and files nothing when an open `improvement` task has the same cause line or title (`{ filed: false, reason: 'duplicate', task }`).
 

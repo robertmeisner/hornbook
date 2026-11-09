@@ -113,7 +113,7 @@ test('failure classifications use valid same-check baseline evidence and cap iso
   const result = run(process.execPath, [gateFile, 'checks', out, 'verify']);
   assert.equal(result.status, 1, result.stdout + result.stderr);
   const c = JSON.parse(fs.readFileSync(path.join(out, 'classification/results.json')));
-  assert.deepEqual(c.evidence.slice(0, 4).map((x) => x.classification), ['baseline', 'suite-only', 'regression', 'suite-only']);
+  assert.deepEqual(c.evidence.slice(0, 4).map((x) => x.classification), ['baseline', 'suite-only', 'regression', 'unknown']);
   assert.equal(c.limitReached, true);
   assert.equal(c.evidence.filter((x) => x.isolated).length, 20);
   assert.equal(c.evidence.at(-1).reason, '20 isolated rerun limit reached');

@@ -1,0 +1,71 @@
+// DH-227: a workflow node whose skill listing omits hb-guide finds the guide from its own checkout, and stops
+// its assignment to report the missing guide when there is none.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test, { before } from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { buildRelease } from '../src/build.mjs';
+import { install } from '../src/project.mjs';
+import { readJson, writeJson } from '../src/util.mjs';
+import { skillsComponent } from './skill-fixtures.mjs';
+
+const repoRoot = path.resolve(import.meta.dirname, '..');
+const components = (c) => path.join(repoRoot, 'components', c);
+const SKILLS = ['ds-blast-radius', 'ds-principles', 'hb-testing', 'ponytail'];
+const SURFACES = ['.claude', '.agents'];
+let project;
+let release;
+
+before(async () => {
+  const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'dh227-'));
+  process.env.HB_HOME = path.join(tmp, 'home');
+  project = path.join(tmp, 'project');
+  writeJson(path.join(project, 'harness.json'), {
+    name: 'fixture', version: '1.0.0', agents: ['claude', 'codex'],
+    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: SKILLS },
+    components: {
+      skills: skillsComponent(path.join(tmp, 'skills')),
+      policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },
+      workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-task'] },
+    },
+  });
+  release = await buildRelease(project);
+  install(project, release.dir);
+});
+
+test('AC1 and AC2: the installed policy names the guide paths, the own-surface rule and the missing-guide stop', () => {
+  const policy = fs.readFileSync(path.join(project, '.archon/workflows/harness/.shared/policy.md'), 'utf8');
+  assert.equal(policy, fs.readFileSync(path.join(release.dir, 'policy.md'), 'utf8'), 'the workflow policy is the built policy');
+  const bullet = policy.split('\n').find((l) => l.startsWith('- Guide: '));
+  assert.match(bullet, /load the `hb-guide` skill/);
+  assert.match(bullet, /Claude Code `\.claude\/skills\/hb-guide\/SKILL\.md`/);
+  assert.match(bullet, /Codex `\.agents\/skills\/hb-guide\/SKILL\.md`/);
+  assert.match(bullet, /surface you run on/);
+  assert.match(bullet, /only your own surface's path applies/i);
+  assert.match(bullet, /does not configure that surface need not have it/i);
+  assert.match(bullet, /cannot find its guide stops its assignment and reports the missing guide to its coordinator, without starting a workflow/i);
+});
+
+test('AC3: the installed workflow reads that policy, and each stated path holds the guide built for this installation', () => {
+  const workflow = fs.readFileSync(path.join(project, '.archon/workflows/harness/harness-task/harness-task.yaml'), 'utf8');
+  assert.ok(workflow.includes('.archon/workflows/harness/.shared/policy.md'), 'the installed workflow node reads the policy file');
+  const built = fs.readFileSync(path.join(release.dir, 'skills/hb-guide/SKILL.md'), 'utf8');
+  const id = readJson(path.join(release.dir, 'release.json')).id;
+  for (const surface of SURFACES) {
+    const file = path.join(project, surface, 'skills/hb-guide/SKILL.md');
+    assert.equal(fs.readFileSync(file, 'utf8'), built, `${surface} holds the generated guide`);
+    assert.ok(built.includes(id), `${surface} guide names this installation`);
+  }
+});
+
+test('AC4: README and docs/guide.md explain the same fallback and missing-guide stop', () => {
+  for (const file of ['README.md', 'docs/guide.md']) {
+    const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+    assert.match(text, /skill discovery omits `hb-guide`, read the installed `SKILL\.md` for the surface you run on/, `${file} gives the fallback`);
+    assert.match(text, /Claude Code uses `\.claude\/skills\/hb-guide\/SKILL\.md`/, `${file} names the Claude path`);
+    assert.match(text, /Codex uses `\.agents\/skills\/hb-guide\/SKILL\.md`/, `${file} names the Codex path`);
+    assert.match(text, /does not configure that surface need not have it/, `${file} does not require an unconfigured surface`);
+    assert.match(text, /workflow node that cannot find its guide stops its assignment and reports the missing guide to its coordinator, without starting a workflow or silently skipping it/, `${file} gives the missing-guide stop`);
+  }
+});

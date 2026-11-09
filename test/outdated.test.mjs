@@ -162,6 +162,7 @@ test('AC 2: a version pin compares stable tags, a commit pin compares the defaul
     unpinned: gitComponent('fake/tagged'),
     unpinnedHead: gitComponent('fake/plain'),
     released: releaseComponent('fake/tagged', '1.0.0'),
+    releasedUnpinned: { kind: 'tool', source: { type: 'github-release', repo: 'fake/plain' }, assets: { 'linux-x64': 'tool.tgz' } },
   });
   const rows = byId(await outdatedReport(p, { env: envOf(store), lookups }));
 
@@ -176,6 +177,7 @@ test('AC 2: a version pin compares stable tags, a commit pin compares the defaul
   assert.deepEqual([rows.unpinned.pin, rows.unpinned.newest, rows.unpinned.state], ['unpinned', '1.1.0', 'unpinned']);
   assert.deepEqual([rows.unpinnedHead.newest, rows.unpinnedHead.state], [headPlain.slice(0, 12), 'unpinned']);
   assert.deepEqual([rows.released.newest, rows.released.state], ['1.1.0', 'newer']);
+  assert.deepEqual([rows.releasedUnpinned.pin, rows.releasedUnpinned.newest, rows.releasedUnpinned.state], ['unpinned', headPlain.slice(0, 12), 'unpinned'], 'an unpinned release source is listed too');
 });
 
 test('AC 3: a GitHub row gets its link; other hosts and local paths keep a row with no link and are not looked up', async () => {
@@ -243,6 +245,11 @@ test('AC 5: host tools show installed and newest values and are never counted in
   const line = doctorOutdated(p, { env: envOf(store) }).line;
   assert.equal(line, 'outdated: no pinned component has a newer release');
   for (const name of HOSTS) assert.equal(line.includes(name), false, line);
+
+  // Nothing newer still exits 0, and the cached row prints as current.
+  const cli = cliRun(store, ['outdated', '--project', p]);
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.ok(cli.stdout.split('\n').some((row) => row.startsWith('up ') && row.includes('current')), cli.stdout);
 });
 
 test('AC 6: hb outdated changes no manifest, .harness file or store file outside cache/outdated', async () => {

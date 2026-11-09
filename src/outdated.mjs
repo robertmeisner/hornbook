@@ -105,8 +105,8 @@ async function pinResult(id, source, lookups) {
     const stable = latestStable(refs, kind === 'range' ? source.constraint : null);
     if (stable) return row(kind, { newest: stable.version, link: `${repo}/releases/tag/${stable.tag}` });
     if (kind === 'range') return row('unknown', { reason: `no stable release matches ${source.constraint}` });
-    // An unpinned git source without a stable tag resolves to HEAD, as hb update would pin it.
-    const head = source.type === 'git' ? String((await lookups.head(url)) ?? '').trim() : '';
+    // An unpinned source without a stable tag resolves to HEAD, as hb update would pin it.
+    const head = String((await lookups.head(url)) ?? '').trim();
     return /^[0-9a-f]{40}$/.test(head)
       ? row('unpinned', { newest: head.slice(0, 12), link: `${repo}/commit/${head}` })
       : row('unknown', { reason: 'no stable tag' });

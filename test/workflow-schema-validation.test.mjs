@@ -51,7 +51,9 @@ test('candidate workflows validate with pinned Archon and all review properties 
   fs.cpSync(path.join(release, 'archon/harness'), workflows, { recursive: true });
   const receipt = path.join(process.env.ARCHON_HOME, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
   fs.mkdirSync(path.dirname(receipt), { recursive: true });
-  fs.copyFileSync(path.join(root, 'test/fixtures/archon/provider-claude/receipt.json'), receipt);
+  const provider = readJson(path.join(root, 'test/fixtures/archon/provider-claude/receipt.json'));
+  provider.descriptor.version = readJson(path.join(root, 'harness.lock.json')).components.archon.version;
+  fs.writeFileSync(receipt, JSON.stringify(provider));
   const task = path.join(workflows, 'harness-task/harness-task.yaml');
   const yaml = fs.readFileSync(task, 'utf8');
   const check = (workflow) => {

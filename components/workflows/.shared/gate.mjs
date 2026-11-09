@@ -494,6 +494,21 @@ function provenance(outDir, runId, workflow, task) {
   let snapshot;
   if (workflow === 'harness-task') {
     try { snapshot = taskCriteria(task); } catch (e) { die(e.message); }
+    const lines = task.split('\n').filter((line) => line.startsWith('Task context:'));
+    if (lines.length) {
+      try {
+        if (lines.length !== 1) throw new Error('ambiguous task context reference');
+        const match = lines[0].match(/^Task context: source (".*") \(SHA-256 ([0-9a-f]{64})\)\./);
+        if (!match) throw new Error('invalid task context reference');
+        const file = JSON.parse(match[1]);
+        if (typeof file !== 'string' || !path.isAbsolute(file)) throw new Error('invalid task context path');
+        const bytes = fs.readFileSync(file);
+        if (sha256(bytes) !== match[2]) throw new Error('task context digest mismatch');
+        const context = JSON.parse(bytes);
+        if (context.id !== snapshot.id || typeof context.version !== 'string' || context.version.slice(0, 12) !== snapshot.version || context.derived?.version !== context.version) throw new Error('task context identity or version mismatch');
+        fs.writeFileSync(path.join(outDir, 'task-context.json'), bytes);
+      } catch (e) { die(`cannot retain task context: ${e.message}`); }
+    }
   }
   const record = {
     ...(snapshot && { criteriaSnapshot: snapshot }),

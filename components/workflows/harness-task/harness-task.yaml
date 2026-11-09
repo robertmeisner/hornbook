@@ -186,6 +186,8 @@ nodes:
 
             The verify step's full results are in $ARTIFACTS_DIR/checks.json and $ARTIFACTS_DIR/check-<name>.log. Run only the checks closest to your change. Do not run the full project checks, because the final gate covers the final commit. When you write or change tests, follow {{skill:hb-testing}}, and run each check closest to your change on its own, one at a time: the test files that cover the files you changed, and any focused check given only those files.
 
+            When present, read `$ARTIFACTS_DIR/classification/results.json` and its baseline and isolated logs; use its guidance to investigate baseline, suite-only, regression and unknown evidence.
+
             Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read `$ARTIFACTS_DIR/plan.md` and the latest file in `$ARTIFACTS_DIR/reviews/`.
 
             {{skill-rules:hb-testing}}

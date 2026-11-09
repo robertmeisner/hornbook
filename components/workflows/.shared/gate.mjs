@@ -81,6 +81,7 @@ let running = null;
 let runningGrace = {};
 const JEV_GRACE = { graceMs: 1000 };
 let stopped = null;
+let baselineWorktree = null;
 // setTimeout fires at once for a delay above this, so a longer limit is re-armed until its deadline (DH-166).
 const TIMER_MAX = 2 ** 31 - 1;
 const exited = (c) => c.exitCode !== null || c.signalCode !== null;
@@ -168,7 +169,14 @@ function runCheck(name, command, env, seconds, options = {}) {
 function stopGate(signal) {
   if (stopped) return;
   stopped = signal;
-  (running ? endTree(running, runningGrace) : Promise.resolve()).then(() => process.exit(128 + os.constants.signals[signal]));
+  (running ? endTree(running, runningGrace) : Promise.resolve()).then(() => {
+    if (baselineWorktree) {
+      const removed = git('worktree', 'remove', '--force', baselineWorktree.worktree);
+      if (removed.status === 0) fs.rmSync(baselineWorktree.temp, { recursive: true, force: true });
+      else console.error(`cannot remove baseline worktree ${baselineWorktree.worktree}`);
+    }
+    process.exit(128 + os.constants.signals[signal]);
+  });
 }
 
 // Installs the stop handlers until the returned function is called.
@@ -206,7 +214,11 @@ async function baselineEvidence(root, tiers, release, seconds, env) {
   const dir = path.resolve(root, 'baseline');
   fs.mkdirSync(dir, { recursive: true });
   let baseline;
-  try { baseline = readJson(path.join(root, 'provenance.json')).baseline; } catch {}
+  try {
+    const provenance = readJson(path.join(root, 'provenance.json'));
+    const claim = typeof provenance.task === 'string' && provenance.task.match(/^Batch baseline: (.*)$/m);
+    baseline = claim ? claim[1] : provenance.baseline;
+  } catch {}
   const key = sha256(JSON.stringify([baseline, tiers, release]));
   const file = path.join(dir, 'results.json');
   try {
@@ -222,6 +234,7 @@ async function baselineEvidence(root, tiers, release, seconds, env) {
     const add = git('worktree', 'add', '--detach', worktree, baseline);
     if (add.status !== 0) throw new Error('cannot create baseline worktree');
     added = true;
+    baselineWorktree = { worktree, temp };
     if (tiers.baselineSetup) {
       const setup = await runCheck('baseline-setup', tiers.baselineSetup, env, seconds, { cwd: worktree });
       record.setup = { exitCode: setup.status, timedOut: setup.timedOut, log: path.join(dir, 'setup.log') };
@@ -243,6 +256,7 @@ async function baselineEvidence(root, tiers, release, seconds, env) {
     if (added) {
       const removed = git('worktree', 'remove', '--force', worktree);
       if (removed.status !== 0) { record.complete = false; record.reason = 'cannot remove baseline worktree'; }
+      else baselineWorktree = null;
     }
     if (!fs.existsSync(worktree)) fs.rmSync(temp, { recursive: true, force: true });
     fs.writeFileSync(file, JSON.stringify(record, null, 2));
@@ -256,7 +270,7 @@ async function classify(root, tiers, baseline, results, seconds, env) {
   const evidence = [];
   const failures = [];
   for (const check of results.filter((x) => x.exitCode !== 0)) {
-    const list = testResults(check.testResults);
+    const list = check.timedOut || check.exitCode === null ? null : testResults(check.testResults);
     const ids = list?.filter((x) => x.status === 'failed') ?? [];
     if (!ids.length) evidence.push({ check: check.name, classification: 'unknown', reason: 'no identifiable failed tests', guidance: 'Inspect the full check log and restore valid test results.' });
     for (const x of ids) failures.push({ check, id: x.id });
@@ -303,6 +317,14 @@ async function checks(outDir, step = null, flag) {
   const file = path.join(outDir, 'checks.json');
   let prev = null;
   try { prev = readJson(file); } catch {}
+  const root = step === 'post-fix' ? path.resolve(outDir, '../..') : outDir;
+  let baseline = null;
+  if (tiers) {
+    let budget = {};
+    try { budget = readJson(`${SHARED}/test-budget.json`); } catch {}
+    const releaseStop = stoppable();
+    try { baseline = await baselineEvidence(root, tiers, release, checkLimit(budget), process.env); } finally { releaseStop(); }
+  }
   if (flag === '--reuse' && key && list.length && Array.isArray(prev) && prev.length === list.length && prev.every((r) => r?.exitCode === 0 && r.key === key)) {
     fs.writeFileSync(file, JSON.stringify(prev.map((r) => ({ ...r, reused: true })), null, 2));
     console.log(`checks key ${key} reused from ${prev[0].step}`);
@@ -321,8 +343,6 @@ async function checks(outDir, step = null, flag) {
   const env = { ...process.env, ...(timed && { NODE_OPTIONS: [process.env.NODE_OPTIONS, flags].filter(Boolean).join(' ') }) };
   const results = [];
   const stopHandlers = stoppable();
-  const root = step === 'post-fix' ? path.resolve(outDir, '../..') : outDir;
-  const baseline = tiers ? await baselineEvidence(root, tiers, release, seconds, env) : null;
   if (baseline?.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
   for (const [name, command] of list) {
     const t = performance.now();
@@ -343,7 +363,11 @@ async function checks(outDir, step = null, flag) {
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
     if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
-    if (testFile) r.testResults = testFile;
+    if (testFile) {
+      r.testResults = testFile;
+      r.testEvidenceAvailable = testResults(testFile) !== null && !res.timedOut && res.status !== null;
+      if (!r.testEvidenceAvailable) console.log(`test evidence unavailable for ${name}: missing, invalid or timed out results`);
+    }
     results.push(r);
     console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${command})`);
     slow(r);

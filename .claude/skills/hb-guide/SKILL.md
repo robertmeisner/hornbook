@@ -9,7 +9,7 @@ The map describes this release; `guide.md` is the full user guide.
 
 ## This release
 
-- Release: `hornbook-0.12.81`.
+- Release: `hornbook-0.12.82`.
 - Lock fingerprint: `847993946439c969d2213547af16883c40e289c3d18ef4838eaf6b3d9644ffca`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 

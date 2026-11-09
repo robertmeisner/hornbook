@@ -29,7 +29,8 @@ const history = [{ from: null, release: 'r1' }, { from: 'r1', release: 'r2' }, {
 
 test('compares each recorded update, including changes in intermediate versions', () => {
   const result = guidanceHistory(a, c, history);
-  assert.equal(result.complete, true);
+  assert.equal(result.complete, false);
+  assert.match(result.note, /unverified.*rebuilt/i);
   assert.deepEqual(result.changes.map(({ from, to }) => [from, to]), [['r1', 'r2'], ['r2', 'r3']]);
   assert.deepEqual(result.changes[0].documents[0].added, ['Read updated guide']);
   assert.deepEqual(result.changes[1].documents[2].added, ['New handoff']);
@@ -54,7 +55,8 @@ test('hb diff emits recorded versioned guidance and retains existing diff data',
   const result = spawnSync(process.execPath, ['bin/hb.mjs', 'diff', a, c, '--json', '--project', project], { encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
   const parsed = JSON.parse(result.stdout);
-  assert.equal(parsed.guidance.complete, true);
+  assert.equal(parsed.guidance.complete, false);
+  assert.equal(parsed.guidance.changes[0].documents[0].verified, false);
   assert.equal(parsed.guidance.changes.length, 2);
   assert.equal(parsed.policy, 'unchanged');
 });
@@ -64,4 +66,20 @@ test('missing release directory gives a useful fallback', () => {
   const result = spawnSync(process.execPath, ['bin/hb.mjs', 'diff', a, path.join(store, 'missing')], { encoding: 'utf8', windowsHide: true });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /release history unavailable.*current hb guide/i);
+});
+
+
+test('a replaced old guide with unchanged release metadata is not attributed as proven history', () => {
+  const file = path.join(a, files[0]);
+  const meta = fs.readFileSync(path.join(a, 'release.json'), 'utf8');
+  fs.writeFileSync(file, 'Later rebuilt guidance\n');
+  try {
+    const result = guidanceHistory(a, c, history);
+    assert.equal(fs.readFileSync(path.join(a, 'release.json'), 'utf8'), meta);
+    assert.equal(result.complete, false);
+    assert.equal(result.changes[0].documents[0].verified, false);
+    assert.match(result.note, /not proven release-time changes/i);
+  } finally {
+    fs.writeFileSync(file, 'Read old guide\n');
+  }
 });

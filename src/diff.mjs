@@ -58,13 +58,12 @@ export function guidanceHistory(a, b, history = []) {
       const lines = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n').split('\n').filter(Boolean);
       const before = lines(oldFile), after = lines(newFile);
       const delta = changedLines(before, after);
-      return delta ? { file, available: true, ...delta } : { file, available: false, reason: 'guidance too large for a bounded comparison' };
+      return delta ? { file, available: true, verified: false, ...delta } : { file, available: false, reason: 'guidance too large for a bounded comparison' };
     });
     changes.push({ from: current, to: next, documents });
     current = next;
     if (current === last) {
-      const complete = changes.every((c) => c.documents.every((d) => d.available));
-      return { complete, changes, note: complete ? 'Recorded text changes only; other behavior may change. Inspect context in release documents.' : 'Some release guidance is missing; history incomplete. Read the current guide and available history.' };
+      return { complete: false, changes, note: 'History is incomplete: stored guidance copies are unverified and may have been rebuilt after their release. Differences are observations of current copies, not proven release-time changes. Read the current guide and available release evidence.' };
     }
   }
   return unavailable(changes, 'Target release missing from activation history; read the current guide and available history.');
@@ -95,7 +94,7 @@ export function printDiff(diff) {
   for (const change of diff.guidance.changes) {
     console.log('  ' + change.from + ' -> ' + change.to + ':');
     for (const doc of change.documents) {
-      console.log('    ' + doc.file + ': ' + (doc.available ? 'recorded changes' : 'unavailable'));
+      console.log('    ' + doc.file + ': ' + (doc.available ? 'unverified stored-copy comparison' : 'unavailable'));
       if (doc.available) {
         for (const line of doc.removed) console.log('      - ' + line);
         for (const line of doc.added) console.log('      + ' + line);

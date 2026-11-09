@@ -18,7 +18,11 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-4 | 4 | groom, adjudicate | 12m | 2.93M | 2.43M | 0.50M | 24k | – |
 | DH-5 | 2 | groom, adjudicate | 5m | 1.22M | 1.01M | 0.21M | 9k | – |
 <<<<<<< Updated upstream
+<<<<<<< Updated upstream
 | DH-10 | 25 | groom, adjudicate, task | 1h 42m | 19.57M | 16.81M | 2.76M | 131k | – |
+=======
+| DH-10 | 22 | groom, adjudicate, task | 1h 36m | 18.34M | 15.78M | 2.56M | 119k | – |
+>>>>>>> Stashed changes
 =======
 | DH-10 | 22 | groom, adjudicate, task | 1h 36m | 18.34M | 15.78M | 2.56M | 119k | – |
 >>>>>>> Stashed changes
@@ -27,7 +31,11 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-13 | 2 | groom, adjudicate | 4m | 1.08M | 0.91M | 0.17M | 7k | – |
 | DH-15 | 4 | groom, adjudicate | 11m | 2.15M | 1.81M | 0.35M | 18k | – |
 <<<<<<< Updated upstream
+<<<<<<< Updated upstream
 | DH-25 | 29 | groom, adjudicate, task | 3h 44m | 42.26M | 39.26M | 3.00M | 151k | – |
+=======
+| DH-25 | 12 | groom, adjudicate, task | 2h 01m | 19.34M | 18.27M | 1.07M | 75k | – |
+>>>>>>> Stashed changes
 =======
 | DH-25 | 12 | groom, adjudicate, task | 2h 01m | 19.34M | 18.27M | 1.07M | 75k | – |
 >>>>>>> Stashed changes
@@ -86,6 +94,9 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 =======
 | DH-176 | 1 | groom | 2m | 0.45M | 0.40M | 0.05M | 4k | – |
 | DH-181 | 16 | task, adjudicate | 2h 20m | 28.07M | 25.56M | 2.51M | 109k | – |
+<<<<<<< Updated upstream
+>>>>>>> Stashed changes
+=======
 >>>>>>> Stashed changes
 | DH-184 | 2 | groom, adjudicate | 5m | 0.98M | 0.80M | 0.18M | 9k | – |
 | DH-186 | 2 | groom, adjudicate | 5m | 1.11M | 0.93M | 0.18M | 8k | – |
@@ -119,7 +130,11 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-216 | 4 | groom, adjudicate | 14m | 3.23M | 2.71M | 0.52M | 31k | – |
 | DH-217 | 2 | groom, adjudicate | 3m | 0.96M | 0.78M | 0.18M | 6k | – |
 <<<<<<< Updated upstream
+<<<<<<< Updated upstream
 | DH-218 | 18 | groom, adjudicate, task | 1h 49m | 15.24M | 13.64M | 1.59M | 65k | – |
+=======
+| DH-218 | 13 | groom, adjudicate, task | 1h 10m | 10.34M | 9.33M | 1.01M | 44k | – |
+>>>>>>> Stashed changes
 =======
 | DH-218 | 13 | groom, adjudicate, task | 1h 10m | 10.34M | 9.33M | 1.01M | 44k | – |
 >>>>>>> Stashed changes
@@ -129,7 +144,11 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-222 | 4 | groom, adjudicate | 8m | 2.28M | 1.91M | 0.37M | 19k | – |
 | DH-223 | 9 | groom, adjudicate, task | 37m | 13.75M | 12.52M | 1.23M | 58k | – |
 <<<<<<< Updated upstream
+<<<<<<< Updated upstream
 | DH-224 | 15 | groom, adjudicate, task | 1h 30m | 26.57M | 25.20M | 1.37M | 82k | – |
+=======
+| DH-224 | 13 | groom, adjudicate, task | 1h 26m | 25.45M | 24.24M | 1.21M | 76k | – |
+>>>>>>> Stashed changes
 =======
 | DH-224 | 13 | groom, adjudicate, task | 1h 26m | 25.45M | 24.24M | 1.21M | 76k | – |
 >>>>>>> Stashed changes
@@ -165,6 +184,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-254 | 3 | groom, adjudicate | 9m | 1.32M | 1.10M | 0.22M | 9k | – |
 | DH-255 | 3 | groom, adjudicate | 8m | 2.26M | 1.95M | 0.31M | 14k | – |
 | DH-256 | 2 | groom, adjudicate | 4m | 0.83M | 0.70M | 0.13M | 7k | – |
+<<<<<<< Updated upstream
 <<<<<<< Updated upstream
 | DH-257 | 1 | groom | 2m | 0.53M | 0.46M | 0.08M | 3k | – |
 | DH-258 | 10 | groom, adjudicate | 19m | 5.51M | 4.69M | 0.82M | 32k | – |
@@ -219,10 +239,15 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | (no task) | 31 | selftest | 1h 19m | – | – | – | – | – |
 | **Total** | 937 | selftest, task, adjudicate, groom, integrate | 90h 42m | 1192.52M | 1089.31M | 103.22M | 5445k | $244.83 |
 =======
+=======
+>>>>>>> Stashed changes
 | DH-258 | 6 | groom, adjudicate | 13m | 3.97M | 3.39M | 0.58M | 23k | – |
 | DH-260 | 2 | groom, adjudicate | 4m | 1.02M | 0.87M | 0.15M | 8k | – |
 | (no task) | 15 | selftest | 43m | – | – | – | – | – |
 | **Total** | 622 | selftest, task, adjudicate, groom | 65h 09m | 783.18M | 712.36M | 70.82M | 3825k | $244.83 |
+<<<<<<< Updated upstream
+>>>>>>> Stashed changes
+=======
 >>>>>>> Stashed changes
 
 ## Size per task
@@ -974,6 +999,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | 5005f1fd | 2026-11-08 12:26 | harness-selftest | (no task) | completed | 2m | – | – | – | – | – |
 | c1161c15 | 2026-11-08 12:29 | harness-task | DH-25 | failed | 3m | 1.14M | 1.01M | 0.13M | 5k | – |
 <<<<<<< Updated upstream
+<<<<<<< Updated upstream
 | 57de7271 | 2026-11-08 12:30 | harness-task | DH-214 | completed | 8m | 2.18M | 1.96M | 0.22M | 7k | – |
 | 4af9db94 | 2026-11-08 12:30 | harness-task | DH-218 | completed | 6m | 1.00M | 0.91M | 0.09M | 5k | – |
 | c54048fa | 2026-11-08 12:31 | harness-task | DH-224 | failed | 3m | 0.89M | 0.79M | 0.10M | 4k | – |
@@ -1295,11 +1321,16 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | b07d1f86 | 2026-11-09 04:03 | harness-groom | DH-325 | completed | 3m | 1.19M | 1.02M | 0.17M | 6k | – |
 | f4199cba | 2026-11-09 04:08 | harness-adjudicate | DH-325 | completed | 1m | 0.15M | 0.13M | 0.03M | 1k | – |
 =======
+=======
+>>>>>>> Stashed changes
 | 4af9db94 | 2026-11-08 12:30 | harness-task | DH-218 | completed | 6m | 1.00M | 0.91M | 0.09M | 5k | – |
 | c54048fa | 2026-11-08 12:31 | harness-task | DH-224 | failed | 3m | 0.89M | 0.79M | 0.10M | 4k | – |
 | f989075f | 2026-11-08 12:34 | harness-groom | DH-258 | completed | 2m | 0.86M | 0.74M | 0.13M | 5k | – |
 | e1d6c556 | 2026-11-08 12:34 | harness-groom | DH-10 | completed | 2m | 0.89M | 0.75M | 0.15M | 5k | – |
 | 73a7bf69 | 2026-11-08 12:34 | harness-task | DH-181 | failed | 3m | 1.64M | 1.52M | 0.12M | 6k | – |
+<<<<<<< Updated upstream
+>>>>>>> Stashed changes
+=======
 >>>>>>> Stashed changes
 
 <!-- hb:costs:end -->

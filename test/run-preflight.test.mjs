@@ -185,6 +185,7 @@ test('matching releases pass with the task message, the task branch as base and 
   const { message, base, integration } = stale(fx.project);
   assert.equal(base, BRANCH);
   assert.equal(integration, 'main');
+  assert.match(message, /\nClaim baseline: [0-9a-f]{40}$/);
   assert.match(message, new RegExp(`^Backlog task ${ID} \\(version f{12}\\): Stub task`));
   // The review range line follows the batch baseline line and names the integration branch.
   assert.match(message, /\nBatch baseline: [0-9a-f]{40}\nReview range: origin\/main\.\.\.HEAD\n/);

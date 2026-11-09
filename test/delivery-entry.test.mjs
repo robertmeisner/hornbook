@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { deliver } from '../src/deliver.mjs';
+import { endTree } from '../components/backlog/lib/process-tree.mjs';
 
 function fixture({ stage = 'IMPLEMENTING', claim = 'codex:worker', coordinator = 'codex:worker', journals = [], active = [], sourceOutcome = 'pushed', sourceVerdict = 'passed', finalStage = 'ACCEPTANCE' } = {}) {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-'));
@@ -141,7 +142,16 @@ test('separate processes cannot launch the same delivery concurrently', async ()
     });
     process.send({ event: 'result', result }, () => process.disconnect());
   `);
-  const start = () => fork(worker, [project], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
+  const children = [];
+  const start = () => {
+    const child = fork(worker, [project], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true });
+    const exited = new Promise((resolve) => {
+      child.once('exit', resolve);
+      child.once('error', resolve);
+    });
+    children.push({ child, exited });
+    return child;
+  };
   const receive = (child) => new Promise((resolve, reject) => {
     child.once('message', resolve);
     child.once('error', reject);
@@ -159,8 +169,11 @@ test('separate processes cannot launch the same delivery concurrently', async ()
     const ended = receive(first);
     first.send('continue');
     assert.equal((await ended).result.outcome, 'blocked');
+    await Promise.all(children.map(({ exited }) => exited));
   } finally {
-    if (first.connected) first.kill();
-    if (second?.connected) second.kill();
+    await Promise.all(children.map(async ({ child, exited }) => {
+      if (child.exitCode === null && child.signalCode === null) await endTree(child, { graceMs: 0 });
+      await exited;
+    }));
   }
 });

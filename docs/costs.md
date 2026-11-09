@@ -207,8 +207,8 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-342 | 1 | task | 19m | 6.45M | 6.32M | 0.13M | 15k | – |
 | DH-343 | 1 | integrate | 0m | – | – | – | – | – |
 | DH-344 | 1 | integrate | 0m | – | – | – | – | – |
-| (no task) | 42 | selftest | 1h 48m | – | – | – | – | – |
-| **Total** | 1005 | selftest, task, adjudicate, groom, integrate | 98h 53m | 1258.57M | 1151.56M | 107.01M | 5670k | $244.83 |
+| (no task) | 45 | selftest | 1h 56m | – | – | – | – | – |
+| **Total** | 1008 | selftest, task, adjudicate, groom, integrate | 99h 01m | 1258.57M | 1151.56M | 107.01M | 5670k | $244.83 |
 
 ## Size per task
 
@@ -1364,6 +1364,9 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | 4d026afe | 2026-11-09 17:35 | harness-integrate | DH-344 | completed | 0m | – | – | – | – | – |
 | c4f899d0 | 2026-11-09 17:56 | harness-selftest | (no task) | completed | 2m | – | – | – | – | – |
 | b7beccbd | 2026-11-09 18:14 | harness-integrate | DH-178 | completed | 0m | – | – | – | – | – |
+| 0b8d265a | 2026-11-09 18:26 | harness-selftest | (no task) | completed | 4m | – | – | – | – | – |
+| e7b1505c | 2026-11-09 18:27 | harness-selftest | (no task) | failed | 0m | – | – | – | – | – |
+| a5706d36 | 2026-11-09 18:28 | harness-selftest | (no task) | failed | 4m | – | – | – | – | – |
 
 <!-- hb:costs:end -->
 
@@ -1502,3 +1505,13 @@ Kept by hand: keep this section when the run-cost tables above are regenerated.
 - 2026-11-05, about 18:40 UTC: the DeepSeek balance ran out (US$0.02, then −0.03), and every DeepSeek step failed with "402 Insufficient Balance". DeepSeek had run every step since about 12:40 UTC, roughly 45 runs, for about US$10 in total. Robert asked to switch back to the `mix` set (Codex gpt-6.1-sol for review, design review, grills and adjudication proposals; Claude Opus for the rest) in release 0.12.21. `"modelSet": "deepseek-only"` switches back once the balance is topped up.
 - 2026-11-06, about 00:20 local (UTC+1): dev-harness switched from `mix` (Opus writes at high, Codex gpt-6.1-sol checks) to Haiku writes, Codex gpt-6.1-terra checks, on Robert's request: Claude `haiku` at max effort for plan, implement, fix, groom draft and synthesize; `gpt-6.1-terra` at xhigh for design review, review, both grills and adjudication proposals. Set in the project's `workflow-models.yaml` with `archon.effort: max` and `modelSet: null` in release 0.12.24, until DH-115 ships the named set `haiku-writes-terra-checks`. Runs started before 0.12.24 (DH-25, DH-32, DH-43 builds; DH-121 groom) finish on `mix`.
 - 2026-11-06, about 03:00 local: the 0.12.24 switch set harness.json archon.effort to max so the implement loop would run Haiku at max; that broke two tests that resolve model sets against this repository's harness.json (deepseek.test.mjs, model-sets.test.mjs), so the integration branch was red from 0.12.24 to 0.12.25. Release 0.12.26 restores archon.effort high and gives every non-loop Haiku step (plan, fix, groom draft, synthesize) max in workflow-models.yaml; implement runs Haiku at high until DH-115 adds a set-level default effort.
+
+## DH-178 isolated runtime qualification, 2026-11-09
+
+This explicit operator canary used a separate Archon home and is outside the generated totals above. Raw evidence is retained in the DH-178 qualification packet; it is not a harness-task build.
+
+| Run | Wall time | Input, all | Cached | Non-cached | Output | USD |
+|---|---|---|---|---|---|---|
+| 28666f7c-6065-4706-ab84-79fabc8b2fd6 | 12.016 s | 13,245 | 0 | 13,245 | 16 | unknown |
+
+The actual Codex execution records requested model `gpt-6.1-terra`, effort `high` and structured result `approve`; the provider does not report the resolved model or USD. The preceding operator registration and PATH refusals are retained separately and are not successful model calls. Offline fake-CLI loop/preflight checks and model-free safe-directory runs are separate evidence. Release validation also exercised the previously authorized Claude plugin/session load; that path supplies no measured model usage.

@@ -983,6 +983,7 @@ async function saveSynthesis(outDir, raw) {
   writeJson(path.join(outDir, 'rounds', String(round.n), 'synthesis.json'), data);
   const material = data.findings.filter((f) => MATERIAL.has(f.severity)).length;
   console.log(`round ${round.n}: ${material} material finding(s)`);
+  console.log(`save-synthesis round ${round.n} sha256 ${hash32(path.join(outDir, 'rounds', String(round.n), 'synthesis.json'))}`);
 }
 
 // Quiet exit code for until_bash: the latest round's reviewers and synthesis left nothing material,

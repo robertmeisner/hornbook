@@ -866,7 +866,7 @@ Grooming proposes a parent and complete inline-list child drafts when criteria o
 
 ### Trial driver
 
-`node src/trial.mjs --candidate <release-dir> --source <candidate-source-dir> --scenarios all --arms claude,codex --output <artifact-dir> --max-usd <amount> --max-turns <n>` validates the selected scenarios, arms and positive limits, then refuses live launches. Scenario and arm lists may be comma-separated subsets. A comparison requires all five scenarios and both arms. The offline simulator records redacted partial evidence and flags incomplete accounting; simulated limits do not establish a hard limit on live descendants. Live coverage and spending remain pending independent enforcement and owner approval.
+`node src/trial.mjs --candidate <release-dir> --source <candidate-source-dir> --scenarios all --arms claude,codex --output <artifact-dir> --max-usd <amount> --max-turns <n>` validates the selected scenarios, arms and positive limits, then refuses live launches. Scenario and arm lists may be comma-separated subsets. A comparison requires all five scenarios and both arms. The offline simulator records redacted partial evidence and flags incomplete accounting; simulated limits do not establish a hard limit on live descendants. Live coverage and spending remain pending independent enforcement and owner approval. A fixture without `tasks.json` is refused with an error naming the missing file, and the partial sandbox root is removed.
 
 Offline stubs use declarative observations; executable callbacks are refused.
 

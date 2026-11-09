@@ -6,6 +6,43 @@ import { execFileSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
 import { setupSandbox, cleanupSandbox } from '../src/trial-sandbox.mjs';
 
+// A complete offline project: local policy and backlog components and no remote pins, so a build never reaches the network.
+async function offlineProject(dir, { checks } = {}) {
+  await fs.mkdir(dir, { recursive: true });
+  await fs.cp(path.resolve('components/policy'), path.join(dir, 'policy'), { recursive: true });
+  await fs.cp(path.resolve('components/backlog'), path.join(dir, 'backlog-component'), { recursive: true });
+  await fs.writeFile(path.join(dir, 'harness.json'), JSON.stringify({
+    extends: 'hb:default', name: 'shop', version: '1.0.0', agents: ['claude', 'codex'], ...(checks && { checks }),
+    components: {
+      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null, 'read-guard': null, delivery: null, workflows: null,
+      policy: { kind: 'policy', source: { type: 'local', path: 'policy' } },
+      backlog: { kind: 'backlog', source: { type: 'local', path: 'backlog-component' } },
+    },
+  }));
+}
+
+// An external candidate: a checkout with an offline manifest, built and copied out of .harness/build.
+async function externalCandidate(inputs, { checks } = {}) {
+  const source = path.join(inputs, 'source');
+  // Only what a build reads from the builder checkout; a full checkout of this repository takes seconds.
+  execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', path.resolve('.'), source], { stdio: 'pipe', windowsHide: true });
+  execFileSync('git', ['sparse-checkout', 'set', 'src', 'bin', 'profiles', 'docs', 'components/backlog'], { cwd: source, stdio: 'pipe', windowsHide: true });
+  execFileSync('git', ['checkout', '--quiet'], { cwd: source, stdio: 'pipe', windowsHide: true });
+  // A dirty builder has no revision in its identity; reproduce the running source in the clone.
+  await fs.cp(path.resolve('src'), path.join(source, 'src'), { recursive: true });
+  await offlineProject(source, { checks });
+  const script = "import { buildRelease } from './src/build.mjs'; await buildRelease(process.cwd())";
+  execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: source, env: process.env, stdio: 'pipe', windowsHide: true });
+  const candidate = path.join(inputs, 'external-release');
+  await fs.cp(path.join(source, '.harness/build/shop-1.0.0'), candidate, { recursive: true });
+  return { source, candidate };
+}
+
+function taskJson(project, env, ...args) {
+  return JSON.parse(execFileSync(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...args, '--json'], { cwd: project, env, encoding: 'utf8', windowsHide: true }));
+}
+
+
 test('setup fails closed and removes its partial root', async () => {
   const tempRoot = await fs.mkdtemp(path.join(TEST_TMP, 'sandboxes-'));
   await assert.rejects(setupSandbox({ candidate: tempRoot, source: tempRoot, fixture: tempRoot, scenario: 'deliver', arm: 'codex', tempRoot }), /cannot read candidate release and lock/);
@@ -90,55 +127,61 @@ test('setup refuses a candidate without its original project manifest', async ()
   assert.deepEqual(await fs.readdir(inputs), ['release']);
 });
 
-test('external candidate uses the matching builder checkout manifest and lock', async () => {
+test('external candidate uses the matching source manifest and lock', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'external-'));
-  const source = path.join(inputs, 'source');
-  execFileSync('git', ['clone', '--quiet', '--shared', path.resolve('.'), source], { stdio: 'pipe', windowsHide: true });
-  // A dirty builder has no revision in its identity; reproduce the running source in the clone.
-  await fs.cp(path.resolve('src'), path.join(source, 'src'), { recursive: true });
-  await fs.mkdir(path.join(source, 'trial-policy'));
-  await fs.writeFile(path.join(source, 'trial-policy', 'policy.md'), 'trial policy\n');
-  await fs.writeFile(path.join(source, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', checks: { first: 'one', second: 'two' }, components: { policy: { kind: 'policy', source: { type: 'local', path: 'trial-policy' } } } }));
-  await fs.rm(path.join(source, 'harness.lock.json'), { force: true });
-  const script = "import { buildRelease } from './src/build.mjs'; await buildRelease(process.cwd())";
-  execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: source, env: process.env, stdio: 'pipe', windowsHide: true });
-  const candidate = path.join(inputs, 'external-release');
-  await fs.cp(path.join(source, '.harness/build/shop-1.0.0'), candidate, { recursive: true });
-  const fixture = path.join(inputs, 'fixture');
-  await fs.mkdir(fixture);
-  await fs.writeFile(path.join(fixture, 'scenarios.json'), JSON.stringify({ version: 3, scenarios: [{ id: 'deliver', actors: { codex: 'codex:shop-arm' } }] }));
-  await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /candidate rebuild, derivation and ledger seeding are not implemented/);
+  const { source, candidate } = await externalCandidate(inputs, { checks: { first: 'one', second: 'two' } });
+  const fixture = path.resolve('fixtures/shop-api');
+  const args = () => ({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs });
+
+  // Equivalent manifest keys in another order still permit setup.
+  const manifestFile = path.join(source, 'harness.json');
+  const manifest = JSON.parse(await fs.readFile(manifestFile, 'utf8'));
+  const reordered = Object.fromEntries(Object.entries(manifest).reverse()
+    .map(([key, value]) => [key, key === 'checks' ? { second: value.second, first: value.first } : value]));
+  await fs.writeFile(manifestFile, JSON.stringify(reordered));
+
+  const sandbox = await setupSandbox(args());
+  try {
+    assert.notEqual(sandbox.parent.id, sandbox.derived.id);
+    assert.equal(sandbox.parent.id, 'shop-1.0.0');
+    assert.equal(sandbox.derived.id, 'shop-trial-1.0.0');
+    assert.ok(sandbox.parent.content && sandbox.parent.builder?.version);
+    assert.ok(sandbox.derived.content && sandbox.derived.builder?.version);
+    assert.equal((await fs.stat(sandbox.project)).isDirectory(), true);
+    assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/harness/planted-gate/planted-gate.yaml'), 'utf8'), /^provider: codex$/m);
+    assert.equal(taskJson(sandbox.project, sandbox.env, 'status', 'SHOP-1').stage, 'READY');
+    for (const key of ['HOME', 'HB_HOME', 'ARCHON_HOME']) assert.ok(sandbox.env[key].startsWith(sandbox.root + path.sep));
+  } finally { await cleanupSandbox(sandbox); }
+  await assert.rejects(fs.access(sandbox.root), { code: 'ENOENT' });
+
   const guideFile = path.join(candidate, 'skills/hb-guide/guide.md');
   const originalGuide = await fs.readFile(guideFile);
   await fs.writeFile(guideFile, 'changed guide content');
-  await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /scratch rebuild metadata or lock mismatch/);
+  await assert.rejects(setupSandbox(args()), /scratch rebuild metadata or lock mismatch/);
   await fs.writeFile(guideFile, originalGuide);
   const extraGuide = path.join(candidate, 'skills/hb-guide/extra.md');
   await fs.writeFile(extraGuide, 'extra guide content');
-  await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /scratch rebuild metadata or lock mismatch/);
+  await assert.rejects(setupSandbox(args()), /scratch rebuild metadata or lock mismatch/);
   await fs.rm(extraGuide);
   await fs.rm(guideFile);
-  await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /scratch rebuild metadata or lock mismatch/);
+  await assert.rejects(setupSandbox(args()), /scratch rebuild metadata or lock mismatch/);
   await fs.writeFile(guideFile, originalGuide);
   const releaseFile = path.join(candidate, 'release.json');
   const release = JSON.parse(await fs.readFile(releaseFile, 'utf8'));
   release.tools.unhashed = { bin: 'changed' };
   await fs.writeFile(releaseFile, JSON.stringify(release));
-  await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /scratch rebuild metadata or lock mismatch/);
+  await assert.rejects(setupSandbox(args()), /scratch rebuild metadata or lock mismatch/);
   delete release.tools.unhashed;
   await fs.writeFile(releaseFile, JSON.stringify(release));
-  const manifestFile = path.join(source, 'harness.json');
-  const manifest = JSON.parse(await fs.readFile(manifestFile, 'utf8'));
-  await fs.writeFile(manifestFile, JSON.stringify({ ...manifest, checks: { second: 'two', first: 'one' } }));
-  await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /candidate rebuild, derivation and ledger seeding are not implemented/);
-  await fs.writeFile(manifestFile, JSON.stringify({ ...manifest, checks: { trial: 'false' } }));
-  await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /scratch rebuild metadata or lock mismatch/);
-  await fs.writeFile(manifestFile, JSON.stringify(manifest));
+  await fs.writeFile(manifestFile, JSON.stringify({ ...reordered, checks: { ...reordered.checks, first: 'changed' } }));
+  await assert.rejects(setupSandbox(args()), /scratch rebuild metadata or lock mismatch/);
+  await fs.writeFile(manifestFile, JSON.stringify(reordered));
   const lockFile = path.join(source, 'harness.lock.json');
   const lock = JSON.parse(await fs.readFile(lockFile, 'utf8'));
   lock.name = 'different';
   await fs.writeFile(lockFile, JSON.stringify(lock));
-  await assert.rejects(setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /source checkout lock mismatch/);
+  await assert.rejects(setupSandbox(args()), /source checkout lock mismatch/);
+  assert.deepEqual((await fs.readdir(inputs)).sort(), ['external-release', 'source']);
 });
 
 test('setup rejects a changed inherited local component', async () => {
@@ -311,22 +354,47 @@ test('setup refuses an inherited remote base without a release tag', async () =>
   assert.deepEqual(await fs.readdir(inputs), ['project']);
 });
 
-test('scratch rebuild resolves an absolute inherited manifest within its isolated root', async () => {
+test('absolute inherited manifest is rebuilt within the isolated sandbox', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'absolute-layer-'));
   const base = path.join(inputs, 'base');
   const project = path.join(inputs, 'project');
-  const fixture = path.join(inputs, 'fixture');
-  await fs.mkdir(path.join(base, 'policy'), { recursive: true });
+  await offlineProject(base);
   await fs.mkdir(project);
-  await fs.mkdir(fixture);
-  await fs.writeFile(path.join(base, 'policy', 'policy.md'), 'trial policy\n');
-  await fs.writeFile(path.join(base, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', components: { policy: { kind: 'policy', source: { type: 'local', path: 'policy' } } } }));
   await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({ extends: base }));
-  await fs.writeFile(path.join(fixture, 'scenarios.json'), JSON.stringify({ version: 3, scenarios: [{ id: 'deliver', actors: { codex: 'codex:shop-arm' } }] }));
   const { buildRelease } = await import('../src/build.mjs');
   const candidate = (await buildRelease(project)).dir;
-  await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /candidate rebuild, derivation and ledger seeding are not implemented/);
-  assert.deepEqual((await fs.readdir(inputs)).sort(), ['base', 'fixture', 'project']);
+  const sandbox = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'deliver', arm: 'codex', tempRoot: inputs });
+  try {
+    assert.notEqual(sandbox.parent.id, sandbox.derived.id);
+    // The derived project's manifest chain, including the inherited layer, resolves inside the isolated root.
+    const derivedManifest = JSON.parse(await fs.readFile(path.join(sandbox.project, 'harness.json'), 'utf8'));
+    assert.ok(derivedManifest.extends.startsWith(sandbox.root + path.sep));
+    const parentManifest = JSON.parse(await fs.readFile(derivedManifest.extends, 'utf8'));
+    assert.ok(!path.isAbsolute(parentManifest.extends));
+    const inherited = path.resolve(path.dirname(derivedManifest.extends), parentManifest.extends);
+    assert.ok(inherited.startsWith(sandbox.root + path.sep));
+    assert.equal(JSON.parse(await fs.readFile(inherited, 'utf8')).name, 'shop');
+    const { loadManifest } = await import('../src/manifest.mjs');
+    const policy = loadManifest(sandbox.project).components.policy.source;
+    assert.ok(path.resolve(policy.baseDir, policy.path).startsWith(sandbox.root + path.sep));
+    assert.equal(taskJson(sandbox.project, sandbox.env, 'status', 'SHOP-1').stage, 'READY');
+  } finally { await cleanupSandbox(sandbox); }
+  await assert.rejects(fs.access(sandbox.root), { code: 'ENOENT' });
+  assert.deepEqual((await fs.readdir(inputs)).sort(), ['base', 'project']);
+});
+
+test('setup reports a missing fixture tasks.json and removes its partial root', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'missing-tasks-'));
+  const { source, candidate } = await externalCandidate(inputs);
+  const fixture = path.join(inputs, 'fixture');
+  await fs.cp(path.resolve('fixtures/shop-api'), fixture, { recursive: true });
+  const missing = path.join(fixture, 'tasks.json');
+  await fs.rm(missing);
+  await assert.rejects(
+    setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }),
+    error => error.message.includes(missing) && /tasks\.json/.test(error.message),
+  );
+  assert.deepEqual((await fs.readdir(inputs)).sort(), ['external-release', 'fixture', 'source']);
 });
 
 test('setup creates and seeds a disposable trial project', async () => {

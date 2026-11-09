@@ -447,15 +447,67 @@ test('a live holder keeps its claim however old the claim is: a holder still in 
   assert.equal(fs.existsSync(claimFor(p, 2)), false);
 });
 
+test('Linux live claim stays busy when wall-derived start text changes', { skip: process.platform !== 'linux' }, () => {
+  const p = project();
+  twoRuns(p);
+  const stat = fs.readFileSync(`/proc/${process.ppid}/stat`, 'utf8');
+  const ticks = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+  const boot = fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+  const identity = `linux:${boot}:${ticks}`;
+  const claim = holdClaim(p, 1, JSON.stringify({ pid: process.ppid, start: 'changed wall text', identity }));
+  const task = runner();
+  assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, runTask: task }).busy, ['final-gate-failed']);
+  assert.equal(task.calls.length, 0);
+  assert.equal(fs.existsSync(claimFor(p, 2)), false);
+  assert.equal(JSON.parse(fs.readFileSync(claim, 'utf8')).identity, identity);
+});
+
+test('Linux legacy or unreadable live identity remains busy', { skip: process.platform !== 'linux' }, () => {
+  for (const identity of [undefined, null, 'unreadable']) {
+    const p = project();
+    twoRuns(p);
+    holdClaim(p, 1, JSON.stringify({ pid: process.ppid, start: 'old wall text', identity }));
+    const task = runner();
+    assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, runTask: task }).busy, ['final-gate-failed']);
+    assert.equal(task.calls.length, 0);
+    assert.equal(fs.existsSync(claimFor(p, 2)), false);
+  }
+});
+
+test('Linux live claim stays busy when its kernel identity cannot be read', { skip: process.platform !== 'linux' }, () => {
+  const p = project();
+  twoRuns(p);
+  const identity = processStart(process.ppid);
+  assert.ok(identity);
+  holdClaim(p, 1, JSON.stringify({ pid: process.ppid, start: null, identity }));
+  const task = runner();
+  const original = fs.readFileSync;
+  try {
+    fs.readFileSync = function (file, ...args) {
+      if (file === `/proc/${process.ppid}/stat`) throw Object.assign(new Error('unavailable'), { code: 'EACCES' });
+      return original.call(this, file, ...args);
+    };
+    assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, runTask: task }).busy, ['final-gate-failed']);
+    assert.equal(task.calls.length, 0);
+    assert.equal(fs.existsSync(claimFor(p, 2)), false);
+  } finally {
+    fs.readFileSync = original;
+  }
+});
+
 test('a claim whose pid now belongs to another process is taken over, and the new claim records this process start time', () => {
   const p = project();
   twoRuns(p);
   // The parent is alive, but the claim says its holder started at another time: the pid was reused by a later process.
-  const old = holdClaim(p, 1, JSON.stringify({ pid: process.ppid, start: '2020-01-01T00:00:00.000Z', at: '2020-01-01T00:00:00.000Z' }));
+  const identity = processStart(process.ppid);
+  const reused = process.platform === 'linux' ? { identity: identity.replace(/:\d+$/, ':0') } : {};
+  const old = holdClaim(p, 1, JSON.stringify({ pid: process.ppid, start: '2020-01-01T00:00:00.000Z', at: '2020-01-01T00:00:00.000Z', ...reused }));
   const task = runner();
   assert.deepEqual(fileImprovements(p, { findings: [gateFinding], config: always, runTask: task }), filed('DH-101'));
   assert.equal(fs.existsSync(claimFor(p, 2)), true);
-  assert.equal(JSON.parse(fs.readFileSync(claimFor(p, 2), 'utf8')).start, processStart(process.pid));
+  const replacement = JSON.parse(fs.readFileSync(claimFor(p, 2), 'utf8'));
+  assert.equal(process.platform === 'linux' ? replacement.identity : replacement.start, processStart(process.pid));
+  if (process.platform === 'linux') assert.equal(replacement.start, null);
   assert.equal(fs.readFileSync(old, 'utf8').includes('2020-01-01'), true);
 });
 

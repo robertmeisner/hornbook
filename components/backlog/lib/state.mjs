@@ -42,6 +42,8 @@ export function validateReceipt(r) {
   if (r.type === 'owner-decision' && r.outcome === 'reject' && !STAGE[r.returnTo]) problems.push('reject needs returnTo');
   if (r.type === 'migrated' && STAGE[r.legacyStage] === undefined) problems.push('legacyStage must be a status');
   for (const f of r.findings ?? []) if (!f.id || !f.severity) problems.push('each finding needs id and severity');
+  if (r.advice !== undefined && (!(r.type === 'review' || (r.type === 'recheck' && r.subject === 'code')) || r.policy !== 'defects-only-v1' || !Array.isArray(r.advice) || r.advice.some((f) => !f || typeof f.id !== 'string' || !f.id.trim() || typeof f.text !== 'string' || !f.text.trim()))) problems.push('malformed code review advice');
+  if (r.policy !== undefined && (r.policy !== 'defects-only-v1' || !(r.type === 'review' || (r.type === 'recheck' && r.subject === 'code')) || !Array.isArray(r.advice) || (r.findings ?? []).some((f) => f.severity !== 'blocker'))) problems.push('invalid code review policy');
   if (r.coverage !== undefined && (!Array.isArray(r.coverage) || r.coverage.some((c) => !c?.receipt || !c.finding || !['resolved', 'unresolved'].includes(c.result) || !c.sourceHead || !c.head || c.head !== r.head))) problems.push('malformed coverage attestation');
   if (r.type === 'recheck' && r.branch !== undefined && typeof r.branch !== 'boolean') problems.push('malformed branch attestation');
   if (r.type === 'verify' && r.repairedTaskHeads !== undefined && (!Array.isArray(r.repairedTaskHeads) || r.repairedTaskHeads.some((h) => typeof h !== 'string' || !/^[0-9a-f]{40,64}$/.test(h)))) problems.push('malformed repaired task heads');

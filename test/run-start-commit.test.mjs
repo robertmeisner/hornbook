@@ -27,6 +27,9 @@ function setup() {
   const p = path.join(root, 'p');
   writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
   writeJson(path.join(p, '.harness/releases/test/release.json'), { id: 'test', gates: { 'harness-task': ['final-gate'] }, tools: { archon: archonTool }, archon: { provider: 'claude' } });
+  const workflow = path.join(p, '.harness/releases/test/archon/harness/harness-task/harness-task.yaml');
+  fs.mkdirSync(path.dirname(workflow), { recursive: true });
+  fs.writeFileSync(workflow, 'nodes:\n  - id: review-r1\n    output_format:\n      type: object\n      required: [verdict, findings, coverage]\n    prompt: legacy\n');
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   const tool = toolPath('archon', archonTool);
   fs.mkdirSync(path.dirname(tool), { recursive: true });

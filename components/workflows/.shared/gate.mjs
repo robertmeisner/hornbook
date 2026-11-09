@@ -612,7 +612,7 @@ function head(outDir, raw) {
   writeJson(file, { n, head: git('rev-parse', 'HEAD').stdout.trim(), tree: git('rev-parse', 'HEAD^{tree}').stdout.trim() });
 }
 
-function saveReview(outDir, raw) {
+function saveReview(outDir, raw, contract = 'legacy') {
   const n = roundCall('save-review', raw);
   const file = (k) => roundFile(outDir, 'reviews', k);
   if (fs.existsSync(file(n))) die(`round: review ${n} is already saved`);
@@ -626,7 +626,14 @@ function saveReview(outDir, raw) {
   const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
   if (captured.head !== now || captured.tree !== tree) die(`round: review head ${n} was captured at ${captured.head}, but HEAD is ${now}`);
   const out = JSON.parse(stdin());
-  const review = { n, head: now, tree, verdict: out.verdict, findings: out.findings ?? [], ...(out.coverage !== undefined && { coverage: out.coverage }) };
+  let review;
+  if (contract === 'legacy' && out.policy === undefined) {
+    review = { n, head: now, tree, verdict: out.verdict, findings: out.findings ?? [], ...(out.coverage !== undefined && { coverage: out.coverage }) };
+  } else {
+    const strict = (x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).sort().join(',') === 'id,text' && typeof x.id === 'string' && x.id.trim() && typeof x.text === 'string' && x.text.trim();
+    if (contract !== 'defects-only-v1' || out.policy !== contract || Object.keys(out).sort().join(',') !== 'advice,blockers,coverage,policy' || !Array.isArray(out.blockers) || !Array.isArray(out.advice) || !Array.isArray(out.coverage) || !out.blockers.every(strict) || !out.advice.every(strict) || new Set([...out.blockers, ...out.advice].map((f) => f.id)).size !== out.blockers.length + out.advice.length) die('round: invalid defects-only-v1 review output');
+    review = { n, head: now, tree, policy: out.policy, verdict: out.blockers.length ? 'changes' : 'approve', findings: out.blockers.map((f) => ({ ...f, severity: 'blocker' })), advice: out.advice, coverage: out.coverage };
+  }
   const bad = receiptProblem(review, n, { verdict: ['approve', 'changes'], findings: true });
   if (bad) die(`round: the review output ${bad}`);
   writeJson(file(n), review);

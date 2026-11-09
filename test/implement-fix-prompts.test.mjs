@@ -73,3 +73,11 @@ test('each required phrase is reported when it is removed from its prompt', () =
     }
   }
 });
+
+test('plan and implement prompts specify criterion evidence and progress', () => {
+  const yaml = fs.readFileSync(YAML, 'utf8');
+  const plan = section(yaml, '  - id: plan', '  - id: design-review');
+  const implement = nodes(yaml).implement;
+  for (const phrase of ['provenance.json', 'criteria.json', 'number and exact text', 'implementation_required', 'implementation_met (false)', 'evidence (empty string)', 'verify (empty string)', 'concrete design and check']) assert.ok(plan.includes(phrase), phrase);
+  for (const phrase of ['progress.md', 'criteria.json', 'check and result', 'coordinator-only verification', 'Commit checkpoints']) assert.ok(implement.includes(phrase), phrase);
+});

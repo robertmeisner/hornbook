@@ -25,7 +25,9 @@ process.env.HB_HOME = home;
 const receipt = path.join(process.env.ARCHON_HOME, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
 fs.mkdirSync(path.dirname(receipt), { recursive: true });
 // Bash-only nodes need provider metadata for workflow loading but never execute a provider.
-fs.copyFileSync(path.join(root, 'test/fixtures/archon/provider-claude/receipt.json'), receipt);
+const provider = readJson(path.join(root, 'test/fixtures/archon/provider-claude/receipt.json'));
+provider.descriptor.version = pin.version;
+writeJson(receipt, provider);
 
 
 async function fixture() {

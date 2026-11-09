@@ -24,7 +24,7 @@ const pinnedText = (name) => fs.readFileSync(path.join(REPO, PINNED[name]), 'utf
 
 // A project whose workflows are the given folder. The skills ship from local folders holding the pinned copies; the ponytail
 // plugin holds its pinned SKILL.md, so every build reads the same text.
-function project(workflows, models = fs.readFileSync(path.join(REPO, 'workflow-models.yaml'), 'utf8')) {
+function project(workflows, models = 'default: codex/gpt-6.1-terra\n') {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'skill-text-'));
   const src = fs.mkdtempSync(path.join(TEST_TMP, 'skill-src-'));
   const ponytail = fs.mkdtempSync(path.join(TEST_TMP, 'skill-plugin-'));

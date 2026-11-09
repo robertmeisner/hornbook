@@ -377,6 +377,11 @@ test('AC11: the built policy holds the guide bullet first, and the other bullets
   for (const file of ['policy.md', 'archon/harness/.shared/policy.md']) {
     const built = fs.readFileSync(path.join(release.dir, file), 'utf8').split('\n').filter((l) => l.startsWith('- '));
     assert.equal(built[0], guideBullets[0], `${file} starts with the guide bullet`);
+    assert.match(built[0], /project root/);
+    assert.match(built[0], /Claude Code.*\.claude\/skills\/hb-guide\/SKILL\.md/);
+    assert.match(built[0], /Codex.*\.agents\/skills\/hb-guide\/SKILL\.md/);
+    assert.match(built[0], /discovery.*omits/);
+    assert.match(built[0], /cannot read.*report.*missing path.*friction.*coordinator/);
     assert.deepEqual(built.slice(1), repo.filter((l) => l !== guideBullets[0]), `${file} keeps every other bullet`);
   }
 });

@@ -266,7 +266,7 @@ test('the branch check runs only for harness-task worktree runs with --task; the
   const { project } = setup();
   assert.equal(preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true }).base, BRANCH);
   assert.equal(preflightRun(project, 'harness-task', 'go', { actor: ACTOR }).message, 'go');
-  assert.equal(preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR }).message, ID);
+  assert.equal(preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR }).message, `${ID}\nRun input: W10=`);
   const unclaimed = setup({ claim: null }).project;
   assert.match(refusal(() => preflightRun(unclaimed, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true })), new RegExp(`${ID} must be claimed by ${ACTOR} before a run \\(claim: none\\)`));
 });

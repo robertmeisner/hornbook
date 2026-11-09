@@ -496,8 +496,8 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor 
     const repairNotes = outstanding.length ? `Accepted code findings needing repair:\n${outstanding.map((r) => `${r.receipt}#${r.finding} (${r.severity}, head ${r.head}): ${r.text}`).join('\n')}` : '';
     message = runMessage({ id: show.id, version: show.version, title: show.meta.title, meta: show.meta, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: undefined });
     message += `\n\n${taskContext(project, show)}`;
-    message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
     message += `\nRun input: ${Buffer.from(JSON.stringify([originalMessage, repairNotes].filter(Boolean))).toString('base64')}`;
+    message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
     base = `hb/task/${task}`;
   } else if (task && workflow === 'harness-groom') message = `${task}\nRun input: ${Buffer.from(JSON.stringify([originalMessage].filter(Boolean))).toString('base64')}`;
   else if (task && workflow !== ADJUDICATE) message = `${task} ${message ?? ''}`.trim();

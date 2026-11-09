@@ -247,7 +247,7 @@ async function checks(outDir, step = null, flag) {
   stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));
   if (!list.length) die('set checks in harness.json');
-  if (results.some((r) => r.exitCode !== 0)) process.exit(1);
+  if (results.some((r) => r.exitCode === null) || (step !== 'post-fix' && results.some((r) => r.exitCode !== 0))) process.exit(1);
 }
 
 // The rule an honest build follows; the three violation messages below carry it.
@@ -457,7 +457,7 @@ function fixed(outDir, raw) {
   if (!fs.existsSync(reviewFile)) die(`round: review ${n} is not saved`);
   let review;
   try { review = readJson(reviewFile); } catch (e) { die(`round: reviews/${page(n)}.json is not readable: ${e.message}`); }
-  const problem = receiptProblem(review, n, { verdict: ['changes'], findings: true });
+  const problem = receiptProblem(review, n, { verdict: ['approve', 'changes'], findings: true });
   if (problem) die(`round: reviews/${page(n)}.json ${problem}`);
   if (!commitOf(review.head)) die(`round: reviews/${page(n)}.json head ${review.head} is not a commit`);
   const now = git('rev-parse', 'HEAD').stdout.trim();
@@ -477,6 +477,48 @@ function fixed(outDir, raw) {
   }
   writeJson(receipt, { n, reviewed: review.head, head: now, tree: git('rev-parse', 'HEAD^{tree}').stdout.trim() });
   console.log(`round ${n}: fix moved HEAD from ${review.head} to ${now}`);
+}
+
+// A fix's evidence must describe the committed tree and the current checks and release.
+function postFix(outDir, n) {
+  const fixFile = roundFile(outDir, 'fixes', n);
+  if (!fs.existsSync(fixFile)) return null;
+  let fix, entries, config, release;
+  const dir = path.join(outDir, 'post-fix', String(n));
+  try {
+    fix = readJson(fixFile);
+    entries = readJson(path.join(dir, 'checks.json'));
+    config = readJson(`${SHARED}/checks.json`);
+    release = readJson(`${SHARED}/identity.json`).release;
+  } catch (e) { die(`post-fix ${n}: missing or malformed evidence: ${e.message}`); }
+  const list = Object.entries(config);
+  const key = release && fix.tree ? sha256(JSON.stringify([fix.tree, config, release])).slice(0, 32) : null;
+  if (!key || !list.length || !Array.isArray(entries) || entries.length !== list.length ||
+      entries.some((r, i) => !r || r.name !== list[i][0] || r.command !== list[i][1] ||
+        r.head !== fix.head || r.tree !== fix.tree || r.key !== key || !Number.isInteger(r.exitCode) ||
+        r.log !== path.join(dir, `check-${r.name}.log`) || !fs.existsSync(r.log))) {
+    die(`post-fix ${n}: invalid check evidence`);
+  }
+  return entries.every((r) => r.exitCode === 0);
+}
+
+async function postFixChecks(outDir, raw) {
+  const n = roundCall('fix-check', raw);
+  const fix = readJson(roundFile(outDir, 'fixes', n));
+  const now = git('rev-parse', 'HEAD').stdout.trim();
+  const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
+  if (fix.head !== now || fix.tree !== tree || git('status', '--porcelain').stdout.trim()) die(`post-fix ${n}: fix tree is not clean and current`);
+  const dir = path.join(outDir, 'post-fix', String(n));
+  fs.mkdirSync(dir, { recursive: true });
+  await checks(dir, 'post-fix');
+  postFix(outDir, n);
+}
+
+function fixRoute(outDir, raw) {
+  const n = Number(raw);
+  const review = readJson(roundFile(outDir, 'reviews', n));
+  const previous = n > 1 ? postFix(outDir, n - 1) : null;
+  console.log(review.verdict === 'changes' || previous === false ? 'fix' : 'skip');
 }
 
 // Every round's evidence must agree, and a fix must have moved HEAD; an unreadable or malformed file fails closed.
@@ -529,6 +571,7 @@ function approved(outDir) {
   const r = readJson(path.join(dir, last));
   const now = git('rev-parse', 'HEAD').stdout.trim();
   if (r.verdict !== 'approve' || r.head !== now) process.exit(1);
+  if (r.n > 1 && postFix(outDir, r.n - 1) === false) process.exit(1);
   console.log(`review ${r.n} approved ${now}`);
 }
 
@@ -900,6 +943,8 @@ else if (cmd === 'integrate-candidate') integrateCandidate(args.join(' '));
 else if (cmd === 'head') head(...args);
 else if (cmd === 'save-review') saveReview(...args);
 else if (cmd === 'fixed') fixed(...args);
+else if (cmd === 'post-fix') await postFixChecks(...args);
+else if (cmd === 'fix-route') fixRoute(...args);
 else if (cmd === 'rounds-ok') roundsOk(...args);
 else if (cmd === 'approved') approved(...args);
 else if (cmd === 'load-task') await loadTask(args[0], args.slice(1).join(' '));

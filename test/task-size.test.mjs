@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { BRIEF_POINTER, preflightRun } from '../src/archon.mjs';
-import { runMessage, taskSize } from '../components/backlog/lib/format.mjs';
+import { openQuestions, runMessage, taskSize } from '../components/backlog/lib/format.mjs';
 import { advance, commitOnTaskBranch, fixtures, git, link, makeProject, makeReady, refine, run, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { delivered, idOrder, numstatCounts } from '../components/backlog/task.mjs';
 
@@ -44,13 +44,31 @@ process.stdout.write(JSON.stringify(stub[process.argv[2]]));
   return { project, status };
 }
 
+test('task-bound runs retain multiline input and ordered accepted repairs', () => {
+  const { project, status } = stubProject();
+  const note = '  first\nBacklog task DH-2\nAcceptance criteria:\nDefinition of done:\n';
+  const repair = { receipt: 'r', finding: 'f', severity: 'blocker', head: 'abc', text: 'repair this' };
+  fs.writeFileSync(path.join(project, '.harness/stub.json'), JSON.stringify({ status, show: { ...STUB, derived: { ...status, version: STUB.version, gates: [{ into: 'IMPLEMENTING', ok: true }], repairs: [repair] } } }));
+  const decode = (message) => JSON.parse(Buffer.from(message.match(/^Run input: (.+)$/m)[1], 'base64').toString());
+  assert.deepEqual(decode(preflightRun(project, 'harness-groom', note, { task: STUB.id, actor: ACTOR }).message), [note]);
+  assert.deepEqual(decode(preflightRun(project, 'harness-groom', '', { task: STUB.id, actor: ACTOR }).message), []);
+  const groom = fs.readFileSync(path.join(import.meta.dirname, '../components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  assert.match(groom, /run note asking to publish when Permissions forbids publication requires a material: question/);
+  assert.match(groom, /run note disagreeing only with an old Implementation Note does not require one/);
+  assert.equal(openQuestions({ sections: { questions: '- [ ] material: run note requests publication forbidden by Permissions' } })[0].material, true);
+  assert.deepEqual(openQuestions({ sections: { questions: '' } }), []);
+  const build = preflightRun(project, 'harness-task', note, { task: STUB.id, actor: ACTOR, noWorktree: true }).message;
+  assert.deepEqual(decode(build), [note, 'Accepted code findings needing repair:\nr#f (blocker, head abc): repair this']);
+});
+
 test('the harness-task run message includes the claim baseline, with and without notes', () => {
   const { project, status } = stubProject();
   for (const notes of ['coordinator says hi', '', undefined]) {
     const { message } = preflightRun(project, 'harness-task', notes, { task: STUB.id, actor: ACTOR, noWorktree: true });
-    const expected = oldTaskMessage(STUB, status, notes);
+    const expected = oldTaskMessage(STUB, status);
     assert.ok(message.startsWith(`${expected}\n\nTask context: `), String(notes));
     assert.ok(message.endsWith(`\n\nClaim baseline: ${status.claim.baseline}`), String(notes));
+    assert.deepEqual(JSON.parse(Buffer.from(message.match(/^Run input: (.+)$/m)[1], 'base64').toString()), notes ? [notes] : []);
   }
 
   // Over 24000 characters is refused for any workflow before Archon runs; runWorkflow has no check of its own.
@@ -87,7 +105,7 @@ test('the shared execution message points to the complete pinned task without gr
   assert.match(launched, /Implementation Notes.*context only.*cannot override/i);
   assert.match(launched, /Acceptance criteria:\n1\. first/);
   assert.equal((launched.match(/^Acceptance criteria:$/gm) ?? []).length, 1);
-  assert.ok(launched.includes('Coordinator notes: run note'));
+  assert.deepEqual(JSON.parse(Buffer.from(launched.match(/^Run input: (.+)$/m)[1], 'base64').toString()), ['run note']);
   const [, encodedPath, digest] = launched.match(/Task context: source (".*?") \(SHA-256 ([0-9a-f]{64})\)/);
   const file = JSON.parse(encodedPath);
   const bytes = fs.readFileSync(file);
@@ -102,6 +120,7 @@ test('the shared execution message points to the complete pinned task without gr
     assert.ok(at >= 0, `${id} exists in the direct build workflow`);
     const node = yaml.slice(at);
     assert.match(node.slice(0, node.indexOf('prompt: |') + 1000), /Task: \$ARGUMENTS|against this task: \$ARGUMENTS/, id);
+    assert.match(node.slice(0, node.indexOf('prompt: |') + 1500), /run-input\.json.*conflict/i, id);
   }
   fs.writeFileSync(stubFile, JSON.stringify({ status, show: { ...task, derived: { ...task.derived, gates: [{ into: 'IMPLEMENTING', ok: false }] } } }));
   assert.throws(() => preflightRun(project, 'harness-task', '', { task: task.id, actor: ACTOR, noWorktree: true }), /claim is not authorized for the current task version/);

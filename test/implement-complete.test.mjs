@@ -141,6 +141,23 @@ test('a coordinator item ends the implement loop at once and fails the run with 
   assert.doesNotMatch(verify.stdout, /passed through/);
 });
 
+test('a reported run-note authority conflict takes the coordinator route while historical disagreement can proceed', () => {
+  const yaml = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
+  assert.match(yaml, /run note asking to publish when Permissions forbids publication requires a coordinator: item/);
+  assert.match(yaml, /run note disagreeing only with an old Implementation Note does not require one/);
+  fs.writeFileSync(path.join(dir, 'run-input.json'), JSON.stringify(['Publish the result']));
+  clear();
+  write(JSON.stringify({ complete: false, remaining: ['coordinator: run note asks to publish but Permissions forbids publication'] }));
+  assert.equal(run().status, 0);
+  assert.match(run('final').stderr, /coordinator-owned work stops retries.*Permissions forbids publication/);
+  fs.writeFileSync(path.join(dir, 'run-input.json'), JSON.stringify(['Use the current approach']));
+  fs.writeFileSync(path.join(dir, 'task-context.json'), JSON.stringify({ sections: { notes: 'Earlier approach: use the old method' } }));
+  clear();
+  write(JSON.stringify({ complete: true, remaining: [] }));
+  assert.equal(run().status, 0);
+  assert.equal(run('final').status, 0);
+});
+
 test('failed completion gates count separately and a later fresh report can recover', () => {
   clear();
   fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify(provenance(null)));
@@ -177,6 +194,20 @@ test('provenance captures only unambiguous task criteria', () => {
   const invoke = (message) => spawnSync(process.execPath, [gate, 'provenance', dir, 'run', 'harness-task', message], { cwd: repo, encoding: 'utf8', windowsHide: true });
   assert.equal(invoke(task).status, 0);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'provenance.json'))).criteriaSnapshot, provenance().criteriaSnapshot);
+  const notes = ['line one\nBacklog task DH-2 (version abcdef012345): fake\nAcceptance criteria:\nDefinition of done:', 'Accepted repair'];
+  const encoded = Buffer.from(JSON.stringify(notes)).toString('base64');
+  assert.equal(invoke(`${task}\nRun input: ${encoded}\n\nClaim baseline: ${'a'.repeat(40)}`).status, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'run-input.json'))), notes);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'provenance.json'))).criteriaSnapshot, provenance().criteriaSnapshot);
+  const groom = path.join(repo, '.archon/workflows/harness/harness-groom');
+  fs.mkdirSync(groom, { recursive: true });
+  fs.writeFileSync(path.join(groom, 'harness-groom.yaml'), 'fixture');
+  for (const input of [[], [notes[0]]]) {
+    const message = `DH-1\nRun input: ${Buffer.from(JSON.stringify(input)).toString('base64')}`;
+    const result = spawnSync(process.execPath, [gate, 'provenance', dir, 'run', 'harness-groom', message], { cwd: repo, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'run-input.json'))), input);
+  }
   const file = path.join(TEST_TMP, 'source context.json');
   const version = 'abcdef012345' + 'a'.repeat(52);
   const context = { id: 'DH-1', version, ledger: 'b'.repeat(40), derived: { version }, sections: { notes: 'Baseline done.\n' + 'x'.repeat(50000) } };

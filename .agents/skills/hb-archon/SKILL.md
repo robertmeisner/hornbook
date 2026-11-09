@@ -1,11 +1,11 @@
 ---
 name: hb-archon
-description: Create, change or validate harness workflows (the Archon YAML in a workflows component) for the pinned Archon 0.13.2. Use whenever you create, change or validate a harness workflow, or add a project's own workflows component.
+description: Create, change or validate harness workflows (the Archon YAML in a workflows component) for the pinned Archon 0.14.0. Use whenever you create, change or validate a harness workflow, or add a project's own workflows component.
 ---
 
 # hb-archon: building harness workflows
 
-This guidance applies to Archon **0.13.2**, the version pinned in `harness.lock.json` (tag `v0.13.2`): <https://github.com/coleam00/Archon/tree/v0.13.2>. Deeper paths in that repository's documentation were not checked offline; do not cite them as settled.
+The pinned version is Archon **0.14.0** (tag `v0.14.0`): <https://github.com/coleam00/Archon/tree/v0.14.0>. Historical observations below identify the version tested. Deeper paths in that repository's documentation were not checked offline; do not cite them as settled.
 
 Every claim below carries one tag:
 
@@ -22,7 +22,7 @@ The harness uses three Archon node types (the 0.13.2 validator also accepts `com
 
 - `prompt`: a model step, for example `plan` in `harness-task.yaml`. `hb build` requires every non-loop prompt node to declare `context: fresh` or `context: { resume: <node> }`, and a read-only node (`mutates_checkout: false`) to start fresh or resume its own previous round (enforced: `checkSessionRules`).
 - `bash`: a fixed script, for example `provenance` and every `# hb:gate` node.
-- `loop`: exactly one, `implement` in `harness-task.yaml`, with `max_iterations: 5` and an `until_bash` stop check (see examples.md). Loop nodes ignore `systemPrompt`, so the prompt tells the agent to read `.shared/policy.md` (comment in `buildRelease`), and Archon 0.13.2 ignores `maxBudgetUsd` on them (`capSteps` comment).
+- `loop`: exactly one, `implement` in `harness-task.yaml`, with a configurable `max_iterations` and an `until_bash` stop check (see examples.md). Loop nodes ignore `systemPrompt`, so the prompt tells the agent to read `.shared/policy.md` (comment in `buildRelease`), and Archon 0.13.2 ignores `maxBudgetUsd` on them (`capSteps` comment).
 
 `hb_rounds` is not an Archon type. It is a harness block that `expandRounds` unrolls into ordinary nodes, so each round is visible in the graph:
 
@@ -49,6 +49,8 @@ Superseded designs, not current: harness workflows use **no approval node**, bec
 - **Convention, not a builder rule**: every current bash body starts with `set -euo pipefail`. `src/build.mjs` does not check it, although `docs/decision-record.md` ("Blocking rules") reads as if `hb build` did. Keep it: a failed command must fail the node.
 - **Output quoting** (enforced: `checkGateRules`): Archon substitutes `$node.output` already single-quoted, so outside `when:` lines assign it to a variable first, then quote the variable: `out=$review.output` then `printf '%s' "$out"`. A line with `"$x.output…` fails the build. `when:` lines are exempt; `when: "$x.output == 'open'"` is their normal form.
 
+Archon 0.14.0 can complete an exhausted native loop with its last output. The `implement-result` gate checks completion even then, and `verify` depends on both it and `implement` and checks the final commit and checks.
+
 ## Behaviours at Archon 0.13.2
 
 | Behaviour | At 0.13.2 | Source | Tag |
@@ -62,7 +64,7 @@ Superseded designs, not current: harness workflows use **no approval node**, bec
 
 ## From a project workflows component to a run
 
-Prerequisites: Archon installed with `hb tools` (the pinned binary under `~/.dev-harness/tools/archon/0.13.2/`), and Claude Code for the `hb validate` load check.
+Prerequisites: Archon installed with `hb tools` (the pinned binary under `~/.dev-harness/tools/archon/0.14.0/`), and Claude Code for the `hb validate` load check.
 
 1. `hb component add <id> workflows --local <path>`: one folder per workflow, `<path>/<name>/<name>.yaml`.
 2. `hb build`: builds a candidate under `.harness/build/` and also updates the project's `harness.lock.json`. Building activates nothing.

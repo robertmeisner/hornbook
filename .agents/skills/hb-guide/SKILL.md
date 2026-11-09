@@ -9,13 +9,13 @@ The map describes this release; `guide.md` is the full user guide.
 
 ## This release
 
-- Release: `hornbook-0.12.83`.
-- Lock fingerprint: `c620eebabc894d1a6e5de72104d0b8c2fc6386db6f93b55729d4d8f1a6149676`.
+- Release: `hornbook-0.12.84`.
+- Lock fingerprint: `8cd9542c6bef28b3f1524c9a2ba4bfd999eceb3318a3231d11c37867e2cdaeda`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
-- `archon`: tool, version 0.13.2, enabled.
+- `archon`: tool, version 0.14.0, enabled.
 - `rtk`: tool, version 1.1.0, enabled.
 - `ponytail`: plugin, version 5.3.3, enabled.
 - `egm`: plugin, version 0.1.1, enabled.
@@ -25,7 +25,7 @@ The map describes this release; `guide.md` is the full user guide.
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `policy`: policy, version local-49212eef2086, enabled.
 - `backlog`: backlog, version local-55610ec8fb8c, enabled.
-- `delivery`: plugin, version local-e9ab2aec281c, enabled.
+- `delivery`: plugin, version local-e7071a167655, enabled.
 - `workflows`: workflows, version local-c59e6bff0b46, enabled.
 
 ### Workflows

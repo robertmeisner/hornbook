@@ -10,6 +10,14 @@ Every task is refined with `hb run harness-groom --task <id>`, and every code ch
 
 Inside a workflow node an agent performs only that node's assignment, once. It does not start workflow runs, claims or backlog writes because of the rules in this file; these rules address the coordinator and interactive sessions, as the Orchestration line of the shipped policy says.
 
+## Split tasks and the parent handoff
+
+After `hb run --check` records a harness-groom run whose last round has no mismatch and whose `rounds/<last>/split/` holds drafts, the coordinator creates each child with `hb task new <draft title>`, copies every section and field of the draft except its id and status into the child, adds `parent_task_id: <parent id>`, and saves it. A `DH-34.1`-style label in a draft or repair is a placeholder, not a task (`hb task status <id>` says `task: no task`); only the ledger's assigned IDs and parent links say what exists and who can work on it. Map each placeholder to the assigned ID in the parent's acceptance criteria, notes and dependencies before it is used.
+
+A linked parent is not work: it is not claimed or assigned for implementation (`claim` refuses it, `next` skips it, `hb deliver` stops at it), and its stage follows its children. The coordinator reconciles every parent acceptance criterion with the child ID that delivers it (`groom` reports `parent-coverage`), moves each parent dependency to the children that need it (`groom` reports a parent's own dependencies as ignored), and grooms each child with `hb run harness-groom --task <child id>` before its implementation, so each child passes its own grill, READY decision, gates and dependencies. A repair that refers to placeholder child IDs, or that needs child outcomes, waits until those children exist and those outcomes are delivered.
+
+An existing parent claim or a missing child reference is resolved through the ledger gates, not by assigning the parent: release a claim recorded before the task became a parent (`hb task release <parent> --reason ...`), fix or remove a link that names a task that does not exist, and use the applicable PO scope gate (`hb task scope-change <parent> --reason ... [--regrill]`) for a change to approved parent text. Workflow nodes never write the backlog or bypass approval; the coordinator does this handoff outside the node.
+
 ## Release and use
 
 A change to an outside component's pin (Archon, RTK, Ponytail, egm, ds or shunt, in `profiles/default/harness.json`) goes through a task, tracked by DH-151. The task records the old and new version or commit, the release notes read, and the check and run results. A pin is exact, and an exact pin whose release has moved is refused rather than taken; the upgrade order is in the guide's "Keeping the harness up to date" section.

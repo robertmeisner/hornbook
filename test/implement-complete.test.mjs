@@ -254,6 +254,10 @@ test('design gate validates the final commit sequence independently', () => {
     plan(invalid);
     assert.notEqual(invoke().status, 0, invalid);
   }
+  plan(JSON.stringify([{ ...item, change: 'Update gate.mjs to validate plans.' }, { ...item, number: 2, change: 'Update src/a.test.mjs. Run the tests!' }]));
+  assert.equal(invoke().status, 0, 'periods in filenames do not end sentences');
+  plan(JSON.stringify([{ ...item, change: 'Update gate.mjs. Check it. Finish.' }]));
+  assert.notEqual(invoke().status, 0, 'three sentences remain invalid');
   plan(JSON.stringify([item, { ...item, number: 2, change: 'Add another. Check it.' }]));
   assert.equal(invoke().status, 0);
   fs.appendFileSync(path.join(dir, 'plan.md'), 'extra\n');

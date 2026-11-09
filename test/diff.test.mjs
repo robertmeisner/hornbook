@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { TEST_TMP } from './temp-root.mjs';
+import { guidanceHistory } from '../src/diff.mjs';
+
+const store = path.join(TEST_TMP, 'releases');
+const files = ['skills/hb-guide/SKILL.md', 'skills/hb-delivery/coordinator-playbook.md'];
+function release(id, guide, playbook) {
+  const dir = path.join(store, id);
+  for (const [name, value] of [[files[0], guide], [files[1], playbook]]) {
+    const file = path.join(dir, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, value);
+  }
+  fs.writeFileSync(path.join(dir, 'skills/hb-guide/guide.md'), 'Full guide\\n');
+  fs.mkdirSync(path.join(dir, 'archon/harness/.shared'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify({ id, archon: {} }));
+  fs.writeFileSync(path.join(dir, 'harness.lock.json'), JSON.stringify({ components: {} }));
+  fs.writeFileSync(path.join(dir, 'policy.md'), 'policy');
+  return dir;
+}
+const a = release('r1', 'Read old guide\n', 'Old handoff\n');
+const b = release('r2', 'Read updated guide\n', 'Old handoff\n');
+const c = release('r3', 'Read updated guide\n', 'New handoff\n');
+const history = [{ from: null, release: 'r1' }, { from: 'r1', release: 'r2' }, { from: 'r2', release: 'r3' }];
+
+test('compares each recorded update, including changes in intermediate versions', () => {
+  const result = guidanceHistory(a, c, history);
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.changes.map(({ from, to }) => [from, to]), [['r1', 'r2'], ['r2', 'r3']]);
+  assert.deepEqual(result.changes[0].documents[0].added, ['Read updated guide']);
+  assert.deepEqual(result.changes[1].documents[2].added, ['New handoff']);
+});
+
+test('unknown, ambiguous, broken and missing history do not claim an empty delta', () => {
+  assert.equal(guidanceHistory(a, c, []).complete, false);
+  assert.equal(guidanceHistory(a, c, [...history, { from: 'r3', release: 'r2' }, { from: 'r2', release: 'r3' }]).complete, false);
+  assert.equal(guidanceHistory(a, c, [...history, { from: 'r3', release: 'r1' }]).complete, false);
+  assert.equal(guidanceHistory(a, c, [history[0], { from: 'wrong', release: 'r3' }]).complete, false);
+  fs.rmSync(path.join(b, files[1]));
+  const result = guidanceHistory(a, c, history);
+  assert.equal(result.complete, false);
+  assert.equal(result.changes[0].documents[2].available, false);
+  fs.writeFileSync(path.join(b, files[1]), 'Old handoff\n');
+});
+
+test('hb diff emits recorded versioned guidance and retains existing diff data', () => {
+  const project = path.join(TEST_TMP, 'project');
+  fs.mkdirSync(path.join(project, '.harness'), { recursive: true });
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'r3', history }));
+  const result = spawnSync(process.execPath, ['bin/hb.mjs', 'diff', a, c, '--json', '--project', project], { encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 0, result.stderr);
+  const parsed = JSON.parse(result.stdout);
+  assert.equal(parsed.guidance.complete, true);
+  assert.equal(parsed.guidance.changes.length, 2);
+  assert.equal(parsed.policy, 'unchanged');
+});
+
+
+test('missing release directory gives a useful fallback', () => {
+  const result = spawnSync(process.execPath, ['bin/hb.mjs', 'diff', a, path.join(store, 'missing')], { encoding: 'utf8', windowsHide: true });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /release history unavailable.*current hb guide/i);
+});

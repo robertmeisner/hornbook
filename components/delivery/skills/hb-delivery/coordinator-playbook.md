@@ -30,3 +30,8 @@ Separate a flaky failure from an environmental fault or a real defect using the 
 ## Onboarding once
 
 Establish the project's coordinator, PO and acceptance owner, their actual actor IDs, recorded delegations, integration permissions, parallel limit and spend boundaries before delivery. Read task history and project rules rather than assuming a delegation. Only a person changes `parallel.max`; keep claims within that limit. Seek the owner only for decisions reserved to them or not already delegated, including unapproved spend. Follow project release and publication rules and current authorization for any external action.
+
+
+## After a harness update
+
+Use `hb guide` for the active guide. If you know the prior release, compare installed release folders with `hb diff .harness/releases/<previous> .harness/releases/<current> --json`; guidance history reports changes across recorded intermediate activations and identifies missing evidence. Read the current guide for context, and do not infer unchanged behavior from incomplete history. When discovery is unavailable, read the guide from `.agents/skills/hb-guide/SKILL.md` or `.claude/skills/hb-guide/SKILL.md`, and this playbook from `.agents/skills/hb-delivery/coordinator-playbook.md` or `.claude/skills/hb-delivery/skills/hb-delivery/coordinator-playbook.md`. Existing task roles and recorded owner or delegate authority continue to govern acceptance.

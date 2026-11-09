@@ -672,3 +672,21 @@ test('AC15: renderGuide with the seam returns the supplied guide text unchanged'
   const out = renderGuide(facts(), { agent: '---\nname: hb-guide\ndescription: d\n---\n{{map}}\n', guide });
   assert.equal(out.guide, guide);
 });
+
+
+test('installed surfaces expose the guide and coordinator update playbook', async () => {
+  const dir = guideProject({ extra: {
+    delivery: { kind: 'plugin', source: { type: 'local', path: components('delivery') }, codexSkills: ['hb-delivery'] },
+  } });
+  const release = await buildRelease(dir);
+  install(dir, release.dir);
+  for (const surface of ['.agents', '.claude']) {
+    const guide = fs.readFileSync(path.join(dir, surface, 'skills/hb-guide/SKILL.md'), 'utf8');
+    const playbookPath = surface === '.claude' ? 'skills/hb-delivery/skills/hb-delivery/coordinator-playbook.md' : 'skills/hb-delivery/coordinator-playbook.md';
+    const playbook = fs.readFileSync(path.join(dir, surface, playbookPath), 'utf8');
+    assert.match(guide, /update instructions/);
+    assert.match(guide, /coordinator playbook/);
+    assert.match(playbook, /hb diff/);
+  }
+  assert.match(hb(dir, 'guide').stdout, /update instructions/);
+});

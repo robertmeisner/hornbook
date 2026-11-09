@@ -52,11 +52,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Polls a condition the code reaches on its own; the limit only turns a missing event into a failure. It is generous
 // because the stand-in Archon starts in about a second on Windows and several suite files share the machine.
 async function until(check, what, ms = 60000) {
-  const end = Date.now() + ms;
+  const end = performance.now() + ms;
   for (;;) {
     const v = check();
     if (v) return v;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    if (performance.now() > end) throw new Error(`timed out waiting for ${what}`);
     await sleep(50);
   }
 }
@@ -129,6 +129,15 @@ ${fs.readFileSync(log, 'utf8')}`);
     // The wait sees a real launch as supervised, which needs the launch line to name the log the supervisor writes to.
     await until(() => supervisionOf(p, UUID).spendEnforced, 'a spend check line');
     assert.equal(supervisionOf(p, UUID).state, 'supervised');
+  });
+
+  test('polling survives a forward wall clock jump after it starts', async () => {
+    const now = Date.now;
+    let ready = false;
+    const pending = until(() => ready, 'condition', 1000);
+    Date.now = () => now() + 120000;
+    setTimeout(() => { ready = true; }, 100);
+    try { await pending; } finally { Date.now = now; }
   });
 
   test('a forward wall clock jump does not end confirmation early', async () => {

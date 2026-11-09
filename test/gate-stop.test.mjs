@@ -36,9 +36,9 @@ if (mode !== 'orphan') setTimeout(() => {}, 120000);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Polls for a condition a started process reaches on its own; the limit only turns a missing event into a failure.
 async function until(check, what, ms = 15000) {
-  const end = Date.now() + ms;
+  const end = performance.now() + ms;
   while (!check()) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    if (performance.now() > end) throw new Error(`timed out waiting for ${what}`);
     await sleep(50);
   }
 }
@@ -87,9 +87,9 @@ describe('a stop of the gate ends its check', () => {
     t.after(() => endTree(gate));
     const check = await pidOf(`${f.file}.check`);
     t.after(() => endTree(check));
-    const began = Date.now();
+    const began = performance.now();
     await endTree(gate);
-    assert.ok(Date.now() - began < 10000, 'the stop ends in its grace, not after a hang');
+    assert.ok(performance.now() - began < 10000, 'the stop ends in its grace, not after a hang');
     await gone(check);
     assert.ok(!fs.existsSync(f.results));
   });

@@ -74,7 +74,7 @@ test('the fix reads the range and limits repairs to missing task behaviour or me
   assert.match(text, /Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke/);
   assert.match(text, /leave the integrated code around it as it is/);
   assert.doesNotMatch(text, /git diff origin\/\$BASE_BRANCH before you edit/);
-  assert.equal(fix.split('\n').map((l) => l.trim()).filter(Boolean).at(-1), 'Fix these review findings and nothing else, run the checks closest to the change, then commit: $review.output.findings');
+  assert.equal(fix.split('\n').map((l) => l.trim()).filter(Boolean).at(-1), 'Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: $review.output.findings');
 });
 
 // --- ranges and merge walk on git ---

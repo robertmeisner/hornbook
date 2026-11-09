@@ -370,7 +370,7 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
     if (!covering.length) reasons.push('the integrated change differs from the reviewed one and has no recheck');
     else {
       open = materialUnresolved(covering, ctx.codeAdjudications);
-      if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(open)}`);
+      if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(open)}; run hb run harness-adjudicate --task ${ctx.id} --subject code --as <coordinator>`);
     }
   }
   return { reasons, open, samePatch };
@@ -547,7 +547,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
 
   // ACCEPTANCE
   const verify = last(of('verify'));
-  const ctx = { ask, batchBaseline, reviewedHead, codeRechecks, implementers, codeAdjudications };
+  const ctx = { ask, batchBaseline, reviewedHead, codeRechecks, implementers, codeAdjudications, id };
   if (ok) {
     const reasons = [];
     // Before the verify receipt, every independent recheck off the task branch is a candidate recheck (range-differs)
@@ -590,7 +590,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       const sources = independentRechecks.filter((r) => !branchRechecks.includes(r) &&
         (r.head === probe.head || ask().isAncestor(r.head, probe.head) || (r.coverage ?? []).some((c) => c.head === probe.head)));
       const unresolved = materialUnresolved(sources, codeAdjudications);
-      if (unresolved.length) range.reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}`);
+      if (unresolved.length) range.reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}; run hb run harness-adjudicate --task ${id} --subject code --as <coordinator>`);
       const relevant = repairs.filter((r) => sources.some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || r.repair?.head === probe.head);
       const outstanding = relevant.filter((r) => !r.repair);
       if (outstanding.length) range.reasons.push(`accepted integration findings need independent repair evidence: ${openText(outstanding)}`);

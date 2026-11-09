@@ -7,10 +7,14 @@ description: How to work in a project that uses the dev-harness: this installati
 
 The map describes this release; `guide.md` is the full user guide.
 
+## Start and updates
+
+Use `hb guide` or read this installed SKILL.md directly. For the coordinator playbook and update instructions, see `guide.md`; ordinary sessions need no release history.
+
 ## This release
 
-- Release: `hornbook-0.12.87`.
-- Lock fingerprint: `9b8618a1b9e2104cf530c531b7c733b3330777aeb49f187c47561f0eef9fe0ba`.
+- Release: `hornbook-0.12.88`.
+- Lock fingerprint: `b6a2e7e3cfae40768edafae60506331ced6ff71c1fc8a15de59aa7ad66184613`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -25,7 +29,7 @@ The map describes this release; `guide.md` is the full user guide.
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `policy`: policy, version local-842b8b90cc79, enabled.
 - `backlog`: backlog, version local-64622761e3c1, enabled.
-- `delivery`: plugin, version local-d79773f02850, enabled.
+- `delivery`: plugin, version local-32b100496f81, enabled.
 - `workflows`: workflows, version local-e469a849e871, enabled.
 
 ### Workflows
@@ -139,11 +143,7 @@ Use the local route first; use upstream for a fix needed by every project.
 
 **Local route.** In a project task, change its components, workflows, skills or `harness.json` policy and record why. Build with `hb build --bump patch`, check it with `hb validate .harness/build/<release-id>`, and install and activate it with `hb install .harness/build/<release-id>` and `hb activate <release-id>`. `hb upgrade` builds, validates and activates. `hb upgrade --locked --bump patch` can report upToDate for builder-only changes when pins did not change; use the explicit build, validate and install route if a new builder-bound release is needed. Activate only with no workflow run in progress, then run `hb doctor` and a short workflow run.
 
-**Upstream route.** Cite the builder version from the map and its fingerprint and revision from the `release.json` field `builder`. The public repository is not published yet; stop at the report until it is:
-- Report what happened, the refused command or blocked run, release id, run id and receipts, and the fix, its upstream root cause and a minimal reproduction.
-- Once public, open a small GitHub issue or pull request following its `CONTRIBUTING` file; omit this project's workarounds.
-- Show the project's owner the exact text and patch before anything is published under their account. Publishing is their decision.
-- Mark any temporary project workaround in task notes; remove it when a release with the fix is active.
+**Upstream route.** Report what happened, builder version, `release.json` fingerprint and revision, release and run id, receipts, root cause and minimal reproduction. The public repository is not published yet; stop at the report. Once public, make a small issue or pull request following its `CONTRIBUTING` file; omit project workarounds. Show the project's owner the exact text and patch before anything is published; publication needs owner authorization. Record temporary workarounds and remove them when the fix is active.
 
 ## When something refuses or blocks
 

@@ -908,3 +908,8 @@ When an integration candidate differs from the reviewed range, an independent co
 Task-bound `hb run harness-groom` and `hb run harness-task` accept a run-local message as context. It reaches the drafter or the implementer, reviewer and fixer; accepted repairs follow it in order. It does not change the ledger task or grant authority: current task requirements, exclusions, permissions and explicit restrictions prevail. Conflicts with binding requirements go to the coordinator; old Implementation Notes alone do not bind the run.
 
 For coordinator delivery and recovery, see the [coordinator playbook](../components/delivery/skills/hb-delivery/coordinator-playbook.md).
+
+
+### Agent guidance after an update
+
+Start with `hb guide` or the installed `.agents/skills/hb-guide/SKILL.md` or `.claude/skills/hb-guide/SKILL.md`. Coordinators can read `.agents/skills/hb-delivery/coordinator-playbook.md` (Codex) or `.claude/skills/hb-delivery/skills/hb-delivery/coordinator-playbook.md` (Claude) for delivery and recovery. When the prior version is known, `hb diff .harness/releases/<previous> .harness/releases/<current> --json` compares available stored guidance copies along the activation sequence. Copies are unverified and may have been rebuilt; treat history as incomplete, not as proof of release-time changes. Read the current guide and available history if the previous version or documents are unavailable. Normal sessions need not load the accumulated history.

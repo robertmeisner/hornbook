@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 import { hashFile, treeHash, walk } from '../src/util.mjs';
+import { buildBatch } from '../src/archon.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATES = ['provenance', 'verify', 'final-gate'];
@@ -242,4 +243,24 @@ test('contained heads need no claim, and missing run or task branches are refuse
   const refused = hb('--check', noTask.run, '--as', 'claude:coord');
   assert.match(refused.out.recorded.delivery.reason, /origin has no hb\/task\/DH-1/);
   assert.equal(origin(), '');
+});
+
+
+test('a stopped legacy receipt is replaced once after delivery', () => {
+  const { p, hb, runCase, origin, receipts } = project();
+  const base = origin();
+  const run = runCase({ status: 'failed' });
+  const provenance = JSON.parse(fs.readFileSync(path.join(run.art, 'provenance.json')));
+  const { batch } = buildBatch({ run: run.run, workflow: 'harness-task', verdict: 'blocked', provenance, nodes: {} },
+    { actor: 'claude:coord', artifacts: run.art, status: task(p, ['status', 'DH-1', '--json']), head: run.head, tree: run.tree });
+  const file = path.join(run.art, 'legacy.json');
+  fs.writeFileSync(file, JSON.stringify(batch));
+  task(p, ['record-batch', '--file', file], { as: 'claude:coord' });
+  const first = hb('--check', run.run, '--as', 'claude:coord');
+  assert.deepEqual(first.out.recorded.delivery, { branch: 'hb/task/DH-1', from: base, to: run.head, outcome: 'pushed' });
+  const written = receipts(run.run);
+  assert.equal(written.filter((r) => r.type === 'run').length, 2);
+  assert.equal(written.filter((r) => r.type === 'run').at(-1).delivery.outcome, 'pushed');
+  hb('--check', run.run, '--as', 'claude:coord');
+  assert.equal(receipts(run.run).length, written.length);
 });

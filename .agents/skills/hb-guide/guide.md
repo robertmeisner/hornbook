@@ -6,6 +6,27 @@ Applies to builder 0.8.0.
 
 Hornbook gives every project the same well-tested setup for AI coding agents, such as Claude Code and Codex. It installs agreed skills, rules and review workflows next to your own files without overwriting them. It keeps one shared task list that many agents can work on at once. Every change to the setup is a numbered release you can inspect, switch to, and undo.
 
+The repository test runner also fails on detected leaked test processes and names the responsible test file; see [test process cleanup](testing.md#leaked-test-processes). A timed-out Linux check ends its shell process group before another check starts.
+
+## Check tiers
+
+Optionally configure `checkTiers` in `harness.json`:
+
+```json
+"checkTiers": {
+  "quick": { "test": "npm run test:quick" },
+  "full": { "test": "npm test" },
+  "singleTest": ["node", "scripts/one-test.js", "{test}"],
+  "baselineSetup": ["node", "scripts/setup.js"]
+}
+```
+
+Both maps must contain named, nonempty shell commands. `singleTest` is a nonempty argument array with exactly one whole argument `{test}`; `baselineSetup` is an optional nonempty argument array. The commands are project supplied; the harness installs nothing. Without tiers, existing `checks` behave as before and no baseline or classification runs. With tiers, implement runs quick checks and, before leaving the loop, full checks; verify, post-fix and final gates use full checks. A quick result cannot satisfy a full gate. Reuse requires the same clean tree, full contract and release.
+
+Each full check receives an absolute `HB_TEST_RESULTS` path to a fresh file. It may write a JSON array of unique objects such as `[{"id":"test identity","status":"passed"}]`, with nonempty stable identities and status `passed` or `failed`. Missing, invalid or duplicate results are unavailable evidence. For tiered task runs the harness runs the full checks once at the claim baseline in a disposable worktree, after optional setup. The setup and each check use `checkLimitSeconds` (or its default); results and logs are cached only within the run for the same baseline, full contract and release, and missing evidence causes another attempt. Setup or suite failure, a timeout or missing evidence is reported as unavailable; a valid list from a failed baseline can still identify baseline failures.
+
+After a full failure, the harness reruns up to 20 reported failing identities in stable check and identity order, substituting the literal identity as one argument to `singleTest` without a shell. Each rerun has the same timeout. `classification/results.json` records logs, exits and guidance: baseline failures predate the change; suite-only failures pass alone; regressions failed alone after explicitly passing at baseline; unknown means the evidence is missing, ambiguous, timed out or over the limit. Investigate the named logs and restore evidence for unknown results. Classification never changes a failing gate.
+
 ## Why it is worth having
 
 - **The same good setup everywhere.** Without it, each project and each person configures their agents differently, and quality depends on who set things up. With it, one definition is built once and installed everywhere, and an improvement reaches every project with one command.

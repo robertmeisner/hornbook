@@ -1505,6 +1505,7 @@ const commands = {
 
   // One-time import of a Markdown backlog with "## <ID>: <Title>" headings. History is kept verbatim.
   migrate(opts) {
+    if (opts.manifest) return migrateManifest(opts);
     const file = opts._[0];
     const actor = makeActor(opts, call.env);
     const text = fs.readFileSync(path.resolve(call.cwd, file), 'utf8').replace(/\r\n/g, '\n');
@@ -1530,6 +1531,64 @@ const commands = {
     print(opts, { ledger: res.commit, tasks: parts.map((p) => p[1]) }, `migrated ${parts.length} task(s)`);
   },
 };
+
+function migrateManifest(opts) {
+  if (opts._.length || opts.stage.length || opts.claim.length) throw new Error('--manifest cannot be combined with a Markdown file, --stage or --claim');
+  const data = JSON.parse(fs.readFileSync(path.resolve(call.cwd, opts.manifest), 'utf8'));
+  if (data?.schema !== 1 || !Array.isArray(data.tasks) || !data.tasks.length) throw new Error('manifest requires schema 1 and a nonempty tasks array');
+  const ids = new Map(), filenames = new Set();
+  const nonempty = (s) => typeof s === 'string' && !!s.trim();
+  const list = (v) => Array.isArray(v) && v.every(nonempty);
+  const lists = new Set(['labels', 'dependencies', 'references', 'paths']);
+  const metaKeys = new Set(['id', 'title', 'created_date', 'updated_date', 'labels', 'dependencies', 'references', 'ordinal', 'po', 'owner', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'paths', 'permissions', 'parent_task_id', 'next']);
+  const sectionKeys = new Set(['description', 'scope', 'excluded', 'acceptance', 'dod', 'plan', 'questions', 'notes', 'summary']);
+  for (const t of data.tasks) {
+    if (!t || typeof t.meta !== 'object' || !t.meta || Array.isArray(t.meta) || typeof t.sections !== 'object' || !t.sections || Array.isArray(t.sections)) throw new Error('each task needs meta and sections objects');
+    const m = t.meta;
+    if (!/^[A-Z]+-\d+$/.test(m.id ?? '') || !nonempty(m.title) || /[\r\n]/.test(m.title)) throw new Error('invalid canonical id or title');
+    if (ids.has(m.id)) throw new Error(`duplicate task id: ${m.id}`);
+    ids.set(m.id, t);
+    const filename = taskFileName(m.id, m.title).toLowerCase();
+    if (filename.length > 240 || /[. ]\.md$/.test(filename) || filenames.has(filename)) throw new Error('unsafe or duplicate task filename');
+    filenames.add(filename);
+    for (const [k, v] of Object.entries(m)) if (!metaKeys.has(k) || (lists.has(k) ? !list(v) : k === 'ordinal' ? !Number.isSafeInteger(v) || v < 1 : typeof v !== 'string')) throw new Error(`invalid metadata: ${k}`);
+    for (const k of ['po', 'owner', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'permissions']) if (!nonempty(m[k])) throw new Error(`missing metadata: ${k}`);
+    for (const k of ['dependencies', 'paths']) if (!list(m[k])) throw new Error(`missing metadata list: ${k}`);
+    for (const [k, v] of Object.entries(t.sections)) if (!sectionKeys.has(k) || (['acceptance', 'dod'].includes(k) ? !Array.isArray(v) || v.some(x => !x || typeof x.checked !== 'boolean' || !nonempty(x.text) || /[\r\n]/.test(x.text)) : typeof v !== 'string')) throw new Error(`invalid section: ${k}`);
+    if (Object.values(t.sections).some(v => (Array.isArray(v) ? v.map(x => x.text) : [v]).some(s => /<!--\s*[^>]*?:\s*(?:BEGIN|END)\s*-->/i.test(s)))) throw new Error('section text contains a reserved marker');
+    for (const k of ['description', 'scope', 'excluded', 'plan']) if (typeof t.sections[k] !== 'string') throw new Error(`missing section: ${k}`);
+    for (const k of ['acceptance', 'dod']) if (!Array.isArray(t.sections[k])) throw new Error(`missing section: ${k}`);
+    if (STAGE[t.legacyStage] === undefined || !nonempty(t.history)) throw new Error('legacyStage and history are required');
+    if (t.pausedReason !== undefined && !nonempty(t.pausedReason)) throw new Error('invalid pausedReason');
+    if (t.claim !== undefined && (!t.claim || typeof t.claim !== 'object' || Array.isArray(t.claim) || Object.keys(t.claim).sort().join(',') !== 'baseline,branch,implementer' || !['implementer', 'branch', 'baseline'].every(k => nonempty(t.claim[k])) || !/^[a-z][a-z0-9-]*:[^\s:]+$/.test(t.claim.implementer) || /[\s~^:?*\[\]\\]/.test(t.claim.branch) || !/^[0-9a-f]{40,64}$/.test(t.claim.baseline))) throw new Error('invalid claim');
+  }
+  const visiting = new Set(), visited = new Set();
+  function visit(id) {
+    if (visiting.has(id)) throw new Error(`cyclic dependency: ${id}`);
+    if (visited.has(id)) return;
+    visiting.add(id);
+    for (const dep of ids.get(id).meta.dependencies) {
+      if (!ids.has(dep)) throw new Error(`dangling dependency: ${dep}`);
+      visit(dep);
+    }
+    visiting.delete(id); visited.add(id);
+  }
+  for (const id of ids.keys()) visit(id);
+  const actor = makeActor(opts, call.env), time = Date.now();
+  const res = write(opts, actor, (model) => {
+    if (model.tasks.size) throw new Error('the ledger already has tasks; migrate runs once');
+    const changes = [];
+    data.tasks.forEach((t, i) => {
+      const meta = { ...t.meta, status: t.legacyStage };
+      const content = renderTask(meta, t.sections), version = taskVersion(parseTask(content));
+      changes.push([`tasks/${taskFileName(meta.id, meta.title)}`, content]);
+      changes.push(newReceipt('migrated', meta.id, { legacyStage: t.legacyStage, history: t.history, taskVersion: version, ...(t.claim ? { claim: t.claim } : {}) }, actor, 'coordinator', new Date(time + i * 2).toISOString()));
+      if (t.pausedReason) changes.push(newReceipt('checkpoint', meta.id, { condition: 'PAUSED', reason: t.pausedReason, taskVersion: version }, actor, 'coordinator', new Date(time + i * 2 + 1).toISOString()));
+    });
+    return { message: `Migrate manifest ${opts.manifest}`, changes };
+  });
+  print(opts, { ledger: res.commit, tasks: [...ids.keys()] }, `migrated ${ids.size} task(s)`);
+}
 
 function control(opts, type, fields, receiptTask) {
   const id = receiptTask ?? opts._[0];
@@ -1681,6 +1740,7 @@ const HELP = `usage: task.mjs <command> [args]
   pause <id> --reason R | resume <id> --channel C | scope-change <id> --reason R [--regrill]
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R
   migrate <file.md> --stage ID=STATUS ... [--claim ID=actor,branch,baseline] --po A --coordinator A
+  migrate --manifest <file.json>
 Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.
   optimise add | confirm <id> | archive <id> | list
                                        the optimisation log; list shows the entries highest weight first

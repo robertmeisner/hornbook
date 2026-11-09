@@ -22,6 +22,7 @@ import { activate, install, readActive, readRelease, releasePath, rollback, sync
 import { readGuide } from '../src/guide.mjs';
 import { hostPath, hostRelease, importHost, releaseFacts, releaseTools, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
+import { formatOutdated, maybeRefresh, outdatedReport, refresh } from '../src/outdated.mjs';
 import { report as buildReport, render as renderReport } from '../src/report.mjs';
 import { exists } from '../src/util.mjs';
 import { upgrade } from '../src/upgrade.mjs';
@@ -42,6 +43,8 @@ const USAGE = `hb <command> [--project dir]
   rollback [--to <release-id>]          return to the previous release
   uninstall                             remove harness-owned content
   doctor [--json]                       report components, drift and blockers
+  outdated [--json] [--refresh]         pinned outside components against their newest release; --refresh
+                                        updates the cache only and prints nothing
   report [--since <iso>] [--now <iso>] [--json]
                                         the status panel: what needs you, what finished, active runs and claims,
                                         what is ready and the numbers; read only
@@ -106,7 +109,7 @@ const { values: opts, positionals } = parseArgs({
   options: {
     days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
-    detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
+    detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' }, refresh: { type: 'boolean' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
   },
 });
@@ -256,6 +259,7 @@ const commands = {
   rollback: () => show(rollback(project, { to: opts.to, force: opts.force })),
   uninstall: () => show(uninstall(project)),
   async doctor() {
+    maybeRefresh(project);
     let recovery;
     try { if (await recoverRelease(project)) recovery = 'active release rebuilt successfully'; }
     catch (err) { recovery = `active release rebuild failed: ${err.message}`; }
@@ -264,6 +268,12 @@ const commands = {
     if (opts.json) show(r);
     else printDoctor(r);
     if (r.drift.length) process.exitCode = 1;
+  },
+  async outdated() {
+    if (opts.refresh) { await refresh(project); return; }
+    const result = await outdatedReport(project);
+    if (opts.json) show(result);
+    else console.log(formatOutdated(result));
   },
   // The status panel. Read only, except the DeepSeek balance snapshot the report itself replaces after a good read.
   async report() {
@@ -311,6 +321,7 @@ const commands = {
     if (result.outcome === 'blocked') process.exitCode = 1;
   },
   async run() {
+    maybeRefresh(project);
     const actor = opts.as ?? process.env.HB_ACTOR;
     const given = (k) => opts[k] !== undefined;
     if (opts.cancel !== undefined) {

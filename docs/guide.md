@@ -526,6 +526,12 @@ A `git:` base (see [Making it yours](#making-it-yours)) follows the same steps: 
 
 A move to another version of an outside component, even within the same minor line, is an edit to its pin, as above. No outside component moves on its own.
 
+**Checking for newer releases:** `hb outdated` prints one row for each outside component, with its pin, the newest stable value upstream, its state and a link when the source is on GitHub: `newer` means a higher stable tag exists, or the default branch points at another commit when the pin is a commit; `current` means none is higher; `unknown` gives the reason, such as no stable tag, an unreachable source, or a source that is not on GitHub. A `range` constraint and an unpinned git source are not compared: their row shows the value `hb update` or `hb build` would take now. Only github.com is read, and no `git:` base is fetched: the manifest is loaded offline from its lock pin and a complete snapshot already in the store, and loading otherwise refuses with `<reference> is not in the store; run hb build or hb update`. `hb outdated --json` prints the same rows as one object.
+
+The check runs in the background, at most once a day: when `hb run` or `hb doctor` starts and a pin's entry is missing or older than 24 hours, hb starts `hb outdated --refresh` detached and does not wait for it. Each entry lives under `cache/outdated/` in the store folder, one file per source, and is fresh for 24 hours; `--refresh` looks up only the missing or stale entries and prints nothing. `hb doctor` prints one line from that cache, such as `outdated: 2 newer releases: archon 0.14.1, rtk 1.2.0; run hb outdated` or `outdated: no pinned component has a newer release`, and names any pin it could not check; when the manifest, a git base or an entry cannot be read, the line says `outdated: unavailable: <reason>`. Set `HB_NO_UPDATE_CHECK` to any non-empty value to stop the background check, and `hb outdated` then reads the cache only and shows a row with no cached result as not checked.
+
+Nothing is upgraded automatically: each newer pin is a task under DH-151. At least once a week, and after each acceptance batch whose `hb doctor` line names a newer release, the coordinator runs `hb outdated` and files one upgrade task per newer pinned component, with the old and new version and the release-notes link, unless one is already open.
+
 ### Removing it
 
 `hb uninstall` removes exactly the files the harness added. It keeps any you changed, and tells you which.

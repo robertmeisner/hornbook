@@ -78,6 +78,8 @@ export function isolatedEnv(env, dir) {
     HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg, HB_HOME: hbHome, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1',
     // The runner gives no global identity, so commits a test makes take this one, not the person's (the tests that need a name set it).
     ...IDENTITY,
+    // No test may start the background release check; a test of it clears this in its own process (DH-177).
+    HB_NO_UPDATE_CHECK: '1',
     HB_TEST_TMP: path.dirname(dir), HB_TEST_REAL_HOME: env.HB_TEST_REAL_HOME || realHome(),
   };
 }

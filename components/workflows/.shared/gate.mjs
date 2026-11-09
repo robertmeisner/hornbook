@@ -554,12 +554,14 @@ function roundsOk(outDir) {
     if (!captured) failRound(n, review, `reviews/${page(n)}.json has no review-heads/${page(n)}.json`);
     if (!review) failRound(n, null, `review-heads/${page(n)}.json has no reviews/${page(n)}.json`);
     if (captured.head !== review.head || captured.tree !== review.tree) failRound(n, review, `review-heads/${page(n)}.json does not match reviews/${page(n)}.json`);
-    if (review.verdict !== 'changes') continue;
-    if (!nums('fixes').includes(n)) failRound(n, review, `review ${n} says changes but fixes/${page(n)}.json is missing`);
+    const needsFix = review.verdict === 'changes' || (n > 1 && postFix(outDir, n - 1) === false);
+    if (!needsFix && !nums('fixes').includes(n)) continue;
+    if (!nums('fixes').includes(n)) failRound(n, review, `review ${n} requires a fix but fixes/${page(n)}.json is missing`);
     const fix = read('fixes', n, { strings: ['reviewed', 'head', 'tree'] }, review, (d) => d);
     if (fix.reviewed !== review.head) failRound(n, review, `fixes/${page(n)}.json was made from ${fix.reviewed}, not review head ${review.head}`);
     if (fix.head === fix.reviewed && !(Array.isArray(fix.declined) && fix.declined.length)) failRound(n, review, `fixes/${page(n)}.json did not move HEAD from ${fix.reviewed}`);
     if (n === latest && fix.head !== now) failRound(n, review, `fixes/${page(n)}.json head ${fix.head} is not the current HEAD ${now}`);
+    postFix(outDir, n);
   }
 }
 
@@ -571,7 +573,7 @@ function approved(outDir) {
   const r = readJson(path.join(dir, last));
   const now = git('rev-parse', 'HEAD').stdout.trim();
   if (r.verdict !== 'approve' || r.head !== now) process.exit(1);
-  if (r.n > 1 && postFix(outDir, r.n - 1) === false) process.exit(1);
+  if (r.n > 1 && postFix(outDir, r.n - 1) !== true) process.exit(1);
   console.log(`review ${r.n} approved ${now}`);
 }
 

@@ -1,5 +1,6 @@
 // The round-aware gate commands, run for real in a temporary git repository, with stdout and stderr read apart.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,6 +45,25 @@ const repo = () => {
   fs.cpSync(TEMPLATE, dir, { recursive: true });
   return dir;
 };
+
+test('review and fix transitions reject a changed or missing pinned task context', () => {
+  const cwd = repo();
+  const context = JSON.stringify({ notes: 'Baseline measured.' });
+  const digest = createHash('sha256').update(context).digest('hex');
+  writeJson(path.join(art(cwd), 'provenance.json'), { task: `Backlog task DH-1\n\nTask context: source "/tmp/source.json" (SHA-256 ${digest}).` });
+  const file = path.join(art(cwd), 'task-context.json');
+  fs.writeFileSync(file, context);
+  ok(gate(cwd, ['head', 'art', '1'], as('review-head-r1')));
+  writeJson(path.join(art(cwd), 'reviews/01.json'), { verdict: 'changes' });
+  assert.equal(ok(gate(cwd, ['fix-route', 'art', '1'])).stdout, 'fix\n');
+  fs.writeFileSync(file, 'changed');
+  assert.match(gate(cwd, ['head', 'art', '2'], as('review-head-r2')).stderr, /task context artifact: digest mismatch/);
+  assert.match(gate(cwd, ['fix-route', 'art', '1']).stderr, /task context artifact: digest mismatch/);
+  fs.unlinkSync(file);
+  assert.match(gate(cwd, ['fix-route', 'art', '1']).stderr, /cannot check task context artifact/);
+  writeJson(path.join(art(cwd), 'provenance.json'), { task: 'legacy task' });
+  assert.equal(ok(gate(cwd, ['fix-route', 'art', '1'])).stdout, 'fix\n');
+});
 
 const commit = (cwd, msg) => {
   fs.appendFileSync(path.join(cwd, 'f'), `${msg}\n`);

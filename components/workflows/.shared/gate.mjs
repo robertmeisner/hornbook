@@ -1,5 +1,5 @@
 // Deterministic gate for Archon bash nodes. Runs inside the run's worktree; uses Node built-ins only.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -378,11 +378,16 @@ async function checks(outDir, step = null, flag) {
     const res = await runCheck(name, command, testFile ? { ...env, HB_TEST_RESULTS: testFile } : env, seconds);
     if (stopped) return;
     const durationMs = Math.round(performance.now() - t);
-    const log = path.join(outDir, `check-${name}.log`);
+    const baseLog = path.join(outDir, `check-${name}.log`);
     const text = `${res.stdout ?? ''}${res.stderr ?? ''}`;
-    // A non-file at the log path from an earlier run must not stop this run from recording its own output.
-    fs.rmSync(log, { recursive: true, force: true });
-    fs.writeFileSync(log, text);
+    // Never replace earlier output, including a directory occupying the original log path.
+    let log = baseLog;
+    try { fs.writeFileSync(log, text, { flag: 'wx' }); }
+    catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      log = `${baseLog}.${randomUUID()}`;
+      fs.writeFileSync(log, text, { flag: 'wx' });
+    }
     // Read only the lines of the reporter the gate added; the last line for a path is the gate's own.
     const fileMs = {};
     if (timed) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);
@@ -711,6 +716,13 @@ function fixed(outDir, raw) {
   console.log(`round ${n}: fix moved HEAD from ${review.head} to ${now}`);
 }
 
+// Accept the original log name and the fresh names used when that path already exists.
+function checkLogPath(dir, name, log) {
+  const base = path.join(dir, `check-${name}.log`);
+  return log === base || (typeof log === 'string' && log.startsWith(`${base}.`) &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(log.slice(base.length + 1)));
+}
+
 // A fix's evidence must describe the committed tree and the current checks and release. Returns null when the round has
 // no fix receipt; an { error } object when its evidence is missing, malformed or does not describe that fix; else the
 // entries and the fix receipt. The decision (die or a pass/fail route) is left to the caller.
@@ -732,7 +744,7 @@ function postFixEvidence(outDir, n) {
   if (!key || !list.length || !Array.isArray(entries) || entries.length !== list.length ||
       entries.some((r, i) => !r || r.name !== list[i][0] || r.command !== list[i][1] ||
         r.head !== fix.head || r.tree !== fix.tree || r.key !== key || !Number.isInteger(r.exitCode) ||
-        r.log !== path.join(dir, `check-${r.name}.log`) || !logEvidence(r.log))) {
+        !checkLogPath(dir, r.name, r.log) || !logEvidence(r.log))) {
     return { error: `post-fix ${n}: invalid check evidence` };
   }
   return { entries, fix, dir };

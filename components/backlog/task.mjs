@@ -1783,9 +1783,9 @@ function migrateManifest(opts) {
     if (Object.values(t.sections).some(v => (Array.isArray(v) ? v.map(x => x.text) : [v]).some(s => /<!--\s*[^>]*?:\s*(?:BEGIN|END)\s*-->/i.test(s)))) throw new Error('section text contains a reserved marker');
     for (const k of ['description', 'scope', 'excluded', 'plan']) if (typeof t.sections[k] !== 'string') throw new Error(`missing section: ${k}`);
     for (const k of ['acceptance', 'dod']) if (!Array.isArray(t.sections[k])) throw new Error(`missing section: ${k}`);
-    if (STAGE[t.legacyStage] === undefined || !nonempty(t.history)) throw new Error('legacyStage and history are required');
+    if (!STATUSES.includes(t.legacyStage) || !nonempty(t.history)) throw new Error('legacyStage and history are required');
     if (t.pausedReason !== undefined && !nonempty(t.pausedReason)) throw new Error('invalid pausedReason');
-    if (t.claim !== undefined && (!t.claim || typeof t.claim !== 'object' || Array.isArray(t.claim) || Object.keys(t.claim).sort().join(',') !== 'baseline,branch,implementer' || !['implementer', 'branch', 'baseline'].every(k => nonempty(t.claim[k])) || !/^[a-z][a-z0-9-]*:[^\s:]+$/.test(t.claim.implementer) || /[\s~^:?*\[\]\\]/.test(t.claim.branch) || !/^[0-9a-f]{40,64}$/.test(t.claim.baseline))) throw new Error('invalid claim');
+    if (t.claim !== undefined && (!t.claim || typeof t.claim !== 'object' || Array.isArray(t.claim) || Object.keys(t.claim).sort().join(',') !== 'baseline,branch,implementer' || !['implementer', 'branch', 'baseline'].every(k => nonempty(t.claim[k])) || !/^[a-z][a-z0-9-]*:[^\s:]+$/.test(t.claim.implementer) || t.claim.branch !== `hb/task/${m.id}` || !git(call.project, ['check-ref-format', `refs/heads/${t.claim.branch}`], { allowFail: true }).ok || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(t.claim.baseline) || STAGE[t.legacyStage] < STAGE.IMPLEMENTING)) throw new Error('invalid claim');
   }
   const visiting = new Set(), visited = new Set();
   function visit(id) {
@@ -1799,15 +1799,30 @@ function migrateManifest(opts) {
     visiting.delete(id); visited.add(id);
   }
   for (const id of ids.keys()) visit(id);
+  const parentVisiting = new Set(), parentVisited = new Set();
+  function visitParent(id) {
+    if (parentVisiting.has(id)) throw new Error(`cyclic parent: ${id}`);
+    if (parentVisited.has(id)) return;
+    parentVisiting.add(id);
+    const parent = ids.get(id).meta.parent_task_id;
+    if (parent !== undefined) {
+      if (!ids.has(parent)) throw new Error(`dangling parent: ${parent}`);
+      visitParent(parent);
+    }
+    parentVisiting.delete(id); parentVisited.add(id);
+  }
+  for (const id of ids.keys()) visitParent(id);
   const actor = makeActor(opts, call.env), time = Date.now();
   const res = write(opts, actor, (model) => {
     if (model.tasks.size) throw new Error('the ledger already has tasks; migrate runs once');
     const changes = [];
     data.tasks.forEach((t, i) => {
       const meta = { ...t.meta, status: t.legacyStage };
-      const content = renderTask(meta, t.sections), version = taskVersion(parseTask(content));
+      const sections = { ...t.sections, acceptance: t.sections.acceptance.map(x => ({ ...x, checked: false })), dod: t.sections.dod.map(x => ({ ...x, checked: false })), summary: '' };
+      const content = renderTask(meta, sections), version = taskVersion(parseTask(content));
       changes.push([`tasks/${taskFileName(meta.id, meta.title)}`, content]);
-      changes.push(newReceipt('migrated', meta.id, { legacyStage: t.legacyStage, history: t.history, taskVersion: version, ...(t.claim ? { claim: t.claim } : {}) }, actor, 'coordinator', new Date(time + i * 2).toISOString()));
+      const legacyView = { acceptance: t.sections.acceptance, dod: t.sections.dod, summary: t.sections.summary ?? '' };
+      changes.push(newReceipt('migrated', meta.id, { legacyStage: t.legacyStage, history: t.history, legacyView, taskVersion: version, ...(t.claim ? { claim: t.claim } : {}) }, actor, 'coordinator', new Date(time + i * 2).toISOString()));
       if (t.pausedReason) changes.push(newReceipt('checkpoint', meta.id, { condition: 'PAUSED', reason: t.pausedReason, taskVersion: version }, actor, 'coordinator', new Date(time + i * 2 + 1).toISOString()));
     });
     return { message: `Migrate manifest ${opts.manifest}`, changes };

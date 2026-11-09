@@ -157,7 +157,7 @@ test('failed completion gates count separately and a later fresh report can reco
   const second = JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8'));
   assert.equal(second.count, 1);
   assert.match(second.message, /checks gate/);
-  assert.doesNotMatch(second.message, /no criterion or comparable checks progress/);
+  assert.doesNotMatch(second.message, /no commit, no newly met criterion and no fewer failing checks/);
   config('node -e "process.exit(0)"');
   git('commit', '--allow-empty', '-qm', 'repair checks');
   write('{"complete":true,"remaining":[]}');

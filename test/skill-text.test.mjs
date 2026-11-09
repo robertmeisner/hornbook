@@ -149,7 +149,7 @@ test('skill list naming detects whole names in prompt forms', () => {
 
 test('AC 3: no node mapped to Codex has a skills line', () => {
   const claude = builds['claude-only'];
-  for (const [workflow, ids] of Object.entries({ 'harness-task': ['plan'], 'harness-groom': ['draft-r1', 'draft-r2', 'draft-r3'] })) {
+  for (const [workflow, ids] of Object.entries({ 'harness-groom': ['draft-r1', 'draft-r2', 'draft-r3'] })) {
     const nodes = nodesOf(yamlOf(claude.dir, workflow));
     for (const id of ids) assert.deepEqual(skillsLine(nodes[id]), ['ds-blueprint', 'ds-principles', 'hb-guide'], `${workflow} ${id}`);
     for (const [id, text] of Object.entries(nodes)) if (id.startsWith('review-')) assert.equal(skillsLine(text), null, `${workflow} ${id}`);

@@ -9,8 +9,8 @@ This skill is generated from the harness release installed here, so the map belo
 
 ## This release
 
-- Release: `hornbook-0.12.67`.
-- Lock fingerprint: `07795931debec0486b0b7c256869eae5bbae9f5e4ee68f8a2967295487b34fe7`.
+- Release: `hornbook-0.12.68`.
+- Lock fingerprint: `f591405ac6aa3feac00db9a4fdd6c12b3af10e065acf9f6289c275cc3e558eaf`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -26,7 +26,7 @@ This skill is generated from the harness release installed here, so the map belo
 - `policy`: policy, version local-f5216abfd65e, enabled.
 - `backlog`: backlog, version local-23177b66488a, enabled.
 - `delivery`: plugin, version local-135ba2eedca7, enabled.
-- `workflows`: workflows, version local-791e422d14a2, enabled.
+- `workflows`: workflows, version local-8d092d4cf23d, enabled.
 
 ### Workflows
 
@@ -86,6 +86,7 @@ hb <command> [--project dir]
   component set <id> <key> <json>
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
                                         starts in the background and prints its run id (--detach is optional)
+  run --cancel <run-id>                cancel a supervised run and confirm its outcome
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
   run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts;
                                         a run still going is reported as running and nothing is recorded

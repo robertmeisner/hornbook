@@ -38,8 +38,8 @@ Run `hb brief` first, before anything else. It prints, read only: the active rel
   - **baseline:** the branch or commit the implementation starts from; a branch name is enough. Example: `baseline: main`.
   - **integration:** the branch the finished work lands in. Example: `integration: main`.
   - **environment:** where the acceptance checks run. Example: `environment: local`.
-  - **paths:** the exact files the task changes or adds, one per entry; name a folder only when the task creates it, with a trailing `/`. Never a whole top-level folder (`src/`, `test`), the repository root or a `*` pattern: `groom` reports those as `coarse-paths`. Example: `paths: [src/export.mjs, test/export.test.mjs]`.
-  - **permissions:** what the implementer may do beyond editing `paths`, committing on the task branch and running the checks, such as network access or spend. Example: `permissions: network access to the staging API for the checks`.
+  - **paths:** known files for planning and claim overlap, not an exhaustive write restriction. Scope, Excluded and explicit restrictions bind. Before editing newly identified paths, batch them in `hb task path-ownership <task> <path...> --json`; stop for blocked or unknown ownership. This is a snapshot, not a reservation or authority. Example: `paths: [src/export.mjs, test/export.test.mjs]`.
+  - **permissions:** additional authority beyond ordinary local implementation, committing on the task branch and running checks. Notes do not grant authority; external, sensitive and spending actions require actual owner authorization. Example: `permissions: network access to the staging API for the checks`.
 - READY requires the nine fields `po`, `owner`, `coordinator`, `implementer`, `baseline`, `integration`, `environment`, `permissions` and `paths`, and the six sections Description, Scope, Excluded, Acceptance Criteria, Definition of Done and Implementation Plan with text in them.
 
 ## Stages and what moves a task

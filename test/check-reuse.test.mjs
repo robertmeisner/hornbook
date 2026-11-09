@@ -161,7 +161,7 @@ test('checksProblems: reused results count only for the final key printed by a c
 const REVIEW = ['$ARTIFACTS_DIR/checks.json', '$ARTIFACTS_DIR/check-<name>.log', 'Do not run the full project checks', 'closest'];
 const NO_MERGE = 'do not merge, rebase, pull or cherry-pick another branch';
 const COMMITS = 'gate.mjs commits "$ARTIFACTS_DIR"';
-const FIX_LAST = (ref) => `Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: ${ref}.output.findings`;
+const FIX_LAST = (ref) => `Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: ${ref}.output.blockers`;
 const lastLine = (block) => block.split('\n').map((l) => l.trim()).filter(Boolean).at(-1);
 
 // The block of a node: from its id line to the next node or node-level comment.
@@ -194,7 +194,7 @@ function workflowProblems(source, gateSource = fs.readFileSync(path.join(root, '
   }
   const sourceFix = block(src, 'fix', '        ');
   need('fix', sourceFix, NO_MERGE);
-  if (lastLine(sourceFix ?? '') !== FIX_LAST('$review')) problems.push('fix: the source block does not end with $review.output.findings');
+  if (lastLine(sourceFix ?? '') !== FIX_LAST('$review')) problems.push('fix: the source block does not end with $review.output.blockers');
   const implement = block(text, 'implement');
   need('implement', implement, 'gate.mjs implement-complete "$ARTIFACTS_DIR"');
   need('implement', gateSource, "[process.argv[1], 'checks', outDir, 'implement']");

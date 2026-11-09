@@ -222,7 +222,13 @@ export function verifyRun(project, runId, workflow, { now = new Date(), surfaces
       // Archon 0.13.2: workflow-node-summaries.ts listRunEvents requests all rows; file-store/transaction-reads.ts does not paginate.
       if (!evidence.truncated && !evidence.has_more && !evidence.next_page && !evidence.next_cursor) events = evidence.events;
     } catch { /* unavailable evidence */ }
-    problems.push(...reviewProblems(detail.nodes ?? [], reviews, events, runId));
+    let contract = null;
+    if (release && started.problems.length === 0) {
+      const file = path.join(releasePath(project, started.id), 'archon/harness/harness-task/harness-task.yaml');
+      try { contract = reviewContract(fs.readFileSync(file, 'utf8')); } catch { /* pinned workflow unavailable */ }
+    }
+    if (!contract) problems.push('review unconfirmed: pinned review output schema is missing or unknown');
+    else problems.push(...reviewProblems(detail.nodes ?? [], reviews, events, runId, contract));
   }
   if (workflow === 'harness-groom') problems.push(...roundProblems(detail.nodes ?? [], artifacts, detail.status).map((p) => `round mismatch: round ${p.round}: ${p.problem}`));
   // The start commit a harness-task run builds on is checked against Archon's record; a paused run is blocked as well.
@@ -992,7 +998,19 @@ function readReview(file) {
   try { return readJson(file); } catch { return null; }
 }
 
-export function reviewProblems(nodes, reviews, events, runId) {
+// Select the contract from the verified run release, never from mutable run artifacts.
+export function reviewContract(workflow) {
+  const nodes = [...workflow.matchAll(/^  - id: review-r\d+\s*\n([\s\S]*?)(?=^  - id: |$(?![\s\S]))/gm)];
+  if (!nodes.length) return null;
+  const schemas = nodes.map((node) => node[1].match(/^    output_format:\s*\n([\s\S]*?)(?=^    [a-z_]+:)/m)?.[1]);
+  if (schemas.some((schema) => !schema || schema !== schemas[0])) return null;
+  const schema = schemas[0];
+  if (schema.trim() === "type: object\n      properties:\n        policy: { type: string, enum: [defects-only-v1] }\n        blockers:\n          type: array\n          items:\n            type: object\n            properties:\n              id: { type: string }\n              text: { type: string }\n            required: [id, text]\n            additionalProperties: false\n        advice:\n          type: array\n          items:\n            type: object\n            properties:\n              id: { type: string }\n              text: { type: string }\n            required: [id, text]\n            additionalProperties: false\n        coverage:\n          type: array\n          items:\n            type: object\n            properties:\n              receipt: { type: string }\n              finding: { type: string }\n              result: { type: string, enum: [resolved, unresolved] }\n            required: [receipt, finding, result]\n            additionalProperties: false\n      required: [policy, blockers, advice, coverage]\n      additionalProperties: false") return 'defects-only-v1';
+  if (/^      required: \[verdict, findings, coverage\]$/m.test(schema) && !/^        policy:/m.test(schema)) return 'legacy';
+  return null;
+}
+
+export function reviewProblems(nodes, reviews, events, runId, contract = 'legacy') {
   const done = nodes.filter((n) => /^review-r\d+$/.test(n.nodeId) && n.state === 'completed');
   const problems = [];
   if (done.length !== reviews.length) problems.push(`review mismatch: ${reviews.length} review file(s) for ${done.length} completed review node(s)`);
@@ -1007,7 +1025,7 @@ export function reviewProblems(nodes, reviews, events, runId) {
       const failures = Array.isArray(events) ? events.filter((e) => e?.event_type === 'node_failed' && e.step_name === node.nodeId) : [];
       const starts = Array.isArray(events) ? events.filter((e) => e?.event_type === 'node_started' && e.step_name === node.nodeId) : [];
       const unidentified = typeof runId !== 'string' || !runId || (Array.isArray(events) && events.some((e) => !e || (['node_started', 'node_failed', 'node_completed'].includes(e.event_type) && (typeof e.step_name !== 'string' || !e.step_name || e.workflow_run_id !== runId))));
-      let verdict;
+      let verdict, actual;
       try {
         const e = matches[0];
         const data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
@@ -1025,11 +1043,34 @@ export function reviewProblems(nodes, reviews, events, runId) {
             else if (token === '}' || token === ']') depth--;
             else if (depth === 1 && token.startsWith('"') && tokens[i + 1] === ':' && JSON.parse(token) === 'verdict') verdictKeys++;
           }
-          if (verdictKeys === 1 && value && !Array.isArray(value) && typeof value === 'object' && ['approve', 'changes'].includes(value.verdict)) verdict = value.verdict;
+          if (contract === 'legacy' && verdictKeys === 1 && value && !Array.isArray(value) && typeof value === 'object' && ['approve', 'changes'].includes(value.verdict)) verdict = value.verdict;
+          if (contract === 'defects-only-v1') {
+            const stack = [];
+            let duplicate = false;
+            for (let i = 0; i < tokens.length; i++) {
+              const token = tokens[i];
+              if (token === '{') stack.push(new Set());
+              else if (token === '[') stack.push(null);
+              else if (token === '}' || token === ']') stack.pop();
+              else if (token.startsWith('"') && tokens[i + 1] === ':' && stack.at(-1)) {
+                const key = JSON.parse(token), current = stack.at(-1);
+                if (current.has(key)) duplicate = true;
+                current.add(key);
+              }
+            }
+            const keys = (o) => o && typeof o === 'object' && !Array.isArray(o) ? Object.keys(o).sort().join(',') : '';
+            const item = (x) => keys(x) === 'id,text' && typeof x.id === 'string' && x.id.trim() && typeof x.text === 'string' && x.text.trim();
+            const coverage = (x) => keys(x) === 'finding,receipt,result' && typeof x.receipt === 'string' && !!x.receipt && typeof x.finding === 'string' && !!x.finding && ['resolved', 'unresolved'].includes(x.result);
+            if (!duplicate && keys(value) === 'advice,blockers,coverage,policy' && value.policy === contract && Array.isArray(value.blockers) && Array.isArray(value.advice) && Array.isArray(value.coverage) && value.blockers.every(item) && value.advice.every(item) && value.coverage.every(coverage) && new Set([...value.blockers, ...value.advice].map((f) => f.id)).size === value.blockers.length + value.advice.length) {
+              actual = value;
+              verdict = value.blockers.length ? 'changes' : 'approve';
+            }
+          }
         }
       } catch { /* malformed or absent evidence */ }
       if (!verdict) problems.push(`review unconfirmed: cannot confirm output of ${node.nodeId}`);
       else if (verdict !== r.verdict) problems.push(`review mismatch: review ${r.n} says ${r.verdict}, which node review-r${r.n} did not output`);
+      else if (contract === 'defects-only-v1' && (r.policy !== contract || JSON.stringify(r.findings) !== JSON.stringify(actual.blockers.map((f) => ({ ...f, severity: 'blocker' }))) || JSON.stringify(r.advice) !== JSON.stringify(actual.advice) || JSON.stringify(r.coverage) !== JSON.stringify(actual.coverage))) problems.push('review mismatch: saved review content differs from the completed node output');
     }
   }
   return problems;
@@ -1128,7 +1169,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
     if (record.problems?.some((p) => p.startsWith('review mismatch:') || p.startsWith('review unconfirmed:'))) return { id, batch };
     const reviews = readDir(path.join(artifacts, 'reviews')).map((f) => readJson(path.join(artifacts, 'reviews', f)));
     reviews.forEach((r, i) => {
-      const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings, ...(r.coverage !== undefined && { coverage: r.coverage }) };
+      const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings, ...(r.policy === 'defects-only-v1' && { policy: r.policy, advice: r.advice }), ...(r.coverage !== undefined && { coverage: r.coverage }) };
       batch.receipts.push(i === 0 ? { ...common, type: 'review', base: status.batchBaseline } : { ...common, type: 'recheck', subject: 'code' });
     });
     return { id, batch };

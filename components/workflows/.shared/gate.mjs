@@ -463,12 +463,36 @@ function commits(outDir) {
   console.log(`${count} commit(s) since the run started at ${short}`);
 }
 
+function taskCriteria(task) {
+  if (typeof task !== 'string') throw new Error('missing claimed task');
+  const identities = [...task.matchAll(/^Backlog task ([A-Za-z][A-Za-z0-9_-]*-\d+) \(version ([0-9a-f]{12})\): .+$/gm)];
+  const sections = [...task.matchAll(/^Acceptance criteria:\n([\s\S]*?)(?=\n\nDefinition of done:\n)/gm)];
+  if ((task.match(/^Backlog task /gm) ?? []).length !== 1 || (task.match(/^Acceptance criteria:$/gm) ?? []).length !== 1 || (task.match(/^Definition of done:$/gm) ?? []).length !== 1 || identities.length !== 1 || sections.length !== 1) throw new Error('missing or ambiguous task identity, version or criteria');
+  const lines = sections[0][1].split('\n');
+  const criteria = [];
+  for (const line of lines) {
+    const match = line.match(/^(\d+)\. (\S.*)$/);
+    if (match) {
+      if (Number(match[1]) !== criteria.length + 1) throw new Error('invalid or ambiguous numbered criteria');
+      criteria.push({ number: Number(match[1]), text: match[2] });
+    } else if (criteria.length && !/^\d+[.)]/.test(line)) criteria.at(-1).text += `\n${line}`;
+    else throw new Error('invalid or ambiguous numbered criteria');
+  }
+  if (!criteria.length) throw new Error('missing criteria');
+  return { id: identities[0][1], version: identities[0][2], criteria };
+}
+
 function provenance(outDir, runId, workflow, task) {
   const git = (...a) => spawnHidden('git', a, { encoding: 'utf8' }).stdout.trim();
   const identity = readJson(`${SHARED}/identity.json`);
   const active = readJson('.harness/active.json');
   if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
+  let snapshot;
+  if (workflow === 'harness-task') {
+    try { snapshot = taskCriteria(task); } catch (e) { die(e.message); }
+  }
   const record = {
+    ...(snapshot && { criteriaSnapshot: snapshot }),
     run: runId, workflow, task, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
     release: identity.release, lockFingerprint: identity.lockFingerprint, builder: active.builder,
     workflowDigest: hashFile(path.join('.archon/workflows/harness', workflow, `${workflow}.yaml`)),
@@ -1025,17 +1049,54 @@ async function jevAdjudicate(outDir) {
   try { await jevStep(outDir); } finally { release(); }
 }
 
+function checklist(outDir) {
+  const provenance = readJson(path.join(outDir, 'provenance.json'));
+  const snapshot = taskCriteria(provenance.task);
+  if (JSON.stringify(snapshot) !== JSON.stringify(provenance.criteriaSnapshot)) throw new Error('provenance criteria snapshot does not match task');
+  const entries = readJson(path.join(outDir, 'criteria.json'));
+  if (!Array.isArray(entries) || entries.length !== snapshot.criteria.length) throw new Error('criteria.json has missing or extra entries');
+  const met = [], pending = [], verify = [];
+  for (const expected of snapshot.criteria) {
+    const matches = entries.filter((x) => x?.number === expected.number);
+    if (matches.length !== 1) throw new Error(`criterion ${expected.number} missing or duplicated`);
+    const e = matches[0];
+    if (Object.keys(e).sort().join(',') !== 'evidence,implementation_met,implementation_required,number,text,verify' || e.text !== expected.text || typeof e.implementation_required !== 'boolean' || typeof e.implementation_met !== 'boolean' || typeof e.evidence !== 'string' || typeof e.verify !== 'string') throw new Error(`invalid criterion ${expected.number}`);
+    if (!e.implementation_required) {
+      if (e.implementation_met || e.evidence !== '' || !e.verify.trim()) throw new Error(`invalid verification-only criterion ${expected.number}`);
+    } else if (e.implementation_met) {
+      if (!e.evidence.trim()) throw new Error(`criterion ${expected.number} needs evidence`);
+      met.push(e.number);
+    } else {
+      if (e.evidence.trim()) throw new Error(`unmet criterion ${expected.number} has evidence`);
+      pending.push(e.number);
+    }
+    if (e.verify.trim()) verify.push(`verify: criterion ${e.number}: ${e.verify.trim()}`);
+  }
+  return { met, pending, verify, numbers: snapshot.criteria.map((e) => e.number) };
+}
+
+function comparable(results, head) {
+  if (!Array.isArray(results) || !results.length || !head) return null;
+  const names = new Set();
+  for (const r of results) {
+    if (!r || typeof r.name !== 'string' || !r.name || names.has(r.name) || typeof r.command !== 'string' || !r.command || !Number.isInteger(r.exitCode) || typeof r.key !== 'string' || !r.key || r.head !== head || r.timedOut) return null;
+    names.add(r.name);
+  }
+  return results.map(({ name, command }) => [name, command]).sort((a, b) => a[0].localeCompare(b[0]));
+}
+
 async function implementComplete(outDir, final = false, maxTries = '5') {
   const file = path.join(outDir, 'implement-status.json');
   const saved = path.join(outDir, 'implement-diagnostic.json');
+  const progressFile = path.join(outDir, 'implement-progress.json');
   if (final) {
     const result = diagnostic(outDir);
     if (!result.ok) die(result.blocked ? result.message : `implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`);
     return;
   }
-  const previous = diagnostic(outDir);
+  const prior = diagnostic(outDir);
   writeJson(saved, { ok: false, message: 'implement report is being evaluated' });
-  let status, error;
+  let status, error, current, previous;
   try { status = readJson(file); } catch { error = 'missing or invalid implement-status.json'; }
   finally { fs.rmSync(file, { force: true }); }
   if (!error && (!status || typeof status.complete !== 'boolean' || !Array.isArray(status.remaining)
@@ -1043,32 +1104,53 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
       || (status.complete && status.remaining.some((x) => !/^\s*verify:/i.test(x)))
       || (!status.complete && !status.remaining.some((x) => !/^\s*verify:/i.test(x))))) error = 'invalid or contradictory implement-status.json';
   const reported = Array.isArray(status?.remaining) ? status.remaining.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()) : [];
+  const decisions = reported.filter((x) => /^coordinator:\s*\S/i.test(x));
   const items = error ? [`run: ${error}`, ...reported] : reported.filter((x) => !/^verify:/i.test(x));
-  const decisions = items.filter((x) => /^coordinator:\s*\S/i.test(x));
-  if (!error && status.complete) {
-    // Permit the existing batch-baseline check to inspect a valid complete report.
-    writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running' });
-    for (const gate of ['commits', 'checks']) {
-      const args = [process.argv[1], gate, outDir, ...(gate === 'checks' ? ['implement'] : [])];
-      const result = spawnHidden(process.execPath, args, { encoding: 'utf8' });
-      if (result.status !== 0) items.push(`run: ${gate} gate: ${`${result.stdout ?? ''}${result.stderr ?? ''}`.trim() || 'process failed'}`);
-      if (gate === 'checks' && result.status === 0 && tierConfig()) {
-        const full = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'verify'], { encoding: 'utf8' });
-        if (full.status !== 0) items.push(`run: full checks failed; read classification/results.json and checks.json: ${`${full.stdout ?? ''}${full.stderr ?? ''}`.trim()}`);
+  if (!decisions.length) {
+    try { current = checklist(outDir); } catch (e) { items.push(`run: repair checklist or provenance: ${e.message}`); }
+    if (current?.pending.length) items.push(`run: unmet criteria ${current.pending.join(', ')}`);
+    if (!fs.existsSync(progressFile) && prior.hasProgress) {
+      items.push('run: repair missing previous progress snapshot');
+      current = null;
+    }
+    if (fs.existsSync(progressFile)) {
+      try {
+        previous = readJson(progressFile);
+        if (!previous || !Array.isArray(previous.met) || !previous.met.every((n) => Number.isInteger(n) && n > 0 && (!current || current.numbers.includes(n))) || new Set(previous.met).size !== previous.met.length || !Array.isArray(previous.checks) || !previous.checks.every((r) => r && typeof r.name === 'string' && typeof r.command === 'string' && (r.exitCode === null || Number.isInteger(r.exitCode)) && (r.key === null || typeof r.key === 'string') && (r.head === null || typeof r.head === 'string')) || typeof previous.head !== 'string' || !previous.head) throw new Error('invalid snapshot');
+      } catch { items.push('run: repair invalid previous progress snapshot'); current = null; }
+    }
+    if (!error && status.complete) writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running' });
+    if (!error && status.complete) {
+      const result = spawnHidden(process.execPath, [process.argv[1], 'commits', outDir], { encoding: 'utf8' });
+      if (result.status !== 0) items.push(`run: commits gate: ${(result.stdout + result.stderr).trim() || 'process failed'}`);
+    }
+    fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
+    const result = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'implement'], { encoding: 'utf8' });
+    if (result.status !== 0) items.push(`run: checks gate: ${(result.stdout + result.stderr).trim() || 'process failed'}`);
+    const headResult = git('rev-parse', 'HEAD');
+    const head = headResult.status === 0 ? headResult.stdout.trim() : null;
+    let checkResults = [];
+    try { checkResults = readJson(path.join(outDir, 'checks.json')); } catch {}
+    if (!error && status.complete && result.status === 0 && tierConfig()) {
+      const full = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'verify'], { encoding: 'utf8' });
+      if (full.status !== 0) items.push(`run: full checks failed; read classification/results.json and checks.json: ${`${full.stdout ?? ''}${full.stderr ?? ''}`.trim()}`);
+    }
+    if (current && !error) {
+      const shape = comparable(checkResults, head);
+      if (previous && items.length) {
+        const previousShape = comparable(previous.checks, previous.head);
+        const criterionProgress = current.met.some((n) => !previous.met.includes(n));
+        const checkProgress = shape && previousShape && JSON.stringify(shape) === JSON.stringify(previousShape) && checkResults.filter((r) => r.exitCode !== 0).length < previous.checks.filter((r) => r.exitCode !== 0).length;
+        if (!criterionProgress && !checkProgress) decisions.push('no criterion or comparable checks progress since the preceding try');
       }
+      writeJson(progressFile, { met: current.met, checks: checkResults, head });
     }
   }
-  const headResult = git('rev-parse', 'HEAD');
-  const head = headResult.status === 0 ? headResult.stdout.trim() : null;
-  const ordered = [...decisions, ...items.filter((x) => !decisions.includes(x)), ...reported.filter((x) => /^verify:/i.test(x) && !items.includes(x))];
-  let rule = decisions.length ? 'coordinator-owned work stops retries' : '';
-  if (!rule && items.length && previous.head !== undefined) {
-    if (!head || head === previous.head) rule = 'no new commit since the preceding try';
-    // a try that commits is progress, even when its remaining items are reworded rather than fewer (DH-294, 2026-11-08)
-  }
+  const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x)), ...(current?.verify ?? [])];
+  const rule = decisions.length ? (decisions[0].startsWith('no criterion') ? decisions[0] : 'coordinator-owned work stops retries') : '';
   const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
-  const ok = !error && status.complete && !items.length;
-  writeJson(saved, { ok, blocked: !!rule, message, head, count: items.length });
+  const ok = !error && status.complete && !items.length && !rule;
+  writeJson(saved, { ok, blocked: !!rule, message, count: items.length, hasProgress: fs.existsSync(progressFile) || !!prior.hasProgress });
   if (rule) return console.log(message);
   if (!ok) die(message);
 }

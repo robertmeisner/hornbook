@@ -20,7 +20,7 @@ Verbatim excerpts for the hb-archon skill, at Archon 0.13.2. Line numbers are th
 
 Archon requires `max_iterations`; the stop check is `until_bash`.
 
-The commit checks pass `$ARTIFACTS_DIR`, so they count the commits since the run started, from the start commit in the run's `provenance.json`, which must be Archon's checkout baseline for the run. The run never pushes the task branch: for a claimed task, `hb run` tries to publish it when the run passes, and a refused publish is retried with `hb run --check <run-id>` once its cause is fixed. A run started without `--task` is never published.
+The commit checks pass `$ARTIFACTS_DIR`, so they count the commits since the run started, from the start commit in the run's `provenance.json`, which must be Archon's checkout baseline for the run. The run never pushes the task branch: for a claimed task, `hb run` tries to publish it when the run ends completed, failed or cancelled, and a refused publish is retried with `hb run --check <run-id>` once its cause is fixed. A run started without `--task` is never published; explicit `--branch` and `--no-worktree` runs are refused.
 
 `components/workflows/harness-task/harness-task.yaml` lines 49-55:
 

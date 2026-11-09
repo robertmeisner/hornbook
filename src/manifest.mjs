@@ -95,7 +95,7 @@ export function parseGitRef(text) {
 
 // Merge order is base first, then the extending project; components merge by id.
 // A git base is used at the commit its lock entry pins. refresh re-resolves every git base; a reference with no pin is pinned.
-export function loadManifest(projectDir, { refresh = false } = {}) {
+export function loadManifest(projectDir, { refresh = false, locked = false } = {}) {
   // The lock is read only when a git base is loaded, so a build with no git base never parses it.
   let pinsRead;
   const pinsOf = () => (pinsRead ??= readJson(path.join(projectDir, LOCK), {}).bases ?? {});
@@ -112,6 +112,7 @@ export function loadManifest(projectDir, { refresh = false } = {}) {
     let file;
     try {
       const pins = refresh ? {} : pinsOf();
+      if (locked && !pins[ref]) throw new Error('missing locked base; run hb update first');
       const pin = !pins[ref] ? pinRemote(ref, { url, constraint }) : pins[ref];
       if (!SHA.test(pin.commit ?? '') || typeof pin.version !== 'string') throw new Error('the pinned commit is not a 40-character SHA; run hb update');
       bases[ref] = { version: pin.version, tag: pin.tag ?? null, commit: pin.commit };

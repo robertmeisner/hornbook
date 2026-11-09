@@ -382,7 +382,7 @@ function branchMismatches(model, t) {
   return ['baseline', 'integration'].filter((field) => typeof t.meta[field] === 'string' && t.meta[field].trim() && t.meta[field] !== configured)
     .map((field) => ({ task: t.id, field, actual: t.meta[field], configured }));
 }
-const mismatchText = (m) => `${m.task} ${m.field} is ${m.actual}; configured default is ${m.configured}. If wrong, if genuinely wrong, have the authorized actor change and save the task, regrill it and obtain READY approval again.`;
+const mismatchText = (m) => `${m.task} ${m.field} is ${m.actual}; configured default is ${m.configured}. If genuinely wrong, have the PO or delegate use scope-change --regrill, change and save the task, run grooming and obtain READY approval again.`;
 
 // A new IDEA task with the next id and ordinal: { id, change: [file, content] }.
 function newIdea(model, { title, description = '', labels = [], ordinal, sourceTask }) {
@@ -706,7 +706,7 @@ export function briefOf(model) {
     shortLine('claims', claims.map((c) => `${c.task} ${c.actor.id}${c.expired ? ' EXPIRED' : ''}`)),
     shortLine('delegations', delegations.map((d) => `${d.delegate} ${d.scope}`)),
   ].join('\n');
-  return { ledger: model.commit, now: model.now, stages, claims, next, plan, mismatches, decisions, delegations, runs, text, short };
+  return { ledger: model.commit, now: model.now, stages, claims, next, plan, ...(mismatches.length && { mismatches }), decisions, delegations, runs, text, short };
 }
 
 // --- commands ---
@@ -768,7 +768,7 @@ const commands = {
     // The evidence policy applies to every improvement: no secret, absolute path or e-mail address reaches the ledger or Jev.
     const title = oneLine(opts.title);
     const cause = oneLine(opts.cause);
-    if (!title || !opts.body || !cause) throw new Error('usage: improvement --title T --body FILE --cause C [--run IDS] [--judge] --as A [--json]');
+    if (!title || !opts.body || !cause) throw new Error('usage: improvement --title T --body FILE --cause C [--run IDS] [--source-task ID] [--judge] --as A [--json]');
     const actor = makeActor(opts, call.env);
     const text = scrub(fs.readFileSync(path.resolve(call.cwd, opts.body), 'utf8')).replace(/\r\n?/g, '\n').trim();
     const line = `Cause: ${cause}`;
@@ -1134,7 +1134,7 @@ const commands = {
     for (const m of mismatches) out('stderr', `warning: ${mismatchText(m)}\n`);
     restartNote(`hb/task/${id}`, restart);
     sharedNotes(id, shared);
-    print(opts, { id, ledger: res.commit, branch: `hb/task/${id}`, mismatches }, `${actor.id} claimed ${id} on hb/task/${id}`);
+    print(opts, { id, ledger: res.commit, branch: `hb/task/${id}`, ...(mismatches.length && { mismatches }) }, `${actor.id} claimed ${id} on hb/task/${id}`);
   },
 
   next(opts) {
@@ -1160,7 +1160,7 @@ const commands = {
     for (const m of mismatches) out('stderr', `warning: ${mismatchText(m)}\n`);
     restartNote(`hb/task/${res.result}`, restart);
     sharedNotes(res.result, shared);
-    print(opts, { id: res.result, ledger: res.commit, mismatches }, `${actor.id} claimed ${res.result}`);
+    print(opts, { id: res.result, ledger: res.commit, ...(mismatches.length && { mismatches }) }, `${actor.id} claimed ${res.result}`);
   },
 
   // Read only: the current state of the backlog and the next step of every task, for a new session.
@@ -1174,11 +1174,12 @@ const commands = {
   set(opts) {
     const [key, raw] = opts._;
     if (!SETTINGS.includes(key)) throw new Error(`set changes ${SETTINGS.join(' or ')}, not ${key ?? 'nothing'}`);
-    if (raw === undefined) throw new Error('usage: set <key> <json> --as human:<name>');
+    if (raw === undefined) throw new Error('usage: set <key> <value> --as human:<name>');
     const actor = makeActor(opts, call.env);
     if (actor.kind !== 'human' || !actor.id.startsWith('human:')) throw new Error('only a person may change backlog settings');
     let value;
-    try { value = JSON.parse(raw); } catch { throw new Error(`${key} needs a JSON value, not ${raw}`); }
+    if (key === 'integration' && !raw.startsWith('"')) value = raw;
+    else try { value = JSON.parse(raw); } catch { throw new Error(`${key} needs a JSON value, not ${raw}`); }
     if (key === 'integration' && (typeof value !== 'string' || !value || value.startsWith('-') || !git(call.project, ['check-ref-format', '--branch', value], { allowFail: true }).ok || !git(call.project, ['check-ref-format', `refs/heads/${value}`], { allowFail: true }).ok)) throw new Error('integration needs a valid nonempty Git branch name');
     const sub = key.split('.')[1];
     const res = write(opts, actor, (model) => {
@@ -1294,7 +1295,7 @@ const commands = {
     const rows = opts.status ? byOrdinal(model).map((t) => row(t, 0)).filter((r) => !r.children.length && r.stage === opts.status)
       : byOrdinal(model).filter((t) => !model.parents.has(t.id)).flatMap((t) => tree(t, 0));
     const line = (r) => `${'  '.repeat(r.depth)}${r.id.padEnd(8)} ${r.stage.padEnd(12)} ${r.claimant ?? ''} ${r.title}${r.children.length ? ` (parent, ${r.done}/${r.children.length} children DONE)` : ''}`;
-    print(opts, { ledger: model.commit, mismatches: byOrdinal(model).filter((t) => model.derived(t.id).stage !== 'DONE').flatMap((t) => branchMismatches(model, t)), tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
+    print(opts, { ledger: model.commit, mismatches: byOrdinal(model).filter((t) => { const d = model.derived(t.id); return d.stage !== 'DONE' && d.condition !== 'SUPERSEDED'; }).flatMap((t) => branchMismatches(model, t)), tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
   },
 
   // Read only: the estimate of each finished task and what its last verified range delivered, with its rounds.
@@ -1597,7 +1598,7 @@ function proposeParallel(opts) {
   // Nothing proposed: the reason, then why each task was passed over; a task that only missed the cap reads "has no free slot".
   const text = tasks.length ? [...lines, ...mismatches.map(mismatchText), 'claim each task under its own --as name: hb task claim <id> --as <host>:<name>'].join('\n')
     : [reason, ...skipped.map((s) => (s.reason === 'no free slot' ? `${s.id} has no free slot` : s.reason))].join('\n');
-  print(opts, { ledger: model.commit, max, inFlight, free, reason, tasks, skipped, mismatches }, text);
+  print(opts, { ledger: model.commit, max, inFlight, free, reason, tasks, skipped, ...(mismatches.length && { mismatches }) }, text);
 }
 
 function claimPlan(model, id, actor, settings) {
@@ -1677,9 +1678,9 @@ const HELP = `usage: task.mjs <command> [args]
   docs refresh [--commit ref]          refresh the browser documents
   init [--prefix DH] [--adopt]         create or adopt the ledger and the backlog/ checkout
   new <title> [--source-task ID] [--priority high|medium|low] | save <id>              add a task; commit your edit of backlog/tasks/<file>
-  lesson <text> [--task ID]            add a dated line to a task's Implementation Notes (version and stage stay),
+  lesson <text> [--task ID] [--source-task ID] add a dated line to a task's Implementation Notes (version and stage stay),
                                        or, without --task, create an IDEA labelled improvement
-  improvement --title T --body FILE --cause C [--run IDS] [--judge]
+  improvement --title T --body FILE --cause C [--run IDS] [--source-task ID] [--judge]
                                        file an improvement IDEA unless one with that cause or title is open
   list | show <id> | status <id>       read; add --json for deterministic output, --now <iso>, --ref <ref>
   brief [--json] [--short] [--no-fetch] [--now ISO]
@@ -1701,7 +1702,7 @@ const HELP = `usage: task.mjs <command> [args]
   ready <id> --channel "<PO words>" [--decline]
   claim <id> | next | heartbeat <id> | release <id> --reason R
   next --parallel <n>                  propose up to n tasks to run at once (read only, needs no actor)
-  set parallel.max|parallel.exclusive <json>
+  set parallel.max|parallel.exclusive|integration <value>
                                        backlog-wide settings including integration in the ledger's hb.json (a person only)
   accept <id> --channel C | reject <id> --to STAGE --reason R --channel C
   backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit

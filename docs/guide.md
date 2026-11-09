@@ -6,6 +6,8 @@ Applies to builder 0.8.0.
 
 Hornbook gives every project the same well-tested setup for AI coding agents, such as Claude Code and Codex. It installs agreed skills, rules and review workflows next to your own files without overwriting them. It keeps one shared task list that many agents can work on at once. Every change to the setup is a numbered release you can inspect, switch to, and undo.
 
+The repository test runner also fails on detected leaked test processes and names the responsible test file; see [test process cleanup](testing.md#leaked-test-processes). A timed-out Linux check ends its shell process group before another check starts.
+
 ## Check tiers
 
 Optionally configure `checkTiers` in `harness.json`:

@@ -107,7 +107,7 @@ test('checks: a passing result is reused only for the same tree, checks and rele
   assert.notEqual(res.status, 0);
   assert.equal(r.entries()[0].exitCode, 3);
   assert.match(res.stdout, /FAIL test/);
-  assert.match(fs.readFileSync(path.join(r.out, 'check-test.log'), 'utf8'), /boom/, 'the failed check output stays in its log');
+  assert.match(fs.readFileSync(r.entries()[0].log, 'utf8'), /boom/, 'the failed check output stays in its log');
   res = r.gate('verify', '--reuse');
   assert.notEqual(res.status, 0);
   assert.match(res.stdout, /FAIL test/);
@@ -368,7 +368,7 @@ test('post-fix evidence that is failed, corrupt or from another runtime is not r
 });
 
 // DH-55: reuse needs a readable regular log, not merely a path that exists (B86-55-1). A directory standing in for the
-// log declines reuse, and the fallback run replaces it with its own readable log.
+// log declines reuse, and the fallback run records a separate readable log.
 test('a directory at a result log path prevents reuse and the checks run again', () => {
   const r = mkRepo();
   assert.equal(r.gate('implement').status, 0);
@@ -380,7 +380,8 @@ test('a directory at a result log path prevents reuse and the checks run again',
   assert.equal(r.marks(), 2, 'a directory at the log path was accepted as reuse evidence');
   assert.doesNotMatch(res.stdout, /reused from/);
   assert.equal(r.entries()[0].reused, false);
-  assert.ok(fs.statSync(log).isFile(), 'the rerun did not replace the directory with a readable log');
+  assert.ok(fs.statSync(log).isDirectory(), 'the original directory was not retained');
+  assert.ok(fs.statSync(r.entries()[0].log).isFile(), 'the rerun did not record a readable log');
 });
 
 test('a directory at a post-fix log path prevents reuse and the checks run again', () => {
@@ -409,5 +410,49 @@ test('an unreadable log prevents reuse and the checks run again', {
   assert.equal(res.status, 0, res.stderr);
   assert.equal(r.marks(), 2, 'an unreadable log was accepted as reuse evidence');
   assert.doesNotMatch(res.stdout, /reused from/);
-  assert.ok(fs.statSync(log).isFile(), 'the rerun did not record a readable log');
+  assert.notEqual(r.entries()[0].log, log);
+  assert.ok(fs.statSync(r.entries()[0].log).isFile(), 'the rerun did not record a readable log');
+});
+
+// A fallback run must keep existing evidence even when the old log path is a nonempty directory.
+test('a nonempty directory at a log path is retained when checks rerun', () => {
+  const r = mkRepo();
+  assert.equal(r.gate('implement').status, 0);
+  const oldLog = r.entries()[0].log;
+  fs.rmSync(oldLog);
+  fs.mkdirSync(oldLog);
+  const retained = path.join(oldLog, 'retained-evidence.txt');
+  fs.writeFileSync(retained, 'retained evidence');
+  const res = r.gate('verify', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.marks(), 2);
+  assert.equal(fs.readFileSync(retained, 'utf8'), 'retained evidence');
+  const [entry] = r.entries();
+  assert.notEqual(entry.log, oldLog);
+  assert.ok(fs.statSync(entry.log).isFile());
+});
+
+test('failed output remains accessible after a later check', () => {
+  const r = mkRepo();
+  r.setConfig({ test: 'node -e "console.error(\'first failure\'); process.exit(3)"' });
+  assert.notEqual(r.gate('implement').status, 0);
+  const failedLog = r.entries()[0].log;
+  r.setConfig(r.config);
+  assert.equal(r.gate('verify').status, 0);
+  assert.notEqual(r.entries()[0].log, failedLog);
+  assert.match(fs.readFileSync(failedLog, 'utf8'), /first failure/);
+});
+
+test('a post-fix rerun with an existing log is reusable', () => {
+  const r = mkRepo();
+  const file = postFixAt(r, 1);
+  const oldLog = JSON.parse(fs.readFileSync(file, 'utf8'))[0].log;
+  postFixAt(r, 1);
+  const newLog = JSON.parse(fs.readFileSync(file, 'utf8'))[0].log;
+  assert.notEqual(newLog, oldLog);
+  assert.ok(fs.statSync(oldLog).isFile());
+  const res = r.gate('verify', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.marks(), 2);
+  assert.match(res.stdout, /reused from post-fix/);
 });

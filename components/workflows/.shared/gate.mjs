@@ -970,7 +970,7 @@ function commitSequence(outDir) {
   const nonempty = (s) => typeof s === 'string' && !!s.trim();
   if (!Array.isArray(sequence) || !sequence.length || !sequence.every((item, index) => {
     if (!item || item.number !== index + 1 || !Array.isArray(item.files) || !item.files.length || !item.files.every(nonempty) || !nonempty(item.change) || !nonempty(item.test)) return false;
-    const sentences = item.change.trim().match(/[^.!?]+[.!?]+(?:\s+|$)/g);
+    const sentences = item.change.trim().match(/[\s\S]+?[.!?]+(?:\s+|$)/g);
     return sentences && sentences.length <= 2 && sentences.join('').trim() === item.change.trim();
   })) throw new Error('invalid commit sequence: require numbered items with files, one or two change sentences, and test');
   return sequence;

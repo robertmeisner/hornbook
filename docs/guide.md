@@ -147,9 +147,11 @@ If a task file cannot be parsed, backlog reads and claims fail with its ledger-r
 
 Every command that changes the backlog names who is making the change, with `--as`. A person uses `human:<name>`, and an agent uses `<tool>:<name>`, such as `claude:me` or `codex:worker-1`.
 
+The ledger integration default is `main` when absent. A person can set it with `hb task set integration '"hb/task/DH-2"' --as human:<name>`. New tasks, improvements and standalone lessons use it for both branch fields. Run filings may use `--source-task <id>` to copy the source task's baseline and integration separately; `--run` only records evidence. Claim, next, brief and doctor warn about differences, without blocking an approved alternative. The task's approved target remains binding. If it is wrong, use an authorized versioned task change and obtain grill and READY approval again; notes cannot authorize a target change. Existing tasks are not migrated.
+
 ### The fields of a task
 
-A task's file starts with front matter, the lines between the two `---` lines at its top. `hb task new` sets `id`, `title`, `status` (IDEA), `created_date` and `ordinal`, and leaves the other fields empty for you to fill in. Changing `title` or `labels` does not make a new task version. A change to `po`, `owner`, `coordinator`, `implementer`, `dependencies`, `baseline`, `integration`, `environment`, `paths` or `permissions`, or to the text of a normative section (Description, Scope, Excluded, Acceptance Criteria, Definition of Done, Implementation Plan), makes a new one, and a READY task that changes version goes back to REFINING.
+A task's file starts with front matter, the lines between the two `---` lines at its top. `hb task new` sets `id`, `title`, `status` (IDEA), `created_date` and `ordinal`, sets `baseline` and `integration` to the ledger default, and leaves the other fields empty for you to fill in. Changing `title` or `labels` does not make a new task version. A change to `po`, `owner`, `coordinator`, `implementer`, `dependencies`, `baseline`, `integration`, `environment`, `paths` or `permissions`, or to the text of a normative section (Description, Scope, Excluded, Acceptance Criteria, Definition of Done, Implementation Plan), makes a new one, and a READY task that changes version goes back to REFINING.
 
 - **title:** a short name for the work, as a board shows it. Example: `title: Rate-limit the export endpoint`.
 - **labels:** free tags that help people find the task. Example: `labels: [export, api]`.

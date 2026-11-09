@@ -34,7 +34,7 @@ const reasonsOf = (p, id) => task(p.project, ['status', id, '--json']).gates.fin
 const EMPTY = [
   'section Description is empty', 'section Scope is empty', 'section Excluded is empty', 'section Acceptance Criteria is empty',
   'section Definition of Done is empty', 'section Implementation Plan is empty', 'field po is empty', 'field owner is empty',
-  'field coordinator is empty', 'field implementer is empty', 'field baseline is empty', 'field integration is empty',
+  'field coordinator is empty', 'field implementer is empty',
   'field environment is empty', 'field permissions is empty', 'field paths is empty', 'no grill receipt',
 ];
 

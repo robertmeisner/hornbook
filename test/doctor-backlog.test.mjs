@@ -142,3 +142,14 @@ test('doctor reports an unreadable task instead of healthy counts', () => {
   try { printDoctor(report); } finally { console.log = log; }
   assert.match(lines.join('\n'), /tasks\/broken\.md:.*line 3: bad line/);
 });
+
+ test('doctor reports each branch mismatch in JSON and text', () => {
+  const { project } = setup(1);
+  task(project, ['set', 'integration', '"other"'], { as: 'human:robert' });
+  const report = doctor(project);
+  assert.deepEqual(report.backlog.mismatches.map(({ task, field, actual, configured }) => [task, field, actual, configured]),
+    [['DH-1', 'baseline', 'main', 'other'], ['DH-1', 'integration', 'main', 'other']]);
+  const lines = []; const log = console.log; console.log = (s) => lines.push(s);
+  try { printDoctor(report); } finally { console.log = log; }
+  assert.match(lines.join('\n'), /branch mismatch DH-1 baseline: main; configured other/);
+});

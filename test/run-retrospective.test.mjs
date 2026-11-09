@@ -552,9 +552,12 @@ test('a release built before the settings file is judged by its Jev marker: its 
   let record;
   try { record = verifyRun(s.p, RUN, 'harness-task'); } finally { restore(); }
   assert.deepEqual(record.settings, { improvement: { retrospective: 'blocked-only', file_to: 'project' }, jev: true }, record.problems.join('; '));
+  record.provenance = { ...record.provenance, task: 'Backlog task DH-7 version' };
   const calls = [];
   const out = afterRun(s.p, { record, runTask: (args) => { calls.push(args); return { filed: true, task: 'DH-9' }; } });
   assert.equal(calls.length, 1);
+  assert.equal(calls[0][calls[0].indexOf('--source-task') + 1], 'DH-7');
+  assert.match(calls[0][calls[0].indexOf('--run') + 1], /old-1/);
   assert.ok(calls[0].includes('--judge'), calls[0].join(' '));
   assert.match(out.line, /filed DH-9 for final-gate-failed/);
 });

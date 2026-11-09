@@ -241,6 +241,8 @@ Agents load the generated `hb-guide` skill before they work, follow the `hb-deli
 
 A run check can record receipts, deliver a passing claimed task branch, file suggestions and update the cost record; checking a running run records nothing. JSON keeps the same exit codes and side effects as the ordinary check. See [task and run status](docs/guide.md#a-task-from-idea-to-done).
 
+The ledger's integration default is `main` when absent; set it with `hb task set integration '"hb/task/DH-2"' --as human:<name>`. New tasks and standalone improvement ideas use it for baseline and integration. Run filings can copy both fields independently from `--source-task`; run IDs are evidence only. Claim, next, brief and doctor warn about differences without blocking an approved alternative. The approved task target remains binding: if wrong, make an authorized versioned task change and obtain a new grill and READY approval. Notes cannot authorize a target change, and existing tasks are not migrated.
+
 ## Run workflows
 
 ```bash

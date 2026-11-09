@@ -37,14 +37,14 @@ const base = (superseded = false) => snapshot(superseded ? 'improvement 41 tasks
   fs.writeFileSync(path.join(dir, 'hb.json'), `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxCriteria: 15, maxPlanSteps: 20, maxRunChars: 20000 }, null, 2)}\n`);
   for (let n = 1; n <= 41; n++) {
     const meta = { id: `DH-${n}`, title: `Task ${n}`, status: 'IDEA', created_date: '2026-11-05 00:00', labels: [], dependencies: [], ordinal: n,
-      po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
+      po: '', owner: '', coordinator: '', implementer: '', baseline: 'main', integration: 'main', environment: '', paths: [], permissions: '' };
     const sections = { description: `Do ${meta.id}.`, acceptance: [], dod: [], ...(n === 1 && { notes: '- 2026-11-04: An earlier note' }) };
     fs.writeFileSync(path.join(dir, 'tasks', taskFileName(meta.id, meta.title)), renderTask(meta, sections));
   }
   // A superseded task sits first in ordinal order, so only the open-list filter keeps it out of Jev's choices.
   if (superseded) {
     const meta = { id: 'DH-0', title: 'Superseded task', status: 'IDEA', created_date: '2026-11-05 00:00', labels: [], dependencies: [], ordinal: 0, condition: 'SUPERSEDED',
-      po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
+      po: '', owner: '', coordinator: '', implementer: '', baseline: 'main', integration: 'main', environment: '', paths: [], permissions: '' };
     fs.writeFileSync(path.join(dir, 'tasks', taskFileName(meta.id, meta.title)), renderTask(meta, { description: 'Replaced by DH-1.', acceptance: [], dod: [] }));
   }
   git(dir, 'init', '-q');

@@ -83,3 +83,42 @@ test('selects a release and host from the recorded run baseline', () => {
   fs.writeFileSync(path.join(rel, 'extra'), 'tampering');
   assert.throws(() => hostRelease(project, { baseline, provenance }), /missing or changed/);
 });
+
+
+test('ordinary CLI imports and invokes the recorded host while source differs', () => {
+  const project = path.join(root, 'cli project');
+  const source = path.join(root, 'cli host source');
+  const rel = path.join(project, '.harness/releases/test');
+  fs.mkdirSync(rel, { recursive: true });
+  for (const f of ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json']) {
+    fs.mkdirSync(path.dirname(path.join(source, f)), { recursive: true });
+    fs.writeFileSync(path.join(source, f), f === 'bin/hb.mjs' ? 'console.log("paired host invoked")' : f);
+  }
+  const builder = { hostFingerprint: treeHash(source, walk(source)) };
+  const content = treeHash(rel);
+  fs.writeFileSync(path.join(rel, 'release.json'), JSON.stringify({ id: 'test', content, lockFingerprint: 'lock', skills: {}, gates: {} }));
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint: 'lock', builder }));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
+  const git = (...args) => {
+    const r = spawnSync('git', args, { cwd: project, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  git('init', '-q');
+  git('add', '-f', '.harness/active.json', '.harness/ledger.json');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release');
+  const cli = path.resolve('bin/hb.mjs');
+  const env = { ...process.env, HB_HOME: path.join(root, 'cli home') };
+  const hb = (...args) => spawnSync(process.execPath, [cli, ...args, '--project', project], { encoding: 'utf8', env, windowsHide: true });
+  const imported = hb('host', 'import', '--path', source);
+  assert.equal(imported.status, 0, imported.stderr);
+  for (const command of [['run', 'workflow'], ['deliver', 'DH-1']]) {
+    const result = hb(...command);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /paired host invoked/);
+  }
+  fs.writeFileSync(path.join(JSON.parse(imported.stdout).host, 'src/util.mjs'), 'tampered');
+  const refused = hb('run', 'workflow');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /fingerprint differs/);
+  assert.doesNotMatch(refused.stdout, /paired host invoked/);
+});

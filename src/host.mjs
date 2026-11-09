@@ -46,18 +46,25 @@ export function verifyHost(root, builder) {
   return root;
 }
 
+export function hostPath(builder, env = process.env) {
+  if (!fullHash(builder) && !revision(builder)) throw new Error(`release has no complete host fingerprint or recorded revision; ${recovery}`);
+  return path.join(storeDir(env), 'hosts', fullHash(builder) ? builder.hostFingerprint : `revision-${builder.revision}-${builder.fingerprint}`);
+}
+
 export function importHost(source, builder, env = process.env) {
   if (!fullHash(builder) && !revision(builder)) throw new Error(`release has no complete host fingerprint or recorded revision; ${recovery}`);
   const parent = path.join(storeDir(env), 'hosts');
-  const dest = path.join(parent, fullHash(builder) ? builder.hostFingerprint : `revision-${builder.revision}-${builder.fingerprint}`);
+  const dest = hostPath(builder, env);
   fs.mkdirSync(parent, { recursive: true });
   if (fs.existsSync(dest)) return verifyHost(dest, builder);
   const temp = fs.mkdtempSync(path.join(parent, '.import-'));
   try {
-    if (fullHash(builder)) {
-      verifyHost(source, builder);
+    let matching = false;
+    if (fullHash(builder)) { try { verifyHost(source, builder); matching = true; } catch { /* Try the recorded local revision. */ } }
+    if (matching) {
       for (const file of hostFiles(source)) copyFile(path.join(source, file), path.join(temp, file));
     } else {
+      if (!revision(builder)) throw new Error(`matching host source is unavailable in ${source}; ${recovery}`);
       const repo = path.join(temp, '.git');
       gitBytes(['init', '--bare', '--quiet', repo]);
       try { gitBytes(['--git-dir', repo, '-c', 'protocol.file.allow=always', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', path.resolve(source), builder.revision]); }

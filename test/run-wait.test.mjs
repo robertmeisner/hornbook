@@ -13,6 +13,9 @@ import { TEST_TMP } from './temp-root.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { checkRun, waitRun, withRecordLock } from '../src/archon.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
+import { treeHash } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -29,9 +32,19 @@ fs.copyFileSync(process.execPath, bin);
 fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
 fs.mkdirSync(STATE, { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
-fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
-fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
-fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-selftest': ['x'], 'harness-adjudicate': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+const content = treeHash(path.join(p, '.harness/releases/test'));
+const builder = builderIdentity();
+const active = { release: 'test', content, lockFingerprint: 'lock', builder };
+fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify(active));
+fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
+fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', content, lockFingerprint: 'lock', skills: {}, gates: { 'harness-selftest': ['x'], 'harness-adjudicate': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+spawnSync('git', ['add', '-f', '.harness/active.json', '.harness/ledger.json'], { cwd: p, windowsHide: true });
+spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release'], { cwd: p, windowsHide: true });
+const baseline = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: p, encoding: 'utf8', windowsHide: true }).stdout.trim();
+const artifacts = path.join(root, 'artifacts/runs', UUID);
+fs.mkdirSync(artifacts, { recursive: true });
+fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ release: 'test', lockFingerprint: 'lock', builder, baseline }));
+importHost(ROOT, builder, { HB_HOME: home });
 const shim = path.join(root, 'shim.cjs');
 fs.writeFileSync(shim, standInSource({ STATE, PIPE: path.join(root, 'ipc'), UUID, HELLO_GRANDCHILD: '' }));
 const previous = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS'].map((k) => [k, process.env[k]]));
@@ -40,7 +53,7 @@ after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined
 
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
 const unflag = (n) => fs.rmSync(path.join(STATE, n), { force: true });
-const runs = (list) => fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: list }));
+const runs = (list) => fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: list.map((r) => ({ transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), checkout_baseline: { commit: baseline }, ...r })) }));
 const run = (status, extra = {}) => ({ id: UUID, workflow_name: 'harness-selftest', status, metadata: {}, ...extra });
 const calls = (sub) => {
   const f = path.join(STATE, 'argv.jsonl');
@@ -93,7 +106,7 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
       assert.equal(result.verdict, status === 'paused' ? 'paused' : 'blocked');
       assert.equal(cli.status, status === 'paused' ? 0 : 1);
       assert.ok(result.actionable.blockers.length);
-      assert.ok(result.actionable.references.every((r) => r.kind === 'run' && r.value === UUID));
+      assert.deepEqual(result.actionable.references, [{ kind: 'run', value: `${UUID}:run-record.json` }]);
       assert.match(result.actionable.next_action, status === 'paused' ? /resolve.*pause/i : /inspect.*run/i);
     }
   });

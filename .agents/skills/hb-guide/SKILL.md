@@ -9,8 +9,8 @@ This skill is generated from the harness release installed here, so the map belo
 
 ## This release
 
-- Release: `hornbook-0.12.75`.
-- Lock fingerprint: `772e1d9cd9dfeafb53ddede20280d9d8faaffdb127331d2c4ddc474454c5935a`.
+- Release: `hornbook-0.12.76`.
+- Lock fingerprint: `55ad0928d2d8aa6bde8621730ade7da150db7ddcd6df01230a4e13c52b2e463d`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -24,9 +24,9 @@ This skill is generated from the harness release installed here, so the map belo
 - `core`: plugin, version local-002a1814a78a, enabled.
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `policy`: policy, version local-bf591a0ebb24, enabled.
-- `backlog`: backlog, version local-50b3402818dc, enabled.
-- `delivery`: plugin, version local-82ece2e5f475, enabled.
-- `workflows`: workflows, version local-0c0ef3fbf8cc, enabled.
+- `backlog`: backlog, version local-38ea39987c71, enabled.
+- `delivery`: plugin, version local-52b518a3a2da, enabled.
+- `workflows`: workflows, version local-80b9c2e99d39, enabled.
 
 ### Workflows
 
@@ -38,8 +38,8 @@ This skill is generated from the harness release installed here, so the map belo
   Gates: `provenance`, `candidate`, `final-gate`. Run: `hb run harness-integrate`.
 - `harness-selftest`: Proves the harness gates without any model. A message containing FAIL fails the required check; a message containing REJECT fails the verdict gate. Either must block every later stage.
   Gates: `provenance`, `required-check`, `verdict-gate`, `final-gate`. Run: `hb run harness-selftest`.
-- `harness-task`: Plan, design review, implement until checks pass, then review, fix and re-review in a bounded loop, final gate. Use for substantive repository changes; not for questions.
-  Gates: `provenance`, `design-gate`, `verify`, `final-gate`. Run: `hb run harness-task`.
+- `harness-task`: Implement the approved task, check, then review, fix and re-review in a bounded loop, final gate. Use for substantive repository changes; not for questions.
+  Gates: `provenance`, `verify`, `final-gate`. Run: `hb run harness-task`.
 
 ### Project checks
 
@@ -84,6 +84,7 @@ hb <command> [--project dir]
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
   component remove|enable|disable <id>
   component set <id> <key> <json>
+  deliver <task> --as host:name         run a claimed task through host integration; owner acceptance follows
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
                                         starts in the background and prints its run id (--detach is optional)
   run --cancel <run-id>                cancel a supervised run and confirm its outcome

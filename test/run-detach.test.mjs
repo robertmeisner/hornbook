@@ -14,7 +14,7 @@ import { launchDetached } from '../src/detach.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
-import { treeHash } from '../src/util.mjs';
+import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -31,14 +31,20 @@ const FAST = { confirmMs: 20000, pollMs: 50, heartbeatMs: 100, spendMs: 100, rea
 
 fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.copyFileSync(process.execPath, bin);
-fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
+const relDir = path.join(p, '.harness/releases/test');
+fs.mkdirSync(relDir, { recursive: true });
 fs.mkdirSync(STATE, { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
-const content = treeHash(path.join(p, '.harness/releases/test'));
+const gates = { 'harness-selftest': ['x'] };
+const facts = writeWorkflows(relDir, gates);
+installWorkflows(p, relDir);
+const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+const lockFingerprint = writeLock(relDir, tools);
+const content = releaseContent(relDir);
 const builder = builderIdentity();
-fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint: 'lock', builder }));
-fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
-fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', content, lockFingerprint: 'lock', skills: {}, gates: { 'harness-selftest': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
+fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), preexisting: {}, reused: {} }));
+fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', content, lockFingerprint, skills: {}, gates: facts.gates, sessions: facts.sessions, tools }));
 spawnSync('git', ['add', '-f', '.harness/active.json', '.harness/ledger.json'], { cwd: p, windowsHide: true });
 spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release'], { cwd: p, windowsHide: true });
 const baseline = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: p, encoding: 'utf8', windowsHide: true }).stdout.trim();
@@ -249,7 +255,7 @@ process.stdin.resume();`;
   fs.writeFileSync(stateFile, JSON.stringify(state));
   const artifacts = path.join(root, 'arch', 'artifacts', 'runs', UUID);
   fs.mkdirSync(artifacts, { recursive: true });
-  fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ release: 'test', lockFingerprint: 'lock', builder, baseline }));
+  fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
   run.sock.write('complete');
   // the stand-in Archon rewrites the state file while the test polls it, so a partial read means not yet
   await until(() => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')).runs[0].status === 'completed'; } catch { return false; } }, 'the run to complete');

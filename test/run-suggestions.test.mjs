@@ -10,9 +10,10 @@ import { TEST_TMP } from './temp-root.mjs';
 import { finalRun, runWorkflow } from '../src/archon.mjs';
 import { suggestionTitle } from '../src/suggestions.mjs';
 import { SETTINGS_FILE } from '../src/project.mjs';
-import { treeHash, writeJson } from '../src/util.mjs';
+import { writeJson } from '../src/util.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
+import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -50,13 +51,16 @@ function project(root, stub = { improvement: IMPROVEMENT, lesson: {}, adjudicate
   fs.writeFileSync(path.join(dir, 'marker.txt'), 'x\n');
   const improvement = { retrospective: 'off', file_to: 'project' };
   writeJson(path.join(dir, SETTINGS_FILE), { improvement, jev: false });
+  const facts = writeWorkflows(dir, { 'harness-check': ['final-gate'], 'harness-adjudicate': ['provenance', 'final-gate'] });
+  const tools = { archon: { version: 'test', bin: { [platform]: exe } } };
+  const lockFingerprint = writeLock(dir, tools);
+  const content = releaseContent(dir);
   writeJson(path.join(dir, 'release.json'), {
-    id: 'rel-1', content: treeHash(dir), lockFingerprint: 'lock', skills: {}, improvement, jev: false,
-    gates: { 'harness-check': ['final-gate'], 'harness-adjudicate': ['provenance', 'final-gate'] },
-    tools: { archon: { version: 'test', bin: { [platform]: exe } } },
+    id: 'rel-1', content, lockFingerprint, skills: {}, improvement, jev: false,
+    gates: facts.gates, sessions: facts.sessions, tools,
   });
-  writeJson(path.join(p, '.harness/active.json'), { release: 'rel-1', content: treeHash(dir, ['harness-settings.json', 'marker.txt']), lockFingerprint: 'lock', builder: BUILDER, history: [] });
-  writeJson(path.join(p, '.harness/ledger.json'), { release: 'rel-1', files: {}, preexisting: {}, reused: {} });
+  writeJson(path.join(p, '.harness/active.json'), { release: 'rel-1', content, lockFingerprint, builder: BUILDER, history: [] });
+  writeJson(path.join(p, '.harness/ledger.json'), { release: 'rel-1', files: ledgerFiles(dir), preexisting: {}, reused: {} });
   fs.mkdirSync(path.join(p, '.harness/bin'), { recursive: true });
   fs.writeFileSync(path.join(p, '.harness/bin/task.mjs'), TASK_STUB);
   writeJson(path.join(p, '.harness/stub.json'), stub);
@@ -115,9 +119,10 @@ function stage({ status = 'completed', workflow = 'harness-check', stub, suggest
   fs.cpSync(baseRepo.git, path.join(p, '.git'), { recursive: true });
   const wt = path.join(root, 'wt');
   fs.mkdirSync(wt);
+  installWorkflows(wt, path.join(p, '.harness/releases/rel-1'));
   const artifacts = path.join(root, 'artifacts/runs', RUN);
   fs.mkdirSync(artifacts, { recursive: true });
-  writeJson(path.join(artifacts, 'provenance.json'), { run: RUN, workflow, task: 'DH-1', release: 'rel-1', lockFingerprint: 'lock', builder: BUILDER, baseline: baseRepo.commit });
+  writeJson(path.join(artifacts, 'provenance.json'), { run: RUN, workflow, task: 'DH-1', release: 'rel-1', lockFingerprint: JSON.parse(fs.readFileSync(path.join(p, '.harness/active.json'), 'utf8')).lockFingerprint, builder: BUILDER, baseline: baseRepo.commit });
   const nodes = workflow === 'harness-adjudicate'
     ? [nodeOf('provenance', 'completed'), nodeOf('propose', 'completed'), nodeOf('final-gate', status === 'completed' ? 'completed' : 'failed')]
     : [nodeOf('implement', 'completed'), nodeOf('final-gate', status === 'completed' ? 'completed' : 'failed')];

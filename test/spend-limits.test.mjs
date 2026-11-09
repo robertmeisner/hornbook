@@ -15,7 +15,8 @@ import { printDoctor } from '../src/doctor.mjs';
 import { DEFAULT_LIMITS, LIMITS_FILE, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendLine } from '../src/limits.mjs';
 import { parseNodes } from '../src/models.mjs';
 import { install } from '../src/project.mjs';
-import { hashFile, readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
+import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
@@ -357,7 +358,10 @@ describe('builds beside runs', { concurrency: true }, () => {
     spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
     writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
     writeJson(path.join(p, '.harness/ledger.json'), { release: 'test', files: {}, preexisting: {}, reused: {} });
-    writeJson(path.join(REL, 'release.json'), { id: 'test', gates: { w: ['gate'] }, tools: { archon: { version: 'test', bin: { [plat]: NODE } } } });
+    const tools = { archon: { version: 'test', bin: { [plat]: NODE } } };
+    const facts = writeWorkflows(REL, { w: ['gate'] });
+    const lockFingerprint = writeLock(REL, tools);
+    writeJson(path.join(REL, 'release.json'), { id: 'test', gates: facts.gates, sessions: facts.sessions, tools, lockFingerprint });
 
     const limitsFile = path.join(REL, LIMITS_FILE);
     const builder = builderIdentity();
@@ -367,17 +371,15 @@ describe('builds beside runs', { concurrency: true }, () => {
       if (own) writeJson(limitsFile, { ...DEFAULT_LIMITS, ...own }); else fs.rmSync(limitsFile, { force: true });
       const release = readJson(path.join(REL, 'release.json'));
       const surface = '.archon/workflows/harness/.shared/limits.json';
-      const files = {};
-      if (own) {
-        files[surface] = hashFile(limitsFile);
-        for (const dir of [p, wt]) { fs.mkdirSync(path.dirname(path.join(dir, surface)), { recursive: true }); fs.copyFileSync(limitsFile, path.join(dir, surface)); }
-      } else for (const dir of [p, wt]) fs.rmSync(path.join(dir, surface), { force: true });
+      for (const dir of [p, wt]) fs.rmSync(path.join(dir, surface), { force: true });
+      installWorkflows(p, REL);
+      installWorkflows(wt, REL);
+      const files = ledgerFiles(REL);
       writeJson(path.join(p, '.harness/ledger.json'), { release: 'test', files, preexisting: {}, reused: {} });
-      release.content = treeHash(REL, walk(REL).filter((f) => f !== 'release.json'));
+      release.content = releaseContent(REL);
       release.skills = {};
-      release.lockFingerprint = 'lock';
       writeJson(path.join(REL, 'release.json'), release);
-      writeJson(path.join(p, '.harness/active.json'), { release: 'test', content: release.content, lockFingerprint: 'lock', builder });
+      writeJson(path.join(p, '.harness/active.json'), { release: 'test', content: release.content, lockFingerprint: release.lockFingerprint, builder });
       const git = (...args) => {
         const r = spawnSync('git', args, { cwd: p, encoding: 'utf8', windowsHide: true });
         assert.equal(r.status, 0, r.stderr);
@@ -387,7 +389,7 @@ describe('builds beside runs', { concurrency: true }, () => {
       git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'release fixture');
       baseline = git('rev-parse', 'HEAD');
     };
-    const provenance = () => writeJson(path.join(ARTIFACTS, 'provenance.json'), { release: 'test', lockFingerprint: 'lock', builder, baseline });
+    const provenance = () => writeJson(path.join(ARTIFACTS, 'provenance.json'), { release: 'test', lockFingerprint: readJson(path.join(REL, 'release.json')).lockFingerprint, builder, baseline });
     const detail = (status, nodes) => ({ checkout_baseline: { commit: baseline }, id: RUN, workflow_name: 'w', status, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), working_path: wt, nodes, metadata: {}, started_at: '2026-11-05T12:00:00.000Z', completed_at: '2026-11-05T12:05:00.000Z' });
     const today = (id, usd, tokens = 0) => ({ id, workflow_name: 'w', status: 'completed', started_at: new Date().toISOString(), metadata: { total_tokens_in: tokens, total_tokens_out: 0, total_cost_usd: usd } });
     const runsLog = () => fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));

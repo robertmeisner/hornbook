@@ -589,7 +589,23 @@ function commitOf(head) {
   return res.status === 0 && res.stdout.trim() === head ? head : null;
 }
 
+// The provenance message pins the artifact's bytes; legacy runs have no context reference.
+function checkTaskContext(outDir) {
+  const file = path.join(outDir, 'provenance.json');
+  if (!fs.existsSync(file)) return;
+  let provenance;
+  try { provenance = readJson(file); } catch (e) { die(`cannot check task context provenance: ${e.message}`); }
+  const lines = typeof provenance.task === 'string' ? provenance.task.split('\n').filter((line) => line.startsWith('Task context:')) : [];
+  if (!lines.length) return;
+  const match = lines.length === 1 && lines[0].match(/^Task context: source (".*") \(SHA-256 ([0-9a-f]{64})\)\./);
+  if (!match) die('invalid task context reference in provenance');
+  try {
+    if (sha256(fs.readFileSync(path.join(outDir, 'task-context.json'))) !== match[2]) throw new Error('digest mismatch');
+  } catch (e) { die(`cannot check task context artifact: ${e.message}`); }
+}
+
 function head(outDir, raw) {
+  checkTaskContext(outDir);
   const n = roundCall('review-head', raw);
   const file = roundFile(outDir, 'review-heads', n);
   if (fs.existsSync(file)) die(`round: review head ${n} is already saved`);
@@ -686,6 +702,7 @@ async function postFixChecks(outDir, raw) {
 }
 
 function fixRoute(outDir, raw) {
+  checkTaskContext(outDir);
   const n = Number(raw);
   const review = readJson(roundFile(outDir, 'reviews', n));
   const previous = n > 1 ? postFix(outDir, n - 1) : null;
@@ -1088,6 +1105,7 @@ function checkedCommit(value, label) {
 }
 
 async function implementComplete(outDir, final = false, maxTries = '5') {
+  checkTaskContext(outDir);
   const file = path.join(outDir, 'implement-status.json');
   const saved = path.join(outDir, 'implement-diagnostic.json');
   const progressFile = path.join(outDir, 'implement-progress.json');

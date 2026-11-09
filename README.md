@@ -300,7 +300,7 @@ The defaults come from Archon's record of the dev-harness runs on 2026-11-04: th
 Integration checks the run's release against the pinned target before merging; the reviewed task head may hold an older activation. If the target activation is stale, bring the target to the active release or bring the checkout to the release held by the target before launching again.
 - **`harness-selftest`:** runs no model and proves that the gates block: a message containing `FAIL` must fail the required check, and one containing `REJECT` must fail the verdict gate. It records nothing on the backlog.
 
-The builder unrolls each loop into visible rounds in Archon's graph, and a failure before a loop or a hit limit blocks the run. Workflow nodes may only read the backlog, because `hb run` sets `HB_READONLY` for the whole run. Work lands on a branch in a worktree and is yours to merge.
+The builder unrolls each loop into visible rounds in Archon's graph, and a failure before a loop or an unsettled review-round limit blocks the run. Archon 0.14.0 may complete an exhausted native implement loop; the implement-result and verify gates still require a complete status and passing checks. Workflow nodes may only read the backlog, because `hb run` sets `HB_READONLY` for the whole run. Work lands on a branch in a worktree and is yours to merge.
 
 [docs/workflows.md](docs/workflows.md) explains each workflow step by step: its nodes, the checks before it starts, what it records and when, every way it can end with the next action, and a worked example.
 

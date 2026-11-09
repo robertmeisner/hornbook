@@ -1,13 +1,13 @@
 name: harness-adjudicate
 description: Propose dispositions for one task's open blocker and should findings. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
 provider: claude
-model: opus
-effort: high
+model: deepseek-flash
+effort: max
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.84 f6a41bc2af646e21eccece2ac34700bbd636378f647a8cf53a485fec1ddb4474
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.86 6fa1135404b88aed57704ea2c4c13aaff44589829bcb09484d3783f88fce6e0c
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-adjudicate "$ARGUMENTS"
 
   - id: load
@@ -23,9 +23,9 @@ nodes:
       node .archon/workflows/harness/.shared/gate.mjs jev-adjudicate "$ARTIFACTS_DIR"
 
   - id: propose
-    provider: codex
-    model: "gpt-6.1-terra"
-    effort: xhigh
+    provider: claude
+    model: "deepseek-flash"
+    effort: max
     depends_on: [propose-jev]
     when: "$propose-jev.output == 'agent'"
     context: fresh
@@ -48,6 +48,7 @@ nodes:
             additionalProperties: false
       required: [findings]
       additionalProperties: false
+    maxBudgetUsd: 10
     prompt: |
       Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/propose.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You have no earlier context and you decide nothing: you propose, and the coordinator decides. Read $ARTIFACTS_DIR/selection.json. It lists every open blocker and should finding for this task and subject, each with its source receipt, finding id, severity, text and, for code, the head it was found at. The source receipts are copied under $ARTIFACTS_DIR/evidence/receipts/ and the task is in $ARTIFACTS_DIR/evidence/task.json. The task file itself is also copied under $ARTIFACTS_DIR/evidence/ by its ledger path, for example evidence/tasks/<file>.md.
@@ -84,7 +85,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.84 f6a41bc2af646e21eccece2ac34700bbd636378f647a8cf53a485fec1ddb4474
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.86 6fa1135404b88aed57704ea2c4c13aaff44589829bcb09484d3783f88fce6e0c
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs check-adjudication "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

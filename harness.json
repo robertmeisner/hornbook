@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.84",
+  "version": "0.12.86",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -10,8 +10,8 @@
   },
   "archon": {
     "provider": "claude",
-    "model": "opus",
-    "effort": "high"
+    "model": "deepseek-flash",
+    "effort": "max"
   },
   "components": {
     "ds": {
@@ -22,7 +22,7 @@
     "retrospective": "always",
     "file_to": "project"
   },
-  "modelSet": null,
+  "modelSet": "deepseek-only",
   "jev": true,
   "limits": {
     "dayTokens": 2500000000

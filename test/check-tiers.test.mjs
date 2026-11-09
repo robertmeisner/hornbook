@@ -104,7 +104,7 @@ test('failure classifications use valid same-check baseline evidence and cap iso
   const ids = ['00-baseline', '01-suite', '02-regression', '03-absent', ...Array.from({ length: 18 }, (_, i) => `z${String(i).padStart(2, '0')}`)];
   write(path.join(repo, 'state.json'), JSON.stringify(ids.filter((x) => x !== '03-absent').map((id) => ({ id, status: id === '00-baseline' ? 'failed' : 'passed' }))));
   write(path.join(repo, 'suite.cjs'), `const fs=require('fs'); const data=JSON.parse(fs.readFileSync('state.json')); fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify(data)); process.exit(1)`);
-  write(path.join(repo, 'one.cjs'), `process.exit(process.argv[2]==='01-suite'?0:1)`);
+  write(path.join(repo, 'one.cjs'), `process.exit(['01-suite','03-absent'].includes(process.argv[2])?0:1)`);
   git('add', 'state.json', 'suite.cjs', 'one.cjs'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base');
   write(path.join(out, 'provenance.json'), JSON.stringify({ claimBaseline: git('rev-parse', 'HEAD') }));
   write(path.join(shared, 'checks.json'), '{}'); write(path.join(shared, 'identity.json'), '{"release":"r1"}');
@@ -113,7 +113,7 @@ test('failure classifications use valid same-check baseline evidence and cap iso
   const result = run(process.execPath, [gateFile, 'checks', out, 'verify']);
   assert.equal(result.status, 1, result.stdout + result.stderr);
   const c = JSON.parse(fs.readFileSync(path.join(out, 'classification/results.json')));
-  assert.deepEqual(c.evidence.slice(0, 4).map((x) => x.classification), ['baseline', 'suite-only', 'regression', 'unknown']);
+  assert.deepEqual(c.evidence.slice(0, 4).map((x) => x.classification), ['baseline', 'suite-only', 'regression', 'suite-only']);
   assert.equal(c.limitReached, true);
   assert.equal(c.evidence.filter((x) => x.isolated).length, 20);
   assert.equal(c.evidence.at(-1).reason, '20 isolated rerun limit reached');

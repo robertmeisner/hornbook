@@ -151,6 +151,27 @@ export function delivered(project, base, head) {
   return res.ok ? numstatCounts(res.out) : null;
 }
 
+// Compare ownership case-insensitively on Windows without changing the ledger's historical claim rules.
+export function ownershipOverlap(a, b, exclusive, platform = process.platform) {
+  const canonical = (p) => platform === 'win32' ? p.replace(/\\/g, '/').split('/').map((part) => part.replace(/[ .]+$/, '').toLowerCase()).join('/') : p;
+  return pathOverlap(a.map(canonical), b.map(canonical), exclusive.map(canonical));
+}
+
+// Aliased filesystem paths cannot establish ownership from path strings alone.
+function checkOwnershipPath(project, value) {
+  const parts = value.replace(/\\/g, '/').split('/');
+  if (path.isAbsolute(value) || /^[A-Za-z]:/.test(value) || parts.includes('..')) throw new Error(`path-ownership cannot resolve path ${value}`);
+  let current = fs.realpathSync(project);
+  for (const part of parts) {
+    if (!part || part === '.') continue;
+    if (/[*?\[\]]/.test(part)) break;
+    current = path.join(current, part);
+    try {
+      if (fs.lstatSync(current).isSymbolicLink()) throw new Error(`path-ownership cannot resolve symlink or junction: ${value}`);
+    } catch (e) { if (e.code === 'ENOENT') break; throw e; }
+  }
+}
+
 const sizeLine = (t) => `${t.id.padEnd(8)} ${t.class} ${t.chars} characters, ${t.criteria} criteria, ${t.steps} plan steps, ${t.paths} paths; `
   + `delivered ${t.files ?? 'unknown'} files, code ${t.lines.code ?? 'unknown'}, tests ${t.lines.tests ?? 'unknown'}, docs ${t.lines.docs ?? 'unknown'}; `
   + `groom rounds ${t.groomRounds}, review rounds ${t.reviewRounds ?? 'unknown'}`;
@@ -1374,6 +1395,7 @@ const commands = {
     if (!id || !paths.length) throw new Error('path-ownership needs a task and one or more repository file paths');
     if (opts.ref || opts.noFetch) throw new Error('path-ownership requires the current ledger; --ref and --no-fetch are not allowed');
     if (paths.some((p) => !p || p.startsWith('/') || /^[A-Za-z]:/.test(p) || p.includes('\\') || p.split('/').some((part) => !part || part === '.' || part === '..') || /[*?\[\]]/.test(p))) throw new Error('path-ownership needs repository-relative file paths without wildcards');
+    if (process.platform === 'win32' && paths.some((p) => p.split('/').some((part) => /[:]|[ .]$/.test(part)))) throw new Error('path-ownership cannot resolve ambiguous Windows file names');
     const commit = fetchLedger(call.project);
     if (!commit) throw new Error('path-ownership cannot read the current ledger');
     const model = load({ ...opts, ref: commit });
@@ -1383,13 +1405,14 @@ const commands = {
     const own = holders.find((h) => h.id === id);
     if (!own) throw new Error(`path-ownership cannot find an active path claim for ${id}`);
     const { exclusive } = parallelSettings(model.hb);
+    for (const p of [...paths, ...holders.flatMap((h) => h.paths), ...exclusive]) checkOwnershipPath(call.project, p);
     const rows = paths.map((p) => {
       const matches = holders.filter((h) => h.id !== id).flatMap((h) => {
-        const overlap = pathOverlap([p], h.paths, exclusive);
+        const overlap = ownershipOverlap([p], h.paths, exclusive);
         return overlap.blocking.length ? [{ task: h.id, status: 'blocked' }] : overlap.shared.length ? [{ task: h.id, status: 'shared' }] : [];
       });
-      const isExclusive = exclusive.some((e) => pathOverlap([p], [e], exclusive).blocking.length);
-      const covered = pathOverlap([p], own.paths, exclusive).blocking.length > 0;
+      const isExclusive = exclusive.some((e) => ownershipOverlap([p], [e], exclusive).blocking.length);
+      const covered = ownershipOverlap([p], own.paths, exclusive).blocking.length > 0;
       const unreserved = isExclusive && !covered;
       const status = unreserved || matches.some((h) => h.status === 'blocked') ? 'blocked' : matches.length ? 'shared' : 'clear';
       return { path: p, status, holders: matches, reason: unreserved ? 'exclusive path is not covered by this task claim' : null };

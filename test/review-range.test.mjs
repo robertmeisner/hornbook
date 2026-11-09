@@ -70,7 +70,7 @@ test('a review with no range, or one that cannot read its range or walk, is neve
 test('the fix reads the range and limits repairs to missing task behaviour or merge defects', () => {
   const text = paragraph(fix, 'read `git log`');
   assert.match(text, /read `git log` and `git diff origin\/<integration>\.\.\.HEAD` before you edit \(`git diff origin\/\$BASE_BRANCH` when the message names no review range\)/);
-  assert.match(text, /Implement required behaviour that review reports missing within the task Scope and authorized paths, even when it is outside the review diff/);
+  assert.match(text, /Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff/);
   assert.match(text, /Do not make unrelated repairs to integrated code outside the review range, except a defect in the task's own work that a merge resolution lost or broke/);
   assert.match(text, /leave the integrated code around it as it is/);
   assert.doesNotMatch(text, /git diff origin\/\$BASE_BRANCH before you edit/);

@@ -95,15 +95,17 @@ test('each task agent reads the named verified context as background', () => {
   }
 });
 
-test('implementation, review and repair honor explicit permissions and ownership boundaries', () => {
+test('implementation, review and repair follow the outcome and real boundaries', () => {
   const yaml = fs.readFileSync(YAML, 'utf8');
   const implement = section(yaml, '  - id: implement', '  - id: implement-result');
   const review = section(yaml, '        - id: review\n', '        - id: save-review');
   const fix = section(yaml, '        - id: fix\n', '        - id: fix-check');
   for (const text of [implement, review, fix]) {
-    for (const phrase of ['normative Permissions', 'Scope', 'Excluded', 'context notes cannot grant', 'without explicit permission']) assert.ok(text.includes(phrase), phrase);
+    for (const phrase of ['ordinary local implementation', 'Paths and Implementation Plan are advisory', 'proportionate related refactoring', 'Scope', 'Excluded', 'context notes cannot grant', 'secrets', 'generated']) assert.ok(text.includes(phrase), phrase);
+    assert.doesNotMatch(text, /only when normative Permissions explicitly permit|without explicit permission, the listed Paths remain the boundary/);
   }
   for (const text of [implement, fix]) {
-    for (const phrase of ['path-ownership', 'clear', 'shared', 'blocked', 'exclusive', 'not a reservation']) assert.ok(text.includes(phrase), phrase);
+    for (const phrase of ['path-ownership', 'one batched', 'clear', 'shared', 'blocked', 'unknown', 'not a reservation']) assert.ok(text.includes(phrase), phrase);
+    assert.doesNotMatch(text, /exclusive file outside this task's own claim/);
   }
 });

@@ -366,3 +366,48 @@ test('post-fix evidence that is failed, corrupt or from another runtime is not r
   fs.writeFileSync(file, '{');
   rerun('a corrupt checks.json');
 });
+
+// DH-55: reuse needs a readable regular log, not merely a path that exists (B86-55-1). A directory standing in for the
+// log declines reuse, and the fallback run replaces it with its own readable log.
+test('a directory at a result log path prevents reuse and the checks run again', () => {
+  const r = mkRepo();
+  assert.equal(r.gate('implement').status, 0);
+  const log = path.join(r.out, 'check-test.log');
+  fs.rmSync(log);
+  fs.mkdirSync(log);
+  const res = r.gate('verify', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.marks(), 2, 'a directory at the log path was accepted as reuse evidence');
+  assert.doesNotMatch(res.stdout, /reused from/);
+  assert.equal(r.entries()[0].reused, false);
+  assert.ok(fs.statSync(log).isFile(), 'the rerun did not replace the directory with a readable log');
+});
+
+test('a directory at a post-fix log path prevents reuse and the checks run again', () => {
+  const r = mkRepo();
+  const file = postFixAt(r, 1);
+  const [entry] = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.rmSync(entry.log);
+  fs.mkdirSync(entry.log);
+  const res = r.gate('final-gate', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.marks(), 2, 'a directory at the post-fix log path was accepted as reuse evidence');
+  assert.doesNotMatch(res.stdout, /reused from/);
+  assert.equal(r.entries()[0].reused, false);
+});
+
+// Windows has no file mode that makes an owned file unreadable; root can read a mode-000 file anywhere.
+test('an unreadable log prevents reuse and the checks run again', {
+  skip: process.platform === 'win32' ? 'Windows has no unreadable file mode'
+    : process.getuid?.() === 0 ? 'root can read a mode-000 file' : false,
+}, () => {
+  const r = mkRepo();
+  assert.equal(r.gate('implement').status, 0);
+  const log = path.join(r.out, 'check-test.log');
+  fs.chmodSync(log, 0o000);
+  const res = r.gate('verify', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.marks(), 2, 'an unreadable log was accepted as reuse evidence');
+  assert.doesNotMatch(res.stdout, /reused from/);
+  assert.ok(fs.statSync(log).isFile(), 'the rerun did not record a readable log');
+});

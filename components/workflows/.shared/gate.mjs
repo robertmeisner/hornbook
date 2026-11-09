@@ -214,6 +214,12 @@ function testResults(file) {
   } catch { return null; }
 }
 
+// A log is evidence only as a readable regular file (DH-55): a missing path, a directory or an unreadable file is not
+// proof the check ran, so a result that names one is run again.
+function logEvidence(file) {
+  try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; }
+}
+
 // The execution contract a result depends on (DH-55): the runtime that ran it and the time limit it ran under. It reads
 // no environment value and no secret. A result with another contract, or with none, is run again.
 const executionOf = (seconds) => ({ node: process.version, platform: process.platform, arch: process.arch, limitSeconds: seconds });
@@ -225,7 +231,7 @@ function reusable(entries, list, { key, head, tree, execution, root }) {
     && entries.every((r, i) => r && r.name === list[i][0] && r.command === list[i][1]
       && r.exitCode === 0 && !r.timedOut && r.head === head && r.tree === tree && r.key === key
       && JSON.stringify(r.execution) === JSON.stringify(execution)
-      && typeof r.log === 'string' && path.resolve(r.log).startsWith(`${path.resolve(root)}${path.sep}`) && fs.existsSync(r.log)
+      && typeof r.log === 'string' && path.resolve(r.log).startsWith(`${path.resolve(root)}${path.sep}`) && logEvidence(r.log)
       && (r.testResults === undefined || testResults(r.testResults) !== null));
 }
 
@@ -374,6 +380,8 @@ async function checks(outDir, step = null, flag) {
     const durationMs = Math.round(performance.now() - t);
     const log = path.join(outDir, `check-${name}.log`);
     const text = `${res.stdout ?? ''}${res.stderr ?? ''}`;
+    // A non-file at the log path from an earlier run must not stop this run from recording its own output.
+    fs.rmSync(log, { recursive: true, force: true });
     fs.writeFileSync(log, text);
     // Read only the lines of the reporter the gate added; the last line for a path is the gate's own.
     const fileMs = {};
@@ -724,7 +732,7 @@ function postFixEvidence(outDir, n) {
   if (!key || !list.length || !Array.isArray(entries) || entries.length !== list.length ||
       entries.some((r, i) => !r || r.name !== list[i][0] || r.command !== list[i][1] ||
         r.head !== fix.head || r.tree !== fix.tree || r.key !== key || !Number.isInteger(r.exitCode) ||
-        r.log !== path.join(dir, `check-${r.name}.log`) || !fs.existsSync(r.log))) {
+        r.log !== path.join(dir, `check-${r.name}.log`) || !logEvidence(r.log))) {
     return { error: `post-fix ${n}: invalid check evidence` };
   }
   return { entries, fix, dir };

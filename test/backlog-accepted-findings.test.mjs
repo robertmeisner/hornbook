@@ -500,3 +500,29 @@ test('a declined finding a later round calls resolved at the same head records w
   const target = history.find((r) => r.actor.id === 'archon:r1:review-r2').receipt;
   assert.deepEqual(JSON.parse(git(project, 'show', `origin/hb/backlog:${target}`)).coverage, []);
 });
+
+test('new advice is visible while old should and new blockers retain their obligations', () => {
+  const { project } = fixtures.claimed();
+  const t = tmp();
+  const base = status(project).batchBaseline;
+  const first = commitOnTaskBranch(project, 'DH-1');
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'legacy.json', { base, head: first, findings: [{ id: 'OLD', severity: 'should', text: 'old obligation' }] })], { as: 'claude:reviewer' });
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(t, 'new.json', { base, head: first, policy: 'defects-only-v1', findings: [{ id: 'B', severity: 'blocker', text: 'broken' }], advice: [{ id: 'A', text: 'consider' }] })], { as: 'codex:reviewer' });
+  const selected = task(project, ['findings', 'DH-1', '--subject', 'code', '--json']);
+  assert.deepEqual(selected.findings.map((f) => f.finding).sort(), ['B', 'OLD']);
+  assert.equal(selected.advice.length, 1);
+  assert.equal(selected.advice[0].id, 'A');
+  assert.equal(selected.advice[0].text, 'consider');
+  assert.ok(selected.advice[0].receipt.startsWith('receipts/DH-1/'));
+  assert.equal(stageOf(project, 'DH-1'), 'REVIEW');
+  const old = selected.findings.find((f) => f.finding === 'OLD');
+  const blocker = selected.findings.find((f) => f.finding === 'B');
+  task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'decisions.json', { subject: 'code', dispositions: [
+    { receipt: old.receipt, finding: 'OLD', disposition: 'rejected' },
+    { receipt: blocker.receipt, finding: 'B', disposition: 'accepted' },
+  ] })], { as: 'claude:coord' });
+  assert.equal(stageOf(project, 'DH-1'), 'REVIEW');
+  const next = commitOnTaskBranch(project, 'DH-1');
+  task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'repair.json', { subject: 'code', head: next, findings: [], policy: 'defects-only-v1', advice: [], coverage: [{ receipt: blocker.receipt, finding: 'B', result: 'resolved' }] })], { as: 'codex:reviewer' });
+  assert.equal(stageOf(project, 'DH-1'), 'VERIFY');
+});

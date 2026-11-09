@@ -58,9 +58,9 @@ test('candidate workflows validate with pinned Archon and all review properties 
     const reviews = workflow.nodes.filter((node) => /^review-r[123]$/.test(node.id));
     assert.equal(reviews.length, 3);
     for (const review of reviews) {
-      assert.deepEqual([...review.output_format.required].sort(), ['coverage', 'findings', 'verdict']);
-      assert.match(review.prompt, /For each finding in an earlier round/);
-      assert.match(review.prompt, /Return coverage: \[\] only when there are neither accepted code findings nor findings from earlier rounds/);
+      assert.deepEqual([...review.output_format.required].sort(), ['advice', 'blockers', 'coverage', 'policy']);
+      assert.match(review.prompt, /For each blocker in an earlier round/);
+      assert.match(review.prompt, /Return coverage: \[\] only when there are neither accepted code findings nor blockers from earlier rounds/);
     }
   };
   const workflow = parseWorkflow(yaml);
@@ -70,7 +70,7 @@ test('candidate workflows validate with pinned Archon and all review properties 
   }
   const review = workflow.nodes.find((node) => node.id === 'review-r1');
   const missing = structuredClone(workflow);
-  missing.nodes.find((node) => node.id === 'review-r1').output_format.required = ['verdict', 'findings'];
+  missing.nodes.find((node) => node.id === 'review-r1').output_format.required = ['policy', 'blockers'];
   assert.throws(() => checkSchemas(missing));
   assert.throws(() => check(missing));
   const nestedMissing = structuredClone(workflow);
@@ -80,9 +80,9 @@ test('candidate workflows validate with pinned Archon and all review properties 
   missingObject.nodes.find((node) => node.id === 'review-r1').output_format.properties.coverage = { type: 'object' };
   assert.throws(() => checkSchemas(missingObject));
   const reordered = structuredClone(workflow);
-  reordered.nodes.find((node) => node.id === 'review-r1').output_format.required = ['coverage', 'findings', 'verdict'];
+  reordered.nodes.find((node) => node.id === 'review-r1').output_format.required = ['advice', 'blockers', 'coverage', 'policy'];
   check(parseWorkflow(JSON.stringify(reordered)));
-  for (const required of ['[coverage, findings, verdict]', '\n      - coverage\n      - findings\n      - verdict']) {
+  for (const required of ['[advice, blockers, coverage, policy]', '\n      - advice\n      - blockers\n      - coverage\n      - policy']) {
     const fixture = `nodes:\n  - id: review-r1\n    prompt: ${JSON.stringify(review.prompt)}\n    output_format:\n      type: object\n      properties: ${JSON.stringify(review.output_format.properties)}\n      required: ${required}\n`;
     const equivalent = parseWorkflow(fixture);
     equivalent.nodes.push(...workflow.nodes.filter((node) => /^review-r[23]$/.test(node.id)));
@@ -91,7 +91,7 @@ test('candidate workflows validate with pinned Archon and all review properties 
     assert.throws(() => check(equivalent));
   }
   const schema = JSON.stringify(review.output_format.properties);
-  for (const required of ['[coverage, findings, verdict]', "\n      - coverage\n      - 'findings'\n      - \"verdict\""]) {
+  for (const required of ['[advice, blockers, coverage, policy]', "\n      - advice\n      - 'blockers'\n      - \"coverage\"\n      - policy"]) {
     const fixture = `nodes:\n  - output_format:\n      type: object\n      properties: ${schema}\n      required: ${required}\n`;
     checkSchemas(parseWorkflow(fixture));
     checkSchemas(parseWorkflow(fixture.replace("type: object", "type: 'object'")));

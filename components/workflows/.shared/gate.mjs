@@ -337,12 +337,33 @@ function commits(outDir) {
   console.log(`${count} commit(s) since the run started at ${short}`);
 }
 
+function taskCriteria(task) {
+  if (typeof task !== 'string') throw new Error('missing claimed task');
+  const identities = [...task.matchAll(/^Backlog task ([A-Za-z][A-Za-z0-9_-]*-\d+) \(version ([0-9a-f]{12})\): .+$/gm)];
+  const sections = [...task.matchAll(/^Acceptance criteria:\n([\s\S]*?)(?=\n\nDefinition of done:\n)/gm)];
+  if (identities.length !== 1 || sections.length !== 1) throw new Error('missing or ambiguous task identity, version or criteria');
+  const lines = sections[0][1].split('\n');
+  const criteria = [];
+  for (const line of lines) {
+    const match = line.match(/^(\d+)\. (\S.*)$/);
+    if (!match || Number(match[1]) !== criteria.length + 1) throw new Error('invalid or ambiguous numbered criteria');
+    criteria.push({ number: Number(match[1]), text: match[2] });
+  }
+  if (!criteria.length) throw new Error('missing criteria');
+  return { id: identities[0][1], version: identities[0][2], criteria };
+}
+
 function provenance(outDir, runId, workflow, task) {
   const git = (...a) => spawnHidden('git', a, { encoding: 'utf8' }).stdout.trim();
   const identity = readJson(`${SHARED}/identity.json`);
   const active = readJson('.harness/active.json');
   if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
+  let snapshot;
+  if (workflow === 'harness-task') {
+    try { snapshot = taskCriteria(task); } catch (e) { die(e.message); }
+  }
   const record = {
+    ...(snapshot && { criteriaSnapshot: snapshot }),
     run: runId, workflow, task, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
     release: identity.release, lockFingerprint: identity.lockFingerprint, builder: active.builder,
     workflowDigest: hashFile(path.join('.archon/workflows/harness', workflow, `${workflow}.yaml`)),

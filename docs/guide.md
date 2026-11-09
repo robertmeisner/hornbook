@@ -57,6 +57,8 @@ Every task names who does what. These are fields in the task file, filled in wit
 ### Where things run
 
 - **Claude Code and Codex:** the harness installs the same skills and policy into both. You use them as usual. Agents follow the hb-delivery skill for backlog work, the hb-archon skill when they create, change or validate harness workflows, and the hb-testing skill when they write or review tests. Every build also generates the `hb-guide` skill from the builder's guide, with a map of the installed release and the recovery steps. Agents load it before they work, and `hb guide` prints the same text for people.
+
+  If skill discovery omits `hb-guide`, read its installed path relative to the project root: Claude Code uses `.claude/skills/hb-guide/SKILL.md` and Codex uses `.agents/skills/hb-guide/SKILL.md`. A workflow node that cannot read its applicable guide reports the missing path as friction to its coordinator without starting a workflow or silently skipping it.
 - **Archon:** runs each workflow in its own git worktree, a separate checkout on its own branch, so a run never disturbs your working copy. Its web page shows every run: run `hb ui`, then open <http://localhost:3090>.
 - **Your git remote:** shares the backlog and the task branches between people, machines and agents.
 

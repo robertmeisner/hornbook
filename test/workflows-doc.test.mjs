@@ -134,9 +134,9 @@ test('docs/workflows.md has a section, a diagram and a matching node table for e
 test('the Jev mode inventory covers every model node and names only the Jev steps', () => {
   const { page, yamls } = real();
   assert.deepEqual(jevInventoryProblems(page, yamls), []);
-  const removed = page.replace(/^\| `harness-task\.plan` \|.*$/m, '');
+  const removed = page.replace(/^\| `harness-task\.implement` \|.*$/m, '');
   assert.notEqual(removed, page);
-  assert.ok(jevInventoryProblems(removed, yamls).includes('harness-task.plan is a model node with no Jev mode row'));
+  assert.ok(jevInventoryProblems(removed, yamls).includes('harness-task.implement is a model node with no Jev mode row'));
   const wrong = page.replace(/^(\| `harness-groom\.draft` \|[^|]*\|) agent \|/m, '$1 Jev |');
   assert.notEqual(wrong, page);
   assert.ok(jevInventoryProblems(wrong, yamls).some((p) => p.startsWith('harness-groom.draft says Jev')));

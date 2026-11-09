@@ -22,10 +22,7 @@ const baseline = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 
 git('update-ref', 'refs/remotes/origin/main', baseline);
 const task = 'Backlog task DH-1 (version abcdef012345): Example\n\nAcceptance criteria:\n1. Works\n\nDefinition of done:\n1. Done';
 const provenance = (base = baseline) => ({ baseline: base, task, criteriaSnapshot: { id: 'DH-1', version: 'abcdef012345', criteria: [{ number: 1, text: 'Works' }] } });
-const criterion = { number: 1, text: 'Works', implementation_required: true, implementation_met: true, evidence: 'test passed', verify: '' };
 fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance()));
-fs.writeFileSync(path.join(artifacts, 'criteria.json'), JSON.stringify([criterion]));
-fs.writeFileSync(path.join(artifacts, 'plan.md'), '## Commit sequence\n```json\n' + JSON.stringify([{ number: 1, files: ['src/a'], change: 'Add one behavior.', test: 'run test' }]) + '\n```\n');
 const workflow = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
 const loop = workflow.match(/until_bash: (.+)/)[1];
 const final = workflow.match(/- id: implement-result[\s\S]*?      (node .+final .+)/)[1].replace('{{implementMaxTries}}', '7');
@@ -56,13 +53,13 @@ test('a valid coordinator item stops even when the report is malformed', () => {
   assert.match(run('final').stderr, /coordinator-owned work stops retries; coordinator: scope decision/);
 });
 
-test('unfinished tries stop without criterion or check progress', () => {
+test('unfinished tries stop without commit or check progress', () => {
   clear();
   report(false, ['run: one', 'run: two']);
   assert.equal(run().status, 1);
   report(false, ['run: one']);
-  assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks since the preceding try; run: one/);
-  assert.match(run('final', '7').stderr, /no commit, no newly met criterion and no fewer failing checks/);
+  assert.match(run().stdout, /no changed commit and no fewer failing checks since the preceding try; run: one/);
+  assert.match(run('final', '7').stderr, /no changed commit and no fewer failing checks/);
   clear();
   report(false, ['run: one']);
   assert.equal(run().status, 1);
@@ -71,7 +68,7 @@ test('unfinished tries stop without criterion or check progress', () => {
   // An empty commit does not change the tree.
   const progressed = run();
   assert.equal(progressed.status, 0);
-  assert.match(progressed.stdout, /no commit, no newly met criterion and no fewer failing checks/);
+  assert.match(progressed.stdout, /no changed commit and no fewer failing checks/);
 });
 
 test('changed descendant trees advance until exhaustion; returning to a tree does not', () => {
@@ -91,7 +88,7 @@ test('changed descendant trees advance until exhaustion; returning to a tree doe
   fs.writeFileSync(path.join(repo, 'work'), '2');
   git('add', 'work'); git('commit', '-qm', 'restore');
   report(false, ['run: finish']);
-  assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
+  assert.match(run().stdout, /no changed commit and no fewer failing checks/);
 });
 
 test('invalid and contradictory fresh reports never pass the final gate', () => {
@@ -112,27 +109,6 @@ test('workflow blocks later stages and reports the configured exhaustion limit',
   report(false, ['run: unfinished']);
   assert.equal(run().status, 1);
   assert.match(run('final').stderr, /implement incomplete after 7 tries:.*run: unfinished/);
-});
-
-test('newly met criterion advances a retry and malformed checklist preserves the baseline', () => {
-  clear();
-  const checklist = (entry) => fs.writeFileSync(path.join(artifacts, 'criteria.json'), JSON.stringify([entry]));
-  checklist({ ...criterion, implementation_met: false, evidence: '' });
-  report(false, ['run: implement']);
-  assert.equal(run().status, 1);
-  const first = fs.readFileSync(path.join(artifacts, 'implement-progress.json'), 'utf8');
-  checklist({ ...criterion, text: 'changed' });
-  report(false, ['run: repair']);
-  assert.equal(run().status, 1);
-  assert.equal(fs.readFileSync(path.join(artifacts, 'implement-progress.json'), 'utf8'), first);
-  checklist(criterion);
-  report(false, ['run: finish']);
-  const progressed = run();
-  assert.equal(progressed.status, 1);
-  assert.doesNotMatch(progressed.stderr + progressed.stdout, /no commit, no newly met criterion and no fewer failing checks/);
-  commit();
-  report(false, ['run: finish']);
-  assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
 });
 
 test('missing or malformed prior progress cannot pass', () => {
@@ -163,10 +139,10 @@ test('fewer failing commands advance only comparable clean snapshots', () => {
   report(false, ['run: finish']);
   const improved = run();
   assert.equal(improved.status, 1);
-  assert.doesNotMatch(improved.stdout + improved.stderr, /no commit, no newly met criterion and no fewer failing checks/);
+  assert.doesNotMatch(improved.stdout + improved.stderr, /no changed commit and no fewer failing checks/);
   commit();
   report(false, ['run: finish']);
-  assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
+  assert.match(run().stdout, /no changed commit and no fewer failing checks/);
   clear();
   fs.writeFileSync(result, '1');
   report(false, ['run: fix check']);
@@ -175,7 +151,7 @@ test('fewer failing commands advance only comparable clean snapshots', () => {
   fs.writeFileSync(result, '0');
   commit();
   report(false, ['run: finish']);
-  assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
+  assert.match(run().stdout, /no changed commit and no fewer failing checks/);
 });
 
 test('stale, null, timed-out and duplicate check results do not establish check progress', () => {
@@ -196,7 +172,7 @@ test('stale, null, timed-out and duplicate check results do not establish check 
     fs.writeFileSync(file, JSON.stringify(prior));
     commit();
     report(false, ['run: finish']);
-    assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
+    assert.match(run().stdout, /no changed commit and no fewer failing checks/);
   }
 });
 
@@ -243,31 +219,30 @@ test('full-check progress permits another try after quick checks pass', () => {
     report(true, []);
     const improved = run();
     assert.equal(improved.status, 1);
-    assert.doesNotMatch(improved.stdout + improved.stderr, /no commit, no newly met criterion and no fewer failing checks/);
+    assert.doesNotMatch(improved.stdout + improved.stderr, /no changed commit and no fewer failing checks/);
     commit();
     report(true, []);
-    assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
+    assert.match(run().stdout, /no changed commit and no fewer failing checks/);
   } finally { fs.rmSync(tiersFile, { force: true }); }
 });
 
 test('empty recovery is used once per run, including after committed progress', () => {
   clear();
   fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance(spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8', windowsHide: true }).stdout.trim())));
-  fs.writeFileSync(path.join(artifacts, 'criteria.json'), JSON.stringify([{ ...criterion, implementation_met: false, evidence: '' }]));
   report(false, ['run: implement']);
   let result = run();
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /commit 1: Add one behavior\. Files: src\/a\. Test: run test/);
-  commit();
-  fs.writeFileSync(path.join(artifacts, 'criteria.json'), JSON.stringify([criterion]));
+  assert.match(result.stderr, /make a focused source change for the approved task and commit it/);
+  fs.writeFileSync(path.join(repo, 'work'), 'recovery progress');
+  git('add', 'work'); git('commit', '-qm', 'recovery progress');
   report(false, ['run: finish']);
   result = run();
   assert.equal(result.status, 1);
-  assert.doesNotMatch(result.stderr, /no commit, no newly met criterion and no fewer failing checks/);
+  assert.doesNotMatch(result.stderr, /no changed commit and no fewer failing checks/);
   report(false, ['run: finish']);
   result = run();
   assert.equal(result.status, 0);
-  assert.match(result.stdout, /no commit, no newly met criterion and no fewer failing checks/);
+  assert.match(result.stdout, /no changed commit and no fewer failing checks/);
   fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance()));
 });
 
@@ -279,10 +254,10 @@ test('first empty after a committed try takes precedence over no progress', () =
   report(false, ['run: finish']);
   const result = run();
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /commit 1: Add one behavior\. Files: src\/a/);
-  assert.doesNotMatch(result.stderr, /no commit, no newly met criterion and no fewer failing checks/);
+  assert.match(result.stderr, /make a focused source change for the approved task/);
+  assert.doesNotMatch(result.stderr, /no changed commit and no fewer failing checks/);
   report(false, ['run: finish']);
-  assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
+  assert.match(run().stdout, /no changed commit and no fewer failing checks/);
 });
 
 test('invalid baseline and previous HEAD fail closed', () => {
@@ -293,7 +268,7 @@ test('invalid baseline and previous HEAD fail closed', () => {
     const result = run();
     assert.equal(result.status, 1);
     assert.match(result.stderr, /repair .*run start/);
-    assert.doesNotMatch(result.stderr, /commit 1:/);
+    assert.doesNotMatch(result.stderr, /make a focused source change/);
   }
   fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance()));
   clear();
@@ -307,7 +282,7 @@ test('invalid baseline and previous HEAD fail closed', () => {
   const result = run();
   assert.equal(result.status, 1);
   assert.match(result.stderr, /repair preceding try HEAD/);
-  assert.doesNotMatch(result.stderr, /commit 1:/);
+  assert.doesNotMatch(result.stderr, /make a focused source change/);
 });
 
 test('a valid non-ancestor snapshot does not count as commit progress', () => {
@@ -322,7 +297,7 @@ test('a valid non-ancestor snapshot does not count as commit progress', () => {
   previous.head = orphan.stdout.trim();
   fs.writeFileSync(file, JSON.stringify(previous));
   report(false, ['run: finish']);
-  assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
+  assert.match(run().stdout, /no changed commit and no fewer failing checks/);
 });
 
 test('Git failure fails closed instead of classifying an empty try', () => {
@@ -333,5 +308,5 @@ test('Git failure fails closed instead of classifying an empty try', () => {
   });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Git could not read HEAD/);
-  assert.doesNotMatch(result.stderr, /commit 1:/);
+  assert.doesNotMatch(result.stderr, /make a focused source change/);
 });

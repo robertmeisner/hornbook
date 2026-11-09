@@ -51,3 +51,7 @@ From [docs/incidents/2026-11-08-builds-stopped-finishing.md](docs/incidents/2026
 5. **One change at a time, measured.** A change to gates, prompts or review rules is checked on real runs before the next one stacks on it.
 6. **Automation reports failure.** Every retry loop the coordinator runs has a limit and raises an alert; nothing retries silently.
 7. **Re-check behaviour after a model change**, not only the tests.
+
+## Owner rule: ordinary local implementation
+
+For an authorized task, agents choose the files, helpers, methods and proportionate related improvements needed to deliver the approved outcome. Paths and plans guide ownership and planning, not exhaustive file or method restrictions; Scope, Excluded, explicit user restrictions, read-only roles, secrets and external authority remain binding. Notes alone grant no authority. Before editing newly identified paths, check current ownership in one batch; stop for blocked or unknown ownership. The read is not a reservation or permission.

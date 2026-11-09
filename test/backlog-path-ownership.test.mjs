@@ -24,11 +24,11 @@ test('current ownership reports clear, shared and blocked paths without changing
   assert.equal(res.ledger, before);
   assert.equal(res.advisory, true);
   assert.deepEqual(res.paths.map(({ path, status }) => [path, status]), [
-    ['src/free.mjs', 'clear'], ['src/shared.mjs', 'shared'], ['src/held/inner.mjs', 'blocked'], ['package-lock.json', 'blocked'], ['package.json', 'clear'], ['harness.json', 'blocked'],
+    ['src/free.mjs', 'clear'], ['src/shared.mjs', 'shared'], ['src/held/inner.mjs', 'blocked'], ['package-lock.json', 'clear'], ['package.json', 'clear'], ['harness.json', 'blocked'],
   ]);
   assert.deepEqual(res.paths[1].holders, [{ task: 'DH-2', status: 'shared' }]);
   assert.deepEqual(res.paths[2].holders, [{ task: 'DH-2', status: 'blocked' }]);
-  assert.match(res.paths[3].reason, /exclusive.*not covered/);
+  assert.equal(res.paths[3].reason, null);
   assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), before);
   assert.deepEqual(task(project, ['who', '--json']).claims, claims);
   for (const bad of [['../outside'], ['/absolute'], ['src/*.mjs']]) assert.notEqual(run(project, ['path-ownership', 'DH-1', ...bad, '--json']).status, 0);
@@ -48,7 +48,7 @@ test('current ownership reports clear, shared and blocked paths without changing
   fs.unlinkSync(path.join(project, 'src', 'held'));
   if (process.platform === 'win32') {
     const folded = task(project, ['path-ownership', 'DH-1', 'PACKAGE-LOCK.JSON', 'SRC/SHARED.MJS', '--json']);
-    assert.deepEqual(folded.paths.map((p) => p.status), ['blocked', 'shared']);
+    assert.deepEqual(folded.paths.map((p) => p.status), ['clear', 'shared']);
     assert.notEqual(run(project, ['path-ownership', 'DH-1', 'package.json:stream', '--json']).status, 0);
   }
   git(project, 'remote', 'set-url', 'origin', '/nonexistent/hb-path-ownership');

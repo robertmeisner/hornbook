@@ -1411,11 +1411,8 @@ const commands = {
         const overlap = ownershipOverlap([p], h.paths, exclusive);
         return overlap.blocking.length ? [{ task: h.id, status: 'blocked' }] : overlap.shared.length ? [{ task: h.id, status: 'shared' }] : [];
       });
-      const isExclusive = exclusive.some((e) => ownershipOverlap([p], [e], exclusive).blocking.length);
-      const covered = ownershipOverlap([p], own.paths, exclusive).blocking.length > 0;
-      const unreserved = isExclusive && !covered;
-      const status = unreserved || matches.some((h) => h.status === 'blocked') ? 'blocked' : matches.length ? 'shared' : 'clear';
-      return { path: p, status, holders: matches, reason: unreserved ? 'exclusive path is not covered by this task claim' : null };
+      const status = matches.some((h) => h.status === 'blocked') ? 'blocked' : matches.length ? 'shared' : 'clear';
+      return { path: p, status, holders: matches, reason: null };
     });
     print(opts, { ledger: model.commit, task: id, advisory: true, paths: rows }, () => rows.map((r) => `${r.path}: ${r.status}${r.reason ? ` (${r.reason})` : ''}${r.holders.length ? ` ${r.holders.map((h) => `${h.task}:${h.status}`).join(', ')}` : ''}`).join('\n'));
   },

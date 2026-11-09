@@ -15,7 +15,7 @@ The map describes this release; `guide.md` is the full user guide.
 
 Load this skill before you start work and again when a command refuses or a run blocks.
 
-Start a coordinator session with `hb brief`. Run `hb doctor` on setup, change or diagnosis; complete agent steps and give person steps to the person. A missing provider leaves local backlog, build, install, activate and checks available, but blocks provider runs.
+Start a coordinator session with `hb brief`. Run `hb doctor` on setup, change or diagnosis; complete agent steps and give person steps to the person. Without a provider, backlog, build, install, activate and checks work locally; provider runs do not.
 
 1. Find work with `hb task next`; read `hb task show <id>` and `hb task status <id>`; check PO, coordinator, implementer and owner delegations. Before READY, refine and obtain independent native-subagent Grill/recheck under the managed-delivery default; do not simulate a reviewer or start another provider.
 2. For the foreground route, the coordinator or PO runs `hb task claim <id> --as <actor>` as an allowed implementer, then runs `hb deliver <id> --as <same-actor>`. The ID is positional. The actor needs integration authority. Serialize deliveries. Paths and plan guide planning; Scope and explicit restrictions bind. Batch new paths with `hb task path-ownership <id> <path...> --json`; stop on blocked or unknown. This is not a reservation. Respect pauses; never retry a coordinator-blocked task unchanged.
@@ -28,15 +28,15 @@ Start a coordinator session with `hb brief`. Run `hb doctor` on setup, change or
 
 ## Improving the harness
 
-Use the local route first; use upstream when the fix belongs in the harness for every project.
+Use the local route first; use upstream for a fix needed by every project.
 
-**Local route.** Through a normal project task, change the project's own components, workflows, skills or `harness.json` policy and record the reasoning. Build with `hb build --bump patch`, check it with `hb validate .harness/build/<release-id>`, and install and activate it with `hb install .harness/build/<release-id>` and `hb activate <release-id>`. `hb upgrade` does the build, validation and activation in one step. `hb upgrade --locked --bump patch` can report upToDate for builder-only changes when pins did not change; use the explicit build, validate and install route if a new builder-bound release is needed. Activate only with no workflow run in progress, then run `hb doctor` and a short workflow run.
+**Local route.** In a project task, change its components, workflows, skills or `harness.json` policy and record why. Build with `hb build --bump patch`, check it with `hb validate .harness/build/<release-id>`, and install and activate it with `hb install .harness/build/<release-id>` and `hb activate <release-id>`. `hb upgrade` builds, validates and activates. `hb upgrade --locked --bump patch` can report upToDate for builder-only changes when pins did not change; use the explicit build, validate and install route if a new builder-bound release is needed. Activate only with no workflow run in progress, then run `hb doctor` and a short workflow run.
 
 **Upstream route.** Cite the builder version from the map and its fingerprint and revision from the `release.json` field `builder`. The public repository is not published yet; stop at the report until it is:
 - Report what happened, the refused command or blocked run, release id, run id and receipts, and the fix, its upstream root cause and a minimal reproduction.
 - Once public, open a small GitHub issue or pull request following its `CONTRIBUTING` file; omit this project's workarounds.
 - Show the project's owner the exact text and patch before anything is published under their account. Publishing is their decision.
-- A temporary workaround in the project's components may bridge the gap; mark it temporary in task notes and remove it when a release with the fix is active.
+- Mark any temporary project workaround in task notes; remove it when a release with the fix is active.
 
 ## When something refuses or blocks
 
@@ -64,3 +64,5 @@ These steps follow the claim baseline of the release this guide was built from. 
 - `hb-testing`: writing fast, focused tests.
 - `hb-archon`: creating, changing and validating workflows.
 - `hb task help` lists every backlog command, and `hb` with no arguments prints the top-level commands.
+
+Open `hb-delivery` and follow its coordinator playbook link.

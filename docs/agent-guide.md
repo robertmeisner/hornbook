@@ -65,4 +65,4 @@ These steps follow the claim baseline of the release this guide was built from. 
 - `hb-archon`: creating, changing and validating workflows.
 - `hb task help` lists every backlog command, and `hb` with no arguments prints the top-level commands.
 
-See the [coordinator playbook](../components/delivery/skills/hb-delivery/coordinator-playbook.md) in `hb-delivery`.
+Open `hb-delivery` and follow its coordinator playbook link.

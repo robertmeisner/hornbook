@@ -8,7 +8,7 @@ test('coordinator references describe supported delivery and recovery', () => {
   const examples = read('components/delivery/skills/hb-delivery/receipt-examples.md');
   for (const text of ['hb deliver APP-1 --as', 'acceptance-required', 'ancestor', 'harness-integrate', 'hb run --cancel', 'scope-change', 'independent']) assert.ok(playbook.includes(text), text);
   for (const text of ['## Grill', '## Review', '## Code recheck', '## Task recheck', '## Verify', '## Adjudication confirmation', '--digest']) assert.ok(examples.includes(text), text);
-  for (const file of ['components/delivery/skills/hb-delivery/SKILL.md', 'components/policy/policy.md', 'docs/agent-guide.md', 'docs/guide.md', 'README.md']) assert.match(read(file), /coordinator-playbook\.md/);
+  for (const file of ['components/delivery/skills/hb-delivery/SKILL.md', 'docs/guide.md', 'README.md']) assert.match(read(file), /coordinator-playbook\.md/);
 });
 
 test('offline release packages both references on both surfaces', async () => {
@@ -34,5 +34,14 @@ test('offline release packages both references on both surfaces', async () => {
     const source = read(`components/delivery/skills/hb-delivery/${name}`);
     for (const surface of ['claude/hb-delivery/skills/hb-delivery', 'skills/hb-delivery']) assert.equal(read(path.join(built.dir, surface, name)), source);
   }
-  assert.match(read(path.join(built.dir, 'policy.md')), /coordinator-playbook\.md/);
+  for (const entry of ['policy.md', 'claude/hb-core/policy.md', 'skills/hb-guide/SKILL.md']) {
+    const text = read(path.join(built.dir, entry));
+    assert.match(text, /open `hb-delivery` and follow its coordinator playbook link/i);
+    for (const surface of ['claude/hb-delivery/skills/hb-delivery', 'skills/hb-delivery']) {
+      const skill = path.join(built.dir, surface, 'SKILL.md');
+      const link = read(skill).match(/\[coordinator playbook\]\(([^)]+)\)/);
+      assert.ok(link, `${surface} links the playbook`);
+      assert.equal(read(path.resolve(path.dirname(skill), link[1])), read('components/delivery/skills/hb-delivery/coordinator-playbook.md'));
+    }
+  }
 });

@@ -27,4 +27,4 @@ This is the one policy for this harness. Project instruction files (AGENTS.md, C
 - Secrets stay out of run records, logs and commits.
 - Reporting: a report to a person uses the hb-report skill and `hb report`, in the status-panel shape, not free chat.
 
-For coordinator delivery and recovery, see the [coordinator playbook](../delivery/skills/hb-delivery/coordinator-playbook.md).
+For coordinator delivery and recovery, open `hb-delivery` and follow its coordinator playbook link.

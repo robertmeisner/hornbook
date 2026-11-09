@@ -46,6 +46,7 @@ function hostOf(source) {
 }
 
 const versionIn = (text) => String(text ?? '').match(/\d+\.\d+\.\d+/)?.[0] ?? null;
+const reasonOf = (e) => String(e?.message ?? e).split('\n')[0].trim();
 
 function commandVersion(cmd, args, env) {
   const res = run(cmd, args, { allowFail: true, timeout: LOOKUP_MS, env });
@@ -111,7 +112,7 @@ async function pinResult(id, source, lookups) {
       ? row('unpinned', { newest: head.slice(0, 12), link: `${repo}/commit/${head}` })
       : row('unknown', { reason: 'no stable tag' });
   } catch (e) {
-    return row('unknown', { reason: e.message.split('\n')[0].trim() });
+    return row('unknown', { reason: reasonOf(e) });
   }
 }
 
@@ -159,7 +160,7 @@ export async function outdatedReport(project, { env = process.env, lookups = def
     if (cacheOnly) { hostTools.push(entry.state === 'ok' ? entry.result : { name, installed: null, newest: null, reason: 'not checked' }); continue; }
     if (entry.state === 'ok' && entry.fresh) { hostTools.push(entry.result); continue; }
     let result;
-    try { result = { name, ...(await lookups.host(name, env)) }; } catch (e) { result = { name, installed: null, newest: null, reason: e.message.split('\n')[0].trim() }; }
+    try { result = { name, ...(await lookups.host(name, env)) }; } catch (e) { result = { name, installed: null, newest: null, reason: reasonOf(e) }; }
     saveEntry(file, result, now);
     hostTools.push(result);
   }
@@ -242,12 +243,12 @@ export function doctorOutdated(project, { env = process.env, now = Date.now() } 
     const rows = [];
     for (const [id, c] of remoteComponents(manifest)) {
       const entry = readEntry(sourceFile(env, c.source), now);
-      if (entry.state === 'bad') return { line: `outdated: unavailable: ${id}: ${entry.error.message.split('\n')[0].trim()}` };
+      if (entry.state === 'bad') return { line: `outdated: unavailable: ${id}: ${reasonOf(entry.error)}` };
       rows.push(entry.state === 'ok' ? entry.result : notChecked(id, c.source));
     }
     return { line: outdatedLine(rows), components: rows };
   } catch (e) {
-    return { line: `outdated: unavailable: ${e.message.split('\n')[0].trim()}` };
+    return { line: `outdated: unavailable: ${reasonOf(e)}` };
   }
 }
 

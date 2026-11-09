@@ -478,6 +478,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor 
   if (task && workflow === 'harness-task') {
     const show = taskScript(project, ['show', task, '--json']);
     const status = show.derived;
+    if (status?.condition === 'PAUSED') throw refused(`${task} is paused; nothing to run`, 'task-paused');
     if (!status?.claim || status.claim.actor.id !== actor) throw refused(`${task} must be claimed by ${actor} before a run (claim: ${status?.claim?.actor.id ?? 'none'})`, 'claim-missing');
     if (status.version !== show.version || !status.gates?.some((g) => g.into === 'IMPLEMENTING' && g.ok)) throw refused(`${task} claim is not authorized for the current task version`, 'claim-version');
     integration = show.meta.integration || 'main';

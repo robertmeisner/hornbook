@@ -115,6 +115,13 @@ test('preflight rejects an old status claim when the current task version is not
   assert.throws(() => preflightRun(project, 'harness-task', '', { task: STUB.id, actor: ACTOR, noWorktree: true }), /claim is not authorized for the current task version/);
 });
 
+test('preflight refuses a paused task even when its claim and implementing gate are valid', () => {
+  const { project, status } = stubProject();
+  const show = { ...STUB, derived: { ...status, condition: 'PAUSED', version: STUB.version, gates: [{ into: 'IMPLEMENTING', ok: true }] } };
+  fs.writeFileSync(path.join(project, '.harness/stub.json'), JSON.stringify({ status, show }));
+  assert.throws(() => preflightRun(project, 'harness-task', '', { task: STUB.id, actor: ACTOR, noWorktree: true }), /paused/i);
+});
+
 test('empty and invalid metadata produce labelled none blocks', () => {
   for (const meta of [{}, { paths: [], permissions: '', environment: '', dependencies: [] }, { paths: 'a', dependencies: 'DH-1' }]) {
     const message = runMessage({ ...STUB, meta }, { batchBaseline: '0'.repeat(40), integration: 'main' });

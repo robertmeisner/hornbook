@@ -61,17 +61,37 @@ test('unfinished tries stop without criterion or check progress', () => {
   report(false, ['run: one', 'run: two']);
   assert.equal(run().status, 1);
   report(false, ['run: one']);
-  assert.match(run().stdout, /no criterion or comparable checks progress since the preceding try; run: one/);
-  assert.match(run('final', '7').stderr, /no criterion or comparable checks progress/);
+  assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks since the preceding try; run: one/);
+  assert.match(run('final', '7').stderr, /no commit, no newly met criterion and no fewer failing checks/);
   clear();
   report(false, ['run: one']);
   assert.equal(run().status, 1);
   commit();
   report(false, ['run: one']);
-  // A commit alone is not criterion or checks progress.
+  // An empty commit does not change the tree.
   const progressed = run();
   assert.equal(progressed.status, 0);
-  assert.match(progressed.stdout, /no criterion or comparable checks progress/);
+  assert.match(progressed.stdout, /no commit, no newly met criterion and no fewer failing checks/);
+});
+
+test('changed descendant trees advance until exhaustion; returning to a tree does not', () => {
+  clear();
+  report(false, ['run: finish']);
+  assert.equal(run().status, 1);
+  for (let i = 0; i < 3; i++) {
+    fs.writeFileSync(path.join(repo, 'work'), String(i));
+    git('add', 'work');
+    git('commit', '-qm', 'change');
+    report(false, ['run: finish']);
+    assert.equal(run().status, 1);
+  }
+  assert.match(run('final').stderr, /implement incomplete after 7 tries/);
+  fs.writeFileSync(path.join(repo, 'work'), 'temporary');
+  git('add', 'work'); git('commit', '-qm', 'temporary');
+  fs.writeFileSync(path.join(repo, 'work'), '2');
+  git('add', 'work'); git('commit', '-qm', 'restore');
+  report(false, ['run: finish']);
+  assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
 });
 
 test('invalid and contradictory fresh reports never pass the final gate', () => {
@@ -109,10 +129,10 @@ test('newly met criterion advances a retry and malformed checklist preserves the
   report(false, ['run: finish']);
   const progressed = run();
   assert.equal(progressed.status, 1);
-  assert.doesNotMatch(progressed.stderr + progressed.stdout, /no criterion or comparable checks progress/);
+  assert.doesNotMatch(progressed.stderr + progressed.stdout, /no commit, no newly met criterion and no fewer failing checks/);
   commit();
   report(false, ['run: finish']);
-  assert.match(run().stdout, /no criterion or comparable checks progress/);
+  assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
 });
 
 test('missing or malformed prior progress cannot pass', () => {
@@ -140,14 +160,13 @@ test('fewer failing commands advance only comparable clean snapshots', () => {
   report(false, ['run: fix check']);
   assert.equal(run().status, 1);
   fs.writeFileSync(result, '0');
-  commit();
   report(false, ['run: finish']);
   const improved = run();
   assert.equal(improved.status, 1);
-  assert.doesNotMatch(improved.stdout + improved.stderr, /no criterion or comparable checks progress/);
+  assert.doesNotMatch(improved.stdout + improved.stderr, /no commit, no newly met criterion and no fewer failing checks/);
   commit();
   report(false, ['run: finish']);
-  assert.match(run().stdout, /no criterion or comparable checks progress/);
+  assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
   clear();
   fs.writeFileSync(result, '1');
   report(false, ['run: fix check']);
@@ -156,7 +175,7 @@ test('fewer failing commands advance only comparable clean snapshots', () => {
   fs.writeFileSync(result, '0');
   commit();
   report(false, ['run: finish']);
-  assert.match(run().stdout, /no criterion or comparable checks progress/);
+  assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
 });
 
 test('stale, null, timed-out and duplicate check results do not establish check progress', () => {
@@ -177,7 +196,7 @@ test('stale, null, timed-out and duplicate check results do not establish check 
     fs.writeFileSync(file, JSON.stringify(prior));
     commit();
     report(false, ['run: finish']);
-    assert.match(run().stdout, /no criterion or comparable checks progress/);
+    assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
   }
 });
 
@@ -219,11 +238,11 @@ test('empty recovery is used once per run, including after committed progress', 
   report(false, ['run: finish']);
   result = run();
   assert.equal(result.status, 1);
-  assert.doesNotMatch(result.stderr, /no criterion or comparable checks progress/);
+  assert.doesNotMatch(result.stderr, /no commit, no newly met criterion and no fewer failing checks/);
   report(false, ['run: finish']);
   result = run();
   assert.equal(result.status, 0);
-  assert.match(result.stdout, /no criterion or comparable checks progress/);
+  assert.match(result.stdout, /no commit, no newly met criterion and no fewer failing checks/);
   fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance()));
 });
 
@@ -236,9 +255,9 @@ test('first empty after a committed try takes precedence over no progress', () =
   const result = run();
   assert.equal(result.status, 1);
   assert.match(result.stderr, /commit 1: Add one behavior\. Files: src\/a/);
-  assert.doesNotMatch(result.stderr, /no criterion or comparable checks progress/);
+  assert.doesNotMatch(result.stderr, /no commit, no newly met criterion and no fewer failing checks/);
   report(false, ['run: finish']);
-  assert.match(run().stdout, /no criterion or comparable checks progress/);
+  assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
 });
 
 test('invalid baseline and previous HEAD fail closed', () => {
@@ -264,6 +283,21 @@ test('invalid baseline and previous HEAD fail closed', () => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /repair preceding try HEAD/);
   assert.doesNotMatch(result.stderr, /commit 1:/);
+});
+
+test('a valid non-ancestor snapshot does not count as commit progress', () => {
+  clear();
+  report(false, ['run: finish']);
+  assert.equal(run().status, 1);
+  const file = path.join(artifacts, 'implement-progress.json');
+  const previous = JSON.parse(fs.readFileSync(file));
+  const tree = spawnSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: repo, encoding: 'utf8', windowsHide: true }).stdout.trim();
+  const orphan = spawnSync('git', ['commit-tree', tree, '-m', 'orphan'], { cwd: repo, encoding: 'utf8', windowsHide: true });
+  assert.equal(orphan.status, 0, orphan.stderr);
+  previous.head = orphan.stdout.trim();
+  fs.writeFileSync(file, JSON.stringify(previous));
+  report(false, ['run: finish']);
+  assert.match(run().stdout, /no commit, no newly met criterion and no fewer failing checks/);
 });
 
 test('Git failure fails closed instead of classifying an empty try', () => {

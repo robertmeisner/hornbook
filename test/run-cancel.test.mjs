@@ -11,7 +11,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { runWorkflow, staleRuns } from '../src/archon.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
+import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
@@ -31,11 +34,21 @@ const HELLO_GRANDCHILD = `require('net').connect(${JSON.stringify(PIPE)}).write(
 
 fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.copyFileSync(process.execPath, bin);
-fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
+const relDir = path.join(p, '.harness/releases/test');
+fs.mkdirSync(relDir, { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
-fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
-fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
-fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-selftest': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+const gates = { 'harness-selftest': ['x'] };
+const facts = writeWorkflows(relDir, gates);
+const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+const lockFingerprint = writeLock(relDir, tools);
+const content = releaseContent(relDir);
+const builder = builderIdentity();
+fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
+fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), preexisting: {}, reused: {} }));
+fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', content, lockFingerprint, skills: {}, gates: facts.gates, sessions: facts.sessions, tools }));
+spawnSync('git', ['add', '-f', '.harness/active.json', '.harness/ledger.json'], { cwd: p, windowsHide: true });
+spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release'], { cwd: p, windowsHide: true });
+importHost(ROOT, builder, { HB_HOME: home });
 
 // Flag files in STATE choose the stand-in's behaviour; argv.jsonl logs every call. Hangs ignore SIGTERM on purpose.
 // The run says hello on PIPE once it is ready; with print.split it writes the rest of its log path when the test says so.

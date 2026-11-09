@@ -1,22 +1,26 @@
 #!/usr/bin/env node
 import { adoptBacklog, applyProject, printApply } from '../src/apply.mjs';
 import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
 import { parseArgs } from 'node:util';
-import { archonJson, checkRun, proposalRouteLine, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
-import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
+import { buildRelease, builderIdentity, builderRoot, lockProject, recoverRelease } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
 import { doctor, nextSteps, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
 import { readGuide } from '../src/guide.mjs';
+import { hostPath, hostRelease, importHost, releaseFacts, releaseTools, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
 import { report as buildReport, render as renderReport } from '../src/report.mjs';
 import { exists } from '../src/util.mjs';
@@ -48,6 +52,7 @@ const USAGE = `hb <command> [--project dir]
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
   component remove|enable|disable <id>
   component set <id> <key> <json>
+  host import [--path source] [--check run-id]  retain the recorded local host
   deliver <task> --as host:name         run a claimed task through host integration; owner acceptance follows
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
                                         starts in the background and prints its run id (--detach is optional)
@@ -130,7 +135,72 @@ function isoTime(flag, value) {
   return value;
 }
 
+function hostForRun(id) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('invalid run id; no host selected');
+  // The current release supplies the engine used to read the run's provenance; verify it before the first query.
+  const active = hostRelease(project);
+  releaseTools(active.release, active.dir);
+  const detail = archonJson(project, ['workflow', 'get', id, '--verbose']);
+  const artifacts = runArtifacts(detail, id);
+  let provenance;
+  try { provenance = JSON.parse(fs.readFileSync(path.join(artifacts, 'provenance.json'), 'utf8')); }
+  catch { throw new Error(`run ${id} has no readable provenance; restore its recorded artifacts and retry`); }
+  const baseline = detail.checkout_baseline?.commit;
+  if (!baseline || provenance.baseline !== baseline) throw new Error(`run ${id} has missing or mismatched baseline evidence; restore its recorded artifacts and retry`);
+  return hostRelease(project, { baseline, provenance });
+}
+
+function hostSnapshot(builder) {
+  const snapshot = hostPath(builder);
+  if (!exists(snapshot)) return importHost(builderRoot, builder);
+  return verifyHost(snapshot, builder);
+}
+
+// The parser of the host recorded for the release, so an older release is read the way its own builder wrote it. The
+// snapshot is verified before its code is loaded, so what parses is the code the release names.
+async function hostParser(snapshot, release) {
+  try {
+    const build = await import(pathToFileURL(path.join(snapshot, 'src/build.mjs')).href);
+    const models = await import(pathToFileURL(path.join(snapshot, 'src/models.mjs')).href);
+    return { checkGateRules: build.checkGateRules, checkSessionRules: build.checkSessionRules, parseNodes: models.parseNodes };
+  } catch (e) {
+    throw new Error(`host ${snapshot} cannot read the rendered workflows of release ${release} (${e.message}); restore the recorded host snapshot with hb host import`);
+  }
+}
+
+async function verifiedHost(bound) {
+  const snapshot = hostSnapshot(bound.builder);
+  releaseFacts(bound.release, bound.dir, await hostParser(snapshot, bound.release.id));
+  return snapshot;
+}
+
+async function selectedHost(runId) {
+  if (!runId) return verifiedHost(hostRelease(project));
+  return verifiedHost(hostForRun(runId));
+}
+
+async function runHost(snapshot) {
+  const child = spawn(process.execPath, [path.join(snapshot, 'bin/hb.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', windowsHide: true });
+  const handlers = new Map();
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])]) {
+    const forward = () => { if (!child.killed) child.kill(signal); };
+    handlers.set(signal, forward);
+    process.on(signal, forward);
+  }
+  try {
+    return await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code, signal) => resolve(code ?? 128 + (os.constants.signals[signal] ?? 1)));
+    });
+  } finally { for (const [signal, handler] of handlers) process.off(signal, handler); }
+}
+
 const commands = {
+  host() {
+    if (args.length !== 1 || args[0] !== 'import') throw new Error('usage: hb host import [--path source] [--check run-id]');
+    const { builder } = opts.check ? hostForRun(opts.check) : hostRelease(project);
+    show({ host: importHost(path.resolve(opts.path ?? builderRoot), builder) });
+  },
   runs: () => {
     if (args.length !== 1 || args[0] !== 'report') throw new Error('usage: hb runs report [--days <n>] [--end <date>] [--json]');
     const result = report(project, { days: opts.days, end: opts.end });
@@ -386,7 +456,15 @@ if (!handler) {
   process.exitCode = cmd ? 2 : 0;
 } else {
   try {
-    await handler();
+    if (cmd === 'deliver' || (cmd === 'run' && opts.cancel === undefined && opts['recover-launch'] === undefined)) {
+      // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
+      // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.
+      await recoverRelease(project);
+      const snapshot = await selectedHost(opts.wait ?? opts.check);
+      if (fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
+        process.exitCode = await runHost(snapshot);
+      } else await handler();
+    } else await handler();
   } catch (err) {
     if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
     console.error(`hb: ${err.message}`);

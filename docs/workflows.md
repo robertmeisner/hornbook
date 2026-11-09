@@ -169,6 +169,9 @@ When the project's `docs/costs.md` has the lines `<!-- hb:costs:begin -->` and `
 
 ### Checks before a run starts
 
+Launch and delivery use the host paired with the active release. Check and wait use the host recorded by the run's provenance and baseline. The host and release are verified before provider work or receipt decisions; missing or altered proof stops the action. [Host snapshots and recovery](guide.md#host-snapshots-and-recovery) explains local import, retention, and recovery for older runs. Source changes alone do not select a different host. Keep the existing rule to drain runs before activating a release.
+
+
 Before any Archon process starts, `hb run` refuses a run that would fail later, and names the fix:
 
 - **Daily spend limit.** Once today's spend for this project, counted from Archon's record on this machine, reaches `dayUsd` or `dayTokens`, every workflow is refused with `daily limit reached: today's spend for this project is $<usd> of $<dayUsd> and <tokens> of <dayTokens> tokens, across <n> runs. New runs start again after local midnight. To allow more today, raise limits.dayUsd or limits.dayTokens in harness.json, then run hb build --bump patch and hb apply`.

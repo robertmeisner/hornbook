@@ -1,0 +1,70 @@
+// Disposable release fixtures whose release.json facts are derived from the files the release records, as buildRelease
+// writes them: rendered workflows (inside the content hash) and a pinned harness.lock.json (named by its fingerprint).
+// Tests that go through the host entry point use these, so the release facts can be proven before they are used.
+import fs from 'node:fs';
+import path from 'node:path';
+import { checkGateRules, checkSessionRules } from '../src/build.mjs';
+import { lockFingerprint } from '../src/resolve.mjs';
+import { hashFile, sha256, treeHash, walk } from '../src/util.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const LEGACY_WORKFLOW = path.join(ROOT, 'test/fixtures/legacy-review-workflow.yaml');
+export const PLATFORM = `${process.platform}-${process.arch}`;
+
+// A rendered workflow with exactly these gate nodes, as renderWorkflows writes one.
+export function gateWorkflow(gates, { name = 'workflow', body = '' } = {}) {
+  return `name: ${name}\nprovider: claude\nmodel: test\neffort: high\nnodes:\n${gates.map((id) => `  - id: ${id} # hb:gate\n    bash: "true"\n`).join('')}${body}`;
+}
+
+// The legacy review schema with the gates a harness-task release declares and the session every prompt node records now.
+// reviewContract still reads the legacy schema from it.
+export function legacyWorkflow(gates, name = 'harness-task') {
+  const body = fs.readFileSync(LEGACY_WORKFLOW, 'utf8').replace(/^nodes:\n/, '').replace(/^(  - id: review-r1\n)/m, '$1    context: fresh\n');
+  return gateWorkflow(gates, { name, body });
+}
+
+export function writeWorkflow(dir, name, text) {
+  const file = path.join(dir, 'archon/harness', name, `${name}.yaml`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+}
+
+// Every workflow release.json names is a rendered workflow with exactly those gates. Returns the gate and session
+// facts the builder would record for the written files, so release.json carries what its own content proves.
+export function writeWorkflows(dir, gates, texts = {}) {
+  const facts = { gates: {}, sessions: {} };
+  for (const [name, ids] of Object.entries(gates)) {
+    const text = texts[name] ?? gateWorkflow(ids, { name });
+    writeWorkflow(dir, name, text);
+    facts.gates[name] = checkGateRules(name, text);
+    facts.sessions[name] = checkSessionRules(name, text);
+  }
+  return facts;
+}
+
+// The lock pins the tool versions the release records, and its fingerprint authenticates them.
+export function writeLock(dir, tools) {
+  const components = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, { kind: 'tool', version: tool.version, commit: 'a'.repeat(40), assets: tool.assets ?? (name === 'archon' ? { [PLATFORM]: { name: path.basename(process.execPath), sha256: sha256(fs.readFileSync(process.execPath)) } } : {}) }]));
+  const fingerprint = lockFingerprint(components);
+  fs.writeFileSync(path.join(dir, 'harness.lock.json'), JSON.stringify({ lockVersion: 1, name: 'fixture', fingerprint, components }));
+  return fingerprint;
+}
+
+// The release content: every file the release record hashes, which excludes release.json and its lock.
+export const releaseContent = (dir) => treeHash(dir, walk(dir).filter((f) => f !== 'release.json' && f !== 'harness.lock.json'));
+
+// The ledger a project activation would record for this release: the installed copies of its rendered workflows, so a
+// baseline ledger and the release agree before a run starts.
+export function ledgerFiles(dir) {
+  return Object.fromEntries(walk(path.join(dir, 'archon/harness')).map((f) => [`.archon/workflows/harness/${f}`, hashFile(path.join(dir, 'archon/harness', f))]));
+}
+
+// The installed surface those ledger entries name, as activate() installs it.
+export function installWorkflows(project, dir) {
+  const source = path.join(dir, 'archon/harness');
+  for (const f of walk(source)) {
+    const target = path.join(project, '.archon/workflows/harness', f);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(source, f), target);
+  }
+}

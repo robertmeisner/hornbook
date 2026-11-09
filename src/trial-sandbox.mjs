@@ -273,13 +273,14 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     try {
       const version = JSON.parse(await fs.readFile(path.join(source, 'package.json'), 'utf8')).version;
       const files = walk(source).filter(f => /^(bin|src)\/|^package\.json$/.test(f));
+      const hostFiles = walk(source).filter(f => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
       let revision = null;
       try {
         const head = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: source, env, windowsHide: true });
-        const status = await execFileAsync('git', ['status', '--porcelain', '--', 'bin', 'src', 'package.json'], { cwd: source, env, windowsHide: true });
+        const status = await execFileAsync('git', ['status', '--porcelain', '--', 'bin', 'src', 'package.json', 'components/backlog/lib'], { cwd: source, env, windowsHide: true });
         if (!status.stdout.trim()) revision = head.stdout.trim();
       } catch {}
-      sourceIdentity = { version, fingerprint: treeHash(source, files), revision };
+      sourceIdentity = { version, fingerprint: treeHash(source, files), hostFingerprint: treeHash(source, hostFiles), revision };
     } catch (error) { throw new Error(`sandbox: cannot identify source builder: ${error.message}`); }
     const builderUrl = new URL('./build.mjs', import.meta.url).href;
     const identityScript = `import { builderIdentity } from ${JSON.stringify(builderUrl)}; process.stdout.write(JSON.stringify(builderIdentity()))`;

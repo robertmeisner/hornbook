@@ -15,9 +15,10 @@ export const builderVersion = () => readJson(path.join(builderRoot, 'package.jso
 
 export function builderIdentity() {
   const files = walk(builderRoot).filter((f) => /^(bin|src)\/|^package\.json$/.test(f));
+  const hostFiles = walk(builderRoot).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
   const head = git(builderRoot, 'rev-parse', 'HEAD');
-  const clean = head.ok && git(builderRoot, 'status', '--porcelain', '--', 'bin', 'src', 'package.json').stdout.trim() === '';
-  return { version: builderVersion(), fingerprint: treeHash(builderRoot, files), revision: clean ? head.stdout.trim() : null };
+  const clean = head.ok && git(builderRoot, 'status', '--porcelain', '--', 'bin', 'src', 'package.json', 'components/backlog/lib').stdout.trim() === '';
+  return { version: builderVersion(), fingerprint: treeHash(builderRoot, files), hostFingerprint: treeHash(builderRoot, hostFiles), revision: clean ? head.stdout.trim() : null };
 }
 
 export const BASES_FILE = 'bases.json';

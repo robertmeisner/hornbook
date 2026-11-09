@@ -43,7 +43,9 @@ else if (sub === 'run') {
     const [, target, reviewed] = message.match(/target=(\w+) reviewed=(\w+)/) ?? [];
     const art = at(`arch/artifacts/runs/${id}`);
     fs.mkdirSync(art, { recursive: true });
-    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: id, workflow: name, task: message, release: 'test', baseline: target }));
+    // The run records the activation at its baseline, as the real provenance gate copies it from the release record.
+    const active = (() => { try { return JSON.parse(fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8')); } catch { return {}; } })();
+    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: id, workflow: name, task: message, release: active.release ?? 'test', lockFingerprint: active.lockFingerprint, builder: active.builder, baseline: target }));
     const states = { provenance: 'completed' };
     const forged = ['ff', 'noop', 'extra', 'tree', 'dirty'].includes(mode);
     if (mode === 'ff') git(wt, 'merge', '-q', '--ff-only', reviewed);

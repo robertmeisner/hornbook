@@ -10,13 +10,16 @@ import { BRIEF_POINTER, checkRun as recheckRun, checkTaskBranch, filingTimeout, 
 import { launchDetached } from '../src/detach.mjs';
 import { afterRun, recordSteps, underRecordLockSync } from '../src/retrospect.mjs';
 import { SETTINGS_FILE } from '../src/project.mjs';
-import { hashFile, treeHash, writeJson } from '../src/util.mjs';
+import { treeHash, walk, writeJson } from '../src/util.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
+import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+const ROOT = path.resolve(import.meta.dirname, '..');
+const BUILDER = builderIdentity();
 const RUN = '0a1b2c3d-0000-4000-8000-000000000001';
 const MIN = 60_000;
-const WORKFLOW_SURFACE = '.archon/workflows/harness/harness-task/harness-task.yaml';
-const LEGACY_WORKFLOW = path.resolve('test/fixtures/legacy-review-workflow.yaml');
 const platform = `${process.platform}-${process.arch}`;
 const exe = path.basename(process.execPath);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
@@ -33,26 +36,28 @@ process.stdout.write(JSON.stringify(answer ?? {}));
 `;
 
 // A project with an installed release whose content hash matches its folder, and the stand-in task script.
-function project(root, improvement, stub, legacy = false) {
+function project(root, improvement, stub, legacy = false, builder = BUILDER) {
   const p = path.join(root, 'p');
   const dir = path.join(p, '.harness/releases/rel-1');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'marker.txt'), 'x\n');
-  const workflow = path.join(dir, 'archon/harness/harness-task/harness-task.yaml');
-  fs.mkdirSync(path.dirname(workflow), { recursive: true });
-  fs.copyFileSync(LEGACY_WORKFLOW, workflow);
+  const gates = { 'harness-task': ['final-gate'], 'harness-check': ['final-gate'], 'harness-selftest': ['final-gate'] };
+  const facts = writeWorkflows(dir, gates, { 'harness-task': legacyWorkflow(['final-gate']) });
   // As build writes them: the hashed settings file carries the setting that release.json repeats, and the hash covers it.
   // A legacy release is one an earlier build wrote: the Jev marker, no settings file, and no improvement or jev field in release.json.
   if (legacy) writeJson(path.join(dir, 'archon/harness/.shared/jev.json'), { enabled: true });
   else writeJson(path.join(dir, SETTINGS_FILE), { improvement, jev: false });
+  const tools = { archon: { version: 'test', bin: { [platform]: exe } } };
+  const lockFingerprint = writeLock(dir, tools);
+  const content = releaseContent(dir);
   writeJson(path.join(dir, 'release.json'), {
-    id: 'rel-1', content: treeHash(dir), skills: {}, gates: { 'harness-task': ['final-gate'], 'harness-check': ['final-gate'], 'harness-selftest': ['final-gate'] }, ...(!legacy && { improvement, jev: false }),
-    tools: { archon: { version: 'test', bin: { [platform]: exe } } },
+    id: 'rel-1', content, lockFingerprint, skills: {}, gates: facts.gates, sessions: facts.sessions, ...(!legacy && { improvement, jev: false }),
+    tools,
   });
-  writeJson(path.join(p, '.harness/active.json'), { release: 'rel-1', history: [] });
+  writeJson(path.join(p, '.harness/active.json'), { release: 'rel-1', content, lockFingerprint, builder, history: [] });
   // An installed release whose content no longer matches its hash: a run that names it cannot be verified against it.
   writeJson(path.join(p, '.harness/releases/rel-tampered/release.json'), { id: 'rel-tampered', content: 'not the content hash', gates: {}, jev: false });
-  writeJson(path.join(p, '.harness/ledger.json'), { release: 'rel-1', files: { [WORKFLOW_SURFACE]: hashFile(LEGACY_WORKFLOW) }, preexisting: {}, reused: {} });
+  writeJson(path.join(p, '.harness/ledger.json'), { release: 'rel-1', files: ledgerFiles(dir), preexisting: {}, reused: {} });
   fs.mkdirSync(path.join(p, '.harness/bin'), { recursive: true });
   fs.writeFileSync(path.join(p, '.harness/bin/task.mjs'), TASK_STUB);
   writeJson(path.join(p, '.harness/stub.json'), stub);
@@ -86,6 +91,7 @@ if (process.env.HB_TEST_STOP_TASK) {
   };
   require('module').syncBuiltinESMExports();
 }`);
+  importHost(ROOT, BUILDER, { HB_HOME: home });
   fake = { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
   return fake;
 }
@@ -96,37 +102,36 @@ if (process.env.HB_TEST_STOP_TASK) {
 // per file and its .git copied into each project, which saves four git processes per stage.
 // A legacy release's baseline ledger lists its Jev marker with the marker's hash, as the earlier install did.
 const baseRepos = {};
-function baselineRepo(legacy = false) {
-  if (baseRepos[legacy]) return baseRepos[legacy];
-  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-base-'));
-  const files = { [WORKFLOW_SURFACE]: hashFile(LEGACY_WORKFLOW) };
-  if (legacy) {
-    writeJson(path.join(dir, 'marker.json'), { enabled: true });
-    files['.archon/workflows/harness/.shared/jev.json'] = hashFile(path.join(dir, 'marker.json'));
-  }
+function baselineRepo(legacy = false, improvement, builder = BUILDER) {
+  const key = JSON.stringify([legacy, improvement, builder]);
+  if (baseRepos[key]) return baseRepos[key];
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-base-'));
+  const dir = project(root, improvement, {}, legacy, builder);
+  const files = ledgerFiles(path.join(dir, '.harness/releases/rel-1'));
   writeJson(path.join(dir, '.harness/ledger.json'), { release: 'rel-1', files, preexisting: {}, reused: {} });
   git(dir, 'init', '-q', '-b', 'main');
-  git(dir, 'add', '.harness/ledger.json');
-  commitAs(dir, 'baseline', '.harness/ledger.json');
-  baseRepos[legacy] = { git: path.join(dir, '.git'), commit: git(dir, 'rev-parse', 'HEAD') };
-  return baseRepos[legacy];
+  git(dir, 'add', '-f', '.harness/ledger.json', '.harness/active.json');
+  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'baseline', '--', '.harness/ledger.json', '.harness/active.json');
+  baseRepos[key] = { git: path.join(dir, '.git'), commit: git(dir, 'rev-parse', 'HEAD') };
+  return baseRepos[key];
 }
 
 function stage({ improvement, stub = { improvement: { filed: true, task: 'DH-9' } }, implementMs = 40 * MIN, gate = 'completed', seed = true, projectSetting,
-  release = 'rel-1', workflow = 'harness-task', legacy = false } = {}) {
+  release = 'rel-1', workflow = 'harness-task', legacy = false, builder = BUILDER } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-'));
-  const p = project(root, improvement, stub, legacy);
+  const p = project(root, improvement, stub, legacy, builder);
   // The project is a repository whose baseline commit holds the ledger naming the release, as a run's baseline does.
-  const base = baselineRepo(legacy);
+  const base = baselineRepo(legacy, improvement, builder);
   fs.cpSync(base.git, path.join(p, '.git'), { recursive: true });
   const baseline = base.commit;
   if (projectSetting) writeJson(path.join(p, 'harness.json'), { name: 'p', version: '1.0.0', improvement: projectSetting });
   const wt = path.join(root, 'wt');
-  fs.mkdirSync(path.join(wt, path.dirname(WORKFLOW_SURFACE)), { recursive: true });
-  fs.copyFileSync(LEGACY_WORKFLOW, path.join(wt, WORKFLOW_SURFACE));
+  fs.mkdirSync(wt);
+  installWorkflows(wt, path.join(p, '.harness/releases/rel-1'));
   const artifacts = path.join(root, 'artifacts/runs', RUN);
   fs.mkdirSync(artifacts, { recursive: true });
-  writeJson(path.join(artifacts, 'provenance.json'), { run: RUN, workflow, task: 'DH-1', release, baseline });
+  const lockFingerprint = JSON.parse(fs.readFileSync(path.join(p, '.harness/active.json'), 'utf8')).lockFingerprint;
+  writeJson(path.join(artifacts, 'provenance.json'), { run: RUN, workflow, task: 'DH-1', release, lockFingerprint, builder, baseline });
   const node = (nodeId, state, durationMs, input) => ({ nodeId, state, durationMs, startedAt: '2026-11-05T10:00:00.000Z', outputPreview: `${nodeId} done`,
     execution: { node: { kind: 'agent' }, spend: { tokens: { source: 'provider', value: { input, output: 10 } } } } });
   const detail = path.join(root, 'detail.json');
@@ -509,7 +514,10 @@ function unlockedHb() {
   const head = 'export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollMs = 250, say = (m) => console.error(m) } = {}) {\n';
   assert.ok(src.includes(head), 'withRecordLock has the signature this copy expects');
   fs.writeFileSync(file, src.replace(head, `${head}  return underRecordLock(runId, fn);\n`));
-  unlocked = path.join(root, 'bin/hb.mjs');
+  const files = walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
+  const builder = { hostFingerprint: treeHash(root, files) };
+  importHost(root, builder, { HB_HOME: archon().HB_HOME });
+  unlocked = { hb: path.join(root, 'bin/hb.mjs'), builder };
   return unlocked;
 }
 
@@ -541,7 +549,8 @@ test('two real checks of one run share the record lock: the second waits while t
 });
 
 test('the same two checks without the record lock race: the second writes while the first holds, so the lock is what the test above relies on', async () => {
-  await assert.rejects(raceChecks(stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' }, seed: false }), unlockedHb()),
+  const unlocked = unlockedHb();
+  await assert.rejects(raceChecks(stage({ workflow: 'harness-check', improvement: { retrospective: 'always', file_to: 'project' }, seed: false, builder: unlocked.builder }), unlocked.hb),
     /before \/waiting for the record lock of run\//);
 });
 

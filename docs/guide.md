@@ -367,6 +367,16 @@ Reads such as `list`, `status` and `who` reuse a fetch of the backlog made in th
 
 A malformed argument, for example `--as` with no value, prints `task: <message>` on stderr (here `task: --as needs a value`) and exits 1.
 
+### Host snapshots and recovery
+
+A run uses the host recorded for its workflow release. `hb run`, `hb deliver`, `hb run --check` and `hb run --wait` select it from the activation or the run's own provenance and baseline, verify the installed release and ledger, and check the retained host before using it. A source checkout can advance without activating a new release; a matching version label is not compatibility evidence. Ordinary commands acquire a missing host from the local builder repository when the recorded revision is available.
+
+To register matching release-time source explicitly, run `hb host import --path "/path/to/local/builder"`. A release with a complete host fingerprint accepts matching local source or its locally available recorded revision. An older release with only a builder fingerprint and revision needs a local Git repository containing that exact revision; hb retains the Git objects as proof and checks all executable host files against it. To register the host of a run on an older release, use `hb host import --check <run-id> --path "/path/to/local/builder-repository"`. Paths may contain spaces. No download is made.
+
+Snapshots live in `$HB_HOME/.dev-harness/hosts`, or `~/.dev-harness/hosts` if `HB_HOME` is unset. Keep them, their retained Git objects, the installed release and run artifacts for as long as a run can be checked or waited on. If any proof or bytes are missing, changed or ambiguous, restore the exact recorded local artifacts; if a retained snapshot is altered, move that snapshot aside for inspection without overwriting another copy, then import again. hb refuses rather than switch hosts or write a receipt. A pending or paused run remains in place. No alternative host is qualified by a version label. If the exact bytes or provenance are unavailable, recovery requires locating them locally before continuing.
+
+Activation still requires draining workflow runs first; host snapshots do not permit activation while a run is in progress.
+
 ### Starting a run in the background, and waiting for it
 
 A command an assistant runs may end before a long run does. `hb run <workflow> ...` starts the run under a supervisor process, waits until Archon has named the run and confirmed it, and prints a JSON summary with the run id, its status, the log path and the `hb run --wait` command, then exits 0. The run and its supervisor go on without the command. The supervisor appends one launch line to `.harness/runs.jsonl` once Archon names the run, writes a heartbeat to the launch's log every 30 seconds, and enforces the spend limits, so a detached run that reaches a limit stops after the command has returned, with the reason in `runs.jsonl`.

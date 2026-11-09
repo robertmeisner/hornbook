@@ -4,7 +4,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { collectLeaks } from './process-leaks.mjs';
 import { testRoot } from './test-root.mjs';
 
 export { testRoot };
@@ -102,7 +103,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = testRoot(process.env, os.homedir());
   fs.mkdirSync(root, { recursive: true });
   const runDir = fs.mkdtempSync(path.join(root, 'run-'));
-  const child = spawn(process.execPath, suiteArgs({ cores, active }), { stdio: 'inherit', env: isolatedEnv(process.env, runDir), windowsHide: true });
+  const registry = path.join(runDir, 'processes');
+  fs.mkdirSync(registry);
+  const env = isolatedEnv(process.env, runDir);
+  env.HB_TEST_PROCESS_REGISTRY = registry;
+  delete env.HB_TEST_PROCESS_OWNER;
+  const preload = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'process-leaks.mjs')).href;
+  env.NODE_OPTIONS = [env.NODE_OPTIONS, '--import=' + preload].filter(Boolean).join(' ');
+  const child = spawn(process.execPath, suiteArgs({ cores, active }), { stdio: 'inherit', env, windowsHide: true });
   if (held && child.pid !== undefined) {
     try {
       const entry = registerSuite(dir, child.pid);
@@ -118,7 +126,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     child.once('exit', (status) => resolve({ status }));
   });
   if (held) removeSuite(held);
+  const leaks = await collectLeaks(registry);
+  for (const leak of leaks) console.error('leaked Node process from ' + leak.owner + ' (pid ' + leak.pid + (leak.stopped ? ', stopped)' : ', could not stop safely)'));
   // A folder that stays locked is named, and does not fail a run that passed (removeSuite does the same for an entry).
   try { fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 10 }); } catch (e) { console.error(`cannot remove ${runDir}: ${e.message}`); }
-  process.exitCode = exitCodeOf(result);
+  process.exitCode = leaks.length ? 1 : exitCodeOf(result);
 }

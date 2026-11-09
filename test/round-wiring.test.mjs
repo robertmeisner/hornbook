@@ -7,6 +7,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { expandRounds } from '../src/build.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
+import { endTree } from '../components/workflows/.shared/process-tree.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const GATE = path.join(repoRoot, 'components/workflows/.shared/gate.mjs');
@@ -108,7 +109,20 @@ function taskScenario(scenario) {
   const art = tmp('hb-rw-art-');
   const shared = path.join(cwd, '.archon/workflows/harness/.shared');
   writeJson(path.join(shared, 'identity.json'), { release: 'r1' });
-  const command = scenario.infrastructure ? 'node -e "while(true) {}"' : `node -e "process.exit(require('fs').readFileSync('f','utf8').trim().split('\\n').length <= ${scenario.failUntil ?? 0} ? 1 : 0)"`;
+  const childPid = path.join(art, 'child.pid');
+  if (scenario.infrastructure) scenario.cleanup?.(async () => {
+    if (!fs.existsSync(childPid)) return;
+    const pid = Number(fs.readFileSync(childPid, 'utf8'));
+    let line;
+    try {
+      line = process.platform === 'win32'
+        ? spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: 'utf8', windowsHide: true }).stdout
+        : fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+    } catch { return; }
+    // The unique fixture path is in its argv; never signal a reused or unconfirmed pid.
+    if (line?.includes(childPid)) await endTree(pid, { graceMs: 0 });
+  });
+  const command = scenario.infrastructure ? `"${process.execPath}" -e "require('fs').writeFileSync(process.argv[1], String(process.pid)); require('fs').writeFileSync(process.argv[2], ''); setInterval(() => {}, 60000)" "${childPid}" "${path.join(art, 'test.ready')}"` : `node -e "process.exit(require('fs').readFileSync('f','utf8').trim().split('\\n').length <= ${scenario.failUntil ?? 0} ? 1 : 0)"`;
   writeJson(path.join(shared, 'checks.json'), { test: command });
   if (scenario.infrastructure) writeJson(path.join(shared, 'check-limit.json'), { seconds: 0.1 });
   const forge = (n) => {
@@ -150,7 +164,7 @@ function taskScenario(scenario) {
     m = id.match(/^fix-check-r(\d+)$/);
     if (m) {
       let r = gate(cwd, ['fixed', art, m[1]], as(id));
-      if (r.status === 0) r = gate(cwd, ['post-fix', art, m[1]], as(id));
+      if (r.status === 0) r = gate(cwd, ['post-fix', art, m[1]], { ...as(id), ...(scenario.infrastructure && { HB_TEST_CHECK_READY: art }) });
       return { state: r.status === 0 ? 'completed' : 'failed', output: r.stdout.trim(), stderr: r.stderr };
     }
     if (/^review-cycle-check-r\d+$/.test(id)) return roundCheck();
@@ -370,13 +384,20 @@ test('failed checks force a fix after approval and the repaired tree settles', (
   assert.equal(state.get('final-gate'), 'completed');
 });
 
-test('failed checks exhaust the review limit and a timeout blocks the next review', () => {
+test('failed checks exhaust the review limit and a timeout blocks the next review', (t) => {
   const exhausted = taskScenario({ reviews: { 1: 'changes', 2: 'approve', 3: 'approve' }, failUntil: 9 });
   assert.equal(exhausted.state.get('fix-r3'), 'completed');
   assert.equal(exhausted.state.get('review-cycle'), 'failed');
   assert.match(exhausted.output.get('review-cycle'), /reached its limit/);
   assert.equal(exhausted.state.get('final-gate'), 'failed');
-  const timed = taskScenario({ reviews: { 1: 'changes' }, infrastructure: true });
+  const timed = taskScenario({ reviews: { 1: 'changes' }, infrastructure: true, cleanup: (fn) => t.after(fn),
+    after: (id, { art }) => {
+      if (id !== 'fix-check-r1') return;
+      const pid = Number(fs.readFileSync(path.join(art, 'child.pid'), 'utf8'));
+      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'the timed-out fixture must be gone before the gate returns');
+      fs.rmSync(path.join(art, 'child.pid'));
+    },
+  });
   assert.equal(timed.state.get('fix-check-r1'), 'failed');
   assert.equal(timed.state.get('review-head-r2'), 'skipped');
   assert.equal(timed.state.get('final-gate'), 'failed');

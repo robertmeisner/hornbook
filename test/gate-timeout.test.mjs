@@ -19,9 +19,8 @@ const LIMIT_TEXT = `timed out after ${LIMIT} s`;
 // A gate run fails in time when it returns before any process the checks leave holds for 120 s. The bound has room for
 // eight checks that start slowly under the suite's own load, since each limit starts only once its check is ready.
 const GATE_MS = 90000;
-// Windows starts a grandchild for the tree case. Linux runs the check's own process alone: a child of a timed-out check
-// keeps running there until it ends or the run stops (DH-166 Open Questions).
-const TREE = WINDOWS ? 'tree' : 'sleep';
+// Both platforms exercise a real shell -> check -> grandchild tree.
+const TREE = 'tree';
 // The check writes its records under <prefix>.<kind>: own (its pid), grandchild (a process it started), runs (one line a run).
 const CHECK = `const fs = require('fs');
 const { spawn } = require('child_process');
@@ -137,7 +136,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
   const script = path.join(dir, 'check.cjs').replace(/\\/g, '/');
   const prefix = (name) => path.join(dir, name).replace(/\\/g, '/');
   // A probe is given the prefix of the check it watches as its fourth argument.
-  const command = (mode, name, watched = '') => `${WINDOWS ? '' : 'exec '}"${process.execPath}" "${script}" ${mode} "${prefix(name)}" ${token}${watched ? ` "${prefix(watched)}"` : ''}`;
+  const command = (mode, name, watched = '') => `"${process.execPath}" "${script}" ${mode} "${prefix(name)}" ${token}${watched ? ` "${prefix(watched)}"` : ''}`;
   const git = (...a) => {
     const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8', windowsHide: true });
     assert.equal(r.status, 0, r.stderr);
@@ -225,7 +224,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     assert.equal(lines(`${prefix('marker')}.runs`).length, 1);
   });
 
-  test('a2: on Windows, a grandchild of a timed-out check is gone too, when the gate returns and when the next check starts', { skip: !WINDOWS && 'Linux: a child of a timed-out check keeps running until it ends or the run stops (DH-166 Open Questions; DH-160)' }, () => {
+  test('a2: a grandchild of a timed-out shell check is gone before the next check starts and when the gate returns', () => {
     assert.match(seen.tree, /^grandchild gone$/m, `the grandchild ran when the next check started:\n${seen.tree}`);
     assertEnded(at.grandchild, 'the grandchild');
   });

@@ -476,8 +476,7 @@ function scanTokens(toks, file) {
       if (!((isP(prev, '{') || isP(prev, ',')) && isP(next, ':'))) checkMember(k + 1, t.line);
     }
   }
-  // Each use of an alias restores the member (`ns.start = alias`) or forwards the three parameters of the function assigned to
-  // that member, in order (`alias.call(this, command, args, options)`). No other use of an alias is accepted.
+  // An alias may restore its member or forward the patch's parameters in order. execFile also takes a callback.
   const patchParams = (u, infos) => patchFns.find((p) => infos.some((x) => x.member === p.member) && p.from <= u && u <= p.to)?.params ?? null;
   toks.forEach((t, u) => {
     if (!isId(t) || !aliases.has(t.text) || aliasDecls.has(u) || isP(toks[u - 1], '.') || isP(toks[u - 1], '?.')) return;
@@ -486,9 +485,10 @@ function scanTokens(toks, file) {
     let forward = false;
     const close = isP(toks[u + 1], '.') && isId(toks[u + 2], 'call') && isP(toks[u + 3], '(') ? closeOf(toks, u + 3) : -1;
     const params = patchParams(u, infos);
-    if (close >= 0 && params?.length === 3) {
+    const arity = params?.length;
+    if (close >= 0 && (arity === 3 || (arity === 4 && infos.some((x) => x.member === 'execFile')))) {
       const args = splitTop(toks, u + 4, close);
-      forward = args.length === 4 && args.every(([a, b]) => b - a === 1 && isId(toks[a])) && args.slice(1).every(([a], j) => toks[a].text === params[j]);
+      forward = args.length === arity + 1 && args.every(([a, b]) => b - a === 1 && isId(toks[a])) && isId(toks[args[0][0]], 'this') && args.slice(1).every(([a], j) => toks[a].text === params[j]);
     }
     if (!restore && !forward) found.push({ line: t.line, what: t.text, reason: `${t.text} is an alias of a child_process start, used other than to restore the member or to forward its options`, start: false });
   });
@@ -560,6 +560,8 @@ const FAILS = [
   ['a read of a member the file does not patch', planted("import cp from 'node:CHILD_PROCESS';", 'cp.spawn = () => {};', 'const start = cp.spawnSync;', "start('git', []);")],
   ['an outer call of a name a parameter shadows', planted("import { exec } from 'node:CHILD_PROCESS';", "function run(exec) { return exec('x'); }", "exec('git', []);")],
   ['an alias of a patched start called directly', planted("import cp from 'node:CHILD_PROCESS';", 'const start = cp.spawnSync;', 'cp.spawnSync = () => {};', "start('git', []);")],
+  ['a four-argument execFile patch reorders options', planted("import cp from 'node:CHILD_PROCESS';", 'const original = cp.execFile;', 'cp.execFile = function execFile(f, a, o, cb) { return original.call(this, f, o, a, cb); };')],
+  ['a four-argument execFile patch drops its callback', planted("import cp from 'node:CHILD_PROCESS';", 'const original = cp.execFile;', 'cp.execFile = function execFile(f, a, o, cb) { return original.call(this, f, a, o); };')],
   ['an alias forwarding fewer parameters', planted("import cp from 'node:CHILD_PROCESS';", 'const original = cp.spawnSync;', 'cp.spawnSync = function spawnSync(c, a) { return original.call(this, c, a); };')],
   ['a start read into a call argument', planted("import cp from 'node:CHILD_PROCESS';", 'cp.spawnSync = () => {};', '[1].map(cp.spawnSync);')],
   ['a bare reference to the module in a patching file', planted("import cp from 'node:CHILD_PROCESS';", 'cp.spawnSync = () => {};', 'const m = cp;')],
@@ -581,6 +583,7 @@ const PASSES = [
   ['a generated script with the option last', planted("const code = `const { spawnSync } = require('CHILD_PROCESS');", "spawnSync('git', [], { windowsHide: true });`;")],
   ['a start inside a substitution with the option', planted(IMPORT_SPAWN, "const t = `${spawnSync('git', [], { windowsHide: true }).status}`;")],
   ['a patch of the namespace', planted("import cp from 'node:CHILD_PROCESS';", 'cp.spawnSync = () => ({});')],
+  ['a four-argument execFile patch forwards all arguments', planted("import cp from 'node:CHILD_PROCESS';", 'const original = cp.execFile;', 'cp.execFile = function execFile(f, a, o, cb) { return original.call(this, f, a, o, cb); };')],
   ['a patch that forwards the original', planted("import cp from 'node:CHILD_PROCESS';", 'const original = cp.spawnSync;', 'cp.spawnSync = function spawnSync(c, a, o) { return original.call(this, c, a, o); };')],
   ['a regular expression after a block', planted(IMPORT_SPAWN, "if (true) {} /spawnSync('git', [])/.test('');")],
   ['a parameter default that starts a call with the option', planted(IMPORT_SPAWN, "function f(x = true ? spawnSync('git', [], { windowsHide: true }) : null) {}")],

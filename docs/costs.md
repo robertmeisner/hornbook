@@ -197,9 +197,9 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-326 | 3 | groom, adjudicate | 7m | 1.53M | 1.33M | 0.21M | 11k | – |
 | DH-327 | 1 | groom | 2m | 0.45M | 0.36M | 0.09M | 3k | – |
 | DH-329 | 4 | groom, adjudicate, task, integrate | 13m | 2.54M | 2.27M | 0.27M | 14k | – |
-| DH-331 | 5 | groom, task, integrate, selftest | 18m | 3.58M | 3.09M | 0.49M | 21k | – |
+| DH-331 | 6 | groom, task, integrate, selftest | 20m | 3.58M | 3.09M | 0.49M | 21k | – |
 | (no task) | 34 | selftest | 1h 31m | – | – | – | – | – |
-| **Total** | 976 | selftest, task, adjudicate, groom, integrate | 95h 24m | 1211.82M | 1106.35M | 105.48M | 5559k | $244.83 |
+| **Total** | 977 | selftest, task, adjudicate, groom, integrate | 95h 26m | 1211.82M | 1106.35M | 105.48M | 5559k | $244.83 |
 
 ## Size per task
 
@@ -1312,6 +1312,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | 6d7fbcaf | 2026-11-09 08:38 | harness-task | DH-331 | failed | 6m | 1.62M | 1.52M | 0.11M | 7k | – |
 | f7b85dff | 2026-11-09 08:46 | harness-integrate | DH-331 | completed | 0m | – | – | – | – | – |
 | 228d01ce | 2026-11-09 08:56 | harness-selftest | DH-331 | failed | 3m | – | – | – | – | – |
+| 84436c21 | 2026-11-09 09:40 | harness-selftest | DH-331 | completed | 3m | – | – | – | – | – |
 
 <!-- hb:costs:end -->
 

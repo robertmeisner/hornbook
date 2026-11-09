@@ -338,3 +338,5 @@ Offline evidence represents unverified checkout paths, branch text and other fre
 If a backlog task file is malformed, `hb task list`, `status`, and `next` refuse to use the incomplete ledger, and `hb doctor` reports the file. Repair the named `backlog/tasks/*.md` file and save it with `hb task save <id> --as <actor>`, then run the command again.
 
 For a task-less run, `hb run --wait` and `hb run --check` report the run verdict and record applicable run evidence without looking up a backlog task or writing task receipts. Failed or cancelled runs exit nonzero; run gates still apply.
+
+Grooming can repair a refused proposal in a remaining round: the drafter sees the refusal reason, and the first valid reviews are recorded as grills. Repeated refusals exhaust the existing round limit and fail the gate.

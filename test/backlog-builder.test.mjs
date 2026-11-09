@@ -107,7 +107,7 @@ test('built harness-groom and harness-task pass each gate call its round number,
   const task = read('harness-task');
   const node = (yaml, id) => yaml.match(new RegExp(`^  - id: ${id}\\n[^]*?(?=^  - id: |^  # )`, 'm'))?.[0] ?? '';
   for (const r of [1, 2, 3]) {
-    assert.match(node(groom, `check-proposal-r${r}`), new RegExp(`gate\\.mjs proposal "\\$ARTIFACTS_DIR" ${r}\\n`));
+    assert.match(node(groom, `check-proposal-r${r}`), new RegExp(`gate\\.mjs proposal "\\$ARTIFACTS_DIR" ${r} 2>"\\$ARTIFACTS_DIR/proposal-refusal.txt"`));
     assert.match(node(groom, `save-grills-r${r}`), new RegExp(`save-grill "\\$ARTIFACTS_DIR" grill-structure ${r}\\n[^]*save-grill "\\$ARTIFACTS_DIR" grill-risk ${r}\\n`));
     assert.match(node(groom, `save-synthesis-r${r}`), new RegExp(`save-synthesis "\\$ARTIFACTS_DIR" ${r}\\n`));
     assert.match(node(task, `fix-check-r${r}`), new RegExp(`gate\\.mjs fixed "\\$ARTIFACTS_DIR" ${r}\\n[^]*gate\\.mjs post-fix "\\$ARTIFACTS_DIR" ${r}\\n`));

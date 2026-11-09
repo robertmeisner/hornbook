@@ -3,7 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LOCK, checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
-import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
+import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
@@ -23,11 +23,17 @@ export function builderIdentity() {
 export const BASES_FILE = 'bases.json';
 
 // `hb update <component>` names components only, so it leaves every base at its pin.
-export async function lockProject(dir, { refresh = false, only, write = true } = {}) {
-  const manifest = loadManifest(dir, { refresh: refresh && !only?.length });
+export async function lockProject(dir, { refresh = false, only, write = true, locked = false } = {}) {
+  const manifest = loadManifest(dir, { refresh: refresh && !only?.length, locked });
   const file = path.join(dir, LOCK);
   const saved = readJson(file, { components: {} });
-  const before = saved.components;
+  const before = saved.components ?? {};
+  if (locked) for (const [id, c] of Object.entries(manifest.components)) {
+    if (c.source.type === 'local') continue;
+    const pin = before?.[id];
+    if (!pin || pin.kind !== c.kind || JSON.stringify(pin.source) !== JSON.stringify(sourceKey(c.source)) || !/^([0-9a-f]{40})$/.test(pin.commit ?? '') || !pin.version || (c.kind === 'tool' ? !pin.assets || Object.entries(c.assets ?? {}).some(([platform, name]) => pin.assets?.[platform]?.name !== name || !pin.assets?.[platform]?.sha256) : !pin.treeSha256 || JSON.stringify(pin.include ?? null) !== JSON.stringify(c.include ?? null)))
+      throw new Error(`${id}: missing or stale external lock; run hb update first`);
+  }
   const components = {};
   for (const [id, c] of Object.entries(manifest.components)) {
     const reresolve = refresh && (!only?.length || only.includes(id));

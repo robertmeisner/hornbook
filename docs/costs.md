@@ -198,8 +198,9 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-327 | 1 | groom | 2m | 0.45M | 0.36M | 0.09M | 3k | – |
 | DH-329 | 4 | groom, adjudicate, task, integrate | 13m | 2.54M | 2.27M | 0.27M | 14k | – |
 | DH-331 | 6 | groom, task, integrate, selftest | 20m | 3.58M | 3.09M | 0.49M | 21k | – |
+| DH-334 | 1 | selftest | 2m | – | – | – | – | – |
 | (no task) | 34 | selftest | 1h 31m | – | – | – | – | – |
-| **Total** | 977 | selftest, task, adjudicate, groom, integrate | 95h 26m | 1211.82M | 1106.35M | 105.48M | 5559k | $244.83 |
+| **Total** | 978 | selftest, task, adjudicate, groom, integrate | 95h 28m | 1211.82M | 1106.35M | 105.48M | 5559k | $244.83 |
 
 ## Size per task
 
@@ -322,15 +323,17 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | DH-316 | S | 2,524 | 4 | 3 | 4 | 4 | 0 | 5 | 6 | 2 | 1 | 8 | 23m | 0.41M | – |
 | DH-318 | M | 4,271 | 5 | 3 | 8 | 8 | 60 | 123 | 6 | 2 | 3 | 6 | 1h 01m | 0.62M | – |
 | DH-329 | M | 3,598 | 5 | 3 | 7 | 7 | 16 | 66 | 10 | 2 | 1 | 4 | 13m | 0.27M | – |
+| DH-331 | XL | 4,799 | 5 | 4 | 16 | 14 | 16 | 318 | 14 | 3 | 0 | 6 | 20m | 0.49M | – |
+| DH-332 | S | 2,245 | 3 | 3 | 2 | 2 | 10 | 11 | 0 | 0 | – | – | – | – | – |
 
 ## Size per class
 
 | Class | Tasks | Run text | Files | Lines | Runs | Time | Non-cached | USD |
 |---|---|---|---|---|---|---|---|---|
-| S | 9 | 3,020 | 3 | 59 | 7 | 39m | 0.74M | – |
+| S | 10 | 2,943 | 3 | 54 | 7 | 39m | 0.74M | – |
 | M | 28 | 6,646 | 6 | 178 | 10 | 1h 14m | 1.31M | $10.94 |
 | L | 54 | 13,966 | 15 | 871 | 9 | 1h 27m | 1.31M | $15.04 |
-| XL | 26 | 18,933 | 17 | 1,047 | 21 | 2h 57m | 2.30M | $25.08 |
+| XL | 27 | 18,410 | 17 | 1,021 | 17 | 2h 18m | 1.84M | $25.08 |
 
 ## Per run
 
@@ -1313,6 +1316,7 @@ Time and tokens each task has used in Archon workflow runs, for comparing tasks,
 | f7b85dff | 2026-11-09 08:46 | harness-integrate | DH-331 | completed | 0m | – | – | – | – | – |
 | 228d01ce | 2026-11-09 08:56 | harness-selftest | DH-331 | failed | 3m | – | – | – | – | – |
 | 84436c21 | 2026-11-09 09:40 | harness-selftest | DH-331 | completed | 3m | – | – | – | – | – |
+| 60bf6710 | 2026-11-09 10:25 | harness-selftest | DH-334 | completed | 2m | – | – | – | – | – |
 
 <!-- hb:costs:end -->
 

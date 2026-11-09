@@ -311,6 +311,17 @@ When no installed workflow fits the job, do not do the work by hand or improvise
 
 Some work needs no workflow: reading, answering questions, reporting status, running the project's checks, taking, claiming, heartbeating and releasing a task, recording decisions, and pushing under the project's rules. An independent Grill, review or recheck by a native subagent under its own identity needs none either, and nor does the coordinator's own repair of a task during adjudication, saved and then rechecked independently. The rule addresses agents outside a workflow node; a node never starts a workflow because of it. The harness does not check which workflow was chosen.
 
+### Running hb inside a workflow node
+
+A workflow node's shell can have a different `PATH` from the one that started the run, so `hb` may be missing there. Both launch paths set `HB_CLI` to the absolute path of the CLI entry point that started the run: the foreground run `hb deliver` starts, and the supervisor `hb run` starts. A value inherited from your environment is replaced, so it always names that installation. A node can then read its task and the status panel without `hb` on `PATH`:
+
+```bash
+node "$HB_CLI" task show APP-1
+node "$HB_CLI" report
+```
+
+Quote the variable: an installation path may contain spaces. In cmd.exe write `node "%HB_CLI%" task show APP-1`, and in PowerShell `node "$env:HB_CLI" task show APP-1`. The fallback is the same CLI under the run's `HB_READONLY`, so it grants no additional authority: the read-only guard refuses a backlog write such as `hb task claim` with the read-only message. A node still never starts a workflow run; that is the workflow rule above, and the harness does not check which workflow was chosen.
+
 ### Seeing what is going on
 
 `hb runs report [--days <n>] [--end <date>] [--json]` reports UTC days and workflows, with runs, passed, passed first time, median wall time and rounds, USD and input, cached, non-cached and output tokens. A passed task or groom run is first time when it has one completed review or draft round; without a round count it is not first time. Other workflows count all passes. Missing values are a dash and partial sums or medians show how many runs they cover. The default window is seven UTC days ending today; `--end` chooses the last day. A second table lists each step’s provider, requested model and effort and the number of runs using it. The report reads local records only, writes nothing and reports unreadable lines and missing records.

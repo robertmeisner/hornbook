@@ -14,6 +14,7 @@ import { runWorkflow, staleRuns } from '../src/archon.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
+import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -370,4 +371,28 @@ test('a stale endpoint cannot impersonate a supervisor acknowledgement', async (
   const { cancelDetached } = await import('../src/detach.mjs');
   await assert.rejects(cancelDetached(p, UUID), /cancellation was not confirmed/);
   assert.equal(calls('cancel').length, 0);
+});
+
+
+test('a signal before the run id is printed saves the generated task branch proof', async () => {
+  const { project } = setup();
+  fs.cpSync(path.join(p, '.harness/releases/test'), path.join(project, '.harness/releases/test'), { recursive: true });
+  fs.copyFileSync(path.join(p, '.harness/active.json'), path.join(project, '.harness/active.json'));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
+  git(project, 'add', '-f', '.harness/ledger.json');
+  git(project, 'commit', '-qm', 'activate test release');
+  git(project, 'push', '-q', 'origin', 'main');
+  makeReady(project, 'DH-1');
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  flag('print.none');
+  const signals = new EventEmitter();
+  const pending = runWorkflow(project, 'harness-task', '', { task: 'DH-1', actor: 'codex:w1', signals, queryTimeout: 30000 });
+  await peer('run');
+  signals.emit('SIGINT');
+  const result = await pending;
+  assert.equal(result.run, UUID);
+  const lines = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  const proof = lines.find((line) => line.run === UUID && line.deliveryLaunch);
+  assert.equal(proof.deliveryLaunch.task, 'DH-1');
+  assert.match(proof.deliveryLaunch.branch, /^hb\/harness-task-\d+$/);
 });

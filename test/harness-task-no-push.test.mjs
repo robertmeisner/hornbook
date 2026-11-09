@@ -13,7 +13,7 @@ const YAML = read('components/workflows/harness-task/harness-task.yaml');
 const FIELDS = read('components/workflows/.shared/task-fields.md');
 const NO_MERGE = 'do not merge, rebase, pull or cherry-pick another branch';
 const NO_PUSH = 'Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes.';
-const FIX_LAST = 'Fix these review findings and nothing else, run the checks closest to the change, then commit: $review.output.findings';
+const FIX_LAST = 'Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: $review.output.findings';
 const lastLine = (text) => text.split('\n').map((l) => l.trim()).filter(Boolean).at(-1);
 
 // The text of a node, from its `- id:` line to the next node (two to eight spaces, then `- id:`).

@@ -220,7 +220,7 @@ test('built workflow retains completion and repair instructions', async () => {
   assert.match(yaml, /until_bash:.*implement-complete/);
   assert.match(yaml, /implement-complete \"\$ARTIFACTS_DIR\" final 5/);
   assert.match(yaml, /fresh \$ARTIFACTS_DIR\/implement-status.json/);
-  assert.match(yaml, /Implement required behaviour that review reports missing within the task Scope and authorized paths, even when it is outside the review diff/);
+  assert.match(yaml, /Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff/);
   assert.match(yaml, /id: implement-result\s+depends_on: \[implement\]\s+trigger_rule: all_done/);
   assert.match(yaml, /id: verify[^\n]*\n    depends_on: \[implement, implement-result\]/);
   const manifestFile = path.join(project, 'harness.json');

@@ -459,6 +459,9 @@ if (!handler) {
 } else {
   try {
     if (cmd === 'deliver' || (cmd === 'run' && opts.cancel === undefined && opts['recover-launch'] === undefined)) {
+      // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
+      // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.
+      await recoverRelease(project);
       const snapshot = await selectedHost(opts.wait ?? opts.check);
       if (fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
         process.exitCode = await runHost(snapshot);

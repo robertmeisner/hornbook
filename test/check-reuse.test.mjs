@@ -354,6 +354,11 @@ test('post-fix evidence that is failed, corrupt or from another runtime is not r
   rerun('another check limit');
   edit((e) => ({ ...e, execution: { ...e.execution, node: 'v0.0.0' } }));
   rerun('another runtime');
+  // The platform is the Windows/WSL input: a result from another platform is not equivalent.
+  edit((e) => ({ ...e, execution: { ...e.execution, platform: 'plan9' } }));
+  rerun('another platform');
+  edit((e) => { const { execution, ...rest } = e; return rest; });
+  rerun('no execution identity');
   edit((e) => ({ ...e, testResults: path.join(r.out, 'missing-results.json') }));
   rerun('missing test results');
   fs.rmSync(entry.log);

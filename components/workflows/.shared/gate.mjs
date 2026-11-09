@@ -214,11 +214,7 @@ async function baselineEvidence(root, tiers, release, seconds, env) {
   const dir = path.resolve(root, 'baseline');
   fs.mkdirSync(dir, { recursive: true });
   let baseline;
-  try {
-    const provenance = readJson(path.join(root, 'provenance.json'));
-    const claim = typeof provenance.task === 'string' && provenance.task.match(/^Batch baseline: (.*)$/m);
-    baseline = claim ? claim[1] : provenance.baseline;
-  } catch {}
+  try { baseline = readJson(path.join(root, 'provenance.json')).baseline; } catch {}
   const key = sha256(JSON.stringify([baseline, tiers, release]));
   const file = path.join(dir, 'results.json');
   try {

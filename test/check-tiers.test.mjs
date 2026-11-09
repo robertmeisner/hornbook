@@ -37,8 +37,13 @@ test('tiers isolate and cache baseline and classify full failures without changi
   const tiers = { quick: { quick: 'node -e ""' }, full: { full: 'node suite.cjs' }, singleTest: ['node', 'one.cjs', '{test}'], baselineSetup: ['node', '-e', `require('fs').appendFileSync(${JSON.stringify(path.join(temp, 'setup'))},'s')`] };
   write(path.join(shared, 'checks.json'), '{}'); write(path.join(shared, 'identity.json'), '{"release":"r1"}'); write(path.join(shared, 'check-tiers.json'), JSON.stringify(tiers));
   write(path.join(repo, 'state'), 'changed');
-  git('add', 'state'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'task change');
-  write(path.join(out, 'provenance.json'), JSON.stringify({ baseline: git('rev-parse', 'HEAD'), task: `Batch baseline: ${baseline}` }));
+  git('add', 'state'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'batch change');
+  const batch = git('rev-parse', 'HEAD');
+  write(path.join(repo, 'state'), 'baseline');
+  git('add', 'state'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'claim baseline');
+  const claim = git('rev-parse', 'HEAD');
+  write(path.join(out, 'provenance.json'), JSON.stringify({ baseline: claim, task: `Batch baseline: ${batch}` }));
+  write(path.join(repo, 'state'), 'changed');
   const gate = (...args) => run(process.execPath, [gateFile, 'checks', out, ...args]);
   let result = gate('implement'); assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.readFileSync(path.join(temp, 'runs'), 'utf8'), 'b');
@@ -52,6 +57,7 @@ test('tiers isolate and cache baseline and classify full failures without changi
   assert.equal(git('worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1);
   assert.equal(fs.readFileSync(path.join(temp, 'setup'), 'utf8'), 's');
   const saved = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json')));
+  assert.equal(saved.baseline, claim);
   fs.unlinkSync(saved.checks[0].results);
   assert.equal(gate('verify').status, 1);
   assert.equal(fs.readFileSync(path.join(temp, 'runs'), 'utf8'), 'bfbf');
@@ -63,6 +69,14 @@ test('tiers isolate and cache baseline and classify full failures without changi
   assert.match(unavailable.baseline.reason, /setup failed/);
   assert.equal(unavailable.evidence[0].classification, 'unknown');
   assert.equal(git('worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1);
+  tiers.baselineSetup = ['node', '-e', `require('fs').appendFileSync(${JSON.stringify(path.join(temp, 'setup'))},'s')`];
+  write(path.join(shared, 'check-tiers.json'), JSON.stringify(tiers));
+  write(path.join(out, 'provenance.json'), JSON.stringify({ baseline: batch, task: `Batch baseline: ${baseline}` }));
+  result = gate('verify'); assert.equal(result.status, 1);
+  const next = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json')));
+  assert.equal(next.baseline, batch);
+  assert.notEqual(next.key, saved.key);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'classification/results.json'))).evidence[0].classification, 'baseline');
 });
 
 test('failure classifications use valid same-check baseline evidence and cap isolated reruns', (t) => {

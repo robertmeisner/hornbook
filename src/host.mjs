@@ -3,7 +3,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ledgerProblems, readActive, readRelease } from './project.mjs';
 import { lockFingerprint } from './resolve.mjs';
-import { copyFile, git, storeDir, treeHash, walk } from './util.mjs';
+import { toolPath } from './tools.mjs';
+import { copyFile, git, sha256, storeDir, treeHash, walk } from './util.mjs';
 
 const hostFiles = (root) => walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
 const required = ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json'];
@@ -122,6 +123,17 @@ export function releaseTools(release, dir) {
     if (!tool.bin || typeof tool.bin !== 'object' || !Object.keys(tool.bin).length) refuse(`${name} records no executable names`);
     for (const [platform, file] of Object.entries(tool.bin)) {
       if (typeof file !== 'string' || !file || file === '.' || file === '..' || /[\\/]/.test(file)) refuse(`${name} records an unsafe executable name for ${platform}`);
+    }
+    // Archon is the tool this host actually executes for run operations. The lock pins the downloaded asset bytes,
+    // not an arbitrary executable name from release.json; an archive digest cannot prove its extracted executable.
+    if (name === 'archon') {
+      const platform = `${process.platform}-${process.arch}`;
+      const expected = entry.assets?.[platform]?.sha256;
+      const file = tool.bin[platform];
+      if (!file || !/^[a-f0-9]{64}$/.test(expected ?? '')) refuse(`${name} executable for ${platform} has no pinned asset digest`);
+      let actual;
+      try { actual = sha256(fs.readFileSync(toolPath(name, tool))); } catch { refuse(`${name} executable for ${platform} is missing or unreadable`); }
+      if (actual !== expected) refuse(`${name} executable for ${platform} does not match the pinned asset bytes; restore the recorded executable (an archive digest cannot verify extracted bytes)`);
     }
     out[name] = { ...tool, version: entry.version };
   }

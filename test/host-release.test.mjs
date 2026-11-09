@@ -7,8 +7,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { checkGateRules, checkSessionRules } from '../src/build.mjs';
-import { releaseFacts } from '../src/host.mjs';
+import { releaseFacts, releaseTools } from '../src/host.mjs';
 import { parseNodes } from '../src/models.mjs';
+import { sha256 } from '../src/util.mjs';
 import { PLATFORM, gateWorkflow, releaseContent, writeLock, writeWorkflow, writeWorkflows } from './release-fixture.mjs';
 
 const parser = { checkGateRules, checkSessionRules, parseNodes };
@@ -20,7 +21,14 @@ test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 let n = 0;
 const node = (id, keys) => `  - id: ${id}\n${Object.entries(keys).map(([k, v]) => `    ${k}: ${v}\n`).join('')}`;
 const prompt = (id, keys = {}) => node(id, { prompt: 'test', context: 'fresh', ...keys });
-const tool = (version = '0.14.0') => ({ version, bin: { [PLATFORM]: 'archon' } });
+const testHome = path.join(root, 'fixture home');
+const savedHome = process.env.HB_HOME;
+process.env.HB_HOME = testHome;
+test.after(() => { if (savedHome === undefined) delete process.env.HB_HOME; else process.env.HB_HOME = savedHome; });
+const fixtureBin = path.join(testHome, '.dev-harness/tools/archon/0.14.0', path.basename(process.execPath));
+fs.mkdirSync(path.dirname(fixtureBin), { recursive: true });
+fs.copyFileSync(process.execPath, fixtureBin);
+const tool = (version = '0.14.0') => ({ version, bin: { [PLATFORM]: path.basename(process.execPath) } });
 
 // A release folder whose release.json facts are what its own rendered workflows and pinned lock record.
 function fixture({ gates = { w: ['gate'] }, texts = {}, tools = {}, release = {} } = {}) {
@@ -118,4 +126,43 @@ test('refuses a rendered workflow its recorded builder cannot parse, naming the 
   assert.throws(() => releaseFacts(f.record, f.dir, parser), /archon\.models for w cannot be verified .*node review has an incomplete provider or model binding/);
   write(gateWorkflow(['gate'], { name: 'w' }) + prompt('review-r1', { provider: 'codex', model: 'a' }) + prompt('review-r2', { provider: 'claude', model: 'b' }));
   assert.throws(() => releaseFacts(f.record, f.dir, parser), /archon\.models for w cannot be verified .*node review has conflicting round bindings/);
+});
+
+test('refuses an alternate executable whose bytes do not match the pinned tool asset', () => {
+  const home = path.join(root, 'tool home');
+  const dir = path.join(home, '.dev-harness/tools/archon/0.14.0');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'expected'), 'trusted\r\nbinary');
+  fs.writeFileSync(path.join(dir, 'normalized'), 'trusted\nbinary');
+  fs.writeFileSync(path.join(dir, 'different-executable'), 'different binary');
+  fs.copyFileSync(path.join(dir, 'expected'), path.join(dir, 'same-bytes-alias'));
+  const tools = { archon: { version: '0.14.0', bin: { [PLATFORM]: 'expected' },
+    assets: { [PLATFORM]: { name: 'asset-name-independent', sha256: sha256(fs.readFileSync(path.join(dir, 'expected'))) } } } };
+  const f = fixture({ tools });
+  const prev = process.env.HB_HOME;
+  process.env.HB_HOME = home;
+  try {
+    assert.doesNotThrow(() => releaseTools(f.record, f.dir));
+    const alias = structuredClone(f.record);
+    alias.tools.archon.bin[PLATFORM] = 'same-bytes-alias';
+    assert.doesNotThrow(() => releaseTools(alias, f.dir));
+    const changed = structuredClone(f.record);
+    changed.tools.archon.bin[PLATFORM] = 'different-executable';
+    assert.throws(() => releaseTools(changed, f.dir), /executable.*pinned|pinned.*executable/);
+    changed.tools.archon.bin[PLATFORM] = 'normalized';
+    assert.throws(() => releaseTools(changed, f.dir), /executable.*pinned asset bytes/);
+    changed.tools.archon.bin[PLATFORM] = 'missing';
+    assert.throws(() => releaseTools(changed, f.dir), /executable.*missing or unreadable/);
+    const archive = structuredClone(tools);
+    archive.archon.assets[PLATFORM] = { name: 'download.tar.gz', sha256: 'b'.repeat(64) };
+    const archived = fixture({ tools: archive });
+    assert.throws(() => releaseTools(archived.record, archived.dir), /archive digest cannot verify extracted bytes/);
+    const unpinned = structuredClone(tools);
+    unpinned.archon.assets = {};
+    const missingDigest = fixture({ tools: unpinned });
+    assert.throws(() => releaseTools(missingDigest.record, missingDigest.dir), /no pinned asset digest/);
+  } finally {
+    if (prev === undefined) delete process.env.HB_HOME;
+    else process.env.HB_HOME = prev;
+  }
 });

@@ -185,6 +185,20 @@ test('checks and waits use the historical host and refuse altered provenance wit
   const env = { ...process.env, HB_HOME: home, NODE_OPTIONS: `--require=${JSON.stringify(shim)}` };
   const cli = path.resolve('bin/hb.mjs');
   const hb = (...args) => spawnSync(process.execPath, [cli, ...args, '--project', project], { encoding: 'utf8', env, windowsHide: true });
+  // A changed active-release executable must be refused before Archon can inspect the run or write receipts.
+  const currentFile = path.join(project, '.harness/releases/current/release.json');
+  const current = JSON.parse(fs.readFileSync(currentFile, 'utf8'));
+  const marker = path.join(root, 'unexpected-tool-launch');
+  fs.writeFileSync(path.join(tools, 'other-executable'), `#!/bin/sh\nprintf launched > "${marker}"\n`, { mode: 0o755 });
+  const modified = structuredClone(current);
+  modified.tools.archon.bin[`${process.platform}-${process.arch}`] = 'other-executable';
+  fs.writeFileSync(currentFile, JSON.stringify(modified));
+  const badTool = hb('run', '--check', id, '--as', 'test:me');
+  assert.equal(badTool.status, 1);
+  assert.match(badTool.stderr, /executable.*pinned asset bytes/);
+  assert.equal(fs.existsSync(marker), false);
+  assert.equal(fs.readFileSync(receipt, 'utf8'), 'preserved');
+  fs.writeFileSync(currentFile, JSON.stringify(current));
   const imported = hb('host', 'import', '--check', id, '--path', old.source);
   assert.equal(imported.status, 0, imported.stderr);
   for (const op of ['--check', '--wait']) {

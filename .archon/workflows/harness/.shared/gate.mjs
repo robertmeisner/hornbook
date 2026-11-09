@@ -1,5 +1,5 @@
 // Deterministic gate for Archon bash nodes. Runs inside the run's worktree; uses Node built-ins only.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -214,6 +214,27 @@ function testResults(file) {
   } catch { return null; }
 }
 
+// A log is evidence only as a readable regular file (DH-55): a missing path, a directory or an unreadable file is not
+// proof the check ran, so a result that names one is run again.
+function logEvidence(file) {
+  try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; }
+}
+
+// The execution contract a result depends on (DH-55): the runtime that ran it and the time limit it ran under. It reads
+// no environment value and no secret. A result with another contract, or with none, is run again.
+const executionOf = (seconds) => ({ node: process.version, platform: process.platform, arch: process.arch, limitSeconds: seconds });
+
+// A saved result may be reused only for the exact candidate and execution contract it ran under (DH-55): a complete
+// passing list in the configured order, the same clean HEAD and tree, key, release and runtime, with readable logs.
+function reusable(entries, list, { key, head, tree, execution, root }) {
+  return Array.isArray(entries) && list.length > 0 && entries.length === list.length
+    && entries.every((r, i) => r && r.name === list[i][0] && r.command === list[i][1]
+      && r.exitCode === 0 && !r.timedOut && r.head === head && r.tree === tree && r.key === key
+      && JSON.stringify(r.execution) === JSON.stringify(execution)
+      && typeof r.log === 'string' && path.resolve(r.log).startsWith(`${path.resolve(root)}${path.sep}`) && logEvidence(r.log)
+      && (r.testResults === undefined || testResults(r.testResults) !== null));
+}
+
 async function baselineEvidence(root, tiers, release, seconds, env) {
   const dir = path.resolve(root, 'baseline');
   fs.mkdirSync(dir, { recursive: true });
@@ -318,24 +339,30 @@ async function checks(outDir, step = null, flag) {
   let prev = null;
   try { prev = readJson(file); } catch {}
   const root = step === 'post-fix' ? path.resolve(outDir, '../..') : outDir;
-  let baseline = null;
-  if (tiers) {
-    let budget = {};
-    try { budget = readJson(`${SHARED}/test-budget.json`); } catch {}
-    const releaseStop = stoppable();
-    try { baseline = await baselineEvidence(root, tiers, release, checkLimit(budget), process.env); } finally { releaseStop(); }
-  }
-  if (flag === '--reuse' && key && list.length && Array.isArray(prev) && prev.length === list.length && prev.every((r) => r?.exitCode === 0 && r.key === key)) {
-    fs.writeFileSync(file, JSON.stringify(prev.map((r) => ({ ...r, reused: true })), null, 2));
-    console.log(`checks key ${key} reused from ${prev[0].step}`);
-    for (const r of prev) { console.log(`reused ${r.name} (${r.command})`); slow(r); }
-    return;
-  }
-  console.log(`checks key ${key ?? 'none'}`);
-  // Time budgets only report; they never change an exit code or the key. test-budget.json is not in the key.
+  // The budget and limit are read before reuse: a reused result must have run under the same limit (DH-55).
   let budget = {};
   try { budget = readJson(`${SHARED}/test-budget.json`); } catch {}
   const seconds = checkLimit(budget);
+  const execution = executionOf(seconds);
+  const reuse = (entries, from) => {
+    fs.writeFileSync(file, JSON.stringify(entries.map((r) => ({ ...r, reused: true })), null, 2));
+    console.log(`checks key ${key} reused from ${from}`);
+    for (const r of entries) { console.log(`reused ${r.name} (${r.command})`); slow(r); }
+  };
+  let baseline = null;
+  if (tiers) {
+    const releaseStop = stoppable();
+    try { baseline = await baselineEvidence(root, tiers, release, seconds, process.env); } finally { releaseStop(); }
+  }
+  if (flag === '--reuse' && key) {
+    if (reusable(prev, list, { key, head, tree, execution, root })) return reuse(prev, prev[0].step);
+    // A fix's post-fix result is full checks for that committed fix: a later gate may reuse it at the same clean commit
+    // (DH-55). Anything partial, failed, corrupt or unprovable declines reuse and the checks run below.
+    const post = step === 'post-fix' ? null : latestPostFix(outDir, list, { key, head, tree, execution, root });
+    if (post) return reuse(post, 'post-fix');
+  }
+  console.log(`checks key ${key ?? 'none'}`);
+  // Time budgets only report; they never change an exit code or the key. test-budget.json is not in the key.
   console.log(`check limit ${seconds} s`);
   const timed = on(budget.fileSeconds);
   const reporter = pathToFileURL(path.join(import.meta.dirname, 'file-times.mjs')).href;
@@ -351,15 +378,22 @@ async function checks(outDir, step = null, flag) {
     const res = await runCheck(name, command, testFile ? { ...env, HB_TEST_RESULTS: testFile } : env, seconds);
     if (stopped) return;
     const durationMs = Math.round(performance.now() - t);
-    const log = path.join(outDir, `check-${name}.log`);
+    const baseLog = path.join(outDir, `check-${name}.log`);
     const text = `${res.stdout ?? ''}${res.stderr ?? ''}`;
-    fs.writeFileSync(log, text);
+    // Never replace earlier output, including a directory occupying the original log path.
+    let log = baseLog;
+    try { fs.writeFileSync(log, text, { flag: 'wx' }); }
+    catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      log = `${baseLog}.${randomUUID()}`;
+      fs.writeFileSync(log, text, { flag: 'wx' });
+    }
     // Read only the lines of the reporter the gate added; the last line for a path is the gate's own.
     const fileMs = {};
     if (timed) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);
     const slowCheck = on(budget.suiteSeconds) && durationMs > budget.suiteSeconds * 1000;
     const slowFiles = on(budget.fileSeconds) ? Object.entries(fileMs).filter(([, ms]) => ms > budget.fileSeconds * 1000).sort((a, b) => b[1] - a[1]).map(([file, ms]) => ({ file, ms })) : [];
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, execution, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
     if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
@@ -491,7 +525,18 @@ function provenance(outDir, runId, workflow, task) {
   const identity = readJson(`${SHARED}/identity.json`);
   const active = readJson('.harness/active.json');
   if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
+  const originalTask = task;
   let snapshot;
+  const input = task.match(/\nRun input: ([A-Za-z0-9+/=]+)(?=\n\nClaim baseline: [^\n]+$|$)/);
+  if (input && (workflow === 'harness-task' || workflow === 'harness-groom')) {
+    try {
+      const notes = JSON.parse(Buffer.from(input[1], 'base64').toString('utf8'));
+      if (!Array.isArray(notes) || notes.some((note) => typeof note !== 'string')) throw new Error('invalid run input');
+      fs.writeFileSync(path.join(outDir, 'run-input.json'), JSON.stringify(notes, null, 2));
+      task = task.slice(0, input.index) + task.slice(input.index + input[0].length);
+    } catch (e) { die(`cannot read run input: ${e.message}`); }
+  }
+  if (!input && (workflow === 'harness-task' || workflow === 'harness-groom')) fs.writeFileSync(path.join(outDir, 'run-input.json'), '[]');
   if (workflow === 'harness-task') {
     try { snapshot = taskCriteria(task); } catch (e) { die(e.message); }
     const lines = task.split('\n').filter((line) => line.startsWith('Task context:'));
@@ -512,7 +557,7 @@ function provenance(outDir, runId, workflow, task) {
   }
   const record = {
     ...(snapshot && { criteriaSnapshot: snapshot }),
-    run: runId, workflow, task, claimBaseline: workflow === 'harness-task' ? (task.match(/^Claim baseline: ([0-9a-f]{40})$/gm)?.length === 1 ? task.match(/^Claim baseline: ([0-9a-f]{40})$/m)[1] : null) : null, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
+    run: runId, workflow, task: originalTask, claimBaseline: workflow === 'harness-task' ? (task.match(/^Claim baseline: ([0-9a-f]{40})$/gm)?.length === 1 ? task.match(/^Claim baseline: ([0-9a-f]{40})$/m)[1] : null) : null, baseline: git('rev-parse', 'HEAD'), branch: git('branch', '--show-current'),
     release: identity.release, lockFingerprint: identity.lockFingerprint, builder: active.builder,
     workflowDigest: hashFile(path.join('.archon/workflows/harness', workflow, `${workflow}.yaml`)),
     provider: identity.provider, requestedModel: identity.model, effort: identity.effort,
@@ -671,8 +716,17 @@ function fixed(outDir, raw) {
   console.log(`round ${n}: fix moved HEAD from ${review.head} to ${now}`);
 }
 
-// A fix's evidence must describe the committed tree and the current checks and release.
-function postFix(outDir, n) {
+// Accept the original log name and the fresh names used when that path already exists.
+function checkLogPath(dir, name, log) {
+  const base = path.join(dir, `check-${name}.log`);
+  return log === base || (typeof log === 'string' && log.startsWith(`${base}.`) &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(log.slice(base.length + 1)));
+}
+
+// A fix's evidence must describe the committed tree and the current checks and release. Returns null when the round has
+// no fix receipt; an { error } object when its evidence is missing, malformed or does not describe that fix; else the
+// entries and the fix receipt. The decision (die or a pass/fail route) is left to the caller.
+function postFixEvidence(outDir, n) {
   const fixFile = roundFile(outDir, 'fixes', n);
   if (!fs.existsSync(fixFile)) return null;
   let fix, entries, config, release;
@@ -682,18 +736,39 @@ function postFix(outDir, n) {
     entries = readJson(path.join(dir, 'checks.json'));
     config = selectedChecks(tierConfig(), 'post-fix');
     release = readJson(`${SHARED}/identity.json`).release;
-  } catch (e) { die(`post-fix ${n}: missing or malformed evidence: ${e.message}`); }
+  } catch (e) { return { error: `post-fix ${n}: missing or malformed evidence: ${e.message}` }; }
   const problem = receiptProblem(fix, n, { strings: ['reviewed', 'head', 'tree'] });
-  if (problem || !commitOf(fix.head) || git('rev-parse', `${fix.head}^{tree}`).stdout.trim() !== fix.tree) die(`post-fix ${n}: invalid fix receipt`);
+  if (problem || !commitOf(fix.head) || git('rev-parse', `${fix.head}^{tree}`).stdout.trim() !== fix.tree) return { error: `post-fix ${n}: invalid fix receipt` };
   const list = Object.entries(config);
   const key = release && fix.tree ? sha256(JSON.stringify([fix.tree, checkKeyConfig(tierConfig(), 'post-fix', config), release])).slice(0, 32) : null;
   if (!key || !list.length || !Array.isArray(entries) || entries.length !== list.length ||
       entries.some((r, i) => !r || r.name !== list[i][0] || r.command !== list[i][1] ||
         r.head !== fix.head || r.tree !== fix.tree || r.key !== key || !Number.isInteger(r.exitCode) ||
-        r.log !== path.join(dir, `check-${r.name}.log`) || !fs.existsSync(r.log))) {
-    die(`post-fix ${n}: invalid check evidence`);
+        !checkLogPath(dir, r.name, r.log) || !logEvidence(r.log))) {
+    return { error: `post-fix ${n}: invalid check evidence` };
   }
-  return entries.every((r) => r.exitCode === 0);
+  return { entries, fix, dir };
+}
+
+// The newest fix's post-fix result for the exact clean commit and execution contract a gate is about to check (DH-55).
+// A partial, failed, corrupt or unprovable result is ignored here: without a match the gate runs the checks itself.
+function latestPostFix(outDir, list, match) {
+  const dir = path.join(outDir, 'post-fix');
+  if (!fs.existsSync(dir)) return null;
+  const rounds = fs.readdirSync(dir).filter((f) => /^\d+$/.test(f)).map(Number).sort((a, b) => b - a);
+  for (const n of rounds) {
+    const state = postFixEvidence(outDir, n);
+    if (state?.entries && state.fix.head === match.head && state.fix.tree === match.tree && reusable(state.entries, list, match)) return state.entries;
+  }
+  return null;
+}
+
+// A fix's evidence must describe the committed tree and the current checks and release.
+function postFix(outDir, n) {
+  const state = postFixEvidence(outDir, n);
+  if (state === null) return null;
+  if (state.error) die(state.error);
+  return state.entries.every((r) => r.exitCode === 0);
 }
 
 async function postFixChecks(outDir, raw) {
@@ -926,14 +1001,19 @@ async function settled(outDir) {
 
 const adjudicate = () => import(pathToFileURL(path.resolve('.harness/bin/lib/adjudicate.mjs')).href);
 
+// The current open material findings for "<id> <subject>": a fresh ledger fetch, then the task script's own query.
+async function currentSelection(id, subject) {
+  await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*');
+  const res = spawnHidden(process.execPath, ['.harness/bin/task.mjs', 'findings', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
+  if (res.status !== 0) die(`cannot load findings for ${id}: ${(res.stderr ?? '').trim() || res.error?.message || 'the task script failed'}`);
+  try { return JSON.parse(res.stdout); } catch (e) { die(`cannot read findings for ${id}: ${e.message}`); }
+}
+
 // Snapshots the open material findings for "<id> <subject>" and copies each source receipt, checking its hash.
 async function loadFindings(outDir, args) {
   const [id, subject] = String(args).trim().split(/\s+/);
   if (!id || !subject) die('message must be "<task id> <task|code>"');
-  await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*');
-  const res = spawnHidden(process.execPath, ['.harness/bin/task.mjs', 'findings', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
-  if (res.status !== 0) die(`cannot load findings for ${id}: ${res.stderr.trim()}`);
-  const selection = JSON.parse(res.stdout);
+  const selection = await currentSelection(id, subject);
   if (selection.condition === 'PAUSED') die(`${id} is paused`);
   if (!selection.findings.length) die(`${id} has no open material ${subject} findings`);
   for (const receipt of new Set(selection.findings.map((f) => f.receipt))) {
@@ -981,10 +1061,33 @@ async function saveAdjudication(outDir) {
   console.log(`proposal sha256 ${digest}`);
 }
 
+// The final gate reloads the selection and refuses a run whose task paused or whose version or findings changed while
+// it proposed (DH-129). Confirmation rechecks the ledger again and stays the authority for changes after this gate.
+function checkFreshness(loaded, current) {
+  const { id, subject } = loaded;
+  if (current.condition === 'PAUSED') die(`${id} is paused; nothing was recorded. Resume the task and run harness-adjudicate again`);
+  if (current.taskVersion !== loaded.taskVersion) die(`${id} changed since the run loaded it: task version ${loaded.taskVersion.slice(0, 12)} is now ${current.taskVersion.slice(0, 12)}; run harness-adjudicate again and confirm the new proposal`);
+  const by = (s) => new Map(s.findings.map((f) => [`${f.receipt}#${f.finding}`, f]));
+  const [had, has] = [by(loaded), by(current)];
+  const added = [...has.keys()].filter((k) => !had.has(k));
+  const removed = [...had.keys()].filter((k) => !has.has(k));
+  const changed = [...has.keys()].filter((k) => had.has(k) && had.get(k).hash !== has.get(k).hash);
+  if (!added.length && !removed.length && !changed.length) return;
+  const parts = [added.length && `added ${added.join(', ')}`, removed.length && `removed ${removed.join(', ')}`, changed.length && `changed source hash ${changed.join(', ')}`].filter(Boolean);
+  die(`${id} ${subject} findings changed since the run loaded them: ${parts.join('; ')}; run harness-adjudicate again and confirm the new proposal`);
+}
+
 async function finalAdjudication(outDir) {
   const file = path.join(outDir, 'proposal.json');
   if (!fs.existsSync(file)) die('no proposal.json');
-  console.log(`proposal sha256 ${await checkAdjudication(outDir, fs.readFileSync(file))}`);
+  let loaded;
+  try {
+    loaded = readJson(path.join(outDir, 'selection.json'));
+    if (typeof loaded?.id !== 'string' || !['task', 'code'].includes(loaded.subject) || typeof loaded.taskVersion !== 'string') throw new Error('missing the task, subject or version');
+  } catch (e) { die(`cannot read selection.json: ${e.message}`); }
+  const digest = await checkAdjudication(outDir, fs.readFileSync(file));
+  checkFreshness(loaded, await currentSelection(loaded.id, loaded.subject));
+  console.log(`proposal sha256 ${digest}`);
 }
 
 const jev = () => import(pathToFileURL(path.resolve('.harness/bin/lib/jev.mjs')).href);
@@ -1091,7 +1194,7 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     if (!result.ok) die(result.blocked ? result.message : `implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`);
     return;
   }
-  writeJson(saved, { ok: false, message: 'implement report is being evaluated' });
+  writeJson(saved, { ok: false, message: 'implement report is being evaluated', checks: 'not-run' });
   let status, error;
   try { status = readJson(file); } catch { error = 'missing or invalid implement-status.json'; }
   finally { fs.rmSync(file, { force: true }); }
@@ -1102,27 +1205,35 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   const reported = Array.isArray(status?.remaining) ? status.remaining.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()) : [];
   const decisions = reported.filter((x) => /^coordinator:\s*\S/i.test(x));
   const items = error ? [`run: ${error}`, ...reported] : reported.filter((x) => !/^verify:/i.test(x));
-  if (!decisions.length) {
-    if (!error && status.complete) writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running' });
-    if (!error && status.complete) {
-      const result = spawnHidden(process.execPath, [process.argv[1], 'commits', outDir], { encoding: 'utf8' });
-      if (result.status !== 0) items.push(`run: commits gate: ${(result.stdout + result.stderr).trim() || 'process failed'}`);
-    }
-    fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
-    const result = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'implement'], { encoding: 'utf8' });
-    if (result.status !== 0) items.push(`run: checks gate: ${(result.stdout + result.stderr).trim() || 'process failed'}`);
-    if (!error && status.complete && result.status === 0 && tierConfig()) {
+  // The configured checks run only for a ready candidate: a valid complete report on a clean worktree whose commits the
+  // commit gate accepts (DH-55 AC1-AC2). Every other state records that the checks did not run and starts no suite.
+  let checksState = 'not-run';
+  if (!decisions.length && !error && status.complete) {
+    writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running', checks: 'not-run' });
+    const result = spawnHidden(process.execPath, [process.argv[1], 'commits', outDir], { encoding: 'utf8' });
+    if (result.status !== 0) items.push(`run: commits gate: ${`${result.stdout ?? ''}${result.stderr ?? ''}`.trim() || 'process failed'}`);
+    else if (git('status', '--porcelain').stdout.trim()) items.push('run: the worktree is not clean: commit the remaining changes, then report complete again');
+    else {
       fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
-      const full = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'verify'], { encoding: 'utf8' });
-      if (full.status !== 0) items.push(`run: full checks failed; read classification/results.json and checks.json: ${`${full.stdout ?? ''}${full.stderr ?? ''}`.trim()}`);
+      const quick = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'implement'], { encoding: 'utf8' });
+      if (quick.status !== 0) {
+        checksState = 'failed';
+        items.push(`run: checks gate: ${`${quick.stdout ?? ''}${quick.stderr ?? ''}`.trim() || 'process failed'}`);
+      } else if (tierConfig()) {
+        fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
+        const full = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'verify'], { encoding: 'utf8' });
+        if (full.status !== 0) {
+          checksState = 'failed';
+          items.push(`run: full checks failed; read classification/results.json and checks.json: ${`${full.stdout ?? ''}${full.stderr ?? ''}`.trim()}`);
+        } else checksState = 'passed';
+      } else checksState = 'passed';
     }
-
   }
   const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x))];
   const rule = decisions.length ? 'coordinator-owned work stops retries' : '';
   const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length && !rule;
-  writeJson(saved, { ok, blocked: !!rule, message, count: items.length });
+  writeJson(saved, { ok, blocked: !!rule, message, count: items.length, checks: checksState });
   if (rule) return console.log(message);
   if (!ok) die(message);
 }

@@ -1,6 +1,6 @@
 ---
 name: hb-guide
-description: How to work in a project that uses the dev-harness. Gives this installation's release, components, workflows, checks, hb commands and task roles, how to improve the harness, and the recovery steps when a gate refuses or a run blocks. Load it before starting any work in this project, and again when a command refuses or a run blocks.
+description: How to work in a project that uses the dev-harness: this installation's release, components, workflows, checks, hb commands and task roles, improving the harness, and recovery when a gate refuses or a run blocks. Load it before starting work in this project, and again when a command refuses or a run blocks.
 ---
 
 # Working in a dev-harness project
@@ -9,8 +9,8 @@ The map describes this release; `guide.md` is the full user guide.
 
 ## This release
 
-- Release: `hornbook-0.12.86`.
-- Lock fingerprint: `63daf2f88ec60b9c25e80ca4200cbea66d79589f006e54bf9ffd60dbedf3e924`.
+- Release: `hornbook-0.12.87`.
+- Lock fingerprint: `9b8618a1b9e2104cf530c531b7c733b3330777aeb49f187c47561f0eef9fe0ba`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -23,10 +23,10 @@ The map describes this release; `guide.md` is the full user guide.
 - `shunt`: plugin, version aa252eb21df5, disabled.
 - `core`: plugin, version local-002a1814a78a, enabled.
 - `read-guard`: plugin, version local-672e9871c072, enabled.
-- `policy`: policy, version local-49212eef2086, enabled.
-- `backlog`: backlog, version local-f734ccbb8fd3, enabled.
-- `delivery`: plugin, version local-e7071a167655, enabled.
-- `workflows`: workflows, version local-c59e6bff0b46, enabled.
+- `policy`: policy, version local-842b8b90cc79, enabled.
+- `backlog`: backlog, version local-64622761e3c1, enabled.
+- `delivery`: plugin, version local-d79773f02850, enabled.
+- `workflows`: workflows, version local-e469a849e871, enabled.
 
 ### Workflows
 
@@ -84,6 +84,7 @@ hb <command> [--project dir]
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
   component remove|enable|disable <id>
   component set <id> <key> <json>
+  host import [--path source] [--check run-id]  retain the recorded local host
   deliver <task> --as host:name         run a claimed task through host integration; owner acceptance follows
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
                                         starts in the background and prints its run id (--detach is optional)
@@ -121,7 +122,7 @@ hb <command> [--project dir]
 
 Load this skill before you start work and again when a command refuses or a run blocks.
 
-Start a coordinator session with `hb brief`. Run `hb doctor` on setup, change or diagnosis; complete agent steps and give person steps to the person. A missing provider leaves local backlog, build, install, activate and checks available, but blocks provider runs.
+Start a coordinator session with `hb brief`. Run `hb doctor` on setup, change or diagnosis; complete agent steps and give person steps to the person. Without a provider, backlog, build, install, activate and checks work locally; provider runs do not.
 
 1. Find work with `hb task next`; read `hb task show <id>` and `hb task status <id>`; check PO, coordinator, implementer and owner delegations. Before READY, refine and obtain independent native-subagent Grill/recheck under the managed-delivery default; do not simulate a reviewer or start another provider.
 2. For the foreground route, the coordinator or PO runs `hb task claim <id> --as <actor>` as an allowed implementer, then runs `hb deliver <id> --as <same-actor>`. The ID is positional. The actor needs integration authority. Serialize deliveries. Paths and plan guide planning; Scope and explicit restrictions bind. Batch new paths with `hb task path-ownership <id> <path...> --json`; stop on blocked or unknown. This is not a reservation. Respect pauses; never retry a coordinator-blocked task unchanged.
@@ -134,21 +135,21 @@ Start a coordinator session with `hb brief`. Run `hb doctor` on setup, change or
 
 ## Improving the harness
 
-Use the local route first; use upstream when the fix belongs in the harness for every project.
+Use the local route first; use upstream for a fix needed by every project.
 
-**Local route.** Through a normal project task, change the project's own components, workflows, skills or `harness.json` policy and record the reasoning. Build with `hb build --bump patch`, check it with `hb validate .harness/build/<release-id>`, and install and activate it with `hb install .harness/build/<release-id>` and `hb activate <release-id>`. `hb upgrade` does the build, validation and activation in one step. `hb upgrade --locked --bump patch` can report upToDate for builder-only changes when pins did not change; use the explicit build, validate and install route if a new builder-bound release is needed. Activate only with no workflow run in progress, then run `hb doctor` and a short workflow run.
+**Local route.** In a project task, change its components, workflows, skills or `harness.json` policy and record why. Build with `hb build --bump patch`, check it with `hb validate .harness/build/<release-id>`, and install and activate it with `hb install .harness/build/<release-id>` and `hb activate <release-id>`. `hb upgrade` builds, validates and activates. `hb upgrade --locked --bump patch` can report upToDate for builder-only changes when pins did not change; use the explicit build, validate and install route if a new builder-bound release is needed. Activate only with no workflow run in progress, then run `hb doctor` and a short workflow run.
 
 **Upstream route.** Cite the builder version from the map and its fingerprint and revision from the `release.json` field `builder`. The public repository is not published yet; stop at the report until it is:
 - Report what happened, the refused command or blocked run, release id, run id and receipts, and the fix, its upstream root cause and a minimal reproduction.
 - Once public, open a small GitHub issue or pull request following its `CONTRIBUTING` file; omit this project's workarounds.
 - Show the project's owner the exact text and patch before anything is published under their account. Publishing is their decision.
-- A temporary workaround in the project's components may bridge the gap; mark it temporary in task notes and remove it when a release with the fix is active.
+- Mark any temporary project workaround in task notes; remove it when a release with the fix is active.
 
 ## When something refuses or blocks
 
-These steps follow the claim baseline of the release this guide was built from. A fresh claim of a branch without its own commit moves it to the integration head; merging that head keeps the old claim baseline. A parent's stage is its earliest child's; its own dependencies do not move it. If a later release changes a step, this text keeps the baseline and says which change it follows.
+These steps follow the claim baseline of this guide's release. A fresh claim of a branch without its own commit moves it to the integration head; merging that head keeps the old claim baseline. A parent's stage is its earliest child's; its own dependencies do not move it. If a later release changes a step, this text keeps the baseline and says which change it follows.
 
-- **An unsafe command.** Try not to run unsafe commands as a rule in harness. Choose the safest call that does the job, so no permission prompt, sandbox refusal or permission judge stops a run or session. An unsafe command can end, delete or rewrite something the agent did not create in this task. End only processes you started, by their PID; if unsure, leave them and report. Add or remove only your worktree; never prune. Push without force or deletion, delete only your branch with `git branch -d`, and add commits instead of rewriting published history. Before restoring a named file, inspect status and staged and unstaged diffs; discard only changes verified as yours in this task. If uncertain, leave it and report. Remove exact files you created, one at a time without recursion. Keep scratch in an `hb-...` folder directly under the system temporary folder; delete recursively only inside it after verifying it was created for this task. If uncertain, leave it and report. Keep caches and run records unless the owner asks. Do not change global or machine settings, shell profiles, user-level agent settings or install software; say what is needed and ask the person. Prefer dedicated read, search and edit tools to shell; use exact paths and PIDs, not patterns. Use one risky step per command: a chain is judged by its riskiest part. Use host wait or background facilities, not sleep chains; check read-only before writes. If refused, use the named safer form without retrying or working around it. Actor: whoever runs the command.
+- **An unsafe command.** Avoid unsafe commands: choose the safest call that does the job, so no permission prompt, sandbox refusal or permission judge stops a run or session. An unsafe command can end, delete or rewrite something the agent did not create in this task. End only processes you started, by their PID; if unsure, leave them and report. Add or remove only your worktree; never prune. Push without force or deletion, delete only your branch with `git branch -d`, and add commits instead of rewriting published history. Before restoring a named file, inspect status and staged and unstaged diffs; discard only changes verified as yours in this task. If uncertain, leave it and report. Remove exact files you created, one at a time without recursion. Keep scratch in an `hb-...` folder directly under the system temporary folder; delete recursively only inside it after verifying this task created it. If unsure, leave it and report. Keep caches and run records unless the owner asks. Do not change global or machine settings, shell profiles, user-level agent settings or install software; say what is needed and ask the person. Prefer read, search and edit tools to shell with exact paths and PIDs, not patterns; one risky step per command, since a chain is judged by its riskiest part; use host wait or background facilities, not sleep chains; check read-only before writes. If refused, use the named safer form without retrying or working around it. Actor: whoever runs the command.
 - **A refused gate.** The message names the missing check. Supply it: run it, record its result, or get the requested review, then retry. Do not work around it. Actor: whoever runs the command.
 - **A blocked run.** `hb run` exits 1 with `problems` and verdict `blocked`. Inspect the run and repair its cause before you run the workflow again; never relaunch an unchanged coordinator-blocked task. Actor: the run's owner.
 - **An untrusted folder.** Trust the folder: accept Claude Code's "trust this folder" prompt, or trust the project and approve Codex hooks with `/hooks`. Symptoms: `claude: not loaded` in `hb doctor`, `<plugin> not loaded` in `hb validate`. Actor: the person at the machine; an agent cannot accept these.
@@ -156,7 +157,7 @@ These steps follow the claim baseline of the release this guide was built from. 
 - **An integration conflict.** Merge the integration branch's head into the task branch. Resolve only the files that conflict, run the checks, and ask for an independent code recheck of the merged head. The task's VERIFY stage then needs the integration recheck. Conflicts affecting another task go to the coordinator. Actor: the claimant, then the coordinator.
 - **A clean merge that still fails a check.** If an independent recheck finds a failing check despite no textual conflict, report its output to the coordinator and do not merge any further task until it passes. Actor: the coordinator, with an independent recheck.
 - **Stopping a run.** `hb run <workflow> ...` starts a background run and prints its id; `hb run --wait <run-id> --as <actor>` waits and records its terminal result. Interrupting the launcher or wait does not cancel it. Verify the run is yours before using `hb run --cancel <run-id>` and check its reported outcome; if uncertain, leave it alone and report. A forced kill such as `kill -9` leaves the run marked running; the next `hb run` prints the abandon command. Actor: the operator.
-- **Abandoning a run left without an owner.** `hb run` says the run is marked running but its owner process has gone, and prints `"<archon>" workflow abandon <run-id>`. hb abandons only a run it has just cancelled itself; for this run it prints the command and leaves the run alone. Check that the run is yours and that its owner is really gone, then run the printed command with the pinned Archon binary. Actor: the run's owner.
+- **Abandoning a run left without an owner.** `hb run` says the run is marked running but its owner process has gone, and prints `"<archon>" workflow abandon <run-id>`. hb abandons only a run it has just cancelled itself; for this run it prints the command and leaves the run alone. Check that the run is yours and its owner is really gone, then run the printed command with the pinned Archon binary. Actor: the run's owner.
 - **Activating a release while runs are in flight.** Activation neither stops nor refuses a run: each run is checked against the release it started on. Still wait for the runs to finish before activating, to avoid mixing receipts and releases. Actor: the coordinator.
 - **A task split into children.** A grooming run that splits a task leaves its drafts under `rounds/<n>/split/` in its artifacts. For each draft, the coordinator runs `hb task new "<draft title>" --as <you>`, copies every section and field of the draft into the child except `id` and `status`, adds `parent_task_id: <parent id>` to its front matter, and saves it with `hb task save <child id> --as <you>`. Then it runs `hb run harness-groom --task <child id> --as <you>` on each child. Never claim the parent for implementation. A parent's stage is its earliest child's and its own `dependencies` do not move it, so the parent waits on its children's dependencies: put each dependency on each child that needs it. Actor: the coordinator.
 - **A criterion quotes text that later changed.** The PO or recorded PO delegate changes scope with `hb task scope-change <id> --reason "<why>" --as <actor>`, adding `--regrill` to send it back for grilling. Run `hb run harness-groom --task <id> --as <you>` again. Nobody edits a criterion to match new text on their own. Actor: the PO or recorded PO delegate, then the grooming run.
@@ -170,3 +171,5 @@ These steps follow the claim baseline of the release this guide was built from. 
 - `hb-testing`: writing fast, focused tests.
 - `hb-archon`: creating, changing and validating workflows.
 - `hb task help` lists every backlog command, and `hb` with no arguments prints the top-level commands.
+
+Open `hb-delivery` and follow its coordinator playbook link.

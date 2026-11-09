@@ -370,14 +370,28 @@ const linkText = (d) => [
 ].map((l) => `${l}\n`).join('');
 const gateText = (d) => d.gates.map((g) => `  ${g.ok ? 'ok  ' : 'todo'} ${g.into}${g.legacy ? ' (legacy, unverified)' : ''}${g.reasons.length ? `: ${g.reasons.join('; ')}` : ''}`).join('\n');
 
+const defaultBranch = (model) => model.hb.integration ?? 'main';
+function creationBranches(model, source) {
+  if (source === undefined) return { baseline: defaultBranch(model), integration: defaultBranch(model) };
+  const t = task(model, source);
+  for (const field of ['baseline', 'integration']) if (typeof t.meta[field] !== 'string' || !t.meta[field].trim()) throw new Error(`source task ${source} is missing ${field}`);
+  return { baseline: t.meta.baseline, integration: t.meta.integration };
+}
+function branchMismatches(model, t) {
+  const configured = defaultBranch(model);
+  return ['baseline', 'integration'].filter((field) => typeof t.meta[field] === 'string' && t.meta[field].trim() && t.meta[field] !== configured)
+    .map((field) => ({ task: t.id, field, actual: t.meta[field], configured }));
+}
+const mismatchText = (m) => `${m.task} ${m.field} is ${m.actual}; configured default is ${m.configured}. If genuinely wrong, have the PO or delegate use scope-change --regrill, change and save the task, run grooming and obtain READY approval again.`;
+
 // A new IDEA task with the next id and ordinal: { id, change: [file, content] }.
-function newIdea(model, { title, description = '', labels = [], ordinal }) {
+function newIdea(model, { title, description = '', labels = [], ordinal, sourceTask }) {
   const prefix = model.config.task_prefix ?? 'TASK';
   const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
   const id = `${prefix}-${Math.max(0, ...ids) + 1}`;
   const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
   const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels, dependencies: [],
-    ordinal: ordinal ? Number(ordinal) : Math.max(0, ...ordinals) + 1, po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
+    ordinal: ordinal ? Number(ordinal) : Math.max(0, ...ordinals) + 1, po: '', owner: '', coordinator: '', implementer: '', ...creationBranches(model, sourceTask), environment: '', paths: [], permissions: '' };
   return { id, change: [`tasks/${taskFileName(id, title)}`, renderTask(meta, { description, acceptance: [], dod: [] })] };
 }
 
@@ -660,6 +674,7 @@ export function briefOf(model) {
     return NEXT_STAGES.includes(d.stage) ? [{ id: t.id, stage: d.stage, action: nextAction(model, t, d) }] : [];
   });
   const plan = briefPlan(model);
+  const mismatches = [...new Set([...plan.claim, ...plan.parallel])].flatMap((id) => branchMismatches(model, model.tasks.get(id)));
   const decisions = briefDecisions(model, ordered);
   const rows = receiptsInOrder(model);
   const delegations = rows.filter(({ r }) => r.type === 'delegation')
@@ -677,6 +692,7 @@ export function briefOf(model) {
     'claims', ...(claims.length ? claims.map((c) => `  ${c.task} ${c.actor.id} since ${c.since}${c.expired ? ' EXPIRED' : ''} last ${c.lastActivity ?? '-'} ${c.branch ?? ''}`) : ['  none']),
     'next', ...(next.length ? next.map((n) => `  ${n.id} ${n.stage} ${n.action}`) : ['  none']),
     'plan', `  claim ${ids(plan.claim)}`, `  parallel ${ids(plan.parallel)}`, `  refine ${ids(plan.refine)}`,
+    ...mismatches.map((m) => `  warning: ${mismatchText(m)}`),
     'decisions', ...(decisions.length ? decisions.map((d) => `  ${d.task} ${d.kind}: ${d.text}`) : ['  none']),
     'delegations', ...(delegations.length ? delegations.map((d) => `  ${d.role} ${d.delegate} scope ${d.scope} by ${d.actor} at ${d.at}`) : ['  none']),
   ].join('\n');
@@ -685,11 +701,12 @@ export function briefOf(model) {
     shortLine('stages', stagesShown),
     shortLine('next', next.map((n) => `${n.id} ${n.action}`)),
     `plan: ${planCount}${planCount ? ` — ${planText}` : ''}`,
+    ...mismatches.map((m) => `warning: ${mismatchText(m)}`),
     shortLine('decisions', decisions.map((d) => `${d.task} ${d.kind}`)),
     shortLine('claims', claims.map((c) => `${c.task} ${c.actor.id}${c.expired ? ' EXPIRED' : ''}`)),
     shortLine('delegations', delegations.map((d) => `${d.delegate} ${d.scope}`)),
   ].join('\n');
-  return { ledger: model.commit, now: model.now, stages, claims, next, plan, decisions, delegations, runs, text, short };
+  return { ledger: model.commit, now: model.now, stages, claims, next, plan, ...(mismatches.length && { mismatches }), decisions, delegations, runs, text, short };
 }
 
 // --- commands ---
@@ -717,7 +734,7 @@ const commands = {
         message: 'Create the backlog',
         changes: [
           ['config.yml', `${stringifyYaml({ task_prefix: prefix })}\nstatuses: [${STATUSES.join(', ')}]\ndefault_status: IDEA\nremote_operations: false\ncheck_active_branches: false\n`],
-          ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 20000 }, null, 2)}\n`],
+          ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 20000, integration: 'main' }, null, 2)}\n`],
           ['tasks/.keep', ''],
         ],
       }));
@@ -739,7 +756,7 @@ const commands = {
       const id = `${prefix}-${n}`;
       const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
       const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [],
-        ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: '', owner: '', coordinator: '', implementer: '', baseline: '', integration: '', environment: '', paths: [], permissions: '' };
+        ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: '', owner: '', coordinator: '', implementer: '', ...creationBranches(model, opts.sourceTask), environment: '', paths: [], permissions: '' };
       if (opts.priority !== undefined) meta.priority = opts.priority;
       return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
     });
@@ -751,7 +768,7 @@ const commands = {
     // The evidence policy applies to every improvement: no secret, absolute path or e-mail address reaches the ledger or Jev.
     const title = oneLine(opts.title);
     const cause = oneLine(opts.cause);
-    if (!title || !opts.body || !cause) throw new Error('usage: improvement --title T --body FILE --cause C [--run IDS] [--judge] --as A [--json]');
+    if (!title || !opts.body || !cause) throw new Error('usage: improvement --title T --body FILE --cause C [--run IDS] [--source-task ID] [--judge] --as A [--json]');
     const actor = makeActor(opts, call.env);
     const text = scrub(fs.readFileSync(path.resolve(call.cwd, opts.body), 'utf8')).replace(/\r\n?/g, '\n').trim();
     const line = `Cause: ${cause}`;
@@ -793,7 +810,7 @@ const commands = {
     const res = write(opts, actor, (m) => {
       raced = duplicate(m)?.id ?? null;
       if (raced) return null;
-      const { id, change } = newIdea(m, { title, description, labels: ['improvement'] });
+      const { id, change } = newIdea(m, { title, description, labels: ['improvement'], sourceTask: opts.sourceTask });
       return { message: `Improvement ${id}: ${cause}`, result: id, changes: [change] };
     });
     if (raced) return reply({ filed: false, reason: 'duplicate', task: raced });
@@ -807,7 +824,7 @@ const commands = {
     const actor = makeActor(opts, call.env);
     if (!opts.task) {
       const res = write(opts, actor, (model) => {
-        const { id, change } = newIdea(model, { title: text.length > 80 ? `${text.slice(0, 77)}...` : text, description: text, labels: ['improvement'] });
+        const { id, change } = newIdea(model, { title: text.length > 80 ? `${text.slice(0, 77)}...` : text, description: text, labels: ['improvement'], sourceTask: opts.sourceTask });
         return { message: `Lesson ${id}`, result: id, changes: [change] };
       });
       return print(opts, { id: res.result, created: true, ledger: res.commit }, `created ${res.result}`);
@@ -1106,22 +1123,24 @@ const commands = {
   claim(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
-    let shared = [], restart;
+    let shared = [], restart, mismatches = [];
     const res = write(opts, actor, (model) => {
       // Read first, so an invalid setting fails on any ledger.
       const plan = claimPlan(model, id, actor, parallelSettings(model.hb));
       ({ shared, restart } = plan);
+      mismatches = branchMismatches(model, task(model, id));
       return plan;
     });
+    for (const m of mismatches) out('stderr', `warning: ${mismatchText(m)}\n`);
     restartNote(`hb/task/${id}`, restart);
     sharedNotes(id, shared);
-    print(opts, { id, ledger: res.commit, branch: `hb/task/${id}` }, `${actor.id} claimed ${id} on hb/task/${id}`);
+    print(opts, { id, ledger: res.commit, branch: `hb/task/${id}`, ...(mismatches.length && { mismatches }) }, `${actor.id} claimed ${id} on hb/task/${id}`);
   },
 
   next(opts) {
     if (opts.parallel !== undefined) return proposeParallel(opts);
     const actor = makeActor(opts, call.env);
-    let shared = [], restart;
+    let shared = [], restart, mismatches = [];
     const res = write(opts, actor, (model) => {
       const settings = parallelSettings(model.hb);
       const refused = new Map();
@@ -1131,15 +1150,17 @@ const commands = {
         try {
           const plan = claimPlan(model, t.id, actor, settings);
           ({ shared, restart } = plan);
+          mismatches = branchMismatches(model, t);
           return { ...plan, result: t.id };
         } catch (e) { if (!e.refusal) throw e; refused.set(t.id, e.message); }
       }
       const lines = passedOver(model, actor, settings.exclusive, { refused }).map((l) => l.reason);
       throw Object.assign(plain(`no task is available for this actor\n${lines.join('\n') || 'no unfinished task'}`), { refusal: true });
     });
+    for (const m of mismatches) out('stderr', `warning: ${mismatchText(m)}\n`);
     restartNote(`hb/task/${res.result}`, restart);
     sharedNotes(res.result, shared);
-    print(opts, { id: res.result, ledger: res.commit }, `${actor.id} claimed ${res.result}`);
+    print(opts, { id: res.result, ledger: res.commit, ...(mismatches.length && { mismatches }) }, `${actor.id} claimed ${res.result}`);
   },
 
   // Read only: the current state of the backlog and the next step of every task, for a new session.
@@ -1153,13 +1174,19 @@ const commands = {
   set(opts) {
     const [key, raw] = opts._;
     if (!SETTINGS.includes(key)) throw new Error(`set changes ${SETTINGS.join(' or ')}, not ${key ?? 'nothing'}`);
-    if (raw === undefined) throw new Error('usage: set <key> <json> --as human:<name>');
+    if (raw === undefined) throw new Error('usage: set <key> <value> --as human:<name>');
     const actor = makeActor(opts, call.env);
     if (actor.kind !== 'human' || !actor.id.startsWith('human:')) throw new Error('only a person may change backlog settings');
     let value;
-    try { value = JSON.parse(raw); } catch { throw new Error(`${key} needs a JSON value, not ${raw}`); }
+    if (key === 'integration' && !raw.startsWith('"')) value = raw;
+    else try { value = JSON.parse(raw); } catch { throw new Error(`${key} needs a JSON value, not ${raw}`); }
+    if (key === 'integration' && (typeof value !== 'string' || !value || value.startsWith('-') || !git(call.project, ['check-ref-format', '--branch', value], { allowFail: true }).ok || !git(call.project, ['check-ref-format', `refs/heads/${value}`], { allowFail: true }).ok)) throw new Error('integration needs a valid nonempty Git branch name');
     const sub = key.split('.')[1];
     const res = write(opts, actor, (model) => {
+      if (key === 'integration') {
+        if (model.hb.integration === value) return null;
+        return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, integration: value }, null, 2)}\n`]] };
+      }
       const current = model.hb.parallel && typeof model.hb.parallel === 'object' && !Array.isArray(model.hb.parallel) ? model.hb.parallel : {};
       const next = { ...model.hb, parallel: { ...current, [sub]: value } };
       parallelSettings(next);
@@ -1268,7 +1295,7 @@ const commands = {
     const rows = opts.status ? byOrdinal(model).map((t) => row(t, 0)).filter((r) => !r.children.length && r.stage === opts.status)
       : byOrdinal(model).filter((t) => !model.parents.has(t.id)).flatMap((t) => tree(t, 0));
     const line = (r) => `${'  '.repeat(r.depth)}${r.id.padEnd(8)} ${r.stage.padEnd(12)} ${r.claimant ?? ''} ${r.title}${r.children.length ? ` (parent, ${r.done}/${r.children.length} children DONE)` : ''}`;
-    print(opts, { ledger: model.commit, tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
+    print(opts, { ledger: model.commit, mismatches: byOrdinal(model).filter((t) => { const d = model.derived(t.id); return d.stage !== 'DONE' && d.condition !== 'SUPERSEDED'; }).flatMap((t) => branchMismatches(model, t)), tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
   },
 
   // Read only: the estimate of each finished task and what its last verified range delivered, with its rounds.
@@ -1538,7 +1565,7 @@ function control(opts, type, fields, receiptTask) {
   print(opts, { id, type }, `recorded ${type} for ${id}`);
 }
 
-const SETTINGS = ['parallel.max', 'parallel.exclusive'];
+const SETTINGS = ['parallel.max', 'parallel.exclusive', 'integration'];
 
 // One stderr note per other task a successful claim shares exact files with.
 function sharedNotes(id, shared) {
@@ -1566,11 +1593,12 @@ function proposeParallel(opts) {
   const { max, inFlight, free, reason, tasks, skipped } = proposeSet(model, actor, n, settings);
   if (n > free) out('stderr', `note: --parallel ${n} exceeds the ${free} free slots (parallel.max ${max}; in flight: ${inFlight.join(', ') || 'none'})\n`);
   // The line says why the task is proposed: what it unblocks, its written priority and the size of its run text.
+  const mismatches = tasks.flatMap((p) => branchMismatches(model, model.tasks.get(p.id)));
   const lines = tasks.map((p) => `${p.id} ${p.title} (unblocks ${p.unblocks}, ${p.priority ?? 'no priority'}, ${(p.chars / 1000).toFixed(1)}k)${p.shared.length ? ` (shares ${p.shared.map((s) => `${s.path} with ${s.with}`).join(', ')})` : ''}`);
   // Nothing proposed: the reason, then why each task was passed over; a task that only missed the cap reads "has no free slot".
-  const text = tasks.length ? [...lines, 'claim each task under its own --as name: hb task claim <id> --as <host>:<name>'].join('\n')
+  const text = tasks.length ? [...lines, ...mismatches.map(mismatchText), 'claim each task under its own --as name: hb task claim <id> --as <host>:<name>'].join('\n')
     : [reason, ...skipped.map((s) => (s.reason === 'no free slot' ? `${s.id} has no free slot` : s.reason))].join('\n');
-  print(opts, { ledger: model.commit, max, inFlight, free, reason, tasks, skipped }, text);
+  print(opts, { ledger: model.commit, max, inFlight, free, reason, tasks, skipped, ...(mismatches.length && { mismatches }) }, text);
 }
 
 function claimPlan(model, id, actor, settings) {
@@ -1649,10 +1677,10 @@ function rewrites() {
 const HELP = `usage: task.mjs <command> [args]
   docs refresh [--commit ref]          refresh the browser documents
   init [--prefix DH] [--adopt]         create or adopt the ledger and the backlog/ checkout
-  new <title> [--priority high|medium|low] | save <id>              add a task; commit your edit of backlog/tasks/<file>
-  lesson <text> [--task ID]            add a dated line to a task's Implementation Notes (version and stage stay),
+  new <title> [--source-task ID] [--priority high|medium|low] | save <id>              add a task; commit your edit of backlog/tasks/<file>
+  lesson <text> [--task ID] [--source-task ID] add a dated line to a task's Implementation Notes (version and stage stay),
                                        or, without --task, create an IDEA labelled improvement
-  improvement --title T --body FILE --cause C [--run IDS] [--judge]
+  improvement --title T --body FILE --cause C [--run IDS] [--source-task ID] [--judge]
                                        file an improvement IDEA unless one with that cause or title is open
   list | show <id> | status <id>       read; add --json for deterministic output, --now <iso>, --ref <ref>
   brief [--json] [--short] [--no-fetch] [--now ISO]
@@ -1674,8 +1702,8 @@ const HELP = `usage: task.mjs <command> [args]
   ready <id> --channel "<PO words>" [--decline]
   claim <id> | next | heartbeat <id> | release <id> --reason R
   next --parallel <n>                  propose up to n tasks to run at once (read only, needs no actor)
-  set parallel.max|parallel.exclusive <json>
-                                       backlog-wide settings in the ledger's hb.json (a person only)
+  set parallel.max|parallel.exclusive|integration <value>
+                                       backlog-wide settings including integration in the ledger's hb.json (a person only)
   accept <id> --channel C | reject <id> --to STAGE --reason R --channel C
   backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit
   pause <id> --reason R | resume <id> --channel C | scope-change <id> --reason R [--regrill]

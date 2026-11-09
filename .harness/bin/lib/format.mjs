@@ -298,14 +298,14 @@ export function stamp(at) {
 
 const numbered = (items) => items.map((i, n) => `${n + 1}. ${i.text}`).join('\n');
 // Section key -> label in the run message, in message order.
-const RUN_BLOCKS = [['description', 'Outcome'], ['scope', 'Scope'], ['excluded', 'Excluded'], ['acceptance', 'Acceptance criteria'], ['dod', 'Definition of done'], ['plan', 'Plan']];
+const RUN_BLOCKS = [['description', 'Outcome'], ['scope', 'Scope'], ['excluded', 'Excluded'], ['acceptance', 'Acceptance criteria'], ['dod', 'Definition of done'], ['plan', 'Plan (advisory)']];
 const runBlocks = (sections, meta = {}) => {
   const blocks = RUN_BLOCKS.map(([key, label]) => ({ name: SECTIONS[key].title, text: `${label}:\n${SECTIONS[key].list ? numbered(sections[key]) : sections[key]}` }));
   const paths = Array.isArray(meta.paths) && meta.paths.length ? `\n${meta.paths.map((p) => `- ${p}`).join('\n')}` : ' none';
   const dependencies = Array.isArray(meta.dependencies) && meta.dependencies.length ? meta.dependencies.join(', ') : 'none';
   blocks.splice(3, 0,
-    { name: 'Paths', text: `Paths (the only files and folders this task may change):${paths}` },
-    { name: 'Permissions', text: `Permissions (what this task may do beyond editing its paths and running the project's checks): ${typeof meta.permissions === 'string' && meta.permissions || 'none'}` },
+    { name: 'Paths', text: `Paths (planning and ownership inventory; not an exhaustive file restriction):${paths}` },
+    { name: 'Permissions', text: `Permissions (additional authority beyond ordinary local implementation): ${typeof meta.permissions === 'string' && meta.permissions || 'none'}` },
     { name: 'Environment', text: `Environment (where the acceptance checks run): ${typeof meta.environment === 'string' && meta.environment || 'none'}` },
     { name: 'Dependencies', text: `Dependencies (tasks this one builds on): ${dependencies}` });
   return blocks;

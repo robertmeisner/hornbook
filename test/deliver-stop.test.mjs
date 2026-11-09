@@ -5,8 +5,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
-import { hashFile, treeHash, walk } from '../src/util.mjs';
+import { hashFile } from '../src/util.mjs';
 import { buildBatch } from '../src/archon.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
+import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATES = ['provenance', 'verify', 'final-gate'];
@@ -21,7 +24,6 @@ function project() {
   fs.copyFileSync(process.execPath, archon);
   fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
   fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
-  fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-task': GATES }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
   // The release copy holds the harness files the ledger names, as a build copies them, and its content hash is its folder's.
   // A run that names this release is checked against it and against the baseline ledger, as an installed release is.
   const relDir = path.join(p, '.harness/releases/test');
@@ -30,19 +32,21 @@ function project() {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(path.join(p, f), dest);
   }
-  const workflow = path.join(relDir, 'archon/harness/harness-task/harness-task.yaml');
-  fs.mkdirSync(path.dirname(workflow), { recursive: true });
-  fs.copyFileSync(path.resolve('test/fixtures/legacy-review-workflow.yaml'), workflow);
-  const surface = path.join(p, '.archon/workflows/harness/harness-task/harness-task.yaml');
-  fs.mkdirSync(path.dirname(surface), { recursive: true });
-  fs.copyFileSync(workflow, surface);
+  const gates = { 'harness-task': GATES };
+  const facts = writeWorkflows(relDir, gates, { 'harness-task': legacyWorkflow(GATES) });
+  installWorkflows(p, relDir);
   git(p, 'add', '-f', '.archon/workflows/harness/harness-task/harness-task.yaml');
-  const relJson = JSON.parse(fs.readFileSync(path.join(relDir, 'release.json'), 'utf8'));
-  fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ ...relJson, skills: {}, content: treeHash(relDir, walk(relDir).filter((x) => x !== 'release.json')) }));
+  const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+  const lockFingerprint = writeLock(relDir, tools);
+  const content = releaseContent(relDir);
+  const builder = builderIdentity();
+  fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', skills: {}, content, lockFingerprint, gates: facts.gates, sessions: facts.sessions, tools }));
+  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
+  importHost(ROOT, builder, { HB_HOME: home });
   // The task branches are cut from main, so main holds the active release and the run's surfaces are unchanged.
   const preexisting = Object.fromEntries(git(p, 'ls-files', '.harness/bin').split('\n').map((f) => [f, hashFile(path.join(p, f))]));
-  fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: { '.archon/workflows/harness/harness-task/harness-task.yaml': hashFile(surface) }, reused: {}, preexisting }));
-  git(p, 'add', '.harness/ledger.json');
+  fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), reused: {}, preexisting }));
+  git(p, 'add', '.harness/ledger.json', '.harness/active.json');
   git(p, 'commit', '-qm', 'harness test');
   git(p, 'push', '-q', 'origin', 'main');
   for (const id of ['DH-1', 'DH-2']) {
@@ -83,13 +87,13 @@ function project() {
     fs.appendFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify(proof) + '\n');
     const art = path.join(root, 'arch/artifacts/runs', run);
     fs.mkdirSync(path.join(art, 'reviews'), { recursive: true });
-    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ branch, task: `Backlog task ${provenance} (version x): Task`, release: 'test', baseline: git(p, 'rev-parse', from) }));
+    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ branch, task: `Backlog task ${provenance} (version x): Task`, release: 'test', lockFingerprint, builder, baseline: git(p, 'rev-parse', from) }));
     fs.writeFileSync(path.join(art, 'reviews/1.json'), invalidReview ? '{' : JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
     const states = { ...Object.fromEntries(GATES.map((g) => [g, 'completed'])), 'review-r1': 'completed', ...nodes };
     fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-task', status, user_message: `Backlog task ${message} (version x): Task`, working_path: wt, checkout_baseline: { commit: git(p, 'rev-parse', from) },
       transcript_path: `${root.replaceAll('\\', '/')}/arch/logs/${run}.jsonl`, runs: [], ...eventMetadata,
       events: [{ workflow_run_id: run, event_type: 'node_started', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' } } }, { workflow_run_id: run, event_type: 'node_completed', step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, node_output: output } }],
-      nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}', execution: { attempt: { id: 'attempt-1' } } } : {}) })) }));
+      nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state, ...(nodeId === 'review-r1' ? { outputPreview: '{"verdict":"approve"}', execution: { attempt: { id: 'attempt-1' }, binding: { sessionOrigin: 'fresh' } } } : {}) })) }));
     return { run, head, tree, wt, art };
   };
   const origin = (id = 'DH-1') => git(p, 'ls-remote', 'origin', `refs/heads/hb/task/${id}`).split(/\s/)[0];
@@ -140,16 +144,18 @@ test('a token-limit stop keeps its fix after its worktree is removed', () => {
   assert.equal(receipts(stopped.run).length, written.length);
 });
 
-test('missing provenance or artifacts refuses delivery without receipts', () => {
+test('missing provenance or artifacts refuses before a receipt and names the recovery', () => {
   const { hb, runCase, origin, receipts } = project();
   const base = origin();
   for (const missing of ['provenance', 'artifacts']) {
     const run = runCase({ status: 'failed' });
     if (missing === 'provenance') fs.rmSync(path.join(run.art, 'provenance.json'));
     else fs.rmSync(run.art, { recursive: true });
+    // The host a check runs on is chosen from the run's own recorded provenance, so without it nothing is started and
+    // no receipt is written: the run stays as Archon recorded it until its artifacts are restored.
     const result = hb('--check', run.run, '--as', 'claude:coord');
-    assert.equal(result.out.recorded.delivery.outcome, 'refused', missing);
-    assert.match(result.out.recorded.delivery.reason, /artifacts or provenance/, missing);
+    assert.equal(result.status, 1, missing);
+    assert.match(result.stderr, /no readable provenance; restore its recorded artifacts and retry/, missing);
     assert.equal(origin(), base, missing);
     assert.deepEqual(receipts(run.run), [], missing);
   }

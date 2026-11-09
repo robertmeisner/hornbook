@@ -926,14 +926,19 @@ async function settled(outDir) {
 
 const adjudicate = () => import(pathToFileURL(path.resolve('.harness/bin/lib/adjudicate.mjs')).href);
 
+// The current open material findings for "<id> <subject>": a fresh ledger fetch, then the task script's own query.
+async function currentSelection(id, subject) {
+  await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*');
+  const res = spawnHidden(process.execPath, ['.harness/bin/task.mjs', 'findings', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
+  if (res.status !== 0) die(`cannot load findings for ${id}: ${(res.stderr ?? '').trim() || res.error?.message || 'the task script failed'}`);
+  try { return JSON.parse(res.stdout); } catch (e) { die(`cannot read findings for ${id}: ${e.message}`); }
+}
+
 // Snapshots the open material findings for "<id> <subject>" and copies each source receipt, checking its hash.
 async function loadFindings(outDir, args) {
   const [id, subject] = String(args).trim().split(/\s+/);
   if (!id || !subject) die('message must be "<task id> <task|code>"');
-  await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*');
-  const res = spawnHidden(process.execPath, ['.harness/bin/task.mjs', 'findings', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8' });
-  if (res.status !== 0) die(`cannot load findings for ${id}: ${res.stderr.trim()}`);
-  const selection = JSON.parse(res.stdout);
+  const selection = await currentSelection(id, subject);
   if (selection.condition === 'PAUSED') die(`${id} is paused`);
   if (!selection.findings.length) die(`${id} has no open material ${subject} findings`);
   for (const receipt of new Set(selection.findings.map((f) => f.receipt))) {
@@ -981,10 +986,33 @@ async function saveAdjudication(outDir) {
   console.log(`proposal sha256 ${digest}`);
 }
 
+// The final gate reloads the selection and refuses a run whose task paused or whose version or findings changed while
+// it proposed (DH-129). Confirmation rechecks the ledger again and stays the authority for changes after this gate.
+function checkFreshness(loaded, current) {
+  const { id, subject } = loaded;
+  if (current.condition === 'PAUSED') die(`${id} is paused; nothing was recorded. Resume the task and run harness-adjudicate again`);
+  if (current.taskVersion !== loaded.taskVersion) die(`${id} changed since the run loaded it: task version ${loaded.taskVersion.slice(0, 12)} is now ${current.taskVersion.slice(0, 12)}; run harness-adjudicate again and confirm the new proposal`);
+  const by = (s) => new Map(s.findings.map((f) => [`${f.receipt}#${f.finding}`, f]));
+  const [had, has] = [by(loaded), by(current)];
+  const added = [...has.keys()].filter((k) => !had.has(k));
+  const removed = [...had.keys()].filter((k) => !has.has(k));
+  const changed = [...has.keys()].filter((k) => had.has(k) && had.get(k).hash !== has.get(k).hash);
+  if (!added.length && !removed.length && !changed.length) return;
+  const parts = [added.length && `added ${added.join(', ')}`, removed.length && `removed ${removed.join(', ')}`, changed.length && `changed source hash ${changed.join(', ')}`].filter(Boolean);
+  die(`${id} ${subject} findings changed since the run loaded them: ${parts.join('; ')}; run harness-adjudicate again and confirm the new proposal`);
+}
+
 async function finalAdjudication(outDir) {
   const file = path.join(outDir, 'proposal.json');
   if (!fs.existsSync(file)) die('no proposal.json');
-  console.log(`proposal sha256 ${await checkAdjudication(outDir, fs.readFileSync(file))}`);
+  let loaded;
+  try {
+    loaded = readJson(path.join(outDir, 'selection.json'));
+    if (typeof loaded?.id !== 'string' || !['task', 'code'].includes(loaded.subject) || typeof loaded.taskVersion !== 'string') throw new Error('missing the task, subject or version');
+  } catch (e) { die(`cannot read selection.json: ${e.message}`); }
+  const digest = await checkAdjudication(outDir, fs.readFileSync(file));
+  checkFreshness(loaded, await currentSelection(loaded.id, loaded.subject));
+  console.log(`proposal sha256 ${digest}`);
 }
 
 const jev = () => import(pathToFileURL(path.resolve('.harness/bin/lib/jev.mjs')).href);

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { validateReceipt } from '../components/backlog/lib/state.mjs';
 
 const read = path => readFileSync(path, 'utf8');
 test('coordinator references describe supported delivery and recovery', () => {
@@ -9,6 +10,33 @@ test('coordinator references describe supported delivery and recovery', () => {
   for (const text of ['hb deliver APP-1 --as', 'acceptance-required', 'ancestor', 'harness-integrate', 'hb run --cancel', 'scope-change', 'independent']) assert.ok(playbook.includes(text), text);
   for (const text of ['## Grill', '## Review', '## Code recheck', '## Task recheck', '## Verify', '## Adjudication confirmation', '--digest']) assert.ok(examples.includes(text), text);
   for (const file of ['components/delivery/skills/hb-delivery/SKILL.md', 'docs/guide.md', 'README.md']) assert.match(read(file), /coordinator-playbook\.md/);
+});
+
+// The fallback payloads must pass the same validator `hb task record` uses, or a coordinator following them cannot record.
+test('documented receipt examples pass the installed validator', () => {
+  const text = read('components/delivery/skills/hb-delivery/receipt-examples.md');
+  const sections = new Map(text.split(/^## /m).slice(1).map((s) => [s.slice(0, s.indexOf('\n')), s]));
+  const types = { Grill: 'grill', Review: 'review', 'Code recheck': 'recheck', 'Task recheck': 'recheck', Verify: 'verify', 'Adjudication confirmation': 'adjudication' };
+  const placeholders = new Map();
+  const fill = (v) => {
+    if (typeof v === 'string' && /^<.+>$/.test(v)) {
+      if (!placeholders.has(v)) placeholders.set(v, `value${placeholders.size}`);
+      return placeholders.get(v);
+    }
+    if (Array.isArray(v)) return v.map(fill);
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x)]));
+    return v;
+  };
+  for (const [heading, type] of Object.entries(types)) {
+    const section = sections.get(heading);
+    assert.ok(section, `missing example ${heading}`);
+    const json = section.match(/`(\{[^`]*\})`/)?.[1];
+    assert.ok(json, `${heading} documents a JSON payload`);
+    const payload = fill(JSON.parse(json));
+    const bound = type === 'grill' || (type === 'recheck' && payload.subject === 'task') ? { taskVersion: 'version' } : {};
+    const receipt = { task: 'APP-1', type, at: '2026-01-01T00:00:00.000Z', role: 'reviewer', harness: 'test', ...bound, ...payload, actor: { id: 'claude:reviewer', kind: 'agent', host: 'claude', session: 'session', model: 'model' } };
+    assert.deepEqual(validateReceipt(receipt), [], `${heading}: ${json}`);
+  }
 });
 
 test('offline release packages both references on both surfaces', async () => {

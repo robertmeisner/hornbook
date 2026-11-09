@@ -16,7 +16,9 @@ Use supported workflows first. These examples are only for unavailable workflows
 
 ## Code recheck
 
-`code.json`: `{ "subject": "code", "head": "<repaired-head>", "findings": [], "coverage": [{ "receipt": "<source-receipt>", "finding": "<finding-id>", "result": "resolved" }] }`
+`code.json`: `{ "subject": "code", "head": "<repaired-head>", "findings": [], "coverage": [{ "receipt": "<source-receipt>", "finding": "<finding-id>", "sourceHead": "<source-head>", "head": "<repaired-head>", "result": "resolved" }] }`
+
+`sourceHead` is the head the source review or recheck attested, and each coverage entry's `head` is this recheck's head; an entry whose `head` differs from the receipt's is malformed. `hb task record` fills both from the actual receipts when an entry omits them.
 
 `hb task record APP-1 recheck --file code.json --as <independent-reviewer>`
 

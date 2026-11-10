@@ -276,6 +276,12 @@ test('a refused first round records later first reviews as grills and never fabr
   assert.deepEqual(receipts(batchOf(nodes, art, 'completed')), ['draft:draft-r2', 'grill:grill-structure-r2', 'grill:grill-risk-r2']);
   check.outputPreview = 'unexpected failure';
   assert.ok(rounds(roundProblems(nodes, art, 'completed')).includes(1));
+  // AC 6: the workflow's refusals/<n>.txt is evidence that the missing round was refused, whatever its check printed.
+  fs.mkdirSync(path.join(art, 'refusals'), { recursive: true });
+  fs.writeFileSync(path.join(art, 'refusals/1.txt'), 'round 1: proposal refused for its format\n');
+  assert.deepEqual(roundProblems(nodes, art, 'completed'), []);
+  fs.rmSync(path.join(art, 'refusals/1.txt'));
+  assert.ok(rounds(roundProblems(nodes, art, 'completed')).includes(1));
 });
 
 test('a missing round folder or proposal check, or a changed final proposal, blocks that round', () => {

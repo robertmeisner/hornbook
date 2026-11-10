@@ -17,7 +17,7 @@ A duplicate splits the evidence and the decisions across two ids. Before `hb tas
 hb task new "Rate-limit the export endpoint" --priority high --as claude:me
 ```
 
-`new` assigns the id, title, `status: IDEA`, `created_date` and `ordinal`, copies the ledger's configured integration target into `baseline` and `integration`, leaves the other fields empty, and writes the full form: every section from Description to Implementation Notes with a one-line hint and the marker lines to type between. `--description "<text>"` fills Description. `--source-task <id>` copies that task's baseline and integration when the project needs a different pair. `new` sets no roles; fill them in the file and save.
+`new` assigns the id, title, `status: IDEA`, `created_date` and `ordinal`, copies the ledger's configured integration target into `baseline` and `integration`, leaves the other fields empty, and writes the full form: every section from Description to Implementation Notes with a one-line hint and the marker lines to type between. `--description "<text>"` fills Description. `--source-task <id>` copies that task's baseline and integration when the project needs a different pair. `--po`, `--owner`, `--coordinator` and `--implementer` set those four role fields at creation; without them `new` sets no roles, so fill them in the file and save.
 
 Then set the fields in the task file:
 

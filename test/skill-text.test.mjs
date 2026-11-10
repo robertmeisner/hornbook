@@ -42,7 +42,7 @@ function project(workflows, models = 'default: codex/gpt-6.1-terra\n') {
       delivery: { kind: 'plugin', source: local(components('delivery')), codexSkills: ['hb-testing'] },
       ponytail: { kind: 'plugin', source: local(ponytail), codexSkills: ['ponytail'] },
       ds: { kind: 'skills', source: local(src) },
-      workflows: { kind: 'workflows', source: local(workflows), include: ['.shared', 'harness-adjudicate', 'harness-groom', 'harness-selftest', 'harness-task'] },
+      workflows: { kind: 'workflows', source: local(workflows), include: ['.shared', 'harness-adjudicate', 'harness-groom', 'harness-recheck', 'harness-selftest', 'harness-task'] },
     },
   });
   writeFile(path.join(dir, 'workflow-models.yaml'), models);

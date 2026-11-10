@@ -101,8 +101,9 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   }
   for (;;) {
     const remaining = deadline - performance.now();
-    if (remaining <= 0) return fail(`no confirmation within 60 seconds: run ${line.run} was named but its status was not read in time`, line.run);
-    const detail = archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], Math.min(timing.readMs, remaining), prep.plain);
+    const timeout = Math.floor(Math.min(timing.readMs, remaining));
+    if (timeout < 1) return fail(`no confirmation within 60 seconds: run ${line.run} was named but its status was not read in time`, line.run);
+    const detail = archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], timeout, prep.plain);
     if (detail) {
       if (detail.workflow_name !== workflow) return fail(`the run named is a different workflow (${detail.workflow_name}, not ${workflow})`, line.run);
       if (prep.launch && detail.user_message !== prep.message) return fail('the integration run does not carry the pinned launch message', line.run);

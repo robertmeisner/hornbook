@@ -204,7 +204,7 @@ export function claimChecks(model, t, actor, holders, exclusive) {
   for (const h of holders) {
     if (h.id === id) continue;
     const o = pathOverlap(t.meta.paths ?? [], h.paths, exclusive);
-    if (o.blocking.length) throw refuse(`${id} paths overlap ${h.id}, ${h.by}`);
+    if (o.blocking.length) throw refuse(`${id} paths overlap ${h.id}, ${h.by}: ${o.blocking.map(([own, held]) => `${own} (${id}) and ${held} (${h.id})`).join('; ')}`);
     for (const p of o.shared) shared.push({ path: p, with: h.id });
   }
   const who = actor?.id ?? 'a pool agent';

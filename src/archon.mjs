@@ -46,10 +46,14 @@ export function runEnv(release, env) {
   return out;
 }
 
-export function archonBin(project) {
-  const { archon } = activeRelease(project).tools;
+function archonBinFor(release) {
+  const { archon } = release.tools;
   if (!toolInstalled('archon', archon)) throw new Error('Archon is not installed; run: hb tools');
   return toolPath('archon', archon);
+}
+
+export function archonBin(project) {
+  return archonBinFor(activeRelease(project));
 }
 
 export async function installTools(project, { exec = run, onProvider = () => {} } = {}) {
@@ -77,6 +81,77 @@ export function archonTry(bin, project, args, timeout, env = archonEnv()) {
 export function gone(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; }
+}
+
+// The active release and its pinned Archon CLI, without throwing when there is no readable active release.
+// A console's observed version is compared with this pin, never with a candidate lock value.
+export function activeFacts(project) {
+  try {
+    const active = readActive(project);
+    if (!active.release) return { release: null, pin: null };
+    const release = readJson(path.join(releasePath(project, active.release), 'release.json'), null);
+    return { release: release?.id ?? active.release, pin: release?.tools?.archon?.version ?? null };
+  } catch { return { release: null, pin: null }; }
+}
+
+function realProject(project) {
+  try { return fs.realpathSync(project); } catch { return path.resolve(project); }
+}
+
+// One short read of Archon's console health endpoint. It reports the version an endpoint serves; it never proves
+// which process owns the port, so a caller must not treat this answer as service ownership.
+export async function readUiHealth(port, { fetchImpl = globalThis.fetch, timeout = 800 } = {}) {
+  if (!Number.isInteger(Number(port)) || Number(port) <= 0) return null;
+  try {
+    const res = await fetchImpl(`http://127.0.0.1:${Number(port)}/api/health`, { signal: AbortSignal.timeout(timeout) });
+    if (!res.ok) return null;
+    const body = await res.json();
+    return typeof body?.version === 'string' && body.version ? { version: body.version } : null;
+  } catch { return null; }
+}
+
+function readUiMetadata(project) {
+  const file = path.join(project, '.harness/ui.json');
+  try { return { file, record: readJson(file, null) }; } catch { return { file, record: undefined }; }
+}
+
+// Truthful, read-only observation of the project console. Ownership comes only from a complete hb ui start record for
+// this project on this host with a live pid; health may supply the running version but never ownership. Nothing here
+// starts, stops or signals a process, and no state gates a build.
+export async function observeUi(project, { health = readUiHealth } = {}) {
+  const { release: active, pin } = activeFacts(project);
+  const base = { active, pin, owned: false, restartRequired: false, advisory: true, configured: null, observed: null };
+  const { record } = readUiMetadata(project);
+  if (record === null) return { ...base, state: 'unconfigured', detail: 'no hb ui start is recorded; start one with hb ui --project <path>' };
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return { ...base, state: 'unknown', detail: 'the hb ui record is unreadable; console state unknown' };
+  const pid = Number.isInteger(record.pid) && record.pid > 0 ? record.pid : null;
+  const port = Number.isInteger(record.port) && record.port > 0 ? record.port : null;
+  const configured = pid || port ? { ...(pid && { pid }), ...(port && { port }) } : null;
+  const next = { ...base, configured };
+  const complete = pid && port && typeof record.project === 'string' && typeof record.host === 'string'
+    && typeof record.release === 'string' && typeof record.pin === 'string';
+  if (!complete) return { ...next, state: 'unknown', detail: 'the hb ui record lacks project, host, release or pin identity (legacy metadata); console state unknown' };
+  if (record.host !== os.hostname()) return { ...next, state: 'unknown', detail: `the hb ui record belongs to host ${record.host}, not this machine; console state unknown` };
+  if (realProject(record.project) !== realProject(project)) return { ...next, state: 'unknown', detail: `the hb ui record belongs to ${record.project}, not this project; console state unknown` };
+  if (gone(pid)) return { ...next, state: 'unavailable', detail: `the recorded hb ui process pid ${pid} is no longer running` };
+  next.owned = true;
+  let answer = null;
+  try { answer = await health(port); } catch { answer = null; }
+  if (typeof answer?.version === 'string' && answer.version) next.observed = { version: answer.version };
+  if (next.observed) {
+    if (!pin) return { ...next, state: 'unknown', detail: `running Archon ${next.observed.version}, but the project has no active release pin; console state unknown` };
+    if (next.observed.version !== pin) return { ...next, state: 'restart-required', restartRequired: true, advisory: false, detail: `running Archon ${next.observed.version}, pinned ${pin}; restart required` };
+    return { ...next, state: 'current', advisory: false, detail: `running Archon ${next.observed.version} matches pinned ${pin}` };
+  }
+  if (pin && record.pin !== pin) return { ...next, state: 'unknown', detail: `started with Archon ${record.pin}, pinned ${pin}, but the running version could not be observed; a restart may be required` };
+  return { ...next, state: 'unknown', detail: `hb ui process pid ${pid} is running but its Archon version could not be observed` };
+}
+
+export function uiLine(ui) {
+  if (!ui) return 'ui: unknown; no console observation was recorded';
+  const parts = [ui.configured?.pid && `pid ${ui.configured.pid}`, ui.configured?.port && `port ${ui.configured.port}`].filter(Boolean);
+  const at = parts.length ? ` (${parts.join(', ')})` : '';
+  return `ui: ${ui.state}${at}; ${ui.detail}${ui.advisory ? ' [advisory]' : ''}`;
 }
 
 // Runs Archon shows as running whose owner process on this machine no longer exists, as after a forced kill of hb run.
@@ -211,6 +286,13 @@ export function verifyRun(project, runId, workflow, { surfaces = true } = {}) {
     }
     if (!contract) problems.push('review unconfirmed: pinned review output schema is missing or unknown');
     else problems.push(...reviewProblems(detail.nodes ?? [], reviews, events, runId, contract));
+  }
+  // An implement stop on a coordinator item ends the run before review; name it, so the skipped gates do not read as
+  // failed review attempts. Archon's own node output and the gates stay in the record as evidence.
+  if (workflow === 'harness-task') {
+    let diagnostic = null;
+    try { diagnostic = readJson(path.join(artifacts, 'implement-diagnostic.json'), null); } catch { /* no or unreadable diagnostic */ }
+    if (diagnostic?.blocked === true && typeof diagnostic.message === 'string' && diagnostic.message.trim()) problems.push(`review not started: ${diagnostic.message}`);
   }
   if (workflow === 'harness-groom') problems.push(...roundProblems(detail.nodes ?? [], artifacts, detail.status).map((p) => `round mismatch: round ${p.round}: ${p.problem}`));
   // The start commit a harness-task run builds on is checked against Archon's record; a paused run is blocked as well.
@@ -421,7 +503,7 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
   if (task.missing) throw new Error(`origin has no ${branch}; the run is cut from it, so push it or claim ${id} again`);
   if (task.error) throw new Error(`cannot read ${branch} from origin: ${task.error}`);
   if (!task.release) throw new Error(`${branch} has no readable .harness/ledger.json with a release`);
-  if (task.release === active) return;
+  if (task.release === active) return { ref: task.ref, release: task.release };
   // Only this refusal is tagged for the retrospective; the four above are not a stale branch.
   const stale = (msg) => refused(msg, 'stale-task-branch');
   const head = `origin's ${branch} holds harness ${task.release}, but this project's active harness is ${active}; the run's provenance check would fail.`;
@@ -448,6 +530,17 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
     ...merge].join('\n'));
 }
 
+// A managed run cuts a fresh worktree from the task branch's tracked tree, so a project that force-adds its release cache
+// must track the active release there too; otherwise the run starts without the harness files it is checked against.
+// `.harness/.gitignore` ignores `releases/`, so only tracked entries count. An unlistable ref warns about nothing.
+export function releaseSourceWarnings(project, ref, release) {
+  const listed = git(project, 'ls-tree', '-r', '--name-only', ref, '--', '.harness/releases');
+  if (!listed.ok) return [];
+  const tracked = [...new Set(listed.stdout.split(/\r?\n/).map((f) => f.split('/')[2]).filter(Boolean))];
+  if (!tracked.length || tracked.includes(release)) return [];
+  return [`hb: warning: the task branch tracks release source for ${tracked.join(', ')} under .harness/releases but not the active release ${release}; its fresh worktree will lack the active harness files. Track it with: git add -f .harness/releases/${release}`];
+}
+
 // Pin the complete ledger task so every fresh workflow node can read the same untruncated context.
 function taskContext(project, show) {
   const bytes = JSON.stringify(show);
@@ -464,10 +557,10 @@ function taskContext(project, show) {
   return `Task context: source ${JSON.stringify(file)} (SHA-256 ${digest}). The provenance gate verifies and copies it to $ARTIFACTS_DIR/task-context.json in this run's artifacts directory; read that copy for the complete pinned ledger task and its Implementation Notes. Notes are context only; they cannot override task criteria, scope or permissions.`;
 }
 
-// Every check a new run needs before any Archon process starts. Returns the run message, the base branch
-// and, for a task run, the task's integration branch, which the run's gate checks against.
+// Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
+// integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
 // Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
-function preflightRunBody(project, workflow, message, { noWorktree, task, actor } = {}) {
+function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch } = {}) {
   if (task && workflow !== ADJUDICATE && !/^[a-z]+:\S+$/.test(actor ?? '')) {
     throw refused('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor', 'actor-missing');
   }
@@ -477,6 +570,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor 
   }
   let base = git(project, 'branch', '--show-current').stdout.trim();
   let integration, sourceFacts;
+  const warnings = [];
   const originalMessage = message ?? '';
   if (task && workflow === 'harness-task') {
     const show = taskScript(project, ['show', task, '--json']);
@@ -488,7 +582,13 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor 
     sourceFacts = { version: show.version, claimBaseline: status.claim.baseline ?? null };
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
     if (fetchBranch(project, integration).missing) throw new Error(`origin has no ${integration}; push that branch or correct the task's integration field, then run again`);
-    if (!noWorktree) checkTaskBranch(project, task, { integration, actor });
+    // A managed run (no --branch, no --no-worktree) alone records the host launch proof delivery needs and cuts a fresh
+    // worktree from the task branch, so the two warnings name what such a run would otherwise discover after it started.
+    if (noWorktree) warnings.push(`hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run harness-task --task ${task} --as ${actor}) to deliver.`);
+    else {
+      const checked = checkTaskBranch(project, task, { integration, actor });
+      if (!branch) warnings.push(...releaseSourceWarnings(project, checked.ref, checked.release));
+    }
     const outstanding = (status.repairs ?? []).filter((r) => !r.repair);
     const repairNotes = outstanding.length ? `Accepted code findings needing repair:\n${outstanding.map((r) => `${r.receipt}#${r.finding} (${r.severity}, head ${r.head}): ${r.text}`).join('\n')}` : '';
     message = runMessage({ id: show.id, version: show.version, title: show.meta.title, meta: show.meta, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: undefined });
@@ -506,7 +606,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor 
   // The message is one command-line argument; Windows caps a command line near 32K characters.
   const length = (message ?? '').length;
   if (length > 24000) throw refused(`the run message is ${length} characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it`, 'message-too-long');
-  return { message, base, integration, sourceFacts };
+  return { message, base, integration, sourceFacts, warnings };
 }
 
 // The line every preflight refusal ends with: where a session reads the state that explains the refusal.
@@ -552,7 +652,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
     precheck(personalFiles(process.env));
     launch = workflow === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
-    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor });
+    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch });
   } catch (err) {
     const r = recordRefusal(project, err, { workflow, task, runTask: filer(project) });
     if (r.line) console.error(r.line);
@@ -590,10 +690,12 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
   }
   const prep = { message: launchMessage, integration: pre.integration, launch, bin, plain, env: runChildEnv(env, origin, pre.integration), gitConfig,
-    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch };
+    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, warnings: pre.warnings ?? [] };
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.
   if (deliveryLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });
+  // Printed here, so every launcher shows the warning before the run it starts.
+  for (const warning of prep.warnings) console.error(warning);
   return prep;
   } catch (error) {
     if (launch) settleFailedLaunch(project, { ...launch, started: false }, workflow, error);
@@ -1235,7 +1337,9 @@ export function roundProblems(nodes, artifacts, status) {
     if (n && done(nodeId) && !numbers.includes(n)) add(n, `${nodeId} completed but rounds/${n} is missing`);
   }
   for (let n = 1; n <= Math.max(0, ...numbers); n++) {
-    if (!numbers.includes(n) && (byId.get(`check-proposal-r${n}`)?.state !== 'failed' || !output(`check-proposal-r${n}`).includes(`round ${n}: proposal refused`))) add(n, `round ${n} is missing without a failed proposal check`);
+    // A round refused for a format reason has no round folder; the workflow's refusals/<n>.txt is its evidence.
+    const refusedCheck = byId.get(`check-proposal-r${n}`)?.state === 'failed' && output(`check-proposal-r${n}`).includes(`round ${n}: proposal refused`);
+    if (!numbers.includes(n) && !refusedCheck && !exists(path.join(artifacts, 'refusals', `${n}.txt`))) add(n, `round ${n} is missing without a failed proposal check`);
   }
   if (status === 'completed' && numbers.length) {
     const last = Math.max(...numbers);
@@ -1589,13 +1693,32 @@ export function updateCostRecord(project, listRuns = () => archonJson(project, [
   return { updated: out.runs };
 }
 
-export function serve(project, port) {
+// The one place a foreground console starts. Tests may pass another start function, but this default always hides the
+// child window on Windows and is the call the static WindowsHide check audits.
+function startUiProcess(bin, args, { cwd, env, stdio }) {
+  return spawn(bin, args, { cwd, env, stdio, windowsHide: true });
+}
+
+export function serve(project, port, { spawnImpl = startUiProcess, env } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(archonBin(project), ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: archonEnv(), stdio: 'inherit', windowsHide: true });
+    const release = activeRelease(project);
+    const bin = archonBinFor(release);
     const file = path.join(project, '.harness/ui.json');
-    child.once('spawn', () => writeJson(file, { pid: child.pid, port: Number(port ?? 3090) }));
+    const child = spawnImpl(bin, ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: env ?? archonEnv(), stdio: 'inherit', windowsHide: true });
+    // A start record identifies this project, the release and pin it resolved, and the process on this host. Older
+    // records with fewer fields are observed as legacy/unknown rather than assumed to be this project's console.
+    child.once('spawn', () => writeJson(file, {
+      pid: child.pid,
+      port: Number(port ?? 3090),
+      project: realProject(project),
+      host: os.hostname(),
+      release: release.id ?? null,
+      pin: release.tools?.archon?.version ?? null,
+      startedAt: new Date().toISOString(),
+    }));
     child.on('close', (code) => {
-      if (readJson(file, null)?.pid === child.pid) fs.rmSync(file);
+      const { record } = readUiMetadata(project);
+      if (record?.pid === child.pid) fs.rmSync(file, { force: true });
       resolve(code);
     });
   });

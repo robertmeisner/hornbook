@@ -86,9 +86,9 @@ function receipts(project, L) {
   return out;
 }
 
-// Branch names a receipt names: a claim's top-level branch, a migrated claim's nested claim.branch, a head that is not
-// a commit id, and a verify's integration. recheck.branch is a boolean attestation, not a ref. Malformed fields stop
-// the plan. Map name -> the first receipt that names it.
+// Branch names a receipt names: a claim's top-level branch, a migrated claim's nested claim.branch, a non-commit string
+// head, and a verify's integration. A null head names none. recheck.branch is a boolean attestation, not a ref.
+// Malformed fields stop the plan. Map name -> the first receipt that names it.
 function receiptRefs(project, L) {
   const refs = new Map();
   const add = (name, file) => { if (name && !refs.has(name)) refs.set(name, file); };
@@ -105,7 +105,7 @@ function receiptRefs(project, L) {
         add(r.claim.branch, file);
       }
     }
-    if (r.head !== undefined) {
+    if (r.head !== undefined && r.head !== null) {
       if (typeof r.head !== 'string') throw new Error(`receipt ${file} has a malformed head`);
       if (!COMMIT.test(r.head)) add(r.head, file);
     }
@@ -172,8 +172,8 @@ export function cleanPlan(project, opts) {
   return { remove, keep };
 }
 
-// The plan plus what the removal needs to re-verify: origin's path when it is a directory and the ledger commit the
-// plan read.
+// The plan plus what the removal needs to re-verify: origin's path when it is a directory (null for a URL, which is
+// re-read) and the ledger commit the plan read.
 function completePlan(project, { cwd = process.cwd() } = {}) {
   const url = git(project, 'remote', 'get-url', 'origin');
   if (!url.ok) throw new Error('no origin remote');
@@ -308,9 +308,17 @@ function changed(project, item) {
 // Takes origin's hb/backlog ref lock (the files backend's .lock file) and verifies the ref still holds the snapshot's
 // commit, or still has none, so no ledger update can land between the plan and the last deletion. Returns the release;
 // throws when the lock cannot be taken or the ledger moved. Locking first makes a concurrent update either fail on the
-// lock or, when it landed before, show up in the verification.
-function lockBacklog({ path: origin, ledger }) {
-  if (!origin || !exists(origin)) throw new Error('origin is not a local directory, so its hb/backlog ref cannot be locked');
+// lock or, when it landed before, show up in the verification. A URL origin cannot be locked: it is re-read once, and
+// returns no release, so an update landing after that read is not prevented.
+function lockBacklog(project, { path: origin, ledger }) {
+  if (!origin) {
+    const r = git(project, 'ls-remote', 'origin', 'refs/heads/hb/backlog');
+    if (!r.ok) throw new Error(`cannot read origin's hb/backlog ref: ${tail(r)}`);
+    const found = r.stdout.trim().split(/\s+/)[0] || null;
+    if (found !== (ledger ?? null)) throw new Error(`origin's hb/backlog moved since the snapshot (expected ${ledger ?? 'none'}, found ${found ?? 'none'})`);
+    return null;
+  }
+  if (!exists(origin)) throw new Error('origin is not a local directory, so its hb/backlog ref cannot be locked');
   const config = git(origin, 'config', '--get', 'extensions.refStorage');
   const storage = config.ok ? config.stdout.trim() : '';
   if (storage && storage !== 'files') throw new Error(`origin stores refs as ${storage}, so its hb/backlog ref cannot be locked`);
@@ -349,7 +357,7 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock =
   let release = null;
   if (remove.length) {
     try {
-      release = lockBacklog(remote);
+      release = lockBacklog(project, remote);
       afterLock();
     } catch (e) {
       release?.();

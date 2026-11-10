@@ -11,7 +11,7 @@ import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
-import { buildRelease, builderIdentity, builderRoot, lockProject, recoverRelease, versionLine } from '../src/build.mjs';
+import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
 import { doctor, nextSteps, printDoctor, printNextSteps } from '../src/doctor.mjs';
@@ -25,7 +25,7 @@ import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { report as buildReport, render as renderReport } from '../src/report.mjs';
 import { exists } from '../src/util.mjs';
-import { upgrade } from '../src/upgrade.mjs';
+import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 
 const USAGE = `hb <command> [--project dir]
@@ -231,16 +231,11 @@ const commands = {
   async upgrade() {
     const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked });
     if (opts.json) show(r);
-    else {
-      for (const line of r.lockDiff ?? []) console.log(`  ${line}`);
-      for (const f of r.failed ?? []) console.log(`  FAIL ${f.name}: ${f.detail}`);
-      console.log(r.message);
-    }
+    else console.log(formatUpgrade(r));
     if (r.activated === false && r.failed?.length) process.exitCode = 1;
   },
   async update() {
-    const { diff, lock } = await lockProject(project, { refresh: true, only: args });
-    show({ lockFingerprint: lock.fingerprint, changes: diff });
+    show(await updateReport(project, { only: args }));
   },
   diff() {
     if (args.length !== 2) throw new Error('diff requires two release directories');

@@ -45,7 +45,7 @@ function repo() {
   return { dir, base, target, reviewed, other, commit };
 }
 
-const msg = (target, reviewed) => `DH-9 target=${target} reviewed=${reviewed} launch=abc-1 actor=claude:coord`;
+const msg = (target, reviewed, suffix) => `DH-9 target=${target} reviewed=${reviewed} launch=abc-1${suffix ? ` suffix=${suffix}` : ''} actor=claude:coord`;
 
 test('the merge node makes a two-parent merge with a fixed identity and message; the candidate gate accepts it', () => {
   const { dir, target, reviewed } = repo();
@@ -58,6 +58,23 @@ test('the merge node makes a two-parent merge with a fixed identity and message;
   const c = gate(dir, 'integrate-candidate', msg(target, reviewed));
   assert.equal(c.status, 0, c.stderr);
   assert.match(c.stdout, new RegExp(`^candidate ${git(dir, 'rev-parse', 'HEAD')} tree `));
+});
+
+test('the merge node appends the decoded suffix to the subject; a bad encoding fails it with no commit', () => {
+  let fx = repo();
+  const encoded = '%5Bskip%20ci%5D';
+  const r = gate(fx.dir, 'integrate-merge', msg(fx.target, fx.reviewed, encoded));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(git(fx.dir, 'log', '-1', '--format=%s'), `Integrate DH-9 (${fx.reviewed.slice(0, 12)}) [skip ci]`);
+  const c = gate(fx.dir, 'integrate-candidate', msg(fx.target, fx.reviewed, encoded));
+  assert.equal(c.status, 0, c.stderr);
+  // A suffix= that decodeURIComponent cannot decode fails as a bad message, before any merge.
+  fx = repo();
+  const bad = gate(fx.dir, 'integrate-merge', msg(fx.target, fx.reviewed, '%E0%A4%A'));
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /the run message is not/);
+  assert.equal(git(fx.dir, 'rev-parse', 'HEAD'), fx.target);
+  assert.equal(git(fx.dir, 'status', '--porcelain'), '');
 });
 
 test('the merge node refuses an integrated head, a conflict, a dirty tree, a moved HEAD and a bad message', () => {

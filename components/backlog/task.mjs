@@ -805,6 +805,25 @@ export function briefOf(model) {
 
 // --- commands ---
 
+// The twelve types `record` writes, in the order record --example lists them, with one payload each: every field
+// validateReceipt requires, with a valid value, plus a recheck's taskVersion and a delegation's role.
+const RECORD_EXAMPLES = {
+  draft: { taskVersion: '0'.repeat(64) },
+  grill: { taskVersion: '0'.repeat(64), findings: [] },
+  run: { run: '<run-id>', head: '<run-head>', verdict: 'passed' },
+  review: { base: '<batch-baseline>', head: '<reviewed-head>', findings: [] },
+  verify: { integrated: '<integrated-commit>', integration: '<target-branch>', range: { base: '<base>', head: '<integrated-commit>' }, reviewedHead: '<reviewed-head>', checks: [] },
+  adjudication: { subject: 'task', dispositions: [] },
+  recheck: { subject: 'task', taskVersion: '0'.repeat(64), findings: [] },
+  'scope-change': { reason: 'why the scope changes' },
+  checkpoint: { condition: 'PAUSED', reason: 'why the task is paused' },
+  resume: { channel: 'chat: resume' },
+  delegation: { role: 'po', delegate: 'human:ann', scope: '*', channel: 'chat: delegate' },
+  'dependency-override': { dependency: 'DH-1', reason: 'why the override is needed' },
+};
+const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated'];
+
 const commands = {
   docs(opts) {
     if (opts._.join(' ') !== 'refresh') throw new Error('usage: docs refresh [--commit <ref>] --as <actor>');
@@ -841,6 +860,10 @@ const commands = {
     const title = opts._.join(' ');
     if (!title) throw new Error('usage: new <title> --as <actor>');
     if (opts.priority !== undefined && !['high', 'medium', 'low'].includes(opts.priority)) throw new Error(`--priority must be high, medium or low, not ${opts.priority}`);
+    for (const flag of ['po', 'owner', 'coordinator', 'implementer']) {
+      const value = opts[flag];
+      if (value !== undefined && (typeof value !== 'string' || !value || /[\r\n]/.test(value))) throw new Error(`--${flag} needs a non-empty value on one line`);
+    }
     const description = opts.description === undefined ? undefined : String(opts.description);
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
@@ -850,7 +873,7 @@ const commands = {
       const id = `${prefix}-${n}`;
       const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
       const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [],
-        ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: '', owner: '', coordinator: '', implementer: '', ...creationBranches(model, opts.sourceTask), environment: '', paths: [], permissions: '' };
+        ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: opts.po ?? '', owner: opts.owner ?? '', coordinator: opts.coordinator ?? '', implementer: opts.implementer ?? '', ...creationBranches(model, opts.sourceTask), environment: '', paths: [], permissions: '' };
       if (opts.priority !== undefined) meta.priority = opts.priority;
       return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
     });
@@ -984,7 +1007,13 @@ const commands = {
 
   record(opts) {
     const [id, type] = opts._;
-    if (['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated'].includes(type)) throw new Error(`${type} has its own command`);
+    // --example answers before any actor, ledger or --file read, so it works in a project with no ledger.
+    if (opts.example !== undefined) {
+      const refused = OWN_COMMANDS.includes(opts.example) ? `${opts.example} has its own command` : !Object.hasOwn(RECORD_EXAMPLES, opts.example) ? `${opts.example} is not a record type` : null;
+      if (refused) throw new Error(`${refused}; record --example takes one of ${RECORD_EXAMPLE_TYPES}`);
+      return print(opts, RECORD_EXAMPLES[opts.example]);
+    }
+    if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command`);
     const actor = makeActor(opts, call.env);
     const fields = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
     const res = write(opts, actor, (model) => {
@@ -1244,7 +1273,11 @@ const commands = {
       const kids = model.children.get(id);
       if (kids) throw refuse(`${id} is a parent task; decide one of its children instead: ${kids.join(', ')}`);
       const globals = model.receipts.get('*') ?? [];
-      if (actor.id !== t.meta.po && !delegated([...globals, ...countedReceipts(model, id).valid], 'po', actor, t)) throw refuse(`${actor.id} may not decide ${id}; only the PO (${t.meta.po}) or a delegate it recorded may`);
+      if (actor.id !== t.meta.po && !delegated([...globals, ...countedReceipts(model, id).valid], 'po', actor, t)) {
+        throw refuse(t.meta.po
+          ? `${actor.id} may not decide ${id}; only the PO (${t.meta.po}) or a delegate it recorded may`
+          : `${actor.id} may not decide ${id}; the PO field is empty, so set po in the task file and run hb task save ${id}`);
+      }
       if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused; a PO decision counts only after the task is resumed`);
       const { chars, budget, over, largest } = sizeOf(t, model.hb);
       if (over && !opts.decline) throw refuse(`${id} run text is ${chars} characters, over the budget of ${budget}; largest sections: ${largest.map((s) => `${s.section} ${s.chars}`).join(', ')}; tighten it or split it`);
@@ -1579,8 +1612,15 @@ const commands = {
     const [id, ...paths] = opts._;
     if (!id || !paths.length) throw new Error('path-ownership needs a task and one or more repository file paths');
     if (opts.ref || opts.noFetch) throw new Error('path-ownership requires the current ledger; --ref and --no-fetch are not allowed');
-    if (paths.some((p) => !p || p.startsWith('/') || /^[A-Za-z]:/.test(p) || p.includes('\\') || p.split('/').some((part) => !part || part === '.' || part === '..') || /[*?\[\]]/.test(p))) throw new Error('path-ownership needs repository-relative file paths without wildcards');
-    if (process.platform === 'win32' && paths.some((p) => p.split('/').some((part) => /[:]|[ .]$/.test(part)))) throw new Error('path-ownership cannot resolve ambiguous Windows file names');
+    const message = "path-ownership needs repository-relative paths: a file or folder path, or '.' for the repository root; no absolute path, drive letter, '.' or '..' segment, backslash, wildcard or empty segment";
+    if (paths.some((p) => !p || p.startsWith('/') || /^[A-Za-z]:/.test(p) || p.includes('\\') || /[*?\[\]]/.test(p))) throw new Error(message);
+    // One leading './' and any trailing '/' are stripped, as task paths are; the root is the empty entry key.
+    const keys = paths.map((p) => {
+      const key = p.replace(/^\.\//, '').replace(/\/+$/, '');
+      return key === '.' ? '' : key;
+    });
+    if (keys.some((p) => p && (p.startsWith('/') || /^[A-Za-z]:/.test(p) || p.split('/').some((part) => !part || part === '.' || part === '..')))) throw new Error(message);
+    if (process.platform === 'win32' && keys.some((p) => p.split('/').some((part) => /[:]|[ .]$/.test(part)))) throw new Error('path-ownership cannot resolve ambiguous Windows file names');
     const commit = fetchLedger(call.project);
     if (!commit) throw new Error('path-ownership cannot read the current ledger');
     const model = load({ ...opts, ref: commit });
@@ -1590,14 +1630,14 @@ const commands = {
     const own = holders.find((h) => h.id === id);
     if (!own) throw new Error(`path-ownership cannot find an active path claim for ${id}`);
     const { exclusive } = parallelSettings(model.hb);
-    for (const p of [...paths, ...holders.flatMap((h) => h.paths), ...exclusive]) checkOwnershipPath(call.project, p);
-    const rows = paths.map((p) => {
+    for (const p of [...keys, ...holders.flatMap((h) => h.paths), ...exclusive]) checkOwnershipPath(call.project, p);
+    const rows = keys.map((p) => {
       const matches = holders.filter((h) => h.id !== id).flatMap((h) => {
         const overlap = ownershipOverlap([p], h.paths, exclusive);
         return overlap.blocking.length ? [{ task: h.id, status: 'blocked' }] : overlap.shared.length ? [{ task: h.id, status: 'shared' }] : [];
       });
       const status = matches.some((h) => h.status === 'blocked') ? 'blocked' : matches.length ? 'shared' : 'clear';
-      return { path: p, status, holders: matches, reason: null };
+      return { path: p || '.', status, holders: matches, reason: null };
     });
     print(opts, { ledger: model.commit, task: id, advisory: true, paths: rows }, () => rows.map((r) => `${r.path}: ${r.status}${r.reason ? ` (${r.reason})` : ''}${r.holders.length ? ` ${r.holders.map((h) => `${h.task}:${h.status}`).join(', ')}` : ''}`).join('\n'));
   },
@@ -1835,7 +1875,8 @@ function rewrites() {
 const HELP = `usage: task.mjs <command> [args]
   docs refresh [--commit ref]          refresh the browser documents
   init [--prefix DH] [--adopt]         create or adopt the ledger and the backlog/ checkout
-  new <title> [--source-task ID] [--priority high|medium|low] | save <id>              add a task; commit your edit of backlog/tasks/<file>
+  new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
+                                       add a task, its roles set by those flags or left empty; commit your edit of backlog/tasks/<file>
   lesson <text> [--task ID] [--source-task ID] add a dated line to a task's Implementation Notes (version and stage stay),
                                        or, without --task, create an IDEA labelled improvement
   improvement --title T --body FILE --cause C [--run IDS] [--source-task ID] [--judge]
@@ -1843,12 +1884,14 @@ const HELP = `usage: task.mjs <command> [args]
   list | show <id> | status <id>       read; add --json for deterministic output, --now <iso>, --ref <ref>
   brief [--json] [--short] [--no-fetch] [--now ISO]
                                        read only: current state and the next step of every task
-  path-ownership <id> <path...> [--json]  current advisory path ownership; no reservation or authority
+  path-ownership <id> <path...> [--json]  current advisory path ownership; a file, a folder such as src/ or ./src, or '.' for the root; no reservation or authority
   groom [<id>] | who | history [--actor A] [--task T] | verify
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
   report [--json] [--since <iso>] [--now <iso>]
                                        read only: what needs you, what finished, active claims and what is ready, for hb report
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
+  record --example <type>              print a --file payload for one of the twelve record types; no ledger or actor needed
+                                       (--out <file> writes it; a type with its own command is refused)
   record-batch --file batch.json       several receipts in one commit, idempotent per run and node; expect: {task: {version, batchBaseline, reviewedHead}} refuses the batch if those moved
   findings <id> [--subject task|code]  open material findings an adjudication weighs (read only)
   integration-check <id> --base SHA --head SHA [--json]

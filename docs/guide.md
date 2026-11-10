@@ -317,9 +317,9 @@ hb run harness-recheck --task APP-1 --subject task --as claude:me
 hb run harness-recheck --task APP-1 --subject code --as claude:me
 ```
 
-The run captures one target before Archon starts: the task's current version for `--subject task`, or the task branch's current head for `--subject code` (`--head <sha>` names another commit). One fresh read-only reviewer reads the captured task text or diff and the source findings; it proposes one recheck covering each selected finding the reviewer still finds unresolved, plus any new blocker or should finding with an id and severity. The workflow never writes the ledger. Inspect the proposal with `hb run --check <run-id> --as claude:me` and confirm it with the sha256 and `--digest <sha256>`, as [Weighing findings](#weighing-findings) describes; confirmation records one recheck receipt naming the run and reviewer. If the task version, branch head or source findings moved between the run and the confirmation, nothing is recorded; run it again and confirm the new proposal.
+The run captures one target before Archon starts: the task's current version for `--subject task`, or the task branch's head for `--subject code` (`--head <sha>` names another commit). One fresh read-only reviewer reads that task text or diff and the source findings, and proposes a recheck covering each selected finding it still finds unresolved, plus any new blocker or should finding. The workflow never writes the ledger. Inspect the proposal with `hb run --check <run-id> --as claude:me` and confirm its sha256 with `--digest <sha256>`, as [Weighing findings](#weighing-findings) describes; confirmation records one recheck receipt naming the run and reviewer. If the target or a source finding moved before confirmation, nothing is recorded; run it again.
 
-If the recheck workflow is broken, record that in the task and fix the workflow through a task. Do not replace the recheck with a host subagent or another provider: that would bypass the model configuration the workflow exists to apply.
+If the recheck workflow is broken, record that in the task and fix the workflow through a task. Do not replace it with a host subagent or another provider: that would bypass the model configuration it exists to apply.
 
 ### Which workflow for which job
 

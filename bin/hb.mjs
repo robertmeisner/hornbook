@@ -62,10 +62,8 @@ const USAGE = `hb <command> [--project dir]
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
   run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts;
                                         a run still going is reported as running and nothing is recorded
-  run harness-adjudicate --task ID [--subject task|code] --as host:name
-                                        propose dispositions for open findings; records nothing
-  run harness-recheck --task ID --subject task|code [--head SHA] --as host:name
-                                        recheck a task version or a code commit; records nothing
+  run harness-adjudicate|harness-recheck --task ID [--subject task|code] [--head SHA] --as host:name
+                                        propose dispositions or a recheck; records nothing
   run --check <run-id> --as host:name [--digest sha256]
                                         adjudication or recheck: print the proposal; with --digest, confirm it
   run --recover-launch <launch-id> --as host:name

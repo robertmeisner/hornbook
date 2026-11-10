@@ -1348,9 +1348,13 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
     }
   }
   // Only a settled or exhausted run whose rounds all match replaces the task, and its identity must be confirmed first;
-  // it must not have changed since the run loaded it.
+  // it must not have changed since the run loaded it. The run's own problem list blocks the proposal as well: a release
+  // verification, surface, session, binding, spend or reused-check problem stops it with or without the round limit, and a
+  // limit run's only expected problem is the failed final-gate.
   const exhausted = record.outcome === 'limit-reached';
-  if ((record.status === 'completed' || exhausted) && rounds.length && !problems.length) {
+  const recordProblems = record.problems ?? [];
+  const applicationProblems = exhausted ? recordProblems.filter((p) => p !== 'gate final-gate is failed') : recordProblems;
+  if ((record.status === 'completed' || exhausted) && rounds.length && !problems.length && !applicationProblems.length) {
     const refusal = groomIdentity(record, artifacts, id);
     if (refusal) return { id, batch: null, refusal };
     const task = readJson(path.join(artifacts, 'task.json'));

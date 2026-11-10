@@ -53,9 +53,9 @@ function artifacts({ id, loadedVersion, proposal, rounds = 2, findings = () => [
   return { dir, nodes };
 }
 
-function record(art, { status = 'failed', outcome = 'limit-reached', limit = 2 } = {}) {
+function record(art, { status = 'failed', outcome = 'limit-reached', limit = 2, problems } = {}) {
   return {
-    run: RUN, workflow: 'harness-groom', status, ...(outcome && { outcome, limit }),
+    run: RUN, workflow: 'harness-groom', status, ...(outcome && { outcome, limit }), ...(problems && { problems }),
     provenance: readJson(path.join(art.dir, 'provenance.json')),
     nodes: Object.fromEntries(art.nodes.map((n) => [n.nodeId, n.state])),
     outputs: Object.fromEntries(art.nodes.map((n) => [n.nodeId, n.outputPreview ?? null])),
@@ -111,10 +111,39 @@ test('an exhausted groom batch carries every round, the final proposal, one note
 
 test('a settled groom batch still replaces the task and adds no note and no synthesis recheck', () => {
   const p = fixtures.tasks(1);
-  const { batch } = built(p, { status: 'completed', outcome: null });
+  const { batch } = built(p, { status: 'completed', outcome: null, problems: [] });
   assert.deepEqual(typeAndNode(batch), ['draft:draft-r1', 'grill:grill-structure-r1', 'grill:grill-risk-r1', 'draft:draft-r2', 'recheck:grill-structure-r2', 'recheck:grill-risk-r2']);
   assert.equal(batch.note, undefined);
   assert.ok(batch.proposal);
+});
+
+test('a run whose record carries any other problem applies no proposal, with or without the limit', () => {
+  const p = fixtures.tasks(1);
+  // A settled run applies only when its own record is clean: a surface, session, gate, binding, spend or reused-check
+  // problem stops the proposal with or without the round limit.
+  for (const problem of [
+    'session mismatch: draft-r1 was resumed, expected fresh',
+    'surface changed in run: src/archon.mjs',
+    'gate integrity is failed',
+    'node draft-r1 ran on codex/gpt; the release maps it to claude/opus',
+    'spend limit: node draft-r1 exceeded its cap',
+    'check reused from an earlier run',
+  ]) {
+    const { batch } = built(p, { status: 'completed', outcome: null, problems: [problem] });
+    assert.equal(batch.proposal, undefined, problem);
+    assert.equal(batch.note, undefined, problem);
+  }
+  // A limit run's only expected problem is the failed final-gate; anything else withholds the proposal too, while the
+  // rounds stay in the batch as evidence.
+  const limited = built(p, { problems: ['gate final-gate is failed'] });
+  assert.ok(limited.batch.proposal);
+  const extra = built(p, { problems: ['gate final-gate is failed', 'surface changed in run: components/backlog/task.mjs'] });
+  assert.equal(extra.batch.proposal, undefined);
+  assert.equal(extra.batch.note, undefined);
+  assert.deepEqual(typeAndNode(extra.batch), [
+    'draft:draft-r1', 'grill:grill-structure-r1', 'grill:grill-risk-r1',
+    'draft:draft-r2', 'recheck:grill-structure-r2', 'recheck:grill-risk-r2',
+  ]);
 });
 
 test('a batch whose records disagree about the task refuses before anything is applied', () => {

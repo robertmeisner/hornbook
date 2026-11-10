@@ -425,7 +425,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
 
   // READY
   const drafts = of('draft');
-  const draftActors = (ver) => drafts.filter((d) => d.taskVersion === ver).map((d) => d.actor);
+  // A version's drafters are those whose draft receipts wrote it, and a migration's actor for a version imported
+  // without one, so a migrated task can still be reviewed by someone else.
+  const draftActors = (ver) => [...drafts, ...of('migrated')].filter((d) => d.taskVersion === ver).map((d) => d.actor);
   // A review by a drafter of the version it covers does not count.
   const independent = (r, ver) => draftActors(ver).length > 0 && draftActors(ver).every((a) => a.id !== r.actor.id && (a.session === 'unknown' || a.session !== r.actor.session));
   const taskAdjudications = of('adjudication', (r) => r.subject === 'task');

@@ -1276,6 +1276,7 @@ const commands = {
       const status = model.derived(id);
       if (status.condition === 'PAUSED') throw refuse(`${id} is paused`);
       if (status.claim?.actor.id === actor.id) throw refuse('the implementer cannot select the fast lane');
+      if (STAGE[status.stage] >= STAGE.ACCEPTANCE) throw refuse('owner acceptance authority must decide work at ACCEPTANCE or later');
       if (opts.full) return { message: `Select full route for ${id}`, changes: [newReceipt('fast-lane', id, { taskVersion: t.version, attestation: 'full' }, actor, 'coordinator')] };
       if (opts.attest !== 'observable') throw refuse('use --attest observable after inspecting every criterion');
       const criteria = t.sections.acceptance;

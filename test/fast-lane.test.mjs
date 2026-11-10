@@ -99,7 +99,10 @@ test('an authorized coordinator can return a selected task to the full route', (
   task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
   assert.ok(task(project, ['show', 'DH-1', '--json']).derived.fastLane);
   task(project, ['fast-lane', 'DH-1', '--full'], { as: 'claude:coord' });
-  assert.equal(task(project, ['show', 'DH-1', '--json']).derived.fastLane, null);
+  const status = task(project, ['show', 'DH-1', '--json']).derived;
+  assert.equal(status.fastLane, null);
+  assert.equal(status.stage, 'REFINING');
+  assert.equal(status.claim, null);
 });
 
 test('an admitted short task can be approved without a grill while the full route still requires one', () => {
@@ -111,4 +114,10 @@ test('an admitted short task can be approved without a grill while the full rout
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'READY');
   task(project, ['fast-lane', 'DH-1', '--full'], { as: 'claude:coord' });
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'REFINING');
+});
+
+test('lane selection cannot reopen work awaiting owner acceptance', () => {
+  const { project } = fixtures.at('ACCEPTANCE');
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord', fail: true }), /owner acceptance/);
 });

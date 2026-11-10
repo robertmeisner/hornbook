@@ -266,7 +266,8 @@ export function proposalOrder(model) {
 // after the proposal is full is skipped with "no free slot".
 export function proposeSet(model, actor, n, { max, exclusive }) {
   const claims = pathHolders(model);
-  const inFlight = claims.map((c) => c.id);
+  // An expired lease keeps its paths but holds no slot, so a stopped claimant cannot fill the cap.
+  const inFlight = claims.map((c) => c.id).filter((id) => !model.lease?.(id)?.expired);
   const free = Math.max(0, max - inFlight.length);
   const limit = Math.min(n, free);
   const tasks = [], skipped = [];

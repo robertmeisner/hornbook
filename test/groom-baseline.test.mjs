@@ -14,7 +14,7 @@ const json = (file) => JSON.parse(fs.readFileSync(file));
 const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-groom-base-'));
 const repo = path.join(tmp, 'repo'), runs = path.join(tmp, 'artifacts/runs');
 fs.mkdirSync(repo); fs.mkdirSync(runs, { recursive: true });
-const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: 'pipe' }).trim();
+const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 git('init', '-q', '-b', 'main'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.test');
 fs.writeFileSync(path.join(repo, 'tracked'), 'baseline'); git('add', 'tracked'); git('commit', '-qm', 'baseline');
 const baseline = git('rev-parse', 'HEAD');
@@ -29,7 +29,7 @@ function run(config, { notes = [], release = 'release', ref = baseline } = {}) {
   write(path.join(art, 'task.json'), { id: 'T-1', meta: { baseline: ref } });
   write(path.join(art, 'provenance.json'), { release });
   write(path.join(art, 'run-input.json'), notes);
-  const proc = spawnSync(process.execPath, [gate, 'groom-baseline', art], { cwd: repo, encoding: 'utf8', env: { ...process.env, WORKFLOW_ID: id } });
+  const proc = spawnSync(process.execPath, [gate, 'groom-baseline', art], { cwd: repo, encoding: 'utf8', env: { ...process.env, WORKFLOW_ID: id }, windowsHide: true });
   const file = path.join(art, 'groom-baseline/results.json');
   return { id, art, proc, file, result: fs.existsSync(file) ? json(file) : null };
 }

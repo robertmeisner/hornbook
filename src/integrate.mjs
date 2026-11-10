@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { actorOf, archonJson, fetchBranch, gone, taskScript, verifyRun } from './archon.mjs';
 import { checkLimitSeconds } from './manifest.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -360,17 +361,23 @@ function hostChecks(project, at, candidate) {
   const wt = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-')), 'wt');
   const added = git(project, 'worktree', 'add', '-q', '--detach', wt, candidate);
   if (!added.ok) refuse('check-failed', `cannot check out the candidate: ${added.stderr.trim()}`, at);
+  let cleanupConfirmed = true;
   try {
     if (j.checkSetup) {
       const t = performance.now();
       const shared = path.join(releasePath(project, j.release), 'archon/harness/.shared');
       const limit = readJson(path.join(shared, 'check-limit.json'), null)?.seconds ?? checkLimitSeconds({ testBudget: readJson(path.join(shared, 'test-budget.json'), {}) });
       if (!(typeof limit === 'number' && Number.isFinite(limit) && limit > 0)) refuse('no-checks', `release ${j.release} has an invalid check limit`, at);
-      // shortcut: limits above the spawn timeout maximum are capped, upgrade if longer setups are needed.
-      const res = spawnSync(j.checkSetup[0], j.checkSetup.slice(1), { cwd: wt, encoding: 'utf8', maxBuffer: 1 << 28, timeout: Math.max(1, Math.min(0xffffffff, Math.ceil(limit * 1000))), killSignal: 'SIGKILL', windowsHide: true });
-      j.hostSetup = { command: j.checkSetup, exitCode: res.status ?? 1, durationMs: Math.round(performance.now() - t), outputSha256: sha256(`${res.stdout ?? ''}${res.stderr ?? ''}`), ...(res.error?.code === 'ETIMEDOUT' && { timedOut: true }) };
+      const resultFile = path.join(path.dirname(wt), 'setup-result.json');
+      // shortcut: limits above the timer maximum are capped, upgrade if longer setups are needed.
+      const ms = Math.max(1, Math.min(0x7fffffff, Math.ceil(limit * 1000)));
+      cleanupConfirmed = false;
+      const res = runTimed(process.execPath, [path.join(import.meta.dirname, 'setup-supervisor.mjs'), resultFile, String(ms), ...j.checkSetup], { cwd: wt, encoding: 'utf8', maxBuffer: 1 << 28 });
+      const result = readJson(resultFile, null);
+      cleanupConfirmed = result?.cleanupConfirmed === true;
+      j.hostSetup = { command: j.checkSetup, exitCode: res.error ? 1 : result?.status ?? 1, durationMs: Math.round(performance.now() - t), outputSha256: sha256(`${res.stdout ?? ''}${res.stderr ?? ''}`), ...(result?.timedOut && { timedOut: true }) };
       save(at.file, j);
-      if (j.hostSetup.exitCode !== 0) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}${j.hostSetup.timedOut ? ` (timed out after ${limit} s)` : ''}`, at);
+      if (!cleanupConfirmed || j.hostSetup.exitCode !== 0) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}${j.hostSetup.timedOut ? ` (timed out after ${limit} s)` : ''}${cleanupConfirmed ? '' : `; process cleanup unconfirmed, worktree retained at ${wt}`}`, at);
     }
     return Object.entries(j.checks).map(([name, command]) => {
       const t = performance.now();
@@ -378,8 +385,10 @@ function hostChecks(project, at, candidate) {
       return { name, command, exitCode: res.status ?? 1, durationMs: Math.round(performance.now() - t), outputSha256: sha256(`${res.stdout ?? ''}${res.stderr ?? ''}`) };
     });
   } finally {
-    git(project, 'worktree', 'remove', '--force', wt);
-    fs.rmSync(path.dirname(wt), { recursive: true, force: true });
+    if (cleanupConfirmed) {
+      git(project, 'worktree', 'remove', '--force', wt);
+      fs.rmSync(path.dirname(wt), { recursive: true, force: true });
+    }
   }
 }
 

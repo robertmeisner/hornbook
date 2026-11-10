@@ -20,6 +20,7 @@ const args = process.argv.slice(2);
 fs.appendFileSync(at('argv.jsonl'), `${JSON.stringify(args)}\n`);
 const db = readState('db.json', { n: 0, runs: [], details: {} });
 const [sub, ...rest] = args;
+let announcement;
 
 if (path.basename(process.argv[1] ?? '') === 'project' && sub === 'list') out({ projects: [] });
 else if (sub === 'runs') out({ runs: db.runs });
@@ -81,12 +82,13 @@ else if (sub === 'run') {
   if (mode !== 'none') {
     const id = make();
     if (mode === 'two') make();
-    else if (mode !== 'quiet') process.stdout.write(`log: ${STATE}/arch/logs/${id}.jsonl\n`);
+    else if (mode !== 'quiet') announcement = `log: ${STATE}/arch/logs/${id}.jsonl\n`;
   }
 }
 if (sub === 'run') {
   const tmp = at(`db-${process.pid}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(db));
   fs.renameSync(tmp, at('db.json'));
+  if (announcement) process.stdout.write(announcement);
 }
 process.exit(0);

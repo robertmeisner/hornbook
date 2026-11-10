@@ -279,15 +279,50 @@ test('a receipt that disagrees with the recorded one refuses the whole batch; a 
   assert.equal(rawTask(p), raw);
 });
 
-test('a run receipt re-recorded by another actor is left unchanged, not refused', () => {
+test('a different recorder cannot replay run or verify receipts', () => {
   const p = fixtures.tasks(1);
-  const receipt = (as) => ({ type: 'run', task: 'DH-1', node: 'run', run: RUN, role: 'coordinator', head: 'a'.repeat(40), verdict: 'passed',
-    actor: { kind: 'agent', id: as, host: as.split(':')[0], model: 'unknown', session: RUN } });
-  assert.equal(recordBatch(p, { receipts: [receipt('codex:w1')] }, { as: 'codex:w1' }).unchanged, false);
+  const actor = (id) => ({ kind: 'agent', id, host: id.split(':')[0], model: 'unknown', session: RUN });
+  const receipts = [
+    { type: 'run', task: 'DH-1', node: 'run', run: RUN, role: 'coordinator', head: 'a'.repeat(40), verdict: 'passed', actor: actor('codex:w1') },
+    { type: 'verify', task: 'DH-1', node: 'verify', run: RUN, role: 'coordinator', integrated: 'b'.repeat(40), integration: 'main', range: { base: 'a'.repeat(40), head: 'b'.repeat(40) }, reviewedHead: 'a'.repeat(40), checks: [], actor: actor('codex:w1') },
+  ];
+  recordBatch(p, { receipts }, { as: 'codex:w1' });
   const tip = ledgerTip(p.remote);
-  // The recorder is not part of the run's evidence, so the second call finds its batch already recorded.
-  assert.equal(recordBatch(p, { receipts: [receipt('claude:coord')] }, { as: 'claude:coord' }).unchanged, true);
-  assert.equal(ledgerTip(p.remote), tip);
+  assert.equal(recordBatch(p, { receipts }, { as: 'codex:w1' }).unchanged, true);
+  for (const r of receipts) {
+    const conflict = { ...r, actor: actor('claude:coord') };
+    assert.match(recordBatch(p, { receipts: [conflict] }, { as: 'claude:coord', fail: true }), /differs in actor/);
+    assert.equal(ledgerTip(p.remote), tip);
+  }
+});
+
+test('a conflicting same-key run cannot be mixed with a new review in one batch', () => {
+  const p = fixtures.tasks(1);
+  const a = { kind: 'agent', id: 'claude:coord', host: 'claude', model: 'unknown', session: RUN };
+  const run = { type: 'run', task: 'DH-1', node: 'run', run: RUN, role: 'coordinator', head: 'a'.repeat(40), verdict: 'passed', actor: a };
+  recordBatch(p, { receipts: [run] });
+  const tip = ledgerTip(p.remote);
+  const review = { type: 'review', task: 'DH-1', node: 'review-r1', run: RUN, role: 'reviewer', actor: { ...a, id: `archon:${RUN}:review-r1` }, base: 'c'.repeat(40), head: 'b'.repeat(40), findings: [] };
+  for (const changed of [{ head: 'b'.repeat(40) }, { verdict: 'failed' }]) {
+    assert.match(recordBatch(p, { receipts: [{ ...run, ...changed }, review] }, { fail: true }), /differs in/);
+    assert.equal(ledgerTip(p.remote), tip, 'no review or other partial write');
+  }
+});
+
+test('verify evidence changes and contradictory duplicate entries refuse atomically', () => {
+  const p = fixtures.tasks(1);
+  const actor = { kind: 'agent', id: 'claude:coord', host: 'claude', model: 'unknown', session: RUN };
+  const verify = { type: 'verify', task: 'DH-1', node: 'host', run: RUN, role: 'coordinator', actor,
+    integrated: 'a'.repeat(40), integration: 'main', range: { base: 'b'.repeat(40), head: 'a'.repeat(40) }, reviewedHead: 'c'.repeat(40), checks: [{ name: 'test', exitCode: 0 }] };
+  recordBatch(p, { receipts: [verify] });
+  const tip = ledgerTip(p.remote);
+  for (const changed of [{ integrated: 'd'.repeat(40) }, { range: { ...verify.range, base: 'e'.repeat(40) } }, { checks: [{ name: 'test', exitCode: 1 }] }]) {
+    assert.match(recordBatch(p, { receipts: [{ ...verify, ...changed }] }, { fail: true }), /differs in/);
+    assert.equal(ledgerTip(p.remote), tip);
+  }
+  const next = { ...verify, run: 'another-run' };
+  assert.match(recordBatch(p, { receipts: [next, { ...next, checks: [] }] }, { fail: true }), /differs in checks/);
+  assert.equal(ledgerTip(p.remote), tip, 'a contradictory new batch writes nothing');
 });
 
 test('a final synthesis holding only a SIZE blocker still joins the batch as a recheck', () => {

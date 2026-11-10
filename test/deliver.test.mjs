@@ -140,12 +140,15 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
     assert.equal(r2.status, 0, r2.stderr);
     assert.deepEqual(r2.out.recorded.delivery, { branch: 'hb/task/DH-1', from: one.head, to: one.head, outcome: 'unchanged' });
     assert.equal(receipts(two.run).find((r) => r.type === 'run').delivery.outcome, 'unchanged');
+    const originalReceipt = receipts(two.run).find((r) => r.type === 'run');
+    assert.equal(originalReceipt.actor.id, 'codex:w1');
     assert.equal(origin(), one.head);
     // #5: origin one commit past the run head; --check leaves it alone.
     const past = commitOnTaskBranch(p, 'DH-1', 'src/dh-1/x.txt');
     const r5 = hb('--check', two.run, '--as', 'claude:coord');
     assert.equal(r5.status, 0, r5.stderr);
     assert.deepEqual(r5.out.recorded.delivery, { branch: 'hb/task/DH-1', from: past, to: past, outcome: 'unchanged' });
+    assert.deepEqual(receipts(two.run).find((r) => r.type === 'run'), originalReceipt, 'later observer keeps the first actor and evidence');
     assert.equal(origin(), past);
     // #3: a run cut before that commit has diverged from origin.
     const three = runCase({ from: one.head });

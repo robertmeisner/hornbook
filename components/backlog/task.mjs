@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, markerGaps, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
+import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
@@ -1010,18 +1010,34 @@ const commands = {
       const changes = [];
       const matching = (r) => (model.receipts.get(r.task) ?? []).filter((x) => x.type === r.type && x.run && x.run === r.run && x.node === r.node);
       const exists = (r) => matching(r).at(-1);
-      // A batch may be recorded again, but a receipt that disagrees with one already recorded is never skipped silently.
-      // A field the receipt does not carry counts as equal, so a matching receipt is left unchanged.
-      const differs = (a, b, same = (x) => x) => a !== undefined && b !== undefined && same(a) !== same(b);
+      // Compare all shared evidence fields; generated receipt metadata and attestations are not input evidence.
+      // Missing fields stay compatible with older receipts, as the task contract requires.
+      const generated = new Set(['at', 'harness', 'actor', 'repairedTaskHeads', 'repairedIntegrationHeads']);
+      const retry = (old, r) => r.type === 'run' && ['pushed', 'unchanged'].includes(r.delivery?.outcome)
+        && (old?.delivery?.outcome === 'refused' || (old && !old.delivery && old.verdict !== 'passed'));
+      const value = (key, v, id) => key === 'coverage' && Array.isArray(v)
+        ? v.map(({ receipt, finding, result }) => {
+          const source = (model.receipts.get(id) ?? []).find((entry) => entry.file === receipt);
+          return { receipt: source?.run && source?.node ? `run:${source.run}:${source.node}` : receipt, finding, result };
+        }) : v;
       const conflicts = [];
-      for (const r of batch.receipts ?? []) for (const x of matching(r)) {
-        // A run or verify receipt records the caller, not a workflow node, so its actor is not part of the evidence:
-        // another actor re-recording the same run reports it already recorded, and the retry rule below still replaces
-        // a refused run receipt.
-        const recorder = r.type === 'run' || r.type === 'verify';
-        const fields = [differs(x.taskVersion, r.taskVersion) && 'taskVersion', !recorder && differs(x.actor?.id, r.actor?.id) && 'actor',
-          differs(x.findings, r.findings, JSON.stringify) && 'findings'].filter(Boolean);
-        if (fields.length) conflicts.push(`${r.type} ${r.node} for run ${r.run} differs in ${fields.join(', ')}`);
+      const incoming = [];
+      for (const r of batch.receipts ?? []) {
+        const recorded = [...matching(r), ...incoming.filter((x) => x.task === r.task && x.type === r.type && x.run === r.run && x.node === r.node)];
+        incoming.push(r);
+        for (const x of recorded) {
+          const fields = [x.actor?.id !== undefined && r.actor?.id !== undefined && x.actor.id !== r.actor.id && 'actor',
+            ...['taskVersion', 'findings'].filter((k) => x[k] !== undefined && r[k] !== undefined && canonical(x[k]) !== canonical(r[k]))].filter(Boolean);
+          if (fields.length) conflicts.push(`${r.type} ${r.node} for run ${r.run} differs in ${fields.join(', ')}`);
+        }
+        // Earlier refused delivery receipts remain historical; compare evidence to the latest receipt only.
+        const x = recorded.at(-1);
+        if (!x) continue;
+        const allowedRetry = retry(x, r);
+        const changed = Object.keys(r).filter((key) => !generated.has(key) && !['taskVersion', 'findings'].includes(key) && !(r.type === 'recheck' && key === 'branch') && x[key] !== undefined && r[key] !== undefined
+          && !(allowedRetry && ['head', 'tree', 'verdict', 'delivery'].includes(key))
+          && canonical(value(key, x[key], r.task)) !== canonical(value(key, r[key], r.task)));
+        if (changed.length) conflicts.push(`${r.type} ${r.node} for run ${r.run} differs in ${changed.join(', ')}`);
       }
       if (conflicts.length) throw new Error(`${conflicts.join('; ')}; nothing recorded`);
       const earlier = [];
@@ -1068,10 +1084,8 @@ const commands = {
         // A run's receipts are bound to the node that produced them; the run and verify receipts to the recorder.
         const expected = r.type === 'run' || r.type === 'verify' ? actor.id : `archon:${r.run}:${r.node}`;
         if (!r.run || !r.node || r.actor?.id !== expected) throw new Error(`${r.type} receipt for ${r.node ?? '?'} must name actor ${expected}`);
-        const previous = exists(r);
-        const retry = r.type === 'run' && ['pushed', 'unchanged'].includes(r.delivery?.outcome)
-          && (previous?.delivery?.outcome === 'refused' || (previous && !previous.delivery && previous.verdict !== 'passed'));
-        if (previous && !retry) continue;
+        const previous = earlier.findLast((x) => x.task === r.task && x.type === r.type && x.run === r.run && x.node === r.node) ?? exists(r);
+        if (previous && !retry(previous, r)) continue;
         const { type, task: id, actor: a, role, ...fields } = r;
         if (fields.coverage !== undefined && !(type === 'review' || (type === 'recheck' && fields.subject === 'code'))) throw new Error('coverage requires a code review or recheck');
         const receipt = newReceipt(type, id, attestCoverage(model, id, fields, a, earlier, type), a, role, new Date(batchTime + earlier.length).toISOString());

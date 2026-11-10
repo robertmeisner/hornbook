@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
+import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
 import { harnessGitConfig, personalFiles, precheck } from './archon-gitconfig.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
@@ -1420,6 +1420,27 @@ function recordRun(project, record, actor, trustedId, message) {
     deferred.push(`review ${receipt.node} head ${receipt.head ?? '(missing)'} is not contained in the delivered task branch`);
     return false;
   });
+  // A later observer reads an existing run receipt instead of submitting it under a different actor.
+  // Delivery and usage are fresh observations; preserve the first receipt when immutable run evidence agrees.
+  const runReceipt = batch.receipts.find((r) => r.type === 'run' && r.node === 'run');
+  if (runReceipt) {
+    const history = taskScript(project, ['history', '--task', id, '--json']);
+    let prior;
+    for (const entry of history.history.filter((r) => r.type === 'run').reverse()) {
+      const stored = git(project, 'show', `${history.ledger}:${entry.receipt}`);
+      if (!stored.ok) throw new Error(`cannot read recorded run receipt ${entry.receipt}`);
+      const candidate = JSON.parse(stored.stdout);
+      if (candidate.run === runReceipt.run && candidate.node === runReceipt.node) { prior = candidate; break; }
+    }
+    if (prior) {
+      const retry = ['pushed', 'unchanged'].includes(runReceipt.delivery?.outcome)
+        && (prior.delivery?.outcome === 'refused' || (!prior.delivery && prior.verdict !== 'passed'));
+      const fields = ['release', 'checkout_baseline', 'head', 'tree', 'verdict', 'claimant', 'implementers', 'stopped'];
+      const same = fields.every((k) => prior[k] === undefined || runReceipt[k] === undefined
+        || canonical(prior[k]) === canonical(runReceipt[k]));
+      if (same && !retry) batch.receipts = batch.receipts.filter((r) => r !== runReceipt);
+    }
+  }
   const file = path.join(record.artifacts, 'receipts-batch.json');
   writeJsonAtomic(file, batch);
   const written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);

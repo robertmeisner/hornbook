@@ -44,4 +44,27 @@ Establish the project's coordinator, PO and acceptance owner, their actual actor
 
 At least once a week, run the explicit read-only `hb outdated` check and check Hornbook builder and base updates through the ordinary source update procedure. Read release notes, create or use an applicable tracked normal task, run its checks, and activate after active runs drain. Agents read the relevant update delta and changelog; record the date and outcome in existing task Implementation Notes. Recorded spend limits and publication or new-recipient authority stay binding; never automatically change pins or install global host software.
 
+### The Archon console after an update
+
+Run the console in the foreground from a stable, project-explicit command:
+
+```sh
+hb ui --project /absolute/path/to/project
+```
+
+`hb ui` resolves the active release's pinned Archon CLI on each start and records the actual project, release, expected pin, host, pid and start time in `.harness/ui.json`. Configure your own autostart entry to run that same stable command (or the absolute path of the `hb` CLI), with the explicit `--project` path; do not point it at a version-specific `.dev-harness/tools/archon/<version>/...` binary. This playbook does not register or control a service.
+
+After `hb upgrade` (text or `--json`) or `hb update` (JSON), read `active`, `pin` and `ui`:
+
+- `ui.state: current`: the observed `/api/health` version equals the active pinned CLI.
+- `ui.state: restart-required`: a live console from this project serves a different version. Restart it with the stable command. This can accompany `upToDate: true`, so an up-to-date release does not prove the console is current.
+- `unavailable`, `unconfigured` or `unknown`: advisory only. The recorded pid may be gone, no start may be recorded, or the record/health may be legacy, incomplete or unreadable. None of these states is proof that the console is verified, and none fails a build.
+- `planned` from `hb update`: the lock holds a candidate Archon pin. Nothing was installed, activated or started; `hb update` never updates the running console.
+
+Inspect the actual configured startup target before restarting. Read the existing unit, launch agent or scheduled task with the operating system's own tooling and compare its start command with `hb ui --project <absolute project path>`. A hardcoded path under `.dev-harness/tools/archon/<old version>` is version-pinned and will keep starting the old console after a pin change. Check the running health directly with `GET http://127.0.0.1:<port>/api/health` and compare its `version` with the reported `pin`; a health answer does not prove which process owns the port, while a complete `.harness/ui.json` record for this project and host is hb's ownership evidence.
+
+An unmanaged legacy service is recovered manually under existing authority, not by hb. Identify the exact service and its command, back up its SQLite database including the WAL, change only that service's startup command to `hb ui --project <absolute project path>` (or the active pinned CLI), restart only that identified service with the operating system's own tooling, and verify `/api/health` matches the reported `pin`. Preserve logs, history and the backup so the change can be rolled back. Never edit, restart or kill an unmanaged service automatically, and never treat a health response alone as ownership.
+
+`hb apply` keeps its provider warning: after registering a provider against a running console it prints `Restart hb ui server pid ... to load newly registered providers.` Restart the console with the stable command; the warning itself performs no service action.
+
 Use `hb guide` for the active guide. If you know the prior release, compare installed release folders with `hb diff .harness/releases/<previous> .harness/releases/<current> --json`; guidance history compares stored copies across recorded intermediate activations and identifies missing evidence. The copies are unverified and may have been rebuilt; the comparison does not prove release-time changes. Read the current guide for context, and do not infer unchanged behavior from incomplete history. When discovery is unavailable, read the guide from `.agents/skills/hb-guide/SKILL.md` or `.claude/skills/hb-guide/SKILL.md`, and this playbook from `.agents/skills/hb-delivery/coordinator-playbook.md` or `.claude/skills/hb-delivery/skills/hb-delivery/coordinator-playbook.md`. Existing task roles and recorded owner or delegate authority continue to govern acceptance.

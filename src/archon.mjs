@@ -46,10 +46,14 @@ export function runEnv(release, env) {
   return out;
 }
 
-export function archonBin(project) {
-  const { archon } = activeRelease(project).tools;
+function archonBinFor(release) {
+  const { archon } = release.tools;
   if (!toolInstalled('archon', archon)) throw new Error('Archon is not installed; run: hb tools');
   return toolPath('archon', archon);
+}
+
+export function archonBin(project) {
+  return archonBinFor(activeRelease(project));
 }
 
 export async function installTools(project, { exec = run, onProvider = () => {} } = {}) {
@@ -77,6 +81,77 @@ export function archonTry(bin, project, args, timeout, env = archonEnv()) {
 export function gone(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; }
+}
+
+// The active release and its pinned Archon CLI, without throwing when there is no readable active release.
+// A console's observed version is compared with this pin, never with a candidate lock value.
+export function activeFacts(project) {
+  try {
+    const active = readActive(project);
+    if (!active.release) return { release: null, pin: null };
+    const release = readJson(path.join(releasePath(project, active.release), 'release.json'), null);
+    return { release: release?.id ?? active.release, pin: release?.tools?.archon?.version ?? null };
+  } catch { return { release: null, pin: null }; }
+}
+
+function realProject(project) {
+  try { return fs.realpathSync(project); } catch { return path.resolve(project); }
+}
+
+// One short read of Archon's console health endpoint. It reports the version an endpoint serves; it never proves
+// which process owns the port, so a caller must not treat this answer as service ownership.
+export async function readUiHealth(port, { fetchImpl = globalThis.fetch, timeout = 800 } = {}) {
+  if (!Number.isInteger(Number(port)) || Number(port) <= 0) return null;
+  try {
+    const res = await fetchImpl(`http://127.0.0.1:${Number(port)}/api/health`, { signal: AbortSignal.timeout(timeout) });
+    if (!res.ok) return null;
+    const body = await res.json();
+    return typeof body?.version === 'string' && body.version ? { version: body.version } : null;
+  } catch { return null; }
+}
+
+function readUiMetadata(project) {
+  const file = path.join(project, '.harness/ui.json');
+  try { return { file, record: readJson(file, null) }; } catch { return { file, record: undefined }; }
+}
+
+// Truthful, read-only observation of the project console. Ownership comes only from a complete hb ui start record for
+// this project on this host with a live pid; health may supply the running version but never ownership. Nothing here
+// starts, stops or signals a process, and no state gates a build.
+export async function observeUi(project, { health = readUiHealth } = {}) {
+  const { release: active, pin } = activeFacts(project);
+  const base = { active, pin, owned: false, restartRequired: false, advisory: true, configured: null, observed: null };
+  const { record } = readUiMetadata(project);
+  if (record === null) return { ...base, state: 'unconfigured', detail: 'no hb ui start is recorded; start one with hb ui --project <path>' };
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return { ...base, state: 'unknown', detail: 'the hb ui record is unreadable; console state unknown' };
+  const pid = Number.isInteger(record.pid) && record.pid > 0 ? record.pid : null;
+  const port = Number.isInteger(record.port) && record.port > 0 ? record.port : null;
+  const configured = pid || port ? { ...(pid && { pid }), ...(port && { port }) } : null;
+  const next = { ...base, configured };
+  const complete = pid && port && typeof record.project === 'string' && typeof record.host === 'string'
+    && typeof record.release === 'string' && typeof record.pin === 'string';
+  if (!complete) return { ...next, state: 'unknown', detail: 'the hb ui record lacks project, host, release or pin identity (legacy metadata); console state unknown' };
+  if (record.host !== os.hostname()) return { ...next, state: 'unknown', detail: `the hb ui record belongs to host ${record.host}, not this machine; console state unknown` };
+  if (realProject(record.project) !== realProject(project)) return { ...next, state: 'unknown', detail: `the hb ui record belongs to ${record.project}, not this project; console state unknown` };
+  if (gone(pid)) return { ...next, state: 'unavailable', detail: `the recorded hb ui process pid ${pid} is no longer running` };
+  next.owned = true;
+  let answer = null;
+  try { answer = await health(port); } catch { answer = null; }
+  if (typeof answer?.version === 'string' && answer.version) next.observed = { version: answer.version };
+  if (next.observed) {
+    if (!pin) return { ...next, state: 'unknown', detail: `running Archon ${next.observed.version}, but the project has no active release pin; console state unknown` };
+    if (next.observed.version !== pin) return { ...next, state: 'restart-required', restartRequired: true, advisory: false, detail: `running Archon ${next.observed.version}, pinned ${pin}; restart required` };
+    return { ...next, state: 'current', advisory: false, detail: `running Archon ${next.observed.version} matches pinned ${pin}` };
+  }
+  if (pin && record.pin !== pin) return { ...next, state: 'unknown', detail: `started with Archon ${record.pin}, pinned ${pin}, but the running version could not be observed; a restart may be required` };
+  return { ...next, state: 'unknown', detail: `hb ui process pid ${pid} is running but its Archon version could not be observed` };
+}
+
+export function uiLine(ui) {
+  if (!ui) return 'ui: unknown; no console observation was recorded';
+  const parts = [ui.configured?.pid && `pid ${ui.configured.pid}`, ui.configured?.port && `port ${ui.configured.port}`].filter(Boolean);
+  const at = parts.length ? ` (${parts.join(', ')})` : '';
+  return `ui: ${ui.state}${at}; ${ui.detail}${ui.advisory ? ' [advisory]' : ''}`;
 }
 
 // Runs Archon shows as running whose owner process on this machine no longer exists, as after a forced kill of hb run.
@@ -1616,13 +1691,32 @@ export function updateCostRecord(project, listRuns = () => archonJson(project, [
   return { updated: out.runs };
 }
 
-export function serve(project, port) {
+// The one place a foreground console starts. Tests may pass another start function, but this default always hides the
+// child window on Windows and is the call the static WindowsHide check audits.
+function startUiProcess(bin, args, { cwd, env, stdio }) {
+  return spawn(bin, args, { cwd, env, stdio, windowsHide: true });
+}
+
+export function serve(project, port, { spawnImpl = startUiProcess, env } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(archonBin(project), ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: archonEnv(), stdio: 'inherit', windowsHide: true });
+    const release = activeRelease(project);
+    const bin = archonBinFor(release);
     const file = path.join(project, '.harness/ui.json');
-    child.once('spawn', () => writeJson(file, { pid: child.pid, port: Number(port ?? 3090) }));
+    const child = spawnImpl(bin, ['serve', ...(port ? ['--port', String(port)] : [])], { cwd: project, env: env ?? archonEnv(), stdio: 'inherit', windowsHide: true });
+    // A start record identifies this project, the release and pin it resolved, and the process on this host. Older
+    // records with fewer fields are observed as legacy/unknown rather than assumed to be this project's console.
+    child.once('spawn', () => writeJson(file, {
+      pid: child.pid,
+      port: Number(port ?? 3090),
+      project: realProject(project),
+      host: os.hostname(),
+      release: release.id ?? null,
+      pin: release.tools?.archon?.version ?? null,
+      startedAt: new Date().toISOString(),
+    }));
     child.on('close', (code) => {
-      if (readJson(file, null)?.pid === child.pid) fs.rmSync(file);
+      const { record } = readUiMetadata(project);
+      if (record?.pid === child.pid) fs.rmSync(file, { force: true });
       resolve(code);
     });
   });

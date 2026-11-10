@@ -7,9 +7,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { fixtures, git, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
-import { MAX_REQUEST_CHARS, acceptanceRequest, adjudicationRequest, callJev, codeFilesAt, launcher, needsReview, requestSize, timeoutFrom, toProposalOutput } from '../components/backlog/lib/jev.mjs';
+import { MAX_REQUEST_CHARS, absenceArtifact, absentAt, acceptanceRequest, adjudicationRequest, callJev, codeFilesAt, launcher, namedPaths, needsReview, requestSize, resolveCommit, timeoutFrom, toProposalOutput } from '../components/backlog/lib/jev.mjs';
 import { inspectProposal, proposalRouteLine } from '../src/archon.mjs';
-import { callsLogged, gateRepo, gateRepoWith, gateRun, standIn } from './jev-helpers.mjs';
+import { GATE, callsLogged, gateRepo, gateRepoWith, gateRun, standIn } from './jev-helpers.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const STUB = path.join(import.meta.dirname, 'fixtures/jev/stub.mjs');
@@ -158,6 +158,43 @@ test('a code finding reads only the whole paths it names, at its head', () => {
   assert.deepEqual(codeFilesAt(repo, 'not-a-commit', 'src/a.mjs'), []);
 });
 
+// The evidence path for a verified absent commit/path pair, computed the way the scope specifies.
+const absenceRef = (commit, p) => `evidence/absence/${createHash('sha256').update(`${commit}\0${p}`, 'utf8').digest('hex')}.json`;
+
+test('only whole paths in code spans and Markdown labels are named for absence', () => {
+  const dh30 = 'Running `node src/trial.mjs --candidate /tmp/candidate --scenarios all --arms claude,codex` exits 1 with `MODULE_NOT_FOUND`.';
+  assert.deepEqual(namedPaths(dh30), ['src/trial.mjs']);
+  assert.deepEqual(namedPaths('`src/a.mjs:12` and `src/a.mjs` and `src/b.mjs:7`'), ['src/a.mjs', 'src/b.mjs']);
+  assert.deepEqual(namedPaths('[src/trial.mjs:27](/home/someone/src/trial.mjs:27) still exits'), ['src/trial.mjs']);
+  assert.deepEqual(namedPaths('[the driver](/home/someone/src/ghost.mjs) is missing'), []);
+  assert.deepEqual(namedPaths('src/trial.mjs is missing'), []);
+  assert.deepEqual(namedPaths('`.github/workflows/x.yml` is missing'), ['.github/workflows/x.yml']);
+  const unsafe = ['/etc/passwd.mjs', '../src/x.mjs', 'src/./x.mjs', 'src//x.mjs', 'src\\x.mjs', 'src/*.mjs', 'https://example.com/src/x.mjs', 'www.example.com/src/x.mjs', 'src/dir/', 'src/Makefile', 'src/x.', 'C:/src/x.mjs', 'README.md'];
+  assert.deepEqual(namedPaths(unsafe.map((t) => `\`${t}\``).join(' ')), []);
+});
+
+test('a verified absence artifact is deterministic and names the commit, path and absent result', () => {
+  const head = 'a'.repeat(40);
+  const artifact = absenceArtifact(head, 'src/x.mjs');
+  assert.equal(artifact.ref, absenceRef(head, 'src/x.mjs'));
+  assert.deepEqual(JSON.parse(artifact.text), { commit: head, path: 'src/x.mjs', absent: true });
+  assert.deepEqual(absenceArtifact(head, 'src/x.mjs'), artifact, 'an identical pair shares one artifact');
+  assert.notEqual(absenceArtifact(head, 'src/y.mjs').ref, artifact.ref);
+  assert.notEqual(absenceArtifact('b'.repeat(40), 'src/x.mjs').ref, artifact.ref);
+});
+
+test('absence is checked at the exact commit, and a Git failure is never absence', () => {
+  const { root, head } = gateRepo('code', 'x');
+  assert.equal(resolveCommit(root, head).commit, head);
+  assert.equal(resolveCommit(root, head.slice(0, 7)).commit, head, 'a short commit resolves to its full object ID');
+  assert.equal(resolveCommit(root, '0'.repeat(40)).ok, false);
+  assert.equal(resolveCommit(root, 'not-a-commit').ok, false);
+  assert.deepEqual(absentAt(root, head, 'src/a.txt'), { ok: true, absent: false });
+  assert.deepEqual(absentAt(root, head, 'src/blob.bin'), { ok: true, absent: false }, 'a binary file is present, not absent');
+  assert.deepEqual(absentAt(root, head, 'src/missing.mjs'), { ok: true, absent: true });
+  assert.equal(absentAt(root, 'not-a-commit', 'src/a.txt').ok, false, 'a Git failure is a cause, never absence');
+});
+
 // --- the gate step -------------------------------------------------------------------------------
 
 test('the gate turns a clean Jev answer into a proposal the agent checks accept', () => {
@@ -218,6 +255,95 @@ test('a code finding that names no file at its head falls back without calling J
   assert.equal(res.stdout, 'agent\n');
   assert.match(res.route.cause, /^code finding F1 names no file at its head$/);
   assert.equal(res.route.requests, 0);
+});
+
+test('a missing file in a command span becomes citable absence evidence that passes the proposal checks', () => {
+  const text = 'The driver is missing: `node src/trial.mjs --candidate /tmp/candidate --scenarios all` exits 1 with `MODULE_NOT_FOUND`.';
+  const { root, head, dir } = gateRepo('code', text);
+  const ref = absenceRef(head, 'src/trial.mjs');
+  const answer = answerFile({ decisions: {
+    d0: { status: 'selected', value: 'accepted', probability: 0.9, margin: 0.5 },
+    c0: { status: 'selected', value: ref },
+  } });
+  const res = gateRun(root, dir, { HB_JEV_STUB_ANSWER: answer });
+  assert.equal(res.stdout, 'jev\n');
+  const record = `${JSON.stringify({ commit: head, path: 'src/trial.mjs', absent: true })}\n`;
+  assert.equal(fs.readFileSync(path.join(dir, ref), 'utf8'), record);
+  const request = JSON.parse(fs.readFileSync(path.join(dir, 'jev/request.json'), 'utf8'));
+  assert.ok(Object.keys(request.questions.c0.criteria).includes(ref), 'the artifact is a citation candidate');
+  assert.deepEqual(request.state.evidence.find((e) => e.ref === ref), { ref, text: record }, 'the artifact text is sent to Jev');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'jev/output.json'), 'utf8')).findings[0].evidence, [ref]);
+});
+
+test('a Markdown link label names the absent file, never its destination', () => {
+  const { root, head, dir } = gateRepo('code', '[src/trial.mjs:27](/home/someone/src/trial.mjs:27) still exits');
+  gateRun(root, dir);
+  const ref = absenceRef(head, 'src/trial.mjs');
+  const request = JSON.parse(fs.readFileSync(path.join(dir, 'jev/request.json'), 'utf8'));
+  assert.ok(Object.keys(request.questions.c0.criteria).includes(ref));
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, ref), 'utf8')), { commit: head, path: 'src/trial.mjs', absent: true });
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'evidence/absence')).sort(), [ref.slice('evidence/absence/'.length)]);
+});
+
+test('a finding naming a present and an absent file supplies both kinds of evidence', () => {
+  const { root, head, dir } = gateRepo('code', '`src/a.txt` is right but `src/trial.mjs` is missing');
+  gateRun(root, dir);
+  const request = JSON.parse(fs.readFileSync(path.join(dir, 'jev/request.json'), 'utf8'));
+  const labels = Object.keys(request.questions.c0.criteria);
+  assert.ok(labels.includes(`${head}:src/a.txt`));
+  assert.ok(labels.includes(absenceRef(head, 'src/trial.mjs')));
+  assert.ok(request.state.evidence.some((e) => e.ref === `${head}:src/a.txt` && e.text === 'a\n'));
+  assert.ok(request.state.evidence.some((e) => e.ref === absenceRef(head, 'src/trial.mjs')));
+});
+
+test('distinct commit/path pairs get distinct artifacts and a repeated pair shares one', () => {
+  const { root, head, dir } = gateRepoWith([
+    { text: '`src/one.mjs` is missing' },
+    { text: '`src/one.mjs` is missing again' },
+    { text: '`src/one.mjs` is missing once more' },
+  ], 'code');
+  fs.writeFileSync(path.join(root, 'later.txt'), 'x\n');
+  git(root, 'add', 'later.txt');
+  git(root, 'commit', '-qm', 'later');
+  const later = git(root, 'rev-parse', 'HEAD');
+  const selection = JSON.parse(fs.readFileSync(path.join(dir, 'selection.json'), 'utf8'));
+  selection.findings[1].head = later;
+  fs.writeFileSync(path.join(dir, 'selection.json'), JSON.stringify(selection));
+  const [same, other] = [absenceRef(head, 'src/one.mjs'), absenceRef(later, 'src/one.mjs')];
+  assert.notEqual(same, other);
+  const answer = answerFile({ decisions: {
+    d0: { status: 'selected', value: 'accepted', probability: 0.9, margin: 0.5 }, c0: { status: 'selected', value: same },
+    d1: { status: 'selected', value: 'rejected', probability: 0.9, margin: 0.5 }, c1: { status: 'selected', value: other },
+    d2: { status: 'selected', value: 'deferred', probability: 0.9, margin: 0.5 }, c2: { status: 'selected', value: same },
+  } });
+  const res = gateRun(root, dir, { HB_JEV_STUB_ANSWER: answer });
+  assert.equal(res.stdout, 'jev\n');
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'evidence/absence')).sort(),
+    [same, other].map((r) => r.slice('evidence/absence/'.length)).sort());
+  const request = JSON.parse(fs.readFileSync(path.join(dir, 'jev/request.json'), 'utf8'));
+  assert.deepEqual([0, 1, 2].map((i) => Object.keys(request.questions[`c${i}`].criteria).includes(same)), [true, false, true]);
+  assert.ok(Object.keys(request.questions.c1.criteria).includes(other));
+  const proposal = JSON.parse(fs.readFileSync(path.join(dir, 'jev/output.json'), 'utf8'));
+  assert.deepEqual(proposal.findings.map((f) => f.evidence), [[same], [other], [same]]);
+});
+
+test('unsafe and ambiguous tokens are never turned into absence evidence', () => {
+  const unsafe = ['/etc/passwd.mjs', '../src/x.mjs', 'src/./x.mjs', 'src//x.mjs', 'src\\x.mjs', 'src/*.mjs', 'https://example.com/src/x.mjs', 'www.example.com/src/x.mjs', 'src/dir/', 'src/Makefile', 'src/x.', 'C:/src/x.mjs', 'README.md'];
+  const { root, dir } = gateRepo('code', unsafe.map((t) => `\`${t}\``).join(' '));
+  const res = gateRun(root, dir, { HB_JEV_LAUNCHER: path.join(TEST_TMP, 'absent-launcher.mjs') });
+  assert.equal(res.stdout, 'agent\n');
+  assert.match(res.route.cause, /^code finding F1 names no file at its head$/);
+  assert.equal(res.route.requests, 0);
+  assert.ok(!fs.existsSync(path.join(dir, 'evidence/absence')));
+});
+
+test('a binary file at the head is present, never verified absence', () => {
+  const { root, dir } = gateRepo('code', '`src/blob.bin` cannot be read');
+  const res = gateRun(root, dir, { HB_JEV_LAUNCHER: path.join(TEST_TMP, 'absent-launcher.mjs') });
+  assert.equal(res.stdout, 'agent\n');
+  assert.match(res.route.cause, /^code finding F1 names no file at its head$/);
+  assert.equal(res.route.requests, 0);
+  assert.ok(!fs.existsSync(path.join(dir, 'evidence/absence')));
 });
 
 test('a finding whose request alone is over 96,000 characters falls back before calling Jev', () => {
@@ -406,6 +532,28 @@ test('jev-check asks about the code findings from IMPLEMENTING on', () => {
   assert.equal(res.status, 0, res.stderr);
   const data = JSON.parse(res.stdout);
   assert.equal(data.decisions[0].finding, 'R1');
+});
+
+test('an unavailable reviewed head routes the whole run to the agent after load, before any Jev call', () => {
+  const p = withMarker(fixtures.at('REVIEW'));
+  const status = task(p.project, ['status', 'DH-1', '--json', '--no-fetch']);
+  const head = '0'.repeat(40);
+  task(p.project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'r.json', { base: status.batchBaseline, head, findings: [{ id: 'R1', severity: 'should', text: '`src/trial.mjs` is missing' }] })], { as: 'claude:reviewer' });
+  const art = fs.mkdtempSync(path.join(TEST_TMP, 'jev-load-'));
+  fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: 'run-1' }));
+  const env = { ...process.env, ...standIn() };
+  const gate = (args) => spawnSync(process.execPath, [GATE, ...args], { cwd: p.project, encoding: 'utf8', env, windowsHide: true });
+  const load = gate(['load-findings', art, 'DH-1', 'code']);
+  assert.equal(load.status, 0, load.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(art, 'selection.json'), 'utf8')).findings[0].head, head);
+  const res = gate(['jev-adjudicate', art]);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout, 'agent\n');
+  const route = JSON.parse(fs.readFileSync(path.join(art, 'jev/route.json'), 'utf8'));
+  assert.match(route.cause, /^code finding R1: reviewed head 0{40} is not available$/);
+  assert.equal(route.requests, 0);
+  assert.deepEqual(callsLogged(env), []);
+  assert.ok(!fs.existsSync(path.join(art, 'evidence/absence')));
 });
 
 // --- hb run --check route line ------------------------------------------------------------------

@@ -1377,32 +1377,12 @@ const commands = {
   accept(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
-    const expected = { version: opts.expectVersion, verify: opts.expectVerify, integrated: opts.expectIntegrated };
-    const bound = expected.version !== undefined || expected.verify !== undefined || expected.integrated !== undefined;
-    if (bound && (!expected.version || !expected.verify)) throw new Error('a bound accept needs --expect-version and --expect-verify; --expect-integrated is optional');
-    if (expected.integrated !== undefined && !/^[0-9a-f]{40}$/.test(expected.integrated)) throw new Error('--expect-integrated must be a full 40-character commit id');
     write(opts, actor, (model) => {
       task(model, id);
-      const t = model.tasks.get(id);
-      const globals = model.receipts.get('*') ?? [];
       const { valid } = countedReceipts(model, id);
       const verify = valid.filter((r) => r.type === 'verify').at(-1);
       if (!verify) throw new Error(`${id} has no verify receipt to accept`);
-      // A bound decision names the task version and verify it assessed. Every check reads the base of this write
-      // attempt, so a retry after another clone advanced the ledger refuses instead of deciding on unseen evidence.
-      if (bound) {
-        if (model.derived(id).condition === 'PAUSED') throw new Error(`${id} is paused; an owner decision counts only after the task is resumed`);
-        if (t.version !== expected.version) throw new Error(`${id} is at version ${t.version}, not the expected ${expected.version}; read the current task and decide again`);
-        if (verify.file !== expected.verify) throw new Error(`the verify to accept is ${verify.file}, not the expected ${expected.verify}; read the current evidence and decide again`);
-        if (expected.integrated !== undefined && verify.integrated !== expected.integrated) throw new Error(`the integrated result is ${verify.integrated}, not the expected ${expected.integrated}; read the current evidence and decide again`);
-        if (actor.id !== t.meta.owner && !delegated([...globals, ...valid], 'owner', actor, t)) throw new Error(`${actor.id} may not decide ${id}; only the owner (${t.meta.owner}) or a delegate it recorded may`);
-        const scope = opts.scope ?? 'as reviewed';
-        const residuals = opts.residuals ?? 'none';
-        // A retry of the same decision after its own write finds it and writes nothing twice.
-        if (valid.some((r) => r.type === 'owner-decision' && r.outcome === 'accept' && r.actor.id === actor.id && r.verify === expected.verify
-          && r.taskVersion === expected.version && r.channel === opts.channel && (r.scope ?? 'as reviewed') === scope && (r.residuals ?? 'none') === residuals)) return null;
-      }
-      return { message: `Owner accepts ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, taskVersion: t.version, channel: opts.channel, scope: opts.scope ?? 'as reviewed', residuals: opts.residuals ?? 'none' }, actor, 'owner')] };
+      return { message: `Owner accepts ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, taskVersion: model.tasks.get(id).version, channel: opts.channel, scope: opts.scope ?? 'as reviewed', residuals: opts.residuals ?? 'none' }, actor, 'owner')] };
     });
     commands.status({ ...opts, _: [id], noFetch: true });
   },
@@ -1862,9 +1842,7 @@ const HELP = `usage: task.mjs <command> [args]
   next --parallel <n>                  propose up to n tasks to run at once (read only, needs no actor)
   set parallel.max|parallel.exclusive|integration <value>
                                        backlog-wide settings including integration in the ledger's hb.json (a person only)
-  accept <id> --channel C [--expect-version V --expect-verify FILE [--expect-integrated SHA]]
-                                       accept; the bound form refuses if the task, verify or integrated result moved
-  reject <id> --to STAGE --reason R --channel C
+  accept <id> --channel C | reject <id> --to STAGE --reason R --channel C
   backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit
   pause <id> --reason R | resume <id> --channel C | scope-change <id> --reason R [--regrill]
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R

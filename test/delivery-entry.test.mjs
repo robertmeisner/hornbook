@@ -2,9 +2,11 @@ import { test } from 'node:test';
 import { fork, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { deliveryLines, writeDeliveryLine } from '../src/archon.mjs';
+import * as sourceApi from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 
@@ -600,4 +602,42 @@ test('a later resolved receipt allows a safe retry', async () => {
   });
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'acceptance-required');
   assert.deepEqual(f.calls, ['harness-task', 'harness-integrate']);
+});
+
+test('checking an interrupted bound source recovers only from fully corroborated intent', () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'recover-source-'));
+  const art = path.join(project, 'artifacts');
+  fs.mkdirSync(path.join(project, '.harness')); fs.mkdirSync(art);
+  const task = 'DH-1', actor = 'codex:worker', version = 'a'.repeat(64), baseline = 'b'.repeat(40);
+  const branch = 'hb/harness-task-987', message = 'Backlog task DH-1 (version ' + version.slice(0, 12) + '): work';
+  const intent = { task, branch, actor, version, baseline, claimBaseline: baseline, release: 'rel-1', messageHash: createHash('sha256').update(message).digest('hex') };
+  writeDeliveryLine(project, { workflow: 'harness-task', deliveryLaunch: intent });
+  fs.writeFileSync(path.join(art, 'task-context.json'), JSON.stringify({ id: task, version, derived: { version } }));
+  const record = { run: 'run-1', workflow: 'harness-task', artifacts: art, baseline,
+    provenance: { run: 'run-1', workflow: 'harness-task', task: message, branch, baseline, claimBaseline: baseline, release: 'rel-1', criteriaSnapshot: { id: task, version: version.slice(0, 12) } } };
+  const status = { version, claim: { actor: { id: actor }, baseline } };
+  const listing = () => ({ total: 1, runs: [{ id: 'run-1', workflow_name: 'harness-task', user_message: message }] });
+  assert.equal(sourceApi.recoverSourceIntent(project, record, actor, message, status, listing), true);
+  assert.deepEqual(deliveryLines(project, task).map((r) => r.run), ['run-1']);
+});
+
+test('source recovery refuses ambiguous or mismatched evidence without writing proof', () => {
+  for (const mismatch of ['actor', 'message', 'baseline', 'release', 'version', 'context', 'multiple', 'partial']) {
+    const project = fs.mkdtempSync(path.join(TEST_TMP, 'recover-source-'));
+    const art = path.join(project, 'artifacts');
+    fs.mkdirSync(path.join(project, '.harness')); fs.mkdirSync(art);
+    const task = 'DH-1', actor = 'codex:worker', version = 'a'.repeat(64), baseline = 'b'.repeat(40);
+    const branch = 'hb/harness-task-987', message = 'Backlog task DH-1 (version ' + version.slice(0, 12) + '): work';
+    const intent = { task, branch, actor, version, baseline, claimBaseline: baseline, release: 'rel-1', messageHash: createHash('sha256').update(message).digest('hex') };
+    writeDeliveryLine(project, { workflow: 'harness-task', deliveryLaunch: intent });
+    fs.writeFileSync(path.join(art, 'task-context.json'), JSON.stringify({ id: task, version: mismatch === 'context' ? 'bad' : version, derived: { version } }));
+    const record = { run: 'run-1', workflow: 'harness-task', artifacts: art, baseline: mismatch === 'baseline' ? 'c'.repeat(40) : baseline,
+      provenance: { run: 'run-1', workflow: 'harness-task', task: message, branch, baseline, claimBaseline: baseline, release: mismatch === 'release' ? 'other' : 'rel-1', criteriaSnapshot: { id: task, version: version.slice(0, 12) } } };
+    const status = { version: mismatch === 'version' ? 'bad' : version, claim: { actor: { id: actor }, baseline } };
+    const rows = [{ id: 'run-1', workflow_name: 'harness-task', user_message: mismatch === 'message' ? 'other' : message }];
+    if (mismatch === 'multiple') rows.push({ ...rows[0], id: 'run-2' });
+    const listing = () => ({ total: rows.length + (mismatch === 'partial' ? 1 : 0), runs: rows });
+    assert.equal(sourceApi.recoverSourceIntent(project, record, mismatch === 'actor' ? 'codex:other' : actor, message, status, listing), false, mismatch);
+    assert.equal(deliveryLines(project, task)[0].run, undefined, mismatch);
+  }
 });

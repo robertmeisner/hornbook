@@ -102,7 +102,7 @@ export async function deliver(project, id, actor, {
     let source = null;
     if (state.status.stage === 'IMPLEMENTING') {
       const attempt = sourceAttempt();
-      if (attempt?.unknown) return stop(`source run ${attempt.unknown.join(', ')} has no host launch proof or ledger receipt; inspect with hb run --check <run-id> --as ${actor} and the original artifacts, then resolve the missing proof before another launch`, state, { runs: attempt.unknown });
+      if (attempt?.unknown) return stop(`unresolved source attempt ${attempt.unknown.join(', ')}; inspect .harness/runs.jsonl, .harness/last-run-*.log and hb ui for the actual run. If an actual run ID is found, run hb run --check <actual-run-id> --as ${actor}; mismatched or missing evidence remains blocked. If no run ID can be established, keep the task paused and ask the coordinator to inspect the original host and Archon records before any retry`, state, { runs: attempt.unknown });
       if (attempt?.ambiguous) return stop(`more than one source run could belong to ${id}: ${attempt.ambiguous.join(', ')}; finish each with hb run --check <run-id> --as ${actor}, then run hb deliver ${id} again`, state, { runs: attempt.ambiguous });
       if (attempt) source = await resumeRun(attempt.run, 'source run');
       else source = await launch(project, 'harness-task', '', { task: id, actor });

@@ -144,7 +144,7 @@ export async function deliver(project, id, actor, {
     if (state.status.stage === 'VERIFY' && state.status.fastLane && !state.status.fastLane.eligible) {
       const reason = state.status.fastLane.reason ?? 'diff attestation missing or stale';
       if (reason === 'diff attestation missing or stale') return { outcome: 'attestation-required', task: id, source, status: state.status, reason,
-        nextAction: `Inspect the diff and follow the attestation instructions from hb task fast-lane-diff ${id}; then run hb deliver ${id} --as ${actor} again.` };
+        nextAction: `Inspect the diff and follow the attestation instructions from hb task fast-lane-diff ${id}; then run hb deliver ${id} --as ${actor} again. If ineligible or uncertain, use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for the full route.` };
       return stop(`${reason}; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for the full route`, state, { source });
     }
     if (source) {

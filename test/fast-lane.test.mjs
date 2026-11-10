@@ -14,7 +14,7 @@ test('fast lane requires explicit valid settings and defaults to conservative li
 });
 
 import fs from 'node:fs';
-import { fixtures, task, taskPath, refine, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { fixtures, task, taskPath, refine, tmp, writeJsonFile, commitOnTaskBranch, git } from './backlog-helpers.mjs';
 
 test('a person can configure the lane and invalid limits are refused', () => {
   const { project } = fixtures.tasks(1);
@@ -120,4 +120,30 @@ test('lane selection cannot reopen work awaiting owner acceptance', () => {
   const { project } = fixtures.at('ACCEPTANCE');
   task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
   assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord', fail: true }), /owner acceptance/);
+});
+
+test('a small change moves through the selected lane to explicit owner acceptance', () => {
+  const { project } = fixtures.tasks(1);
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
+  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  const head = commitOnTaskBranch(project, 'DH-1', 'docs/change.md');
+  task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
+  const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
+  const before = task(project, ['show', 'DH-1', '--json']).derived;
+  assert.equal(before.fastLane.eligible, false);
+  const diff = task(project, ['fast-lane-diff', 'DH-1', '--json']);
+  task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', diff.digest], { as: 'claude:coord' });
+  assert.equal(task(project, ['show', 'DH-1', '--json']).derived.fastLane.eligible, true);
+  git(project, 'checkout', '-q', 'main');
+  git(project, 'merge', '-q', '--squash', 'origin/hb/task/DH-1');
+  git(project, 'commit', '-qm', 'integrate small change');
+  git(project, 'push', '-q', 'origin', 'main');
+  const integrated = git(project, 'rev-parse', 'HEAD');
+  task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(tmp(), 'verify.json', { integrated, integration: 'main', range: { base, head: integrated }, reviewedHead: head, checks: [{ name: 'test', exitCode: 0 }] })], { as: 'claude:coord' });
+  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
+  task(project, ['accept', 'DH-1', '--channel', 'accepted'], { as: 'human:robert' });
+  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'DONE');
 });

@@ -1300,7 +1300,7 @@ const commands = {
       const d = model.derived(id);
       if (d.stage !== 'VERIFY' || !d.reviewedHead || d.reviewedHead !== d.inputs.taskBranch) throw refuse('the current task head needs independent review before diff attestation');
       const result = fastLaneDiff(call.project, d.batchBaseline, d.reviewedHead, fastLaneSettings(model.hb));
-      if (result.reason) throw refuse(`${result.reason}; use hb deliver ${id} for the full route`);
+      if (result.reason) throw refuse(`${result.reason}; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} for the full route`);
       return { t, valid, selection, d, result };
     };
     if (opts.attest === undefined && opts.digest === undefined) {

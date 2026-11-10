@@ -772,5 +772,6 @@ test('a reviewed fast lane hands off to diff inspection before integration', asy
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'attestation-required');
   assert.match(result.nextAction, /hb task fast-lane-diff DH-1/);
+  assert.match(result.nextAction, /hb task fast-lane DH-1 --full/);
   assert.deepEqual(f.calls, ['harness-task']);
 });

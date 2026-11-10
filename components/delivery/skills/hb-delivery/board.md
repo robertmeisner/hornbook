@@ -9,11 +9,14 @@ The board shows each task's id, title, the `status` copy, labels, milestone, pri
 Run these from the project root, in a shell that can reach the project's remote.
 
 ```bash
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/hb-backlog-board-XXXXXX")"
-echo "scratch: $scratch"
-mkdir -p "$scratch/backlog"
-git fetch origin "+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog"
-git archive origin/hb/backlog tasks config.yml | tar -x -C "$scratch/backlog"
+if scratch="$(mktemp -d "${TMPDIR:-/tmp}/hb-backlog-board-XXXXXX")" && [ -n "$scratch" ] &&
+   mkdir -p "$scratch/backlog" &&
+   git fetch origin "+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog" &&
+   (set -o pipefail; git archive origin/hb/backlog tasks config.yml | tar -x -C "$scratch/backlog"); then
+  echo "scratch: $scratch"
+else
+  echo "Could not create the scratch board snapshot; do not start the board." >&2
+fi
 ```
 
 The scratch folder now holds `backlog/config.yml` and `backlog/tasks/`, and nothing else. Serve it, from that folder, in the foreground of its own terminal:
@@ -27,17 +30,9 @@ Open <http://127.0.0.1:6420>. The first run downloads Backlog.md 1.55.3 into npm
 
 ### Refresh the copy
 
-The board reads the copy, so it only shows the ledger as of the last extraction. To bring it up to date, keep the server running and, in another terminal, replace the copy and reload the page:
+The board shows the ledger as of its last extraction. To refresh, press Ctrl+C in the server's terminal, return to the project root and repeat the Linux snapshot commands above. They create a new scratch folder and fetch the current ledger into it. Start the server in that new folder and reload the page.
 
-```bash
-scratch=<the path printed above>
-git fetch origin "+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog"
-rm -rf "$scratch/backlog"
-mkdir -p "$scratch/backlog"
-git archive origin/hb/backlog tasks config.yml | tar -x -C "$scratch/backlog"
-```
-
-Replacing the whole folder is what makes a task deleted from the ledger disappear; extracting over the old copy would leave it behind. Reload the page after the extraction. If a removed or changed task still shows, stop the server and start it again from the same folder. `rm -rf` removes only the scratch copy that this route created; never point it at the project or its `backlog/` checkout.
+A fresh folder contains no stale task from the previous snapshot, so a task removed from the ledger disappears. The earlier scratch folder is left in place; do not extract over it or remove an unidentified folder. If snapshot creation or extraction fails, do not start the board.
 
 ### Export and search
 
@@ -54,28 +49,25 @@ npx -y -p backlog.md@1.55.3 backlog task view APP-1
 
 ### Stop it
 
-Press Ctrl+C in the terminal running the server. It prints `Server stopped` and the port closes. If you started it in the background, end only the process you started, by the pid you recorded:
-
-```bash
-kill <pid>
-```
-
-Check that the port is free and that no server process of yours remains. If you cannot identify the process, leave it and report it; never end a process you did not start.
+Press Ctrl+C in the terminal running the server. It prints `Server stopped` and the port closes. Check that the port is free and that no server process of yours remains. If you started it in the background, stop only the process you started when its recorded PID and identity can be verified. If you cannot verify it, leave it and report it; never end a process you did not start.
 
 ## Windows Git Bash
 
 The same route works in Git Bash, with the same commands. Node and Git for Windows provide `npx` and `tar`, and the Backlog.md package installs and runs its Windows binary (`backlog.md-windows-x64/backlog.exe` or the arm64 build) through `npx`; Git Bash paths work as arguments to both. Use a scratch folder under the Windows temp folder, for example:
 
 ```bash
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/hb-backlog-board-XXXXXX")"
-mkdir -p "$scratch/backlog"
-git fetch origin "+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog"
-git archive origin/hb/backlog tasks config.yml | tar -x -C "$scratch/backlog"
-cd "$scratch"
-npx -y -p backlog.md@1.55.3 backlog browser --port 6420 --no-open
+if scratch="$(mktemp -d "${TMPDIR:-/tmp}/hb-backlog-board-XXXXXX")" && [ -n "$scratch" ] &&
+   mkdir -p "$scratch/backlog" &&
+   git fetch origin "+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog" &&
+   (set -o pipefail; git archive origin/hb/backlog tasks config.yml | tar -x -C "$scratch/backlog"); then
+  echo "scratch: $scratch"
+  cd "$scratch" && npx -y -p backlog.md@1.55.3 backlog browser --port 6420 --no-open
+else
+  echo "Could not create the scratch board snapshot; do not start the board." >&2
+fi
 ```
 
-Refresh, export and search are the same commands as on Linux. Stop the server with Ctrl+C in its window. If you started it in the background, end the process you started and its children in Git Bash with `taskkill //PID <pid> //T //F` (the doubled slashes stop Git Bash rewriting the option), then check that the port is free.
+For refresh, stop the server with Ctrl+C, return to the project root and repeat the Windows Git Bash commands above; they start the board from a fresh snapshot. Export and search are the same commands as on Linux. If a background process cannot be identified as one you started, leave it and report it; never end an unknown process or process tree.
 
 ## Limits
 

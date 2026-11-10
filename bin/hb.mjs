@@ -364,7 +364,7 @@ const commands = {
           : delivery?.outcome === 'refused' ? `Inspect the delivery refusal and retry: ${check}`
             : r.proposal ? `Inspect the proposal and confirm it: ${check} --digest ${r.proposal.digest}`
               : r.verdict === 'passed' ? null : `Inspect the run evidence, then check again: ${check}`;
-      const summary = { run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates,
+      const summary = { run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, failedChecks: r.failedChecks, gates: r.gates,
         ...(r.tokens && { tokens: { total: r.tokens.total, run: r.tokens.run } }),
         ...(r.spend !== undefined && { spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens } }),
         stopped: r.stopped, recorded: r.recorded, retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
@@ -393,7 +393,7 @@ const commands = {
       return;
     }
     const summary = {
-      run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: { total: r.tokens.total, run: r.tokens.run },
+      run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, failedChecks: r.failedChecks, gates: r.gates, tokens: { total: r.tokens.total, run: r.tokens.run },
       spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens }, stopped: r.stopped, recorded: r.recorded,
       // What the run's retrospective found and filed; it never changes the exit code.
       retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,

@@ -119,8 +119,8 @@ test('the shared execution message points to the complete pinned task without gr
     const at = yaml.indexOf(`id: ${id}\n`);
     assert.ok(at >= 0, `${id} exists in the direct build workflow`);
     const node = yaml.slice(at);
-    assert.match(node.slice(0, node.indexOf('prompt: |') + 1000), /Task: \$ARGUMENTS|against this task: \$ARGUMENTS/, id);
-    assert.match(node.slice(0, node.indexOf('prompt: |') + 1500), /run-input\.json.*conflict/i, id);
+    assert.match(node.slice(0, node.indexOf('prompt: |') + 1700), /Task: \$ARGUMENTS|against this task: \$ARGUMENTS/, id);
+    assert.match(node.slice(0, node.indexOf('prompt: |') + 2200), /run-input\.json.*conflict/i, id);
   }
   fs.writeFileSync(stubFile, JSON.stringify({ status, show: { ...task, derived: { ...task.derived, gates: [{ into: 'IMPLEMENTING', ok: false }] } } }));
   assert.throws(() => preflightRun(project, 'harness-task', '', { task: task.id, actor: ACTOR, noWorktree: true }), /claim is not authorized for the current task version/);

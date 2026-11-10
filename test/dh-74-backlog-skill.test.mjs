@@ -71,11 +71,14 @@ test('AC1: both hosts ship hb-delivery with every reference unchanged', async ()
       assert.equal(shipped, read(`components/delivery/skills/hb-delivery/${name}`), `${surface}/${name}`);
     }
   }
-  // The generated guide and the project-neutral installed board reference share the release's skills directory.
-  const installedGuide = path.join(built.dir, 'skills/hb-guide/guide.md');
-  const guideBoard = path.resolve(path.dirname(installedGuide), '../hb-delivery/board.md');
-  assert.ok(existsSync(installedGuide));
-  assert.equal(readFileSync(guideBoard, 'utf8'), read(BOARD));
+  const guide = read('docs/guide.md');
+  for (const [projectPath, releasePath] of [
+    ['.agents/skills/hb-delivery/board.md', 'skills/hb-delivery/board.md'],
+    ['.claude/skills/hb-delivery/skills/hb-delivery/board.md', 'claude/hb-delivery/skills/hb-delivery/board.md'],
+  ]) {
+    assert.ok(guide.includes(projectPath), `guide documents ${projectPath}`);
+    assert.equal(readFileSync(path.join(built.dir, releasePath), 'utf8'), read(BOARD));
+  }
   for (const surface of ['claude', 'skills']) {
     for (const entry of readdirSync(path.join(built.dir, surface), { withFileTypes: true })) {
       if (entry.isDirectory()) assert.doesNotMatch(entry.name, /backlog|board/i, `${surface} ships one backlog skill`);
@@ -256,5 +259,6 @@ test('AC4: README and guide point to the usable scratch board route', () => {
   assert.ok(sourceLink, 'source guide links the canonical board reference');
   assert.equal(path.resolve(repo, 'docs', sourceLink), path.resolve(repo, BOARD));
   assert.ok(existsSync(path.resolve(repo, 'docs', sourceLink)));
-  assert.ok(section.includes('../hb-delivery/board.md'), 'installed guide points to the sibling installed reference');
+  assert.ok(section.includes('.agents/skills/hb-delivery/board.md'));
+  assert.ok(section.includes('.claude/skills/hb-delivery/skills/hb-delivery/board.md'));
 });

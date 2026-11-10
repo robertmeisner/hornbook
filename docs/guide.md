@@ -414,7 +414,7 @@ A task too big for one run is split into smaller ones. Each piece names the orig
 
 ### Viewing the backlog on a scratch board
 
-Backlog.md 1.55.3 can render a disposable copy of the ledger as a browser board, never the project's `backlog/` checkout. For the complete Linux and Windows Git Bash steps, including creating a fresh snapshot from the project root, starting the foreground server, refreshing, export and search, use the hb-delivery [board reference](../components/delivery/skills/hb-delivery/board.md) in the source checkout. In an installed release, the same reference is `../hb-delivery/board.md` relative to the installed hb-guide's `guide.md`; use the hb-delivery skill's installed `board.md` on the configured agent surface.
+Backlog.md 1.55.3 can render a disposable copy of the ledger as a browser board, never the project's `backlog/` checkout. For the complete Linux and Windows Git Bash steps, including creating a fresh snapshot from the project root, starting the foreground server, refreshing, export and search, use the hb-delivery [board reference](../components/delivery/skills/hb-delivery/board.md) in the source checkout. In an installed project, the reference is `.agents/skills/hb-delivery/board.md` for Codex and `.claude/skills/hb-delivery/skills/hb-delivery/board.md` for Claude; paths are relative to the project root. Alternatively, open the installed hb-delivery skill and follow its link to `board.md`.
 
 The route uses `npx -y -p backlog.md@1.55.3 backlog browser` without installing the package in the project or globally. Stop the foreground server with Ctrl+C; if an unidentified background process remains, leave it and report it. Never use the board or its MCP server to change ledger tasks: edit through `hb task save`.
 

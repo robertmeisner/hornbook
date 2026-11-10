@@ -16,9 +16,15 @@ nodes:
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs load-task "$ARTIFACTS_DIR" "$ARGUMENTS"
 
+  - id: baseline-check # hb:gate
+    depends_on: [load]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs groom-baseline "$ARTIFACTS_DIR"
+
   # Draft, grill and synthesize until no material finding remains; hb build unrolls the rounds and the limit fails the run.
   - id: refine-cycle
-    depends_on: [load]
+    depends_on: [baseline-check]
     hb_rounds:
       max: 3
       until_bash: node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
@@ -112,6 +118,7 @@ nodes:
 
             If $ARTIFACTS_DIR/synthesis.json does not exist, this is the first round: find what an implementer would have to guess, such as ownership, paths, dependencies, permissions, risky interactions and missing checks. Search for affected tests and documentation; a missing meaningful check is a should finding, not a filename absent from the advisory path list.
             If it exists, this is a recheck: for each blocker or should finding in it, decide whether the new proposal resolves it, and report only the unresolved ones, keeping their original id and severity. Add a new finding only if it is a blocker.
+            Test mechanical criteria against the baseline commit in $ARTIFACTS_DIR/groom-baseline/results.json. Distinguish an expected pre-change failure from a contradicted prerequisite or invariant, and flag already-passing work as potentially delivered. For each observation give the criterion, command or file and line, and result; identify untestable criteria without inventing evidence. Use read-only inspection of that commit.
             Compare criteria with integration-branch code and tests; cite conflicts and identify intentional changes to existing behavior. Estimate proposed test states, operations and runtime against enabled limits in .archon/workflows/harness/.shared/test-budget.json; missing or disabled limits impose no numeric threshold. Flag unbounded or impractical exponential workloads with evidence. Apply the size budget and split rules. Never report a question the proposal already lists as an owner question. Give new findings an id starting with R. Do not edit anything.
 
         - id: save-grills
@@ -170,3 +177,4 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
+      node .archon/workflows/harness/.shared/gate.mjs groom-baseline-report "$ARTIFACTS_DIR"

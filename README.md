@@ -16,6 +16,14 @@ Building a candidate or editing a component never changes the active harness. On
 
 New here? Start with the [guide](docs/guide.md). Design: [docs/decision-record.md](docs/decision-record.md). What works and what is blocked: [docs/capabilities.md](docs/capabilities.md). Working on this repository's tests: [docs/testing.md](docs/testing.md). Its `npm test` runs only the files named `*.test.mjs` under `test/`; helpers and fixtures may live there too, and each test may run for at most 40 minutes. Its `npm test` fails on detected leaked test processes, naming the responsible file; [process cleanup and guard limits](docs/testing.md#leaked-test-processes) describes the coverage. It also shares the cores among the test runs going at once: each run prints a `# hb-test-concurrency` record line with its cap and the number of runs going, and the gate records that line as `testConcurrency` in `checks.json`. [docs/testing.md](docs/testing.md#several-builds-at-once) explains the rule.
 
+## Fast lane for small changes
+
+A project may enable the optional fast lane with `hb task set fastLane '{"enabled":true}' --as human:<name>`. It defaults to at most two changed files and 200 added plus deleted lines; `maxFiles` and `maxLines` can set stricter positive limits. An absent or invalid setting disables the lane.
+
+Before claiming, the coordinator or PO inspects a task with a description, scope and one to three numbered acceptance criteria, each stating an observable result and how to check it, then records `hb task fast-lane <id> --attest observable --as <coordinator-or-po>`. The implementer cannot select or change the lane. The PO retains READY approval. Use `hb deliver <id> --as <coordinator> --admission "<instruction and capacity decision>"` and follow its next command through implementation, independent review and checks. Before integration, `hb task fast-lane-diff <id>` prints the exact diff and attestation command: inspect its contents and attest only if every change is UI, documentation or tests and none affects schema, authentication, contracts or safety. The attestation is bound to that diff. Integration verifies the candidate and owner acceptance remains explicit.
+
+A blocker, failed check, changed revision, excessive or unreadable diff, or uncertain eligibility requires the full route: `hb task fast-lane <id> --full --as <coordinator-or-po>`, then `hb deliver <id> --as <coordinator>` for repair, independent re-review and fresh checks. Should and nit findings go to adjudication. Tasks without a valid selection use the full route.
+
 ## Requirements
 
 Node 22+, Git and Git Bash on Windows. The programs Hornbook starts run without a command window on Windows. Agent CLIs are optional per surface: Claude Code, Codex. Archon and RTK are pinned downloads handled by `hb apply`.

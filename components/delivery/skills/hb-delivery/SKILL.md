@@ -7,6 +7,14 @@ description: Deliver and manage work in a project that uses the Hornbook backlog
 
 The shared managed-delivery skill is the current default and takes precedence over conflicting older workflow text. These are its harness delivery rules: one authoritative backlog, a user-appointed PO and acceptance owner, actual independent review, verified integration, and explicit owner acceptance. They are implemented here with commands that record each step as a receipt on the project's `hb/backlog` branch. Nothing here grants spend, push to code branches, deployment, database or provider authority. The user's current scope and pauses always win.
 
+## Fast lane for small changes
+
+A project may enable the optional fast lane with `hb task set fastLane '{"enabled":true}' --as human:<name>`. It defaults to at most two changed files and 200 added plus deleted lines; `maxFiles` and `maxLines` can set stricter positive limits. An absent or invalid setting disables the lane.
+
+Before claiming, the coordinator or PO inspects a task with a description, scope and one to three numbered acceptance criteria, each stating an observable result and how to check it, then records `hb task fast-lane <id> --attest observable --as <coordinator-or-po>`. The implementer cannot select or change the lane. The PO retains READY approval. Use `hb deliver <id> --as <coordinator> --admission "<instruction and capacity decision>"` and follow its next command through implementation, independent review and checks. Before integration, `hb task fast-lane-diff <id>` prints the exact diff and attestation command: inspect its contents and attest only if every change is UI, documentation or tests and none affects schema, authentication, contracts or safety. The attestation is bound to that diff. Integration verifies the candidate and owner acceptance remains explicit.
+
+A blocker, failed check, changed revision, excessive or unreadable diff, or uncertain eligibility requires the full route: `hb task fast-lane <id> --full --as <coordinator-or-po>`, then `hb deliver <id> --as <coordinator>` for repair, independent re-review and fresh checks. Should and nit findings go to adjudication. Tasks without a valid selection use the full route.
+
 ## Use hb
 
 Work goes through hb and the installed workflows. A step is done by hand only in an emergency, when the harness cannot do it: a named refusal the task itself must fix, a missing workflow, or a provider or tool outage. Before hand work, record the block with `hb task lesson <text> --task <id>`.

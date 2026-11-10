@@ -4,6 +4,14 @@ Applies to builder 0.8.0.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
+## Fast lane for small changes
+
+A project may enable the optional fast lane with `hb task set fastLane '{"enabled":true}' --as human:<name>`. It defaults to at most two changed files and 200 added plus deleted lines; `maxFiles` and `maxLines` can set stricter positive limits. An absent or invalid setting disables the lane.
+
+Before claiming, the coordinator or PO inspects a task with a description, scope and one to three numbered acceptance criteria, each stating an observable result and how to check it, then records `hb task fast-lane <id> --attest observable --as <coordinator-or-po>`. The implementer cannot select or change the lane. The PO retains READY approval. Use `hb deliver <id> --as <coordinator> --admission "<instruction and capacity decision>"` and follow its next command through implementation, independent review and checks. Before integration, `hb task fast-lane-diff <id>` prints the exact diff and attestation command: inspect its contents and attest only if every change is UI, documentation or tests and none affects schema, authentication, contracts or safety. The attestation is bound to that diff. Integration verifies the candidate and owner acceptance remains explicit.
+
+A blocker, failed check, changed revision, excessive or unreadable diff, or uncertain eligibility requires the full route: `hb task fast-lane <id> --full --as <coordinator-or-po>`, then `hb deliver <id> --as <coordinator>` for repair, independent re-review and fresh checks. Should and nit findings go to adjudication. Tasks without a valid selection use the full route.
+
 ## In one paragraph
 
 Hornbook gives every project the same well-tested setup for AI coding agents, such as Claude Code and Codex. It installs agreed skills, rules and review workflows next to your own files without overwriting them. It keeps one shared task list that many agents can work on at once. Every change to the setup is a numbered release you can inspect, switch to, and undo.

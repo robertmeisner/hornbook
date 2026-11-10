@@ -251,7 +251,9 @@ export function verifyRun(project, runId, workflow, { surfaces = true } = {}) {
   let limit = null;
   if (workflow === 'harness-groom' && release) {
     const pinned = releasedGroomWorkflow(project, started.id);
-    const candidate = pinned && limitOutcome(detail.nodes ?? [], artifacts, { run: runId, status: detail.status, ...pinned });
+    const candidate = pinned && limitOutcome(detail.nodes ?? [], artifacts, {
+      run: runId, status: detail.status, cycle: pinned.cycle, limit: pinned.limit, expected: pinned.nodes,
+    });
     const verdict = limitVerdict(problems, candidate, candidate ? integrityProblems(provenance, detail) : []);
     if (verdict?.limit) { outcome = 'limit-reached'; limit = verdict.limit; }
     else if (verdict) problems.push(...verdict.problems);
@@ -1239,7 +1241,8 @@ export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expe
   const provenance = jsonOrNull(path.join(artifacts, 'provenance.json'));
   if (provenance?.run !== run) add('provenance.json does not name this run');
   const final = jsonOrNull(path.join(dir, String(last), 'synthesis.json'));
-  if (!(final?.findings ?? []).some((f) => f && (f.severity === 'blocker' || f.severity === 'should'))) add(`round ${last}'s synthesis has no blocker or should finding`);
+  const findings = Array.isArray(final?.findings) ? final.findings : [];
+  if (!findings.some((f) => f && (f.severity === 'blocker' || f.severity === 'should'))) add(`round ${last}'s synthesis has no blocker or should finding`);
   return { limit, problems };
 }
 

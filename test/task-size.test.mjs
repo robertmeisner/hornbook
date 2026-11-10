@@ -66,7 +66,7 @@ test('the harness-task run message includes the claim baseline, with and without
   for (const notes of ['coordinator says hi', '', undefined]) {
     const { message } = preflightRun(project, 'harness-task', notes, { task: STUB.id, actor: ACTOR, noWorktree: true });
     const expected = oldTaskMessage(STUB, status);
-    assert.ok(message.startsWith(`${expected}\n\nTask context: `), String(notes));
+    assert.ok(message.startsWith(`${expected}\nPrior task-branch merges (review walk): unavailable; comparison could not be read\n\nTask context: `), String(notes));
     assert.ok(message.endsWith(`\n\nClaim baseline: ${status.claim.baseline}`), String(notes));
     assert.deepEqual(JSON.parse(Buffer.from(message.match(/^Run input: (.+)$/m)[1], 'base64').toString()), notes ? [notes] : []);
   }

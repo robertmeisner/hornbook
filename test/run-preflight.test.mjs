@@ -417,3 +417,20 @@ test('correlation is included in the command line length guard', () => {
   try { assert.throws(() => prepareRun(project, 'harness-task', note, { task: ID, actor: ACTOR }), /24000-character/); }
   finally { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 });
+
+test('task context reports prior review-walk merges, none, and unreadable comparisons', () => {
+  const { project, a } = setup({ cut: 'b' });
+  const options = { task: ID, actor: ACTOR, noWorktree: true };
+  assert.match(preflightRun(project, 'harness-task', '', options).message, /Prior task-branch merges \(review walk\): none/);
+  git(project, 'checkout', '-q', '-b', 'task-fixture', a);
+  fs.writeFileSync(path.join(project, 'own.txt'), 'own\n');
+  commit(project, 'task work');
+  git(project, 'merge', '-q', '--no-ff', '-m', 'integrate', 'origin/main');
+  const merge = git(project, 'rev-parse', 'HEAD');
+  assert.ok(preflightRun(project, 'harness-task', '', options).message.includes(`Prior task-branch merges (review walk): ${merge}`));
+  const stubPath = path.join(project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(stubPath));
+  stub.show.derived.batchBaseline = '0'.repeat(40);
+  fs.writeFileSync(stubPath, JSON.stringify(stub));
+  assert.match(preflightRun(project, 'harness-task', '', options).message, /Prior task-branch merges \(review walk\): unavailable/);
+});

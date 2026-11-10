@@ -434,6 +434,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const of = (type, pred = () => true) => valid.filter((r) => r.type === type && pred(r));
   const last = (arr) => arr[arr.length - 1];
 
+  const selected = last(of('fast-lane', (r) => r.taskVersion === V));
+  const fastSelected = selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled;
+
   // READY
   const drafts = of('draft');
   // A version's drafters are those whose draft receipts wrote it, and a migration's actor for a version imported
@@ -450,7 +453,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   if (legacyAt('READY') && !recheckOpen.length) ok = gate('READY', [], { legacy: true });
   else {
     const reasons = [];
-    for (const k of NORMATIVE_SECTIONS) {
+    for (const k of fastSelected ? ['description', 'scope', 'acceptance'] : NORMATIVE_SECTIONS) {
       const v = task.sections[k];
       if (SECTIONS[k].list ? !v.length : !v) reasons.push(`section ${SECTIONS[k].title} is empty`);
     }
@@ -458,30 +461,41 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     if (!task.meta.paths?.length) reasons.push('field paths is empty');
     const material = openQuestions(task).filter((q) => q.material);
     if (material.length) reasons.push(`${material.length} material question(s) open`);
-    const grills = of('grill');
-    const counted = grills.filter((g) => independent(g, g.taskVersion));
-    const grill = last(counted);
-    if (!grills.length) reasons.push('no grill receipt');
-    else if (!grill) reasons.push(draftActors(last(grills).taskVersion).length ? 'no independent grill: grill by the drafter' : 'no draft receipt for the grilled version');
-    else {
-      const V0 = grill.taskVersion;
-      const sources = counted.filter((r) => r.taskVersion === V0);
-      if (V !== V0) {
-        if (!draftActors(V).length) reasons.push('no draft receipt for the current version');
-        const rechecks = of('recheck', (r) => r.subject === 'task' && r.taskVersion === V);
-        if (!rechecks.length) reasons.push('the current version differs from the grilled one and has no recheck');
-        else if (!versionRechecks.length) reasons.push('no independent recheck: recheck by the drafter');
-      }
-      // The version's own counted task rechecks are sources beside the Grill when the current version is the grilled one.
-      sources.push(...versionRechecks);
-      open.task = materialUnresolved(sources, taskAdjudications);
-      if (open.task.length) reasons.push(`unadjudicated material findings: ${openText(open.task)}`);
-      const lastAdj = last(taskAdjudications)?.order ?? -1;
+    if (fastSelected) {
+      open.task = recheckOpen;
+      if (recheckOpen.length) reasons.push(`unadjudicated material findings: ${openText(recheckOpen)}`);
       const decision = last(of('po-decision', (r) => r.taskVersion === V));
       if (!decision || decision.outcome !== 'approve') reasons.push(decision ? 'the PO declined this version' : 'no PO approval for the current version');
       else {
-        if (decision.order < lastAdj) reasons.push('the PO approval predates the last adjudication');
+        if (decision.order < (last(taskAdjudications)?.order ?? -1)) reasons.push('the PO approval predates the last adjudication');
         if (decision.actor.id !== task.meta.po && !delegated(delegations, 'po', decision.actor, task)) reasons.push(`${decision.actor.id} is not the PO (${task.meta.po}) or a delegate`);
+      }
+    } else {
+      const grills = of('grill');
+      const counted = grills.filter((g) => independent(g, g.taskVersion));
+      const grill = last(counted);
+      if (!grills.length) reasons.push('no grill receipt');
+      else if (!grill) reasons.push(draftActors(last(grills).taskVersion).length ? 'no independent grill: grill by the drafter' : 'no draft receipt for the grilled version');
+      else {
+        const V0 = grill.taskVersion;
+        const sources = counted.filter((r) => r.taskVersion === V0);
+        if (V !== V0) {
+          if (!draftActors(V).length) reasons.push('no draft receipt for the current version');
+          const rechecks = of('recheck', (r) => r.subject === 'task' && r.taskVersion === V);
+          if (!rechecks.length) reasons.push('the current version differs from the grilled one and has no recheck');
+          else if (!versionRechecks.length) reasons.push('no independent recheck: recheck by the drafter');
+        }
+        // The version's own counted task rechecks are sources beside the Grill when the current version is the grilled one.
+        sources.push(...versionRechecks);
+        open.task = materialUnresolved(sources, taskAdjudications);
+        if (open.task.length) reasons.push(`unadjudicated material findings: ${openText(open.task)}`);
+        const lastAdj = last(taskAdjudications)?.order ?? -1;
+        const decision = last(of('po-decision', (r) => r.taskVersion === V));
+        if (!decision || decision.outcome !== 'approve') reasons.push(decision ? 'the PO declined this version' : 'no PO approval for the current version');
+        else {
+          if (decision.order < lastAdj) reasons.push('the PO approval predates the last adjudication');
+          if (decision.actor.id !== task.meta.po && !delegated(delegations, 'po', decision.actor, task)) reasons.push(`${decision.actor.id} is not the PO (${task.meta.po}) or a delegate`);
+        }
       }
     }
     ok = gate('READY', reasons);
@@ -656,7 +670,6 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
   const worked = list.some((r) => r.type !== 'migrated') || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
-  const selected = last(of('fast-lane', (r) => r.taskVersion === V));
   let fastLane = null;
   if (selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled) {
     const diff = repo ? fastLaneDiff(repo, batchBaseline, reviewedHead, fastLaneSettings(model.hb)) : { reason: 'diff unavailable' };
@@ -688,6 +701,7 @@ export function snapshotFile(task) {
 // The explicit reopens a write may make for one task, in order of precedence.
 const reopenReason = (id, own, versionChanged) => (own.some((a) => a.type === 'owner-decision' && a.outcome === 'reject' && a.counted) ? 'owner reject'
   : own.some((a) => (['adjudication', 'recheck'].includes(a.type) && a.subject === 'code') && a.counted) ? 'code review evidence'
+  : own.some((a) => a.type === 'fast-lane' && a.attestation === 'full' && a.counted) ? 'return to full route'
   : own.some((a) => a.type === 'scope-change' && a.counted) ? 'scope-change'
   : own.some((a) => a.type === 'recheck' && a.subject === 'task' && a.counted) ? 'task recheck'
   : versionChanged.has(id) ? 'new task version'
@@ -750,7 +764,7 @@ export function guardInput(before, after, changes, derive = (m, id) => (m.derive
       }
       touched.add(r.task);
       const counted = after.tasks.has(r.task) ? countedReceipts(after, r.task) : { valid: [], finished: new Set() };
-      added.push({ task: r.task, type: r.type, outcome: r.outcome ?? null, subject: r.subject ?? null, file: f, counted: counted.valid.some((v) => v.file === f), finished: counted.finished.has(f) });
+      added.push({ task: r.task, type: r.type, outcome: r.outcome ?? null, attestation: r.attestation ?? null, subject: r.subject ?? null, file: f, counted: counted.valid.some((v) => v.file === f), finished: counted.finished.has(f) });
     }
     for (const m of [before, after]) for (const t of m.tasks.values()) if (t.file === f) touched.add(t.id);
   }

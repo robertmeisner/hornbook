@@ -101,3 +101,14 @@ test('an authorized coordinator can return a selected task to the full route', (
   task(project, ['fast-lane', 'DH-1', '--full'], { as: 'claude:coord' });
   assert.equal(task(project, ['show', 'DH-1', '--json']).derived.fastLane, null);
 });
+
+test('an admitted short task can be approved without a grill while the full route still requires one', () => {
+  const { project } = fixtures.tasks(1);
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  assert.match(task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert', fail: true }), /grill/);
+  task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
+  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
+  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'READY');
+  task(project, ['fast-lane', 'DH-1', '--full'], { as: 'claude:coord' });
+  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'REFINING');
+});

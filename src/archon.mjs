@@ -1235,7 +1235,9 @@ export function roundProblems(nodes, artifacts, status) {
     if (n && done(nodeId) && !numbers.includes(n)) add(n, `${nodeId} completed but rounds/${n} is missing`);
   }
   for (let n = 1; n <= Math.max(0, ...numbers); n++) {
-    if (!numbers.includes(n) && (byId.get(`check-proposal-r${n}`)?.state !== 'failed' || !output(`check-proposal-r${n}`).includes(`round ${n}: proposal refused`))) add(n, `round ${n} is missing without a failed proposal check`);
+    // A round refused for a format reason has no round folder; the workflow's refusals/<n>.txt is its evidence.
+    const refusedCheck = byId.get(`check-proposal-r${n}`)?.state === 'failed' && output(`check-proposal-r${n}`).includes(`round ${n}: proposal refused`);
+    if (!numbers.includes(n) && !refusedCheck && !exists(path.join(artifacts, 'refusals', `${n}.txt`))) add(n, `round ${n} is missing without a failed proposal check`);
   }
   if (status === 'completed' && numbers.length) {
     const last = Math.max(...numbers);

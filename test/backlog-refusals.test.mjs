@@ -67,6 +67,16 @@ describe('backlog refusals', () => {
     assert.equal(ledgerTip(remote), tip);
   });
 
+  test('a ready refusal on a task with an empty PO field says how to set it, with or without --decline', () => {
+    const { project, remote } = ro;
+    const tip = ledgerTip(remote);
+    for (const extra of [[], ['--decline']]) {
+      assert.equal(refused(project, ['ready', 'DH-11', ...CH, ...extra], { as: 'claude:someone' }),
+        'task: claude:someone may not decide DH-11; the PO field is empty, so set po in the task file and run hb task save DH-11\n');
+    }
+    assert.equal(ledgerTip(remote), tip);
+  });
+
   test('an approval is refused with each unmet requirement while the task would not be READY, and the ledger does not move', () => {
     const { project, remote } = ro;
     const tip = ledgerTip(remote);
@@ -107,7 +117,7 @@ describe('backlog refusals', () => {
     const expected = {
       'DH-1': 'DH-1 is REFINING, not READY: no grill receipt',
       'DH-2': 'DH-2 is paused',
-      'DH-3': 'DH-3 paths overlap DH-9, claimed by codex:w2',
+      'DH-3': 'DH-3 paths overlap DH-9, claimed by codex:w2: src/shared/a.mjs (DH-3) and src/shared (DH-9)',
       'DH-4': 'DH-4 is a parent task; claim one of its children: DH-1',
       'DH-5': 'DH-5 is a parent task; claim one of its children: DH-6',
       'DH-6': 'DH-6: human:robert does not match implementer codex:w9',
@@ -235,7 +245,7 @@ test('next names why each unfinished task was passed over, for a claim, a depend
   assert.equal(lines.get('DH-1'), 'DH-1 is REFINING, not READY: no grill receipt');
   assert.match(lines.get('DH-2'), /^DH-2 is claimed by codex:w2 since /);
   assert.equal(lines.get('DH-4'), 'DH-4: dependency DH-1 is REFINING');
-  assert.equal(lines.get('DH-5'), 'DH-5 paths overlap DH-2, claimed by codex:w2');
+  assert.equal(lines.get('DH-5'), 'DH-5 paths overlap DH-2, claimed by codex:w2: src/shared/a.mjs (DH-5) and src/shared (DH-2)');
   assert.equal(lines.get('DH-10'), 'DH-10 is IDEA, not READY: no grill receipt');
   assert.equal(lines.size, 5);
 });

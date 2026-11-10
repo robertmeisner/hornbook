@@ -2,12 +2,12 @@ name: harness-groom
 description: Draft and review a task in bounded rounds; adjudicate, then PO uses hb task ready. Message is the task ID, e.g. "DH-3".
 provider: codex
 model: gpt-6.1-terra
-effort: max
+effort: high
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.95 fab822ca073a057c9ec7603e6336056d75e8e534af0cd0ff091bc483fcbf9c3f
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.96 de4c27079a58ec430319369d6f139c8580bd6ae6ba16d5d3e280d42267d1e00e
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-groom "$ARGUMENTS"
 
   - id: load
@@ -456,7 +456,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.95 fab822ca073a057c9ec7603e6336056d75e8e534af0cd0ff091bc483fcbf9c3f
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.96 de4c27079a58ec430319369d6f139c8580bd6ae6ba16d5d3e280d42267d1e00e
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
   - id: final-gate # hb:gate

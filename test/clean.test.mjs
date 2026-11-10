@@ -6,6 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { clone, git, makeProject, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
@@ -127,6 +128,20 @@ function runBranchFixture({ backlog = false } = {}) {
   const f = project({ backlog });
   git(f.project, 'branch', 'hb/harness-task-1001', 'main');
   git(f.project, 'push', '-q', 'origin', 'hb/harness-task-1001');
+  return f;
+}
+
+// A URL origin, as a project whose code is hosted on GitHub has: the fixture's bare remote behind a file:// URL.
+function urlOrigin(f) {
+  git(f.project, 'remote', 'set-url', 'origin', pathToFileURL(f.remote).href);
+  return f;
+}
+
+// A URL origin with one merged run branch and one finished, checked, merged run worktree, with or without a backlog.
+function urlFixture({ backlog = false } = {}) {
+  const f = urlOrigin(runBranchFixture({ backlog }));
+  git(f.project, 'worktree', 'add', '-q', '-b', 'hb/harness-task-2001', f.wt('W1'), 'main');
+  writeRuns(f, [['W1', 1, 'completed', true]]);
   return f;
 }
 
@@ -610,6 +625,97 @@ describe("hb clean locks origin's backlog from the snapshot to the last deletion
     assert.match(r.stdout, /^failed origin-branch hb\/harness-task-1001: /m);
     assert.ok(branchNames(f.project).has('hb/harness-task-1001'));
     assert.ok(branchNames(f.remote).has('hb/harness-task-1001'));
+  });
+
+  test('(u) a reftable local origin still refuses before any removal', () => {
+    const f = project();
+    git(f.project, 'branch', 'hb/harness-task-1001', 'main');
+    const reftable = path.join(f.root, 'reftable.git');
+    git(f.root, 'init', '-q', '--bare', '-b', 'main', '--ref-format=reftable', reftable);
+    git(f.project, 'remote', 'set-url', 'origin', reftable);
+    git(f.project, 'push', '-q', 'origin', 'main', 'hb/harness-task-1001');
+    const before = state(f);
+    const r = hb(f, ['--yes']);
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stdout, /^failed branch hb\/harness-task-1001: origin stores refs as reftable, so its hb\/backlog ref cannot be locked$/m);
+    assert.deepEqual(state(f), before);
+    assert.ok(branchNames(f.project).has('hb/harness-task-1001'));
+    assert.ok(branchNames(reftable).has('hb/harness-task-1001'));
+  });
+});
+
+describe('hb clean re-reads a URL origin from the listing to the first removal', () => {
+  for (const backlog of [false, true]) {
+    const label = backlog ? 'with a backlog' : 'without a backlog';
+    test(`(q) --yes removes the listed run branches and worktrees, ${label}`, () => {
+      const f = urlFixture({ backlog });
+      const rec = records(f);
+      const listed = hb(f, ['--json']);
+      assert.equal(listed.status, 0, listed.stderr);
+      assert.deepEqual(pairs(listed.out.remove), ['branch hb/harness-task-1001', `worktree ${f.wt('W1')}`].sort());
+      const kept = listed.out.keep.find((i) => i.kind === 'origin-branch');
+      assert.deepEqual([kept.name, kept.reason], ['hb/harness-task-1001', 'origin is not the local remote']);
+      assert.deepEqual([listed.out.removed, listed.out.failed], [[], []]);
+      const r = hb(f, ['--yes', '--json']);
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(r.out, { ...listed.out, removed: listed.out.remove, failed: [] });
+      assert.doesNotMatch(r.stderr, /lock/i);
+      assert.ok(!branchNames(f.project).has('hb/harness-task-1001'));
+      assert.ok(!fs.existsSync(f.wt('W1')));
+      assert.ok(branchNames(f.remote).has('hb/harness-task-1001'));
+      assert.deepEqual(records(f), rec);
+    });
+
+    test(`(r) a ledger pushed after the listing stops every removal, ${label}`, () => {
+      const f = urlFixture({ backlog });
+      let updated;
+      const r = inProcess(f, () => cleanRemove(f.project, { beforeRemove: () => { updated = pushLedger(f, { 'note.txt': 'moved\n' }); } }));
+      assert.equal(updated.status, 0, updated.stderr);
+      assert.deepEqual(r.removed, []);
+      assert.deepEqual(pairs(r.failed), pairs(r.remove));
+      const moved = backlog ? /^origin's hb\/backlog moved since the snapshot \(expected [0-9a-f]{40}, found [0-9a-f]{40}\)$/ : /^origin's hb\/backlog moved since the snapshot \(expected none, found [0-9a-f]{40}\)$/;
+      for (const i of r.failed) assert.match(i.reason, moved, i.reason);
+      assert.ok(branchNames(f.project).has('hb/harness-task-1001'));
+      assert.ok(fs.existsSync(f.wt('W1')));
+    });
+  }
+
+  test('(s) an origin that cannot be read after the listing stops every removal', () => {
+    const f = urlFixture({ backlog: true });
+    const gone = pathToFileURL(path.join(f.root, 'gone.git')).href;
+    const r = inProcess(f, () => cleanRemove(f.project, { beforeRemove: () => { git(f.project, 'remote', 'set-url', 'origin', gone); } }));
+    assert.deepEqual(r.removed, []);
+    assert.deepEqual(pairs(r.failed), pairs(r.remove));
+    for (const i of r.failed) assert.match(i.reason, /^cannot read origin's hb\/backlog ref: /);
+    assert.ok(branchNames(f.project).has('hb/harness-task-1001'));
+    assert.ok(fs.existsSync(f.wt('W1')));
+  });
+});
+
+describe('hb clean accepts a receipt head of null', () => {
+  test('(t) a null head names no branch; another non-string head still stops the plan', () => {
+    const f = runBranchFixture({ backlog: true });
+    const file = 'receipts/DH-77/20260101T000000000Z-run-aaaaaaaa.json';
+    const pushed = pushLedger(f, { [file]: JSON.stringify({ type: 'run', task: 'DH-77', head: null, verdict: 'pass' }) });
+    assert.equal(pushed.status, 0, pushed.stderr);
+    const listed = hb(f, ['--json']);
+    assert.equal(listed.status, 0, listed.stderr);
+    assert.deepEqual(pairs(listed.out.remove), ['branch hb/harness-task-1001', 'origin-branch hb/harness-task-1001']);
+    assert.ok(!listed.out.keep.some((i) => i.reason.includes(file)));
+    const r = hb(f, ['--yes']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!branchNames(f.project).has('hb/harness-task-1001'));
+
+    // Any other non-string head is still malformed and stops the plan before any removal.
+    const bad = runBranchFixture({ backlog: true });
+    const badFile = 'receipts/DH-78/20260101T000000000Z-run-bbbbbbbb.json';
+    const badPush = pushLedger(bad, { [badFile]: JSON.stringify({ type: 'run', task: 'DH-78', head: 42, verdict: 'pass' }) });
+    assert.equal(badPush.status, 0, badPush.stderr);
+    const refused = hb(bad, ['--yes']);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /has a malformed head/);
+    assert.ok(branchNames(bad.project).has('hb/harness-task-1001'));
+    assert.ok(branchNames(bad.remote).has('hb/harness-task-1001'));
   });
 });
 

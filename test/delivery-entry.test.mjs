@@ -783,3 +783,23 @@ test('a reviewed fast lane hands off to diff inspection before integration', asy
   assert.match(result.nextAction, /hb task fast-lane DH-1 --full/);
   assert.deepEqual(f.calls, ['harness-task']);
 });
+
+test('a passing fast lane review with advice directs the coordinator to adjudication', async () => {
+  const f = fixture({ fastLane: { selected: true } });
+  let reviewed = false;
+  const originalTask = f.deps.task;
+  f.deps.task = (project, args) => {
+    const result = originalTask(project, args);
+    if (reviewed && args[0] === 'status') return { ...result, stage: 'REVIEW', open: { task: [], code: [{ finding: 'A1' }] } };
+    return result;
+  };
+  const launch = f.deps.launch;
+  f.deps.launch = async (...args) => { const result = await launch(...args); reviewed = true; return result; };
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /hb run harness-adjudicate --task DH-1 --subject code --as codex:worker/);
+  assert.deepEqual(f.calls, ['harness-task']);
+  const again = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.match(again.reason, /hb run harness-adjudicate/);
+  assert.deepEqual(f.calls, ['harness-task']);
+});

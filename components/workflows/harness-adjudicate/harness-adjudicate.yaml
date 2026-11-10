@@ -1,5 +1,5 @@
 name: harness-adjudicate
-description: Propose dispositions for one task's open blocker and should findings. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
+description: Propose dispositions for one task's open findings selected for adjudication. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}
@@ -47,7 +47,7 @@ nodes:
       required: [findings]
       additionalProperties: false
     prompt: |
-      You have no earlier context and you decide nothing: you propose, and the coordinator decides. Read $ARTIFACTS_DIR/selection.json. It lists every open blocker and should finding for this task and subject, each with its source receipt, finding id, severity, text and, for code, the head it was found at. The source receipts are copied under $ARTIFACTS_DIR/evidence/receipts/ and the task is in $ARTIFACTS_DIR/evidence/task.json. The task file itself is also copied under $ARTIFACTS_DIR/evidence/ by its ledger path, for example evidence/tasks/<file>.md.
+      You have no earlier context and you decide nothing: you propose, and the coordinator decides. Read $ARTIFACTS_DIR/selection.json. It lists every finding selected for adjudication for this task and subject, each with its source receipt, finding id, severity, text and, for code, the head it was found at. The source receipts are copied under $ARTIFACTS_DIR/evidence/receipts/ and the task is in $ARTIFACTS_DIR/evidence/task.json. The task file itself is also copied under $ARTIFACTS_DIR/evidence/ by its ledger path, for example evidence/tasks/<file>.md.
 
       For each finding, read the evidence and the code it describes. Judge a code finding at its own head, with git show <head>:<path>, not at the current checkout. Propose exactly one disposition:
       - accepted: the finding is right and needs a repair, which an independent recheck will confirm later.

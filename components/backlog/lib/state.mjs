@@ -270,16 +270,16 @@ export function countedReceipts(model, id) {
 }
 
 // Open material findings as selection entries. The last disposition of a finding wins; deferred never resolves it.
-function materialUnresolved(sources, adjudications, evidence = [], implementers = new Set()) {
+function materialUnresolved(sources, adjudications, evidence = [], implementers = new Set(), includeAdvice = false) {
   const last = new Map();
   for (const a of adjudications) for (const d of a.dispositions) last.set(`${d.receipt}#${d.finding}`, d.disposition);
   const seen = new Set();
-  return sources.flatMap((r) => (r.findings ?? []).filter((f) => MATERIAL.has(f.severity)).map((f) => ({
+  return sources.flatMap((r) => [...(r.findings ?? []).filter((f) => MATERIAL.has(f.severity) || (includeAdvice && f.severity === 'nit')), ...(includeAdvice ? (r.advice ?? []).map((f) => ({ ...f, severity: 'advice' })) : [])].map((f) => ({
     receipt: r.file, hash: r.hash, finding: f.id, severity: f.severity, text: f.text ?? '', head: r.head ?? null, taskVersion: r.taskVersion ?? null,
     deferred: last.get(`${r.file}#${f.id}`) === 'deferred',
   })).filter((e) => {
     const k = `${e.receipt}#${e.finding}`;
-    const resolved = r.policy === 'defects-only-v1' && !last.has(k) && coverageResult(r, e.finding, evidence, implementers)?.result === 'resolved';
+    const resolved = e.severity !== 'advice' && e.severity !== 'nit' && r.policy === 'defects-only-v1' && !last.has(k) && coverageResult(r, e.finding, evidence, implementers)?.result === 'resolved';
     const open = !seen.has(k) && (!last.has(k) || e.deferred) && !resolved;
     seen.add(k);
     return open;
@@ -395,7 +395,7 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
     const covering = ctx.codeRechecks.filter((r) => r.head === range.head && !ctx.implementers.has(r.actor.id));
     if (!covering.length) reasons.push(`the integrated change differs from the reviewed one and has no recheck; candidate ${range.head}; run hb task record ${ctx.id} recheck --file <recheck.json> --as <reviewer>`);
     else {
-      open = materialUnresolved(covering, ctx.codeAdjudications, covering, ctx.implementers);
+      open = materialUnresolved(covering, ctx.codeAdjudications, covering, ctx.implementers, ctx.fastSelected);
       if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(open)}; run hb run harness-adjudicate --task ${ctx.id} --subject code --as <coordinator>`);
     }
   }
@@ -571,7 +571,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const branchEvidence = branchSources.filter((r) => onBranch(r.head) || (ledgerOnly && branchRechecks.includes(r))).sort((a, b) => a.order - b.order);
   const branchRepairs = codeRepairs(branchSources, codeAdjudications, branchSources.sort((a, b) => a.order - b.order), implementers);
   const repairs = allRepairs;
-  if (review) open.code = materialUnresolved(branchSources, codeAdjudications, branchEvidence, implementers);
+  if (review) open.code = materialUnresolved(branchSources, codeAdjudications, branchEvidence, implementers, fastSelected);
   if (ok) {
     const reasons = [];
     if (!review) reasons.push(batchReviews.length ? `${batchReviews.map((r) => r.file).join(', ')}: review by an implementer` : `no review covering the batch from ${batchBaseline}`);
@@ -580,7 +580,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (open.code.length) reasons.push(`unadjudicated material findings: ${openText(open.code)}`);
       if (ledgerOnly) {
         const unknown = independentRechecks.filter((r) => r.branch !== false && !branchRechecks.includes(r));
-        const unresolved = materialUnresolved(unknown, codeAdjudications);
+        const unresolved = materialUnresolved(unknown, codeAdjudications, [], implementers, fastSelected);
         open.code.push(...unresolved);
         const outstanding = allRepairs.filter((r) => !r.repair && unknown.some((s) => s.file === r.receipt));
         if (unresolved.length || outstanding.length) reasons.push(`unassigned recheck findings need adjudication or repair: ${openText([...unresolved, ...outstanding])}`);
@@ -594,7 +594,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
 
   // ACCEPTANCE
   const verify = last(of('verify'));
-  const ctx = { ask, batchBaseline, reviewedHead, codeRechecks, implementers, codeAdjudications, id };
+  const ctx = { ask, batchBaseline, reviewedHead, codeRechecks, implementers, codeAdjudications, fastSelected, id };
   if (ok) {
     const reasons = [];
     // Before the verify receipt, every independent recheck off the task branch is a candidate recheck (range-differs)
@@ -605,7 +605,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const integrationRepairs = repairs.filter((r) => integrationSources.some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || (r.repair && (r.repair.head === verify?.integrated || r.repair.head === verify?.range.head)));
     const applicable = verify ? [...branchSources, ...integrationSources].sort((a, b) => a.order - b.order) : integrationSources;
     const evidence = [...branchEvidence, ...integrationSources.filter((r) => !ledgerOnly || !verify || r.head === verify.range.head || r.head === verify.integrated || verify.repairedIntegrationHeads?.includes(r.head))].sort((a, b) => a.order - b.order);
-    const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers);
+    const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers, fastSelected);
     if (unresolved.length) reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}`);
     const knownOpen = new Set(open.code.map((e) => `${e.receipt}#${e.finding}`));
     open.code.push(...unresolved.filter((e) => !knownOpen.has(`${e.receipt}#${e.finding}`)));
@@ -640,7 +640,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
         (r.head === probe.head || ask().isAncestor(r.head, probe.head) || (r.coverage ?? []).some((c) => c.head === probe.head)));
       const applicable = [...branchSources, ...sources].sort((a, b) => a.order - b.order);
       const evidence = [...branchEvidence, ...sources].sort((a, b) => a.order - b.order);
-      const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers);
+      const unresolved = materialUnresolved(applicable, codeAdjudications, evidence, implementers, fastSelected);
       if (unresolved.length) range.reasons.push(`unadjudicated material findings in integration rechecks: ${openText(unresolved)}; run hb run harness-adjudicate --task ${id} --subject code --as <coordinator>`);
       const relevant = repairs.filter((r) => sources.some((s) => s.file === r.receipt || (s.coverage ?? []).some((c) => c.receipt === r.receipt && c.finding === r.finding)) || r.repair?.head === probe.head);
       const outstanding = relevant.filter((r) => !r.repair);

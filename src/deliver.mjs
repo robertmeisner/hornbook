@@ -111,8 +111,8 @@ export async function deliver(project, id, actor, {
     if (state.status.children?.length) return stop('parent task: deliver its children separately', state);
     if (state.status.claim?.actor?.id !== actor) return stop('actor does not hold the task claim', state);
     if (actor === 'pool:agents' || ![state.show.meta.coordinator, state.show.meta.po].includes(actor)) return stop('actor is not the task coordinator or PO', state);
+    if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject ${state.status.open.code?.length ? 'code' : 'task'} --as ${actor}`, state);
     if (!['IMPLEMENTING', 'VERIFY', 'ACCEPTANCE'].includes(state.status.stage)) return stop('task needs a different action before delivery', state);
-    if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop('material findings need coordinator adjudication', state);
     // An integration journal belongs to the batch the reviewed head came from; until it is finished or refused for good,
     // no source run starts beside it.
     const early = state.status.stage === 'IMPLEMENTING' ? openIntegrations() : [];
@@ -129,6 +129,7 @@ export async function deliver(project, id, actor, {
         source = await launch(project, 'harness-task', '', { task: id, actor });
       }
       state = read();
+      if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject code --as ${actor}`, state, { source });
       if (source.verdict !== 'passed' || !['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) || state.status.stage !== 'VERIFY') {
         const why = source.verdict === 'running'
           ? `source run ${source.run} is still ${source.status}; finish it with hb run --wait ${source.run} --as ${actor}`

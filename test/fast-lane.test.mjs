@@ -183,3 +183,28 @@ test('the coordinator cannot select the fast lane after a claim or reviewed sour
     assert.match(task(p.project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord', fail: true }), /before.*claimed/);
   }
 });
+
+test('fast lane sends review advice and nit findings to adjudication before integration', () => {
+  const { project } = fixtures.tasks(1);
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
+  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  const head = commitOnTaskBranch(project, 'DH-1', 'docs/change.md');
+  task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
+  const { batchBaseline: base } = task(project, ['status', 'DH-1', '--json']);
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'advice.json', {
+    base, head, policy: 'defects-only-v1', findings: [], advice: [{ id: 'A1', text: 'Consider improving the wording.' }],
+  })], { as: 'claude:reviewer2' });
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'nit.json', {
+    base, head, findings: [{ id: 'N1', severity: 'nit', text: 'Consider a shorter title.' }],
+  })], { as: 'claude:reviewer3' });
+  const selection = task(project, ['findings', 'DH-1', '--subject', 'code', '--json']);
+  assert.deepEqual(selection.findings.map((f) => f.finding).sort(), ['A1', 'N1']);
+  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'REVIEW');
+  task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(tmp(), 'adjudication.json', {
+    subject: 'code', dispositions: selection.findings.map((f) => ({ receipt: f.receipt, finding: f.finding, disposition: f.finding === 'A1' ? 'accepted' : 'rejected' })),
+  })], { as: 'claude:coord' });
+  assert.deepEqual(task(project, ['findings', 'DH-1', '--subject', 'code', '--json']).findings, []);
+  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'VERIFY');
+});

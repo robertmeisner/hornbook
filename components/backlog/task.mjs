@@ -13,6 +13,7 @@ import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
+import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
@@ -1263,6 +1264,84 @@ const commands = {
     print(opts, { id, run, receipt, ledger: res.commit, unchanged: !!res.unchanged }, existing ? `run ${run} was already recorded in ${existing}` : `recorded ${receipt}`);
   },
 
+  // The selected findings and coverage a harness-recheck run captures (read only).
+  'recheck-target'(opts) {
+    const id = opts._[0];
+    const subject = opts.subject;
+    if (!id) throw new Error('usage: recheck-target <id> --subject task|code [--head SHA] [--expect-version V] [--json]');
+    if (!['task', 'code'].includes(subject)) throw new Error('--subject must be task or code');
+    if (opts.head !== undefined && subject !== 'code') throw new Error('--head is only for --subject code');
+    const model = load(opts);
+    const t = task(model, id);
+    const wanted = recheckTarget(model, t, subject, { head: opts.head, expectVersion: opts.expectVersion, repo: call.project });
+    print(opts, wanted, (x) => [
+      `${x.id} ${x.subject}${x.condition ? ` (${x.condition})` : ''}`,
+      `target ${x.target}`,
+      x.findings.length ? `${x.findings.length} selected finding(s):` : 'no selected findings',
+      ...x.findings.map((f) => `${f.severity.padEnd(8)} ${f.receipt}#${f.finding} ${f.text}`),
+      `${x.uncovered ? 'needs a recheck' : 'covered'}: ${x.reason}`,
+      x.work ? 'work: yes' : 'work: no',
+    ].join('\n'));
+  },
+
+  // Records the coordinator's confirmation of a harness-recheck proposal. Every check runs again on each write attempt.
+  'confirm-recheck'(opts) {
+    const id = opts._[0];
+    const actor = makeActor(opts, call.env);
+    const { run, subject, digest } = opts;
+    const target = opts.target;
+    if (!id || !run || !target || !opts.proposal || !opts.artifacts) {
+      throw new Error('usage: confirm-recheck <id> --run R --subject task|code --target V|SHA --proposal FILE --digest SHA256 --artifacts DIR --as A [--node N --node-host H --node-model M]');
+    }
+    if (!['task', 'code'].includes(subject)) throw new Error('--subject must be task or code');
+    if (!DIGEST.test(digest ?? '')) throw new Error('--digest must be the 64-character lowercase sha256 shown when the proposal was inspected');
+    const bytes = fs.readFileSync(opts.proposal);
+    let loaded;
+    try { loaded = JSON.parse(fs.readFileSync(path.join(opts.artifacts, 'selection.json'), 'utf8')); } catch (e) { throw new Error(`cannot read the run's selection.json: ${e.message}`); }
+    const captured = subject === 'task' ? loaded.taskVersion : loaded.head;
+    if (loaded.id !== id || loaded.subject !== subject || captured !== target) {
+      throw new Error(`the run captured ${loaded.id ?? 'nothing'} ${loaded.subject ?? ''} ${String(captured ?? 'nothing').slice(0, 12)}, not ${id} ${subject} ${target.slice(0, 12)}; nothing recorded`);
+    }
+    if (!Array.isArray(loaded.findings)) throw new Error("the run's selection.json has no findings list; nothing recorded");
+    const boundTo = { run, task: id, subject, ...(subject === 'task' ? { taskVersion: target } : { head: target }), selection: loaded.findings };
+    const first = checkRecheckProposal(bytes, boundTo);
+    if (first.digest !== digest) throw new Error(`the proposal's sha256 is ${first.digest}, not the inspected ${digest}; inspect it again`);
+    if (!first.proposal) throw new Error(first.problems.join('; '));
+    // The reviewer is the workflow node that wrote the proposal; the coordinator is only who confirmed it.
+    const node = opts.node ?? 'review';
+    const reviewer = { kind: 'workflow-node', id: `archon:${run}:${node}`, host: opts.nodeHost ?? 'unknown', model: opts.nodeModel ?? 'unknown', session: `${run}:${node}` };
+    let existing = null;
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      const globals = model.receipts.get('*') ?? [];
+      const { valid } = countedReceipts(model, id);
+      const prior = valid.find((r) => r.type === 'recheck' && r.run === run);
+      const fields = { subject, ...(subject === 'task' ? { taskVersion: target } : { head: target }), findings: receiptFindings(first.proposal), run, proposalDigest: digest, confirmedBy: actor.id, sources: recheckSources(first.proposal) };
+      if (prior) {
+        const same = prior.actor.id === reviewer.id && ['subject', 'proposalDigest', 'confirmedBy'].every((k) => prior[k] === fields[k])
+          && prior.taskVersion === fields.taskVersion && prior.head === fields.head
+          && JSON.stringify(prior.sources ?? []) === JSON.stringify(fields.sources);
+        if (!same) throw new Error(`run ${run} was already confirmed in ${prior.file} with a different subject, target, digest, reviewer or coordinator`);
+        existing = prior.file;
+        return null;
+      }
+      const d = model.derived(id);
+      if (d.condition === 'PAUSED') throw new Error(`${id} is paused; nothing recorded`);
+      if (actor.id !== t.meta.coordinator && !delegated([...globals, ...valid], 'coordinator', actor, t)) throw new Error(`${actor.id} is not the coordinator (${t.meta.coordinator}) or a delegate`);
+      // A code commit does not change; resolving it again refuses only a commit that is gone.
+      if (subject === 'code') resolveCommit(call.project, target);
+      const current = recheckTarget(model, t, subject, { head: subject === 'code' ? target : undefined, expectVersion: subject === 'task' ? target : undefined, repo: call.project });
+      const stale = freshnessProblems(loaded, current);
+      if (stale.length) throw new Error(`stale recheck, nothing recorded: ${stale.join('; ')}; run harness-recheck again and confirm the new proposal`);
+      const { problems } = checkRecheckProposal(bytes, { ...boundTo, selection: current.findings });
+      if (problems.length) throw new Error(`stale or invalid proposal, nothing recorded: ${problems.join('; ')}`);
+      const receipt = newReceipt('recheck', id, attestCoverage(model, id, fields, reviewer, [], 'recheck'), reviewer, 'reviewer');
+      return { message: `Recheck ${id} (${subject}) from run ${run.slice(0, 8)}`, changes: [receipt], result: receipt[0] };
+    });
+    const receipt = existing ?? res.result;
+    print(opts, { id, run, receipt, ledger: res.commit, unchanged: !!res.unchanged }, existing ? `run ${run} was already recorded in ${existing}` : `recorded ${receipt}`);
+  },
+
   ready(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
@@ -1900,6 +1979,10 @@ const HELP = `usage: task.mjs <command> [args]
                                        ask Jev for a second opinion; writes nothing (read only)
   adjudicate <id> --run R --subject S --proposal F --digest D --artifacts DIR
                                        record a confirmed harness-adjudicate proposal (coordinator)
+  recheck-target <id> --subject task|code [--head SHA] [--expect-version V]
+                                       the selected findings and coverage a harness-recheck run captures (read only)
+  confirm-recheck <id> --run R --subject task|code --target V|SHA --proposal F --digest D --artifacts DIR
+                                       record a confirmed harness-recheck proposal (coordinator)
   ready <id> --channel "<PO words>" [--decline]
   claim <id> | next | heartbeat <id> | release <id> --reason R
   next --parallel <n>                  propose up to n tasks to run at once (read only, needs no actor)

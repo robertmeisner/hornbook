@@ -27,6 +27,7 @@ const MIX = {
   'harness-adjudicate': { propose: sol('high') },
   'harness-groom': { draft: repo(OPUS), 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: repo(OPUS) },
   'harness-integrate': {},
+  'harness-recheck': { review: sol('high') },
   'harness-selftest': {},
   'harness-task': { implement: repo(OPUS), review: sol('high'), fix: repo(OPUS) },
 };
@@ -65,6 +66,7 @@ test('the builder ships claude-only, deepseek-only, mix and openai-only, each wi
     'harness-groom.grill-risk: codex/gpt-6.1-sol high',
     'harness-groom.grill-structure: codex/gpt-6.1-sol medium',
     'harness-adjudicate.propose: codex/gpt-6.1-sol high',
+    'harness-recheck.review: codex/gpt-6.1-sol high',
   ]);
 });
 

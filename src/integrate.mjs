@@ -188,7 +188,8 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
     if (!fetched.ref) throw new Refusal('no-origin-target', `origin has no readable ${meta.integration}${fetched.error ? `: ${fetched.error}` : ''}`);
     const open = journals(project).find((x) => x.j.task === task && blocking(x.j));
     // An unbound journal blocks new launches until its run can be identified.
-    const stuck = open?.j.phase === 'launching' ? `; recover it with hb run --recover-launch ${open.j.launch} --as ${open.j.actor}` : '';
+    const stuck = open?.j.phase === 'launching' ? `; recover it with hb run --recover-launch ${open.j.launch} --as ${open.j.actor}`
+      : open?.j.run ? `; finish it with hb run --check ${open.j.run} --as ${open.j.actor}${open.j.refusal ? `, or close the refused attempt with hb run --check ${open.j.run} --as ${open.j.actor} --close` : ''}` : '';
     if (open) throw new Refusal('run-unfinished', `${task} has an unfinished integration ${open.j.run ?? open.j.launch} at ${open.j.phase}${open.j.refusal ? ` (${open.j.refusal.code})` : ''}${stuck}`, open.file);
     const active = (listRuns().runs ?? []).filter((r) => r.workflow_name === INTEGRATE && UNFINISHED_RUN.includes(r.status) && String(r.user_message ?? '').trim().split(' ')[0] === task);
     if (active.length) throw new Refusal('run-unfinished', `Archon has an unfinished ${INTEGRATE} run for ${task}: ${active.map((r) => r.id).join(', ')}`);

@@ -1295,7 +1295,7 @@ export function groomIdentity(record, artifacts, id) {
   ];
   if (absent.length) return `cannot apply the groomed proposal: ${absent.join('; ')}`;
   const first = (text) => String(text ?? '').trim().replace(/^Backlog task /, '').split(/\s+/)[0];
-  const named = [['provenance.json', first(provenance.task)], ['task.json', task.id], ['proposal.md', proposal.meta.id]];
+  const named = [['the load line', line[1]], ['provenance.json', first(provenance.task)], ['task.json', task.id], ['proposal.md', proposal.meta.id]];
   const wrong = named.filter(([, v]) => v !== target).map(([what, v]) => `${what} names ${v || 'none'}`);
   if (wrong.length) return `cannot apply the groomed proposal for ${target}: ${wrong.join(', ')}`;
   if (typeof task.version !== 'string' || !task.version.startsWith(line[2])) return `cannot apply the groomed proposal for ${target}: task.json's version ${task.version} does not begin with the load line's ${line[2]}`;

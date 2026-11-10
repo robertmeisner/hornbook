@@ -63,7 +63,7 @@ hb component remove shunt
 hb component set ponytail source '{"type":"git","repo":"DietrichGebert/ponytail","constraint":"5.3.3"}'
 ```
 
-Then build, validate and activate. In `harness.json` you can also set `checks`, `archon` (provider, model, effort) and project policy lines:
+Then build, validate and activate. A component that supplies a skill listed in `archon.workflowSkills` cannot be disabled: `hb component disable` and `hb component set <id> enabled false` refuse it, and [Your own version of a workflow skill](docs/guide.md#your-own-version-of-a-workflow-skill) shows how to keep your project's own copy. In `harness.json` you can also set `checks`, `archon` (provider, model, effort) and project policy lines:
 
 ```json
 {

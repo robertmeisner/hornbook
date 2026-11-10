@@ -571,6 +571,26 @@ At least once a week, run the explicit read-only `hb outdated` check and check H
 - **Jev for the two reading checks:** see [Jev mode](#jev-mode).
 - **Planned in Hornbook itself:** adding other coding tools, such as Gemini CLI, through one adapter per tool.
 
+### Your own version of a workflow skill
+
+Workflows need the skills named in `archon.workflowSkills`, such as `ponytail`: their prompts inline the skill's rules, so a build fails when the skill is missing. A component that supplies one cannot be switched off. `hb component disable <id>` and `hb component set <id> enabled false` refuse before writing anything and name the component and each workflow skill; a disable is refused when a release record maps the skill to the component, either the active release or the candidate left by a failed `hb apply`. `component enable`, `component remove` and `component set` for other keys behave as before.
+
+Suppose your project already keeps `.agents/skills/ponytail/SKILL.md` and the plugin component `ponytail` supplies the workflow skill `ponytail`. Installing a build that copies the skill there refuses with a `collision:` line. To keep the file you already have, make its folder the component's source and include only that skill:
+
+```bash
+hb component set ponytail kind '"skills"'
+hb component set ponytail source '{"type":"local","path":".agents/skills"}'
+hb component set ponytail include '["ponytail"]'
+hb build --bump patch
+hb apply
+```
+
+`include` selects only `ponytail`, so another skill in that folder is not installed. Run `hb build --bump patch` then `hb apply` because the refused install left a build of the current version: the content changed, so the next build needs a new version. `hb upgrade` does the same in one step. Installation adopts `.agents/skills/ponytail/SKILL.md` in place and writes the other surface, `.claude/skills/ponytail/SKILL.md`, from it, so one hand-maintained copy remains. A second hand-made copy at the other surface must be deleted first, or it collides; afterwards edit only the kept copy, and `hb upgrade` picks the edit up while `hb apply` refuses it with `modified: .agents/skills/ponytail/SKILL.md was edited after activation`.
+
+`ponytail` is a plugin, so changing its kind replaces its Claude plugin `hb-ponytail`, and the plugin's hooks and agents stop loading unless you add it back. The message says so: Component ponytail is a plugin, so this replaces its Claude plugin hb-ponytail; if its hooks or agents are used, add the original plugin as a separate component with codexSkills '[]'.
+
+A skill that is not in `archon.workflowSkills`, and a path inside a plugin folder such as `.claude/skills/hb-ponytail/`, keep the collision message without this route.
+
 ### Spend limits
 
 A workflow run can use millions of tokens, and a broken loop keeps spending until it ends. So every run stops at a spending limit, and a project stops starting new runs once a day's spending reaches its daily limit. A mistake then costs a known amount.

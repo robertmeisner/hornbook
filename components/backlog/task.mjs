@@ -2048,7 +2048,11 @@ const HELP = `usage: task.mjs <command> [args]
   ready <id> --channel "<PO words>" [--decline]
   claim <id> | next | heartbeat <id> | release <id> --reason R
   next --parallel <n>                  propose up to n tasks to run at once (read only, needs no actor)
-  set parallel.max|parallel.exclusive|integration <value>
+  fast-lane <id> --attest observable | --full
+                                       coordinator or PO selects the lane after inspecting criteria, or returns to the full route
+  fast-lane-diff <id> [--attest eligible --digest SHA256]
+                                       inspect the reviewed diff, then attest its eligible contents and exact digest
+  set parallel.max|parallel.exclusive|integration|fastLane <value>
                                        backlog-wide settings including integration in the ledger's hb.json (a person only)
   accept <id> --channel C [--expect-version V --expect-verify FILE [--expect-integrated SHA]]
                                        accept; the bound form refuses if the task, verify or integrated result moved

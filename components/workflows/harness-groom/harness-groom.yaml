@@ -1,5 +1,5 @@
 name: harness-groom
-description: Refine one backlog task. A context-holding drafter writes the task, fresh-context reviewers grill it in parallel, a synthesizer merges the findings, and the cycle repeats until nothing material remains or the limit is hit. Afterwards the coordinator adjudicates and the PO decides with hb task ready. Message is the task id, for example "DH-3".
+description: Draft and review a task in bounded rounds; adjudicate, then PO uses hb task ready. Message is the task ID, e.g. "DH-3".
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}

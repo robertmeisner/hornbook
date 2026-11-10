@@ -7,6 +7,27 @@ import { git } from './backlog-helpers.mjs';
 import { finishIntegrate } from '../src/integrate.mjs';
 import { COORD, check, fixture, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
 
+test('repeat finish runs fresh checks but keeps the original verify evidence', async () => {
+  const p = fixture();
+  const st = useArchon(p);
+  const counter = path.join(st.state, 'output-count');
+  const preload = path.join(st.state, 'count-check.cjs');
+  fs.writeFileSync(preload, `if (process.argv[1]?.endsWith('check.cjs')) { const fs = require('node:fs'); const f = ${JSON.stringify(counter)}; const n = fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) + 1 : 1; fs.writeFileSync(f, String(n)); process.stdout.write(String(n)); }`);
+  const options = process.env.NODE_OPTIONS;
+  process.env.NODE_OPTIONS += ` --require="${preload}"`;
+  try {
+    const first = await integrate(p);
+    const original = verifies(p)[0];
+    await check(p, first.run);
+    const fresh = journal(p, first.run).hostChecks;
+    assert.equal(fs.readFileSync(counter, 'utf8'), '2');
+    assert.notEqual(original.checks[0].outputSha256, fresh[0].outputSha256);
+    assert.deepEqual(fresh.map(({ name, command, exitCode }) => ({ name, command, exitCode })), original.checks.map(({ name, command, exitCode }) => ({ name, command, exitCode })));
+    assert.deepEqual(verifies(p), [original]);
+    console.log('Original and repeated host checks:', JSON.stringify({ original: original.checks, fresh }));
+  } finally { process.env.NODE_OPTIONS = options; }
+});
+
 test('a plain run merges, checks on the host, updates main by compare-and-swap and records one verify receipt', async () => {
   const p = fixture();
   const st = useArchon(p);

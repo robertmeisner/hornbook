@@ -29,7 +29,7 @@ const commitAs = (cwd, message, file) => git(cwd, '-c', 'user.name=t', '-c', 'us
 const TASK_STUB = `import fs from 'node:fs';
 const stub = JSON.parse(fs.readFileSync(new URL('../stub.json', import.meta.url), 'utf8'));
 fs.appendFileSync(new URL('../calls.jsonl', import.meta.url), JSON.stringify(process.argv.slice(2)) + '\\n');
-const answer = stub[process.argv[2]];
+const answer = stub[process.argv[2]] ?? (process.argv[2] === 'history' ? { ledger: 'fixture', history: [] } : undefined);
 if (answer === 'missing-DH-999' && process.argv[3] === 'DH-999') { process.stderr.write('task: no task DH-999\\n'); process.exit(1); }
 if (answer === 'exit1') { process.stderr.write('task: refused by the stub\\n'); process.exit(1); }
 process.stdout.write(JSON.stringify(answer ?? {}));

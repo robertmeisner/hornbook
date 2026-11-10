@@ -483,6 +483,29 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       integration: j.integration, integrated: candidate, reviewedHead: j.reviewedHead, range: { base: j.target, head: candidate },
       checks, launch: j.launch, ...(j.reconciled && { reconciled: true }),
     };
+    // A re-check must execute the checks again. Duration and output are observations, so reuse
+    // the first receipt only when its identity, candidate and successful check commands match.
+    const history = freshRead(project, ['history', '--task', j.task, '--json'], fail);
+    if (!history.ledger || !Array.isArray(history.history)) fail('ledger-unreadable', 'task history has no readable ledger and history');
+    const prior = [];
+    for (const entry of history.history.filter((item) => item.type === 'verify')) {
+      const stored = git(project, 'show', `${history.ledger}:${entry.receipt}`);
+      if (!stored.ok) fail('ledger-unreadable', `cannot read verify receipt ${entry.receipt}`);
+      let value;
+      try { value = JSON.parse(stored.stdout); } catch { fail('ledger-unreadable', `invalid verify receipt ${entry.receipt}`); }
+      if (value.run === runId && value.node === receipt.node) prior.push(value);
+    }
+    const old = prior.length === 1 ? prior[0] : null;
+    const same = old && ['task', 'type', 'node', 'run', 'role', 'integration', 'integrated', 'reviewedHead', 'launch']
+      .every((key) => old[key] === receipt[key])
+      && old.actor?.id === receipt.actor.id
+      && old.range?.base === receipt.range.base && old.range?.head === receipt.range.head
+      && !!old.reconciled === !!receipt.reconciled
+      && Array.isArray(old.checks) && old.checks.length === checks.length && checks.length > 0
+      && old.checks.every((c, i) => c.name === checks[i].name && c.command === checks[i].command
+        && c.exitCode === 0 && checks[i].exitCode === 0
+        && Number.isInteger(c.durationMs) && c.durationMs >= 0 && /^[0-9a-f]{64}$/.test(c.outputSha256));
+    if (same) receipt.checks = old.checks;
     // The batch names the facts checked above; record-batch refuses it, inside the ledger's own write, if any has moved.
     const batch = path.join(dir(project), `${runId}.batch.json`);
     const expect = { version: show.version, batchBaseline: show.derived.batchBaseline, reviewedHead: show.derived.reviewedHead };

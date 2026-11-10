@@ -1,5 +1,9 @@
 # Hornbook
 
+<img src="docs/assets/logo.png" alt="Hornbook hb monogram inspired by a handled hornbook" width="96">
+
+![Hornbook delivery flow: groom, build, review, integrate, verify, accept](docs/assets/hero.png)
+
 `hb` builds versioned AI coding harnesses from remote and local components and installs them into any project. It adds files beside your own and never overwrites `AGENTS.md`, `CLAUDE.md`, your settings or your skills.
 
 Three things are versioned separately:

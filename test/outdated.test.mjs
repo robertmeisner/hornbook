@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { doctorOutdated, formatOutdated, maybeRefresh, outdatedReport, refresh } from '../src/outdated.mjs';

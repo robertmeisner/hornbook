@@ -230,6 +230,19 @@ function attestCoverage(model, id, fields, actor, earlier = [], type) {
   return { ...fields, coverage: coverage.filter(Boolean) };
 }
 
+// Explicit repair evidence for a code recheck: each selected finding's result at the captured head, when its source
+// head is a proven ancestor, so a resolved result closes the finding and an unresolved one reopens it (DH-194).
+function recheckCoverage(project, findings, selected, head) {
+  const full = (h) => typeof h === 'string' && /^[0-9a-f]{40,64}$/.test(h) && git(project, ['rev-parse', '--verify', `${h}^{commit}`], { allowFail: true }).out === h;
+  const byKey = new Map(findings.map((f) => [`${f.receipt}#${f.finding}`, f]));
+  return (selected ?? []).flatMap((s) => {
+    const source = byKey.get(`${s?.receipt}#${s?.finding}`);
+    if (!source?.head || !full(source.head) || source.head === head) return [];
+    if (!git(project, ['merge-base', '--is-ancestor', source.head, head], { allowFail: true }).ok) return [];
+    return [{ receipt: source.receipt, finding: source.finding, result: s.unresolved ? 'unresolved' : 'resolved' }];
+  });
+}
+
 // Workflow runs read only; a script that differs from the active release must not write receipts.
 function guardWrite() {
   // HB_READONLY names the ledger a workflow run must not write: its project's remote. Tests inside the run
@@ -1316,7 +1329,8 @@ const commands = {
       const globals = model.receipts.get('*') ?? [];
       const { valid } = countedReceipts(model, id);
       const prior = valid.find((r) => r.type === 'recheck' && r.run === run);
-      const fields = { subject, ...(subject === 'task' ? { taskVersion: target } : { head: target }), findings: receiptFindings(first.proposal), run, proposalDigest: digest, confirmedBy: actor.id, sources: recheckSources(first.proposal) };
+      const coverage = subject === 'code' ? recheckCoverage(call.project, loaded.findings, first.proposal.selected, target) : [];
+      const fields = { subject, ...(subject === 'task' ? { taskVersion: target } : { head: target }), findings: receiptFindings(first.proposal), ...(coverage.length ? { coverage } : {}), run, proposalDigest: digest, confirmedBy: actor.id, sources: recheckSources(first.proposal) };
       if (prior) {
         const same = prior.actor.id === reviewer.id && ['subject', 'proposalDigest', 'confirmedBy'].every((k) => prior[k] === fields[k])
           && prior.taskVersion === fields.taskVersion && prior.head === fields.head

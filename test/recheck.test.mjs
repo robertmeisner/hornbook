@@ -474,6 +474,37 @@ describe('harness-recheck confirmation', () => {
     assert.match(task(p, ['confirm-recheck', 'DH-1', '--run', run, '--subject', 'code', '--target', gone, '--proposal', path.join(art, 'proposal.json'), '--digest', sha(bytes), '--artifacts', art], { as: 'claude:coord', fail: true }), /is not a commit in this repository/);
   });
 
+  test('a code confirmation records the selected findings as repair coverage at the captured head', () => {
+    const { project: p } = fixtures.ready();
+    const first = codeAt(p, [{ id: 'F1', severity: 'blocker', text: 'breaks' }]);
+    const review = history(p).filter((r) => r.type === 'review').at(-1).receipt;
+    adjudicate(p, 'code', review, 'F1');
+    assert.match(gate(p, 'DH-1', 'VERIFY').reasons.join('\n'), /accepted findings need independent repair evidence/);
+    const second = commitOnTaskBranch(p, 'DH-1', 'src/y.txt');
+    const prop = propose(p, 'code', 'run-coverage', () => ({ unresolved: false, note: 'fixed' }));
+    assert.equal(prop.res.status, 0, prop.res.stderr);
+    const out = confirm(p, prop, 'claude:coord', { subject: 'code' });
+    const receipt = receiptOf(p, out.receipt);
+    assert.deepEqual(receipt.findings, []);
+    assert.deepEqual(receipt.coverage, [{ receipt: review, finding: 'F1', result: 'resolved', sourceHead: first, head: second, branch: true }]);
+    assert.doesNotMatch(gate(p, 'DH-1', 'VERIFY').reasons.join('\n'), /accepted findings need independent repair evidence/);
+  });
+
+  test('a code confirmation records an unresolved finding as unresolved coverage and leaves it open', () => {
+    const { project: p } = fixtures.ready();
+    const first = codeAt(p, [{ id: 'F2', severity: 'should', text: 'still loose' }]);
+    const review = history(p).filter((r) => r.type === 'review').at(-1).receipt;
+    adjudicate(p, 'code', review, 'F2');
+    const second = commitOnTaskBranch(p, 'DH-1', 'src/y.txt');
+    const prop = propose(p, 'code', 'run-unresolved', () => ({ unresolved: true, note: 'still loose' }));
+    assert.equal(prop.res.status, 0, prop.res.stderr);
+    const out = confirm(p, prop, 'claude:coord', { subject: 'code' });
+    const receipt = receiptOf(p, out.receipt);
+    assert.deepEqual(receipt.findings.map((f) => [f.id, f.severity, f.source]), [['F2', 'should', { receipt: review, finding: 'F2' }]]);
+    assert.deepEqual(receipt.coverage, [{ receipt: review, finding: 'F2', result: 'unresolved', sourceHead: first, head: second, branch: true }]);
+    assert.match(gate(p, 'DH-1', 'VERIFY').reasons.join('\n'), /unadjudicated material findings: .*F2/);
+  });
+
   test('a finding the reviewer still finds unresolved stays open and withdraws READY until it is adjudicated', () => {
     const { project: p } = fixtures.ready();
     const source = history(p).find((r) => r.type === 'grill').receipt;

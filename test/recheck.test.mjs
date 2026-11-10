@@ -26,6 +26,26 @@ const gateRun = (p, args, input) => spawnSync(process.execPath, [GATE, ...args],
 const rechecks = (p) => history(p).filter((r) => r.type === 'recheck');
 const receiptOf = (p, file) => JSON.parse(blob(p, `origin/hb/backlog:${file}`).toString('utf8'));
 
+// Rewrites a ledger receipt in a new commit on the origin backlog branch, as a rewritten ledger would.
+function rewriteReceipt(p, file, mutate) {
+  git(p, 'fetch', '-q', 'origin');
+  const parent = git(p, 'rev-parse', 'origin/hb/backlog');
+  const receipt = JSON.parse(blob(p, `${parent}:${file}`).toString('utf8'));
+  mutate(receipt);
+  const env = { ...process.env, GIT_INDEX_FILE: path.join(fs.mkdtempSync(path.join(TEST_TMP, 'hb-index-')), 'index') };
+  const plumbing = (args, input) => {
+    const r = spawnSync('git', args, { cwd: p, env, input, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  plumbing(['read-tree', parent]);
+  const object = plumbing(['hash-object', '-w', '--stdin'], JSON.stringify(receipt));
+  plumbing(['update-index', '--add', '--cacheinfo', `100644,${object},${file}`]);
+  const tree = plumbing(['write-tree']);
+  const commit = plumbing(['commit-tree', tree, '-p', parent, '-m', 'rewrite receipt']);
+  plumbing(['push', '-q', 'origin', `${commit}:refs/heads/hb/backlog`]);
+}
+
 function grill(p, findings, as = 'claude:reviewer') {
   task(p, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings })], { as, env: { HB_SESSION: `s-${as}` } });
   return history(p).filter((r) => r.type === 'grill').at(-1).receipt;
@@ -413,6 +433,13 @@ describe('harness-recheck confirmation', () => {
     const second = propose(p, 'task', 'run-disposition', () => ({ unresolved: true }));
     adjudicate(p, 'task', source, 'S1', 'rejected');
     assert.match(confirm(p, second, 'claude:coord', { fail: true }), /stale recheck.*S1/);
+
+    // A source receipt rewritten on the ledger also changes the selection the run loaded.
+    adjudicate(p, 'task', source, 'S1', 'accepted');
+    const third = propose(p, 'task', 'run-receipt', () => ({ unresolved: true }));
+    assert.equal(third.res.status, 0, third.res.stderr);
+    rewriteReceipt(p, source, (r) => { r.findings[0].text = 'rewritten after the run loaded it'; });
+    assert.match(confirm(p, third, 'claude:coord', { fail: true }), /stale recheck.*S1/);
     assert.equal(rechecks(p).length, 0);
   });
 

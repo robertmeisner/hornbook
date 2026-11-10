@@ -21,6 +21,7 @@ const DELETE = /Remove the exact files you created one at a time/;
 let scratch;
 let target;
 let link;
+let insideLink;
 
 // Windows needs rmdir for a junction, POSIX needs unlink; either removes only the link.
 const removeLink = (p) => {
@@ -41,9 +42,12 @@ before(() => {
   link = path.join(realTmp, `hb-guard-link-${process.pid}`);
   removeLink(link);
   fs.symlinkSync(target, link, 'junction');
+  insideLink = path.join(scratch, 'link');
+  fs.symlinkSync(target, insideLink, 'junction');
 });
 after(() => {
-  removeLink(link); // the link goes before anything it points at
+  removeLink(insideLink); // each link goes before anything under it
+  removeLink(link);
   if (target) fs.rmSync(target, { recursive: true, force: true });
   if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
 });
@@ -115,6 +119,8 @@ test('refuses recursive deletes that fail the location rule', () => {
     `rm -rf ${link}${path.sep}..${path.sep}victim`,
     `rm -rf ${link}${path.sep}victim`,
     `rm -rf ${link}`,
+    `rm -rf ${insideLink}${path.sep}..${path.sep}victim`,
+    `rm -rf ${insideLink}${path.sep}victim`, // a deep path through a junction inside an hb- folder
     `rd /s /q ${path.join(realTmp, 'victim')}`,
     `del /s ${path.join(realTmp, 'victim')}`,
     `rm -rv ${path.join(realTmp, 'victim')}`,
@@ -222,6 +228,39 @@ test('disabling shell-guard removes it from the next build', async () => {
   const { dir: next } = await buildRelease(dir, { bump: 'patch' });
   assert.equal(fs.existsSync(path.join(next, 'claude/hb-shell-guard')), false);
   assert.equal(readJson(path.join(next, 'release.json')).components['shell-guard'].enabled, false);
+});
+
+test('the default profile ships shell-guard disabled, and an explicit enable builds it', async () => {
+  const shipped = readJson(path.join(repoRoot, 'profiles/default/harness.json')).components['shell-guard'];
+  assert.equal(shipped.kind, 'plugin');
+  assert.deepEqual(shipped.source, { type: 'local', path: '../../components/shell-guard' });
+  assert.equal(shipped.enabled, false);
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'guard-default-'));
+  writeJson(path.join(dir, 'harness.json'), {
+    name: 'guard-default',
+    version: '1.0.0',
+    extends: 'hb:default',
+    agents: ['claude'],
+    // Every other profile component is left out so the fixture builds offline; shell-guard stays inherited.
+    components: {
+      archon: null, rtk: null, ponytail: null, egm: null, ds: null, shunt: null, core: null,
+      'read-guard': null, backlog: null, delivery: null, workflows: null,
+    },
+  });
+  const { dir: first } = await buildRelease(dir);
+  assert.equal(fs.existsSync(path.join(first, 'claude/hb-shell-guard')), false);
+  assert.equal(readJson(path.join(first, 'release.json')).components['shell-guard'].enabled, false);
+  setComponent(dir, 'shell-guard', { enabled: true });
+  const { dir: second } = await buildRelease(dir, { bump: 'patch' });
+  const built = path.join(second, 'claude/hb-shell-guard');
+  assert.equal(fs.existsSync(path.join(built, 'hooks/hooks.json')), true);
+  assert.equal(readJson(path.join(second, 'release.json')).components['shell-guard'].enabled, true);
+  const hooks = readJson(path.join(built, 'hooks/hooks.json'));
+  assert.equal(hooks.hooks.PreToolUse.length, 1);
+  assert.equal(hooks.hooks.PreToolUse[0].matcher, 'Bash');
+  const [entry] = hooks.hooks.PreToolUse[0].hooks;
+  assert.equal(entry.command, 'node');
+  assert.deepEqual(entry.args, ['${CLAUDE_PLUGIN_ROOT}/hooks/guard.mjs']);
 });
 
 test('a Git Bash drive path inside an hb- folder is allowed, while another leading slash is refused', { skip: !WINDOWS }, () => {

@@ -5,7 +5,7 @@ const END = 'If the person asked for this exact command, they run it in their ow
 const REASON = {
   process: `Refused: this ends a process by name or pattern. End a process you started, by the pid you got when you started it. ${END}`,
   git: `Refused: this rewrites git state. Add and remove only your own worktree, never prune, push without force or deletion, and delete your own branch with git branch -d. ${END}`,
-  delete: `Refused: this deletes recursively outside task scratch. Remove the exact files you created one at a time, or keep scratch work in a folder named hb- under the system temporary folder and delete recursively only there. ${END}`,
+  delete: `Refused: this deletes recursively outside task scratch. Remove the exact files you created one at a time, or keep scratch work in a folder whose name starts with hb- under the system temporary folder and delete recursively only there. ${END}`,
 };
 
 const WIN = process.platform === 'win32';

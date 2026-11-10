@@ -249,7 +249,7 @@ export function runArtifacts(detail, runId) {
   return path.join(path.dirname(logs), 'artifacts', 'runs', runId);
 }
 
-export function verifyRun(project, runId, workflow, { surfaces = true } = {}) {
+export function verifyRun(project, runId, workflow, { surfaces = true, actor } = {}) {
   const detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
   const artifacts = runArtifacts(detail, runId);
   const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
@@ -340,6 +340,46 @@ export function verifyRun(project, runId, workflow, { surfaces = true } = {}) {
     const verdict = limitVerdict(problems, candidate, candidate ? integrityProblems(provenance, detail) : []);
     if (verdict?.limit) { outcome = 'limit-reached'; limit = verdict.limit; }
     else if (verdict) problems.push(...verdict.problems);
+  }
+  if (workflow === 'harness-task' && release && started.problems.length === 0) {
+    const file = path.join(releasePath(project, started.id), 'archon/harness/harness-task/harness-task.yaml');
+    let limit = null, attempts = null, diagnostic = null;
+    try {
+      const yaml = fs.readFileSync(file, 'utf8');
+      const match = yaml.match(/- id: implement\s+[^]*?max_iterations: ([1-9]\d*)/);
+      if (match) limit = Number(match[1]);
+      const lines = fs.readFileSync(path.join(artifacts, 'implement-attempts.jsonl'), 'utf8');
+      if (lines.endsWith('\n')) attempts = lines.slice(0, -1).split('\n').map((line) => JSON.parse(line));
+      diagnostic = readJson(path.join(artifacts, 'implement-diagnostic.json'), null);
+    } catch { /* incomplete evidence cannot establish exhaustion */ }
+    const task = String(detail.user_message ?? '').match(/^Backlog task ([A-Za-z]+-\d+)\b/)?.[1];
+    const named = String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z]+-\d+)\b/)?.[1];
+    const expectedProblems = new Set(['gate implement-result is failed', 'gate verify is skipped', 'gate final-gate is failed']);
+    const ids = new Set();
+    const valid = Number.isSafeInteger(limit) && limit > 0 && Array.isArray(attempts) && attempts.length === limit
+      && attempts.every((a, i) => {
+        if (!a || a.run !== runId || a.n !== i + 1 || typeof a.id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(a.id) || ids.has(a.id)) return false;
+        ids.add(a.id);
+        return a.valid === true && a.status?.complete === false && Array.isArray(a.status.remaining)
+          && a.status.remaining.length > 0 && a.status.remaining.every((x) => typeof x === 'string' && /^\s*(run|verify):\s*\S/i.test(x))
+          && a.status.remaining.some((x) => /^\s*run:\s*\S/i.test(x))
+          && a.result?.ok === false && a.result.blocked === false && a.result.checks === 'not-run'
+          && a.result.count === a.status.remaining.filter((x) => /^\s*run:/i.test(x)).length
+          && a.result.message === [...a.status.remaining.filter((x) => /^\s*run:/i.test(x)), ...a.status.remaining.filter((x) => /^\s*verify:/i.test(x))].map((x) => x.trim()).join('; ');
+      });
+    if (valid && JSON.stringify(attempts.at(-1).result) === JSON.stringify(diagnostic)
+        && detail.status === 'failed' && states.implement === 'completed' && states['implement-result'] === 'failed'
+        && states.verify === 'skipped' && states['final-gate'] === 'failed'
+        && new Set((detail.nodes ?? []).map((n) => n.nodeId)).size === (detail.nodes ?? []).length
+        && (detail.nodes ?? []).every((n) => n.state !== 'failed' || ['implement-result', 'review-cycle', 'final-gate'].includes(n.nodeId))
+        && (states['review-cycle'] !== 'failed' || /^review-cycle reached its limit of [1-9]\d* rounds without settling$/.test((detail.nodes ?? []).find((n) => n.nodeId === 'review-cycle')?.outputPreview ?? ''))
+        && (!Array.isArray(checks) || checks.every((c) => c?.exitCode === 0))
+        && !(detail.nodes ?? []).some((n) => /^review-r\d+$/.test(n.nodeId) && n.state === 'completed')
+        && problems.length > 0 && problems.every((p) => expectedProblems.has(p))
+        && !stopped && provenance?.run === runId && task && task === named && /^[a-z]+:\S+$/.test(actor ?? '')) {
+      const commandActor = /^[A-Za-z0-9_.:-]+$/.test(actor) ? actor : `'${actor.replaceAll("'", "'\\''")}'`;
+      problems.push(`implement did not finish in ${limit} tries; nothing blocks it; continue: hb run harness-task --task ${task} --as ${commandActor}`);
+    }
   }
   // Archon's shared project list is not read here: a project registered while the run went may belong to another job, so
   // its creation time is not evidence about this run and never blocks it. hb doctor names leftovers by folder instead.
@@ -895,7 +935,7 @@ async function verifyAndRecord(project, runId, workflow, { actor, trustedId, mes
   // Suggestions share the record lock so concurrent checks cannot file or note the same item twice.
   // The retrospective runs after release, including for confirmed adjudications but not inspections.
   const { result, record, retro, stepsError, suggestions } = await withRecordLock(project, runId, () => {
-    const record = verifyRun(project, runId, workflow);
+    const record = verifyRun(project, runId, workflow, { actor });
     if (workflow === ADJUDICATE) {
       if (digest === undefined) return { result: { ...record, recorded: null, proposal: inspectProposal(record) }, record, retro: false };
       const recorded = confirmAdjudication(project, record, archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS), actor, digest);

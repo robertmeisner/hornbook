@@ -23,7 +23,7 @@ git('commit', '--allow-empty', '-qm', 'initial');
 const baseline = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8', windowsHide: true }).stdout.trim();
 git('update-ref', 'refs/remotes/origin/main', baseline);
 const task = 'Backlog task DH-1 (version abcdef012345): Example\n\nAcceptance criteria:\n1. Works\n\nDefinition of done:\n1. Done';
-const provenance = (base = baseline) => ({ baseline: base, task, criteriaSnapshot: { id: 'DH-1', version: 'abcdef012345', criteria: [{ number: 1, text: 'Works' }] } });
+const provenance = (base = baseline) => ({ run: 'run-1', workflow: 'harness-task', baseline: base, task, criteriaSnapshot: { id: 'DH-1', version: 'abcdef012345', criteria: [{ number: 1, text: 'Works' }] } });
 fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify(provenance()));
 const workflow = fs.readFileSync('components/workflows/harness-task/harness-task.yaml', 'utf8');
 const loop = workflow.match(/until_bash: (.+)/)[1];
@@ -32,9 +32,9 @@ const installed = path.join(repo, '.archon/workflows/harness/.shared');
 fs.mkdirSync(installed, { recursive: true });
 fs.copyFileSync(gate, path.join(installed, 'gate.mjs'));
 fs.cpSync('components/workflows/.shared', installed, { recursive: true, force: false });
-const run = (...args) => spawnSync('bash', ['-c', args.length ? final : loop], { cwd: repo, env: { ...process.env, ARTIFACTS_DIR: artifacts, HB_INTEGRATION_BRANCH: 'main' }, encoding: 'utf8', windowsHide: true });
+const run = (...args) => spawnSync('bash', ['-c', args.length ? final : loop], { cwd: repo, env: { ...process.env, ARTIFACTS_DIR: artifacts, WORKFLOW_ID: 'run-1', HB_INTEGRATION_BRANCH: 'main' }, encoding: 'utf8', windowsHide: true });
 const report = (complete, remaining) => fs.writeFileSync(path.join(artifacts, 'implement-status.json'), JSON.stringify({ complete, remaining }));
-const clear = () => { for (const f of ['implement-diagnostic.json', 'implement-progress.json']) fs.rmSync(path.join(artifacts, f), { force: true }); };
+const clear = () => { for (const f of ['implement-diagnostic.json', 'implement-progress.json', 'implement-attempts.jsonl']) fs.rmSync(path.join(artifacts, f), { force: true }); };
 const commit = () => git('commit', '--allow-empty', '-qm', 'progress');
 
 test('coordinator stops immediately and lists every item, coordinator first', () => {
@@ -141,4 +141,19 @@ test('missing or malformed retired progress evidence does not block continuation
     assert.equal(run('final').status, 0);
     if (damaged) assert.equal(fs.readFileSync(file, 'utf8'), damaged);
   }
+});
+
+
+test('each evaluated report records its run, order and distinct identity, including malformed reports', () => {
+  clear();
+  report(false, ['run: first']);
+  assert.equal(run().status, 1);
+  report(false, ['run: second']);
+  assert.equal(run().status, 1);
+  fs.writeFileSync(path.join(artifacts, 'implement-status.json'), '{');
+  assert.equal(run().status, 1);
+  const rows = fs.readFileSync(path.join(artifacts, 'implement-attempts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(rows.map((r) => [r.run, r.n, r.valid]), [['run-1', 1, true], ['run-1', 2, true], ['run-1', 3, false]]);
+  assert.equal(new Set(rows.map((r) => r.id)).size, 3);
+  assert.deepEqual(rows.at(-1).result, JSON.parse(fs.readFileSync(path.join(artifacts, 'implement-diagnostic.json'))));
 });

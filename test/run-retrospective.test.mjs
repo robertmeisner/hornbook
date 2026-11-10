@@ -42,7 +42,7 @@ function project(root, improvement, stub, legacy = false, builder = BUILDER, tas
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'marker.txt'), 'x\n');
   const gates = { 'harness-task': taskGates, 'harness-check': ['final-gate'], 'harness-selftest': ['final-gate'] };
-  const facts = writeWorkflows(dir, gates, { 'harness-task': legacyWorkflow(taskGates) });
+  const facts = writeWorkflows(dir, gates, { 'harness-task': `${legacyWorkflow(taskGates)}\n  - id: implement\n    loop:\n      max_iterations: 2\n` });
   // As build writes them: the hashed settings file carries the setting that release.json repeats, and the hash covers it.
   // A legacy release is one an earlier build wrote: the Jev marker, no settings file, and no improvement or jev field in release.json.
   if (legacy) writeJson(path.join(dir, 'archon/harness/.shared/jev.json'), { enabled: true });
@@ -726,4 +726,54 @@ test('task message controls lookup and mismatched provenance records only a refu
       assert.ok(!fs.existsSync(path.join(missing.artifacts, 'receipts-batch.json')));
     }
   }
+});
+
+
+test('check and wait report only proven unblocked exhaustion and retain gate failures', () => {
+  const result = { ok: false, blocked: false, message: 'run: finish work', count: 1, checks: 'not-run' };
+  const s = coordinatorStop({ improvement: { retrospective: 'off' }, diagnostic: result });
+  const sequence = path.join(s.artifacts, 'implement-attempts.jsonl');
+  const row = (n) => ({ run: RUN, n, id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, valid: true,
+    status: { complete: false, remaining: ['run: finish work'] }, result });
+  const rows = [row(1), row(2)];
+  const write = (entries) => fs.writeFileSync(sequence, entries.map(JSON.stringify).join('\n') + '\n');
+  write(rows);
+  for (const command of ['--check', '--wait']) {
+    const res = spawnSync(process.execPath, [HB, 'run', command, RUN, '--as', 'claude:tester', '--project', s.p], {
+      cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
+    });
+    const summary = JSON.parse(res.stdout);
+    assert.notEqual(res.status, 0, res.stderr);
+    assert.equal(summary.verdict, 'blocked');
+    assert.deepEqual(summary.gates, { verify: 'skipped', 'final-gate': 'failed' });
+    assert.ok(summary.problems.includes('implement did not finish in 2 tries; nothing blocks it; continue: hb run harness-task --task DH-1 --as claude:tester'), summary.problems.join('; '));
+  }
+  const negatives = [
+    [row(1)], [row(1), row(1)], [row(1), { ...row(2), run: 'old-run' }],
+    [row(1), { ...row(2), valid: false }], [row(1), { ...row(2), result: { ...result, checks: 'failed' } }],
+    [row(1), { ...row(2), result: { ...result, message: 'other' } }], [row(1), { ...row(2), n: 3 }],
+    [row(1), { ...row(2), status: { complete: true, remaining: [] } }],
+    [row(1), { ...row(2), status: { complete: false, remaining: ['coordinator: decision'] } }],
+  ];
+  const restore = useArchon(s.detail);
+  try {
+    for (const bad of negatives) {
+      write(bad);
+      assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
+    }
+    write(rows);
+    fs.appendFileSync(sequence, '{');
+    assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
+    write(rows);
+    writeJson(path.join(s.artifacts, 'checks.json'), [{ exitCode: 1 }]);
+    assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
+    fs.rmSync(path.join(s.artifacts, 'checks.json'));
+    writeJson(path.join(s.artifacts, 'implement-diagnostic.json'), { ...result, blocked: true });
+    assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
+    writeJson(path.join(s.artifacts, 'implement-diagnostic.json'), result);
+    const detail = JSON.parse(fs.readFileSync(s.detail));
+    detail.nodes.push(node('other', 'failed', 0, 0));
+    fs.writeFileSync(s.detail, JSON.stringify(detail));
+    assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
+  } finally { restore(); }
 });

@@ -1306,7 +1306,16 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   const rule = decisions.length ? 'coordinator-owned work stops retries' : '';
   const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length && !rule;
-  writeJson(saved, { ok, blocked: !!rule, message, count: items.length, checks: checksState });
+  const result = { ok, blocked: !!rule, message, count: items.length, checks: checksState };
+  writeJson(saved, result);
+  const run = process.env.WORKFLOW_ID;
+  let provenance;
+  try { provenance = readJson(path.join(outDir, 'provenance.json')); } catch { /* no run identity */ }
+  if (run && provenance?.run === run && provenance.workflow === 'harness-task') {
+    const sequence = path.join(outDir, 'implement-attempts.jsonl');
+    const previous = fs.existsSync(sequence) ? fs.readFileSync(sequence, 'utf8').split('\n').filter(Boolean).length : 0;
+    fs.appendFileSync(sequence, `${JSON.stringify({ run, n: previous + 1, id: randomUUID(), valid: !error, status, result })}\n`);
+  }
   if (rule) return console.log(message);
   if (!ok) die(message);
 }

@@ -249,6 +249,35 @@ export function runArtifacts(detail, runId) {
   return path.join(path.dirname(logs), 'artifacts', 'runs', runId);
 }
 
+// Check output is captured by the gate, while its original environment is available. Never reopen raw logs here.
+export function failedCheckDetails(workflow, nodes, artifacts) {
+  if (!['harness-selftest', 'harness-task'].includes(workflow)) return [];
+  const byId = Object.fromEntries(nodes.map((n) => [n.nodeId, n]));
+  const failed = (id) => byId[id]?.state === 'failed';
+  let source;
+  try { source = readJson(path.join(artifacts, 'failure-source.json')); } catch { /* older or unreadable artifacts */ }
+  const step = source?.step;
+  const root = source?.file === 'checks.json' && ((workflow === 'harness-selftest' && step === 'required-check' && failed('required-check')) ||
+    (workflow === 'harness-task' && ['verify', 'final-gate'].includes(step) && failed(step)));
+  const post = workflow === 'harness-task' && step === 'post-fix' && failed('final-gate') &&
+    typeof source?.file === 'string' && /^post-fix\/[1-9]\d*\/checks\.json$/.test(source.file) &&
+    byId[`fix-check-r${source.file.split('/')[1]}`]?.state === 'completed';
+  if (!root && !post) {
+    const gate = workflow === 'harness-selftest' ? ['required-check'] : ['verify', 'final-gate'];
+    return gate.some((id) => failed(id) && /^checks key /m.test(String(byId[id]?.outputPreview ?? ''))) ? ['failed check evidence unavailable'] : [];
+  }
+  let entries;
+  try { entries = readJson(path.join(artifacts, source.file)); } catch { return ['failed check evidence unavailable']; }
+  if (!Array.isArray(entries) || !entries.length || entries.some((r) => !r || typeof r.name !== 'string' || typeof r.log !== 'string' ||
+    !(r.exitCode === null || Number.isInteger(r.exitCode)))) return ['failed check evidence unavailable'];
+  const failures = entries.filter((r) => r.exitCode !== 0);
+  if (!failures.length) return ['failed check evidence unavailable'];
+  const line = (s, limit) => s.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, limit);
+  return failures.map((r) => `check ${line(r.name, 100)} failed (log: ${line(r.log, 500)}): ${
+    typeof r.failureDetail === 'string' && /^failing test: [^\r\n]{1,160}$/.test(r.failureDetail)
+      ? r.failureDetail : r.exitCode === null ? 'no exit status; output unavailable' : `exit code ${r.exitCode}; output unavailable`}`);
+}
+
 export function verifyRun(project, runId, workflow, { surfaces = true } = {}) {
   const detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
   const artifacts = runArtifacts(detail, runId);
@@ -350,7 +379,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true } = {}) {
     verdict: stopped || start.length ? 'blocked' : detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
     ...(outcome && { outcome, limit }),
     artifacts: exists(artifacts) ? artifacts : null,
-    problems, gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
+    problems, failedChecks: failedCheckDetails(workflow, detail.nodes ?? [], artifacts), gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
     outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
     ...(bindings && { bindings }),
     steps: stepRecords(detail.nodes ?? [], release?.sessions?.[workflow] ?? {}),

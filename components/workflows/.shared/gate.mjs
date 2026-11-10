@@ -365,6 +365,18 @@ async function classify(root, tiers, baseline, results, seconds, env) {
 }
 
 // A result is reusable only for the same committed tree, checks and release, on a clean worktree, after a pass.
+// Only retain a literal test name already present in tracked source; arbitrary check output may contain unknown secrets.
+function failureDetail(text, env) {
+  const section = /(?:^|\n)[^\r\n]*failing tests:\s*\r?\n/i.exec(text);
+  const match = section && /^\s*[✖×]\s+([^\r\n]+)/m.exec(text.slice(section.index + section[0].length));
+  const name = match?.[1]?.trim().replace(/\s+\([\d.]+m?s\)$/, '');
+  if (!name || name.length > 160 || !/^[\p{L}\p{N} _.,:()'"/-]+$/u.test(name) ||
+      /token|secret|password|credential|bearer|api.?key|authorization/i.test(name) ||
+      Object.values(env).some((v) => typeof v === 'string' && v.length >= 4 && name.includes(v))) return null;
+  const found = spawnHidden('git', ['grep', '-F', '-q', '--', name, '--', '*.js', '*.mjs', '*.cjs', '*.ts'], { encoding: 'utf8' });
+  return found.status === 0 ? `failing test: ${name}` : null;
+}
+
 async function checks(outDir, step = null, flag) {
   if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
   if (step === 'implement' && blocked(outDir)) return console.log('checks passed through: implement needs a coordinator decision');
@@ -436,7 +448,8 @@ async function checks(outDir, step = null, flag) {
     if (timed) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);
     const slowCheck = on(budget.suiteSeconds) && durationMs > budget.suiteSeconds * 1000;
     const slowFiles = on(budget.fileSeconds) ? Object.entries(fileMs).filter(([, ms]) => ms > budget.fileSeconds * 1000).sort((a, b) => b[1] - a[1]).map(([file, ms]) => ({ file, ms })) : [];
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, execution, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
+    const detail = res.status !== 0 ? failureDetail(text, env) : null;
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, execution, durationMs, ...(detail && { failureDetail: detail }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
     if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
@@ -453,6 +466,9 @@ async function checks(outDir, step = null, flag) {
   if (tiers && step !== 'implement' && results.some((r) => r.exitCode !== 0)) await classify(root, tiers, baseline, results, seconds, env);
   stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));
+  if (step !== 'implement' && step !== 'post-fix' && results.some((r) => r.exitCode !== 0)) {
+    try { writeJson(path.join(root, 'failure-source.json'), { step: step ?? 'required-check', file: 'checks.json' }); } catch { /* reporting must not affect the check */ }
+  }
   if (!list.length) die('set checks in harness.json');
   if (results.some((r) => !Number.isInteger(r.exitCode)) || (step !== 'post-fix' && results.some((r) => r.exitCode !== 0))) process.exit(1);
 }
@@ -891,7 +907,11 @@ function approved(outDir) {
   const now = git('rev-parse', 'HEAD').stdout.trim();
   if (r.verdict !== 'approve' || r.head !== now) process.exit(1);
   if (r.n > 1) {
-    if (postFix(outDir, r.n - 1) !== true) process.exit(1);
+    const previous = postFix(outDir, r.n - 1);
+    if (previous === false) {
+      try { writeJson(path.join(outDir, 'failure-source.json'), { step: 'post-fix', file: `post-fix/${r.n - 1}/checks.json` }); } catch { /* reporting must not affect the gate */ }
+    }
+    if (previous !== true) process.exit(1);
     const fix = readJson(roundFile(outDir, 'fixes', r.n - 1));
     if (fix.head !== now || fix.tree !== r.tree || git('status', '--porcelain').stdout.trim()) process.exit(1);
   }

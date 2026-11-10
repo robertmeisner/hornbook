@@ -121,6 +121,7 @@ test('checks: a failing check over budget still fails, and its tail keeps the fa
   const res = r.gate(null);
   assert.equal(res.status, 1, res.stdout + res.stderr);
   assert.match(res.stdout, /hb fixture fails on purpose/);
+  assert.equal(res.entry.failureDetail, 'failing test: hb fixture fails on purpose');
   assert.match(res.stdout, /^slow test file fixture-fail\.mjs: /m);
   assert.doesNotMatch(res.stdout, /# hb-test-file/);
   assert.match(fs.readFileSync(res.entry.log, 'utf8'), /^# hb-test-file \d+ fixture-fail\.mjs$/m);

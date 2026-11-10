@@ -13,7 +13,8 @@ test('fast lane requires explicit valid settings and defaults to conservative li
   }
 });
 
-import { fixtures, task } from './backlog-helpers.mjs';
+import fs from 'node:fs';
+import { fixtures, task, taskPath } from './backlog-helpers.mjs';
 
 test('a person can configure the lane and invalid limits are refused', () => {
   const { project } = fixtures.tasks(1);
@@ -32,4 +33,24 @@ test('selection requires an authorized actor, enabled setting and observability 
   task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
   const selection = task(project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'fast-lane');
   assert.ok(selection);
+});
+
+test('selection refuses missing or excessive criteria and missing scope', () => {
+  const { project } = fixtures.tasks(1);
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  const file = taskPath(project, 'DH-1');
+  const original = fs.readFileSync(file, 'utf8');
+  const select = () => task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'human:robert', fail: true });
+  for (const [content, reason] of [
+    ['', /one to three/],
+    ['- [ ] #1 One\n- [ ] #2 Two\n- [ ] #3 Three\n- [ ] #4 Four', /one to three/],
+    ['- [ ] One', /numbered/],
+  ]) {
+    fs.writeFileSync(file, original.replace(/(<!-- AC:BEGIN -->)[\s\S]*?(<!-- AC:END -->)/, `$1\n${content}\n$2`));
+    task(project, ['save', 'DH-1'], { as: 'claude:coord' });
+    assert.match(select(), reason);
+  }
+  fs.writeFileSync(file, original.replace(/(<!-- SECTION:HB_SCOPE:BEGIN -->)[\s\S]*?(<!-- SECTION:HB_SCOPE:END -->)/, '$1\n$2'));
+  task(project, ['save', 'DH-1'], { as: 'claude:coord' });
+  assert.match(select(), /description and scope/);
 });

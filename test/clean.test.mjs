@@ -152,8 +152,9 @@ function remoteLedger(f) {
 }
 
 // A task taken genuinely to DONE without run receipts, then merged with --no-ff: only origin's hb/task/DH-1 can
-// supply the REVIEW head, and a real merge makes the branch eligible for removal. Receipts added to the ledger for
-// tasks it does not hold name one branch of each shape, plus a commit head and a boolean recheck attestation.
+// supply the REVIEW head, and a real merge makes the branch eligible for removal. Receipts added to the ledger name
+// one branch of each shape: historical ones for tasks it does not hold, and a verify for DH-2 whose integration
+// differs from DH-2's integration field, plus a commit head and a boolean recheck attestation.
 let derived;
 function derivedFixture() {
   if (derived) return derived;
@@ -161,7 +162,10 @@ function derivedFixture() {
   const p = f.project;
   task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
   task(p, ['new', 'Done task'], { as: 'claude:coord' });
+  task(p, ['new', 'Second task'], { as: 'claude:coord' });
   refine(p, 'DH-1', 'claude:coord');
+  // DH-2 stays REFINING; its verify receipt names an integration other than its current integration branch.
+  refine(p, 'DH-2', 'claude:coord', { integration: 'hb/task/DH-2' });
   makeReady(p, 'DH-1');
   task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
   git(p, 'fetch', '-q', 'origin');
@@ -195,7 +199,7 @@ function derivedFixture() {
     'receipts/DH-99/20260101T000000000Z-claim-aaaaaaaa.json': JSON.stringify({ type: 'claim', task: 'DH-99', branch: 'hb/claim-99', baseline: 'main' }),
     'receipts/DH-98/20260101T000001000Z-claim-bbbbbbbb.json': JSON.stringify({ type: 'claim', task: 'DH-98', claim: { implementer: 'codex:w1', branch: 'hb/migrated-98', baseline: 'main' } }),
     'receipts/DH-97/20260101T000002000Z-review-cccccccc.json': JSON.stringify({ type: 'review', task: 'DH-97', head: 'hb/historical-97', base: 'main' }),
-    'receipts/DH-96/20260101T000003000Z-verify-dddddddd.json': JSON.stringify({ type: 'verify', task: 'DH-96', integration: 'hb/verify-96', integrated: hex, range: { base: hex, head: hex } }),
+    'receipts/DH-96/20260101T000003000Z-verify-dddddddd.json': JSON.stringify({ type: 'verify', task: 'DH-2', integration: 'hb/verify-96', integrated: hex, range: { base: hex, head: hex } }),
     'receipts/DH-95/20260101T000004000Z-run-eeeeeeee.json': JSON.stringify({ type: 'run', task: 'DH-95', head: hex, verdict: 'pass', claimant: 'codex:w1' }),
     'receipts/DH-94/20260101T000005000Z-recheck-ffffffff.json': JSON.stringify({ type: 'recheck', task: 'DH-94', subject: 'code', head: hex, branch: true }),
   });
@@ -493,6 +497,8 @@ describe('hb clean keeps the refs the fetched ledger reads', () => {
     const f = derivedFixture();
     const p = f.project;
     assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'DONE');
+    assert.equal(task(p, ['status', 'DH-2', '--json']).stage, 'REFINING');
+    assert.equal(task(p, ['show', 'DH-2', '--json']).meta.integration, 'hb/task/DH-2');
     const out = plan(f);
     const kept = (kind, name) => out.keep.find((i) => i.kind === kind && i.name === name);
     const named = {
@@ -520,6 +526,7 @@ describe('hb clean keeps the refs the fetched ledger reads', () => {
     assert.ok(!local.has('hb/harness-task-1001') && !origin.has('hb/harness-task-1001'));
     // The kept origin task branch is still what derives DONE after cleanup.
     assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'DONE');
+    assert.equal(task(p, ['status', 'DH-2', '--json']).stage, 'REFINING');
   });
 });
 

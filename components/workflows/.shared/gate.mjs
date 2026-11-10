@@ -292,7 +292,7 @@ async function groomBaseline(outDir) {
   const tiers = tierConfig(), config = selectedChecks(tiers, 'full');
   const budget = fs.existsSync(`${SHARED}/test-budget.json`) ? readJson(`${SHARED}/test-budget.json`) : {};
   const seconds = checkLimit(budget);
-  const contract = { checks: config, tiers, execution: executionOf(seconds), release: provenance.release, baseline };
+  const contract = { project: fs.realpathSync(runs), checks: config, tiers, execution: executionOf(seconds), release: provenance.release, baseline };
   const dir = path.join(root, 'groom-baseline');
   fs.mkdirSync(dir, { recursive: true });
   const hash = (f) => sha256(fs.readFileSync(f));

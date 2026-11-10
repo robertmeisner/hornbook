@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { groomBaselineEvidence } from '../src/archon.mjs';
+import * as archon from '../src/archon.mjs';
 
 const gate = path.resolve('components/workflows/.shared/gate.mjs');
 const hash = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -36,22 +36,27 @@ function run(config, { notes = [], release = 'release', ref = baseline } = {}) {
 function record(r, passed = true) {
   const output = r.proc.stdout.trim();
   const node = { nodeId: 'baseline-check', state: passed ? 'completed' : 'failed', outputPreview: output };
-  const proof = passed ? groomBaselineEvidence([node], r.art) : null;
+  const proof = passed ? archon.groomBaselineEvidence([node], r.art) : null;
   write(path.join(r.art, 'run-record.json'), { run: r.id, workflow: 'harness-groom', status: passed ? 'completed' : 'failed', verdict: passed ? 'passed' : 'blocked', artifacts: r.art, nodes: { 'baseline-check': node.state }, outputs: { 'baseline-check': output }, ...(proof && { baselineEvidence: proof.digest }) });
   return proof;
 }
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 test('runs configured checks at baseline, blocks red and permits only an explicitly evidenced repair', () => {
-  const red = run({ bad: 'node -e "process.exit(1)"', ok: command });
+  const marker = path.join(tmp, 'other-fails');
+  const otherCheck = [process.execPath, '-e', `if (require('fs').existsSync(${JSON.stringify(marker)})) process.exit(2)`];
+  const checks = { bad: 'node -e "process.exit(1)"', ok: command, other: otherCheck };
+  const red = run(checks);
   assert.notEqual(red.proc.status, 0); assert.match(red.proc.stderr, new RegExp(`bad at ${baseline}`));
   assert.equal(red.result.checks[0].exitCode, 1); record(red, false);
   const note = `baseline-repair ${JSON.stringify({ task: 'T-1', check: 'bad', run: red.id, sha256: hash(red.file) })}`;
-  const repair = run({ bad: 'node -e "process.exit(1)"', ok: command }, { notes: [note] });
+  const repair = run(checks, { notes: [note] });
   assert.equal(repair.proc.status, 0, repair.proc.stderr); assert.equal(repair.result.checks[0].exitCode, 1);
   assert.match(repair.proc.stderr, /FAIL bad/);
-  const other = run({ bad: 'node -e "process.exit(1)"', other: 'node -e "process.exit(2)"' }, { notes: [note] });
+  fs.writeFileSync(marker, 'fail');
+  const other = run(checks, { notes: [note] });
   assert.notEqual(other.proc.status, 0); assert.match(other.proc.stderr, /other at/);
+  fs.unlinkSync(marker);
   const invalid = run({ bad: 'node -e "process.exit(1)"' }, { notes: [note.replace('T-1', 'T-2')] });
   assert.notEqual(invalid.proc.status, 0);
 });
@@ -68,7 +73,7 @@ test('only host-bound passing evidence is reused; altered logs and contracts cau
   const second = run({ check: command }); assert.equal(second.result.reusedFrom, first.id); assert.equal(fs.readFileSync(counter, 'utf8').length, before);
   const node = { nodeId: 'baseline-check', state: 'completed', outputPreview: first.proc.stdout.trim() };
   fs.appendFileSync(path.join(first.art, 'groom-baseline', first.result.checks[0].log), 'altered');
-  assert.equal(groomBaselineEvidence([node], first.art), null);
+  assert.equal(archon.groomBaselineEvidence([node], first.art), null);
   const fresh = run({ check: command }); assert.equal(fresh.result.reusedFrom, undefined); assert.equal(fs.readFileSync(counter, 'utf8').length, before + 1);
   record(fresh);
   const changed = run({ check: [...command, "changed"] }); assert.equal(changed.result.reusedFrom, undefined);
@@ -87,8 +92,10 @@ test('reuse rejects changes to the manifest, record identity, runtime, baseline 
     const r = JSON.parse(savedRecord); mutate(r); write(recordFile, r); checkFresh();
   }
   fs.writeFileSync(recordFile, savedRecord);
-  const manifest = JSON.parse(savedManifest); manifest.contract.execution.node = 'another-runtime'; write(file, manifest);
-  const r = JSON.parse(savedRecord); r.baselineEvidence = hash(file); r.outputs['baseline-check'] = `baseline evidence ${hash(file)}`; write(recordFile, r); checkFresh();
+  for (const mutate of [m => m.contract.execution.node = 'another-runtime', m => m.contract.project = '/another/project']) {
+    const manifest = JSON.parse(savedManifest); mutate(manifest); write(file, manifest);
+    const r = JSON.parse(savedRecord); r.baselineEvidence = hash(file); r.outputs['baseline-check'] = `baseline evidence ${hash(file)}`; write(recordFile, r); checkFresh();
+  }
   fs.writeFileSync(file, savedManifest); fs.writeFileSync(recordFile, savedRecord);
   fs.writeFileSync(path.join(repo, 'tracked'), 'changed'); git('add', 'tracked'); git('commit', '-qm', 'second');
   const changed = run({ check: unique }, { ref: git('rev-parse', 'HEAD') }); assert.equal(changed.result.reusedFrom, undefined);

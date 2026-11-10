@@ -1151,6 +1151,7 @@ async function currentRecheck(id, subject, target) {
 async function loadRecheck(outDir, args) {
   const [id, subject, target] = String(args).trim().split(/\s+/);
   if (!id || !['task', 'code'].includes(subject) || !target) die('message must be "<task id> <task|code> <version|commit>"');
+  fs.mkdirSync(path.join(outDir, 'evidence'), { recursive: true });
   const selection = await currentRecheck(id, subject, target);
   if (selection.condition === 'PAUSED') die(`${id} is paused`);
   if (!selection.findings.length && !selection.uncovered) die(`${id} has no selected finding and no uncovered ${subject} target; nothing to recheck`);

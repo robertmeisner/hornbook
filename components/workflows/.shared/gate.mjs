@@ -692,6 +692,14 @@ function checkTaskContext(outDir) {
   } catch (e) { die(`cannot check task context artifact: ${e.message}`); }
 }
 
+
+function fastLaneContext(outDir) {
+  const provenance = path.join(outDir, 'provenance.json');
+  const pinned = fs.existsSync(provenance) && String(readJson(provenance).task ?? '').split('\n').some((line) => line.startsWith('Task context:'));
+  const context = pinned ? readJson(path.join(outDir, 'task-context.json')) : null;
+  return context?.derived?.fastLane?.selected ? context : null;
+}
+
 function head(outDir, raw) {
   checkTaskContext(outDir);
   const n = roundCall('review-head', raw);
@@ -831,6 +839,8 @@ function fixRoute(outDir, raw) {
   const n = Number(raw);
   const review = readJson(roundFile(outDir, 'reviews', n));
   const previous = n > 1 ? postFix(outDir, n - 1) : null;
+  const context = fastLaneContext(outDir);
+  if (context && (review.verdict === 'changes' || previous === false || review.head !== git('rev-parse', 'HEAD').stdout.trim())) die(`fast lane stopped by review, check failure or changed revision; use hb task fast-lane ${context.id} --full --as <coordinator-or-po>, then hb deliver ${context.id} for full route repair, re-review and fresh checks`);
   console.log(review.verdict === 'changes' || previous === false ? 'fix' : 'skip');
 }
 
@@ -1303,7 +1313,8 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     }
   }
   const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x))];
-  const rule = decisions.length ? 'coordinator-owned work stops retries' : '';
+  const fastFailure = checksState === 'failed' ? fastLaneContext(outDir) : null;
+  const rule = decisions.length ? 'coordinator-owned work stops retries' : fastFailure ? `fast lane check failed; use hb task fast-lane ${fastFailure.id} --full --as <coordinator-or-po>, then hb deliver ${fastFailure.id} for full route repair, independent review and fresh checks` : '';
   const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length && !rule;
   const result = { ok, blocked: !!rule, message, count: items.length, checks: checksState };

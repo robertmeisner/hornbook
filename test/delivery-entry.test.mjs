@@ -24,7 +24,7 @@ const baseReceipts = () => ({
 function fixture({
   stage = 'IMPLEMENTING', claim = 'codex:worker', coordinator = 'codex:worker', owner = 'human:owner',
   journals = [], active = [], sourceOutcome = 'pushed', sourceVerdict = 'passed', finalStage = 'ACCEPTANCE',
-  history, delegated = true, receipts = {}, deliveryRuns = [], resume: resumeResult, recover: recoverResult, admission = 'coordinator confirmed the project instruction and capacity',
+  history, delegated = true, receipts = {}, deliveryRuns = [], fastLane = null, resume: resumeResult, recover: recoverResult, admission = 'coordinator confirmed the project instruction and capacity',
 } = {}) {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-'));
   fs.mkdirSync(path.join(project, '.git'));
@@ -40,7 +40,7 @@ function fixture({
     task: (_project, args) => {
       if (args[0] === 'show') return { ledger: LEDGER, version: 'v', meta: { coordinator, po: 'human:po', owner }, sections: { acceptance: 'criteria' } };
       if (args[0] === 'history') return { ledger: LEDGER, history: args[args.indexOf('--task') + 1] === '*' ? globalRows : rows };
-      return { ledger: LEDGER, version: 'v', stage: current, claim: claim && { actor: { id: claim } }, open: { task: [], code: [] }, children: [] };
+      return { ledger: LEDGER, version: 'v', stage: current, fastLane, claim: claim && { actor: { id: claim } }, open: { task: [], code: [] }, children: [] };
     },
     runs: () => ({ runs: active, total: active.length }),
     readJournals: () => journals,
@@ -105,6 +105,14 @@ test('does not mistake a passed source run for delivered code', async () => {
 test('a failed source stops before integration', async () => {
   const f = fixture({ sourceVerdict: 'blocked' });
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'blocked');
+  assert.deepEqual(f.calls, ['harness-task']);
+});
+
+test('a failed fast lane source names the full-route recovery', async () => {
+  const f = fixture({ sourceVerdict: 'blocked', fastLane: { selected: true, eligible: false } });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /hb task fast-lane DH-1 --full/);
   assert.deepEqual(f.calls, ['harness-task']);
 });
 
@@ -764,4 +772,34 @@ test('a completed source resume hands off before any integration admission', asy
   assert.deepEqual(f.calls, []);
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'blocked');
   assert.deepEqual(f.calls, []);
+});
+
+
+test('a reviewed fast lane hands off to diff inspection before integration', async () => {
+  const f = fixture({ fastLane: { selected: true, eligible: false, reason: 'diff attestation missing or stale' } });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'attestation-required');
+  assert.match(result.nextAction, /hb task fast-lane-diff DH-1/);
+  assert.match(result.nextAction, /hb task fast-lane DH-1 --full/);
+  assert.deepEqual(f.calls, ['harness-task']);
+});
+
+test('a passing fast lane review with advice directs the coordinator to adjudication', async () => {
+  const f = fixture({ fastLane: { selected: true } });
+  let reviewed = false;
+  const originalTask = f.deps.task;
+  f.deps.task = (project, args) => {
+    const result = originalTask(project, args);
+    if (reviewed && args[0] === 'status') return { ...result, stage: 'REVIEW', open: { task: [], code: [{ finding: 'A1' }] } };
+    return result;
+  };
+  const launch = f.deps.launch;
+  f.deps.launch = async (...args) => { const result = await launch(...args); reviewed = true; return result; };
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /hb run harness-adjudicate --task DH-1 --subject code --as codex:worker/);
+  assert.deepEqual(f.calls, ['harness-task']);
+  const again = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.match(again.reason, /hb run harness-adjudicate/);
+  assert.deepEqual(f.calls, ['harness-task']);
 });

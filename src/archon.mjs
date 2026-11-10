@@ -303,6 +303,16 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
   problems.push(...checksProblems(detail.nodes ?? [], checks, release ? checksExpected(project, started.id, wt) : null));
   // Sessions are checked against what the run's own release declared, so a run on an earlier release keeps its rules.
   problems.push(...sessionProblems(detail.nodes ?? [], release?.sessions?.[workflow] ?? {}));
+  if (workflow === 'harness-task' && (detail.nodes ?? []).some((n) => n.nodeId === 'review-r1' && n.state === 'completed')) {
+    const match = String(provenance?.task ?? '').match(/^Task context: source ".*" \(SHA-256 ([0-9a-f]{64})\)\./m);
+    if (match) {
+      try {
+        const bytes = fs.readFileSync(path.join(artifacts, 'task-context.json'));
+        if (sha256(bytes) !== match[1]) throw new Error('digest mismatch');
+        if (JSON.parse(bytes).derived?.fastLane?.selected) problems.push(...fastLaneSessionProblems(detail.nodes ?? []));
+      } catch { problems.push('session mismatch: pinned task context unavailable or changed'); }
+    }
+  }
   // A release built with workflow-models.yaml records what Archon bound to each node and checks it against the mapping.
   let bindings;
   if (release?.archon?.models) {
@@ -639,6 +649,9 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     const outstanding = (status.repairs ?? []).filter((r) => !r.repair);
     const repairNotes = outstanding.length ? `Accepted code findings needing repair:\n${outstanding.map((r) => `${r.receipt}#${r.finding} (${r.severity}, head ${r.head}): ${r.text}`).join('\n')}` : '';
     message = runMessage({ id: show.id, version: show.version, title: show.meta.title, meta: show.meta, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: undefined });
+    const runHead = noWorktree ? 'HEAD' : `origin/hb/task/${task}`;
+    const merges = status.batchBaseline && git(project, 'rev-list', '--merges', runHead, '--not', status.batchBaseline, `origin/${integration}`);
+    message += `\nPrior task-branch merges (review walk): ${!merges || !merges.ok ? 'unavailable; comparison could not be read' : merges.stdout.trim() || 'none'}`;
     message += `\n\n${taskContext(project, show)}`;
     message += `\nRun input: ${Buffer.from(JSON.stringify([originalMessage, repairNotes].filter(Boolean))).toString('base64')}`;
     message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
@@ -1245,6 +1258,14 @@ export function sessionProblems(nodes, sessions) {
     if ((n.sessionIds ?? []).some((id) => source.has(id))) problems.push(`session mismatch: ${n.nodeId} reused the session of ${want.resume}`);
   }
   return problems;
+}
+
+export function fastLaneSessionProblems(nodes) {
+  const implement = nodes.find((n) => n.nodeId === 'implement' && n.state === 'completed');
+  const review = nodes.find((n) => n.nodeId === 'review-r1' && n.state === 'completed');
+  const a = implement?.sessionIds ?? [], b = review?.sessionIds ?? [];
+  if (!a.length || !b.length || a.some((id) => b.includes(id))) return ['session mismatch: fast lane review must use a different recorded session from implementation'];
+  return [];
 }
 
 // Review files are written inside the run, where an implementer node could forge one, so each must

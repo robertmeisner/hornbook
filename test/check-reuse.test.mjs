@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checksExpected, checksKey, checksProblems } from '../src/archon.mjs';
+import { integrationReuse } from '../src/integrate.mjs';
 import { expandRounds } from '../src/build.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -464,4 +465,16 @@ test('a post-fix rerun with an existing log is reusable', () => {
   assert.equal(res.status, 0, res.stderr);
   assert.equal(r.marks(), 2);
   assert.match(res.stdout, /reused from post-fix/);
+});
+
+test('integration reuse requires the verified reviewed tree, full contract, release and runtime', () => {
+  const tree = 'a'.repeat(40), head = 'b'.repeat(40), release = 'r1';
+  const checks = { test: 'node test' }, execution = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 3600 };
+  const key = checksKey(tree, checks, release);
+  const record = { verdict: 'passed', provenance: { release }, nodes: { 'final-gate': 'completed' }, outputs: { 'final-gate': `checks key ${key} reused from implement` }, checks: [{ name: 'test', command: 'node test', exitCode: 0, reused: true, head, tree, key, execution, log: 'readable' }] };
+  const options = { tree, head, release, checks, execution, readable: () => true };
+  assert.equal(integrationReuse(record, options)?.length, 1);
+  for (const bad of [ { ...options, tree: 'c'.repeat(40) }, { ...options, head: 'd'.repeat(40) }, { ...options, release: 'r2' }, { ...options, checks: { test: 'other' } }, { ...options, execution: { ...execution, node: 'other' } }, { ...options, readable: () => false } ]) assert.equal(integrationReuse(record, bad), null);
+  assert.equal(integrationReuse({ ...record, verdict: 'blocked' }, options), null);
+  assert.equal(integrationReuse({ ...record, outputs: {} }, options), null);
 });

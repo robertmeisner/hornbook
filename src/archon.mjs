@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runMessage } from '../components/backlog/lib/format.mjs';
+import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
 import { harnessGitConfig, personalFiles, precheck } from './archon-gitconfig.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
@@ -245,6 +245,19 @@ export function verifyRun(project, runId, workflow, { surfaces = true } = {}) {
   const limits = release ? releaseLimits(releasePath(project, started.id)) : null;
   const stopped = recordedStop(project, runId) ?? capStop(detail.nodes) ?? (limits && overLimit({ run: spend }, limits, { day: false }));
   if (stopped) problems.push(`spend limit: ${stopped}`);
+  // A groom run that stopped at its round limit keeps its final round, but only when Archon's record and the artifacts
+  // show a clean, complete run; the host re-checks the worktree because a run node's evidence is not enough.
+  let outcome = null;
+  let limit = null;
+  if (workflow === 'harness-groom' && release) {
+    const pinned = releasedGroomWorkflow(project, started.id);
+    const candidate = pinned && limitOutcome(detail.nodes ?? [], artifacts, {
+      run: runId, status: detail.status, cycle: pinned.cycle, limit: pinned.limit, expected: pinned.nodes,
+    });
+    const verdict = limitVerdict(problems, candidate, candidate ? integrityProblems(provenance, detail) : []);
+    if (verdict?.limit) { outcome = 'limit-reached'; limit = verdict.limit; }
+    else if (verdict) problems.push(...verdict.problems);
+  }
   // Archon's shared project list is not read here: a project registered while the run went may belong to another job, so
   // its creation time is not evidence about this run and never blocks it. hb doctor names leftovers by folder instead.
   const tokens = accounting(detail);
@@ -252,6 +265,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true } = {}) {
   const record = {
     run: runId, workflow, status: detail.status,
     verdict: stopped || start.length ? 'blocked' : detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
+    ...(outcome && { outcome, limit }),
     artifacts: exists(artifacts) ? artifacts : null,
     problems, gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
     outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
@@ -1144,6 +1158,150 @@ export function roundProblems(nodes, artifacts, status) {
   return problems;
 }
 
+// The unrolled harness-groom workflow a run started on, read from its release: the cycle that owns the rounds, the
+// limit its final message names, and every node the run should hold. null when the release copy cannot be read.
+export function releasedGroomWorkflow(project, releaseId) {
+  const file = path.join(releasePath(project, releaseId), 'archon/harness/harness-groom/harness-groom.yaml');
+  if (!exists(file)) return null;
+  const text = fs.readFileSync(file, 'utf8');
+  const limit = text.match(/echo "([\w-]+) reached its limit of (\d+) rounds without settling"/);
+  const nodes = [...text.matchAll(/^  - id: ([\w-]+)/gm)].map((m) => m[1]);
+  if (!limit || !nodes.length) return null;
+  return { cycle: limit[1], limit: Number(limit[2]), nodes };
+}
+
+const sameBytes = (a, b) => exists(a) && exists(b) && fs.readFileSync(a).equals(fs.readFileSync(b));
+
+// The limit outcome of a failed groom run: null unless the cycle node failed with its limit message. The returned
+// problems then say why the run's record and artifacts do not show a run that used every round and kept every round's
+// evidence; the caller applies a proposal only when the list is empty and nothing else is wrong.
+export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expected }) {
+  const byId = new Map(nodes.map((n) => [n.nodeId, n]));
+  const output = (id) => String(byId.get(id)?.outputPreview ?? '');
+  const message = output(cycle).match(new RegExp(`^${cycle} reached its limit of ([1-9]\\d*) rounds without settling$`, 'm'));
+  if (byId.get(cycle)?.state !== 'failed' || !message) return null;
+  const problems = [];
+  const add = (problem) => problems.push(`limit outcome: ${problem}`);
+  if (status !== 'failed') add(`the run is ${status}, not failed`);
+  if (Number(message[1]) !== limit) add(`the cycle names a limit of ${message[1]}, but the release copy names ${limit}`);
+  const found = nodes.map((n) => n.nodeId);
+  const extra = found.filter((id) => !expected.includes(id));
+  const missing = expected.filter((id) => !byId.has(id));
+  if (extra.length) add(`unexpected node ${extra.join(', ')}`);
+  if (missing.length) add(`node ${missing.join(', ')} is missing`);
+  for (const id of expected) {
+    const state = byId.get(id)?.state;
+    const want = id === cycle || id === 'final-gate' ? 'failed' : 'completed';
+    if (state !== want) add(`${id} is ${state ?? 'absent'}, expected ${want}`);
+  }
+  const dir = path.join(artifacts, 'rounds');
+  const numbers = [];
+  for (const name of readDir(dir)) {
+    if (ROUND.test(name)) numbers.push(Number(name));
+    else add(`folder rounds/${name} is not a round number`);
+  }
+  const rounds = Array.from({ length: limit }, (_, i) => i + 1);
+  for (const n of numbers) if (!rounds.includes(n)) add(`rounds/${n} is beyond the limit of ${limit}`);
+  for (const n of rounds) {
+    const at = (f) => path.join(dir, String(n), f);
+    if (!numbers.includes(n)) { add(`round ${n} is missing`); continue; }
+    const round = jsonOrNull(at('round.json'));
+    if (!round) { add(`round ${n} has no readable round.json`); continue; }
+    if (round.n !== n) add(`round ${n}'s round.json says round ${round.n}`);
+    let version;
+    try { version = taskVersion(parseTask(fs.readFileSync(at('proposal.md'), 'utf8'))); } catch (e) { add(`round ${n}'s proposal.md is not a task file: ${e.message}`); continue; }
+    if (round.version !== version) add(`round ${n}'s round.json version ${round.version} is not ${version}, the hash of its proposal`);
+    const check = `check-proposal-r${n}`;
+    const line = output(check).match(new RegExp(`^round ${n}: proposal version ([0-9a-f]{64}) sha256 ([0-9a-f]{32})$`, 'm'));
+    if (!line) add(`${check} did not print a round ${n} proposal line`);
+    else if (line[1] !== version || hash32(at('proposal.md')) !== line[2]) add(`round ${n}'s proposal.md does not match the version or hash ${check} printed`);
+    const save = `save-grills-r${n}`;
+    const printed = new Map([...output(save).matchAll(new RegExp(`^(${GRILLS.join('|')}) round ${n} sha256 ([0-9a-f]{32})$`, 'gm'))].map((m) => [m[1], m[2]]));
+    for (const g of GRILLS) {
+      const grill = jsonOrNull(at(`${g}.json`));
+      if (!printed.has(g) || !grill || hash32(at(`${g}.json`)) !== printed.get(g)) add(`${g}.json is not the file ${save} saved`);
+      if (grill && (grill.round !== n || grill.version !== version)) add(`${g}.json is not round ${n} at version ${version}`);
+    }
+    const synthesis = jsonOrNull(at('synthesis.json'));
+    if (!synthesis) add(`round ${n} has no readable synthesis.json`);
+    else {
+      if (synthesis.round !== n) add(`round ${n}'s synthesis.json says round ${synthesis.round}`);
+      if (synthesis.version !== version) add(`round ${n}'s synthesis.json is version ${synthesis.version}, not ${version}`);
+      if (!Array.isArray(synthesis.findings)) add(`round ${n}'s synthesis.json has no findings list`);
+    }
+    const printedHash = output(`save-synthesis-r${n}`).match(new RegExp(`^save-synthesis round ${n} sha256 ([0-9a-f]{32})$`, 'm'));
+    if (!printedHash) add(`save-synthesis-r${n} did not print the hash of its saved synthesis`);
+    else if (!exists(at('synthesis.json')) || hash32(at('synthesis.json')) !== printedHash[1]) add(`round ${n}'s synthesis.json does not match the hash save-synthesis-r${n} printed`);
+    const tick = output(`${cycle}-check-r${n}`).trim();
+    if (tick !== 'open') add(`${cycle}-check-r${n} printed ${JSON.stringify(tick)}, not "open"`);
+  }
+  const last = rounds[rounds.length - 1];
+  if (!sameBytes(path.join(artifacts, 'synthesis.json'), path.join(dir, String(last), 'synthesis.json'))) add(`the top-level synthesis.json is not round ${last}'s copy`);
+  if (!sameBytes(path.join(artifacts, 'proposal.md'), path.join(dir, String(last), 'proposal.md'))) add(`the top-level proposal.md is not round ${last}'s copy`);
+  const provenance = jsonOrNull(path.join(artifacts, 'provenance.json'));
+  if (provenance?.run !== run) add('provenance.json does not name this run');
+  const final = jsonOrNull(path.join(dir, String(last), 'synthesis.json'));
+  const findings = Array.isArray(final?.findings) ? final.findings : [];
+  if (!findings.some((f) => f && (f.severity === 'blocker' || f.severity === 'should'))) add(`round ${last}'s synthesis has no blocker or should finding`);
+  return { limit, problems };
+}
+
+// The host's own integrity checks, re-run in the run's worktree: the untouched baseline is the commit Archon recorded,
+// never the provenance a node can write, and an uncommitted file is as inadmissible as a moved backlog.
+export function integrityProblems(provenance, detail) {
+  const problems = [];
+  const recorded = typeof detail?.checkout_baseline?.commit === 'string' && detail.checkout_baseline.commit ? detail.checkout_baseline.commit : null;
+  const named = typeof provenance?.baseline === 'string' && provenance.baseline ? provenance.baseline : null;
+  if (!recorded) problems.push('limit outcome: Archon recorded no checkout baseline for this run');
+  else if (named && named !== recorded) problems.push(`limit outcome: provenance.json names baseline ${named.slice(0, 12)}, but Archon recorded ${recorded.slice(0, 12)}`);
+  const wt = detail?.working_path;
+  if (!wt || !exists(wt)) return [...problems, `limit outcome: worktree ${wt ?? '(none)'} is gone; backlog/ and uncommitted files are not verified`];
+  if (recorded) {
+    const diff = git(wt, 'diff', '--quiet', recorded, 'HEAD', '--', 'backlog');
+    if (diff.status === 1) problems.push(`limit outcome: backlog/ changed since the run's baseline ${recorded.slice(0, 12)}`);
+    else if (!diff.ok) problems.push(`limit outcome: cannot compare backlog/ with the run's baseline ${recorded.slice(0, 12)}: ${diff.stderr.trim()}`);
+  }
+  const status = git(wt, 'status', '--porcelain');
+  if (!status.ok) problems.push(`limit outcome: cannot list uncommitted files in the run's worktree: ${status.stderr.trim()}`);
+  else if (status.stdout.trim()) {
+    const lines = status.stdout.trim().split(/\r?\n/);
+    problems.push(`limit outcome: the run's worktree has uncommitted files: ${lines.slice(0, 5).join(', ')}${lines.length > 5 ? ` and ${lines.length - 5} more` : ''}`);
+  }
+  return problems;
+}
+
+// What a failed groom run's problem list means: a clean limit outcome applies the final proposal, every other recorded
+// problem is named and blocks it. null when the run did not stop at its limit.
+export function limitVerdict(problems, outcome, integrity = []) {
+  if (!outcome) return null;
+  if (problems.length === 1 && problems[0] === 'gate final-gate is failed' && !integrity.length && !outcome.problems.length) return { limit: outcome.limit };
+  return { problems: [...integrity, ...outcome.problems] };
+}
+
+// Every record of a groomed task's identity must agree before its proposal is applied. Returns the refusal, or null.
+export function groomIdentity(record, artifacts, id) {
+  const target = String(id ?? '').trim();
+  const line = String(record.outputs?.load ?? '').match(/^([A-Za-z][A-Za-z0-9]*-\d+) version ([0-9a-f]{12}) at ledger ([0-9a-f]{12})\s*$/m);
+  const task = jsonOrNull(path.join(artifacts, 'task.json'));
+  const provenance = jsonOrNull(path.join(artifacts, 'provenance.json'));
+  let proposal = null;
+  try { proposal = parseTask(fs.readFileSync(path.join(artifacts, 'proposal.md'), 'utf8')); } catch { /* reported below */ }
+  const absent = [
+    ...(target ? [] : ['the message names no task']),
+    ...(line ? [] : ['the load node printed no task line']),
+    ...(task ? [] : ['task.json is missing or unreadable']),
+    ...(provenance ? [] : ['provenance.json is missing or unreadable']),
+    ...(proposal ? [] : ['proposal.md is missing or is not a task file']),
+  ];
+  if (absent.length) return `cannot apply the groomed proposal: ${absent.join('; ')}`;
+  const first = (text) => String(text ?? '').trim().replace(/^Backlog task /, '').split(/\s+/)[0];
+  const named = [['the load line', line[1]], ['provenance.json', first(provenance.task)], ['task.json', task.id], ['proposal.md', proposal.meta.id]];
+  const wrong = named.filter(([, v]) => v !== target).map(([what, v]) => `${what} names ${v || 'none'}`);
+  if (wrong.length) return `cannot apply the groomed proposal for ${target}: ${wrong.join(', ')}`;
+  if (typeof task.version !== 'string' || !task.version.startsWith(line[2])) return `cannot apply the groomed proposal for ${target}: task.json's version ${task.version} does not begin with the load line's ${line[2]}`;
+  return null;
+}
+
 // One batch of receipts from a finished run's artifacts. Pure, so it can be tested without Archon.
 // PO decisions are never taken from a run: Archon cannot tell who approved, and adjudication comes first.
 const batchTask = (workflow, message) => workflow === 'harness-task'
@@ -1189,10 +1347,29 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
       reviewed.add(reviewer);
     }
   }
-  // Only a settled run whose rounds all match replaces the task; it must not have changed since the run loaded it.
-  if (record.status === 'completed' && rounds.length && !problems.length) {
+  // Only a settled or exhausted run whose rounds all match replaces the task, and its identity must be confirmed first;
+  // it must not have changed since the run loaded it. The run's own problem list blocks the proposal as well: a release
+  // verification, surface, session, binding, spend or reused-check problem stops it with or without the round limit, and a
+  // limit run's only expected problem is the failed final-gate.
+  const exhausted = record.outcome === 'limit-reached';
+  const recordProblems = record.problems ?? [];
+  const applicationProblems = exhausted ? recordProblems.filter((p) => p !== 'gate final-gate is failed') : recordProblems;
+  if ((record.status === 'completed' || exhausted) && rounds.length && !problems.length && !applicationProblems.length) {
+    const refusal = groomIdentity(record, artifacts, id);
+    if (refusal) return { id, batch: null, refusal };
     const task = readJson(path.join(artifacts, 'task.json'));
-    batch.proposal = { task: id, expectVersion: task.version, content: fs.readFileSync(path.join(artifacts, 'proposal.md'), 'utf8'), run: record.run };
+    const content = fs.readFileSync(path.join(artifacts, 'proposal.md'), 'utf8');
+    batch.proposal = { task: id, expectVersion: task.version, content, run: record.run };
+    if (exhausted) {
+      // The final synthesis's findings join the receipts so every material one, SIZE included, is adjudicated at READY;
+      // the one-line note keeps the task's own content and where the findings are.
+      const last = rounds[rounds.length - 1];
+      const synthesis = readJson(path.join(artifacts, 'rounds', last, 'synthesis.json'), null);
+      if (synthesis && Array.isArray(synthesis.findings)) batch.receipts.push({ ...base, type: 'recheck', subject: 'task', node: `save-synthesis-r${last}`,
+        actor: nodeActor(record, `save-synthesis-r${last}`), role: 'reviewer', taskVersion: synthesis.version, findings: synthesis.findings, round: Number(last) });
+      const version = taskVersion(parseTask(content));
+      batch.note = { run: record.run, text: `${record.run}: the task is unsettled: the grooming reached its round limit of ${record.limit ?? last} rounds; final version ${version.slice(0, 12)}; findings and history: hb task history` };
+    }
   }
   return { id, batch };
 }
@@ -1233,7 +1410,8 @@ function recordRun(project, record, actor, trustedId, message) {
     delivery = deliver(project, trustedId, provenanceId, status, head, runBranch, record.run, cause);
     if (delivery.outcome === 'refused') { head = null; tree = null; }
   }
-  const { batch } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree, delivery, id });
+  const { batch, refusal } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree, delivery, id });
+  if (refusal) return { task: id, refused: refusal };
   if (!batch) return { skipped: `${record.workflow} records no backlog receipts` };
   const deferred = [];
   if (delivery) batch.receipts = batch.receipts.filter((receipt) => {
@@ -1242,6 +1420,27 @@ function recordRun(project, record, actor, trustedId, message) {
     deferred.push(`review ${receipt.node} head ${receipt.head ?? '(missing)'} is not contained in the delivered task branch`);
     return false;
   });
+  // A later observer reads an existing run receipt instead of submitting it under a different actor.
+  // Delivery and usage are fresh observations; preserve the first receipt when immutable run evidence agrees.
+  const runReceipt = batch.receipts.find((r) => r.type === 'run' && r.node === 'run');
+  if (runReceipt) {
+    const history = taskScript(project, ['history', '--task', id, '--json']);
+    let prior;
+    for (const entry of history.history.filter((r) => r.type === 'run').reverse()) {
+      const stored = git(project, 'show', `${history.ledger}:${entry.receipt}`);
+      if (!stored.ok) throw new Error(`cannot read recorded run receipt ${entry.receipt}`);
+      const candidate = JSON.parse(stored.stdout);
+      if (candidate.run === runReceipt.run && candidate.node === runReceipt.node) { prior = candidate; break; }
+    }
+    if (prior) {
+      const retry = ['pushed', 'unchanged'].includes(runReceipt.delivery?.outcome)
+        && (prior.delivery?.outcome === 'refused' || (!prior.delivery && prior.verdict !== 'passed'));
+      const fields = ['release', 'checkout_baseline', 'head', 'tree', 'verdict', 'claimant', 'implementers', 'stopped'];
+      const same = fields.every((k) => prior[k] === undefined || runReceipt[k] === undefined
+        || canonical(prior[k]) === canonical(runReceipt[k]));
+      if (same && !retry) batch.receipts = batch.receipts.filter((r) => r !== runReceipt);
+    }
+  }
   const file = path.join(record.artifacts, 'receipts-batch.json');
   writeJsonAtomic(file, batch);
   const written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);

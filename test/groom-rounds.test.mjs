@@ -149,6 +149,10 @@ test('gate save-grill and save-synthesis print what they saved and refuse a wron
   const res = gate(cwd, ['save-synthesis', 'art', '1'], as('save-synthesis-r1'), findings);
   assert.equal(res.status, 0, res.stderr);
   assert.equal(readJson(path.join(art, 'rounds/1/synthesis.json')).round, 1);
+  // The second line binds the saved file to the hash the host checks when a run reaches its limit.
+  const [count, saved] = res.stdout.trim().split('\n');
+  assert.match(count, /^round 1: 1 material finding\(s\)$/);
+  assert.equal(saved, `save-synthesis round 1 sha256 ${hash32(path.join(art, 'rounds/1/synthesis.json'))}`);
 });
 
 test('gate save-review numbers the file by its round and refuses repeats, gaps and wrong callers', () => {
@@ -195,6 +199,8 @@ const rounds = (problems) => [...new Set(problems.map((p) => p.round))].sort();
 function renumbered() {
   const art = tmp('hb-groom-');
   for (const f of ['task.json', 'proposal.md']) fs.copyFileSync(path.join(FIXTURE, f), path.join(art, f));
+  // The identity every applying groom batch must confirm: the run named its task in provenance.json too.
+  writeJson(path.join(art, 'provenance.json'), { run: RUN, task: 'Backlog task DH-33' });
   const nodes = fixtureNodes();
   const set = (id, outputPreview) => Object.assign(nodes.find((n) => n.nodeId === id), { outputPreview });
   for (const [from, to] of [[2, 1], [3, 2]]) {
@@ -538,8 +544,17 @@ test('a round settles on its own files: SIZE findings are ignored, an over-budge
   assert.equal(settledCode(savedRound(PROPOSAL_SIZE.chars, { '1.md': draft(fresh.art, 1, 10) }).cwd), 1, 'an over-budget draft');
 
   const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  // Integrity runs whatever the cycle did, so an unsettled run still proves its release, baseline and worktree.
+  const integrity = yaml.slice(yaml.indexOf('- id: integrity'), yaml.indexOf('- id: final-gate'));
+  assert.match(integrity, /trigger_rule: all_done/);
+  assert.match(integrity, /gate\.mjs verify \{\{releaseId\}\} \{\{coreDigest\}\}/);
+  assert.match(integrity, /gate\.mjs untouched "\$ARTIFACTS_DIR"/);
+  assert.match(integrity, /test -z "\$\(git status --porcelain\)"/);
+  // Settlement stays apart in final-gate, which runs only after integrity.
+  assert.match(yaml.slice(yaml.indexOf('- id: final-gate')), /depends_on: \[integrity\]/);
   const finalGate = yaml.slice(yaml.indexOf('- id: final-gate'));
   assert.match(finalGate, /gate\.mjs settled "\$ARTIFACTS_DIR"/);
+  assert.doesNotMatch(finalGate, /untouched|status --porcelain|gate\.mjs verify/);
 });
 
 // --- size classes, SPLIT and GROWTH ---

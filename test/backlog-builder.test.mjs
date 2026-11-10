@@ -327,7 +327,7 @@ test('hb_rounds: the real task and groom workflows chain later rounds to the loo
   assert.equal(deps(groom, 'draft-r1'), 'load');
   assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, load');
   assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, load');
-  assert.deepEqual(checkGateRules('harness-groom.yaml', groom), ['provenance', 'final-gate']);
+  assert.deepEqual(checkGateRules('harness-groom.yaml', groom), ['provenance', 'integrity', 'final-gate']);
   // Session keys change no depends_on or when line.
   const graph = (text) => text.split('\n').filter((l) => /^(  - id: |    depends_on: |    when: )/.test(l));
   for (const w of ['harness-groom', 'harness-task']) {
@@ -385,8 +385,9 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
   const { buildBatch, reviewProblems } = await import('../src/archon.mjs');
   const art = fs.mkdtempSync(path.join(TEST_TMP, 'hb-art-'));
   const task = '---\nid: DH-9\ntitle: x\nstatus: REFINING\npo: human:robert\nowner: human:robert\n---\n';
-  writeJson(path.join(art, 'task.json'), { id: 'DH-9', version: 'v0', meta: { po: 'human:robert' } });
   const v = (n) => String(n).repeat(64);
+  writeJson(path.join(art, 'task.json'), { id: 'DH-9', version: v(0), meta: { po: 'human:robert' } });
+  writeFile(path.join(art, 'provenance.json'), JSON.stringify({ run: 'run1', task: 'DH-9' }));
   const hash32 = (f) => createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 32);
   const nodes = {};
   const outputs = {};
@@ -399,6 +400,7 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
     outputs[`save-grills-r${n}`] = ['grill-structure', 'grill-risk'].map((g) => `${g} round ${n} sha256 ${hash32(path.join(art, `rounds/${n}/${g}.json`))}`).join('\n');
   }
   writeFile(path.join(art, 'proposal.md'), task.replace('title: x', 'title: round 2'));
+  outputs.load = `DH-9 version ${v(0).slice(0, 12)} at ledger ${v(1).slice(0, 12)}`;
   const record = { run: 'run1', workflow: 'harness-groom', status: 'completed', nodes, outputs, provenance: { task: 'DH-9', provider: 'codex', requestedModel: 'm' } };
   const { id, batch } = buildBatch(record, { actor: 'claude:coord', artifacts: art, status: {} });
   assert.equal(id, 'DH-9');
@@ -408,7 +410,7 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
   assert.ok(batch.receipts.every((r) => r.actor.id === `archon:run1:${r.node}`));
   assert.ok(!batch.receipts.some((r) => r.type === 'po-decision'), 'a run never records a PO decision');
   assert.equal(batch.snapshots.length, 2);
-  assert.equal(batch.proposal.expectVersion, 'v0');
+  assert.equal(batch.proposal.expectVersion, v(0));
   assert.equal(buildBatch({ ...record, status: 'failed' }, { actor: 'claude:coord', artifacts: art, status: {} }).batch.proposal, undefined, 'a run that did not settle keeps the evidence but changes no task');
   const reviewNodes = [{ nodeId: 'review-r1', state: 'completed', execution: { attempt: { id: 'review-r1' } } }, { nodeId: 'review-r2', state: 'completed', execution: { attempt: { id: 'review-r2' } } }];
   const events = reviewNodes.map((n, i) => ({ workflow_run_id: 'run1', event_type: 'node_completed', step_name: n.nodeId, data: { attempt: { id: n.nodeId }, node_output: JSON.stringify({ findings: 'x'.repeat(300), verdict: i ? 'approve' : 'changes' }) } }));

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { STATUSES, markerGaps, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
+import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
@@ -353,6 +353,100 @@ function dryRunReport(base, last) {
     ...stages.map((c) => `  stage ${c.task} ${c.from} -> ${c.to}${c.reason ? ` (${c.reason})` : ''}`),
   ].join('\n');
   return [data, text];
+}
+
+// --- applying a groomed proposal ---
+
+// The text between one section's marker lines, exactly as the file holds it; null when the file has no such section.
+function sectionInner(text, key) {
+  const s = SECTIONS[key];
+  const begin = `<!-- ${s.marker}:BEGIN -->`;
+  const end = `<!-- ${s.marker}:END -->`;
+  const a = text.indexOf(begin);
+  const b = a < 0 ? -1 : text.indexOf(end, a);
+  return a >= 0 && b > a ? text.slice(a + begin.length, b) : null;
+}
+
+const sectionBlock = (key, inner) => {
+  const s = SECTIONS[key];
+  return `## ${s.title}\n\n<!-- ${s.marker}:BEGIN -->${inner ?? '\n'}<!-- ${s.marker}:END -->`;
+};
+
+// A section the task file lacks is appended; its markers are what the parser reads, so its place does not matter.
+function addSection(raw, key, inner) {
+  return `${raw.replace(/\s*$/, '')}\n\n${sectionBlock(key, inner)}\n`;
+}
+
+// Replaces one section's content, or adds the section when the file has no complete markers for it.
+function setSection(raw, key, inner) {
+  const s = SECTIONS[key];
+  const begin = `<!-- ${s.marker}:BEGIN -->`;
+  const end = `<!-- ${s.marker}:END -->`;
+  const a = raw.indexOf(begin);
+  const b = a < 0 ? -1 : raw.indexOf(end, a);
+  if (a < 0 || b <= a) return addSection(raw, key, inner);
+  return raw.slice(0, a + begin.length) + inner + raw.slice(b);
+}
+
+// Appends checklist lines to a section, keeping the lines already there.
+function appendSection(raw, key, content) {
+  const inner = sectionInner(raw, key);
+  if (inner === null) return addSection(raw, key, `\n${content}\n`);
+  return setSection(raw, key, `${inner.replace(/\n+$/, '')}\n${content}\n`);
+}
+
+// Sets one front matter field and nothing else; arrays use a block list, as the file format does.
+function setMetaField(raw, key, value) {
+  const m = raw.match(/^---\n([\s\S]*?)\n---/);
+  const lines = m[1].split('\n');
+  const block = stringifyYaml({ [key]: value === undefined ? '' : value }).split('\n');
+  const i = lines.findIndex((l) => l.startsWith(`${key}:`));
+  if (i >= 0) {
+    let j = i + 1;
+    while (j < lines.length && /^\s+/.test(lines[j])) j++;
+    lines.splice(i, j - i, ...block);
+  } else lines.push(...block);
+  return `---\n${lines.join('\n')}\n---${raw.slice(m[0].length)}`;
+}
+
+// A groomed proposal's normative sections and fields, and nothing else: title, status, summary, notes and questions
+// stay the task's own.
+function applyProposal(raw, proposalText) {
+  const parsed = parseTask(proposalText);
+  let text = raw;
+  for (const key of NORMATIVE_SECTIONS) text = setSection(text, key, sectionInner(proposalText, key) ?? '');
+  for (const key of NORMATIVE_FIELDS) text = setMetaField(text, key, parsed.meta[key]);
+  return text;
+}
+
+// The proposal's open questions the task does not have yet.
+function applyQuestions(raw, proposalText) {
+  const have = new Set();
+  for (const line of parseTask(raw).sections.questions.split('\n')) {
+    const m = line.match(CHECKLIST);
+    if (m) have.add(m[2].trim());
+  }
+  const add = openQuestions(parseTask(proposalText)).map((q) => q.text.trim()).filter((text) => !have.has(text));
+  return add.length ? appendSection(raw, 'questions', add.map((text) => `- [ ] ${text}`).join('\n')) : raw;
+}
+
+// The run's one-line note: keyed by its run ID, so a repeat replaces only that line and leaves every other note alone.
+function applyNote(raw, note) {
+  const line = String(note?.text ?? '');
+  if (!note?.run || !line.startsWith(`${note.run}:`)) throw new Error('the run note must start with the run ID');
+  if (/[\r\n]/.test(line)) throw new Error('the run note must be one line');
+  if (line.length > 300) throw new Error(`the run note is ${line.length} characters, over the 300-character limit`);
+  const inner = sectionInner(raw, 'notes');
+  if (inner === null) return addSection(raw, 'notes', `\n${line}\n`);
+  const lines = inner.split('\n');
+  const at = lines.findIndex((l) => l.trim().startsWith(`${note.run}:`));
+  if (at >= 0) lines[at] = line;
+  else {
+    let last = lines.length - 1;
+    while (last >= 0 && !lines[last].trim()) last--;
+    lines.splice(last + 1, 0, line);
+  }
+  return setSection(raw, 'notes', lines.join('\n'));
 }
 
 // --- output ---
@@ -914,7 +1008,38 @@ const commands = {
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
       const changes = [];
-      const exists = (r) => (model.receipts.get(r.task) ?? []).findLast((x) => x.type === r.type && x.run && x.run === r.run && x.node === r.node);
+      const matching = (r) => (model.receipts.get(r.task) ?? []).filter((x) => x.type === r.type && x.run && x.run === r.run && x.node === r.node);
+      const exists = (r) => matching(r).at(-1);
+      // Compare all shared evidence fields; generated receipt metadata and attestations are not input evidence.
+      // Missing fields stay compatible with older receipts, as the task contract requires.
+      const generated = new Set(['at', 'harness', 'actor', 'repairedTaskHeads', 'repairedIntegrationHeads']);
+      const retry = (old, r) => r.type === 'run' && ['pushed', 'unchanged'].includes(r.delivery?.outcome)
+        && (old?.delivery?.outcome === 'refused' || (old && !old.delivery && old.verdict !== 'passed'));
+      const value = (key, v, id) => key === 'coverage' && Array.isArray(v)
+        ? v.map(({ receipt, finding, result }) => {
+          const source = (model.receipts.get(id) ?? []).find((entry) => entry.file === receipt);
+          return { receipt: source?.run && source?.node ? `run:${source.run}:${source.node}` : receipt, finding, result };
+        }) : v;
+      const conflicts = [];
+      const incoming = [];
+      for (const r of batch.receipts ?? []) {
+        const recorded = [...matching(r), ...incoming.filter((x) => x.task === r.task && x.type === r.type && x.run === r.run && x.node === r.node)];
+        incoming.push(r);
+        for (const x of recorded) {
+          const fields = [x.actor?.id !== undefined && r.actor?.id !== undefined && x.actor.id !== r.actor.id && 'actor',
+            ...['taskVersion', 'findings'].filter((k) => x[k] !== undefined && r[k] !== undefined && canonical(x[k]) !== canonical(r[k]))].filter(Boolean);
+          if (fields.length) conflicts.push(`${r.type} ${r.node} for run ${r.run} differs in ${fields.join(', ')}`);
+        }
+        // Earlier refused delivery receipts remain historical; compare evidence to the latest receipt only.
+        const x = recorded.at(-1);
+        if (!x) continue;
+        const allowedRetry = retry(x, r);
+        const changed = Object.keys(r).filter((key) => !generated.has(key) && !['taskVersion', 'findings'].includes(key) && !(r.type === 'recheck' && key === 'branch') && x[key] !== undefined && r[key] !== undefined
+          && !(allowedRetry && ['head', 'tree', 'verdict', 'delivery'].includes(key))
+          && canonical(value(key, x[key], r.task)) !== canonical(value(key, r[key], r.task)));
+        if (changed.length) conflicts.push(`${r.type} ${r.node} for run ${r.run} differs in ${changed.join(', ')}`);
+      }
+      if (conflicts.length) throw new Error(`${conflicts.join('; ')}; nothing recorded`);
       const earlier = [];
       const batchTime = Date.now();
       // Each round's proposal is kept as a version snapshot, so every recorded version can be read back.
@@ -923,13 +1048,28 @@ const commands = {
         const [file, text] = snapshotFile({ ...parsed, version: taskVersion(parsed) });
         if (!model.versions.has(taskVersion(parsed))) changes.push([file, text]);
       }
-      // The run's draft receipts name the final version; applying the proposal is idempotent.
+      // The run's draft receipts name the final version; applying the proposal is idempotent. The loaded version
+      // applies its proposal, the final version keeps its content, and any other version refuses the whole batch.
       if (batch.proposal) {
         const t = task(model, batch.proposal.task);
         const content = batch.proposal.content.replace(/\r\n/g, '\n');
-        if (t.version !== taskVersion(parseTask(content))) {
-          if (t.version !== batch.proposal.expectVersion) throw new Error(`${t.id} changed since the run loaded it; proposal refused`);
-          changes.push([t.file, content]);
+        const final = taskVersion(parseTask(content));
+        if (t.version === final) {
+          if (batch.note) {
+            const text = applyNote(applyQuestions(t.raw, content), batch.note);
+            if (text !== t.raw) changes.push([t.file, text]);
+          }
+        } else if (t.version === batch.proposal.expectVersion) {
+          if (batch.note) {
+            const applied = applyProposal(t.raw, content);
+            if (taskVersion(parseTask(applied)) !== final) throw new Error(`${t.id}: applying the proposal would not reproduce version ${final}; proposal refused`);
+            const text = applyNote(applyQuestions(applied, content), batch.note);
+            if (text !== t.raw) changes.push([t.file, text]);
+          } else {
+            changes.push([t.file, content]);
+          }
+        } else {
+          throw new Error(`${t.id} changed since the run loaded it; proposal refused`);
         }
       }
       // The facts a caller checked (batch.expect: task -> { version, batchBaseline, reviewedHead }) must still hold in this
@@ -944,10 +1084,8 @@ const commands = {
         // A run's receipts are bound to the node that produced them; the run and verify receipts to the recorder.
         const expected = r.type === 'run' || r.type === 'verify' ? actor.id : `archon:${r.run}:${r.node}`;
         if (!r.run || !r.node || r.actor?.id !== expected) throw new Error(`${r.type} receipt for ${r.node ?? '?'} must name actor ${expected}`);
-        const previous = exists(r);
-        const retry = r.type === 'run' && ['pushed', 'unchanged'].includes(r.delivery?.outcome)
-          && (previous?.delivery?.outcome === 'refused' || (previous && !previous.delivery && previous.verdict !== 'passed'));
-        if (previous && !retry) continue;
+        const previous = earlier.findLast((x) => x.task === r.task && x.type === r.type && x.run === r.run && x.node === r.node) ?? exists(r);
+        if (previous && !retry(previous, r)) continue;
         const { type, task: id, actor: a, role, ...fields } = r;
         if (fields.coverage !== undefined && !(type === 'review' || (type === 'recheck' && fields.subject === 'code'))) throw new Error('coverage requires a code review or recheck');
         const receipt = newReceipt(type, id, attestCoverage(model, id, fields, a, earlier, type), a, role, new Date(batchTime + earlier.length).toISOString());

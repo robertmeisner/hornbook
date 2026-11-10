@@ -36,13 +36,13 @@ process.stdout.write(JSON.stringify(answer ?? {}));
 `;
 
 // A project with an installed release whose content hash matches its folder, and the stand-in task script.
-function project(root, improvement, stub, legacy = false, builder = BUILDER) {
+function project(root, improvement, stub, legacy = false, builder = BUILDER, taskGates = ['final-gate']) {
   const p = path.join(root, 'p');
   const dir = path.join(p, '.harness/releases/rel-1');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'marker.txt'), 'x\n');
-  const gates = { 'harness-task': ['final-gate'], 'harness-check': ['final-gate'], 'harness-selftest': ['final-gate'] };
-  const facts = writeWorkflows(dir, gates, { 'harness-task': legacyWorkflow(['final-gate']) });
+  const gates = { 'harness-task': taskGates, 'harness-check': ['final-gate'], 'harness-selftest': ['final-gate'] };
+  const facts = writeWorkflows(dir, gates, { 'harness-task': legacyWorkflow(taskGates) });
   // As build writes them: the hashed settings file carries the setting that release.json repeats, and the hash covers it.
   // A legacy release is one an earlier build wrote: the Jev marker, no settings file, and no improvement or jev field in release.json.
   if (legacy) writeJson(path.join(dir, 'archon/harness/.shared/jev.json'), { enabled: true });
@@ -102,11 +102,11 @@ if (process.env.HB_TEST_STOP_TASK) {
 // per file and its .git copied into each project, which saves four git processes per stage.
 // A legacy release's baseline ledger lists its Jev marker with the marker's hash, as the earlier install did.
 const baseRepos = {};
-function baselineRepo(legacy = false, improvement, builder = BUILDER) {
-  const key = JSON.stringify([legacy, improvement, builder]);
+function baselineRepo(legacy = false, improvement, builder = BUILDER, taskGates = ['final-gate']) {
+  const key = JSON.stringify([legacy, improvement, builder, taskGates]);
   if (baseRepos[key]) return baseRepos[key];
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-base-'));
-  const dir = project(root, improvement, {}, legacy, builder);
+  const dir = project(root, improvement, {}, legacy, builder, taskGates);
   const files = ledgerFiles(path.join(dir, '.harness/releases/rel-1'));
   writeJson(path.join(dir, '.harness/ledger.json'), { release: 'rel-1', files, preexisting: {}, reused: {} });
   git(dir, 'init', '-q', '-b', 'main');
@@ -116,12 +116,16 @@ function baselineRepo(legacy = false, improvement, builder = BUILDER) {
   return baseRepos[key];
 }
 
+// One node of Archon's run detail; outputPreview is what `hb run` shows and `run-record.json` keeps for it.
+const node = (nodeId, state, durationMs, input, outputPreview = `${nodeId} done`) => ({ nodeId, state, durationMs, startedAt: '2026-11-05T10:00:00.000Z', outputPreview,
+  execution: { node: { kind: 'agent' }, spend: { tokens: { source: 'provider', value: { input, output: 10 } } } } });
+
 function stage({ improvement, stub = { improvement: { filed: true, task: 'DH-9' } }, implementMs = 40 * MIN, gate = 'completed', seed = true, projectSetting,
-  release = 'rel-1', workflow = 'harness-task', legacy = false, builder = BUILDER } = {}) {
+  release = 'rel-1', workflow = 'harness-task', legacy = false, builder = BUILDER, taskGates = ['final-gate'], extraNodes = [], status = 'completed', diagnostic = null } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-'));
-  const p = project(root, improvement, stub, legacy, builder);
+  const p = project(root, improvement, stub, legacy, builder, taskGates);
   // The project is a repository whose baseline commit holds the ledger naming the release, as a run's baseline does.
-  const base = baselineRepo(legacy, improvement, builder);
+  const base = baselineRepo(legacy, improvement, builder, taskGates);
   fs.cpSync(base.git, path.join(p, '.git'), { recursive: true });
   const baseline = base.commit;
   if (projectSetting) writeJson(path.join(p, 'harness.json'), { name: 'p', version: '1.0.0', improvement: projectSetting });
@@ -132,13 +136,12 @@ function stage({ improvement, stub = { improvement: { filed: true, task: 'DH-9' 
   fs.mkdirSync(artifacts, { recursive: true });
   const lockFingerprint = JSON.parse(fs.readFileSync(path.join(p, '.harness/active.json'), 'utf8')).lockFingerprint;
   writeJson(path.join(artifacts, 'provenance.json'), { run: RUN, workflow, task: 'DH-1', release, lockFingerprint, builder, baseline });
-  const node = (nodeId, state, durationMs, input) => ({ nodeId, state, durationMs, startedAt: '2026-11-05T10:00:00.000Z', outputPreview: `${nodeId} done`,
-    execution: { node: { kind: 'agent' }, spend: { tokens: { source: 'provider', value: { input, output: 10 } } } } });
+  if (diagnostic) writeJson(path.join(artifacts, 'implement-diagnostic.json'), diagnostic);
   const detail = path.join(root, 'detail.json');
   writeJson(detail, {
-    status: 'completed', workflow_name: workflow, user_message: 'Backlog task DH-1 v', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`),
+    status, workflow_name: workflow, user_message: 'Backlog task DH-1 v', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`),
     started_at: '2026-11-05T10:00:00.000Z', completed_at: '2026-11-05T11:00:00.000Z', checkout_baseline: { commit: baseline },
-    nodes: [node('implement', 'completed', implementMs, 200_000), node('final-gate', gate, 1000, 0)],
+    nodes: [node('implement', 'completed', implementMs, 200_000), node('final-gate', gate, 1000, 0), ...extraNodes],
   });
   if (seed) {
     const rows = [0, 1, 2].map((i) => ({ run: `old-${i}`, workflow, node: 'implement', durationMs: 10 * MIN, inputTokens: 200_000, at: `2026-11-0${i + 1}T00:00:00.000Z` }));
@@ -629,6 +632,58 @@ test('only named task and groom messages reach task status', () => {
   }
 });
 
+
+// A harness-task run stopped on a coordinator item: implement stopped, the unrolled review-cycle node printed its limit
+// message although no round ran, verify was skipped and final-gate failed. The diagnostic is what the implement stop
+// check writes (components/workflows/.shared/gate.mjs implementComplete).
+const COORDINATOR_STOP = 'coordinator-owned work stops retries; coordinator: DH-2 owns the surface map; wait for its release';
+const REVIEW_LIMIT = 'review-cycle reached its limit of 3 rounds without settling';
+const coordinatorStop = (extra = {}) => stage({
+  taskGates: ['verify', 'final-gate'], gate: 'failed', status: 'failed', seed: false,
+  extraNodes: [
+    node('implement-result', 'failed', 1000, 0),
+    node('verify', 'skipped', 0, 0),
+    node('review-cycle', 'failed', 1000, 0, REVIEW_LIMIT),
+  ],
+  diagnostic: { ok: false, blocked: true, message: COORDINATOR_STOP, count: 1, checks: 'passed' },
+  ...extra,
+});
+
+test('a run stopped on a coordinator item reports review not started and keeps its gates, verdict and node output', () => {
+  const { p, detail } = coordinatorStop();
+  const restore = useArchon(detail);
+  let record;
+  try { record = verifyRun(p, RUN, 'harness-task'); } finally { restore(); }
+  assert.deepEqual(record.problems, ['gate verify is skipped', 'gate final-gate is failed', `review not started: ${COORDINATOR_STOP}`]);
+  assert.deepEqual(record.gates, { verify: 'skipped', 'final-gate': 'failed' });
+  assert.equal(record.verdict, 'blocked');
+  assert.equal(record.status, 'failed');
+  assert.equal(record.outputs['review-cycle'], REVIEW_LIMIT);
+  assert.equal(record.outcome, undefined, 'a task run has no groom limit outcome');
+  assert.equal(record.limit, undefined);
+});
+
+test('a run whose diagnostic is not a blocked coordinator stop gets no review not started line', () => {
+  const { p, detail } = coordinatorStop({ diagnostic: { ok: false, blocked: false, message: 'fix: retry the failed check', count: 1, checks: 'failed' } });
+  const restore = useArchon(detail);
+  let record;
+  try { record = verifyRun(p, RUN, 'harness-task'); } finally { restore(); }
+  assert.deepEqual(record.problems, ['gate verify is skipped', 'gate final-gate is failed']);
+});
+
+test('hb run --check and --wait print the coordinator stop in their JSON problems, with the blocked verdict and non-zero exit', () => {
+  for (const command of ['--check', '--wait']) {
+    const s = coordinatorStop({ improvement: { retrospective: 'off' } });
+    const res = spawnSync(process.execPath, [HB, 'run', command, RUN, '--as', 'claude:tester', '--project', s.p], {
+      cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
+    });
+    const summary = JSON.parse(res.stdout);
+    assert.notEqual(res.status, 0, res.stderr);
+    assert.equal(summary.verdict, 'blocked', res.stderr);
+    assert.deepEqual(summary.gates, { verify: 'skipped', 'final-gate': 'failed' });
+    assert.ok(summary.problems.includes(`review not started: ${COORDINATOR_STOP}`), summary.problems.join('; '));
+  }
+});
 
 test('task message controls lookup and mismatched provenance records only a refused run', () => {
   for (const status of ['completed', 'failed', 'cancelled']) {

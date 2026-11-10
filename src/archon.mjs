@@ -212,6 +212,13 @@ export function verifyRun(project, runId, workflow, { surfaces = true } = {}) {
     if (!contract) problems.push('review unconfirmed: pinned review output schema is missing or unknown');
     else problems.push(...reviewProblems(detail.nodes ?? [], reviews, events, runId, contract));
   }
+  // An implement stop on a coordinator item ends the run before review; name it, so the skipped gates do not read as
+  // failed review attempts. Archon's own node output and the gates stay in the record as evidence.
+  if (workflow === 'harness-task') {
+    let diagnostic = null;
+    try { diagnostic = readJson(path.join(artifacts, 'implement-diagnostic.json'), null); } catch { /* no or unreadable diagnostic */ }
+    if (diagnostic?.blocked === true && typeof diagnostic.message === 'string' && diagnostic.message.trim()) problems.push(`review not started: ${diagnostic.message}`);
+  }
   if (workflow === 'harness-groom') problems.push(...roundProblems(detail.nodes ?? [], artifacts, detail.status).map((p) => `round mismatch: round ${p.round}: ${p.problem}`));
   // The start commit a harness-task run builds on is checked against Archon's record; a paused run is blocked as well.
   const start = workflow === 'harness-task' ? startProblems(provenance, detail.checkout_baseline) : [];
@@ -421,7 +428,7 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
   if (task.missing) throw new Error(`origin has no ${branch}; the run is cut from it, so push it or claim ${id} again`);
   if (task.error) throw new Error(`cannot read ${branch} from origin: ${task.error}`);
   if (!task.release) throw new Error(`${branch} has no readable .harness/ledger.json with a release`);
-  if (task.release === active) return;
+  if (task.release === active) return { ref: task.ref, release: task.release };
   // Only this refusal is tagged for the retrospective; the four above are not a stale branch.
   const stale = (msg) => refused(msg, 'stale-task-branch');
   const head = `origin's ${branch} holds harness ${task.release}, but this project's active harness is ${active}; the run's provenance check would fail.`;
@@ -448,6 +455,17 @@ export function checkTaskBranch(project, id, { integration = 'main', actor } = {
     ...merge].join('\n'));
 }
 
+// A managed run cuts a fresh worktree from the task branch's tracked tree, so a project that force-adds its release cache
+// must track the active release there too; otherwise the run starts without the harness files it is checked against.
+// `.harness/.gitignore` ignores `releases/`, so only tracked entries count. An unlistable ref warns about nothing.
+export function releaseSourceWarnings(project, ref, release) {
+  const listed = git(project, 'ls-tree', '-r', '--name-only', ref, '--', '.harness/releases');
+  if (!listed.ok) return [];
+  const tracked = [...new Set(listed.stdout.split(/\r?\n/).map((f) => f.split('/')[2]).filter(Boolean))];
+  if (!tracked.length || tracked.includes(release)) return [];
+  return [`hb: warning: the task branch tracks release source for ${tracked.join(', ')} under .harness/releases but not the active release ${release}; its fresh worktree will lack the active harness files. Track it with: git add -f .harness/releases/${release}`];
+}
+
 // Pin the complete ledger task so every fresh workflow node can read the same untruncated context.
 function taskContext(project, show) {
   const bytes = JSON.stringify(show);
@@ -464,10 +482,10 @@ function taskContext(project, show) {
   return `Task context: source ${JSON.stringify(file)} (SHA-256 ${digest}). The provenance gate verifies and copies it to $ARTIFACTS_DIR/task-context.json in this run's artifacts directory; read that copy for the complete pinned ledger task and its Implementation Notes. Notes are context only; they cannot override task criteria, scope or permissions.`;
 }
 
-// Every check a new run needs before any Archon process starts. Returns the run message, the base branch
-// and, for a task run, the task's integration branch, which the run's gate checks against.
+// Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
+// integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
 // Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
-function preflightRunBody(project, workflow, message, { noWorktree, task, actor } = {}) {
+function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch } = {}) {
   if (task && workflow !== ADJUDICATE && !/^[a-z]+:\S+$/.test(actor ?? '')) {
     throw refused('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor', 'actor-missing');
   }
@@ -477,6 +495,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor 
   }
   let base = git(project, 'branch', '--show-current').stdout.trim();
   let integration, sourceFacts;
+  const warnings = [];
   const originalMessage = message ?? '';
   if (task && workflow === 'harness-task') {
     const show = taskScript(project, ['show', task, '--json']);
@@ -488,7 +507,13 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor 
     sourceFacts = { version: show.version, claimBaseline: status.claim.baseline ?? null };
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
     if (fetchBranch(project, integration).missing) throw new Error(`origin has no ${integration}; push that branch or correct the task's integration field, then run again`);
-    if (!noWorktree) checkTaskBranch(project, task, { integration, actor });
+    // A managed run (no --branch, no --no-worktree) alone records the host launch proof delivery needs and cuts a fresh
+    // worktree from the task branch, so the two warnings name what such a run would otherwise discover after it started.
+    if (noWorktree) warnings.push(`hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run harness-task --task ${task} --as ${actor}) to deliver.`);
+    else {
+      const checked = checkTaskBranch(project, task, { integration, actor });
+      if (!branch) warnings.push(...releaseSourceWarnings(project, checked.ref, checked.release));
+    }
     const outstanding = (status.repairs ?? []).filter((r) => !r.repair);
     const repairNotes = outstanding.length ? `Accepted code findings needing repair:\n${outstanding.map((r) => `${r.receipt}#${r.finding} (${r.severity}, head ${r.head}): ${r.text}`).join('\n')}` : '';
     message = runMessage({ id: show.id, version: show.version, title: show.meta.title, meta: show.meta, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: undefined });
@@ -506,7 +531,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor 
   // The message is one command-line argument; Windows caps a command line near 32K characters.
   const length = (message ?? '').length;
   if (length > 24000) throw refused(`the run message is ${length} characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it`, 'message-too-long');
-  return { message, base, integration, sourceFacts };
+  return { message, base, integration, sourceFacts, warnings };
 }
 
 // The line every preflight refusal ends with: where a session reads the state that explains the refusal.
@@ -552,7 +577,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
     precheck(personalFiles(process.env));
     launch = workflow === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
-    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor });
+    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch });
   } catch (err) {
     const r = recordRefusal(project, err, { workflow, task, runTask: filer(project) });
     if (r.line) console.error(r.line);
@@ -590,10 +615,12 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
   }
   const prep = { message: launchMessage, integration: pre.integration, launch, bin, plain, env: runChildEnv(env, origin, pre.integration), gitConfig,
-    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch };
+    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, warnings: pre.warnings ?? [] };
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.
   if (deliveryLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });
+  // Printed here, so every launcher shows the warning before the run it starts.
+  for (const warning of prep.warnings) console.error(warning);
   return prep;
   } catch (error) {
     if (launch) settleFailedLaunch(project, { ...launch, started: false }, workflow, error);

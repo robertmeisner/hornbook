@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
@@ -70,6 +71,14 @@ test('AC1: both hosts ship hb-delivery with every reference unchanged', async ()
       assert.equal(shipped, read(`components/delivery/skills/hb-delivery/${name}`), `${surface}/${name}`);
     }
   }
+  const guide = read('docs/guide.md');
+  for (const [projectPath, releasePath] of [
+    ['.agents/skills/hb-delivery/board.md', 'skills/hb-delivery/board.md'],
+    ['.claude/skills/hb-delivery/skills/hb-delivery/board.md', 'claude/hb-delivery/skills/hb-delivery/board.md'],
+  ]) {
+    assert.ok(guide.includes(projectPath), `guide documents ${projectPath}`);
+    assert.equal(readFileSync(path.join(built.dir, releasePath), 'utf8'), read(BOARD));
+  }
   for (const surface of ['claude', 'skills']) {
     for (const entry of readdirSync(path.join(built.dir, surface), { withFileTypes: true })) {
       if (entry.isDirectory()) assert.doesNotMatch(entry.name, /backlog|board/i, `${surface} ships one backlog skill`);
@@ -134,7 +143,7 @@ test('AC3: the board reference documents the view-only scratch route, refresh, e
   for (const text of [
     'Windows Git Bash', 'git archive origin/hb/backlog tasks config.yml',
     'npx -y -p backlog.md@1.55.3 backlog browser --port 6420 --no-open', 'http://127.0.0.1:6420',
-    'rm -rf "$scratch/backlog"', 'board export', 'search', 'Ctrl+C', 'taskkill //PID <pid> //T //F',
+    'board export', 'search', 'Ctrl+C',
     'hb task save', 'hb task status', 'hb task show', 'backlog mcp',
   ]) assert.ok(board.includes(text), `board.md documents ${text}`);
   assert.match(board, /nothing done on the board can change the ledger/);
@@ -150,6 +159,74 @@ test('AC3: the board reference documents the view-only scratch route, refresh, e
   assert.doesNotMatch(board, /\bnpm (install|i)\b/);
 });
 
+
+test('AC3: documented scratch snapshots refresh without retaining deleted tasks or touching the project', () => {
+  const board = read(BOARD);
+  const blocks = [...board.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]);
+  assert.ok(blocks.length >= 2);
+  for (const block of blocks) {
+    const parsed = spawnSync('bash', ['-n'], { input: block, encoding: 'utf8', windowsHide: true });
+    assert.equal(parsed.status, 0, parsed.stderr);
+    assert.doesNotMatch(block, /\brm\s+-rf\b|taskkill/i);
+  }
+  const setup = blocks.find((block) => block.includes('git archive origin/hb/backlog tasks config.yml') && !block.includes('npx'));
+  assert.ok(setup, 'Linux snapshot commands are present');
+  const root = mkdtempSync(path.join(TEST_TMP, 'hb-board-refresh-'));
+  try {
+    const origin = path.join(root, 'origin.git');
+    const project = path.join(root, 'project');
+    const temp = path.join(root, 'temp');
+    mkdirSync(project); mkdirSync(temp);
+    const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+    git(root, 'init', '--bare', '-q', origin);
+    git(project, 'init', '-q');
+    git(project, 'config', 'user.email', 'test@example.invalid');
+    git(project, 'config', 'user.name', 'Test');
+    git(project, 'remote', 'add', 'origin', origin);
+    mkdirSync(path.join(project, 'tasks'));
+    writeFileSync(path.join(project, 'tasks', 'stale.md'), 'old task');
+    writeFileSync(path.join(project, 'config.yml'), 'project: fixture\n');
+    git(project, 'add', 'tasks', 'config.yml');
+    git(project, 'commit', '-qm', 'initial ledger');
+    git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+    const sentinel = path.join(project, 'untouched.txt');
+    writeFileSync(sentinel, 'project stays');
+    const run = () => {
+      const beforeStatus = git(project, 'status', '--porcelain');
+      const beforeLedger = git(root, '--git-dir', origin, 'rev-parse', 'refs/heads/hb/backlog').trim();
+      const result = spawnSync('bash', ['-c', setup], { cwd: project, env: { ...process.env, TMPDIR: temp }, encoding: 'utf8', windowsHide: true });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(git(project, 'status', '--porcelain'), beforeStatus, 'snapshot does not change project files');
+      assert.equal(git(root, '--git-dir', origin, 'rev-parse', 'refs/heads/hb/backlog').trim(), beforeLedger, 'snapshot does not change ledger');
+      const scratch = result.stdout.match(/^scratch: (.+)$/m)?.[1];
+      assert.ok(scratch && scratch.startsWith(temp + path.sep));
+      return scratch;
+    };
+    const failure = spawnSync('bash', ['-c', `mktemp() { return 1; }; mkdir() { echo unexpected-mkdir; return 1; }; ${setup}`], { cwd: project, env: { ...process.env, TMPDIR: temp }, encoding: 'utf8', windowsHide: true });
+    assert.doesNotMatch(failure.stdout, /unexpected-mkdir/);
+    assert.match(failure.stderr, /Could not create the scratch board snapshot/);
+    const archiveFailure = spawnSync('bash', ['-c', `git() { [ "$1" = fetch ]; }; tar() { return 0; }; ${setup}`], { cwd: project, env: { ...process.env, TMPDIR: temp }, encoding: 'utf8', windowsHide: true });
+    assert.doesNotMatch(archiveFailure.stdout, /^scratch:/m);
+    assert.match(archiveFailure.stderr, /Could not create the scratch board snapshot/);
+    const first = run();
+    assert.equal(readFileSync(path.join(first, 'backlog/tasks/stale.md'), 'utf8'), 'old task');
+    git(project, 'rm', '-q', 'tasks/stale.md');
+    mkdirSync(path.join(project, 'tasks'), { recursive: true });
+    writeFileSync(path.join(project, 'tasks', 'new.md'), 'new task');
+    git(project, 'add', 'tasks/new.md');
+    git(project, 'commit', '-qm', 'replace task');
+    git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+    const refreshed = run();
+    assert.notEqual(refreshed, first);
+    assert.equal(existsSync(path.join(refreshed, 'backlog/tasks/stale.md')), false);
+    assert.equal(readFileSync(path.join(refreshed, 'backlog/tasks/new.md'), 'utf8'), 'new task');
+    assert.equal(readFileSync(sentinel, 'utf8'), 'project stays');
+    assert.equal(readFileSync(path.join(first, 'backlog/tasks/stale.md'), 'utf8'), 'old task');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('AC4: the playbook and receipt examples are kept intact and their entry points still work', () => {
   const playbook = read(PLAYBOOK);
   const examples = read(EXAMPLES);
@@ -161,17 +238,27 @@ test('AC4: the playbook and receipt examples are kept intact and their entry poi
   }
 });
 
-test('AC4: README and guide describe the skill and the scratch board consistently', () => {
-  for (const file of ['README.md', 'docs/guide.md']) {
-    const text = read(file);
+test('AC4: README and guide point to the usable scratch board route', () => {
+  const readme = read('README.md');
+  const guide = read('docs/guide.md');
+  const section = guide.match(/### Viewing the backlog on a scratch board\n([\s\S]*?)(?=\n### )/)?.[1];
+  assert.ok(section, 'guide includes the scratch board section');
+  for (const [file, text] of [['README.md', readme], ['docs/guide.md', section]]) {
     assert.match(text, /hb-delivery/, `${file} names the skill`);
-    assert.ok(text.includes('creating, editing'), `${file} names backlog creation and editing`);
-    assert.ok(text.includes('npx -y -p backlog.md@1.55.3 backlog browser'), `${file} gives the npx route`);
-    assert.ok(text.includes('git archive origin/hb/backlog tasks config.yml'), `${file} gives the archive step`);
     assert.match(text, /Windows Git Bash/, `${file} names the Windows route`);
     for (const command of ['hb task save', 'hb task status', 'hb task show']) assert.ok(text.includes(command), `${file} names ${command}`);
     assert.match(text, /Ctrl\+C/, `${file} says how to stop the server`);
-    assert.match(text, /board export/, `${file} names the export`);
+    assert.match(text, /export/, `${file} names export`);
     assert.match(text, /search/, `${file} names search`);
   }
+  assert.ok(readme.includes('creating, editing'));
+  assert.ok(readme.includes('npx -y -p backlog.md@1.55.3 backlog browser'));
+  assert.ok(readme.includes('git archive origin/hb/backlog tasks config.yml'));
+  assert.doesNotMatch(section, /rm\s+-rf|taskkill|scratch=<|mkdir -p "\$scratch\/backlog"/i, 'guide must not duplicate unsafe shell steps');
+  const sourceLink = section.match(/\[board reference\]\(([^)]+)\)/)?.[1];
+  assert.ok(sourceLink, 'source guide links the canonical board reference');
+  assert.equal(path.resolve(repo, 'docs', sourceLink), path.resolve(repo, BOARD));
+  assert.ok(existsSync(path.resolve(repo, 'docs', sourceLink)));
+  assert.ok(section.includes('.agents/skills/hb-delivery/board.md'));
+  assert.ok(section.includes('.claude/skills/hb-delivery/skills/hb-delivery/board.md'));
 });

@@ -215,6 +215,7 @@ const commands = {
     const result = initProject(project, { localRemote: opts['local-remote'] });
     const { items, note } = nextSteps(project, { manifestOnly: true });
     show({ ...result, nextSteps: items, nextStepsNote: note });
+    if (typeof result.checksNote === 'string') toStderr(result.checksNote);
     printNextSteps(items, note, toStderr);
   },
   async apply() {

@@ -31,9 +31,12 @@ test('the implement and fix prompts say never to push, and keep the rule against
   const fix = node(YAML, 'fix');
   for (const [id, text] of [['implement', implement], ['fix', fix]]) {
     assert.ok(text.includes(NO_PUSH), `${id} prompt says never to push the task branch`);
+    assert.ok(text.includes('Integration-target merges already on the task branch before this run are allowed. During this run,'));
     assert.ok(text.includes(NO_MERGE), `${id} prompt keeps the rule against merging`);
   }
   assert.equal(lastLine(fix), FIX_LAST);
+  assert.match(node(YAML, 'review'), /existence of a prior integration merge is not itself a defect/);
+  assert.match(node(YAML, 'review'), /git show --remerge-diff/);
 });
 
 test('commit checks count from the run\'s artifacts folder, never from origin\'s task branch', () => {

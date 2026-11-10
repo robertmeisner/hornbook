@@ -89,12 +89,16 @@ export async function deliver(project, id, actor, {
       return candidates.length ? { run: candidates[0] } : null;
     };
 
-    const admit = (workflow, state) => {
+    const currentActive = () => {
       const inventory = listing();
       if (inventory.some((r) => typeof r?.id !== 'string' || !r.id || ![...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'].includes(r.status) || typeof r.workflow_name !== 'string' || !r.workflow_name))
-        return stop('cannot establish the current active-run inventory; inspect Archon before admission', state);
-      const activeRuns = inventory.filter((r) => [...ACTIVE, 'paused'].includes(r.status))
+        throw new Error('cannot establish the current active-run inventory; inspect Archon before admission');
+      return inventory.filter((r) => [...ACTIVE, 'paused'].includes(r.status))
         .map((r) => ({ id: r.id, workflow: r.workflow_name, status: r.status }));
+    };
+    const admit = (workflow, state) => {
+      let activeRuns;
+      try { activeRuns = currentActive(); } catch (e) { return stop(e.message, state); }
       if (typeof admission !== 'string' || !admission.trim()) return stop(`new ${workflow} launch needs --admission with the applicable instruction and coordinator's capacity decision; inspect activeRuns and confirm the instruction before retrying`, state, { activeRuns });
       const entry = { admission: { task: id, actor, workflow, basis: admission.trim(), activeRuns, at: now() } };
       sayAdmission(entry.admission);
@@ -137,6 +141,12 @@ export async function deliver(project, id, actor, {
     if (state.status.condition === 'PAUSED') return stop('task is paused', state, { source });
     if (state.status.claim?.actor?.id !== actor || ![state.show.meta.coordinator, state.show.meta.po].includes(actor)) return stop('claim or integration authority changed', state, { source });
     if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop('material findings need coordinator adjudication', state, { source });
+    if (source) {
+      let activeRuns;
+      try { activeRuns = currentActive(); } catch (e) { return stop(e.message, state, { source }); }
+      return { outcome: 'admission-required', task: id, source, status: state.status, activeRuns,
+        nextAction: `Assess the current active runs, applicable instruction and capacity yourself, then continue with hb deliver ${id} --as ${actor} --admission "<instruction and current capacity decision>". Use existing authority; ask the owner only if authority is missing.` };
+    }
     let integration = null;
     if (state.status.stage !== 'ACCEPTANCE') {
     const open = openIntegrations();

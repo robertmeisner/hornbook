@@ -172,6 +172,15 @@ test('apply replaces only a build folder left by hb build, and ignores unrelated
   assert.equal(readJson(path.join(buildDir(runsDir), 'release.json')).content, readJson(path.join(releaseDir(runsDir), 'release.json')).content);
 });
 
+test('a manifest name that would escape the release folders is refused and removes nothing', async () => {
+  const dir = fixture('name-traversal');
+  editManifest(dir, (m) => { m.name = '../../../victim'; });
+  const victim = path.join(TEST_TMP, 'victim-1.0.0');
+  writeFile(path.join(victim, 'keep.txt'), 'keep\n');
+  await assert.rejects(apply(dir), /harness\.json: name must not contain a path separator/);
+  assert.equal(fs.readFileSync(path.join(victim, 'keep.txt'), 'utf8'), 'keep\n');
+});
+
 test('a release any recorded state names, or whose state is unreadable, is never discarded', async () => {
   const states = {
     'active release': (d) => writeJson(path.join(d, '.harness/active.json'), { release: ID, history: [] }),

@@ -183,6 +183,9 @@ export function validate(m) {
     throw new Error(`${MANIFEST}: ${msg}`);
   };
   if (!m.name) fail('name is required');
+  // The release id `<name>-<version>` names folders under `.harness/build` and `.harness/releases`; a separator or a
+  // `..` segment would resolve outside them.
+  if (/[\\/]/.test(m.name) || m.name === '..') fail('name must not contain a path separator or be ".."');
   if (!/^\d+\.\d+\.\d+$/.test(m.version ?? '')) fail('version must be x.y.z');
   if (m.implementMaxTries !== undefined && (!Number.isInteger(m.implementMaxTries) || m.implementMaxTries < 1)) fail('implementMaxTries must be a positive integer');
   if (m.jev !== undefined && typeof m.jev !== 'boolean') fail('jev must be true or false');

@@ -1304,7 +1304,7 @@ const commands = {
     };
     if (opts.attest === undefined && opts.digest === undefined) {
       const { d, result } = inspect(load(opts));
-      return print(opts, { ...result, base: d.batchBaseline, head: d.reviewedHead }, (x) => `Inspect git diff ${x.base} ${x.head}; digest ${x.digest}. After inspection, use hb task fast-lane-diff ${id} --attest eligible --digest ${x.digest} --as <coordinator-or-po>`);
+      return print(opts, { ...result, base: d.batchBaseline, head: d.reviewedHead }, (x) => `Inspect git diff ${x.base} ${x.head}; digest ${x.digest}. Attest only if every change is UI, documentation or tests and none affects schema, authentication, contracts or safety. After inspection, use hb task fast-lane-diff ${id} --attest eligible --digest ${x.digest} --as <coordinator-or-po>`);
     }
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {

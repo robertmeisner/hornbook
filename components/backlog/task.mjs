@@ -2,6 +2,7 @@
 // hb task: backlog management on the hb/backlog ledger branch. Zero dependencies; shipped inside the pinned release.
 // Run it as a program, or call runSync() or run() to run one command in the calling process.
 import { documents } from './lib/documents.mjs';
+import { fastLaneSettings } from './lib/fast-lane.mjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1358,6 +1359,12 @@ const commands = {
         if (model.hb.integration === value) return null;
         return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, integration: value }, null, 2)}\n`]] };
       }
+      if (key === 'fastLane') {
+        const settings = fastLaneSettings({ fastLane: value });
+        if (!settings.enabled && settings.reason !== 'fast lane is disabled') throw new Error(settings.reason);
+        if (JSON.stringify(model.hb.fastLane) === JSON.stringify(value)) return null;
+        return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, fastLane: value }, null, 2)}\n`]] };
+      }
       const current = model.hb.parallel && typeof model.hb.parallel === 'object' && !Array.isArray(model.hb.parallel) ? model.hb.parallel : {};
       const next = { ...model.hb, parallel: { ...current, [sub]: value } };
       parallelSettings(next);
@@ -1845,7 +1852,7 @@ function control(opts, type, fields, receiptTask) {
   print(opts, { id, type }, `recorded ${type} for ${id}`);
 }
 
-const SETTINGS = ['parallel.max', 'parallel.exclusive', 'integration'];
+const SETTINGS = ['parallel.max', 'parallel.exclusive', 'integration', 'fastLane'];
 
 // One stderr note per other task a successful claim shares exact files with.
 function sharedNotes(id, shared) {

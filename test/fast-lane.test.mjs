@@ -12,3 +12,13 @@ test('fast lane requires explicit valid settings and defaults to conservative li
     assert.ok(result.reason);
   }
 });
+
+import { fixtures, task } from './backlog-helpers.mjs';
+
+test('a person can configure the lane and invalid limits are refused', () => {
+  const { project } = fixtures.tasks(1);
+  assert.match(task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'claude:coord', fail: true }), /only a person/);
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  assert.match(task(project, ['set', 'fastLane', '{"enabled":true,"maxFiles":3}'], { as: 'human:robert', fail: true }), /invalid fast lane limits/);
+  assert.equal(task(project, ['set', 'fastLane', '{"enabled":true}', '--json'], { as: 'human:robert' }).unchanged, true);
+});

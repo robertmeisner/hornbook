@@ -92,3 +92,12 @@ test('diff attestation requires an authorized actor and the inspected exact dige
   assert.equal(task(project, ['show', 'DH-1', '--json']).derived.fastLane.eligible, true);
   assert.ok(task(project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'fast-lane-diff'));
 });
+
+test('an authorized coordinator can return a selected task to the full route', () => {
+  const { project } = fixtures.at('VERIFY');
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
+  assert.ok(task(project, ['show', 'DH-1', '--json']).derived.fastLane);
+  task(project, ['fast-lane', 'DH-1', '--full'], { as: 'claude:coord' });
+  assert.equal(task(project, ['show', 'DH-1', '--json']).derived.fastLane, null);
+});

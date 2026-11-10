@@ -17,7 +17,7 @@ export const INTEGRATE = 'harness-integrate';
 // Codes in KEEP are refused without writing the journal: another process may own it, or nothing changed.
 export const REFUSALS = {
   'no-task': 'final', 'not-authorized': 'final', 'wrong-stage': 'final', 'no-claim-baseline': 'final', 'reviewed-head-mismatch': 'final',
-  'no-integration': 'final', 'no-origin-target': 'final', 'no-worktree': 'final', 'no-checks': 'final', 'run-unfinished': 'final', 'base-failed': 'final',
+  'fast-lane-ineligible': 'final', 'no-integration': 'final', 'no-origin-target': 'final', 'no-worktree': 'final', 'no-checks': 'final', 'run-unfinished': 'final', 'base-failed': 'final',
   'no-run': 'final', 'ambiguous-launch': 'hold', 'no-journal': 'final', 'wrong-actor': 'retry', 'run-failed': 'final', 'run-mismatch': 'final',
   'fast-forward': 'final', 'already-integrated': 'final', 'candidate-parents': 'final', 'candidate-tree': 'final', 'candidate-dirty': 'final',
   'candidate-changed': 'final', 'evidence-missing': 'final', 'checks-altered': 'final', 'check-failed': 'retry', 'release-changed': 'final',
@@ -179,6 +179,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
     const roles = [meta.coordinator, meta.po].filter((r) => r && r !== 'pool:agents');
     if (actor === 'pool:agents' || !roles.includes(actor)) throw new Refusal('not-authorized', `${actor} is not the coordinator (${meta.coordinator || 'none'}) or PO (${meta.po || 'none'}) of ${task}`);
     if (d.stage !== 'VERIFY') throw new Refusal('wrong-stage', `${task} is at ${d.stage}, not VERIFY`);
+    if (d.fastLane && !d.fastLane.eligible) throw new Refusal('fast-lane-ineligible', `${d.fastLane.reason}; use hb task fast-lane ${task} --full --as <coordinator-or-po> and hb deliver ${task} for the full route`);
     const pinned = facts(show);
     if (!pinned.claimBaseline) throw new Refusal('no-claim-baseline', `${task} has no claim baseline`);
     if (!d.reviewedHead || d.reviewedHead !== d.inputs?.taskBranch) throw new Refusal('reviewed-head-mismatch', `the reviewed head ${d.reviewedHead ?? 'none'} is not the task branch head ${d.inputs?.taskBranch ?? 'none'}`);
@@ -200,7 +201,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
     const launch = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const j = {
       v: 1, launch, run: null, message: runMessage({ task, target, reviewed: d.reviewedHead, launch, actor, suffix: suffix.suffix }), actor, task, ...pinned,
-      ledger: show.ledger, integration: meta.integration, target, release, workflow: INTEGRATE, checks,
+      ledger: show.ledger, integration: meta.integration, target, release, workflow: INTEGRATE, checks, fastLaneDigest: d.fastLane?.digest ?? null,
       ...(suffix.suffix && { mergeSuffix: suffix.suffix }),
       base: `hb/integrate-base/${launch}`, permissionAtLaunch: permission(project, target, meta.integration, actor),
       phase: 'launching', refusal: null, candidate: null, evidence: null, hostChecks: [], intent: null, pushProof: null, reconciled: false, receipt: null, at: now(),
@@ -468,6 +469,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const show = freshRead(project, ['show', j.task, '--json'], fail);
     // Authority is re-read from the ledger at every finish: the launch actor must still be the task's coordinator or PO.
     if (j.actor === 'pool:agents' || ![show.meta.coordinator, show.meta.po].includes(j.actor)) fail('not-authorized', `${j.actor} is no longer the coordinator or PO of ${j.task}`);
+    if ((show.derived.fastLane?.digest ?? null) !== (j.fastLaneDigest ?? null) || (show.derived.fastLane && !show.derived.fastLane.eligible)) fail('fast-lane-ineligible', `fast lane evidence changed or is missing; use hb task fast-lane ${j.task} --full --as <coordinator-or-po> and hb deliver ${j.task} for the full route`);
     if (show.meta.integration !== j.integration) fail('task-changed', `${j.task} integrates into ${show.meta.integration}, not the pinned ${j.integration}`);
     const changed = Object.entries(facts(show)).filter(([k, v]) => v !== j[k]).map(([k, v]) => `${k} ${v} (pinned ${j[k]})`);
     if (changed.length) fail('task-changed', `${j.task} changed since launch: ${changed.join(', ')}`);

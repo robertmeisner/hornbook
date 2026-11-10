@@ -55,7 +55,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
     const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help'].includes(key)) { opts[key] = true; continue; }
+    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full'].includes(key)) { opts[key] = true; continue; }
     const value = argv[++i];
     if (value === undefined) throw new Error(`${a} needs a value`);
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
@@ -1270,12 +1270,13 @@ const commands = {
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
       const settings = fastLaneSettings(model.hb);
-      if (!settings.enabled) throw refuse(settings.reason);
+      if (!settings.enabled && !opts.full) throw refuse(settings.reason);
       const valid = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
       if (![t.meta.coordinator, t.meta.po].includes(actor.id) && !delegated(valid, 'coordinator', actor, t) && !delegated(valid, 'po', actor, t)) throw refuse('only the coordinator or PO may select the fast lane');
       const status = model.derived(id);
       if (status.condition === 'PAUSED') throw refuse(`${id} is paused`);
       if (status.claim?.actor.id === actor.id) throw refuse('the implementer cannot select the fast lane');
+      if (opts.full) return { message: `Select full route for ${id}`, changes: [newReceipt('fast-lane', id, { taskVersion: t.version, attestation: 'full' }, actor, 'coordinator')] };
       if (opts.attest !== 'observable') throw refuse('use --attest observable after inspecting every criterion');
       const criteria = t.sections.acceptance;
       if (!t.sections.description.trim() || !t.sections.scope.trim()) throw refuse('description and scope are required');
@@ -1294,7 +1295,7 @@ const commands = {
       const t = task(model, id);
       const valid = countedReceipts(model, id).valid;
       const selection = valid.filter((r) => r.type === 'fast-lane' && r.taskVersion === t.version).at(-1);
-      if (!selection) throw refuse('no authorized fast lane selection for this task version');
+      if (!selection || selection.attestation !== 'observable') throw refuse('no authorized fast lane selection for this task version');
       const d = model.derived(id);
       if (d.stage !== 'VERIFY' || !d.reviewedHead || d.reviewedHead !== d.inputs.taskBranch) throw refuse('the current task head needs independent review before diff attestation');
       const result = fastLaneDiff(call.project, d.batchBaseline, d.reviewedHead, fastLaneSettings(model.hb));

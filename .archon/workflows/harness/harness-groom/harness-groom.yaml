@@ -1,5 +1,5 @@
 name: harness-groom
-description: Refine one backlog task. A context-holding drafter writes the task, fresh-context reviewers grill it in parallel, a synthesizer merges the findings, and the cycle repeats until nothing material remains or the limit is hit. Afterwards the coordinator adjudicates and the PO decides with hb task ready. Message is the task id, for example "DH-3".
+description: Draft and review a task in bounded rounds; adjudicate, then PO uses hb task ready. Message is the task ID, e.g. "DH-3".
 provider: claude
 model: deepseek-flash
 effort: max
@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.88 65b2fc5463f269d1afbfa34402e537ef145aca7e21b5cced886eda11df1301cf
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.89 df15281f0752a4aa172443345eb2576c9b3328c9b903764d240e92b28dc70563
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-groom "$ARGUMENTS"
 
   - id: load
@@ -501,12 +501,18 @@ nodes:
 
   # No approval node: Archon cannot record who approved, and the coordinator adjudicates first.
   # hb run --check records every round; then the coordinator adjudicates and the PO decides with hb task ready.
-  - id: final-gate # hb:gate
+  # The integrity checks run whatever the cycle's outcome, so an unsettled run still proves what it recorded.
+  - id: integrity # hb:gate
     depends_on: [refine-cycle]
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.88 65b2fc5463f269d1afbfa34402e537ef145aca7e21b5cced886eda11df1301cf
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.89 df15281f0752a4aa172443345eb2576c9b3328c9b903764d240e92b28dc70563
       node .archon/workflows/harness/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
-      node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
+  - id: final-gate # hb:gate
+    depends_on: [integrity]
+    trigger_rule: all_done
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs settled "$ARTIFACTS_DIR"

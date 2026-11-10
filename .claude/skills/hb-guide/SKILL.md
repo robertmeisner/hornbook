@@ -5,16 +5,16 @@ description: How to work in a project that uses the dev-harness: this installati
 
 # Working in a dev-harness project
 
-The map describes this release; `guide.md` is the full user guide.
-
 ## Start and updates
 
-Use `hb guide` or read this installed SKILL.md directly. For the coordinator playbook and update instructions, see `guide.md`; ordinary sessions need no release history.
+Use `hb guide`; the coordinator playbook and update instructions are in `guide.md`.
+
+At least once a week run `hb outdated` and check Hornbook builder and base updates by the source procedure. Read release notes; use a tracked normal task and checks; activate after active runs drain. Agents read the update delta and changelog; record date and outcome in task Implementation Notes. Recorded spend and publication or new-recipient authority apply; no automatic global host software updates.
 
 ## This release
 
-- Release: `hornbook-0.12.88`.
-- Lock fingerprint: `b6a2e7e3cfae40768edafae60506331ced6ff71c1fc8a15de59aa7ad66184613`.
+- Release: `hornbook-0.12.89`.
+- Lock fingerprint: `3c04a64be5364cda56587f5b1a5b3cb9cba8c8e814eab2d6f79df437f1cc1be7`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -28,16 +28,16 @@ Use `hb guide` or read this installed SKILL.md directly. For the coordinator pla
 - `core`: plugin, version local-002a1814a78a, enabled.
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `policy`: policy, version local-842b8b90cc79, enabled.
-- `backlog`: backlog, version local-64622761e3c1, enabled.
-- `delivery`: plugin, version local-32b100496f81, enabled.
-- `workflows`: workflows, version local-e469a849e871, enabled.
+- `backlog`: backlog, version local-49a8e7e8657d, enabled.
+- `delivery`: plugin, version local-29c9e7f2dcce, enabled.
+- `workflows`: workflows, version local-316634b8a2ca, enabled.
 
 ### Workflows
 
 - `harness-adjudicate`: Propose dispositions for one task's open blocker and should findings. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
   Gates: `provenance`, `final-gate`. Run: `hb run harness-adjudicate`.
-- `harness-groom`: Refine one backlog task. A context-holding drafter writes the task, fresh-context reviewers grill it in parallel, a synthesizer merges the findings, and the cycle repeats until nothing material remains or the limit is hit. Afterwards the coordinator adjudicates and the PO decides with hb task ready. Message is the task id, for example "DH-3".
-  Gates: `provenance`, `final-gate`. Run: `hb run harness-groom`.
+- `harness-groom`: Draft and review a task in bounded rounds; adjudicate, then PO uses hb task ready. Message is the task ID, e.g. "DH-3".
+  Gates: `provenance`, `integrity`, `final-gate`. Run: `hb run harness-groom`.
 - `harness-integrate`: Merges a reviewed task branch into the pinned integration target in an isolated worktree, without any model. The run only prepares and gates the candidate; hb run checks it again on the host, updates the target and records the verify receipt.
   Gates: `provenance`, `candidate`, `final-gate`. Run: `hb run harness-integrate`.
 - `harness-selftest`: Proves the harness gates without any model. A message containing FAIL fails the required check; a message containing REJECT fails the verdict gate. Either must block every later stage.
@@ -78,11 +78,12 @@ hb <command> [--project dir]
   rollback [--to <release-id>]          return to the previous release
   uninstall                             remove harness-owned content
   doctor [--json]                       report components, drift and blockers
+  outdated [--json]                     check pinned components against newest upstream
   report [--since <iso>] [--now <iso>] [--json]
                                         the status panel: what needs you, what finished, active runs and claims,
                                         what is ready and the numbers; read only
-  clean [--yes] [--json]                list merged run and task branches and finished run worktrees;
-                                        --yes removes them; run records and logs are always kept
+  clean [--yes] [--json]                list merged run branches and finished run worktrees; --yes removes
+                                        them; task branches and run records and logs are always kept
   tools                                 install pinned tools for the active release
   sync                                  tools plus machine-local entries, for a fresh clone
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
@@ -149,7 +150,7 @@ Use the local route first; use upstream for a fix needed by every project.
 
 These steps follow the claim baseline of this guide's release. A fresh claim of a branch without its own commit moves it to the integration head; merging that head keeps the old claim baseline. A parent's stage is its earliest child's; its own dependencies do not move it. If a later release changes a step, this text keeps the baseline and says which change it follows.
 
-- **An unsafe command.** Avoid unsafe commands: choose the safest call that does the job, so no permission prompt, sandbox refusal or permission judge stops a run or session. An unsafe command can end, delete or rewrite something the agent did not create in this task. End only processes you started, by their PID; if unsure, leave them and report. Add or remove only your worktree; never prune. Push without force or deletion, delete only your branch with `git branch -d`, and add commits instead of rewriting published history. Before restoring a named file, inspect status and staged and unstaged diffs; discard only changes verified as yours in this task. If uncertain, leave it and report. Remove exact files you created, one at a time without recursion. Keep scratch in an `hb-...` folder directly under the system temporary folder; delete recursively only inside it after verifying this task created it. If unsure, leave it and report. Keep caches and run records unless the owner asks. Do not change global or machine settings, shell profiles, user-level agent settings or install software; say what is needed and ask the person. Prefer read, search and edit tools to shell with exact paths and PIDs, not patterns; one risky step per command, since a chain is judged by its riskiest part; use host wait or background facilities, not sleep chains; check read-only before writes. If refused, use the named safer form without retrying or working around it. Actor: whoever runs the command.
+- **An unsafe command.** Choose the safest call that does the job; an unsafe command can end, delete or rewrite something the agent did not create in this task. End only processes you started, by their PID; if unsure, leave them and report. Add or remove only your worktree; never prune. Push without force or deletion, delete only your branch with `git branch -d`, and add commits instead of rewriting published history. Before restoring a named file, inspect status and staged and unstaged diffs; discard only changes verified as yours. Remove exact files you created, one at a time without recursion; keep scratch in an `hb-...` folder directly under the system temporary folder and delete it recursively only after verifying this task created it. Keep caches and run records unless the owner asks. Do not change global or machine settings, shell profiles, user-level agent settings or install software; say what is needed and ask the person. Prefer read, search and edit tools to shell with exact paths and PIDs, not patterns; one risky step per command; use host wait or background facilities, not sleep chains; check read-only before writes. If refused, use the named safer form without retrying or working around it. Actor: whoever runs the command.
 - **A refused gate.** The message names the missing check. Supply it: run it, record its result, or get the requested review, then retry. Do not work around it. Actor: whoever runs the command.
 - **A blocked run.** `hb run` exits 1 with `problems` and verdict `blocked`. Inspect the run and repair its cause before you run the workflow again; never relaunch an unchanged coordinator-blocked task. Actor: the run's owner.
 - **An untrusted folder.** Trust the folder: accept Claude Code's "trust this folder" prompt, or trust the project and approve Codex hooks with `/hooks`. Symptoms: `claude: not loaded` in `hb doctor`, `<plugin> not loaded` in `hb validate`. Actor: the person at the machine; an agent cannot accept these.

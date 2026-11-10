@@ -983,6 +983,7 @@ async function saveSynthesis(outDir, raw) {
   writeJson(path.join(outDir, 'rounds', String(round.n), 'synthesis.json'), data);
   const material = data.findings.filter((f) => MATERIAL.has(f.severity)).length;
   console.log(`round ${round.n}: ${material} material finding(s)`);
+  console.log(`save-synthesis round ${round.n} sha256 ${hash32(path.join(outDir, 'rounds', String(round.n), 'synthesis.json'))}`);
 }
 
 // Quiet exit code for until_bash: the latest round's reviewers and synthesis left nothing material,
@@ -1023,8 +1024,8 @@ async function loadFindings(outDir, args) {
     fs.mkdirSync(path.dirname(path.join(outDir, 'evidence', receipt)), { recursive: true });
     fs.writeFileSync(path.join(outDir, 'evidence', receipt), blob.stdout);
   }
-  // Code findings are judged at the head they describe, so each head must be readable here.
-  for (const h of new Set(selection.findings.map((f) => f.head).filter(Boolean))) if (git('cat-file', '-e', `${h}^{commit}`).status !== 0) die(`reviewed head ${h} is not available`);
+  // Code findings are judged at the head they describe. An unavailable head is not fatal here: the Jev step
+  // verifies it before any absence claim and routes the whole run to the agent with a cause.
   writeJson(path.join(outDir, 'selection.json'), selection);
   const show = spawnHidden(process.execPath, ['.harness/bin/task.mjs', 'show', id, '--ref', selection.ledger, '--json'], { encoding: 'utf8' });
   if (show.status !== 0) die(`cannot load ${id}: ${show.stderr.trim()}`);
@@ -1113,12 +1114,34 @@ async function jevStep(outDir) {
     const task = { ref: `evidence/${taskFile}`, text: fs.readFileSync(path.join(outDir, 'evidence', taskFile), 'utf8') };
     const receipts = new Map();
     for (const f of selection.findings) if (!receipts.has(f.receipt)) receipts.set(f.receipt, fs.readFileSync(path.join(outDir, 'evidence', f.receipt), 'utf8'));
+    // Every reviewed commit must resolve before any absence is asserted: an unavailable or invalid head routes
+    // the whole run to the agent, and evidence preparation never claims absence for it.
+    const commits = new Map();
+    if (selection.subject === 'code') for (const f of selection.findings) {
+      const resolved = J.resolveCommit('.', f.head);
+      if (!resolved.ok) throw Object.assign(new Error(`code finding ${f.finding}: ${resolved.cause}`), { fallback: true });
+      commits.set(f.head, resolved.commit);
+    }
     const input = selection.findings.map((f) => {
       const cites = [task, { ref: `evidence/${f.receipt}`, text: receipts.get(f.receipt) }];
+      const failures = [];
       if (selection.subject === 'code') {
-        const files = J.codeFilesAt('.', f.head, f.text);
-        if (!files.length) throw Object.assign(new Error(`code finding ${f.finding} names no file at its head`), { fallback: true });
-        for (const x of files) cites.push({ ref: `${f.head}:${x.path}`, text: x.text });
+        for (const x of J.codeFilesAt('.', f.head, f.text)) cites.push({ ref: `${f.head}:${x.path}`, text: x.text });
+        // A path named in a code span or link label that is absent at the finding's own commit is evidence too,
+        // cited as its own artifact. A failed check is never taken for absence.
+        for (const p of J.namedPaths(f.text)) {
+          const check = J.absentAt('.', commits.get(f.head), p);
+          if (!check.ok) { failures.push(`${p}: ${check.cause}`); continue; }
+          if (!check.absent) continue;
+          const artifact = J.absenceArtifact(commits.get(f.head), p);
+          const file = path.join(outDir, artifact.ref);
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, artifact.text);
+          cites.push({ ref: artifact.ref, text: artifact.text });
+        }
+        if (cites.length === 2) {
+          throw Object.assign(new Error(`code finding ${f.finding} names no file at its head${failures.length ? `: ${failures.join('; ')}` : ''}`), { fallback: true });
+        }
       }
       return { receipt: f.receipt, finding: f.finding, severity: f.severity, text: f.text, cites };
     });

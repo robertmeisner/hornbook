@@ -1,5 +1,5 @@
 name: harness-groom
-description: Draft and review a task in bounded rounds; adjudicate, then PO uses hb task ready. Message is the task ID, e.g. DH-3.
+description: Draft and review a task in bounded rounds; adjudicate, then PO uses hb task ready. Message is the task ID, e.g. "DH-3".
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}

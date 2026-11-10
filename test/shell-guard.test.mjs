@@ -84,6 +84,7 @@ test('refuses ending processes by name or pattern and names the safer call', () 
   ]) denied(command, PROCESS);
   // The whole text is searched, so a quoted mention is refused too.
   denied('echo "pkill node"', PROCESS);
+  denied('rg "pkill"', PROCESS);
 });
 
 test('refuses git state changes and names the safer calls', () => {

@@ -7,17 +7,58 @@ import { TEST_TMP } from './temp-root.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 
-function fixture({ stage = 'IMPLEMENTING', claim = 'codex:worker', coordinator = 'codex:worker', journals = [], active = [], sourceOutcome = 'pushed', sourceVerdict = 'passed', finalStage = 'ACCEPTANCE' } = {}) {
+const LEDGER = 'l';
+const INTEGRATED = 'i'.repeat(40);
+const VERIFY = 'receipts/DH-1/verify/01.json';
+const DELEGATION = 'receipts/_global/delegation/01.json';
+const baseReceipts = () => ({
+  [VERIFY]: { task: 'DH-1', type: 'verify', node: 'host', run: 'source-1', role: 'coordinator', integration: 'main', integrated: INTEGRATED,
+    reviewedHead: 'r'.repeat(40), range: { base: 'b'.repeat(40), head: INTEGRATED }, checks: [{ name: 'test', command: 'node test', exitCode: 0 }], launch: 'l1' },
+  [DELEGATION]: { task: '*', type: 'delegation', role: 'owner', delegate: 'codex:worker', scope: '*', actor: { kind: 'human', id: 'human:owner' } },
+});
+
+function fixture({
+  stage = 'IMPLEMENTING', claim = 'codex:worker', coordinator = 'codex:worker', owner = 'human:owner',
+  journals = [], active = [], sourceOutcome = 'pushed', sourceVerdict = 'passed', finalStage = 'ACCEPTANCE',
+  history, delegated = true, receipts = {}, deliveryRuns = [], resume: resumeResult, recover: recoverResult,
+} = {}) {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-'));
   fs.mkdirSync(path.join(project, '.git'));
   let current = stage;
   const calls = [];
+  const resumed = [];
+  const recovered = [];
+  const rows = history ?? [{ task: 'DH-1', type: 'verify', receipt: VERIFY }];
+  const globalRows = delegated ? [{ task: '*', type: 'delegation', receipt: DELEGATION }] : [];
+  const values = { ...baseReceipts(), ...receipts };
   const deps = {
-    task: (_project, args) => args[0] === 'show'
-      ? { ledger: 'l', version: 'v', meta: { coordinator, po: 'human:po', owner: 'human:owner' }, sections: { acceptance: 'criteria' } }
-      : { ledger: 'l', version: 'v', stage: current, claim: claim && { actor: { id: claim } }, open: { task: [], code: [] }, children: [] },
+    task: (_project, args) => {
+      if (args[0] === 'show') return { ledger: LEDGER, version: 'v', meta: { coordinator, po: 'human:po', owner }, sections: { acceptance: 'criteria' } };
+      if (args[0] === 'history') return { ledger: LEDGER, history: args[args.indexOf('--task') + 1] === '*' ? globalRows : rows };
+      return { ledger: LEDGER, version: 'v', stage: current, claim: claim && { actor: { id: claim } }, open: { task: [], code: [] }, children: [] };
+    },
     runs: () => ({ runs: active }),
     readJournals: () => journals,
+    readReceipt: (_project, _ledger, file) => {
+      if (!values[file]) throw new Error(`no receipt ${file}`);
+      return values[file];
+    },
+    deliveryRuns: () => deliveryRuns,
+    resume: async (_project, runId) => {
+      resumed.push(runId);
+      if (!resumeResult) throw new Error('no resumable run in this fixture');
+      const result = typeof resumeResult === 'function' ? resumeResult(runId) : resumeResult;
+      if (result?.verdict === 'passed') {
+        if (result.recorded?.status === 'ACCEPTANCE') current = 'ACCEPTANCE';
+        else if (result.recorded?.delivery) current = 'VERIFY';
+      }
+      return result;
+    },
+    recover: (_project, launch) => {
+      recovered.push(launch);
+      if (!recoverResult) throw new Error('no run matches the launch message');
+      return typeof recoverResult === 'function' ? recoverResult(launch) : recoverResult;
+    },
     launch: async (_project, workflow) => {
       calls.push(workflow);
       if (workflow === 'harness-task') {
@@ -28,7 +69,7 @@ function fixture({ stage = 'IMPLEMENTING', claim = 'codex:worker', coordinator =
       return { verdict: 'passed', recorded: { status: 'ACCEPTANCE', candidate: 'abc', checks: ['test 0'] } };
     },
   };
-  return { deps, calls, project };
+  return { deps, calls, resumed, recovered, project };
 }
 
 test('requires the claimant and coordinator authority', async () => {
@@ -54,14 +95,157 @@ test('a failed source stops before integration', async () => {
   assert.deepEqual(f.calls, ['harness-task']);
 });
 
-test('waits for host integration and returns evidence for actual owner assessment', async () => {
+test('waits for host integration and returns the packet the acting delegate assesses', async () => {
   const f = fixture();
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.deepEqual(f.calls, ['harness-task', 'harness-integrate']);
   assert.equal(result.outcome, 'acceptance-required');
   assert.equal(result.integration.recorded.candidate, 'abc');
   assert.equal(result.status.stage, 'ACCEPTANCE');
-  assert.match(result.nextAction, /owner/);
+  assert.equal(result.packet.task.version, 'v');
+  assert.equal(result.packet.verify.receipt, VERIFY);
+  assert.equal(result.packet.verify.checks[0].name, 'test');
+  assert.equal(result.packet.integration.integrated, INTEGRATED);
+  assert.equal(result.packet.reviewedHead, 'r'.repeat(40));
+  assert.equal(result.packet.criteria, 'criteria');
+  assert.equal(result.packet.authority.canDecide, true);
+  assert.equal(result.packet.authority.delegate, DELEGATION);
+  assert.equal(result.packet.command, `hb task accept DH-1 --expect-version v --expect-verify ${VERIFY} --expect-integrated ${INTEGRATED} --channel "<your decision>" --as codex:worker`);
+  assert.match(result.nextAction, /hb task accept DH-1/);
+});
+
+test('a coordinator without a current owner delegation gets a packet that stays for the owner', async () => {
+  const f = fixture({ delegated: false });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'acceptance-required');
+  assert.equal(result.packet.authority.canDecide, false);
+  assert.equal(result.packet.authority.delegate, null);
+  assert.equal(result.packet.command, null);
+  assert.match(result.nextAction, /human:owner/);
+  assert.ok(result.packet.limitations.some((line) => line.includes('stays with the owner')));
+});
+
+test('a source run that completed before its recording is resumed once, not launched again', async () => {
+  const f = fixture({
+    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    resume: (runId) => ({ run: runId, verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } }),
+  });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'acceptance-required');
+  assert.deepEqual(f.resumed, ['run-8']);
+  assert.deepEqual(f.calls, ['harness-integrate']);
+});
+
+test('a recorded source run is neither resumed nor its old launch line repeated', async () => {
+  const f = fixture({
+    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    history: [{ task: 'DH-1', type: 'run', receipt: 'receipts/DH-1/run/01.json' }, { task: 'DH-1', type: 'verify', receipt: VERIFY }],
+    receipts: { 'receipts/DH-1/run/01.json': { task: 'DH-1', type: 'run', run: 'run-8' } },
+  });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'acceptance-required');
+  assert.deepEqual(f.resumed, []);
+  assert.deepEqual(f.calls, ['harness-task', 'harness-integrate']);
+});
+
+test('two unrecorded source attempts stop with both run ids and launch nothing', async () => {
+  const f = fixture({
+    deliveryRuns: [
+      { run: 'run-7', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-7' } },
+      { run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } },
+    ],
+  });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /run-7, run-8/);
+  assert.match(result.reason, /hb run --check/);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.resumed, []);
+});
+
+test('a resumed source run that still fails names its recovery and launches no integration', async () => {
+  const f = fixture({
+    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    resume: (runId) => ({ run: runId, verdict: 'blocked', message: 'review found a blocker' }),
+  });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /resumed source run run-8/);
+  assert.match(result.reason, /hb deliver DH-1 again/);
+  assert.deepEqual(f.calls, []);
+});
+
+test('an integration past its update intent is resumed, not launched or pushed again', async () => {
+  const f = fixture({
+    stage: 'VERIFY',
+    journals: [{ j: { task: 'DH-1', phase: 'pushed', run: 'int-1', launch: 'l1', integration: 'main' } }],
+    resume: (runId) => ({ run: runId, verdict: 'passed', recorded: { status: 'ACCEPTANCE', candidate: INTEGRATED, checks: ['test 0'] } }),
+  });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'acceptance-required');
+  assert.deepEqual(f.resumed, ['int-1']);
+  assert.deepEqual(f.calls, []);
+});
+
+test('an unbound launch intent is bound once and then resumed', async () => {
+  const f = fixture({
+    stage: 'VERIFY',
+    journals: [{ j: { task: 'DH-1', phase: 'launching', launch: 'l1', integration: 'main' } }],
+    recover: () => ({ run: 'int-2' }),
+    resume: (runId) => ({ run: runId, verdict: 'passed', recorded: { status: 'ACCEPTANCE', candidate: INTEGRATED } }),
+  });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'acceptance-required');
+  assert.deepEqual(f.recovered, ['l1']);
+  assert.deepEqual(f.resumed, ['int-2']);
+  assert.deepEqual(f.calls, []);
+});
+
+test('an ambiguous launch intent stops with the exact recovery command', async () => {
+  const f = fixture({ stage: 'VERIFY', journals: [{ j: { task: 'DH-1', phase: 'launching', launch: 'l1', integration: 'main' } }] });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /hb run --recover-launch l1 --as codex:worker/);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.resumed, []);
+});
+
+test('two unfinished integrations stop with both identities and launch nothing', async () => {
+  const f = fixture({
+    stage: 'VERIFY',
+    journals: [
+      { j: { task: 'DH-1', phase: 'checked', run: 'int-1', integration: 'main' } },
+      { j: { task: 'DH-1', phase: 'intent', run: 'int-2', integration: 'main' } },
+    ],
+  });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /int-1, int-2/);
+  assert.deepEqual(f.calls, []);
+});
+
+test('a refused retryable integration is resumed once, and its refusal names the journal recovery', async () => {
+  const f = fixture({
+    stage: 'VERIFY',
+    journals: [{ j: { task: 'DH-1', phase: 'refused', run: 'int-3', launch: 'l3', integration: 'main', refusal: { code: 'check-failed', kind: 'retry', from: 'checked' } } }],
+    resume: () => { throw new Error('integrate refused [check-failed]: check test exited 1; journal .harness/integration/int-3.json'); },
+  });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /check-failed/);
+  assert.match(result.reason, /journal/);
+  assert.deepEqual(f.resumed, ['int-3']);
+  assert.deepEqual(f.calls, []);
+});
+
+test('a finally refused integration does not block the next launch', async () => {
+  const f = fixture({
+    stage: 'VERIFY',
+    journals: [{ j: { task: 'DH-1', phase: 'refused', run: 'int-0', launch: 'l0', integration: 'main', refusal: { code: 'target-moved', kind: 'final' } } }],
+  });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'acceptance-required');
+  assert.deepEqual(f.calls, ['harness-integrate']);
 });
 
 test('a host result without an acceptance stage is blocked', async () => {
@@ -140,7 +324,9 @@ test('separate task deliveries in linked worktrees cannot run concurrently', asy
     import { deliver } from ${JSON.stringify(moduleUrl)};
     const task = (_p, args) => args[0] === 'show'
       ? { ledger: 'l', version: 'v', meta: { coordinator: 'codex:worker' } }
-      : { ledger: 'l', version: 'v', stage: 'IMPLEMENTING', claim: { actor: { id: 'codex:worker' } }, open: {}, children: [] };
+      : args[0] === 'history'
+        ? { ledger: 'l', history: [] }
+        : { ledger: 'l', version: 'v', stage: 'IMPLEMENTING', claim: { actor: { id: 'codex:worker' } }, open: {}, children: [] };
     const launch = async () => {
       process.send({ event: 'launch' });
       await new Promise((resolve) => process.once('message', resolve));

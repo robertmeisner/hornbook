@@ -827,6 +827,18 @@ export function launchLine(project, match) {
   return found;
 }
 
+// Every delivery launch line .harness/runs.jsonl holds for a task, oldest first: the run ids and branches a resumed
+// delivery may recognise without another launch.
+export function deliveryLines(project, task) {
+  const file = RUNS(project);
+  const lines = exists(file) ? fs.readFileSync(file, 'utf8').split('\n') : [];
+  const found = [];
+  for (const l of lines) {
+    try { const r = JSON.parse(l); if (r?.run && r.workflow === 'harness-task' && r.deliveryLaunch?.task === task) found.push(r); } catch { /* a blank or partial line */ }
+  }
+  return found;
+}
+
 export const SUPERVISED_FRESH_MS = 90000;
 
 // The last tail of a log, so a long run's log is read in bounded size.

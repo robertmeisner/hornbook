@@ -261,7 +261,8 @@ export function failedCheckDetails(workflow, nodes, artifacts) {
     (workflow === 'harness-task' && ['verify', 'final-gate'].includes(step) && failed(step)));
   const post = workflow === 'harness-task' && step === 'post-fix' && failed('final-gate') &&
     typeof source?.file === 'string' && /^post-fix\/[1-9]\d*\/checks\.json$/.test(source.file) &&
-    byId[`fix-check-r${source.file.split('/')[1]}`]?.state === 'completed';
+    byId[`fix-check-r${source.file.split('/')[1]}`]?.state === 'completed' &&
+    !nodes.some((n) => /^fix-check-r[1-9]\d*$/.test(n.nodeId) && Number(n.nodeId.slice(11)) > Number(source.file.split('/')[1]) && n.state === 'completed');
   if (!root && !post) {
     const gate = workflow === 'harness-selftest' ? ['required-check'] : ['verify', 'final-gate'];
     return gate.some((id) => failed(id) && /^checks key /m.test(String(byId[id]?.outputPreview ?? ''))) ? ['failed check evidence unavailable'] : [];
@@ -274,8 +275,8 @@ export function failedCheckDetails(workflow, nodes, artifacts) {
   if (!failures.length) return ['failed check evidence unavailable'];
   const line = (s, limit) => s.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, limit);
   return failures.map((r) => `check ${line(r.name, 100)} failed (log: ${line(r.log, 500)}): ${
-    typeof r.failureDetail === 'string' && /^failing test: [^\r\n]{1,160}$/.test(r.failureDetail)
-      ? r.failureDetail : r.exitCode === null ? 'no exit status; output unavailable' : `exit code ${r.exitCode}; output unavailable`}`);
+    typeof r.failureDetail === 'string' && /^(?:failing test|output): [^\r\n]{1,160}$/.test(r.failureDetail)
+      ? line(r.failureDetail, 174) : r.exitCode === null ? 'no exit status; output unavailable' : `exit code ${r.exitCode}; output unavailable`}`);
 }
 
 export function verifyRun(project, runId, workflow, { surfaces = true } = {}) {

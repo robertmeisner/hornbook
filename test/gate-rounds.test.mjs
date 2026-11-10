@@ -379,6 +379,7 @@ test('approval independently rejects failed, missing and malformed post-fix evid
   const entries = readJson(file);
   writeJson(file, entries.map((entry) => ({ ...entry, exitCode: 1 })));
   assert.notEqual(approved(cwd).status, 0);
+  assert.deepEqual(readJson(path.join(art(cwd), 'failure-source.json')), { step: 'post-fix', file: 'post-fix/1/checks.json' });
   assert.equal(gate(cwd, ['fix-route', 'art', '2']).stdout, 'fix\n');
   writeJson(file, entries.map((entry) => ({ ...entry, exitCode: null })));
   assert.match(approved(cwd).stderr, /invalid check evidence/);

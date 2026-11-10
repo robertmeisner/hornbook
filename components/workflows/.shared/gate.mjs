@@ -369,12 +369,12 @@ async function classify(root, tiers, baseline, results, seconds, env) {
 function failureDetail(text, env) {
   const section = /(?:^|\n)[^\r\n]*failing tests:\s*\r?\n/i.exec(text);
   const match = section && /^\s*[✖×]\s+([^\r\n]+)/m.exec(text.slice(section.index + section[0].length));
-  const name = match?.[1]?.trim().replace(/\s+\([\d.]+m?s\)$/, '');
-  if (!name || name.length > 160 || !/^[\p{L}\p{N} _.,:()'"/-]+$/u.test(name) ||
-      /token|secret|password|credential|bearer|api.?key|authorization/i.test(name) ||
-      Object.values(env).some((v) => typeof v === 'string' && v.length >= 4 && name.includes(v))) return null;
-  const found = spawnHidden('git', ['grep', '-F', '-q', '--', name, '--', '*.js', '*.mjs', '*.cjs', '*.ts'], { encoding: 'utf8' });
-  return found.status === 0 ? `failing test: ${name}` : null;
+  const candidate = match?.[1]?.trim().replace(/\s+\([\d.]+m?s\)$/, '') ?? text.split(/\r?\n/).filter((line) => line.trim()).at(-1)?.trim();
+  if (!candidate || candidate.length > 160 || !/^[\p{L}\p{N} _.,:()'"/-]+$/u.test(candidate) ||
+      /token|secret|password|credential|bearer|api.?key|authorization/i.test(candidate) ||
+      Object.entries(env).some(([k, v]) => typeof v === 'string' && v.length && (v.length >= 4 || /secret|token|pass|credential|key|auth|cookie/i.test(k)) && candidate.includes(v))) return null;
+  const found = spawnHidden('git', ['grep', '-F', '-q', '-e', `'${candidate}'`, '-e', `"${candidate}"`, '-e', `\`${candidate}\``, 'HEAD', '--', '*.js', '*.mjs', '*.cjs', '*.ts'], { encoding: 'utf8' });
+  return found.status === 0 ? `${match ? 'failing test' : 'output'}: ${candidate}` : null;
 }
 
 async function checks(outDir, step = null, flag) {
@@ -448,7 +448,8 @@ async function checks(outDir, step = null, flag) {
     if (timed) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);
     const slowCheck = on(budget.suiteSeconds) && durationMs > budget.suiteSeconds * 1000;
     const slowFiles = on(budget.fileSeconds) ? Object.entries(fileMs).filter(([, ms]) => ms > budget.fileSeconds * 1000).sort((a, b) => b[1] - a[1]).map(([file, ms]) => ({ file, ms })) : [];
-    const detail = res.status !== 0 ? failureDetail(text, env) : null;
+    let detail = null;
+    try { if (res.status !== 0) detail = failureDetail(text, env); } catch { /* reporting must not affect the check */ }
     const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, execution, durationMs, ...(detail && { failureDetail: detail }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
@@ -905,7 +906,13 @@ function approved(outDir) {
   if (!last) process.exit(1);
   const r = readJson(path.join(dir, last));
   const now = git('rev-parse', 'HEAD').stdout.trim();
-  if (r.verdict !== 'approve' || r.head !== now) process.exit(1);
+  if (r.verdict !== 'approve' || r.head !== now) {
+    try {
+      const latest = postFixEvidence(outDir, r.n);
+      if (latest?.fix?.head === now && latest.entries.some((entry) => entry.exitCode !== 0)) writeJson(path.join(outDir, 'failure-source.json'), { step: 'post-fix', file: `post-fix/${r.n}/checks.json` });
+    } catch { /* reporting must not affect the gate */ }
+    process.exit(1);
+  }
   if (r.n > 1) {
     const previous = postFix(outDir, r.n - 1);
     if (previous === false) {

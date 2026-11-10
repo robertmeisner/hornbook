@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { failedCheckDetails } from '../src/archon.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+const root = fs.mkdtempSync(path.join(TEST_TMP, 'failed-check-'));
+const write = (file, value) => { const dest = path.join(root, file); fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.writeFileSync(dest, JSON.stringify(value)); };
+const nodes = (...pairs) => pairs.map(([nodeId, state, outputPreview]) => ({ nodeId, state, outputPreview }));
+const checks = [{ name: 'unit', exitCode: 1, log: '/logs/unit', failureDetail: 'failing test: late failure' },
+  { name: 'lint', exitCode: 2, log: '/logs/lint' }, { name: 'ok', exitCode: 0, log: '/logs/ok' }];
+
+test('reports all failed checks for the stopping gate, without changing or re-reading logs', () => {
+  write('failure-source.json', { step: 'verify', file: 'checks.json' });
+  write('checks.json', checks);
+  const n = nodes(['verify', 'failed']);
+  assert.deepEqual(failedCheckDetails('harness-task', n, root), [
+    'check unit failed (log: /logs/unit): failing test: late failure',
+    'check lint failed (log: /logs/lint): exit code 2; output unavailable',
+  ]);
+  assert.deepEqual(failedCheckDetails('harness-task', nodes(['verify', 'completed'], ['final-gate', 'failed']), root), []);
+  assert.deepEqual(failedCheckDetails('harness-task', nodes(['verify', 'completed']), root), []);
+  assert.deepEqual(failedCheckDetails('other', n, root), []);
+});
+
+test('selftest and final gate select their own root evidence', () => {
+  write('checks.json', checks);
+  for (const [workflow, gate] of [['harness-selftest', 'required-check'], ['harness-task', 'final-gate']]) {
+    write('failure-source.json', { step: gate, file: 'checks.json' });
+    assert.match(failedCheckDetails(workflow, nodes([gate, 'failed']), root)[0], /late failure/);
+    assert.deepEqual(failedCheckDetails(workflow, nodes([gate, 'completed']), root), []);
+  }
+});
+
+test('post-fix evidence is selected only at the final gate and only for its completed fix', () => {
+  write('failure-source.json', { step: 'post-fix', file: 'post-fix/2/checks.json' });
+  write('post-fix/2/checks.json', [{ name: 'new', exitCode: null, log: '/logs/new' }]);
+  const result = failedCheckDetails('harness-task', nodes(['final-gate', 'failed'], ['fix-check-r2', 'completed']), root);
+  assert.deepEqual(result, ['check new failed (log: /logs/new): no exit status; output unavailable']);
+  assert.deepEqual(failedCheckDetails('harness-task', nodes(['final-gate', 'failed'], ['fix-check-r1', 'completed']), root), []);
+  assert.deepEqual(failedCheckDetails('harness-task', nodes(['verify', 'failed'], ['fix-check-r2', 'completed']), root), []);
+  assert.deepEqual(failedCheckDetails('harness-task', nodes(['final-gate', 'failed'], ['fix-check-r2', 'completed'], ['fix-check-r3', 'completed']), root), []);
+});
+
+test('malformed or missing check evidence falls back, and fields are bounded', () => {
+  write('failure-source.json', { step: 'verify', file: 'checks.json' });
+  const n = nodes(['verify', 'failed', 'checks key abc']);
+  write('checks.json', { invalid: true });
+  assert.deepEqual(failedCheckDetails('harness-task', n, root), ['failed check evidence unavailable']);
+  fs.unlinkSync(path.join(root, 'checks.json'));
+  assert.deepEqual(failedCheckDetails('harness-task', n, root), ['failed check evidence unavailable']);
+  write('checks.json', [{ name: 'x'.repeat(1000), log: 'y'.repeat(1000), exitCode: 1, failureDetail: 'z'.repeat(1000) }]);
+  assert.ok(failedCheckDetails('harness-task', n, root)[0].length < 700);
+  write('failure-source.json', { step: 'post-fix', file: '../checks.json' });
+  assert.deepEqual(failedCheckDetails('harness-task', nodes(['final-gate', 'failed']), root), []);
+});

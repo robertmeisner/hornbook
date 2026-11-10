@@ -87,6 +87,8 @@ test('diff attestation requires an authorized actor and the inspected exact dige
   assert.match(probe.digest, /^[a-f0-9]{64}$/);
   assert.match(task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', probe.digest], { as: 'codex:w1', fail: true }), /coordinator|PO/);
   assert.match(task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', '0'.repeat(64)], { as: 'claude:coord', fail: true }), /digest/);
+  assert.equal(task(project, ['show', 'DH-1', '--json']).derived.fastLane.eligible, false);
   task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', probe.digest], { as: 'claude:coord' });
+  assert.equal(task(project, ['show', 'DH-1', '--json']).derived.fastLane.eligible, true);
   assert.ok(task(project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'fast-lane-diff'));
 });

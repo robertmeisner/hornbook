@@ -7,9 +7,9 @@ description: How to work in a project that uses the dev-harness: this installati
 
 ## Start and updates
 
-Use `hb guide` or read this installed SKILL.md directly. The coordinator playbook and update instructions are in `guide.md`.
+Use `hb guide`; the coordinator playbook and update instructions are in `guide.md`.
 
-Check for newer outside components at least once a week with `hb outdated`. `guide.md` gives the update order: release notes, the tracked normal task, checks, activation after active runs drain and the update delta. Recorded spend and publication or new-recipient authority stay binding; no global host software updates itself.
+At least once a week run `hb outdated` and check Hornbook builder and base updates by the source procedure. Read release notes; use a tracked normal task and checks; activate after active runs drain. Agents read the update delta and changelog; record date and outcome in task Implementation Notes. Recorded spend and publication or new-recipient authority apply; no automatic global host software updates.
 
 ## This release
 

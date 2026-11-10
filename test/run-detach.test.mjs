@@ -207,7 +207,7 @@ ${fs.readFileSync(log, 'utf8')}`);
     await until(() => calls('cancel').length > 0, 'Archon cancel');
     // Windows keeps a process's id readable while a handle to it is open, so the supervisor's end is seen in its log:
     // after the cancel line it writes no more heartbeats.
-    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('cancelled after its spend stop'), 'the cancel line');
+    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('process cleanup unconfirmed'), 'the cancel line');
     const size = fs.statSync(r.started.log).size;
     await sleep(400);
     assert.equal(fs.statSync(r.started.log).size, size, 'the supervisor has exited: no heartbeat follows the cancel');
@@ -270,6 +270,34 @@ process.stdin.resume();`;
 
 // The pid a stand-in process wrote to its file in STATE: a bounded wait, so a missing pid fails the case.
 const pidOf = async (name) => Number(await until(() => { const file = path.join(STATE, name); return fs.existsSync(file) && fs.readFileSync(file, 'utf8'); }, `the pid in ${name}`, 10000));
+
+function ownedGate(t) {
+  const repo = path.join(STATE, 'gate-repo'), out = path.join(STATE, 'gate-out');
+  const shared = path.join(repo, '.archon/workflows/harness/.shared');
+  fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
+  const identityFile = path.join(STATE, 'check-identity.json');
+  const script = path.join(STATE, 'check.cjs');
+  fs.writeFileSync(script, `const fs = require('fs'); const stat = fs.readFileSync('/proc/' + process.pid + '/stat', 'utf8'); fs.writeFileSync(${JSON.stringify(identityFile)}, JSON.stringify({ pid: process.pid, start: stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] })); setTimeout(() => {}, 120000);`);
+  fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify({ test: `"${process.execPath}" "${script}"` }));
+  fs.writeFileSync(path.join(STATE, 'gate.fixture'), JSON.stringify({ gate: path.join(ROOT, 'components/workflows/.shared/gate.mjs'), repo, out }));
+  const identity = () => { try { return JSON.parse(fs.readFileSync(identityFile)); } catch { return null; } };
+  const stillOwned = (id) => { try { const stat = fs.readFileSync(`/proc/${id.pid}/stat`, 'utf8'); const f = stat.slice(stat.lastIndexOf(')') + 2).split(' '); return f[0] !== 'Z' && f[19] === id.start; } catch { return false; } };
+  t.after(() => { const id = identity(); if (id && stillOwned(id)) try { process.kill(id.pid, 'SIGKILL'); } catch {} });
+  return { identity, stillOwned };
+}
+
+test('owned asynchronous gate check ends after detached spend stop', { skip: process.platform !== 'linux' }, async (t) => {
+  const fixture = ownedGate(t);
+  t.after(cleanup);
+  flag('spend.over');
+  const r = await launch('harness-selftest', { timing: { ...FAST, spendMs: 3000 } });
+  started.push(r.supervisorPid);
+  assert.ok(r.started, JSON.stringify(r));
+  const id = await until(fixture.identity, 'check identity', 10000);
+  assert.ok(fixture.stillOwned(id));
+  await until(() => runsLines().find((line) => line.stopped), 'spend stop', 10000);
+  await until(() => !fixture.stillOwned(id), 'owned check cleanup', 10000);
+});
 
 test('the spend stop of a detached run leaves neither its stand-in Archon nor a grandchild running', async (t) => {
   t.after(cleanup);

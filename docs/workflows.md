@@ -105,7 +105,7 @@ When a run ends, `hb run` prints a summary with these fields:
   - `blocked`: anything else. An Archon run whose status is `failed` is always reported as `blocked`.
   - `paused`: Archon reports the run as paused. `hb run` prints `paused: open the run in hb ui, then run hb run --check <run> --as <you>` and records nothing.
 - `running`: `hb run --check` or `--wait` found the run still going. Nothing is recorded and `hb run --check` exits 0; `--wait` keeps going until the run pauses or ends, and ends with `stale` if the run's owner process on this machine has gone.
-- `interrupted`: a `--wait` was stopped by a signal. The run is not cancelled and keeps going; the exit code is 128 plus the signal number, and nothing is recorded.
+- `interrupted`: a wait was stopped by a signal, or a foreground cancellation was requested but Archon did not report `cancelled`. The reported backend status says whether it is still active or already terminal; nothing is recorded and the exit code is 128 plus the signal number.
 - `stale`: a run Archon shows as running whose owner process on this machine has gone. The message gives the `workflow abandon` command; `--wait` exits 1.
 - `problems`: one line per thing that blocks the run, for example:
   - `gate verify is skipped` or `gate final-gate is failed`: a gate that did not complete, with its state;
@@ -151,7 +151,9 @@ Archon registers a project for each folder a run works in, and the Archon Web UI
 
 `hb doctor` reads the list and names each project whose folder is missing or lies in a temporary folder. That warning is scoped to the folder it can actually see, and it never changes a run's verdict. Archon 0.13.2 has no command to remove a project, so removal happens in the Archon Web UI, and hb never removes or changes one. Removing a leftover is cleanup of the list, not a recovery step for a run.
 
-A run stopped by a signal, such as Ctrl+C, ends `cancelled` with no problems and records nothing, as before.
+A foreground signal such as Ctrl+C requests cancellation and reports Archon's actual status. It says `cancelled` only when Archon reports that status; an already failed run remains failed. Detached cancellation similarly reports the backend result. Process cleanup is reported as unconfirmed: backend status alone does not prove every process stopped. Check the run with the printed Archon command and investigate any remaining owned processes before restarting work.
+
+On Linux, each asynchronous check has a separate supervisor that keeps its process group alive and ends that group if the gate disappears. The group covers children that remain in it even if the check leader exits; a child that creates another session or group, an inaccessible process, or a remote host is outside that proof. On Windows the existing hidden-process convention and `taskkill /T` tree walk apply; descendants reparented before the walk can be unreachable. No backend cancellation status proves those descendants stopped.
 
 ### What each step used
 

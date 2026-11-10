@@ -105,6 +105,27 @@ describe('a stop of the gate ends its check', () => {
     await gone(grandchild);
   });
 
+  for (const mode of ['tree', 'orphan']) test(`a killed gate cannot leave its check group running (${mode})`, { skip: WINDOWS && 'Linux fixture' }, async (t) => {
+    const f = fixture(mode, `gate-killed-${mode}`);
+    const unrelated = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: 'ignore', detached: true, windowsHide: true });
+    t.after(() => endTree(unrelated, { graceMs: 0 }));
+    const gate = startGate(f);
+    const done = exited(gate);
+    t.after(() => endTree(gate));
+    const check = await pidOf(`${f.file}.check`);
+    const grandchild = await pidOf(`${f.file}.grandchild`);
+    const identity = (pid) => { try { const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]; } catch { return null; } };
+    const ids = [check, grandchild].map(pid => [pid, identity(pid)]);
+    t.after(() => { for (const [pid, start] of ids) if (start && identity(pid) === start) { try { process.kill(pid, 'SIGKILL'); } catch {} } });
+    if (mode === 'orphan') await until(() => !identity(check), 'check leader to exit');
+    process.kill(gate.pid, 'SIGKILL');
+    await done;
+    await sleep(1500);
+    const survivors = ids.filter(([pid, start]) => start && identity(pid) === start);
+    assert.deepEqual(survivors, [], `owned check identities survived gate SIGKILL: ${JSON.stringify(survivors)}`);
+    assert.ok(alive(unrelated.pid), 'an unrelated process was not signalled');
+  });
+
   test('a gate stopped by its own signal exits with 128 plus the signal number and ends its check', async (t) => {
     const f = fixture('tree', 'd');
     // Windows cannot send a catchable signal to a child, so the wrapper emits it when the test writes to its stdin.

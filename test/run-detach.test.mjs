@@ -62,6 +62,9 @@ const calls = (sub) => {
   const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   return sub ? all.filter((a) => a[0] === sub) : all;
 };
+// The supervisor's spend poll is a --verbose get; a launcher's confirmation read never is, so a launch that stops at
+// its deadline still reads no status without racing that poll.
+const launcherGets = () => calls('get').filter((a) => !a.includes('--verbose'));
 // EPERM means a process exists that this one may not signal; only ESRCH means it is gone.
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
 const runsLines = () => (fs.existsSync(path.join(p, '.harness/runs.jsonl')) ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
@@ -401,7 +404,7 @@ for (const remaining of [0.5, 0]) {
     assert.match(r.error, new RegExp(`run ${UUID} was named but its status was not read in time`));
     assert.match(r.error, new RegExp(`hb run --wait ${UUID} --as claude:test`));
     assert.match(r.error, /log: .*last-run-/);
-    assert.equal(calls('get').length, 0);
+    assert.equal(launcherGets().length, 0);
     assert.equal(calls('run').length, 1);
     assert.equal(runsLines().filter((line) => line.run === UUID).length, 1);
     assert.ok(alive(r.supervisorPid));
@@ -445,5 +448,5 @@ test('expired confirmation preserves the actual task delivery launch proof', asy
   assert.equal(proof.host, os.hostname());
   assert.ok(alive(r.supervisorPid));
   assert.equal(calls('run').length, 1);
-  assert.equal(calls('get').length, 0);
+  assert.equal(launcherGets().length, 0);
 });

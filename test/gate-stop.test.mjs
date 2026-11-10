@@ -126,6 +126,32 @@ describe('a stop of the gate ends its check', () => {
     assert.ok(alive(unrelated.pid), 'an unrelated process was not signalled');
   });
 
+  test('the gate never signals a historical supervisor group', { skip: WINDOWS && 'Linux fixture' }, async (t) => {
+    const f = fixture('tree', 'no-stale-group');
+    const record = path.join(f.repo, '..', 'signals.jsonl');
+    const wrapper = path.join(f.repo, '..', 'signal-wrapper.mjs');
+    fs.writeFileSync(wrapper, `import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const [gate, record, ...args] = process.argv.slice(2);
+const kill = process.kill;
+process.kill = (pid, signal) => { fs.appendFileSync(record, JSON.stringify({ pid, signal }) + '\\n'); return kill(pid, signal); };
+process.argv = [process.argv[0], gate, ...args];
+await import(pathToFileURL(gate));`);
+    const gate = startGate(f, { args: [wrapper, GATE, record, 'checks', f.out] });
+    const done = exited(gate);
+    t.after(() => endTree(gate));
+    const identity = (pid) => { try { const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]; } catch { return null; } };
+    const owned = async (file) => { const pid = await pidOf(file); const start = identity(pid); t.after(() => { if (start && identity(pid) === start) try { process.kill(pid, 'SIGKILL'); } catch {} }); return pid; };
+    const check = await owned(`${f.file}.check`);
+    const grandchild = await owned(`${f.file}.grandchild`);
+    process.kill(gate.pid, 'SIGTERM');
+    await done;
+    const signals = fs.existsSync(record) ? fs.readFileSync(record, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
+    assert.deepEqual(signals.filter(({ pid }) => pid < 0), [], 'gate must not signal a possibly reused group');
+    await gone(check);
+    await gone(grandchild);
+  });
+
   test('a gate stopped by its own signal exits with 128 plus the signal number and ends its check', async (t) => {
     const f = fixture('tree', 'd');
     // Windows cannot send a catchable signal to a child, so the wrapper emits it when the test writes to its stdin.

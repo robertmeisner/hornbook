@@ -1309,15 +1309,33 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   const result = { ok, blocked: !!rule, message, count: items.length, checks: checksState };
   writeJson(saved, result);
   const run = process.env.WORKFLOW_ID;
+  let evaluation;
   let provenance;
   try { provenance = readJson(path.join(outDir, 'provenance.json')); } catch { /* no run identity */ }
   if (run && provenance?.run === run && provenance.workflow === 'harness-task') {
     const sequence = path.join(outDir, 'implement-attempts.jsonl');
-    const previous = fs.existsSync(sequence) ? fs.readFileSync(sequence, 'utf8').split('\n').filter(Boolean).length : 0;
-    fs.appendFileSync(sequence, `${JSON.stringify({ run, n: previous + 1, id: randomUUID(), valid: !error, status, result })}\n`);
+    let n = null;
+    try {
+      if (!/^[A-Za-z0-9-]+$/.test(run) || !process.env.LOG_DIR) throw new Error('missing run transcript');
+      const text = fs.readFileSync(path.join(process.env.LOG_DIR, `${run}.jsonl`), 'utf8');
+      if (!text.endsWith('\n')) throw new Error('incomplete run transcript');
+      const history = text.trim().split('\n').map(JSON.parse).filter((e) => /^implement-iteration-/.test(e.step ?? '')
+        && (e.type === 'node_complete' || (e.type === 'exec_output' && e.content === '<until_bash>')));
+      if (history.length % 2 || !history.every((e, i) => e.workflow_id === run && e.step === `implement-iteration-${Math.floor(i / 2) + 1}`
+        && (i % 2 ? e.type === 'node_complete' && e.content === 'implement' : e.type === 'exec_output' && e.exit_code === 1))) throw new Error('incomplete iteration history');
+      n = history.length / 2 + 1;
+    } catch { /* a missing or incomplete transcript cannot establish an attempt identity */ }
+    evaluation = randomUUID();
+    fs.appendFileSync(sequence, `${JSON.stringify({ run, n, id: evaluation, valid: !error, status, result })}\n`);
   }
   if (rule) return console.log(message);
-  if (!ok) die(message);
+  if (!ok) {
+    if (evaluation && !error && !status.complete) {
+      console.error(`GATE FAILED: ${message}\nimplement-evaluation: ${evaluation}`);
+      process.exit(1);
+    }
+    die(message);
+  }
 }
 
 const [cmd, ...args] = process.argv.slice(2);

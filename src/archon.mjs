@@ -343,7 +343,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
   }
   if (workflow === 'harness-task' && release && started.problems.length === 0) {
     const file = path.join(releasePath(project, started.id), 'archon/harness/harness-task/harness-task.yaml');
-    let limit = null, attempts = null, diagnostic = null;
+    let limit = null, attempts = null, diagnostic = null, iterations = null;
     try {
       const yaml = fs.readFileSync(file, 'utf8');
       const matches = [...yaml.matchAll(/^  - id: implement[^\n]*\n(?:(?!  - id:)[^\n]*\n)*? +max_iterations: ([1-9]\d*)[ \t]*$/gm)];
@@ -351,12 +351,19 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
       const lines = fs.readFileSync(path.join(artifacts, 'implement-attempts.jsonl'), 'utf8');
       if (lines.endsWith('\n')) attempts = lines.slice(0, -1).split('\n').map((line) => JSON.parse(line));
       diagnostic = readJson(path.join(artifacts, 'implement-diagnostic.json'), null);
+      const transcript = fs.readFileSync(detail.transcript_path, 'utf8');
+      if (transcript.endsWith('\n')) iterations = transcript.trim().split('\n').map(JSON.parse).filter((e) => /^implement-iteration-/.test(e.step ?? '')
+        && (e.type === 'node_complete' || (e.type === 'exec_output' && e.content === '<until_bash>')));
     } catch { /* incomplete evidence cannot establish exhaustion */ }
     const task = String(detail.user_message ?? '').match(/^Backlog task ([A-Za-z]+-\d+)\b/)?.[1];
     const named = String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z]+-\d+)\b/)?.[1];
     const expectedProblems = new Set(['gate implement-result is failed', 'gate verify is skipped', 'gate final-gate is failed']);
     const ids = new Set();
     const valid = Number.isSafeInteger(limit) && limit > 0 && Array.isArray(attempts) && attempts.length === limit
+      && Array.isArray(iterations) && iterations.length === limit * 2
+      && iterations.every((e, i) => e.workflow_id === runId && e.step === `implement-iteration-${Math.floor(i / 2) + 1}`
+        && (i % 2 ? e.type === 'node_complete' && e.content === 'implement' : e.type === 'exec_output' && e.exit_code === 1
+          && typeof e.stderr_tail === 'string' && e.stderr_tail.trimEnd().split('\n').at(-1) === `implement-evaluation: ${attempts[i / 2]?.id}`))
       && attempts.every((a, i) => {
         if (!a || a.run !== runId || a.n !== i + 1 || typeof a.id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(a.id) || ids.has(a.id)) return false;
         ids.add(a.id);

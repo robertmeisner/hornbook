@@ -736,6 +736,11 @@ test('check and wait report only proven unblocked exhaustion and retain gate fai
   const row = (n) => ({ run: RUN, n, id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, valid: true,
     status: { complete: false, remaining: ['run: finish work'] }, result });
   const rows = [row(1), row(2)];
+  const transcript = JSON.parse(fs.readFileSync(s.detail)).transcript_path;
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  const event = (n, type, content) => ({ workflow_id: RUN, step: `implement-iteration-${n}`, type, content, ...(type === 'exec_output' && { exit_code: 1, stderr_tail: `GATE FAILED: run: finish work\nimplement-evaluation: ${row(n).id}` }) });
+  const history = [1, 2].flatMap((n) => [event(n, 'exec_output', '<until_bash>'), event(n, 'node_complete', 'implement')]);
+  fs.writeFileSync(transcript, history.map(JSON.stringify).join('\n') + '\n');
   const write = (entries) => fs.writeFileSync(sequence, entries.map(JSON.stringify).join('\n') + '\n');
   write(rows);
   for (const command of ['--check', '--wait']) {
@@ -762,6 +767,12 @@ test('check and wait report only proven unblocked exhaustion and retain gate fai
       assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
     }
     write(rows);
+    const wrongEvaluation = history.map((e, i) => i === 2 ? { ...e, stderr_tail: 'GATE FAILED: a different evaluation' } : e);
+    fs.writeFileSync(transcript, wrongEvaluation.map(JSON.stringify).join('\n') + '\n');
+    assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
+    fs.writeFileSync(transcript, history.slice(0, 3).map(JSON.stringify).join('\n') + '\n');
+    assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
+    fs.writeFileSync(transcript, history.map(JSON.stringify).join('\n') + '\n');
     fs.appendFileSync(sequence, '{');
     assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
     write(rows);

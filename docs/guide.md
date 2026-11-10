@@ -305,8 +305,21 @@ Before the run reports a proposal, its final gate fetches the ledger again and r
 
 The adjudication receipt records you, the run, the subject, the task version, the proposal digest, the source receipt hashes, and each finding with its disposition, reason and evidence. A deferred finding stays open. READY, VERIFY and the integration recheck stay blocked until a later adjudication accepts or rejects it, and deferring never counts as a repair or a recheck. Adjudications by anyone other than the coordinator or a delegate do not count, including ones written by hand with `hb task record`. They also stop counting if the coordinator changes.
 
-Accepting a code blocker or should means it needs repair; it does not close the finding. VERIFY waits for each accepted branch finding, and ACCEPTANCE waits for applicable integration findings. Fix the code and get an independent review or code recheck on a newer descendant head. Its `coverage` lists each source receipt and finding ID with `result: "resolved"` or `"unresolved"`; only resolved closes that finding. An empty recheck or coverage of a different finding does not establish repair. Later unresolved coverage reopens it: branch evidence controls VERIFY, while applicable integration evidence also controls ACCEPTANCE. The recorder checks Git ancestry and saves the heads in the receipt, so unavailable Git objects refuse the evidence and older receipts without coverage can be supplemented by a new recheck. A task can return to REVIEW for this work without owner rejection. New material findings need their own adjudication. After repair, record a new verify covering the repaired heads, then a new owner acceptance naming that verify. `hb task status --json` includes the repair obligations. For same-run reviews use `run:<run-id>:review-r<number>` as the source; batch recording resolves it to the actual receipt.
+Accepting a code blocker or should means it needs repair; it does not close the finding. VERIFY waits for each accepted branch finding, and ACCEPTANCE waits for applicable integration findings. Fix the code and get an independent code recheck on a newer descendant head, through `harness-recheck` (see [Rechecking a repaired version](#rechecking-a-repaired-version)). Its `coverage` lists each source receipt and finding ID with `result: "resolved"` or `"unresolved"`; only resolved closes that finding. An empty recheck or coverage of a different finding does not establish repair. Later unresolved coverage reopens it: branch evidence controls VERIFY, while applicable integration evidence also controls ACCEPTANCE. The recorder checks Git ancestry and saves the heads in the receipt, so unavailable Git objects refuse the evidence and older receipts without coverage can be supplemented by a new recheck. A task can return to REVIEW for this work without owner rejection. New material findings need their own adjudication. After repair, record a new verify covering the repaired heads, then a new owner acceptance naming that verify. `hb task status --json` includes the repair obligations. For same-run reviews use `run:<run-id>:review-r<number>` as the source; batch recording resolves it to the actual receipt.
 
+
+### Rechecking a repaired version
+
+A recheck is a workflow, so its provider, model and effort come from the same model configuration as every other step:
+
+```bash
+hb run harness-recheck --task APP-1 --subject task --as claude:me
+hb run harness-recheck --task APP-1 --subject code --as claude:me
+```
+
+The run captures one target before Archon starts: the task's current version for `--subject task`, or the task branch's current head for `--subject code` (`--head <sha>` names another commit). One fresh read-only reviewer reads the captured task text or diff and the source findings; it proposes one recheck covering each selected finding the reviewer still finds unresolved, plus any new blocker or should finding with an id and severity. The workflow never writes the ledger. Inspect the proposal with `hb run --check <run-id> --as claude:me` and confirm it with the sha256 and `--digest <sha256>`, as [Weighing findings](#weighing-findings) describes; confirmation records one recheck receipt naming the run and reviewer. If the task version, branch head or source findings moved between the run and the confirmation, nothing is recorded; run it again and confirm the new proposal.
+
+If the recheck workflow is broken, record that in the task and fix the workflow through a task. Do not replace the recheck with a host subagent or another provider: that would bypass the model configuration the workflow exists to apply.
 
 ### Which workflow for which job
 
@@ -315,12 +328,13 @@ Outside a workflow node, do project work with the installed workflow that fits i
 - Refining a task, including its Grill, task rechecks and repairs: `hb run harness-groom --task <id>`. A task with no `po` or `owner` is refused before any model step, because a groom proposal must keep them: set `po`, `owner`, `coordinator` and `implementer` in the task front matter and save it with `hb task save <id>` first.
 - Writing or changing code, tests or docs, including review repairs: claim the task and run `hb run harness-task --task <id>`.
 - Weighing findings: `hb run harness-adjudicate --task <id>`, or record the decision by hand as the fallback.
+- Rechecking a repaired task version or code head: `hb run harness-recheck --task <id> --subject task|code`, then inspect and confirm as above.
 - Integrating: `harness-integrate` where installed, otherwise the integration step (stage 9) by hand.
 - Building and activating a release: `harness-release` where installed, otherwise `hb upgrade`.
 
 When no installed workflow fits the job, do not do the work by hand or improvise one inside a node. Create a task with `hb task new`, refine it with harness-groom, get the PO's `ready`, claim it, deliver the project's own domain workflow with harness-task, integrate it as stage 9 says, and run `hb upgrade` to install a release containing it. Only then do the work with it, and name the new task in the Implementation Notes of any task waiting for it. Where harness-groom or harness-task is missing, follow the delivery stages by hand until a release installs them. Propose changes to shipped workflows upstream; do not replace or remove them.
 
-Some work needs no workflow: reading, answering questions, reporting status, running the project's checks, taking, claiming, heartbeating and releasing a task, recording decisions, and pushing under the project's rules. An independent Grill, review or recheck by a native subagent under its own identity needs none either, and nor does the coordinator's own repair of a task during adjudication, saved and then rechecked independently. The rule addresses agents outside a workflow node; a node never starts a workflow because of it. The harness does not check which workflow was chosen.
+Some work needs no workflow: reading, answering questions, reporting status, running the project's checks, taking, claiming, heartbeating and releasing a task, recording decisions, and pushing under the project's rules. An independent Grill or review by a native subagent under its own identity needs none either, and nor does the coordinator's own repair of a task during adjudication, saved and then rechecked through `harness-recheck`. The rule addresses agents outside a workflow node; a node never starts a workflow because of it. The harness does not check which workflow was chosen.
 
 ### Running hb inside a workflow node
 
@@ -636,7 +650,7 @@ By default, every AI step of every workflow runs on the provider, model and effo
 - `claude-only` runs every AI step on `claude/opus`.
 - `openai-only` runs every AI step on `codex/gpt-6.1-sol`. It runs no step with the Claude plugins, so no step gets the policy at session start or the read guard; see [What guards a Codex step](#what-guards-a-codex-step) below.
 - `deepseek-only` runs every AI step on `claude/deepseek-flash`, DeepSeek V4.1 Flash; see **DeepSeek** below.
-- `mix` splits the default workflows: Codex `gpt-6.1-sol` for `harness-task` review, `harness-groom` grill-risk and grill-structure and `harness-adjudicate` propose, Claude `opus` for every other AI step.
+- `mix` splits the default workflows: Codex `gpt-6.1-sol` for `harness-task` review, `harness-groom` grill-risk and grill-structure, `harness-adjudicate` propose and `harness-recheck` review, Claude `opus` for every other AI step.
 
 The sets live in the builder's `model-sets/` folder, use the same syntax and get the same checks as the file. An error names the set instead of the file, for example `model set openai-only:2: default maps it to codex`. A set without an effort uses `archon.effort`, so loop steps keep their effort in any project. `mix` names the default workflows, so a project with other workflows gets a `no workflow` or `matches no AI node` error and writes its own file. A project's workflow-models.yaml wins over `modelSet`; `hb build` then prints `modelSet <name> ignored: workflow-models.yaml takes precedence` to stderr. `hb build` reports where the mapping came from as `modelSource`, `set:<name>` or `workflow-models.yaml`, and `release.json` (`archon.modelSource`) and the run record keep it, so runs can be compared per set. Changing the source gives the release a new content hash. `modelSet` is inherited from an `extends` profile, and `null` clears it.
 
@@ -650,6 +664,7 @@ harness-task.review: codex/gpt-6.1-sol high
 harness-groom.grill-risk: codex/gpt-6.1-sol high
 harness-groom.grill-structure: codex/gpt-6.1-sol medium
 harness-adjudicate.propose: codex/gpt-6.1-sol high
+harness-recheck.review: codex/gpt-6.1-sol high
 ```
 
 **Format.** Each line is one `key: value` pair, with no indentation. A UTF-8 byte-order mark at the start of the file, which some Windows editors add, is ignored. Blank lines and comment lines that start with `#` are allowed. A value may be wrapped in single or double quotes. Nothing else is accepted: no nesting, lists, anchors, multi-line values or trailing comments. `hb build` fails on such a line and names the file and line number.

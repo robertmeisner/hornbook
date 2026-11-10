@@ -1267,6 +1267,7 @@ const commands = {
   'fast-lane'(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
+    let selectedStage;
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
       const settings = fastLaneSettings(model.hb);
@@ -1274,6 +1275,7 @@ const commands = {
       const valid = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
       if (![t.meta.coordinator, t.meta.po].includes(actor.id) && !delegated(valid, 'coordinator', actor, t) && !delegated(valid, 'po', actor, t)) throw refuse('only the coordinator or PO may select the fast lane');
       const status = model.derived(id);
+      selectedStage = status.stage;
       if (status.condition === 'PAUSED') throw refuse(`${id} is paused`);
       if (status.claim?.actor.id === actor.id) throw refuse('the implementer cannot select the fast lane');
       if (STAGE[status.stage] >= STAGE.ACCEPTANCE) throw refuse('owner acceptance authority must decide work at ACCEPTANCE or later');
@@ -1287,7 +1289,7 @@ const commands = {
       if (lines.length !== criteria.length || lines.some((line, i) => !new RegExp(`^- \\[([ xX])\\] #${i + 1} \\S`).test(line))) throw refuse('acceptance criteria must be numbered consecutively');
       return { message: `Select fast lane for ${id}`, changes: [newReceipt('fast-lane', id, { taskVersion: t.version, attestation: opts.attest }, actor, 'coordinator')] };
     });
-    print(opts, { id, ledger: res.commit }, `fast lane selected for ${id}`);
+    print(opts, { id, ledger: res.commit }, opts.full ? `Full route selected for ${id}; run hb run harness-groom --task ${id}, then hb deliver ${id} --as <coordinator>.` : STAGE[selectedStage] >= STAGE.IMPLEMENTING ? `Fast lane selected for ${id}; continue with hb deliver ${id} --as <coordinator>.` : `Fast lane selected for ${id}; after inspecting the task, the PO can run hb task ready ${id} --channel "<approval>" --as <po>.`);
   },
 
   'fast-lane-diff'(opts) {
@@ -1315,7 +1317,7 @@ const commands = {
       if (opts.attest !== 'eligible' || opts.digest !== result.digest) throw refuse('attestation must be eligible and match the inspected diff digest');
       return { message: `Attest fast lane diff for ${id}`, changes: [newReceipt('fast-lane-diff', id, { taskVersion: t.version, selection: selection.file, base: d.batchBaseline, head: d.reviewedHead, digest: result.digest, attestation: 'eligible' }, actor, 'coordinator')] };
     });
-    print(opts, { id, ledger: res.commit }, `diff attested for ${id}`);
+    print(opts, { id, ledger: res.commit }, `Diff attested for ${id}; continue with hb deliver ${id} --as <coordinator>.`);
   },
 
   ready(opts) {

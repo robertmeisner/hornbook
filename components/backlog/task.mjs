@@ -1822,7 +1822,7 @@ function migrateManifest(opts) {
       const content = renderTask(meta, sections), version = taskVersion(parseTask(content));
       changes.push([`tasks/${taskFileName(meta.id, meta.title)}`, content]);
       const legacyView = { acceptance: t.sections.acceptance, dod: t.sections.dod, summary: t.sections.summary ?? '' };
-      changes.push(newReceipt('migrated', meta.id, { legacyStage: t.legacyStage, history: t.history, legacyView, taskVersion: version, ...(t.claim ? { claim: t.claim } : {}) }, actor, 'coordinator', new Date(time + i * 2).toISOString()));
+      changes.push(newReceipt('migrated', meta.id, { legacyStage: t.legacyStage, history: t.history, legacyView, taskVersion: version, ...(t.claim ? { claim: { ...t.claim, paths: meta.paths } } : {}) }, actor, 'coordinator', new Date(time + i * 2).toISOString()));
       if (t.pausedReason) changes.push(newReceipt('checkpoint', meta.id, { condition: 'PAUSED', reason: t.pausedReason, taskVersion: version }, actor, 'coordinator', new Date(time + i * 2 + 1).toISOString()));
     });
     return { message: `Migrate manifest ${opts.manifest}`, changes };
@@ -2004,6 +2004,8 @@ function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr
 // Parses the arguments and returns the command to run, or null when the help already answered the call.
 function prepare(args, sync) {
   if (!call.project) throw new Error('the project is missing: pass options.project');
+  // --help is a flag, not an option with a value, so it can stand on its own.
+  if (args.includes('--help')) { out('stdout', `${HELP}\n`); return null; }
   const opts = parseArgs(args);
   for (const k of ['file', 'out', 'proposal', 'artifacts']) if (typeof opts[k] === 'string') opts[k] = path.resolve(call.cwd, opts[k]);
   const cmd = call.cmd = opts._.shift();

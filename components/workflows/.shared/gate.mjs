@@ -369,12 +369,13 @@ async function classify(root, tiers, baseline, results, seconds, env) {
 function failureDetail(text, env) {
   const section = /(?:^|\n)[^\r\n]*failing tests:\s*\r?\n/i.exec(text);
   const match = section && /^\s*[✖×]\s+([^\r\n]+)/m.exec(text.slice(section.index + section[0].length));
-  const candidate = match?.[1]?.trim().replace(/\s+\([\d.]+m?s\)$/, '') ?? text.split(/\r?\n/).filter((line) => line.trim()).at(-1)?.trim();
+  const candidate = match?.[1]?.trim().replace(/\s+\([\d.]+m?s\)$/, '');
   if (!candidate || candidate.length > 160 || !/^[\p{L}\p{N} _.,:()'"/-]+$/u.test(candidate) ||
       /token|secret|password|credential|bearer|api.?key|authorization/i.test(candidate) ||
       Object.entries(env).some(([k, v]) => typeof v === 'string' && v.length && (v.length >= 4 || /secret|token|pass|credential|key|auth|cookie/i.test(k)) && candidate.includes(v))) return null;
-  const found = spawnHidden('git', ['grep', '-F', '-q', '-e', `'${candidate}'`, '-e', `"${candidate}"`, '-e', `\`${candidate}\``, 'HEAD', '--', '*.js', '*.mjs', '*.cjs', '*.ts'], { encoding: 'utf8' });
-  return found.status === 0 ? `${match ? 'failing test' : 'output'}: ${candidate}` : null;
+  const patterns = ['test', 'it'].flatMap((fn) => [`${fn}('${candidate}'`, `${fn}("${candidate}"`, `${fn}(\`${candidate}\``]);
+  const found = spawnHidden('git', ['grep', '-F', '-q', ...patterns.flatMap((p) => ['-e', p]), 'HEAD', '--', '*.js', '*.mjs', '*.cjs', '*.ts'], { encoding: 'utf8' });
+  return found.status === 0 ? `failing test: ${candidate}` : null;
 }
 
 async function checks(outDir, step = null, flag) {

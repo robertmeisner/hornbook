@@ -135,7 +135,7 @@ test('checks retain a late tracked test name and omit unknown credentials from s
   assert.equal(late.status, 1);
   assert.equal(late.entry.failureDetail, 'failing test: late known failure');
   const credential = Buffer.from('not-in-environment-unknown-credential').toString('base64');
-  const unknown = `console.log(Buffer.from('${credential}','base64').toString()); process.exit(1)`;
+  const unknown = `console.log('failing tests:'); console.log('✖ ' + Buffer.from('${credential}','base64').toString()); process.exit(1)`;
   const unsafe = repo(null, `node -e "${unknown}"`).gate(null);
   assert.equal(unsafe.status, 1);
   assert.equal(unsafe.entry.failureDetail, undefined);

@@ -275,7 +275,7 @@ export function failedCheckDetails(workflow, nodes, artifacts) {
   if (!failures.length) return ['failed check evidence unavailable'];
   const line = (s, limit) => s.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, limit);
   return failures.map((r) => `check ${line(r.name, 100)} failed (log: ${line(r.log, 500)}): ${
-    typeof r.failureDetail === 'string' && /^(?:failing test|output): [^\r\n]{1,160}$/.test(r.failureDetail)
+    typeof r.failureDetail === 'string' && /^failing test: [^\r\n]{1,160}$/.test(r.failureDetail)
       ? line(r.failureDetail, 174) : r.exitCode === null ? 'no exit status; output unavailable' : `exit code ${r.exitCode}; output unavailable`}`);
 }
 

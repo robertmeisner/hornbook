@@ -293,6 +293,17 @@ export function verifyRun(project, runId, workflow, { surfaces = true } = {}) {
 
 const RUNS = (project) => path.join(project, '.harness/runs.jsonl');
 export const appendRunsLine = (project, line) => fs.appendFileSync(RUNS(project), `${JSON.stringify(line)}\n`);
+// Intent and identity must survive a crash in the order in which they were observed.
+export function writeDeliveryLine(project, line) {
+  const fd = fs.openSync(RUNS(project), 'a+');
+  try {
+    const size = fs.fstatSync(fd).size;
+    const last = Buffer.alloc(1);
+    if (size) fs.readSync(fd, last, 0, 1, size - 1);
+    fs.writeSync(fd, `${size && last[0] !== 10 ? '\n' : ''}${JSON.stringify(line)}\n`);
+    fs.fsyncSync(fd);
+  } finally { fs.closeSync(fd); }
+}
 
 // The last stop reason .harness/runs.jsonl holds for a run, so hb run --check decides as hb run did.
 function recordedStop(project, runId) {
@@ -558,11 +569,16 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   const gitConfig = harnessGitConfig(process.env);
   // Archon requires an origin base; the pinned local base is the cut point.
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
-    : noWorktree ? ['--no-worktree'] : ['--branch', branch ?? branchName(workflow), '--base', pre.base];
+    : noWorktree ? ['--no-worktree'] : ['--branch', branch ?? (workflow === 'harness-task' && task ? `${branchName(workflow)}${randomBytes(8).readBigUInt64BE()}` : branchName(workflow)), '--base', pre.base];
   const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
-  return { message: pre.message, integration: pre.integration, launch, bin, plain, env: runChildEnv(env, origin, pre.integration), gitConfig,
-    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project),
-    deliveryLaunch: workflow === 'harness-task' && task && !branch && !noWorktree ? { task, branch: where[1] } : null };
+  const deliveryLaunch = workflow === 'harness-task' && task && !branch && !noWorktree ? { task, branch: where[1] } : null;
+  const launchMessage = deliveryLaunch ? `${pre.message}\nHost launch branch: ${deliveryLaunch.branch}` : pre.message;
+  const prep = { message: launchMessage, integration: pre.integration, launch, bin, plain, env: runChildEnv(env, origin, pre.integration), gitConfig,
+    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch };
+  // Both foreground and detached launchers use this preparation. Persist before
+  // either can start a supervisor or Archon.
+  if (deliveryLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });
+  return prep;
   } catch (error) {
     if (launch) settleFailedLaunch(project, { ...launch, started: false }, workflow, error);
     throw error;
@@ -609,7 +625,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         carry[name] = text.slice(-120);
         if (!runId && (runId = text.match(RUN_ID)?.[1] ?? null)) {
           if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
-          if (prep.deliveryLaunch) appendRunsLine(project, { run: runId, workflow, deliveryLaunch: prep.deliveryLaunch });
+          if (prep.deliveryLaunch) writeDeliveryLine(project, { run: runId, workflow, deliveryLaunch: prep.deliveryLaunch });
           console.error(`hb: run ${runId} started`);
         }
         for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
@@ -631,7 +647,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         ended ??= endTree(child).then(() => {
           if (stop) {
             stop.id = runId ?? own();
-            if (!runId && stop.id && prep.deliveryLaunch) appendRunsLine(project, { run: stop.id, workflow, deliveryLaunch: prep.deliveryLaunch });
+            if (!runId && stop.id && prep.deliveryLaunch) writeDeliveryLine(project, { run: stop.id, workflow, deliveryLaunch: prep.deliveryLaunch });
             if (stop.id) stop.status = cancel(stop.id);
           } else if (limited) cancelStopped();
           finish();
@@ -683,9 +699,9 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     if (launch) cancelLaunch(project, launch, stop.id);
     return { run: stop.id, status: stop.status, verdict: 'cancelled', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: stopMessage(stop, bin, log) };
   }
-  const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!launch || String(r.user_message ?? '').trim() === message));
+  const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!(launch || prep.deliveryLaunch) || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
-  if (!runId && id && prep.deliveryLaunch) appendRunsLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch });
+  if (!runId && id && prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch });
   if (launch) settleLaunch(project, launch, id, candidates.length);
   if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);
   await settle(project, id);
@@ -835,16 +851,20 @@ export function deliveryLines(project, task) {
   const lines = exists(file) ? fs.readFileSync(file, 'utf8').split('\n') : [];
   const found = [];
   const seen = new Set();
+  const intents = new Map();
   for (const l of lines) {
     try {
       const r = JSON.parse(l);
-      if (r?.run && r.workflow === 'harness-task' && r.deliveryLaunch?.task === task && !seen.has(r.run)) {
-        seen.add(r.run);
-        found.push(r);
+      if (r.workflow !== 'harness-task' || r.deliveryLaunch?.task !== task) continue;
+      const branch = r.deliveryLaunch.branch;
+      if (!r.run) intents.set(branch, r);
+      else {
+        intents.delete(branch);
+        if (!seen.has(r.run)) { seen.add(r.run); found.push(r); }
       }
     } catch { /* a blank or partial line */ }
   }
-  return found;
+  return [...found, ...intents.values()];
 }
 
 export const SUPERVISED_FRESH_MS = 90000;

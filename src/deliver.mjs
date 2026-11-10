@@ -38,9 +38,14 @@ export async function deliver(project, id, actor, {
     };
     const stop = (reason, state, extra = {}) => ({ outcome: 'blocked', task: id, reason, status: state.status, ...extra });
     const listing = () => {
-      const res = runs(project, ['workflow', 'runs', '--limit', '1000']);
-      if (!Array.isArray(res?.runs)) throw new Error('cannot read live Archon runs; nothing launched');
-      return res.runs;
+      for (let limit = 1000; limit <= 100000; limit *= 10) {
+        const res = runs(project, ['workflow', 'runs', '--limit', String(limit)]);
+        if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length)
+          throw new Error('cannot establish complete Archon run inventory; nothing launched');
+        if (res.runs.length === res.total) return res.runs;
+        if (res.runs.length < limit) break;
+      }
+      throw new Error('incomplete Archon run inventory; nothing launched');
     };
     const history = (of = id) => {
       const res = task(project, ['history', '--task', of, '--json']);
@@ -68,16 +73,17 @@ export async function deliver(project, id, actor, {
       const matching = listing().filter((r) => r.workflow_name === 'harness-task'
         && String(r.user_message ?? '').startsWith(`Backlog task ${id} `));
       const h = history();
-      const recorded = new Set(h.history.filter((r) => r.type === 'run').map((r) => receipt(h.ledger, r).run).filter(Boolean));
-      const unrecorded = deliveryRuns(project, id).filter((r) => !recorded.has(r.run));
-      const proven = new Set(unrecorded.map((r) => r.run));
-      const unknown = matching.filter((r) => ![...ACTIVE, 'paused'].includes(r.status)
-        && !recorded.has(r.id) && !proven.has(r.id)).map((r) => r.id ?? '(unknown run id)');
-      if (unknown.length) return { unknown };
-      const candidates = [...new Set([
-        ...matching.filter((r) => [...ACTIVE, 'paused'].includes(r.status)).map((r) => r.id),
-        ...unrecorded.map((r) => r.run),
-      ])];
+      const proofs = deliveryRuns(project, id);
+      const pending = proofs.filter((r) => !r.run);
+      if (pending.length) return { unknown: pending.map((r) => `unbound launch ${r.deliveryLaunch?.branch ?? '(unknown branch)'}`) };
+      const proven = new Set(proofs.map((r) => r.run));
+      const entries = [...new Map(h.history.filter((r) => r.type === 'run').map((r) => receipt(h.ledger, r)).map((r) => [r.run, r])).values()];
+      // A receipt is only a resolution if the host proof exists and delivery did not refuse it.
+      const recorded = new Set(entries.filter((r) => proven.has(r.run) && ['pushed', 'unchanged'].includes(r.delivery?.outcome)).map((r) => r.run));
+      const unresolved = entries.filter((r) => r.run && !recorded.has(r.run)).map((r) => r.run);
+      const unknown = [...new Set([...unresolved, ...matching.filter((r) => !proven.has(r.id)).map((r) => r.id ?? '(unknown run id)')])];
+      if (unknown.length) return { unknown: [...new Set([...unknown, ...proofs.filter((r) => !recorded.has(r.run)).map((r) => r.run)])] };
+      const candidates = [...new Set(proofs.filter((r) => !recorded.has(r.run)).map((r) => r.run))];
       if (candidates.length > 1) return { ambiguous: candidates };
       return candidates.length ? { run: candidates[0] } : null;
     };

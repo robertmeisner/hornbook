@@ -1015,7 +1015,11 @@ const commands = {
       const differs = (a, b, same = (x) => x) => a !== undefined && b !== undefined && same(a) !== same(b);
       const conflicts = [];
       for (const r of batch.receipts ?? []) for (const x of matching(r)) {
-        const fields = [differs(x.taskVersion, r.taskVersion) && 'taskVersion', differs(x.actor?.id, r.actor?.id) && 'actor',
+        // A run or verify receipt records the caller, not a workflow node, so its actor is not part of the evidence:
+        // another actor re-recording the same run reports it already recorded, and the retry rule below still replaces
+        // a refused run receipt.
+        const recorder = r.type === 'run' || r.type === 'verify';
+        const fields = [differs(x.taskVersion, r.taskVersion) && 'taskVersion', !recorder && differs(x.actor?.id, r.actor?.id) && 'actor',
           differs(x.findings, r.findings, JSON.stringify) && 'findings'].filter(Boolean);
         if (fields.length) conflicts.push(`${r.type} ${r.node} for run ${r.run} differs in ${fields.join(', ')}`);
       }

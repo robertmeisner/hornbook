@@ -83,8 +83,8 @@ function built(p, options = {}) {
   return { ...result, art, loaded, proposal };
 }
 
-const recordBatch = (p, batch, { fail = false } = {}) =>
-  task(p.project, ['record-batch', '--file', writeJsonFile(tmp(), 'batch.json', batch), '--json'], { as: 'claude:coord', fail });
+const recordBatch = (p, batch, { as = 'claude:coord', fail = false } = {}) =>
+  task(p.project, ['record-batch', '--file', writeJsonFile(tmp(), 'batch.json', batch), '--json'], { as, fail });
 const rawTask = (p) => fs.readFileSync(taskPath(p.project, 'DH-1'), 'utf8');
 const typeAndNode = (batch) => batch.receipts.map((r) => `${r.type}:${r.node}`);
 
@@ -248,6 +248,17 @@ test('a receipt that disagrees with the recorded one refuses the whole batch; a 
   assert.equal(recordBatch(p, dropped).unchanged, true);
   assert.equal(ledgerTip(p.remote), tip);
   assert.equal(rawTask(p), raw);
+});
+
+test('a run receipt re-recorded by another actor is left unchanged, not refused', () => {
+  const p = fixtures.tasks(1);
+  const receipt = (as) => ({ type: 'run', task: 'DH-1', node: 'run', run: RUN, role: 'coordinator', head: 'a'.repeat(40), verdict: 'passed',
+    actor: { kind: 'agent', id: as, host: as.split(':')[0], model: 'unknown', session: RUN } });
+  assert.equal(recordBatch(p, { receipts: [receipt('codex:w1')] }, { as: 'codex:w1' }).unchanged, false);
+  const tip = ledgerTip(p.remote);
+  // The recorder is not part of the run's evidence, so the second call finds its batch already recorded.
+  assert.equal(recordBatch(p, { receipts: [receipt('claude:coord')] }, { as: 'claude:coord' }).unchanged, true);
+  assert.equal(ledgerTip(p.remote), tip);
 });
 
 test('a final synthesis holding only a SIZE blocker still joins the batch as a recheck', () => {

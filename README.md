@@ -41,7 +41,7 @@ git push
 
 `--local-remote` is only for repositories with no remote; Archon worktrees need one. Skip it if you have `origin`.
 
-`hb apply` writes `harness.json`, which you own, and detects your test commands into `checks`. If no checks are detected, set them in `harness.json` and run `hb apply` again. Commit the generated paths: Archon worktrees contain tracked files only. `.codex/config.toml` and `.codex/hooks.json` are machine-local and stay out of git.
+`hb init` writes `harness.json`, which you own, and derives `checks` from the package manager your project uses: `packageManager` in `package.json` (`npm`, `pnpm`, `yarn` or `bun`), else the first lockfile (`pnpm-lock.yaml`, `yarn.lock`, `bun.lock`/`bun.lockb`, `package-lock.json`/`npm-shrinkwrap.json`), else npm, writing `npm run <script>`, `pnpm <script>`, `yarn <script>` or `bun run <script>`; `pyproject.toml`, `Cargo.toml` and `go.mod` fill a missing `test`. It prints one line on stderr asking you to review the checks before `hb apply`, and its JSON carries the same string as `checksNote`. If no checks are detected, set them in `harness.json` and run `hb apply` again. Commit the generated paths: Archon worktrees contain tracked files only. `.codex/config.toml` and `.codex/hooks.json` are machine-local and stay out of git.
 
 If the project keeps its own Markdown task list in a non-empty `backlog/` folder, move that folder aside before `hb apply`: it is not imported. After activation, import the task list once with `hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <name> --as <host:name>`.
 
@@ -174,7 +174,7 @@ hb uninstall
 
 `hb rollback` needs the earlier release in `.harness/releases`. In a fresh clone, go back through git history instead.
 
-`hb doctor` and `hb init` end with a `Next steps` list when the project is missing something it needs. Each item says what is missing, why the project needs it, who does it (`you` for a person at the machine, `agent` for an agent), the exact command, and how to check it worked. `hb doctor --json` carries the list as `nextSteps` with a `nextStepsNote` string or `null`; `hb init` prints the list on stderr and adds the two fields to its JSON. `hb apply` ends with the manual steps and includes them in its JSON output.
+`hb doctor` and `hb init` end with a `Next steps` list when the project is missing something it needs. Each item says what is missing, why the project needs it, who does it (`you` for a person at the machine, `agent` for an agent), the exact command, and how to check it worked. `hb doctor --json` carries the list as `nextSteps` with a `nextStepsNote` string or `null`; `hb init` prints the list on stderr and adds the two fields to its JSON, plus `checksNote`, the one-line review request for the derived `checks` (a string or `null`). `hb apply` ends with the manual steps and includes them in its JSON output.
 
 `hb guide` prints the agent guide of the active release: its map of this installation (release, components, workflows, checks, commands and roles), the route for improving the harness, and the recovery steps for a refused gate or a blocked run. Every build also ships that guide as the generated `hb-guide` skill for Claude Code and Codex, so agents load it before they work. `hb guide` exits 1 and names the missing step when no release is active or the release has no guide.
 

@@ -29,7 +29,7 @@
     "dayTokens": 2500000000,
     "runUsd": 50
   },
-  "implementMaxTries": 7,
+  "implementMaxTries": 15,
   "integration": {
     "allow": [
       {

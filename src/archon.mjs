@@ -1164,6 +1164,10 @@ export function checksExpected(project, releaseId, wt) {
   return checksKey(tree, exists(tiers) ? { tier: 'full', contract: readJson(tiers) } : readJson(config), releaseId);
 }
 
+// Archon cuts a node's output preview at about 200 characters and ends it with "..."; a long first line (a rerun of a branch
+// that already holds commits) cuts the key, so a cut key counts by its first 16 or more characters.
+const cutKey = (line, k) => { const m = /^checks key ([0-9a-f]{16,})\.\.\.$/.exec(line); return !!m && k.startsWith(m[1]); };
+
 // Any step can write checks.json, so a reused result counts only for the final commit's key, printed by a completed gate
 // node: verify for its own result, or final-gate when it reuses a post-fix result at the final commit (DH-55).
 export function checksProblems(nodes, checks, expected) {
@@ -1173,7 +1177,7 @@ export function checksProblems(nodes, checks, expected) {
   const lines = gates.flatMap((n) => String(n.outputPreview ?? '').split(/\r?\n/));
   return keys.flatMap((k) => [
     ...(k === expected ? [] : [`checks mismatch: the reused checks are for key ${k}, but the final commit's key is ${expected ?? 'none'}`]),
-    ...(lines.some((l) => l.startsWith(`checks key ${k}`)) ? [] : [`checks mismatch: no completed gate node printed checks key ${k}`]),
+    ...(lines.some((l) => l.startsWith(`checks key ${k}`) || cutKey(l, k)) ? [] : [`checks mismatch: no completed gate node printed checks key ${k}`]),
   ]);
 }
 

@@ -135,7 +135,9 @@ export async function deliver(project, id, actor, {
           : attempt
             ? `resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}; read its evidence, fix the cause, then run hb deliver ${id} again`
             : 'source run did not produce a reviewed task ready for integration';
-        return stop(why, state, { source });
+        const recovery = state.status.fastLane?.selected && source.verdict !== 'running' && source.verdict !== 'passed'
+          ? `; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for repair, independent re-review and fresh checks` : '';
+        return stop(why + recovery, state, { source });
       }
     }
     if (state.status.condition === 'PAUSED') return stop('task is paused', state, { source });

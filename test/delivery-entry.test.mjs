@@ -108,6 +108,14 @@ test('a failed source stops before integration', async () => {
   assert.deepEqual(f.calls, ['harness-task']);
 });
 
+test('a failed fast lane source names the full-route recovery', async () => {
+  const f = fixture({ sourceVerdict: 'blocked', fastLane: { selected: true, eligible: false } });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /hb task fast-lane DH-1 --full/);
+  assert.deepEqual(f.calls, ['harness-task']);
+});
+
 test('waits for host integration and returns the packet the acting delegate assesses', async () => {
   const f = fixture();
   const result = await completeDelivery(f);

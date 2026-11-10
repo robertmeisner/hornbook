@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { git } from './backlog-helpers.mjs';
+import { git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { finishIntegrate } from '../src/integrate.mjs';
 import { COORD, check, fixture, hb, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
 
@@ -217,4 +217,29 @@ test('a run still going is refused as run-active, retryably and without a verdic
   const r = await check(p, run);
   assert.equal(r.recorded.status, 'ACCEPTANCE');
   assert.equal(verifies(p).length, 1);
+});
+
+test('an attested small documentation change integrates and waits for owner acceptance', async () => {
+  const p = fixture();
+  useArchon(p);
+  const project = p.project;
+  git(project, 'checkout', '-q', 'work-DH-1');
+  fs.writeFileSync(path.join(project, 'src/dh-1/DH-1.txt'), 'User guide: open the app to begin.\n');
+  git(project, 'add', 'src/dh-1/DH-1.txt');
+  git(project, 'commit', '-qm', 'write user guidance');
+  git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+  const head = git(project, 'rev-parse', 'HEAD');
+  const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
+  git(project, 'checkout', '-q', 'main');
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: COORD });
+  assert.equal(await refusal(integrate(p)), 'fast-lane-ineligible');
+  const diff = task(project, ['fast-lane-diff', 'DH-1', '--json']);
+  task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', diff.digest], { as: COORD });
+  const result = await integrate(p);
+  assert.equal(result.verdict, 'passed', JSON.stringify(result.problems));
+  assert.equal(result.recorded.status, 'ACCEPTANCE');
+  task(project, ['accept', 'DH-1', '--channel', 'accepted'], { as: 'human:robert' });
+  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'DONE');
 });

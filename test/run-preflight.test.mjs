@@ -317,7 +317,7 @@ test('prepared task message retains notes and findings through the real provenan
   try { prep = prepareRun(project, 'harness-task', 'caller note', { task: ID, actor: ACTOR }); }
   finally { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   const gate = fileURLToPath(new URL('../components/workflows/.shared/gate.mjs', import.meta.url));
-  const result = spawnSync(process.execPath, [gate, 'provenance', out, 'run-1', 'harness-task', prep.message], { cwd: project, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [gate, 'provenance', out, 'run-1', 'harness-task', prep.message], { cwd: project, encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
   const notes = JSON.parse(fs.readFileSync(path.join(out, 'run-input.json')));
   assert.equal(notes[0], 'caller note');

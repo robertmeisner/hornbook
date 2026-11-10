@@ -346,8 +346,8 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
     let limit = null, attempts = null, diagnostic = null;
     try {
       const yaml = fs.readFileSync(file, 'utf8');
-      const match = yaml.match(/- id: implement\s+[^]*?max_iterations: ([1-9]\d*)/);
-      if (match) limit = Number(match[1]);
+      const matches = [...yaml.matchAll(/^  - id: implement[^\n]*\n(?:(?!  - id:)[^\n]*\n)*? +max_iterations: ([1-9]\d*)[ \t]*$/gm)];
+      if (matches.length === 1) limit = Number(matches[0][1]);
       const lines = fs.readFileSync(path.join(artifacts, 'implement-attempts.jsonl'), 'utf8');
       if (lines.endsWith('\n')) attempts = lines.slice(0, -1).split('\n').map((line) => JSON.parse(line));
       diagnostic = readJson(path.join(artifacts, 'implement-diagnostic.json'), null);

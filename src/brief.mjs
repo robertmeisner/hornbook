@@ -14,6 +14,19 @@ const part = (read) => {
   try { return read(); } catch (e) { return { unavailable: firstLine(e.message) }; }
 };
 
+// --- no harness yet ---
+
+// None of the files an installation writes exists, so there is nothing to read and no script to run.
+export const noHarnessProject = (project) => !exists(path.join(project, 'harness.json'))
+  && !exists(path.join(project, '.harness/active.json')) && !exists(path.join(project, '.harness/bin/task.mjs'));
+
+const SETUP = 'run hb init (--local-remote if there is no origin), then hb apply';
+const IMPORT = 'a project with its own backlog: a non-empty backlog/ folder is moved aside before hb apply (it is not imported), then hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <name> --as <host:name> imports a Markdown task list one time';
+
+// `hb brief` prints the block; the `hb task` forwarder prints the same route as one line.
+export const NO_HARNESS_TEXT = `no harness yet\n  ${SETUP}\n  ${IMPORT}`;
+export const NO_HARNESS_LINE = `hb: this project has no harness yet; ${SETUP}; ${IMPORT}`;
+
 // --- backlog ---
 
 function backlogScript(project) {
@@ -283,6 +296,8 @@ function defaultArchon(project) {
 // --- the brief ---
 
 export function brief(project, { fetch = true, now = new Date().toISOString(), archon } = {}) {
+  // The no-harness state has nothing to read: one block, before the fetch, the Archon client and the snapshot.
+  if (noHarnessProject(project)) return { noHarness: true, text: NO_HARNESS_TEXT };
   // One origin fetch, so release and branch facts read what the remote holds; a failure only affects those parts.
   const fetched = fetch ? git(project, 'fetch', '-q', 'origin') : null;
   const fetchErr = fetched && !fetched.ok ? `origin fetch: ${firstLine(fetched.stderr) || `git exited ${fetched.status}`}` : null;
@@ -375,6 +390,7 @@ function rulesRows(rules) {
 }
 
 export function briefText(result) {
+  if (result.noHarness) return result.text;
   const lines = [];
   section(lines, 'release', releaseRows(result.release));
   section(lines, 'runs in progress', activeRows(result.runs.active));

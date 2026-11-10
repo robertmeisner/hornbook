@@ -396,10 +396,12 @@ test('a run stopped by a signal files nothing', async (t) => {
     assert.ok(said.some((line) => line.includes(`hb: run ${RUN} started`)), said.join('\n'));
     signals.emit('SIGINT');
     const out = await running;
-    assert.equal(out.verdict, 'cancelled');
+    assert.equal(out.status, 'paused', 'the stand-in continues to report its original backend status');
+    assert.equal(out.verdict, 'interrupted');
+    assert.equal(out.cleanup, 'unknown');
     assert.equal(out.signal, 'SIGINT');
     assert.equal(out.exitCode, 128 + 2);
-    assert.match(out.message, /cancelled after SIGINT/);
+    assert.match(out.message, /cancellation requested after SIGINT; Archon reports run .* paused/);
     assert.equal(out.suggestions, undefined, 'a stopped run is never verified');
     assert.equal(stateOf(s), null);
     assert.deepEqual(filings(s.p), []);

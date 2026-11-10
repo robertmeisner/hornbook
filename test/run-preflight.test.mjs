@@ -1,6 +1,6 @@
 // The run preflight: actor, claim and task-branch release are checked before any Archon process starts.
 import assert from 'node:assert/strict';
-import { execFileSync, execSync } from 'node:child_process';
+import { execFileSync, execSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,12 +8,12 @@ import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkTaskBranch, preflightRun, runChildEnv, runWorkflow } from '../src/archon.mjs';
+import { checkTaskBranch, preflightRun, prepareRun, releaseSourceWarnings, runChildEnv, runWorkflow } from '../src/archon.mjs';
 import { snapshot } from './backlog-helpers.mjs';
 
 // An id no real task uses, because the merge route's temporary folder is named after it. The pid and the random part
 // keep two runs of this file apart, so their folders never meet even if the redirect below were removed.
-const ID = `T-90417-${process.pid}-${randomBytes(4).toString('hex')}`;
+const ID = `T-${process.pid}${randomBytes(4).readUInt32BE()}`;
 const BRANCH = `hb/task/${ID}`;
 const ACTOR = 'claude:tester';
 // Two suites on one machine would otherwise share os.tmpdir()/hb-fix-<ID>, and one run's cleanup can delete
@@ -61,9 +61,11 @@ function commit(dir, msg) {
 }
 
 // Origin main names rel-A, the task branch is cut there, then main moves to rel-B, the project's active release.
+// `cut: 'b'` moves the task branch to the rel-B commit: its ledger names the active release while its tree can still
+// hold older release source. `.harness/.gitignore` names releases/ as hb writes it, so only `git add -f` entries count.
 // Each set of options is built once per file; every test gets its own copy.
 const setup = (opts = {}) => snapshot(`preflight ${JSON.stringify(opts)}`, () => build(opts));
-function build({ ownCommit = false, claim = ACTOR, integration = '' } = {}) {
+function build({ ownCommit = false, claim = ACTOR, integration = '', roles = true, releaseSource = [], cut = 'a' } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-preflight-'));
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
@@ -71,12 +73,20 @@ function build({ ownCommit = false, claim = ACTOR, integration = '' } = {}) {
   fs.mkdirSync(path.join(project, '.harness/bin'), { recursive: true });
   fs.writeFileSync(path.join(project, '.git/info/exclude'), '.harness/bin/\n.harness/stub.json\n.harness/active.json\n');
   fs.writeFileSync(path.join(project, 'README.md'), 'readme\n');
+  fs.writeFileSync(path.join(project, '.harness/.gitignore'), 'releases/\n');
   ledger(project, 'rel-A');
   const a = commit(project, 'release A');
   git(project, 'push', '-q', 'origin', 'main', `main:refs/heads/${BRANCH}`);
   ledger(project, 'rel-B');
+  for (const id of releaseSource) {
+    const marker = path.join(project, `.harness/releases/${id}/marker.txt`);
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, 'x\n');
+    git(project, 'add', '-f', `.harness/releases/${id}/marker.txt`);
+  }
   const b = commit(project, 'release B');
   git(project, 'push', '-q', 'origin', 'main');
+  if (cut === 'b') git(project, 'push', '-q', 'origin', `${b}:refs/heads/${BRANCH}`);
   fs.writeFileSync(path.join(project, '.harness/active.json'), `${JSON.stringify({ release: 'rel-B', history: [] })}\n`);
   // The active release names the stand-in Archon, so runWorkflow can spawn: its shim records the child environment.
   fs.mkdirSync(path.join(project, '.harness/releases/rel-B'), { recursive: true });
@@ -97,7 +107,7 @@ process.stdout.write(JSON.stringify(stub[process.argv[2]]));
 `);
   fs.writeFileSync(path.join(project, '.harness/stub.json'), JSON.stringify({
     status: { id: ID, claim: claim ? { actor: { id: claim }, baseline: a } : null, batchBaseline: a },
-    show: { id: ID, version: 'f'.repeat(64), derived: { version: 'f'.repeat(64), claim: claim ? { actor: { id: claim }, baseline: a } : null, batchBaseline: a, gates: [{ into: 'IMPLEMENTING', ok: true }] }, meta: { title: 'Stub task', integration }, sections: { description: 'd', scope: 's', excluded: 'e', acceptance: [{ text: 'a' }], dod: [{ text: 'd' }], plan: 'p' } },
+    show: { id: ID, version: 'f'.repeat(64), derived: { version: 'f'.repeat(64), claim: claim ? { actor: { id: claim }, baseline: a } : null, batchBaseline: a, gates: [{ into: 'IMPLEMENTING', ok: true }] }, meta: { title: 'Stub task', integration, ...(roles && { po: 'human:po', owner: 'human:po' }) }, sections: { description: 'd', scope: 's', excluded: 'e', acceptance: [{ text: 'a' }], dod: [{ text: 'd' }], plan: 'p' } },
   }));
   return { root, remote, project, other, a, b };
 }
@@ -275,6 +285,11 @@ test('the branch check runs only for harness-task worktree runs with --task; the
   assert.match(refusal(() => preflightRun(unclaimed, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true })), new RegExp(`${ID} must be claimed by ${ACTOR} before a run \\(claim: none\\)`));
 });
 
+test('a groom of a task with no po or owner is refused before any model step', () => {
+  const { project } = setup({ claim: null, roles: false });
+  assert.match(refusal(() => preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR })), new RegExp(`^${ID} has no po or owner; a groom proposal must keep them\\. Set po, owner`));
+});
+
 test('a --task run needs a well-formed actor, except harness-adjudicate', () => {
   const { project } = setup({ claim: null });
   const named = /^name who runs this with --as <host>:<name> \(or set HB_ACTOR\)/;
@@ -294,6 +309,111 @@ test('runWorkflow refuses before any Archon call', async () => {
 });
 
 test('the task id is unique to this process, so its temporary folder cannot collide', () => {
-  assert.match(ID, new RegExp(`^T-90417-${process.pid}-[0-9a-f]{8}$`));
+  assert.match(ID, new RegExp(`^T-${process.pid}[0-9]{1,10}$`));
   assert.equal(TMP, path.join(os.tmpdir(), `hb-fix-${ID}`));
+});
+
+test('prepared task message retains notes and findings through the real provenance gate', () => {
+  const { project } = setup();
+  git(project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
+  const stubFile = path.join(project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(stubFile, 'utf8'));
+  stub.show.derived.repairs = [{ receipt: 'review.json', finding: 'F1', severity: 'blocker', head: 'a'.repeat(40), text: 'Repair this finding' }];
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const shared = path.join(project, '.archon/workflows/harness/.shared');
+  const workflowDir = path.join(project, '.archon/workflows/harness/harness-task');
+  const out = path.join(project, 'artifacts');
+  fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(workflowDir, { recursive: true }); fs.mkdirSync(out);
+  fs.writeFileSync(path.join(shared, 'identity.json'), JSON.stringify({ release: 'rel-B' }));
+  fs.writeFileSync(path.join(workflowDir, 'harness-task.yaml'), 'workflow');
+  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  process.env.HB_HOME = home; process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  let prep;
+  try { prep = prepareRun(project, 'harness-task', 'caller note', { task: ID, actor: ACTOR }); }
+  finally { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  const gate = fileURLToPath(new URL('../components/workflows/.shared/gate.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [gate, 'provenance', out, 'run-1', 'harness-task', prep.message], { cwd: project, encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 0, result.stderr);
+  const notes = JSON.parse(fs.readFileSync(path.join(out, 'run-input.json')));
+  assert.equal(notes[0], 'caller note');
+  assert.match(notes[1], /Repair this finding/);
+  assert.ok(prep.message.length <= 24000);
+});
+
+// Runs fn with the stand-in Archon in place and every console.error line captured, as a launcher reads prepareRun's
+// warnings off stderr. The caller restores in a finally, so a refusal still lets its lines be read.
+function captureErrors() {
+  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS, error: console.error };
+  const errs = [];
+  process.env.HB_HOME = home;
+  process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  console.error = (...args) => errs.push(args.join(' '));
+  return {
+    errs,
+    restore: () => {
+      console.error = saved.error;
+      for (const k of ['HB_HOME', 'NODE_OPTIONS']) { const v = saved[k]; if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    },
+  };
+}
+
+const RELEASE_WARNING = 'hb: warning: the task branch tracks release source for rel-A under .harness/releases but not the active release rel-B; its fresh worktree will lack the active harness files. Track it with: git add -f .harness/releases/rel-B';
+const DELIVERY_WARNING = `hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run harness-task --task ${ID} --as ${ACTOR}) to deliver.`;
+
+test('a managed run whose task branch tracks an older release warns before it starts and keeps its launch plan', () => {
+  // The branch's ledger names rel-B, the active release, so checkTaskBranch passes; only its tree holds older source.
+  const { project } = setup({ releaseSource: ['rel-A'], cut: 'b' });
+  assert.equal(checkTaskBranch(project, ID, { integration: 'main', actor: ACTOR }).release, 'rel-B');
+  const cap = captureErrors();
+  let prep;
+  try { prep = prepareRun(project, 'harness-task', '', { task: ID, actor: ACTOR }); } finally { cap.restore(); }
+  assert.deepEqual(cap.errs, [RELEASE_WARNING]);
+  assert.deepEqual(prep.warnings, [RELEASE_WARNING]);
+  // The warning changes neither the launch plan nor the delivery decision.
+  assert.equal(prep.where[0], '--branch');
+  assert.equal(prep.where[2], '--base');
+  assert.equal(prep.where[3], BRANCH);
+  assert.equal(prep.deliveryLaunch.task, ID);
+  assert.equal(prep.deliveryLaunch.branch, prep.where[1]);
+});
+
+test('a managed run whose task branch tracks the active release or no release source gets no warning', () => {
+  for (const fx of [setup({ releaseSource: ['rel-B'], cut: 'b' }), setup({ cut: 'b' })]) {
+    const cap = captureErrors();
+    let prep;
+    try { prep = prepareRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR }); } finally { cap.restore(); }
+    assert.deepEqual(cap.errs, []);
+    assert.deepEqual(prep.warnings, []);
+  }
+});
+
+test('releaseSourceWarnings reports nothing for a ref whose tree cannot be listed', () => {
+  const { project } = setup();
+  assert.deepEqual(releaseSourceWarnings(project, '0'.repeat(40), 'rel-B'), []);
+});
+
+test('a --no-worktree task run warns that delivery needs a managed run and still starts Archon', async () => {
+  // The fixture tracks older release source: a release-source warning here would show the managed-only guard failed.
+  const { project } = setup({ releaseSource: ['rel-A'], cut: 'b' });
+  fs.rmSync(STATE, { recursive: true, force: true });
+  fs.mkdirSync(STATE);
+  const cap = captureErrors();
+  try { await assert.rejects(runWorkflow(project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true }), /cannot tell which run this was/); }
+  finally { cap.restore(); }
+  assert.deepEqual(cap.errs, [DELIVERY_WARNING]);
+  // The child recorded its environment, so Archon was started after the warning.
+  const recorded = fs.readFileSync(path.join(STATE, 'env.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(recorded, [{ HB_INTEGRATION_BRANCH: 'main' }]);
+});
+
+test('correlation is included in the command line length guard', () => {
+  const { project } = setup();
+  git(project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
+  const baseline = preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR });
+  const note = 'n'.repeat(Math.floor((23980 - baseline.message.length) / 4) * 3);
+  assert.ok(preflightRun(project, 'harness-task', note, { task: ID, actor: ACTOR }).message.length <= 24000);
+  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  process.env.HB_HOME = home; process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  try { assert.throws(() => prepareRun(project, 'harness-task', note, { task: ID, actor: ACTOR }), /24000-character/); }
+  finally { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 });

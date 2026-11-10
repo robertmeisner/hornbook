@@ -217,7 +217,8 @@ export function validReceipts(list, task, globals = [], { finished = () => false
       // Only a person may lift a pause: the PO, the owner, or a human delegate of the PO.
       if (r.actor.kind !== 'human' || !(r.actor.id === meta.po || r.actor.id === meta.owner || holds('po', r))) { skip(r, `${r.actor.id} may not resume`); continue; }
       paused = false;
-    } else if (paused && !['checkpoint', 'delegation'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
+    // A release only ends the claim and the pause stays, so a stopped claimant cannot hold a paused task for ever.
+    } else if (paused && !['checkpoint', 'delegation', 'release'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
     if (r.type === 'owner-decision' && r.outcome === 'reject') {
       if (!holds('owner', r)) { skip(r, `${r.actor.id} is not the owner or a delegate`); continue; }
       valid = invalidate(valid, r.returnTo); drop(r.returnTo);

@@ -15,6 +15,7 @@ import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -61,6 +62,9 @@ const calls = (sub) => {
   const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   return sub ? all.filter((a) => a[0] === sub) : all;
 };
+// The supervisor's spend poll is a --verbose get; a launcher's confirmation read never is, so a launch that stops at
+// its deadline still reads no status without racing that poll.
+const launcherGets = () => calls('get').filter((a) => !a.includes('--verbose'));
 // EPERM means a process exists that this one may not signal; only ESRCH means it is gone.
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
 const runsLines = () => (fs.existsSync(path.join(p, '.harness/runs.jsonl')) ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
@@ -207,7 +211,7 @@ ${fs.readFileSync(log, 'utf8')}`);
     await until(() => calls('cancel').length > 0, 'Archon cancel');
     // Windows keeps a process's id readable while a handle to it is open, so the supervisor's end is seen in its log:
     // after the cancel line it writes no more heartbeats.
-    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('cancelled after its spend stop'), 'the cancel line');
+    await until(() => fs.readFileSync(r.started.log, 'utf8').includes('process cleanup unconfirmed'), 'the cancel line');
     const size = fs.statSync(r.started.log).size;
     await sleep(400);
     assert.equal(fs.statSync(r.started.log).size, size, 'the supervisor has exited: no heartbeat follows the cancel');
@@ -270,6 +274,34 @@ process.stdin.resume();`;
 
 // The pid a stand-in process wrote to its file in STATE: a bounded wait, so a missing pid fails the case.
 const pidOf = async (name) => Number(await until(() => { const file = path.join(STATE, name); return fs.existsSync(file) && fs.readFileSync(file, 'utf8'); }, `the pid in ${name}`, 10000));
+
+function ownedGate(t) {
+  const repo = path.join(STATE, 'gate-repo'), out = path.join(STATE, 'gate-out');
+  const shared = path.join(repo, '.archon/workflows/harness/.shared');
+  fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
+  const identityFile = path.join(STATE, 'check-identity.json');
+  const script = path.join(STATE, 'check.cjs');
+  fs.writeFileSync(script, `const fs = require('fs'); const stat = fs.readFileSync('/proc/' + process.pid + '/stat', 'utf8'); fs.writeFileSync(${JSON.stringify(identityFile)}, JSON.stringify({ pid: process.pid, start: stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] })); setTimeout(() => {}, 120000);`);
+  fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify({ test: `"${process.execPath}" "${script}"` }));
+  fs.writeFileSync(path.join(STATE, 'gate.fixture'), JSON.stringify({ gate: path.join(ROOT, 'components/workflows/.shared/gate.mjs'), repo, out }));
+  const identity = () => { try { return JSON.parse(fs.readFileSync(identityFile)); } catch { return null; } };
+  const stillOwned = (id) => { try { const stat = fs.readFileSync(`/proc/${id.pid}/stat`, 'utf8'); const f = stat.slice(stat.lastIndexOf(')') + 2).split(' '); return f[0] !== 'Z' && f[19] === id.start; } catch { return false; } };
+  t.after(() => { const id = identity(); if (id && stillOwned(id)) try { process.kill(id.pid, 'SIGKILL'); } catch {} });
+  return { identity, stillOwned };
+}
+
+test('owned asynchronous gate check ends after detached spend stop', { skip: process.platform !== 'linux' }, async (t) => {
+  const fixture = ownedGate(t);
+  t.after(cleanup);
+  flag('spend.over');
+  const r = await launch('harness-selftest', { timing: { ...FAST, spendMs: 3000 } });
+  started.push(r.supervisorPid);
+  assert.ok(r.started, JSON.stringify(r));
+  const id = await until(fixture.identity, 'check identity', 10000);
+  assert.ok(fixture.stillOwned(id));
+  await until(() => runsLines().find((line) => line.stopped), 'spend stop', 10000);
+  await until(() => !fixture.stillOwned(id), 'owned check cleanup', 10000);
+});
 
 test('the spend stop of a detached run leaves neither its stand-in Archon nor a grandchild running', async (t) => {
   t.after(cleanup);
@@ -339,4 +371,82 @@ describe('branch names and supervision', () => {
     assert.equal(supervisionOf(dir, UUID, { now }).state, 'unknown');
     assert.equal(supervisionOf(write([]), UUID, { now }).state, 'unsupervised');
   });
+});
+
+test('fractional remaining confirmation keeps the named supervised run', async (t) => {
+  t.after(cleanup);
+  // readMs exceeds the full confirmation budget: the first read has a fractional remainder below readMs.
+  const r = await launch('harness-selftest', { timing: { ...FAST, confirmMs: 15000, readMs: 20000 } });
+  started.push(r.supervisorPid);
+  assert.equal(r.started?.run, UUID, JSON.stringify(r));
+  const line = runsLines().find((item) => item.run === UUID);
+  assert.equal(line.workflow, 'harness-selftest');
+  assert.equal(line.host, os.hostname());
+  assert.equal(line.log, r.started.log);
+  assert.match(line.token, /^[a-f0-9]{24}$/);
+  assert.equal(runsLines().filter((item) => item.run === UUID).length, 1);
+  assert.equal(calls('run').length, 1);
+  assert.ok(alive(r.supervisorPid));
+  assert.match(r.started.wait, new RegExp(UUID));
+});
+
+for (const remaining of [0.5, 0]) {
+  test(`named run with ${remaining} ms remaining is left supervised and unconfirmed`, async (t) => {
+    t.after(cleanup);
+    const actualNow = performance.now.bind(performance);
+    let start;
+    t.mock.method(performance, 'now', () => {
+      if (start === undefined) return (start = actualNow());
+      return runsLines().some((line) => line.run === UUID) ? start + FAST.confirmMs - remaining : start;
+    });
+    const r = await launch();
+    started.push(r.supervisorPid);
+    assert.match(r.error, new RegExp(`run ${UUID} was named but its status was not read in time`));
+    assert.match(r.error, new RegExp(`hb run --wait ${UUID} --as claude:test`));
+    assert.match(r.error, /log: .*last-run-/);
+    assert.equal(launcherGets().length, 0);
+    assert.equal(calls('run').length, 1);
+    assert.equal(runsLines().filter((line) => line.run === UUID).length, 1);
+    assert.ok(alive(r.supervisorPid));
+  });
+}
+
+test('expired confirmation preserves the actual task delivery launch proof', async (t) => {
+  const { project } = setup();
+  t.after(async () => {
+    const dir = path.join(project, '.harness');
+    for (const name of fs.readdirSync(dir).filter((f) => f.startsWith('last-run-'))) {
+      const pid = fs.readFileSync(path.join(dir, name), 'utf8').match(/supervisor-pid (\d+)/)?.[1];
+      if (pid) await endTree(Number(pid));
+    }
+    await cleanup();
+  });
+  fs.cpSync(path.join(p, '.harness/releases/test'), path.join(project, '.harness/releases/test'), { recursive: true });
+  fs.copyFileSync(path.join(p, '.harness/active.json'), path.join(project, '.harness/active.json'));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
+  git(project, 'add', '-f', '.harness/ledger.json');
+  git(project, 'commit', '-qm', 'activate test release');
+  git(project, 'push', '-q', 'origin', 'main');
+  makeReady(project, 'DH-1');
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  const journal = path.join(project, '.harness/runs.jsonl');
+  const lines = () => fs.existsSync(journal) ? fs.readFileSync(journal, 'utf8').trim().split('\n').map(JSON.parse) : [];
+  const realNow = performance.now.bind(performance);
+  let start;
+  t.mock.method(performance, 'now', () => {
+    if (start === undefined) return (start = realNow());
+    return lines().some((line) => line.run === UUID) ? start + FAST.confirmMs - 0.5 : start;
+  });
+  const r = await launchDetached(project, 'harness-task', '', { task: 'DH-1', actor: 'codex:w1', timing: FAST });
+  assert.match(r.error, new RegExp(`run ${UUID} was named but its status was not read in time`));
+  assert.match(r.error, new RegExp(`hb run --wait ${UUID} --as codex:w1`));
+  assert.match(r.error, /log: .*last-run-/);
+  const proof = lines().find((line) => line.run === UUID && line.deliveryLaunch);
+  assert.equal(proof.deliveryLaunch.task, 'DH-1');
+  assert.match(proof.deliveryLaunch.branch, /^hb\/harness-task-\d+$/);
+  assert.equal(proof.workflow, 'harness-task');
+  assert.equal(proof.host, os.hostname());
+  assert.ok(alive(r.supervisorPid));
+  assert.equal(calls('run').length, 1);
+  assert.equal(launcherGets().length, 0);
 });

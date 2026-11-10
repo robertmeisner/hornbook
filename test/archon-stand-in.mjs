@@ -41,6 +41,12 @@ export function standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD }) {
       // The pid goes to a file as soon as the descendant starts, so a test finds it even when it fails before the hello.
       fs.writeFileSync(f('grandchild.pid'), String(require('child_process').spawn(${JSON.stringify(process.execPath)}, ['-e', resists + ${JSON.stringify(HELLO_GRANDCHILD)}], { stdio: 'inherit', detached: !has('grandchild.tree') || process.platform === 'win32', cwd: os.tmpdir(), windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } }).pid));
     }
+    if (has('gate.fixture')) {
+      const fixture = JSON.parse(fs.readFileSync(f('gate.fixture'), 'utf8'));
+      require('child_process').spawn(${JSON.stringify(process.execPath)}, [fixture.gate, 'checks', fixture.out], {
+        cwd: fixture.repo, env: { ...process.env, NODE_OPTIONS: '' }, stdio: 'ignore', windowsHide: true,
+      });
+    }
     const owner = has('owner.pid') ? Number(fs.readFileSync(f('owner.pid'), 'utf8')) : process.pid;
     if (!has('run.unlisted')) { const s = state(); s.runs.push({ id: ${JSON.stringify(UUID)}, workflow_name: has('name.other') ? 'harness-other' : process.argv[3], status: 'running', metadata: { execution_owner: { host: os.hostname(), pid: owner } }, nodes: has('spend.over') ? [{ nodeId: 'build', state: 'running', execution: { node: { kind: 'agent' }, spend: { costUsd: { source: 'provider', value: 40 } } } }] : [] }); save(s); }
     const line = 'logs/' + ${JSON.stringify(UUID)} + '.jsonl\\n';

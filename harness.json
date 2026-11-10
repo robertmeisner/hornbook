@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.89",
+  "version": "0.12.93",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -20,7 +20,8 @@
   },
   "improvement": {
     "retrospective": "always",
-    "file_to": "project"
+    "file_to": "project",
+    "suggestions": "keep"
   },
   "modelSet": "deepseek-only",
   "jev": true,

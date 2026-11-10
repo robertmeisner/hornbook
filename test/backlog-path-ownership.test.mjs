@@ -31,7 +31,23 @@ test('current ownership reports clear, shared and blocked paths without changing
   assert.equal(res.paths[3].reason, null);
   assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), before);
   assert.deepEqual(task(project, ['who', '--json']).claims, claims);
-  for (const bad of [['../outside'], ['/absolute'], ['src/*.mjs']]) assert.notEqual(run(project, ['path-ownership', 'DH-1', ...bad, '--json']).status, 0);
+  // AC 2: a folder path is accepted in every spelling and shown normalised; '.' names the repository root.
+  for (const spelling of ['src/held', 'src/held/', './src/held', './src/held/']) {
+    const folder = task(project, ['path-ownership', 'DH-1', spelling, '--json']);
+    assert.deepEqual(folder.paths.map(({ path, status }) => [path, status]), [['src/held', 'blocked']], spelling);
+    assert.equal(task(project, ['path-ownership', 'DH-1', spelling]), `src/held: blocked DH-2:blocked\n`, spelling);
+  }
+  for (const spelling of ['.', './']) {
+    const root = task(project, ['path-ownership', 'DH-1', spelling, '--json']);
+    assert.deepEqual(root.paths.map(({ path, status }) => [path, status]), [['.', 'blocked']], spelling);
+    assert.equal(task(project, ['path-ownership', 'DH-1', spelling]), `.: blocked DH-2:blocked\n`, spelling);
+  }
+  const message = "path-ownership needs repository-relative paths: a file or folder path, or '.' for the repository root; no absolute path, drive letter, '.' or '..' segment, backslash, wildcard or empty segment";
+  for (const bad of [[''], ['/absolute'], ['C:/x'], ['src\\a.mjs'], ['src/*.mjs'], ['../outside'], ['src/./a.mjs'], ['src//a.mjs']]) {
+    const refused = run(project, ['path-ownership', 'DH-1', ...bad, '--json']);
+    assert.equal(refused.status, 1, JSON.stringify(bad));
+    assert.equal(refused.stderr, `task: ${message}\n`, JSON.stringify(bad));
+  }
   assert.notEqual(run(project, ['path-ownership', 'DH-1', 'src/free.mjs', '--no-fetch']).status, 0);
   assert.notEqual(run(project, ['path-ownership', 'DH-1', 'src/free.mjs', '--ref', before]).status, 0);
   fs.mkdirSync(path.join(project, 'src'), { recursive: true });
@@ -53,4 +69,13 @@ test('current ownership reports clear, shared and blocked paths without changing
   }
   git(project, 'remote', 'set-url', 'origin', '/nonexistent/hb-path-ownership');
   assert.notEqual(run(project, ['path-ownership', 'DH-1', 'src/free.mjs', '--json'], { env: { HB_FETCH_WINDOW: '9999' } }).status, 0);
+});
+
+test('the repository root is clear when only the requested task holds paths', () => {
+  const { project } = setup(1);
+  makeReady(project, 'DH-1');
+  task(project, ['claim', 'DH-1'], { as: 'codex:a' });
+  const res = task(project, ['path-ownership', 'DH-1', '.', './', '--json']);
+  assert.deepEqual(res.paths.map(({ path, status }) => [path, status]), [['.', 'clear'], ['.', 'clear']]);
+  assert.equal(task(project, ['path-ownership', 'DH-1', '.']), '.: clear\n');
 });

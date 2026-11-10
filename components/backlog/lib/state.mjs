@@ -220,6 +220,7 @@ export function validReceipts(list, task, globals = [], { finished = () => false
       paused = false;
     // A release only ends the claim and the pause stays, so a stopped claimant cannot hold a paused task for ever.
     } else if (paused && !['checkpoint', 'delegation', 'release'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
+    if (r.type === 'fast-lane' && activeClaim(valid, legacy).claim?.actor.id === r.actor.id) { skip(r, 'the implementer cannot select the fast lane'); continue; }
     if (r.type === 'fast-lane' && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
     if (r.type === 'owner-decision' && r.outcome === 'reject') {
       if (!holds('owner', r)) { skip(r, `${r.actor.id} is not the owner or a delegate`); continue; }

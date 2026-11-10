@@ -1273,7 +1273,9 @@ const commands = {
       if (!settings.enabled) throw refuse(settings.reason);
       const valid = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
       if (![t.meta.coordinator, t.meta.po].includes(actor.id) && !delegated(valid, 'coordinator', actor, t) && !delegated(valid, 'po', actor, t)) throw refuse('only the coordinator or PO may select the fast lane');
-      if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused`);
+      const status = model.derived(id);
+      if (status.condition === 'PAUSED') throw refuse(`${id} is paused`);
+      if (status.claim?.actor.id === actor.id) throw refuse('the implementer cannot select the fast lane');
       if (opts.attest !== 'observable') throw refuse('use --attest observable after inspecting every criterion');
       const criteria = t.sections.acceptance;
       if (!t.sections.description.trim() || !t.sections.scope.trim()) throw refuse('description and scope are required');

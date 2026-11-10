@@ -14,7 +14,7 @@ test('fast lane requires explicit valid settings and defaults to conservative li
 });
 
 import fs from 'node:fs';
-import { fixtures, task, taskPath } from './backlog-helpers.mjs';
+import { fixtures, task, taskPath, refine, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 test('a person can configure the lane and invalid limits are refused', () => {
   const { project } = fixtures.tasks(1);
@@ -53,4 +53,15 @@ test('selection refuses missing or excessive criteria and missing scope', () => 
   fs.writeFileSync(file, original.replace(/(<!-- SECTION:HB_SCOPE:BEGIN -->)[\s\S]*?(<!-- SECTION:HB_SCOPE:END -->)/, '$1\n$2'));
   task(project, ['save', 'DH-1'], { as: 'claude:coord' });
   assert.match(select(), /description and scope/);
+});
+
+
+test('the active implementer cannot select the lane even when also coordinator', () => {
+  const { project } = fixtures.tasks(1);
+  refine(project, 'DH-1', 'claude:coord', { coordinator: 'codex:w1' });
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'grill.json', { findings: [] })], { as: 'claude:reviewer' });
+  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'codex:w1', fail: true }), /implementer/);
 });

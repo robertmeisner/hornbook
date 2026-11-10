@@ -388,8 +388,12 @@ test('AC 9: an unreadable manifest, an absent git base or a bad cache entry give
 
   const store = storeOf('ac9-cache');
   const p = project({ up: gitComponent('fake/good', { constraint: '1.0.0' }) });
-  fs.mkdirSync(entryOf(store, { type: 'git', repo: 'fake/good', constraint: '1.0.0' }), { recursive: true });
-  assert.match(doctorOutdated(p, { env: envOf(store) }).line, /^outdated: unavailable: up: /);
+  const entry = entryOf(store, { type: 'git', repo: 'fake/good', constraint: '1.0.0' });
+  fs.mkdirSync(entry, { recursive: true });
+  assert.match(doctorOutdated(p, { env: envOf(store) }).line, /^outdated: unavailable: up: /, 'an unreadable entry is unavailable');
+  fs.rmSync(entry, { recursive: true, force: true });
+  writeFile(entry, '{not json');
+  assert.match(doctorOutdated(p, { env: envOf(store) }).line, /^outdated: unavailable: up: /, 'an unparsable entry is unavailable');
 
   // hb doctor keeps its other lines and its exit code, and --json carries the same result.
   const env = { ...envOf(store, true), PATH: gitBin, ARCHON_HOME: path.join(TEST_TMP, 'archon-home') };

@@ -94,6 +94,7 @@ function stopMessage({ signal, id, status }, bin, log) {
   if (!id) return `hb: ${signal} received before Archon named the run; nothing cancelled; see ${log}`;
   if (status === null) return `hb: run ${id} was asked to cancel after ${signal}, but Archon did not report its status; check it with: "${bin}" workflow get ${id}`;
   if (ACTIVE.includes(status)) return `hb: run ${id} is still ${status} after ${signal}; release it with: "${bin}" workflow abandon ${id}`;
+  if (status !== 'cancelled') return `hb: cancellation requested after ${signal}; Archon reports run ${id} ${status}; nothing recorded`;
   return `hb: run ${id} cancelled after ${signal}; Archon reports it ${status}; nothing recorded`;
 }
 
@@ -681,7 +682,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   if (stop) {
     const { signal } = stop;
     if (launch) cancelLaunch(project, launch, stop.id);
-    return { run: stop.id, status: stop.status, verdict: 'cancelled', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: stopMessage(stop, bin, log) };
+    return { run: stop.id, status: stop.status, verdict: stop.status === 'cancelled' ? 'cancelled' : 'interrupted', cleanup: 'unknown', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: `${stopMessage(stop, bin, log)}; process cleanup unconfirmed` };
   }
   const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!launch || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);

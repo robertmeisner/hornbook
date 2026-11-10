@@ -106,6 +106,32 @@ const drained = (streams, ms) => new Promise((resolve) => {
   for (const s of pending) s.once('end', () => { if (--open === 0) done(); });
 });
 
+// A check has a small owner outside the gate's process group. If the gate is killed, its IPC channel closes and this
+// owner still ends the check's group. It owns only the group it started; separately escaped descendants are not proven.
+async function superviseCheck(command) {
+  const child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], {
+    shell: !Array.isArray(command), stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
+  });
+  // This process remains the session and group leader until it kills its group. Its live PID prevents group reuse.
+  let finishing = false;
+  const finish = (code) => {
+    if (finishing) return;
+    finishing = true;
+    const stop = () => {
+      try { process.kill(-process.pid, 'SIGTERM'); } catch {}
+      setTimeout(() => { try { process.kill(-process.pid, 'SIGKILL'); } catch { process.exit(1); } }, 1000);
+    };
+    if (process.connected) {
+      try { process.send({ status: code ?? 1 }, stop); } catch { stop(); }
+    } else stop();
+  };
+  process.on('disconnect', () => finish(1));
+  for (const signal of STOP_SIGNALS) process.on(signal, () => finish(128 + os.constants.signals[signal]));
+  child.on('error', () => finish(1));
+  child.on('exit', (code) => finish(code));
+  if (!process.connected) finish(1);
+}
+
 // Runs one check, with its limit in seconds. At the limit a check whose own process is still running is ended with its
 // tree and recorded as timed out, with exit code null whatever the process reported. The gate waits for the check's own
 // exit, not for its output to close. A check whose own process has already exited keeps its status, and the first exit
@@ -116,14 +142,16 @@ function runCheck(name, command, env, seconds, options = {}) {
   const readyFile = process.env.HB_TEST_CHECK_READY ? path.join(process.env.HB_TEST_CHECK_READY, `${name}.ready`) : '';
   if (readyFile) fs.rmSync(readyFile, { force: true });
   return new Promise((resolve) => {
-    const child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], { shell: !Array.isArray(command), cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED, env });
+    const child = process.platform === 'linux'
+      ? spawn(process.execPath, [process.argv[1], 'check-supervisor', JSON.stringify(command)], { cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true, detached: true, env })
+      : spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], { shell: !Array.isArray(command), cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED, env });
     running = child;
-    runningGrace = JEV_GRACE;
+    runningGrace = process.platform === 'linux' ? { graceMs: 5000 } : JEV_GRACE;
     const parts = { stdout: [], stderr: [] };
     const size = { stdout: 0, stderr: 0 };
     let capped = null;
     let ending = null;
-    const end = () => (ending ??= endTree(child, JEV_GRACE));
+    const end = () => (ending ??= process.platform === 'linux' && exited(child) ? Promise.resolve() : endTree(child, process.platform === 'linux' ? { graceMs: 5000 } : JEV_GRACE));
     let timedOut = false;
     let ended = false;
     let timer;
@@ -165,7 +193,9 @@ function runCheck(name, command, env, seconds, options = {}) {
     const arm = () => { timer = setTimeout(() => (performance.now() < deadline ? arm() : limit()), Math.min(Math.max(deadline - performance.now(), 0), TIMER_MAX)); };
     cancelReady = whenReady(readyFile, () => { if (ended) return; deadline = performance.now() + seconds * 1000; arm(); });
     child.on('error', (e) => settle(null, e));
-    child.on('exit', (code) => settle(code));
+    let supervisorStatus = null;
+    if (process.platform === 'linux') child.on('message', (message) => { if (Number.isInteger(message?.status)) supervisorStatus = message.status; });
+    child.on('exit', (code) => settle(process.platform === 'linux' ? supervisorStatus : code));
   });
 }
 
@@ -173,7 +203,7 @@ function runCheck(name, command, env, seconds, options = {}) {
 function stopGate(signal) {
   if (stopped) return;
   stopped = signal;
-  (running ? endTree(running, runningGrace) : Promise.resolve()).then(() => {
+  (running && !(process.platform === 'linux' && exited(running)) ? endTree(running, runningGrace) : Promise.resolve()).then(() => {
     if (baselineWorktree) {
       const removed = git('worktree', 'remove', '--force', baselineWorktree.worktree);
       if (removed.status === 0) fs.rmSync(baselineWorktree.temp, { recursive: true, force: true });
@@ -1262,7 +1292,8 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
 }
 
 const [cmd, ...args] = process.argv.slice(2);
-if (cmd === 'implement-complete') await implementComplete(...args);
+if (cmd === 'check-supervisor') await superviseCheck(JSON.parse(args[0]));
+else if (cmd === 'implement-complete') await implementComplete(...args);
 else if (cmd === 'verify') verify(...args);
 else if (cmd === 'checks') await checks(...args);
 else if (cmd === 'commits') commits(...args);

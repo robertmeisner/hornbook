@@ -55,7 +55,7 @@ const USAGE = `hb <command> [--project dir]
   component remove|enable|disable <id>
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
-  deliver <task> --as host:name         run a claimed task through host integration; owner acceptance follows
+  deliver <task> --as host:name [--admission text]  resume or start delivery
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
                                         starts in the background and prints its run id (--detach is optional)
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
@@ -109,7 +109,7 @@ const { values: opts, positionals } = parseArgs({
     days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
-    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
+    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
   },
 });
 const [cmd, ...args] = positionals;
@@ -313,7 +313,7 @@ const commands = {
     await recoverRelease(project);
     const drift = verify(project).filter((p) => /\.harness\/(bin|rules)\//.test(p));
     if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
-    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR);
+    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission });
     show(result);
     if (result.outcome === 'blocked') process.exitCode = 1;
   },
@@ -467,6 +467,7 @@ if (!handler) {
   process.exitCode = cmd ? 2 : 0;
 } else {
   try {
+    if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
     if (cmd === 'deliver' || (cmd === 'run' && opts.cancel === undefined && opts['recover-launch'] === undefined)) {
       // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
       // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.

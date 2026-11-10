@@ -13,8 +13,8 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.89`.
-- Lock fingerprint: `3c04a64be5364cda56587f5b1a5b3cb9cba8c8e814eab2d6f79df437f1cc1be7`.
+- Release: `hornbook-0.12.91`.
+- Lock fingerprint: `097696cbf36e3a7db96fbca9c6102196102a698b234395f357055b7b1096de75`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -28,9 +28,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `core`: plugin, version local-002a1814a78a, enabled.
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `policy`: policy, version local-842b8b90cc79, enabled.
-- `backlog`: backlog, version local-49a8e7e8657d, enabled.
-- `delivery`: plugin, version local-29c9e7f2dcce, enabled.
-- `workflows`: workflows, version local-316634b8a2ca, enabled.
+- `backlog`: backlog, version local-86d799aa042f, enabled.
+- `delivery`: plugin, version local-9e1e0f69095b, enabled.
+- `workflows`: workflows, version local-2191f59e4b7b, enabled.
 
 ### Workflows
 
@@ -90,7 +90,7 @@ hb <command> [--project dir]
   component remove|enable|disable <id>
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
-  deliver <task> --as host:name         run a claimed task through host integration; owner acceptance follows
+  deliver <task> --as host:name [--admission text]  resume or start delivery
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
                                         starts in the background and prints its run id (--detach is optional)
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
@@ -130,8 +130,8 @@ Load this skill before you start work and again when a command refuses or a run 
 Start a coordinator session with `hb brief`. Run `hb doctor` on setup, change or diagnosis; complete agent steps and give person steps to the person. Without a provider, backlog, build, install, activate and checks work locally; provider runs do not.
 
 1. Find work with `hb task next`; read `hb task show <id>` and `hb task status <id>`; check PO, coordinator, implementer and owner delegations. Before READY, refine and obtain independent native-subagent Grill/recheck under the managed-delivery default; do not simulate a reviewer or start another provider.
-2. For the foreground route, the coordinator or PO runs `hb task claim <id> --as <actor>` as an allowed implementer, then runs `hb deliver <id> --as <same-actor>`. The ID is positional. The actor needs integration authority. Serialize deliveries. Paths and plan guide planning; Scope and explicit restrictions bind. Batch new paths with `hb task path-ownership <id> <path...> --json`; stop on blocked or unknown. This is not a reservation. Respect pauses; never retry a coordinator-blocked task unchanged.
-3. `acceptance-required` names a checked remote integration candidate, not owner acceptance or an updated checkout. Verify its exact revision and evidence. Before operator or release work, fetch the target and confirm the candidate; fast-forward only a clean checkout on the correct branch whose HEAD is its ancestor. Preserve dirty, diverged or differently checked-out work. Run required operator checks on the exact result; the owner or existing authorized delegate records their explicit accept or reject decision. For separate claimants or unsupported cases, use hb-delivery's advanced manual workflows under the actual actors on `hb/task/<id>` in its worktree.
+2. For the foreground route, the coordinator or PO runs `hb task claim <id> --as <actor>` as an allowed implementer, then runs `hb deliver <id> --as <same-actor>`. The ID is positional. The actor needs integration authority. Serialize deliveries. Rerun after a stop to resume its one recorded attempt. Paths and plan guide planning; Scope and explicit restrictions bind. Batch new paths with `hb task path-ownership <id> <path...> --json`; stop on blocked or unknown. This is not a reservation. Respect pauses; never retry a coordinator-blocked task unchanged.
+3. `acceptance-required` names a checked remote integration candidate, not owner acceptance or an updated checkout, and returns a concrete evidence packet. Verify its exact revision and evidence. Before operator or release work, fetch the target and confirm the candidate; fast-forward only a clean checkout on the correct branch whose HEAD is its ancestor. Preserve dirty, diverged or differently checked-out work. Run required operator checks on the exact result; the owner or existing authorized delegate assesses the returned packet and records a bound `hb task accept` decision with `--expect-version` and `--expect-verify`, refused if either moved. For separate claimants or unsupported cases, use hb-delivery's advanced manual workflows under the actual actors on `hb/task/<id>` in its worktree.
 
 4. Read, do not edit, receipts under `receipts/<id>/` on `hb/backlog` (seen as `backlog/`) and run artifacts under `artifacts/runs/<run-id>/`. `hb ui` shows nodes.
 5. Supply a refusal's missing gate before retrying; Never work around it by editing receipts, writing `backlog/` or `.harness/` by hand, or taking another route to the same stage.

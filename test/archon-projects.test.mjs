@@ -296,7 +296,9 @@ test('the policy, the hb-testing skill, the workflow reference, the guide, the R
   assert.match(workflows, /hb does not read that shared list when it decides a run's verdict/);
   assert.match(workflows, /another job registering a project while a run goes never blocks the run and is not named in its record/);
   assert.match(workflows, /That warning is scoped to the folder it can actually see, and it never changes a run's verdict/);
-  assert.match(workflows, /ends `cancelled` with no problems and records nothing, as before/);
+  assert.match(workflows, /foreground signal such as Ctrl\+C requests cancellation and reports Archon's actual status/);
+  assert.match(workflows, /says `cancelled` only when Archon reports that status; an already failed run remains failed/);
+  assert.match(workflows, /Process cleanup is reported as unconfirmed/);
   assert.doesNotMatch(workflows, /run registered Archon project/);
   assert.doesNotMatch(workflows, /projects registered during the run not checked/);
   assert.doesNotMatch(workflows, /Remove `<name>` in the Archon Web UI/);

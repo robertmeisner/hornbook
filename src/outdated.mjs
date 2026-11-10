@@ -203,7 +203,7 @@ export async function refresh(project, { env = process.env, lookups = defaultLoo
 // The trigger hb run and hb doctor share: no wait, no output, and only when some pin has no fresh cached result.
 // The entry point is made absolute first: the child's cwd is the project, so a relative `hb` path would not be found.
 function spawnRefresh(args, options) {
-  return spawn(process.execPath, [path.resolve(process.argv[1]), ...args], options);
+  return spawn(process.execPath, [path.resolve(process.argv[1]), ...args], { ...options, windowsHide: true });
 }
 
 export function maybeRefresh(project, { env = process.env, now = Date.now(), spawner = spawnRefresh } = {}) {

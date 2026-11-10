@@ -24,7 +24,10 @@ Install `hb` once on a machine:
 
 ```bash
 npm install -g <path-to-dev-harness>
+hb --version
 ```
+
+`hb --version` prints one line, `hb <builder version> revision <full revision>` (`revision unknown` while the builder's own files have uncommitted changes), so you can tell two installs apart; `hb version` keeps its JSON with `builder.version`, `builder.revision` and `builder.fingerprint`. When the `hb` first on PATH is not the running builder, `hb doctor` warns with both versions and revisions and gives the person step `npm install -g "<path to the running builder>"`, checked with `hb --version`. Doctor never changes PATH or the global install.
 
 Or call it directly as `node <path>/bin/hb.mjs`.
 
@@ -172,7 +175,7 @@ hb uninstall
 
 `hb rollback` needs the earlier release in `.harness/releases`. In a fresh clone, go back through git history instead.
 
-`hb doctor` and `hb init` end with a `Next steps` list when the project is missing something it needs. Each item says what is missing, why the project needs it, who does it (`you` for a person at the machine, `agent` for an agent), the exact command, and how to check it worked. `hb doctor --json` carries the list as `nextSteps` with a `nextStepsNote` string or `null`; `hb init` prints the list on stderr and adds the two fields to its JSON. `hb apply` ends with the manual steps and includes them in its JSON output.
+`hb doctor` and `hb init` end with a `Next steps` list when the project is missing something it needs. Each item says what is missing, why the project needs it, who does it (`you` for a person at the machine, `agent` for an agent), the exact command, and how to check it worked. When the `hb` resolved on PATH is not the running builder, the first item is `hb-cli`: it names both versions and revisions and gives the person `npm install -g "<running builder root>"`, checked with `hb --version`; it appears with or without an active release and is never printed by `hb init`. `hb doctor --json` carries the list as `nextSteps` with a `nextStepsNote` string or `null`; `hb init` prints the list on stderr and adds the two fields to its JSON. `hb apply` ends with the manual steps and includes them in its JSON output; `hb apply --json` also carries `nextSteps` and `nextStepsNote`, plain `hb apply` does not print them.
 
 `hb guide` prints the agent guide of the active release: its map of this installation (release, components, workflows, checks, commands and roles), the route for improving the harness, and the recovery steps for a refused gate or a blocked run. Every build also ships that guide as the generated `hb-guide` skill for Claude Code and Codex, so agents load it before they work. `hb guide` exits 1 and names the missing step when no release is active or the release has no guide.
 

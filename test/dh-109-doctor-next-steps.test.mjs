@@ -67,6 +67,7 @@ const jevOn = (dir, id = 'fixture-1.0.0') => writeJson(path.join(dir, `.harness/
 function probe(over = {}) {
   return {
     onPath: () => true,
+    cli: () => ({ state: 'same' }),
     auth: () => ({ claude: true, codex: true }),
     plugins: () => [{ id: 'hb-core@skills-dir', enabled: true }],
     codexTrusted: () => true,
@@ -306,6 +307,7 @@ test('AC 9: hb init keeps JSON on stdout and prints only the pre-release list on
   assert.ok(json.nextSteps.every((i) => Object.keys(i).join(',') === 'id,what,why,actor,step,check'));
   assert.ok(json.nextSteps.some((i) => i.id === 'codex-cli'));
   assert.equal(json.nextSteps.some((i) => /^(tool-|-trust|-hook)/.test(i.id)), false);
+  assert.equal(json.nextSteps.some((i) => i.id === 'hb-cli'), false);
   assert.match(cli.stderr, /No provider CLI this release needs is installed/);
   assert.match(cli.stderr, /Next steps \(\d+\):/);
   assert.ok(cli.stderr.includes('codex-cli —'));

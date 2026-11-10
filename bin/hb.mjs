@@ -11,7 +11,7 @@ import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
-import { buildRelease, builderIdentity, builderRoot, lockProject, recoverRelease } from '../src/build.mjs';
+import { buildRelease, builderIdentity, builderRoot, lockProject, recoverRelease, versionLine } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
 import { doctor, nextSteps, printDoctor, printNextSteps } from '../src/doctor.mjs';
@@ -85,7 +85,7 @@ const USAGE = `hb <command> [--project dir]
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>]
                                         the current state and next steps; read only
-  version`;
+  version, --version`;
 
 // hb task forwards to the project's pinned script, after checking it against the installed release.
 const taskAt = process.argv.indexOf('task');
@@ -109,6 +109,7 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
 const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
   options: {
+    version: { type: 'boolean' },
     days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
@@ -464,7 +465,8 @@ const commands = {
   version: () => show({ builder: builderIdentity(), activeHarness: readActive(project).release }),
 };
 
-const handler = commands[cmd];
+// `hb --version` prints one line before any command dispatch; `hb version` keeps its JSON.
+const handler = opts.version ? () => console.log(versionLine(builderIdentity())) : commands[cmd];
 if (!handler) {
   console.log(USAGE);
   process.exitCode = cmd ? 2 : 0;

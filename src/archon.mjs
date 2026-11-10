@@ -265,7 +265,18 @@ export function failedCheckDetails(workflow, nodes, artifacts) {
     !nodes.some((n) => /^fix-check-r[1-9]\d*$/.test(n.nodeId) && Number(n.nodeId.slice(11)) > Number(source.file.split('/')[1]) && n.state === 'completed');
   if (!root && !post) {
     const gate = workflow === 'harness-selftest' ? ['required-check'] : ['verify', 'final-gate'];
-    return gate.some((id) => failed(id) && /^checks key /m.test(String(byId[id]?.outputPreview ?? ''))) ? ['failed check evidence unavailable'] : [];
+    if (gate.some((id) => failed(id) && /^checks key /m.test(String(byId[id]?.outputPreview ?? '')))) return ['failed check evidence unavailable'];
+    if (workflow === 'harness-task' && failed('review-cycle') && failed('final-gate')) {
+      const fixes = nodes.filter((n) => /^fix-check-r[1-9]\d*$/.test(n.nodeId)).sort((a, b) => Number(b.nodeId.slice(11)) - Number(a.nodeId.slice(11)));
+      const last = fixes[0], round = Number(last?.nodeId.slice(11));
+      const laterFailure = nodes.some((n) => n.state === 'failed' && /^(?:review|review-head|save-review|fix)-r[1-9]\d*$/.test(n.nodeId) && Number(n.nodeId.match(/\d+$/)[0]) > round);
+      if ((last?.state === 'completed' || (last?.state === 'failed' && /^checks key /m.test(String(last.outputPreview ?? '')))) && !laterFailure) {
+        let entries;
+        try { entries = readJson(path.join(artifacts, 'post-fix', String(round), 'checks.json')); } catch { /* unavailable */ }
+        if (!Array.isArray(entries) || !entries.length || entries.some((r) => !r || typeof r.name !== 'string' || typeof r.log !== 'string' || !(r.exitCode === null || Number.isInteger(r.exitCode))) || entries.some((r) => r.exitCode !== 0)) return ['post-fix check evidence unavailable'];
+      }
+    }
+    return [];
   }
   let entries;
   try { entries = readJson(path.join(artifacts, source.file)); } catch { return ['failed check evidence unavailable']; }

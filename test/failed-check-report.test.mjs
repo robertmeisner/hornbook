@@ -55,3 +55,26 @@ test('malformed or missing check evidence falls back, and fields are bounded', (
   write('failure-source.json', { step: 'post-fix', file: '../checks.json' });
   assert.deepEqual(failedCheckDetails('harness-task', nodes(['final-gate', 'failed']), root), []);
 });
+
+test('a stopped review cycle reports unavailable post-fix evidence without blaming unrelated stops', () => {
+  const stop = nodes(['review-cycle', 'failed', 'review-cycle reached its limit of 3 rounds without settling'],
+    ['fix-check-r2', 'completed'], ['final-gate', 'failed']);
+  const marker = path.join(root, 'failure-source.json');
+  fs.rmSync(marker, { force: true });
+  write('post-fix/2/checks.json', [{ name: 'test', exitCode: 1, log: '/logs/test' }]);
+  assert.deepEqual(failedCheckDetails('harness-task', stop, root), ['post-fix check evidence unavailable']);
+  fs.writeFileSync(marker, '{');
+  assert.deepEqual(failedCheckDetails('harness-task', stop, root), ['post-fix check evidence unavailable']);
+  fs.rmSync(path.join(root, 'post-fix/2/checks.json'));
+  assert.deepEqual(failedCheckDetails('harness-task', stop, root), ['post-fix check evidence unavailable']);
+  write('post-fix/2/checks.json', { invalid: true });
+  assert.deepEqual(failedCheckDetails('harness-task', stop, root), ['post-fix check evidence unavailable']);
+  write('post-fix/2/checks.json', [{ name: 'test', exitCode: 0, log: '/logs/test' }]);
+  assert.deepEqual(failedCheckDetails('harness-task', stop, root), []);
+  write('post-fix/2/checks.json', [{ name: 'test', exitCode: 1, log: '/logs/test' }]);
+  assert.deepEqual(failedCheckDetails('harness-task', nodes(['review-cycle', 'completed'], ['fix-check-r2', 'completed'], ['final-gate', 'failed']), root), []);
+  assert.deepEqual(failedCheckDetails('harness-task', [...stop, { nodeId: 'review-r3', state: 'failed' }], root), []);
+  assert.deepEqual(failedCheckDetails('harness-task', [...stop, { nodeId: 'fix-check-r3', state: 'failed' }], root), []);
+  write('post-fix/3/checks.json', [{ name: 'test', exitCode: null, log: '/logs/test' }]);
+  assert.deepEqual(failedCheckDetails('harness-task', [...stop, { nodeId: 'fix-check-r3', state: 'failed', outputPreview: 'checks key none' }], root), ['post-fix check evidence unavailable']);
+});

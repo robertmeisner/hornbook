@@ -734,3 +734,18 @@ test('task message controls lookup and mismatched provenance records only a refu
     }
   }
 });
+
+test('check and wait show unavailable post-fix evidence when its source marker is missing', () => {
+  const s = stage({ improvement: { retrospective: 'off' }, taskGates: ['verify', 'final-gate'], gate: 'failed',
+    extraNodes: [node('verify', 'completed', 1, 0), node('fix-check-r2', 'completed', 1, 0), node('review-cycle', 'failed', 1, 0, 'review-cycle reached its limit of 3 rounds without settling')] });
+  writeJson(path.join(s.artifacts, 'post-fix/2/checks.json'), [{ name: 'test', exitCode: 1, log: '/saved/check.log' }]);
+  for (const command of ['--check', '--wait']) {
+    const res = spawnSync(process.execPath, [HB, 'run', command, RUN, '--as', 'claude:tester', '--project', s.p], {
+      cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
+    });
+    const summary = JSON.parse(res.stdout);
+    assert.equal(summary.verdict, 'blocked');
+    assert.deepEqual(summary.failedChecks, ['post-fix check evidence unavailable']);
+    assert.ok(summary.problems.includes('gate final-gate is failed'));
+  }
+});

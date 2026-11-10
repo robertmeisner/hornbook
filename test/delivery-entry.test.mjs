@@ -156,6 +156,38 @@ test('a source run that completed before its recording is resumed once, not laun
   assert.deepEqual(f.calls, ['harness-integrate']);
 });
 
+test('a completed source run without a host launch record blocks a duplicate launch', async () => {
+  const f = fixture({
+    active: [{ id: 'lost-run-8', status: 'completed', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }],
+    history: [], deliveryRuns: [],
+  });
+  f.deps.launch = async (_project, workflow) => {
+    f.calls.push(workflow);
+    return { verdict: 'blocked' };
+  };
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.deepEqual(f.calls, []);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /lost-run-8/);
+  assert.match(result.reason, /inspect|recover/i);
+  assert.deepEqual(f.resumed, []);
+});
+
+test('an unknown completed source run blocks even when another source run is live', async () => {
+  const f = fixture({
+    active: [
+      { id: 'live-run', status: 'running', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' },
+      { id: 'lost-run', status: 'completed', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' },
+    ],
+    history: [], deliveryRuns: [],
+  });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /lost-run/);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.resumed, []);
+});
+
 test('a recorded source run is neither resumed nor its old launch line repeated', async () => {
   const f = fixture({
     deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
@@ -181,6 +213,43 @@ test('two unrecorded source attempts stop with both run ids and launch nothing',
   assert.match(result.reason, /hb run --check/);
   assert.deepEqual(f.calls, []);
   assert.deepEqual(f.resumed, []);
+});
+
+test('a completed source run with matching host proof is resumed once', async () => {
+  const f = fixture({
+    active: [{ id: 'run-8', status: 'completed', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }],
+    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    resume: (runId) => ({ run: runId, verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } }),
+  });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'acceptance-required');
+  assert.deepEqual(f.resumed, ['run-8']);
+  assert.deepEqual(f.calls, ['harness-integrate']);
+});
+
+test('a live source and a different proven unrecorded source are ambiguous', async () => {
+  const f = fixture({
+    active: [{ id: 'run-7', status: 'running', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }],
+    deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+  });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /run-7, run-8/);
+  assert.deepEqual(f.resumed, []);
+  assert.deepEqual(f.calls, []);
+});
+
+test('a completed source already in the ledger does not block a new authorized attempt', async () => {
+  const runReceipt = 'receipts/DH-1/run/01.json';
+  const f = fixture({
+    active: [{ id: 'run-8', status: 'completed', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 (version v): task' }],
+    history: [{ task: 'DH-1', type: 'run', receipt: runReceipt }, { task: 'DH-1', type: 'verify', receipt: VERIFY }],
+    receipts: { [runReceipt]: { task: 'DH-1', type: 'run', run: 'run-8' } },
+  });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'acceptance-required');
+  assert.deepEqual(f.resumed, []);
+  assert.deepEqual(f.calls, ['harness-task', 'harness-integrate']);
 });
 
 test('a resumed source run that still fails names its recovery and launches no integration', async () => {

@@ -62,17 +62,24 @@ export async function deliver(project, id, actor, {
       }
     };
     const openIntegrations = () => readJournals(project).filter(({ j }) => j.task === id && j.phase !== 'done' && !(j.phase === 'refused' && REFUSALS[j.refusal?.code] === 'final'));
-    // The one attempt of this task that started but whose outcome is not in the ledger yet: an Archon run still live, or
-    // a delivery launch recorded in .harness/runs.jsonl with no run receipt. More than one is an identity nothing can pick.
+    // A terminal Archon run without a host launch proof or ledger receipt cannot be attributed safely.
+    // It may have completed after its launcher died before recording the run id; never launch a duplicate.
     const sourceAttempt = () => {
-      const active = live('harness-task', (m) => m.startsWith(`Backlog task ${id} `));
-      if (active.length > 1) return { ambiguous: active.map((r) => r.id) };
-      if (active.length === 1) return { run: active[0].id };
+      const matching = listing().filter((r) => r.workflow_name === 'harness-task'
+        && String(r.user_message ?? '').startsWith(`Backlog task ${id} `));
       const h = history();
       const recorded = new Set(h.history.filter((r) => r.type === 'run').map((r) => receipt(h.ledger, r).run).filter(Boolean));
       const unrecorded = deliveryRuns(project, id).filter((r) => !recorded.has(r.run));
-      if (unrecorded.length > 1) return { ambiguous: unrecorded.map((r) => r.run) };
-      return unrecorded.length ? { run: unrecorded[0].run } : null;
+      const proven = new Set(unrecorded.map((r) => r.run));
+      const unknown = matching.filter((r) => ![...ACTIVE, 'paused'].includes(r.status)
+        && !recorded.has(r.id) && !proven.has(r.id)).map((r) => r.id ?? '(unknown run id)');
+      if (unknown.length) return { unknown };
+      const candidates = [...new Set([
+        ...matching.filter((r) => [...ACTIVE, 'paused'].includes(r.status)).map((r) => r.id),
+        ...unrecorded.map((r) => r.run),
+      ])];
+      if (candidates.length > 1) return { ambiguous: candidates };
+      return candidates.length ? { run: candidates[0] } : null;
     };
 
     let state = read();
@@ -89,6 +96,7 @@ export async function deliver(project, id, actor, {
     let source = null;
     if (state.status.stage === 'IMPLEMENTING') {
       const attempt = sourceAttempt();
+      if (attempt?.unknown) return stop(`source run ${attempt.unknown.join(', ')} has no host launch proof or ledger receipt; inspect with hb run --check <run-id> --as ${actor} and the original artifacts, then resolve the missing proof before another launch`, state, { runs: attempt.unknown });
       if (attempt?.ambiguous) return stop(`more than one source run could belong to ${id}: ${attempt.ambiguous.join(', ')}; finish each with hb run --check <run-id> --as ${actor}, then run hb deliver ${id} again`, state, { runs: attempt.ambiguous });
       if (attempt) source = await resumeRun(attempt.run, 'source run');
       else source = await launch(project, 'harness-task', '', { task: id, actor });

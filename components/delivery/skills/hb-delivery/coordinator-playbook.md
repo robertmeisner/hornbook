@@ -11,7 +11,15 @@ hb task claim APP-1 --as codex:coordinator
 hb deliver APP-1 --as codex:coordinator
 ```
 
-Serialize foreground deliveries. `acceptance-required` identifies a checked remote integration candidate, not acceptance or an updated local checkout. Inspect the exact candidate revision and integration evidence. Before local operator or release work, check the checkout branch and cleanliness, fetch the target and confirm it names that candidate. Fast-forward locally only if the checkout is clean, on the correct branch, and its HEAD is an ancestor of the candidate. Preserve dirty, diverged or differently checked-out work and resolve it under project authority. Run required operator checks against the exact revision and compare evidence. The owner or existing authorized delegate assesses the result and records their own explicit decision with `hb task accept APP-1 --channel "<decision>" --as <owner-or-delegate>` or `hb task reject`; silence and earlier approval are not acceptance.
+Serialize foreground deliveries. After a stop that followed a real launch, source run or target update, run the same command again: it resumes the one identified attempt from the existing journals and `.harness/runs.jsonl` instead of launching a duplicate. When the identity is ambiguous it prints every candidate and the exact `hb run --check` or `hb run --recover-launch` action; preserve the journals and follow it rather than picking one. `acceptance-required` returns a concrete packet naming the task and version, release, reviewed and integrated heads, the exact verify receipt and checks, the independent reviews and open findings, the acceptance criteria, the owner and any current delegation, and the limitations. It identifies a checked remote integration candidate, not acceptance or an updated local checkout. Inspect the exact candidate revision and integration evidence. Before local operator or release work, check the checkout branch and cleanliness, fetch the target and confirm it names that candidate. Fast-forward locally only if the checkout is clean, on the correct branch, and its HEAD is an ancestor of the candidate. Preserve dirty, diverged or differently checked-out work and resolve it under project authority. Run required operator checks against the exact revision and compare evidence.
+
+The acting owner or existing authorized delegate then assesses the packet themselves and records their own bound decision, or rejects:
+
+```sh
+hb task accept APP-1 --expect-version <version> --expect-verify <receipt> --expect-integrated <commit> --channel "<decision>" --as <owner-or-delegate>
+```
+
+Inside the ledger compare-and-swap, on every retry, the bound accept rechecks that the task version, the last verify receipt, the integrated head and the current owner or delegate authority are the ones assessed. If any changed it refuses and writes nothing, and an identical retry writes nothing twice. An actor who is not the owner or a current owner delegate leaves the task at ACCEPTANCE for them. Silence and earlier approval are not acceptance.
 
 ## Separate actors and refusals
 

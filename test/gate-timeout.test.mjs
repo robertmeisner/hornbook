@@ -16,6 +16,9 @@ const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
 const SHARED = '.archon/workflows/harness/.shared';
 const LIMIT = 2;
 const LIMIT_TEXT = `timed out after ${LIMIT} s`;
+// This progress bound covers check startup, the 1 s supervisor grace and the 500 ms output drain. LIMIT governs check
+// execution, not that full lifecycle; an excessive drain must still fail even while the detached grandchild is alive.
+const LEAK_PROGRESS_MS = 5000;
 // A gate run fails in time when it returns before any process the checks leave holds for 120 s. The bound has room for
 // eight checks that start slowly under the suite's own load, since each limit starts only once its check is ready.
 const GATE_MS = 90000;
@@ -258,6 +261,7 @@ describe('a check past its limit is ended and recorded as failed', () => {
     assert.equal(leak.exitCode, 0);
     assert.equal('timedOut' in leak, false);
     assert.equal(leak.reason, undefined);
+    assert.ok(leak.durationMs < LEAK_PROGRESS_MS, `the leak check delayed progress for ${leak.durationMs} ms (limit ${LEAK_PROGRESS_MS} ms)`);
     assert.match(seen.leak, /^own gone$/m, `the leak check still ran when the next check started:\n${seen.leak}`);
     assert.match(seen.leak, /^grandchild alive$/m, `the detached grandchild did not hold the output when the next check started:\n${seen.leak}`);
     assert.equal(at.leakGrandchild.state, 'running', `the recorded grandchild's identity was not still live when the gate returned: ${JSON.stringify(at.leakGrandchild)}`);

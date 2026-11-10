@@ -45,9 +45,9 @@ else if (sub === 'run') {
     const [, target, reviewed] = message.match(/target=(\w+) reviewed=(\w+)/) ?? [];
     if (name === 'harness-task') {
       const baseline = git(wt, 'rev-parse', 'HEAD').stdout.trim();
-      fs.mkdirSync(path.join(wt, 'src/dh-1'), { recursive: true });
-      fs.writeFileSync(path.join(wt, 'src/dh-1/DH-1.txt'), 'small change\n');
-      git(wt, 'add', 'src/dh-1/DH-1.txt');
+      fs.mkdirSync(path.join(wt, 'docs'), { recursive: true });
+      fs.writeFileSync(path.join(wt, 'docs/change.md'), 'small change\n');
+      git(wt, 'add', 'docs/change.md');
       git(wt, 'commit', '-qm', 'small change');
       const head = git(wt, 'rev-parse', 'HEAD').stdout.trim();
       const tree = git(wt, 'rev-parse', 'HEAD^{tree}').stdout.trim();

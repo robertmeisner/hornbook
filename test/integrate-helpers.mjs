@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
-import { advance, commitOnTaskBranch, git, makeReady, setup, snapshot, task, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, commitOnTaskBranch, git, makeReady, setup, snapshot, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { checkRun, runWorkflow } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { hashFile } from '../src/util.mjs';
@@ -49,6 +49,11 @@ function dh2Batch(project) {
 function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, batch = false, suffix, fastLane = false, delivery = false } = {}) {
   const p = setup(1);
   const { project } = p;
+  if (delivery) {
+    const file = taskPath(project, 'DH-1');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('It works', 'The documentation contains the small change; check docs/change.md.'));
+    task(project, ['save', 'DH-1'], { as: COORD });
+  }
   fs.writeFileSync(path.join(project, 'harness.json'), `${JSON.stringify({ name: 'fixture', ...(allow && { integration: { allow, ...(suffix !== undefined && { mergeMessageSuffix: suffix }) } }) }, null, 2)}\n`);
   fs.writeFileSync(path.join(project, 'lines.txt'), Array.from({ length: 10 }, (_, i) => `line ${i + 1}\n`).join(''));
   const preexisting = Object.fromEntries(git(project, 'ls-files', '.harness/bin').split('\n').map((f) => [f, hashFile(path.join(project, f))]));
@@ -61,7 +66,7 @@ function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, b
   // The check fails without the task's change, so it proves it ran at the candidate; FAKE_CHECK_FAIL fails it on demand.
   fs.writeFileSync(path.join(rel, 'check.cjs'), `const fs = require('fs');
 if (process.env.FAKE_CHECK_COUNTER) fs.appendFileSync(process.env.FAKE_CHECK_COUNTER, 'x');
-process.exit(!fs.existsSync(${JSON.stringify(lines ? 'lines.txt' : 'src/dh-1/DH-1.txt')}) ? 3 : process.env.FAKE_CHECK_FAIL ? 4 : 0);
+process.exit(!fs.existsSync(${JSON.stringify(delivery ? 'docs/change.md' : lines ? 'lines.txt' : 'src/dh-1/DH-1.txt')}) ? 3 : process.env.FAKE_CHECK_FAIL ? 4 : 0);
 `);
   fs.writeFileSync(path.join(rel, 'archon/harness/.shared/checks.json'), JSON.stringify({ test: `node "${path.join(rel, 'check.cjs').replaceAll('\\', '/')}"` }));
   fs.cpSync(path.join(project, '.harness/bin'), path.join(rel, 'bin'), { recursive: true });

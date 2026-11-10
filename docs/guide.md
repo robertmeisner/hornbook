@@ -463,6 +463,16 @@ Coordinators run unrelated or low-clash tasks at the same time wherever they can
 - **Shared cores:** this repository's `npm test` shares the cores among the test runs going at once, so parallel builds do not thrash. Each run prints a `# hb-test-concurrency` record line with its cap and the number of runs going, and the gate records that line as `testConcurrency` in `checks.json`; [docs/testing.md](testing.md#several-builds-at-once) gives the rule.
 - **Integration order:** tasks are integrated one at a time, each straight from its reviewed head through the project's integration step, with no merges between task branches in advance. When a task's integration conflicts because an earlier task landed, its claimant merges the current integration head into the task branch, resolves only the conflicting files, reruns the checks and gets an independent code recheck of the new head; the task then needs the integration recheck the VERIFY gate asks for. A conflict that cannot be resolved without changing the other task's behaviour goes back to the coordinator. The hb-delivery skill's "Work in parallel" step has the full rule.
 
+### Claude Code guard
+
+The `shell-guard` plugin checks every Bash command that Claude Code is asked to run, before it runs. It refuses three kinds and names the safer call for each: ending a process by name or pattern (`pkill`, `killall`, `taskkill /IM` or `/FI`, `Stop-Process` without `-Id`) is refused, so end a process you started by the pid you got when you started it; rewriting git state (`git worktree prune`, a forced, mirroring or deleting push, a forced branch delete) is refused, so add and remove only your own worktree, never prune, push without force or deletion, and delete your own branch with `git branch -d`; and a recursive delete outside a folder named `hb-` directly under the system temporary folder is refused, so remove the exact files you created one at a time, or keep scratch work in a folder named `hb-` under the system temporary folder and delete recursively only there. The "Unsafe commands" subsection above sets out the whole rule and the other kinds.
+
+Your own commands in your own shell are not affected: the guard reads only the command text of a Claude Code tool call, not your shell or your settings. It covers the Claude steps of workflow runs too; Codex steps load no hooks, so it does not apply there.
+
+It is a fixed list, not a sandbox: it sees only the forms above, a folder named `hb-` that another session created passes the location rule, and an encoded or variable-built command is not seen at all.
+
+To switch it off, run `hb component disable shell-guard`, then build and activate a new release; the plugin stops loading with the release that leaves it out.
+
 ### The optimisation log
 
 At least daily and after each batch of acceptances, the coordinator runs `hb runs report`, compares it with the previous period, records each change worth acting on with evidence, proposes and tests adjustments to model sets and effort per step, test selection, parallelism, workflow steps or a new workflow, and measures each against the report before keeping it.
@@ -874,6 +884,7 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 - **Detached runs survive the command, not a machine restart.** A run whose supervisor stopped is reported as unsupervised, and nothing cancels it. A supervisor killed with `kill -9`, or by hand on Linux, leaves its Archon process running, because nothing is left to end it. Recovery after a shutdown is not promised; `--wait` and `--check` report what Archon records. Interrupting a wait cancels nothing.
 - **Records are written once, under a lock, and a lock is reclaimed only from a dead local holder.** A record lock (`refs/hb/record/<run-id>`) left by a process that is gone is reclaimed by the next call that finds it, and the run is then recorded once. A lock held by a live process, by another machine, or unreadable is never removed; its caller refuses after 60 seconds, records nothing and says so. Nothing else is locked: a run that is not waited for or checked is not recorded at all.
 - **Same commands, not yet identical protections.** Some protections, such as the large-file read guard, run only in Claude Code today. `docs/capabilities.md` lists, per tool, what is enforced, what is only guidance, and what is unavailable.
+- **The Claude Code guard covers only its listed forms.** An unsafe command outside them runs unchecked.
 
 ## Where to read more
 

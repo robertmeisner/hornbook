@@ -59,6 +59,8 @@ hb component remove shunt
 hb component set ponytail source '{"type":"git","repo":"DietrichGebert/ponytail","constraint":"5.3.3"}'
 ```
 
+The Claude Code guard is switched off with `hb component disable shell-guard`, as the read guard is with `hb component disable read-guard`.
+
 Then build, validate and activate. In `harness.json` you can also set `checks`, `archon` (provider, model, effort) and project policy lines:
 
 ```json

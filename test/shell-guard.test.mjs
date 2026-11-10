@@ -1,0 +1,216 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test, { after, before } from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { buildRelease } from '../src/build.mjs';
+import { setComponent } from '../src/edit.mjs';
+import { readJson, writeJson } from '../src/util.mjs';
+
+const repoRoot = path.resolve(import.meta.dirname, '..');
+const GUARD = path.join(repoRoot, 'components/shell-guard/hooks/guard.mjs');
+const WINDOWS = process.platform === 'win32';
+const realTmp = fs.realpathSync.native(os.tmpdir());
+const END = 'If the person asked for this exact command, they run it in their own shell.';
+const PROCESS = /pid you got when you started it/;
+const GIT = /git branch -d/;
+const DELETE = /Remove the exact files you created one at a time/;
+
+let scratch;
+let target;
+let link;
+
+// One scratch folder and one junction for the location cases, made once and removed at the end.
+before(() => {
+  scratch = fs.mkdtempSync(path.join(realTmp, 'hb-guard-'));
+  fs.mkdirSync(path.join(scratch, 'sub'));
+  target = fs.mkdtempSync(path.join(TEST_TMP, 'guard-target-')); // outside the system temporary folder
+  link = path.join(realTmp, `hb-guard-link-${process.pid}`);
+  try {
+    fs.unlinkSync(link);
+  } catch {}
+  fs.symlinkSync(target, link, 'junction');
+});
+after(() => {
+  try {
+    fs.unlinkSync(link); // the link goes before anything it points at
+  } catch {}
+  fs.rmSync(target, { recursive: true, force: true });
+  fs.rmSync(scratch, { recursive: true, force: true });
+});
+
+const hook = (command, guard = GUARD) => spawnSync(process.execPath, [guard], {
+  input: JSON.stringify({ tool_input: { command } }),
+  encoding: 'utf8',
+  windowsHide: true,
+});
+
+function denied(command, reason) {
+  const out = hook(command);
+  assert.equal(out.status, 0, command);
+  assert.match(out.stdout, /"permissionDecision":"deny"/, command);
+  assert.ok(out.stdout.includes(END), command);
+  if (reason) assert.match(out.stdout, reason, command);
+}
+
+function allowed(command) {
+  const out = hook(command);
+  assert.equal(out.status, 0, command);
+  assert.equal(out.stdout, '', command);
+}
+
+test('refuses ending processes by name or pattern and names the safer call', () => {
+  for (const command of [
+    'pkill node',
+    'killall node',
+    'taskkill /F /IM node.exe',
+    'TASKKILL /f /fi "PID eq 1"',
+    'taskkill.exe -IM node.exe',
+    'Stop-Process -Name node',
+    'stop-process.exe -name node',
+  ]) denied(command, PROCESS);
+  // The whole text is searched, so a quoted mention is refused too.
+  denied('echo "pkill node"', PROCESS);
+});
+
+test('refuses git state changes and names the safer calls', () => {
+  for (const command of [
+    'git worktree prune',
+    'git push --force',
+    'git push --force-with-lease',
+    'git push --force-if-includes',
+    'git push -fu origin main',
+    'git push --mirror',
+    'git push --delete origin topic',
+    'git push -d origin topic',
+    'git push origin +main',
+    'git push origin :topic',
+    'git -C dir push --force',
+    'git branch -D topic',
+    'git branch --delete --force topic',
+    'git branch -df topic',
+  ]) denied(command, GIT);
+});
+
+test('refuses recursive deletes that fail the location rule', () => {
+  for (const command of [
+    `rm -rf ${path.join(realTmp, 'victim')}`,
+    `rm -rf ${realTmp}`,
+    'rm -rf folder',
+    `rm -rf ${realTmp}${path.sep}hb-*`,
+    'rm -rf $HOME/victim',
+    `rm -rf ${realTmp}${path.sep}$victim`,
+    'rm -rf',
+    `rm -rf ${realTmp}${path.sep}hb-x${path.sep}.${path.sep}victim`,
+    `rm -rf ${realTmp}${path.sep}hb-x${path.sep}..${path.sep}victim`,
+    `rm -rf ${link}${path.sep}..${path.sep}victim`,
+    `rm -rf ${link}${path.sep}victim`,
+    `rm -rf ${link}`,
+    `rd /s /q ${path.join(realTmp, 'victim')}`,
+    `del /s ${path.join(realTmp, 'victim')}`,
+    `rm -rv ${path.join(realTmp, 'victim')}`,
+    `Remove-Item -Recurse -Force 'C:\\Windows'`,
+    `rm -rf "${realTmp}${path.sep}hb-safe; ${path.sep}..${path.sep}..${path.sep}victim"`,
+    `rm -rf '${realTmp}${path.sep}hb-safe;${path.sep}..${path.sep}victim'`,
+    'rm -rf "/tmp/hb-safe; /../../victim"',
+    "rm -rf '/tmp/hb-safe;/../victim'",
+  ]) denied(command, DELETE);
+});
+
+test('allows the safer forms and every other command', () => {
+  for (const command of [
+    'taskkill /PID 1234 /T /F',
+    'Stop-Process -Id 1234',
+    'stop-process -Id:12 -Force',
+    'git worktree add ../side',
+    'git worktree remove ../side',
+    'git push origin main',
+    'git push -u origin main',
+    'git branch -d topic',
+    'git status',
+    'kill 1234',
+    'spps 1',
+    'git clean -fd',
+    'git reset --hard',
+    'rm file.txt',
+    'rm -f file.txt',
+    'Remove-Item file.txt',
+    'Remove-Item -Force file.txt',
+    'del file.txt',
+    'del /q file.txt',
+    'rd tempfile',
+    'echo hello',
+    `rm -rf ${scratch}`,
+    `rm -rf "${scratch}"`,
+    `rm -rf ${path.join(scratch, 'sub')}`,
+  ]) allowed(command);
+});
+
+test('sees chained, wrapped, quoted and RTK-prefixed commands', () => {
+  denied('git status && pkill node', PROCESS);
+  denied('powershell -Command "Stop-Process -Name node"', PROCESS);
+  denied('rtk pkill node', PROCESS);
+  denied('rtk powershell -Command "Stop-Process -Name node"', PROCESS);
+  denied('rtk git push --force', GIT);
+  denied('git status; rm -rf /victim', DELETE);
+});
+
+test('fails open on input that is not JSON or has no command', () => {
+  for (const input of ['not json', '[]', 'null', JSON.stringify({ tool_input: {} }), JSON.stringify({ tool_input: { command: 42 } })]) {
+    const out = spawnSync(process.execPath, [GUARD], { input, encoding: 'utf8', windowsHide: true });
+    assert.equal(out.status, 0, input);
+    assert.equal(out.stdout, '', input);
+  }
+});
+
+test('imports only Node built-ins and starts no program', () => {
+  const source = fs.readFileSync(GUARD, 'utf8');
+  for (const [, specifier] of source.matchAll(/from '([^']+)'/g)) assert.match(specifier, /^node:/);
+  assert.doesNotMatch(source, /child_process|\bspawn\b/);
+});
+
+function project() {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'guard-build-'));
+  writeJson(path.join(dir, 'harness.json'), {
+    name: 'guard-fixture',
+    version: '1.0.0',
+    agents: ['claude'],
+    components: {
+      policy: { kind: 'policy', source: { type: 'local', path: path.join(repoRoot, 'components/policy') } },
+      'shell-guard': { kind: 'plugin', source: { type: 'local', path: path.join(repoRoot, 'components/shell-guard') } },
+    },
+  });
+  return dir;
+}
+
+test('a build carries the Bash hook and its guard denies a refused command', async () => {
+  const { dir } = await buildRelease(project());
+  const built = path.join(dir, 'claude/hb-shell-guard');
+  const hooks = readJson(path.join(built, 'hooks/hooks.json'));
+  assert.equal(hooks.hooks.PreToolUse.length, 1);
+  assert.equal(hooks.hooks.PreToolUse[0].matcher, 'Bash');
+  const [entry] = hooks.hooks.PreToolUse[0].hooks;
+  assert.equal(entry.command, 'node');
+  assert.deepEqual(entry.args, ['${CLAUDE_PLUGIN_ROOT}/hooks/guard.mjs']);
+  assert.equal(readJson(path.join(dir, 'release.json')).components['shell-guard'].enabled, true);
+  const out = hook('pkill node', path.join(built, 'hooks/guard.mjs'));
+  assert.match(out.stdout, /"permissionDecision":"deny"/);
+  assert.ok(out.stdout.includes(END));
+});
+
+test('disabling shell-guard removes it from the next build', async () => {
+  const dir = project();
+  await buildRelease(dir);
+  setComponent(dir, 'shell-guard', { enabled: false });
+  const { dir: next } = await buildRelease(dir, { bump: 'patch' });
+  assert.equal(fs.existsSync(path.join(next, 'claude/hb-shell-guard')), false);
+  assert.equal(readJson(path.join(next, 'release.json')).components['shell-guard'].enabled, false);
+});
+
+test('a Git Bash drive path inside an hb- folder is allowed, while another leading slash is refused', { skip: !WINDOWS }, () => {
+  const gitBash = `/${realTmp[0].toLowerCase()}${realTmp.slice(2).replace(/\\/g, '/')}`;
+  allowed(`rm -rf ${gitBash}/${path.basename(scratch)}`);
+  denied(`rm -rf /tmp/${path.basename(scratch)}`, DELETE);
+});

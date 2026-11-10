@@ -404,3 +404,20 @@ test('the real final gate stops before checks on incomplete source', () => {
     fs.rmSync(fixture, { recursive: true, force: true });
   }
 });
+
+test('fast lane check failure stops retries and directs the full route', () => {
+  const context = JSON.stringify({ id: 'DH-1', derived: { fastLane: { selected: true } } });
+  const digest = createHash('sha256').update(context).digest('hex');
+  fs.writeFileSync(path.join(dir, 'task-context.json'), context);
+  fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify({ ...provenance(), task: `${task}\n\nTask context: source "/tmp/source.json" (SHA-256 ${digest}).` }));
+  config('node -e "process.exit(1)"');
+  clear(); write('{"complete":true,"remaining":[]}');
+  const result = run();
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /full route/);
+  const diagnostic = JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8'));
+  assert.equal(diagnostic.blocked, true);
+  assert.equal(diagnostic.checks, 'failed');
+  fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify(provenance()));
+  config('node -e "process.exit(0)"');
+});

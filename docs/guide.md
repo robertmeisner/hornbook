@@ -110,6 +110,8 @@ You need:
    - `hb init --local-remote` is only needed if the repository has no git remote; it creates a local one.
    - `hb apply` creates `harness.json`, activates the release, installs tools and providers, and creates the backlog. If the project keeps its own Markdown task list in a non-empty `backlog/` folder, move that folder aside before `hb apply`: it is not imported. Import the task list once after activation with `hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <name> --as <host:name>`.
    - A project with no harness at all—no `harness.json`, no `.harness/active.json` and no `.harness/bin/task.mjs`—says so: `hb brief` prints one `no harness yet` block naming `hb init` (add `--local-remote` if there is no origin), then `hb apply`, the moved-aside `backlog/` folder and the one-time import, and every `hb task` command exits 1 with the same route on one `hb:` line. `hb brief --json` gives `{ "noHarness": true, "text": "<the block>" }`.
+   - A failed `hb apply` prints one `hb: <message>` line on stderr and exits 1, so a script or an agent can stop instead of carrying on as if the harness were active. A refusal before activation writes nothing outside `.harness/` except the generated `harness.lock.json`; a failure after activation, such as a tool download, can leave the project files it already wrote. A component `overlay` must be `null` (no overlay) or an object of JSON patches; any other value is refused with a message naming `harness.json`, the component and `overlay`, and a `null` value inside a patch deletes that key.
+   - Running `hb apply` again after a failure rebuilds a release that was never activated at the same version, prints `Replaced never-activated <id>.` and needs no version bump. A release any recorded state names—the active release, its history, `pending.json`, the ledger or a `runs.jsonl` record—is never removed this way.
 
 3. Open `harness.json` and check `checks`, the commands that test your project, such as `npm test`. `hb apply` fills it in when it can recognise them. Every workflow gate runs these checks, and with no checks every gate fails.
 
@@ -377,13 +379,13 @@ Agents may list candidates, but leave removal of others' worktrees and branches 
 
 Every workflow run leaves a branch and a worktree (a full copy of the project) behind. `hb clean` fetches origin and then only lists: the merged run branches, locally and on origin, and the worktrees of finished runs, with their sizes. It also lists every branch and run worktree it keeps, each with its reason. `hb clean --yes` removes exactly what that listing shows for removal, prints each removal, and reports anything that moved or changed since the listing as failed instead of removing it. It never uses a force option. These are always kept:
 
-- every task's branch, `hb/task/<id>`, at every stage, DONE included, locally and on origin, and any branch a receipt on the fetched ledger names: a claim receipt's top-level `branch`, a migrated claim receipt's nested `claim.branch`, a receipt `head` that is not a commit id, and a verify receipt's `integration`; a commit id in `head` and a recheck's boolean `branch` attestation name no branch;
+- every task's branch, `hb/task/<id>`, at every stage, DONE included, locally and on origin, and any branch a receipt on the fetched ledger names: a claim receipt's top-level `branch`, a migrated claim receipt's nested `claim.branch`, a non-commit string `head`, and a verify receipt's `integration`; a commit id in `head`, a null `head` and a recheck's boolean `branch` attestation name no branch;
 - run records and logs: Archon's artifacts, logs and workflow sources, `.harness/runs.jsonl` and `.harness/last-run-*.log`; the backlog points to them as evidence and they are the data for cost studies;
 - the default branch, `hb/backlog`, `hb/keep/*` and every task's baseline and integration branch;
 - any branch with a commit that no kept branch holds;
 - the worktree of a run that is unfinished (running, pending, queued, paused or failed) or that hb has not checked (`hb run --check <run-id>` checks it), a worktree with uncommitted changes, and the branch any remaining worktree has checked out.
 
-With a fetched `hb/backlog` ref, the plan also reads that commit's receipts, and a missing or unusable `.harness/bin/task.mjs`, an unreadable ledger or a malformed receipt stops `hb clean` before it removes anything: a ref they might name is the only record of a task's state. Before the first removal it takes origin's `hb/backlog` ref lock, verifies that the ref still holds the commit the listing was made from (or still has none), and holds the lock until the last deletion, so a ledger update cannot land in between. An update committed before the check stops every removal; one attempted while the lock is held is refused by Git; each planned removal is reported failed and the command exits 1. This needs origin to be a directly accessible local directory whose refs use Git's files backend, so with a URL origin or another backend it refuses rather than remove unprotected. Without a fetched backlog ref, the earlier conservative behavior stands: task branches are kept with `no backlog` as the reason.
+With a fetched `hb/backlog` ref, the plan also reads that commit's receipts, and a missing or unusable `.harness/bin/task.mjs`, an unreadable ledger or a malformed receipt stops `hb clean` before it removes anything: a ref they might name is the only record of a task's state. Before the first removal it verifies that origin's `hb/backlog` still holds the commit the listing was made from (or still has none). On a directly accessible local origin whose refs use Git's files backend it takes the ref lock and holds it until the last deletion, so an update committed before the check stops every removal and one attempted while the lock is held is refused by Git. On a URL origin it re-reads the ref once with `git ls-remote` immediately before the first removal and proceeds only if it has not moved; an update landing after that re-read is not prevented. A local origin whose refs use another backend is refused. Each planned removal that cannot proceed is reported failed and the command exits 1. Without a fetched backlog ref, the earlier conservative behavior stands: task branches are kept with `no backlog` as the reason.
 
 Origin branches are removed only when origin is the local remote that `hb init --local-remote` made; on any other remote they are kept. A failed run can still continue, so its worktree stays until `archon workflow abandon <run-id>` finishes the run. `hb run --check` of a run whose worktree was removed still works and reports the worktree as gone. `--json` gives the same result as JSON, and `hb clean --yes` refuses to run inside a workflow run.
 
@@ -587,6 +589,26 @@ At least once a week, run the explicit read-only `hb outdated` check and check H
 - **Jev for the two reading checks:** see [Jev mode](#jev-mode).
 - **Planned in Hornbook itself:** adding other coding tools, such as Gemini CLI, through one adapter per tool.
 
+### Your own version of a workflow skill
+
+Workflows need the skills named in `archon.workflowSkills`, such as `ponytail`: their prompts inline the skill's rules, so a build fails when the skill is missing. A component that supplies one cannot be switched off. `hb component disable <id>` and `hb component set <id> enabled false` refuse before writing anything and name the component and each workflow skill; a disable is refused when a release record maps the skill to the component, either the active release or the candidate left by a failed `hb apply`. `component enable`, `component remove` and `component set` for other keys behave as before.
+
+Suppose your project already keeps `.agents/skills/ponytail/SKILL.md` and the plugin component `ponytail` supplies the workflow skill `ponytail`. Installing a build that copies the skill there refuses with a `collision:` line. To keep the file you already have, make its folder the component's source and include only that skill:
+
+```bash
+hb component set ponytail kind '"skills"'
+hb component set ponytail source '{"type":"local","path":".agents/skills"}'
+hb component set ponytail include '["ponytail"]'
+hb build --bump patch
+hb apply
+```
+
+`include` selects only `ponytail`, so another skill in that folder is not installed. Run `hb build --bump patch` then `hb apply` because the refused install left a build of the current version: the content changed, so the next build needs a new version. `hb upgrade` does the same in one step. Installation adopts `.agents/skills/ponytail/SKILL.md` in place and writes the other surface, `.claude/skills/ponytail/SKILL.md`, from it, so one hand-maintained copy remains. A second hand-made copy at the other surface must be deleted first, or it collides; afterwards edit only the kept copy, and `hb upgrade` picks the edit up while `hb apply` refuses it with `modified: .agents/skills/ponytail/SKILL.md was edited after activation`.
+
+`ponytail` is a plugin, so changing its kind replaces its Claude plugin `hb-ponytail`, and the plugin's hooks and agents stop loading unless you add it back. The message says so: Component ponytail is a plugin, so this replaces its Claude plugin hb-ponytail; if its hooks or agents are used, add the original plugin as a separate component with codexSkills '[]'.
+
+A skill that is not in `archon.workflowSkills`, and a path inside a plugin folder such as `.claude/skills/hb-ponytail/`, keep the collision message without this route.
+
 ### Spend limits
 
 A workflow run can use millions of tokens, and a broken loop keeps spending until it ends. So every run stops at a spending limit, and a project stops starting new runs once a day's spending reaches its daily limit. A mistake then costs a known amount.
@@ -611,7 +633,7 @@ The defaults come from Archon's own record of the dev-harness runs, read on 2026
 - Before a run starts, `hb run` refuses any workflow once today's spend for this project reaches `dayUsd` or `dayTokens`. Today is the local calendar day on this machine. The count is per machine: it covers every Archon run of this project that started today on this machine, including runs still going and runs started from `hb ui` or the Archon command line, but not runs on other machines. New runs start again after local midnight.
 - `hb doctor` prints `spend today $<usd> of $<dayUsd>, <tokens> of <dayTokens> tokens, <n> runs`, or `spend unavailable: <reason>` when Archon or the active release cannot be read.
 
-**Raising a limit.** No flag or environment variable raises or skips a limit. Change it in `harness.json`, then run `hb build --bump patch` and `hb apply` (or `hb upgrade`). The limits are part of the release, so `hb apply` alone refuses the change with `already exists with different content; bump the version`. A release built before spend limits existed runs on the defaults.
+**Raising a limit.** No flag or environment variable raises or skips a limit. Change it in `harness.json`, then run `hb build --bump patch` and `hb apply` (or `hb upgrade`). The limits are part of the release, so an activated release refuses a same-version change with `already exists with different content; bump the version`; a release that was never activated is rebuilt at the same version by `hb apply`. A release built before spend limits existed runs on the defaults.
 
 **Known limits.**
 - A step that does not enforce its own cap finishes before hb can stop the run, so one such step can go past the run limit. These are every Codex step and every loop step. The one loop step today is harness-task's `implement`, which is bounded by its 3 iterations; the largest recorded used $9.33 and 25.7M tokens (962bc708).

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
+import { deliveryLines } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 
@@ -112,6 +113,25 @@ test('waits for host integration and returns the packet the acting delegate asse
   assert.equal(result.packet.authority.delegate, DELEGATION);
   assert.equal(result.packet.command, `hb task accept DH-1 --expect-version v --expect-verify ${VERIFY} --expect-integrated ${INTEGRATED} --channel "<your decision>" --as codex:worker`);
   assert.match(result.nextAction, /hb task accept DH-1/);
+});
+
+test('the packet names the verify the ledger counts, not a receipt it ignored', async () => {
+  const ignoredVerify = 'receipts/DH-1/verify/02.json';
+  const f = fixture({
+    history: [{ task: 'DH-1', type: 'verify', receipt: VERIFY }, { task: 'DH-1', type: 'verify', receipt: ignoredVerify }],
+    receipts: { [ignoredVerify]: { task: 'DH-1', type: 'verify', node: 'host', run: 'source-1', integration: 'main', integrated: INTEGRATED,
+      reviewedHead: 'r'.repeat(40), range: { base: 'b'.repeat(40), head: INTEGRATED }, checks: [{ name: 'later', exitCode: 1 }] } },
+  });
+  const task = f.deps.task;
+  f.deps.task = (...args) => {
+    const result = task(...args);
+    if (args[1][0] === 'status') result.ignored = [{ receipt: ignoredVerify, reason: 'recorded while paused' }];
+    return result;
+  };
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'acceptance-required');
+  assert.equal(result.packet.verify.receipt, VERIFY);
+  assert.ok(result.packet.command.includes(`--expect-verify ${VERIFY}`));
 });
 
 test('a coordinator without a current owner delegation gets a packet that stays for the owner', async () => {
@@ -414,4 +434,20 @@ test('missing Git identity refuses before a launch', async () => {
   const missing = fs.mkdtempSync(path.join(TEST_TMP, 'no-git-'));
   await assert.rejects(deliver(missing, 'DH-1', 'codex:worker', f.deps), /Git common directory/);
   assert.deepEqual(f.calls, []);
+});
+
+test('delivery launch lines keep only the named task, in journal order, past a partial line', () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'delivery-lines-'));
+  fs.mkdirSync(path.join(project, '.harness'));
+  const lines = [
+    { run: 'old', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-1' } },
+    { run: 'other', workflow: 'harness-task', deliveryLaunch: { task: 'DH-2', branch: 'hb/harness-task-2' } },
+    { run: 'groom', workflow: 'harness-groom' },
+    { run: 'manual', workflow: 'harness-task' },
+    { run: 'old', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-1' } },
+    { run: 'new', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-3' } },
+  ];
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${lines.map((l) => JSON.stringify(l)).join('\n')}\n{partial`);
+  assert.deepEqual(deliveryLines(project, 'DH-1').map((r) => r.run), ['old', 'new']);
+  assert.deepEqual(deliveryLines(project, 'DH-3'), []);
 });

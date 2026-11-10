@@ -141,13 +141,15 @@ export async function deliver(project, id, actor, {
       const globals = history('*');
       const show = state.show;
       const rows = h.history;
-      const verifies = rows.filter((r) => r.type === 'verify').map((r) => receipt(h.ledger, r));
+      // The packet names the verify the ledger itself counts: a receipt the derivation ignored is not evidence.
+      const ignored = new Set((state.status.ignored ?? []).map((r) => r.receipt));
+      const verifies = rows.filter((r) => r.type === 'verify' && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r));
       const verify = verifies.filter((v) => v.integrated === integration?.recorded?.candidate && (!integration?.run || v.run === integration.run)).at(-1) ?? verifies.at(-1) ?? null;
       if (!verify) throw new Error(`${id} is at ACCEPTANCE but its verify receipt cannot be read; run hb task status ${id} before deciding`);
-      const reviews = rows.filter((r) => r.type === 'review' || r.type === 'recheck').map((r) => receipt(h.ledger, r))
+      const reviews = rows.filter((r) => (r.type === 'review' || r.type === 'recheck') && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r))
         .filter((r) => r.type === 'review' || r.subject === 'code')
         .map((r) => ({ receipt: r.receipt, type: r.type, actor: r.actor?.id ?? null, at: r.at ?? null, base: r.base ?? null, head: r.head ?? null, findings: (r.findings ?? []).map((f) => ({ severity: f.severity ?? null, text: f.text ?? null })) }));
-      const delegations = [...rows, ...globals.history].filter((r) => r.type === 'delegation').map((r) => receipt(h.ledger, r));
+      const delegations = [...rows, ...globals.history].filter((r) => r.type === 'delegation' && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r));
       const owner = show.meta.owner ?? null;
       const delegation = delegations.filter((d) => d.role === 'owner' && d.delegate === actor && (d.scope === '*' || d.scope === id) && d.actor?.kind === 'human' && d.actor?.id === owner).at(-1) ?? null;
       const canDecide = !!owner && (actor === owner || !!delegation);

@@ -828,13 +828,21 @@ export function launchLine(project, match) {
 }
 
 // Every delivery launch line .harness/runs.jsonl holds for a task, oldest first: the run ids and branches a resumed
-// delivery may recognise without another launch.
+// delivery may recognise without another launch. A run recorded twice is one attempt, so a stop that writes the line
+// again cannot make a single attempt look ambiguous.
 export function deliveryLines(project, task) {
   const file = RUNS(project);
   const lines = exists(file) ? fs.readFileSync(file, 'utf8').split('\n') : [];
   const found = [];
+  const seen = new Set();
   for (const l of lines) {
-    try { const r = JSON.parse(l); if (r?.run && r.workflow === 'harness-task' && r.deliveryLaunch?.task === task) found.push(r); } catch { /* a blank or partial line */ }
+    try {
+      const r = JSON.parse(l);
+      if (r?.run && r.workflow === 'harness-task' && r.deliveryLaunch?.task === task && !seen.has(r.run)) {
+        seen.add(r.run);
+        found.push(r);
+      }
+    } catch { /* a blank or partial line */ }
   }
   return found;
 }

@@ -123,6 +123,62 @@ export function codeFilesAt(repo, head, text) {
 
 const namesPath = (text, p) => new RegExp(`(^|[^\\w./-])${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w./-])`).test(text);
 
+// The repository paths a finding names for an absence check. Only whole tokens inside backtick code spans or
+// Markdown link labels count, so prose and link destinations never become a claim; anything ambiguous is
+// refused rather than guessed. Strips a trailing :<line>.
+export function namedPaths(text) {
+  const paths = [];
+  const seen = new Set();
+  const scan = (region) => {
+    for (const token of region.split(/\s+/)) {
+      const p = repoPathToken(token);
+      if (p && !seen.has(p)) { seen.add(p); paths.push(p); }
+    }
+  };
+  for (const m of String(text ?? '').matchAll(/`([^`\n]+)`/g)) scan(m[1]);
+  for (const m of String(text ?? '').matchAll(/\[([^\]\n]+)\]\([^)\n]*\)/g)) scan(m[1]);
+  return paths;
+}
+
+function repoPathToken(token) {
+  const t = token.replace(/:\d+$/, '');
+  if (!t || t.includes('\\') || t.startsWith('/') || t.includes('://')) return null;
+  const parts = t.split('/');
+  if (parts.length < 2) return null;
+  if (parts.some((c) => !c || c === '.' || c === '..' || !/^[A-Za-z0-9._-]+$/.test(c))) return null;
+  // A dotted first component that reads as a host name is URL-like, not a repository directory.
+  if (/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(parts[0])) return null;
+  const base = parts.at(-1);
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0 || dot === base.length - 1) return null;
+  return t;
+}
+
+// Resolves a finding's reviewed head to its full commit object ID. A missing, malformed or unresolvable head
+// is a cause the caller falls back on, never evidence of absence.
+export function resolveCommit(repo, head) {
+  const h = typeof head === 'string' ? head.trim() : '';
+  if (!/^[0-9a-f]{7,64}$/i.test(h)) return { ok: false, cause: `reviewed head ${h || '(none)'} is not a commit id` };
+  const res = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${h}^{commit}`], { cwd: repo, encoding: 'utf8', windowsHide: true });
+  const commit = res.status === 0 ? res.stdout.trim() : '';
+  return commit ? { ok: true, commit } : { ok: false, cause: `reviewed head ${h} is not available` };
+}
+
+// Whether path is in the tree of commit. An empty listing is absence; a Git failure is a cause, so it is never
+// mistaken for absence.
+export function absentAt(repo, commit, file) {
+  const res = spawnSync('git', ['ls-tree', '-z', '--full-tree', commit, '--', file], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
+  if (res.status !== 0) return { ok: false, cause: `git ls-tree failed for ${file}` };
+  return { ok: true, absent: res.stdout === '' };
+}
+
+// The evidence artifact for a verified absent commit/path pair: its name is SHA-256 over the full commit ID, a
+// NUL byte and the exact path, so identical pairs share it and distinct pairs cannot collide.
+export function absenceArtifact(commit, file) {
+  const hash = createHash('sha256').update(`${commit}\0${file}`, 'utf8').digest('hex');
+  return { ref: `evidence/absence/${hash}.json`, text: `${JSON.stringify({ commit, path: file, absent: true })}\n` };
+}
+
 // The size that counts toward MAX_REQUEST_CHARS, without image data.
 export function requestSize(request) {
   const assets = request.assets ? Object.fromEntries(Object.keys(request.assets).map((k) => [k, {}])) : undefined;

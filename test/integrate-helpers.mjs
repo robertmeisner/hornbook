@@ -46,7 +46,7 @@ function dh2Batch(project) {
 // suffix: the integration.mergeMessageSuffix committed there; undefined leaves it out.
 // lines: DH-1 changes lines.txt instead of its own file, so a later change on main makes the merged patch differ.
 // batch: DH-1's batch has the DH-2 traits (dh2Batch), so the merged patch can match the reviewed one.
-function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, batch = false, suffix } = {}) {
+function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, batch = false, suffix, fastLane = false } = {}) {
   const p = setup(1);
   const { project } = p;
   fs.writeFileSync(path.join(project, 'harness.json'), `${JSON.stringify({ name: 'fixture', ...(allow && { integration: { allow, ...(suffix !== undefined && { mergeMessageSuffix: suffix }) } }) }, null, 2)}\n`);
@@ -74,6 +74,10 @@ process.exit(!fs.existsSync(${JSON.stringify(lines ? 'lines.txt' : 'src/dh-1/DH-
   git(project, 'add', '-f', 'harness.json', 'lines.txt', '.harness/ledger.json', '.harness/active.json', '.archon/workflows/harness');
   git(project, 'commit', '-qm', 'fixture release');
   git(project, 'push', '-q', 'origin', 'main');
+  if (fastLane) {
+    task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+    task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: COORD });
+  }
   makeReady(project, 'DH-1');
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   if (lines || batch) {

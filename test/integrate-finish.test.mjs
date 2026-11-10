@@ -220,7 +220,7 @@ test('a run still going is refused as run-active, retryably and without a verdic
 });
 
 test('an attested small documentation change integrates and waits for owner acceptance', async () => {
-  const p = fixture();
+  const p = fixture({ fastLane: true });
   useArchon(p);
   const project = p.project;
   git(project, 'checkout', '-q', 'work-DH-1');
@@ -232,8 +232,6 @@ test('an attested small documentation change integrates and waits for owner acce
   const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
   task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
   git(project, 'checkout', '-q', 'main');
-  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
-  task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: COORD });
   assert.equal(await refusal(integrate(p)), 'fast-lane-ineligible');
   const diff = task(project, ['fast-lane-diff', 'DH-1', '--json']);
   task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', diff.digest], { as: COORD });

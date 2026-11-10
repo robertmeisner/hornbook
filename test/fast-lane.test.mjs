@@ -79,10 +79,22 @@ test('diff evidence refuses unreadable, binary and over-limit changes', () => {
   assert.match(fastLaneDiff('repo', base, head, limits, () => { throw Error('bad'); }).reason, /read/);
 });
 
-test('diff attestation requires an authorized actor and the inspected exact digest', () => {
-  const { project } = fixtures.at('VERIFY');
+function selectedAtVerify() {
+  const p = fixtures.tasks(1);
+  const { project } = p;
   task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
   task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
+  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  const head = commitOnTaskBranch(project, 'DH-1', 'docs/change.md');
+  task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
+  const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
+  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
+  return p;
+}
+
+test('diff attestation requires an authorized actor and the inspected exact digest', () => {
+  const { project } = selectedAtVerify();
   const probe = task(project, ['fast-lane-diff', 'DH-1', '--json']);
   assert.match(probe.digest, /^[a-f0-9]{64}$/);
   assert.match(task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', probe.digest], { as: 'codex:w1', fail: true }), /coordinator|PO/);
@@ -94,9 +106,7 @@ test('diff attestation requires an authorized actor and the inspected exact dige
 });
 
 test('an authorized coordinator can return a selected task to the full route', () => {
-  const { project } = fixtures.at('VERIFY');
-  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
-  task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
+  const { project } = selectedAtVerify();
   assert.ok(task(project, ['show', 'DH-1', '--json']).derived.fastLane);
   task(project, ['fast-lane', 'DH-1', '--full'], { as: 'claude:coord' });
   const status = task(project, ['show', 'DH-1', '--json']).derived;
@@ -146,4 +156,11 @@ test('a small change moves through the selected lane to explicit owner acceptanc
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
   task(project, ['accept', 'DH-1', '--channel', 'accepted'], { as: 'human:robert' });
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'DONE');
+});
+
+test('the coordinator cannot select the fast lane after a claim or reviewed source', () => {
+  for (const p of [fixtures.claimed(), fixtures.at('VERIFY')]) {
+    task(p.project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+    assert.match(task(p.project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord', fail: true }), /before.*claimed/);
+  }
 });

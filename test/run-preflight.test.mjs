@@ -1,6 +1,6 @@
 // The run preflight: actor, claim and task-branch release are checked before any Archon process starts.
 import assert from 'node:assert/strict';
-import { execFileSync, execSync } from 'node:child_process';
+import { execFileSync, execSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,12 +8,12 @@ import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkTaskBranch, preflightRun, runChildEnv, runWorkflow } from '../src/archon.mjs';
+import { checkTaskBranch, preflightRun, prepareRun, runChildEnv, runWorkflow } from '../src/archon.mjs';
 import { snapshot } from './backlog-helpers.mjs';
 
 // An id no real task uses, because the merge route's temporary folder is named after it. The pid and the random part
 // keep two runs of this file apart, so their folders never meet even if the redirect below were removed.
-const ID = `T-90417-${process.pid}-${randomBytes(4).toString('hex')}`;
+const ID = `T-${process.pid}${randomBytes(4).readUInt32BE()}`;
 const BRANCH = `hb/task/${ID}`;
 const ACTOR = 'claude:tester';
 // Two suites on one machine would otherwise share os.tmpdir()/hb-fix-<ID>, and one run's cleanup can delete
@@ -294,6 +294,45 @@ test('runWorkflow refuses before any Archon call', async () => {
 });
 
 test('the task id is unique to this process, so its temporary folder cannot collide', () => {
-  assert.match(ID, new RegExp(`^T-90417-${process.pid}-[0-9a-f]{8}$`));
+  assert.match(ID, new RegExp(`^T-${process.pid}[0-9]{1,10}$`));
   assert.equal(TMP, path.join(os.tmpdir(), `hb-fix-${ID}`));
+});
+
+test('prepared task message retains notes and findings through the real provenance gate', () => {
+  const { project } = setup();
+  git(project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
+  const stubFile = path.join(project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(stubFile, 'utf8'));
+  stub.show.derived.repairs = [{ receipt: 'review.json', finding: 'F1', severity: 'blocker', head: 'a'.repeat(40), text: 'Repair this finding' }];
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const shared = path.join(project, '.archon/workflows/harness/.shared');
+  const workflowDir = path.join(project, '.archon/workflows/harness/harness-task');
+  const out = path.join(project, 'artifacts');
+  fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(workflowDir, { recursive: true }); fs.mkdirSync(out);
+  fs.writeFileSync(path.join(shared, 'identity.json'), JSON.stringify({ release: 'rel-B' }));
+  fs.writeFileSync(path.join(workflowDir, 'harness-task.yaml'), 'workflow');
+  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  process.env.HB_HOME = home; process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  let prep;
+  try { prep = prepareRun(project, 'harness-task', 'caller note', { task: ID, actor: ACTOR }); }
+  finally { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  const gate = fileURLToPath(new URL('../components/workflows/.shared/gate.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [gate, 'provenance', out, 'run-1', 'harness-task', prep.message], { cwd: project, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const notes = JSON.parse(fs.readFileSync(path.join(out, 'run-input.json')));
+  assert.equal(notes[0], 'caller note');
+  assert.match(notes[1], /Repair this finding/);
+  assert.ok(prep.message.length <= 24000);
+});
+
+test('correlation is included in the command line length guard', () => {
+  const { project } = setup();
+  git(project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
+  const baseline = preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR });
+  const note = 'n'.repeat(Math.floor((23980 - baseline.message.length) / 4) * 3);
+  assert.ok(preflightRun(project, 'harness-task', note, { task: ID, actor: ACTOR }).message.length <= 24000);
+  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  process.env.HB_HOME = home; process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  try { assert.throws(() => prepareRun(project, 'harness-task', note, { task: ID, actor: ACTOR }), /24000-character/); }
+  finally { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 });

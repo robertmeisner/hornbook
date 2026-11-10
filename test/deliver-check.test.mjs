@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 import { hashFile } from '../src/util.mjs';
@@ -54,7 +55,7 @@ function project() {
   }
   const fixture = path.join(root, 'detail.json');
   const shim = path.join(root, 'archon-shim.cjs');
-  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } process.stdout.write(require('fs').readFileSync(${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
+  fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) { if (require('path').basename(process.argv[1] ?? '') === 'project') { process.stdout.write('{"projects":[]}'); process.exit(0); } const fs = require('fs'); const listing = ${JSON.stringify(path.join(root, 'source-runs.json'))}; process.stdout.write(fs.readFileSync(process.argv.includes('runs') && fs.existsSync(listing) ? listing : ${JSON.stringify(fixture)}, 'utf8')); process.exit(0); }`);
   const env = { ...process.env, HB_HOME: home, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
   let proof;
   const hb = (...args) => {
@@ -101,7 +102,7 @@ function project() {
     const { ledger, history } = task(p, ['history', '--json']);
     return history.map((h) => JSON.parse(git(p, 'show', `${ledger}:${h.receipt}`))).filter((r) => r.run === run);
   };
-  return { p, hb, runCase, origin, receipts };
+  return { p, root, fixture, hb, runCase, origin, receipts };
 }
 
 const short = (s) => s.slice(0, 12);
@@ -207,4 +208,41 @@ describe('hb run delivers a passing harness-task run to its task branch', () => 
       }
     }
   });
+});
+
+test('hb run --check binds only a corroborated interrupted source intent', () => {
+  const { p, root, fixture, hb, runCase, origin } = project();
+  const initial = origin();
+  const { run, head } = runCase();
+  const show = task(p, ['show', 'DH-1', '--json']);
+  const status = task(p, ['status', 'DH-1', '--json']);
+  const detail = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+  const art = path.join(root, 'arch/artifacts/runs', run);
+  const provenanceFile = path.join(art, 'provenance.json');
+  const provenance = JSON.parse(fs.readFileSync(provenanceFile, 'utf8'));
+  const version = show.version;
+  const message = `Backlog task DH-1 (version ${version.slice(0, 12)}): Task\nHost launch branch: ${provenance.branch}`;
+  const intent = { task: 'DH-1', branch: provenance.branch, actor: 'codex:w1', version,
+    baseline: detail.checkout_baseline.commit, claimBaseline: status.claim.baseline, release: 'test',
+    messageHash: createHash('sha256').update(message).digest('hex') };
+  detail.user_message = message;
+  fs.writeFileSync(fixture, JSON.stringify(detail));
+  Object.assign(provenance, { run, workflow: 'harness-task', task: message, claimBaseline: status.claim.baseline,
+    criteriaSnapshot: { id: 'DH-1', version: version.slice(0, 12) } });
+  fs.writeFileSync(provenanceFile, JSON.stringify(provenance));
+  fs.writeFileSync(path.join(art, 'task-context.json'), JSON.stringify({ id: 'DH-1', version, derived: { version } }));
+  const journal = path.join(p, '.harness/runs.jsonl');
+  fs.writeFileSync(journal, JSON.stringify({ workflow: 'harness-task', deliveryLaunch: intent }) + '\n');
+  const inventory = path.join(root, 'source-runs.json');
+  const row = { id: run, workflow_name: 'harness-task', user_message: message };
+  fs.writeFileSync(inventory, JSON.stringify({ total: 1, runs: [{ ...row, user_message: 'different' }] }));
+  const refused = hb('--check', run, '--as', 'codex:w1');
+  assert.equal(refused.out.recorded.delivery.outcome, 'refused', refused.stderr);
+  assert.equal(origin(), initial);
+  assert.ok(!fs.readFileSync(journal, 'utf8').split('\n').some((l) => l && JSON.parse(l).deliveryLaunch && JSON.parse(l).run));
+  fs.writeFileSync(inventory, JSON.stringify({ total: 1, runs: [row] }));
+  const checked = hb('--check', run, '--as', 'codex:w1');
+  assert.equal(checked.out.recorded.delivery.outcome, 'pushed', checked.stderr);
+  assert.equal(origin(), head);
+  assert.ok(fs.readFileSync(journal, 'utf8').split('\n').some((l) => l && JSON.parse(l).deliveryLaunch && JSON.parse(l).run === run));
 });

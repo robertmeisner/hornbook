@@ -293,6 +293,17 @@ export function verifyRun(project, runId, workflow, { surfaces = true } = {}) {
 
 const RUNS = (project) => path.join(project, '.harness/runs.jsonl');
 export const appendRunsLine = (project, line) => fs.appendFileSync(RUNS(project), `${JSON.stringify(line)}\n`);
+// Intent and identity must survive a crash in the order in which they were observed.
+export function writeDeliveryLine(project, line) {
+  const fd = fs.openSync(RUNS(project), 'a+');
+  try {
+    const size = fs.fstatSync(fd).size;
+    const last = Buffer.alloc(1);
+    if (size) fs.readSync(fd, last, 0, 1, size - 1);
+    fs.writeSync(fd, `${size && last[0] !== 10 ? '\n' : ''}${JSON.stringify(line)}\n`);
+    fs.fsyncSync(fd);
+  } finally { fs.closeSync(fd); }
+}
 
 // The last stop reason .harness/runs.jsonl holds for a run, so hb run --check decides as hb run did.
 function recordedStop(project, runId) {
@@ -464,7 +475,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor 
     throw new Error('a run started without --task cannot begin "Backlog task": hb sets that prefix for a --task run, whose task is the one it delivers; start it with --task <ID> --as <host>:<name>, or reword the message');
   }
   let base = git(project, 'branch', '--show-current').stdout.trim();
-  let integration;
+  let integration, sourceFacts;
   const originalMessage = message ?? '';
   if (task && workflow === 'harness-task') {
     const show = taskScript(project, ['show', task, '--json']);
@@ -473,6 +484,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor 
     if (!status?.claim || status.claim.actor.id !== actor) throw refused(`${task} must be claimed by ${actor} before a run (claim: ${status?.claim?.actor.id ?? 'none'})`, 'claim-missing');
     if (status.version !== show.version || !status.gates?.some((g) => g.into === 'IMPLEMENTING' && g.ok)) throw refused(`${task} claim is not authorized for the current task version`, 'claim-version');
     integration = show.meta.integration || 'main';
+    sourceFacts = { version: show.version, claimBaseline: status.claim.baseline ?? null };
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
     if (fetchBranch(project, integration).missing) throw new Error(`origin has no ${integration}; push that branch or correct the task's integration field, then run again`);
     if (!noWorktree) checkTaskBranch(project, task, { integration, actor });
@@ -488,7 +500,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor 
   // The message is one command-line argument; Windows caps a command line near 32K characters.
   const length = (message ?? '').length;
   if (length > 24000) throw refused(`the run message is ${length} characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it`, 'message-too-long');
-  return { message, base, integration };
+  return { message, base, integration, sourceFacts };
 }
 
 // The line every preflight refusal ends with: where a session reads the state that explains the refusal.
@@ -558,11 +570,25 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   const gitConfig = harnessGitConfig(process.env);
   // Archon requires an origin base; the pinned local base is the cut point.
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
-    : noWorktree ? ['--no-worktree'] : ['--branch', branch ?? branchName(workflow), '--base', pre.base];
+    : noWorktree ? ['--no-worktree'] : ['--branch', branch ?? (workflow === 'harness-task' && task ? `${branchName(workflow)}${randomBytes(8).readBigUInt64BE()}` : branchName(workflow)), '--base', pre.base];
   const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
-  return { message: pre.message, integration: pre.integration, launch, bin, plain, env: runChildEnv(env, origin, pre.integration), gitConfig,
-    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project),
-    deliveryLaunch: workflow === 'harness-task' && task && !branch && !noWorktree ? { task, branch: where[1] } : null };
+  let deliveryLaunch = workflow === 'harness-task' && task && !branch && !noWorktree ? { task, branch: where[1] } : null;
+  // Keep Run input followed by Claim baseline as the terminal suffix parsed by the provenance gate.
+  const launchMessage = deliveryLaunch ? pre.message.replace('\nRun input:', `\nHost launch branch: ${deliveryLaunch.branch}\nRun input:`) : pre.message;
+  if (launchMessage.length > 24000) throw refused(`the run message is ${launchMessage.length} characters, over the 24000-character command-line limit`, 'message-too-long');
+  if (deliveryLaunch) {
+    const resolved = git(project, 'rev-parse', '--verify', `refs/remotes/origin/${pre.base}^{commit}`);
+    const baseline = resolved.ok ? resolved.stdout.trim() : null;
+    deliveryLaunch = { ...deliveryLaunch, actor, version: pre.sourceFacts?.version ?? null,
+      claimBaseline: pre.sourceFacts?.claimBaseline ?? null, baseline, release: readActive(project).release ?? null,
+      messageHash: createHash('sha256').update(launchMessage).digest('hex') };
+  }
+  const prep = { message: launchMessage, integration: pre.integration, launch, bin, plain, env: runChildEnv(env, origin, pre.integration), gitConfig,
+    limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch };
+  // Both foreground and detached launchers use this preparation. Persist before
+  // either can start a supervisor or Archon.
+  if (deliveryLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });
+  return prep;
   } catch (error) {
     if (launch) settleFailedLaunch(project, { ...launch, started: false }, workflow, error);
     throw error;
@@ -609,7 +635,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         carry[name] = text.slice(-120);
         if (!runId && (runId = text.match(RUN_ID)?.[1] ?? null)) {
           if (launch) { try { bindLaunch(project, launch, runId); } catch (e) { bindingError = e; } }
-          if (prep.deliveryLaunch) appendRunsLine(project, { run: runId, workflow, deliveryLaunch: prep.deliveryLaunch });
+          if (prep.deliveryLaunch) writeDeliveryLine(project, { run: runId, workflow, deliveryLaunch: prep.deliveryLaunch });
           console.error(`hb: run ${runId} started`);
         }
         for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
@@ -631,7 +657,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         ended ??= endTree(child).then(() => {
           if (stop) {
             stop.id = runId ?? own();
-            if (!runId && stop.id && prep.deliveryLaunch) appendRunsLine(project, { run: stop.id, workflow, deliveryLaunch: prep.deliveryLaunch });
+            if (!runId && stop.id && prep.deliveryLaunch) writeDeliveryLine(project, { run: stop.id, workflow, deliveryLaunch: prep.deliveryLaunch });
             if (stop.id) stop.status = cancel(stop.id);
           } else if (limited) cancelStopped();
           finish();
@@ -683,9 +709,9 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
     if (launch) cancelLaunch(project, launch, stop.id);
     return { run: stop.id, status: stop.status, verdict: 'cancelled', signal, exitCode: 128 + os.constants.signals[signal], problems: [], recorded: null, message: stopMessage(stop, bin, log) };
   }
-  const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!launch || String(r.user_message ?? '').trim() === message));
+  const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!(launch || prep.deliveryLaunch) || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
-  if (!runId && id && prep.deliveryLaunch) appendRunsLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch });
+  if (!runId && id && prep.deliveryLaunch) writeDeliveryLine(project, { run: id, workflow, deliveryLaunch: prep.deliveryLaunch });
   if (launch) settleLaunch(project, launch, id, candidates.length);
   if (!id) throw new Error(`cannot tell which run this was (${candidates.length} new runs); see ${log}`);
   await settle(project, id);
@@ -825,6 +851,67 @@ export function launchLine(project, match) {
     try { const r = JSON.parse(l); if (r?.launch && match(r)) found = r; } catch { /* a blank or partial line */ }
   }
   return found;
+}
+
+// Every delivery launch line .harness/runs.jsonl holds for a task, oldest first: the run ids and branches a resumed
+// delivery may recognise without another launch. A run recorded twice is one attempt, so a stop that writes the line
+// again cannot make a single attempt look ambiguous.
+export function deliveryLines(project, task) {
+  const file = RUNS(project);
+  const lines = exists(file) ? fs.readFileSync(file, 'utf8').split('\n') : [];
+  const found = [];
+  const seen = new Set();
+  const intents = new Map();
+  for (const l of lines) {
+    try {
+      const r = JSON.parse(l);
+      if (r.workflow !== 'harness-task' || r.deliveryLaunch?.task !== task) continue;
+      const branch = r.deliveryLaunch.branch;
+      if (!r.run) intents.set(branch, r);
+      else {
+        intents.delete(branch);
+        if (!seen.has(r.run)) { seen.add(r.run); found.push(r); }
+      }
+    } catch { /* a blank or partial line */ }
+  }
+  return [...found, ...intents.values()];
+}
+
+// Recover an interrupted source launch only from a single durable intent and independent
+// backend and run-artifact evidence. A missing or ambiguous fact leaves the intent pending.
+export function recoverSourceIntent(project, record, actor, message, status, list = (limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)])) {
+  try {
+    if (record.workflow !== 'harness-task' || typeof message !== 'string') return false;
+    const p = record.provenance;
+    const context = readJson(path.join(record.artifacts, 'task-context.json'), null);
+    const lines = fs.readFileSync(RUNS(project), 'utf8').split('\n').flatMap((line) => {
+      try { return [JSON.parse(line)]; } catch { return []; }
+    });
+    const possible = lines.filter((r) => !r.run && r.workflow === 'harness-task' && r.deliveryLaunch?.branch === p?.branch);
+    if (possible.length !== 1) return false;
+    const d = possible[0].deliveryLaunch;
+    if (lines.some((r) => r.run && r.deliveryLaunch?.branch === d.branch)) return false;
+    if (!/^[0-9a-f]{64}$/.test(d.version ?? '') || !/^[0-9a-f]{40,64}$/.test(d.baseline ?? '') ||
+        !/^[0-9a-f]{40,64}$/.test(d.claimBaseline ?? '') || !d.release || d.actor !== actor ||
+        d.messageHash !== createHash('sha256').update(message).digest('hex')) return false;
+    if (p.run !== record.run || p.workflow !== 'harness-task' || p.task !== message || p.branch !== d.branch ||
+        p.release !== d.release || p.baseline !== d.baseline || record.baseline !== d.baseline ||
+        p.claimBaseline !== d.claimBaseline || p.criteriaSnapshot?.id !== d.task || p.criteriaSnapshot?.version !== d.version.slice(0, 12) ||
+        context?.id !== d.task || context.version !== d.version || context.derived?.version !== d.version ||
+        status.version !== d.version || status.claim?.actor?.id !== actor || status.claim?.baseline !== d.claimBaseline) return false;
+    let all;
+    for (let limit = 1000; limit <= 100000; limit *= 10) {
+      const result = list(limit);
+      if (!Array.isArray(result?.runs) || result.scopeFallback === true || !Number.isInteger(result.total) || result.total < result.runs.length) return false;
+      if (result.total === result.runs.length) { all = result.runs; break; }
+      if (result.runs.length < limit) return false;
+    }
+    if (!all) return false;
+    const matches = all.filter((r) => r.workflow_name === 'harness-task' && r.user_message === message);
+    if (matches.length !== 1 || matches[0].id !== record.run) return false;
+    writeDeliveryLine(project, { run: record.run, workflow: 'harness-task', deliveryLaunch: d });
+    return true;
+  } catch { return false; }
 }
 
 export const SUPERVISED_FRESH_MS = 90000;
@@ -1401,6 +1488,9 @@ function recordRun(project, record, actor, trustedId, message) {
     let proof = null;
     for (const line of (exists(RUNS(project)) ? fs.readFileSync(RUNS(project), 'utf8').split('\n') : [])) {
       try { const row = JSON.parse(line); if (row.run === record.run && row.workflow === 'harness-task' && row.deliveryLaunch) proof = row.deliveryLaunch; } catch { /* partial journal line */ }
+    }
+    if (!proof && recoverSourceIntent(project, record, actor, message, status)) {
+      proof = deliveryLines(project, trustedId).find((r) => r.run === record.run)?.deliveryLaunch ?? null;
     }
     let cause = !runBranch ? 'provenance names no run branch' : !proof || proof.task !== trustedId || proof.branch !== runBranch || !/^hb\/harness-task-\d+$/.test(runBranch) ? 'missing or mismatched host launch proof' : null;
     const resolved = cause ? null : git(project, 'rev-parse', '--verify', `refs/heads/${runBranch}^{commit}`);

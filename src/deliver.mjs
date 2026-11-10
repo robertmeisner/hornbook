@@ -1,10 +1,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { ACTIVE, archonJson, runWorkflow, taskScript } from './archon.mjs';
-import { journals, REFUSALS } from './integrate.mjs';
+import { ACTIVE, archonJson, deliveryLines, runWorkflow, taskScript, waitRun } from './archon.mjs';
+import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
+import { readActive } from './project.mjs';
+import { git } from './util.mjs';
 
-export async function deliver(project, id, actor, { task = taskScript, runs = archonJson, launch = runWorkflow, readJournals = journals } = {}) {
+const receiptAt = (project, ledger, file) => {
+  const res = git(project, 'show', `${ledger}:${file}`);
+  if (!res.ok) throw new Error(`cannot read receipt ${file}`);
+  return JSON.parse(res.stdout);
+};
+
+// One task through the real workflows: implement and review, integrate and verify, then either resume a known attempt of
+// this delivery or start the next one. It never repeats an unrecorded attempt, guesses an identity, or decides acceptance.
+export async function deliver(project, id, actor, {
+  task = taskScript, runs = archonJson, launch = runWorkflow, readJournals = journals,
+  resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines,
+} = {}) {
   if (!id || !/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('deliver needs a task id and --as <host>:<name>');
   const common = commonDir(project);
   if (!common) throw new Error('cannot identify the project Git common directory; nothing launched');
@@ -24,14 +37,57 @@ export async function deliver(project, id, actor, { task = taskScript, runs = ar
       return { show, status };
     };
     const stop = (reason, state, extra = {}) => ({ outcome: 'blocked', task: id, reason, status: state.status, ...extra });
-    const pending = () => {
-      const open = readJournals(project).filter(({ j }) => j.task === id && j.phase !== 'done' && !(j.phase === 'refused' && REFUSALS[j.refusal?.code] === 'final'));
-      if (open.length) return `unfinished integration: ${open.map(({ j }) => j.run ?? j.launch).join(', ')}; inspect its journal and use the existing recovery commands`;
-      const listing = runs(project, ['workflow', 'runs', '--limit', '1000']);
-      if (!Array.isArray(listing.runs)) throw new Error('cannot read live Archon runs; nothing launched');
-      const active = listing.runs.filter((r) => [...ACTIVE, 'paused'].includes(r.status) && ((r.workflow_name === 'harness-task' && String(r.user_message ?? '').startsWith(`Backlog task ${id} `)) || (r.workflow_name === 'harness-integrate' && String(r.user_message ?? '').split(' ')[0] === id)));
-      return active.length ? `unfinished run: ${active.map((r) => r.id).join(', ')}; inspect and wait or recover it before another launch` : null;
+    const listing = () => {
+      for (let limit = 1000; limit <= 100000; limit *= 10) {
+        const res = runs(project, ['workflow', 'runs', '--limit', String(limit)]);
+        if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length)
+          throw new Error('cannot establish complete Archon run inventory; nothing launched');
+        if (res.runs.length === res.total) return res.runs;
+        if (res.runs.length < limit) break;
+      }
+      throw new Error('incomplete Archon run inventory; nothing launched');
     };
+    const history = (of = id) => {
+      const res = task(project, ['history', '--task', of, '--json']);
+      if (!Array.isArray(res?.history) || !res.ledger) throw new Error(`cannot read the history of ${of}; nothing launched`);
+      return res;
+    };
+    const receipt = (ledger, row) => {
+      const value = readReceipt(project, ledger, row.receipt);
+      if (!value || typeof value !== 'object') throw new Error(`cannot read receipt ${row.receipt}; inspect the ledger before another launch`);
+      return { ...value, receipt: row.receipt };
+    };
+    const live = (workflow, message) => listing().filter((r) => [...ACTIVE, 'paused'].includes(r.status) && r.workflow_name === workflow && message(String(r.user_message ?? '')));
+    // A resumed attempt reports a refusal instead of throwing, so delivery can name the exact recovery.
+    const resumeRun = async (runId, what) => {
+      try {
+        return await resume(project, runId, actor);
+      } catch (e) {
+        return { run: runId, verdict: 'unavailable', message: `${what} ${runId} cannot be resumed: ${e.message}` };
+      }
+    };
+    const openIntegrations = () => readJournals(project).filter(({ j }) => j.task === id && j.phase !== 'done' && !(j.phase === 'refused' && REFUSALS[j.refusal?.code] === 'final'));
+    // A terminal Archon run without a host launch proof or ledger receipt cannot be attributed safely.
+    // It may have completed after its launcher died before recording the run id; never launch a duplicate.
+    const sourceAttempt = () => {
+      const matching = listing().filter((r) => r.workflow_name === 'harness-task'
+        && String(r.user_message ?? '').startsWith(`Backlog task ${id} `));
+      const h = history();
+      const proofs = deliveryRuns(project, id);
+      const pending = proofs.filter((r) => !r.run);
+      if (pending.length) return { unknown: pending.map((r) => `unbound launch ${r.deliveryLaunch?.branch ?? '(unknown branch)'}`) };
+      const proven = new Set(proofs.map((r) => r.run));
+      const entries = [...new Map(h.history.filter((r) => r.type === 'run').map((r) => receipt(h.ledger, r)).map((r) => [r.run, r])).values()];
+      // A receipt is only a resolution if the host proof exists and delivery did not refuse it.
+      const recorded = new Set(entries.filter((r) => proven.has(r.run) && ['pushed', 'unchanged'].includes(r.delivery?.outcome)).map((r) => r.run));
+      const unresolved = entries.filter((r) => r.run && !recorded.has(r.run)).map((r) => r.run);
+      const unknown = [...new Set([...unresolved, ...matching.filter((r) => !proven.has(r.id)).map((r) => r.id ?? '(unknown run id)')])];
+      if (unknown.length) return { unknown: [...new Set([...unknown, ...proofs.filter((r) => !recorded.has(r.run)).map((r) => r.run)])] };
+      const candidates = [...new Set(proofs.filter((r) => !recorded.has(r.run)).map((r) => r.run))];
+      if (candidates.length > 1) return { ambiguous: candidates };
+      return candidates.length ? { run: candidates[0] } : null;
+    };
+
     let state = read();
     if (state.status.condition === 'PAUSED') return stop('task is paused', state);
     if (state.status.children?.length) return stop('parent task: deliver its children separately', state);
@@ -39,23 +95,102 @@ export async function deliver(project, id, actor, { task = taskScript, runs = ar
     if (actor === 'pool:agents' || ![state.show.meta.coordinator, state.show.meta.po].includes(actor)) return stop('actor is not the task coordinator or PO', state);
     if (!['IMPLEMENTING', 'VERIFY'].includes(state.status.stage)) return stop('task needs a different action before delivery', state);
     if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop('material findings need coordinator adjudication', state);
+    // An integration journal belongs to the batch the reviewed head came from; until it is finished or refused for good,
+    // no source run starts beside it.
+    const early = state.status.stage === 'IMPLEMENTING' ? openIntegrations() : [];
+    if (early.length) return stop(`unfinished integration: ${early.map(({ j }) => j.run ?? j.launch).join(', ')}; inspect its journal and use the existing recovery commands`, state);
     let source = null;
     if (state.status.stage === 'IMPLEMENTING') {
-      const busy = pending();
-      if (busy) return stop(busy, state);
-      source = await launch(project, 'harness-task', '', { task: id, actor });
+      const attempt = sourceAttempt();
+      if (attempt?.unknown) return stop(`unresolved source attempt ${attempt.unknown.join(', ')}; inspect .harness/runs.jsonl, .harness/last-run-*.log and hb ui for the actual run. If an actual run ID is found, run hb run --check <actual-run-id> --as ${actor}; mismatched or missing evidence remains blocked. If no run ID can be established, keep the task paused and ask the coordinator to inspect the original host and Archon records before any retry`, state, { runs: attempt.unknown });
+      if (attempt?.ambiguous) return stop(`more than one source run could belong to ${id}: ${attempt.ambiguous.join(', ')}; finish each with hb run --check <run-id> --as ${actor}, then run hb deliver ${id} again`, state, { runs: attempt.ambiguous });
+      if (attempt) source = await resumeRun(attempt.run, 'source run');
+      else source = await launch(project, 'harness-task', '', { task: id, actor });
       state = read();
-      if (source.verdict !== 'passed' || !['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) || state.status.stage !== 'VERIFY') return stop('source run did not produce a reviewed task ready for integration', state, { source });
+      if (source.verdict !== 'passed' || !['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) || state.status.stage !== 'VERIFY') {
+        const why = source.verdict === 'running'
+          ? `source run ${source.run} is still ${source.status}; finish it with hb run --wait ${source.run} --as ${actor}`
+          : attempt
+            ? `resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}; read its evidence, fix the cause, then run hb deliver ${id} again`
+            : 'source run did not produce a reviewed task ready for integration';
+        return stop(why, state, { source });
+      }
     }
     if (state.status.condition === 'PAUSED') return stop('task is paused', state, { source });
     if (state.status.claim?.actor?.id !== actor || ![state.show.meta.coordinator, state.show.meta.po].includes(actor)) return stop('claim or integration authority changed', state, { source });
     if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop('material findings need coordinator adjudication', state, { source });
-    const busy = pending();
-    if (busy) return stop(busy, state, { source });
-    const integration = await launch(project, 'harness-integrate', '', { task: id, actor });
-    state = read();
-    if (integration.verdict !== 'passed' || integration.recorded?.status !== 'ACCEPTANCE' || state.status.stage !== 'ACCEPTANCE') return stop('host integration did not reach acceptance', state, { source, integration });
-    return { outcome: 'acceptance-required', task: id, source, integration, status: state.status, taskDetails: state.show, nextAction: `The owner or an existing authorized delegate assesses the integrated result and records the decision with hb task accept ${id} or reject.` };
+    let integration = null;
+    const open = openIntegrations();
+    if (open.length > 1) return stop(`more than one unfinished integration for ${id}: ${open.map(({ j }) => j.run ?? j.launch).join(', ')}; read each journal under .harness/integration/ and finish one with hb run --check <run-id> --as ${actor}`, state, { source });
+    if (open.length === 1) {
+      let { j } = open[0];
+      if (!j.run) {
+        let recovered;
+        try {
+          recovered = recover(project, j.launch, actor, () => ({ runs: listing() }));
+        } catch (e) {
+          return stop(`cannot bind the launch of ${id}: ${e.message}; inspect .harness/integration/${j.launch}.json, then run hb run --recover-launch ${j.launch} --as ${actor}`, state, { source });
+        }
+        j = { ...j, run: recovered.run };
+      }
+      integration = await resumeRun(j.run, 'integration');
+      state = read();
+      if (integration.verdict !== 'passed' || integration.recorded?.status !== 'ACCEPTANCE' || state.status.stage !== 'ACCEPTANCE') {
+        const why = integration.verdict === 'running'
+          ? `integration ${j.run} is still ${integration.status}; finish it with hb run --wait ${j.run} --as ${actor}`
+          : `integration ${j.run} did not reach acceptance${integration.message ? `: ${integration.message}` : ''}; read its journal and evidence under .harness/integration/ and use the recovery it names`;
+        return stop(why, state, { source, integration });
+      }
+    } else {
+      const active = live('harness-integrate', (m) => m.split(' ')[0] === id);
+      if (active.length) return stop(`integration run ${active.map((r) => r.id).join(', ')} is running without a readable journal; finish it with hb run --check <run-id> --as ${actor} before another launch`, state, { source });
+      integration = await launch(project, 'harness-integrate', '', { task: id, actor });
+      state = read();
+      if (integration.verdict !== 'passed' || integration.recorded?.status !== 'ACCEPTANCE' || state.status.stage !== 'ACCEPTANCE') return stop('host integration did not reach acceptance', state, { source, integration });
+    }
+
+    // The concrete packet the acting owner or delegate assesses. It names the evidence a bound decision must match.
+    const packet = () => {
+      const h = history();
+      const globals = history('*');
+      const show = state.show;
+      const rows = h.history;
+      // The packet names the verify the ledger itself counts: a receipt the derivation ignored is not evidence.
+      const ignored = new Set((state.status.ignored ?? []).map((r) => r.receipt));
+      const verifies = rows.filter((r) => r.type === 'verify' && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r));
+      const verify = verifies.filter((v) => v.integrated === integration?.recorded?.candidate && (!integration?.run || v.run === integration.run)).at(-1) ?? verifies.at(-1) ?? null;
+      if (!verify) throw new Error(`${id} is at ACCEPTANCE but its verify receipt cannot be read; run hb task status ${id} before deciding`);
+      const reviews = rows.filter((r) => (r.type === 'review' || r.type === 'recheck') && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r))
+        .filter((r) => r.type === 'review' || r.subject === 'code')
+        .map((r) => ({ receipt: r.receipt, type: r.type, actor: r.actor?.id ?? null, at: r.at ?? null, base: r.base ?? null, head: r.head ?? null, findings: (r.findings ?? []).map((f) => ({ severity: f.severity ?? null, text: f.text ?? null })) }));
+      const delegations = [...rows, ...globals.history].filter((r) => r.type === 'delegation' && !ignored.has(r.receipt)).map((r) => receipt(h.ledger, r));
+      const owner = show.meta.owner ?? null;
+      const delegation = delegations.filter((d) => d.role === 'owner' && d.delegate === actor && (d.scope === '*' || d.scope === id) && d.actor?.kind === 'human' && d.actor?.id === owner).at(-1) ?? null;
+      const canDecide = !!owner && (actor === owner || !!delegation);
+      const version = show.version;
+      const command = `hb task accept ${id} --expect-version ${version} --expect-verify ${verify.receipt} --expect-integrated ${verify.integrated} --channel "<your decision>" --as ${actor}`;
+      return {
+        task: { id, title: show.meta.title ?? null, version, stage: state.status.stage, owner },
+        release: (() => { try { return readActive(project).release ?? null; } catch { return null; } })(),
+        reviewedHead: verify.reviewedHead ?? null,
+        integration: { branch: verify.integration ?? null, integrated: verify.integrated ?? null, range: verify.range ?? null },
+        verify: { receipt: verify.receipt, run: verify.run ?? null, checks: (verify.checks ?? []).map((c) => ({ name: c.name ?? null, exitCode: c.exitCode ?? null })) },
+        reviews,
+        findings: { task: state.status.open?.task ?? [], code: state.status.open?.code ?? [] },
+        criteria: show.sections?.acceptance ?? '',
+        authority: { owner, delegate: delegation ? delegation.receipt : null, canDecide },
+        limitations: [
+          `the decision binds task version ${version} and verify receipt ${verify.receipt} at ${verify.integrated ?? 'the integrated head'}; a later verify or task version needs a new decision`,
+          ...(canDecide ? [] : [`${actor} is not the owner (${owner ?? 'unset'}) or a current owner delegate, so the decision stays with the owner`]),
+        ],
+        command: canDecide ? command : null,
+        nextAction: canDecide
+          ? `Read the packet, assess the integrated result yourself, then record your own bound decision with: ${command}`
+          : `${actor} cannot decide ${id}; the owner (${owner ?? 'unset'}) or a delegate it recorded must assess the packet and record the decision.`,
+      };
+    };
+    const result = packet();
+    return { outcome: 'acceptance-required', task: id, source, integration, status: state.status, taskDetails: state.show, packet: result, nextAction: result.nextAction };
   } finally {
     fs.unlinkSync(lock);
   }

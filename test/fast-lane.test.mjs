@@ -22,3 +22,14 @@ test('a person can configure the lane and invalid limits are refused', () => {
   assert.match(task(project, ['set', 'fastLane', '{"enabled":true,"maxFiles":3}'], { as: 'human:robert', fail: true }), /invalid fast lane limits/);
   assert.equal(task(project, ['set', 'fastLane', '{"enabled":true}', '--json'], { as: 'human:robert' }).unchanged, true);
 });
+
+test('selection requires an authorized actor, enabled setting and observability attestation', () => {
+  const { project } = fixtures.tasks(1);
+  assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord', fail: true }), /not configured/);
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:builder', fail: true }), /coordinator|PO/);
+  assert.match(task(project, ['fast-lane', 'DH-1'], { as: 'claude:coord', fail: true }), /attest/);
+  task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
+  const selection = task(project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'fast-lane');
+  assert.ok(selection);
+});

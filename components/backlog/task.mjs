@@ -823,7 +823,7 @@ const RECORD_EXAMPLES = {
   'dependency-override': { dependency: 'DH-1', reason: 'why the override is needed' },
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane'];
 
 const commands = {
   docs(opts) {
@@ -1262,6 +1262,28 @@ const commands = {
     });
     const receipt = existing ?? res.result;
     print(opts, { id, run, receipt, ledger: res.commit, unchanged: !!res.unchanged }, existing ? `run ${run} was already recorded in ${existing}` : `recorded ${receipt}`);
+  },
+
+  'fast-lane'(opts) {
+    const id = opts._[0];
+    const actor = makeActor(opts, call.env);
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      const settings = fastLaneSettings(model.hb);
+      if (!settings.enabled) throw refuse(settings.reason);
+      const valid = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
+      if (![t.meta.coordinator, t.meta.po].includes(actor.id) && !delegated(valid, 'coordinator', actor, t) && !delegated(valid, 'po', actor, t)) throw refuse('only the coordinator or PO may select the fast lane');
+      if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused`);
+      if (opts.attest !== 'observable') throw refuse('use --attest observable after inspecting every criterion');
+      const criteria = t.sections.acceptance;
+      if (!t.sections.description.trim() || !t.sections.scope.trim()) throw refuse('description and scope are required');
+      if (criteria.length < 1 || criteria.length > 3 || criteria.some((c) => !c.text.trim())) throw refuse('one to three nonempty acceptance criteria are required');
+      const block = t.body.match(/<!-- AC:BEGIN -->([\s\S]*?)<!-- AC:END -->/)?.[1] ?? '';
+      const lines = block.split('\n').filter((line) => /^- \[([ xX])\]/.test(line));
+      if (lines.length !== criteria.length || lines.some((line, i) => !new RegExp(`^- \\[([ xX])\\] #${i + 1} \\S`).test(line))) throw refuse('acceptance criteria must be numbered consecutively');
+      return { message: `Select fast lane for ${id}`, changes: [newReceipt('fast-lane', id, { taskVersion: t.version, attestation: opts.attest }, actor, 'coordinator')] };
+    });
+    print(opts, { id, ledger: res.commit }, `fast lane selected for ${id}`);
   },
 
   ready(opts) {

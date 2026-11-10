@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { actorOf, archonJson, fetchBranch, gone, taskScript, verifyRun } from './archon.mjs';
+import { actorOf, archonJson, checksKey, fetchBranch, gone, taskScript, verifyRun } from './archon.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, readJson, sha256 } from './util.mjs';
 
@@ -17,7 +17,7 @@ export const INTEGRATE = 'harness-integrate';
 // Codes in KEEP are refused without writing the journal: another process may own it, or nothing changed.
 export const REFUSALS = {
   'no-task': 'final', 'not-authorized': 'final', 'wrong-stage': 'final', 'no-claim-baseline': 'final', 'reviewed-head-mismatch': 'final',
-  'no-integration': 'final', 'no-origin-target': 'final', 'no-worktree': 'final', 'no-checks': 'final', 'run-unfinished': 'final', 'base-failed': 'final',
+  'fast-lane-ineligible': 'final', 'no-integration': 'final', 'no-origin-target': 'final', 'no-worktree': 'final', 'no-checks': 'final', 'run-unfinished': 'final', 'base-failed': 'final',
   'no-run': 'final', 'ambiguous-launch': 'hold', 'no-journal': 'final', 'wrong-actor': 'retry', 'run-failed': 'final', 'run-mismatch': 'final',
   'fast-forward': 'final', 'already-integrated': 'final', 'candidate-parents': 'final', 'candidate-tree': 'final', 'candidate-dirty': 'final',
   'candidate-changed': 'final', 'evidence-missing': 'final', 'checks-altered': 'final', 'check-failed': 'retry', 'release-changed': 'final',
@@ -179,6 +179,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
     const roles = [meta.coordinator, meta.po].filter((r) => r && r !== 'pool:agents');
     if (actor === 'pool:agents' || !roles.includes(actor)) throw new Refusal('not-authorized', `${actor} is not the coordinator (${meta.coordinator || 'none'}) or PO (${meta.po || 'none'}) of ${task}`);
     if (d.stage !== 'VERIFY') throw new Refusal('wrong-stage', `${task} is at ${d.stage}, not VERIFY`);
+    if (d.fastLane && !d.fastLane.eligible) throw new Refusal('fast-lane-ineligible', `${d.fastLane.reason}; use hb task fast-lane ${task} --full --as <coordinator-or-po> and hb deliver ${task} for the full route`);
     const pinned = facts(show);
     if (!pinned.claimBaseline) throw new Refusal('no-claim-baseline', `${task} has no claim baseline`);
     if (!d.reviewedHead || d.reviewedHead !== d.inputs?.taskBranch) throw new Refusal('reviewed-head-mismatch', `the reviewed head ${d.reviewedHead ?? 'none'} is not the task branch head ${d.inputs?.taskBranch ?? 'none'}`);
@@ -200,7 +201,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
     const launch = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const j = {
       v: 1, launch, run: null, message: runMessage({ task, target, reviewed: d.reviewedHead, launch, actor, suffix: suffix.suffix }), actor, task, ...pinned,
-      ledger: show.ledger, integration: meta.integration, target, release, workflow: INTEGRATE, checks,
+      ledger: show.ledger, integration: meta.integration, target, release, workflow: INTEGRATE, checks, fastLaneDigest: d.fastLane?.digest ?? null,
       ...(suffix.suffix && { mergeSuffix: suffix.suffix }),
       base: `hb/integrate-base/${launch}`, permissionAtLaunch: permission(project, target, meta.integration, actor),
       phase: 'launching', refusal: null, candidate: null, evidence: null, hostChecks: [], intent: null, pushProof: null, reconciled: false, receipt: null, at: now(),
@@ -342,6 +343,42 @@ const hook = (point, cwd) => {
   if (cmd) spawnSync(cmd, { shell: true, cwd, stdio: 'ignore', windowsHide: true });
 };
 
+// A host-verified source run can supply checks only for the reviewed tree and the same execution contract.
+export function integrationReuse(record, { tree, head, release, checks, execution, readable = (file) => { try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; } } }) {
+  const list = Object.entries(checks ?? {}), key = checksKey(tree, checks, release);
+  if (record?.verdict !== 'passed' || record.provenance?.release !== release || record.nodes?.['final-gate'] !== 'completed' || !String(record.outputs?.['final-gate'] ?? '').split(/\r?\n/).some((line) => line.startsWith(`checks key ${key} reused from `)) || !list.length || !Array.isArray(record.checks) || record.checks.length !== list.length) return null;
+  if (!record.checks.every((c, i) => c.name === list[i][0] && c.command === list[i][1] && c.exitCode === 0 && c.reused === true && !c.timedOut && c.head === head && c.tree === tree && c.key === key && ['node', 'platform', 'arch', 'limitSeconds'].every((k) => c.execution?.[k] === execution[k]) && readable(c.log))) return null;
+  return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key }));
+}
+
+function sourceChecks(project, j, candidate) {
+  if (!j.fastLaneDigest) return null;
+  try {
+    const release = releasePath(project, j.release);
+    const shared = path.join(release, 'archon/harness/.shared');
+    if (exists(path.join(shared, 'check-tiers.json'))) return null;
+    const tree = git(project, 'rev-parse', `${candidate}^{tree}`).stdout.trim();
+    if (!tree || tree !== git(project, 'rev-parse', `${j.reviewedHead}^{tree}`).stdout.trim()) return null;
+    const history = taskScript(project, ['history', '--task', j.task, '--json'], { env: { ...process.env, HB_FETCH_WINDOW: '0' } });
+    for (const row of [...history.history].reverse().filter((r) => r.type === 'review')) {
+      const value = git(project, 'show', `${history.ledger}:${row.receipt}`);
+      if (!value.ok) continue;
+      const review = JSON.parse(value.stdout);
+      if (review.head !== j.reviewedHead || review.base !== j.batchBaseline || !review.run) continue;
+      const record = verifyRun(project, review.run, 'harness-task');
+      if (!String(record.provenance?.task ?? '').startsWith(`Backlog task ${j.task} `)) continue;
+      const wtHead = record.workingPath && git(record.workingPath, 'rev-parse', 'HEAD');
+      if (!wtHead?.ok || wtHead.stdout.trim() !== j.reviewedHead) continue;
+      const limitFile = path.join(shared, 'check-limit.json');
+      const budget = readJson(path.join(shared, 'test-budget.json'), {});
+      const seconds = exists(limitFile) ? readJson(limitFile).seconds : Math.max(3600, 15 * (Number.isFinite(budget.suiteSeconds) && budget.suiteSeconds > 0 ? budget.suiteSeconds : 0));
+      if (!Number.isFinite(seconds) || seconds <= 0) return null;
+      return integrationReuse(record, { tree, head: j.reviewedHead, release: j.release, checks: j.checks, execution: { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: seconds } });
+    }
+  } catch { /* No trusted matching evidence: run the candidate checks. */ }
+  return null;
+}
+
 // The release's checks, run by the host in a fresh detached worktree at the candidate.
 function hostChecks(project, at, candidate) {
   const { j } = at;
@@ -446,7 +483,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const progress = (phase, extra = {}) => { Object.assign(j, extra, { phase: PHASES.indexOf(phase) < PHASES.indexOf(from) ? from : phase, refusal: null, at: now() }); save(at.file, j); };
     const tipNow = () => (fetchBranch(project, j.integration).ref ? rev(project, `refs/remotes/origin/${j.integration}`) : null);
     progress('prepared', { candidate, evidence });
-    const checks = hostChecks(project, at, candidate);
+    const checks = sourceChecks(project, j, candidate) ?? hostChecks(project, at, candidate);
     progress('checked', { hostChecks: checks });
     const failed = checks.filter((c) => c.exitCode !== 0);
     if (failed.length) fail('check-failed', `check ${failed.map((c) => `${c.name} exited ${c.exitCode}`).join(', ')}`);
@@ -468,6 +505,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const show = freshRead(project, ['show', j.task, '--json'], fail);
     // Authority is re-read from the ledger at every finish: the launch actor must still be the task's coordinator or PO.
     if (j.actor === 'pool:agents' || ![show.meta.coordinator, show.meta.po].includes(j.actor)) fail('not-authorized', `${j.actor} is no longer the coordinator or PO of ${j.task}`);
+    if ((show.derived.fastLane?.digest ?? null) !== (j.fastLaneDigest ?? null) || (show.derived.fastLane && !show.derived.fastLane.eligible)) fail('fast-lane-ineligible', `fast lane evidence changed or is missing; use hb task fast-lane ${j.task} --full --as <coordinator-or-po> and hb deliver ${j.task} for the full route`);
     if (show.meta.integration !== j.integration) fail('task-changed', `${j.task} integrates into ${show.meta.integration}, not the pinned ${j.integration}`);
     const changed = Object.entries(facts(show)).filter(([k, v]) => v !== j[k]).map(([k, v]) => `${k} ${v} (pinned ${j[k]})`);
     if (changed.length) fail('task-changed', `${j.task} changed since launch: ${changed.join(', ')}`);

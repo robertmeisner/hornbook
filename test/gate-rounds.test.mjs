@@ -385,3 +385,19 @@ test('approval independently rejects failed, missing and malformed post-fix evid
   fs.rmSync(file);
   assert.match(approved(cwd).stderr, /missing or malformed evidence/);
 });
+
+test('fast lane stops on a blocker and keeps advice on the review path', () => {
+  const cwd = repo();
+  const context = JSON.stringify({ id: 'DH-1', derived: { fastLane: { selected: true } } });
+  const digest = createHash('sha256').update(context).digest('hex');
+  writeJson(path.join(art(cwd), 'provenance.json'), { task: `Backlog task DH-1\n\nTask context: source "/tmp/source.json" (SHA-256 ${digest}).` });
+  fs.writeFileSync(path.join(art(cwd), 'task-context.json'), context);
+  writeJson(path.join(art(cwd), 'reviews/01.json'), { verdict: 'changes' });
+  const stopped = gate(cwd, ['fix-route', 'art', '1']);
+  assert.notEqual(stopped.status, 0);
+  assert.match(stopped.stderr, /full route/);
+  writeJson(path.join(art(cwd), 'reviews/01.json'), { verdict: 'approve', head: head(cwd), advice: [{ id: 'A1', text: 'Consider it' }] });
+  assert.equal(ok(gate(cwd, ['fix-route', 'art', '1'])).stdout, 'skip\n');
+  commit(cwd, 'changed after review');
+  assert.match(gate(cwd, ['fix-route', 'art', '1']).stderr, /full route/);
+});

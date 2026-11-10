@@ -43,8 +43,7 @@ const USAGE = `hb <command> [--project dir]
   rollback [--to <release-id>]          return to the previous release
   uninstall                             remove harness-owned content
   doctor [--json]                       report components, drift and blockers
-  outdated [--json] [--refresh]         pinned outside components against their newest release; --refresh
-                                        updates the cache only and prints nothing
+  outdated [--json] [--refresh]         pinned components against newest upstream; --refresh fills cache
   report [--since <iso>] [--now <iso>] [--json]
                                         the status panel: what needs you, what finished, active runs and claims,
                                         what is ready and the numbers; read only

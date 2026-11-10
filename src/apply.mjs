@@ -3,11 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { gone, installTools as installPinnedTools } from './archon.mjs';
-import { buildRelease } from './build.mjs';
+import { buildRelease, releaseId } from './build.mjs';
 import { doctor as inspect } from './doctor.mjs';
 import { initProject } from './edit.mjs';
+import { readRuns } from './evidence.mjs';
 import { loadManifest } from './manifest.mjs';
-import { install, readActive, readRelease, syncLocal, verify } from './project.mjs';
+import { install, readActive, readLedger, readPending, readRelease, syncLocal, verify } from './project.mjs';
 import { exists, git, readJson, writeJson } from './util.mjs';
 import { toolInstalled } from './tools.mjs';
 
@@ -23,6 +24,19 @@ function prefix(name) {
   return (parts.length > 1 ? parts.slice(0, 4).map((p) => p[0]).join('') : (parts[0] ?? 'TASK').slice(0, 4)).toUpperCase();
 }
 
+// A release that no recorded state names may be discarded and rebuilt at the same version. Unreadable or malformed
+// state counts as a name, so a damaged file never loses a release a run or a rollback may still need.
+function neverActivated(project, id) {
+  try {
+    const active = readActive(project);
+    if (active.release === id || (active.history ?? []).some((h) => h?.release === id || h?.from === id)) return false;
+    if (readLedger(project).release === id) return false;
+    if (readPending(project)?.target === id) return false;
+    const runs = readRuns(path.join(project, '.harness/runs.jsonl'));
+    return runs.malformed === 0 && !runs.lines.some((line) => line?.release === id);
+  } catch { return false; }
+}
+
 export async function applyProject(project, { force, actor, installTools = installPinnedTools, doctor = inspect } = {}) {
   if (!exists(path.join(project, 'harness.json'))) initProject(project, {});
   const workTree = git(project, 'rev-parse', '--is-inside-work-tree');
@@ -32,6 +46,13 @@ export async function applyProject(project, { force, actor, installTools = insta
   if (!Object.keys(manifest.checks ?? {}).length) throw new Error('no checks; set checks in harness.json');
   const modified = verify(project).filter((p) => p.startsWith('modified:'));
   if (modified.length) throw new Error(`apply refused, nothing written:\n  ${modified.join('\n  ')}`);
+  const id = releaseId(manifest);
+  const leftovers = [path.join(project, '.harness/build', id), path.join(project, '.harness/releases', id)];
+  let replaced = null;
+  if (leftovers.some((dir) => exists(dir)) && neverActivated(project, id)) {
+    for (const dir of leftovers) fs.rmSync(dir, { recursive: true, force: true });
+    replaced = id;
+  }
   const built = await buildRelease(project);
   const activation = install(project, built.dir, { force });
   const release = readRelease(project, readActive(project).release).release;
@@ -70,10 +91,11 @@ export async function applyProject(project, { force, actor, installTools = insta
   const restartWarning = warning();
   if (record.pending) { delete record.pending; writeJson(state, record); }
   const noop = Boolean(activation.noop && !missingTools && registeredBefore === record.registered.length && previousLocal === fs.readFileSync(localFile, 'utf8') && (hadBacklog || !exists(script)));
-  return { ...activation, noop, tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, restartWarning, manual, nextSteps, nextStepsNote };
+  return { ...activation, noop, replaced, tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, restartWarning, manual, nextSteps, nextStepsNote };
 }
 
 export function printApply(result) {
+  if (result.replaced) console.log(`Replaced never-activated ${result.replaced}.`);
   console.log(result.noop ? 'Nothing added or changed.' : `Activated ${result.id}.`);
   if (!result.noop) {
     console.log(`Tools: ${Object.keys(result.tools).join(', ') || 'none'}`);

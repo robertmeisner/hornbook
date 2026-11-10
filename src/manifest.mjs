@@ -191,6 +191,11 @@ export function validate(m) {
     if (!['git', 'local', 'github-release'].includes(c.source?.type)) fail(`${id}: unknown source type`);
     if (c.kind === 'tool' && c.source.type !== 'github-release') fail(`${id}: tools need a github-release source`);
     if (c.source.type === 'github-release' && !c.assets) fail(`${id}: assets required`);
+    // null is the natural way to extend a component that has an overlay with none; a patch object still deletes a key with null.
+    if (c.overlay !== undefined && c.overlay !== null && (typeof c.overlay !== 'object' || Array.isArray(c.overlay))) fail(`${id}: overlay must be null or an object of file patches`);
+    for (const [file, patch] of Object.entries(c.overlay ?? {})) {
+      if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) fail(`${id}: overlay.${file} must be an object patch`);
+    }
     if (c.source.commit !== undefined) {
       if (c.source.type !== 'git') fail(`${id}: commit is for a git source`);
       if (c.source.constraint !== undefined) fail(`${id}: constraint and commit both pin one source; keep one`);

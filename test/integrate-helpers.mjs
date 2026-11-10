@@ -8,7 +8,7 @@ import { advance, commitOnTaskBranch, git, makeReady, setup, snapshot, task, wri
 import { checkRun, runWorkflow } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { hashFile } from '../src/util.mjs';
-import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
 export const COORD = 'claude:coord';
 export const ROOT = path.resolve(import.meta.dirname, '..');
@@ -46,7 +46,7 @@ function dh2Batch(project) {
 // suffix: the integration.mergeMessageSuffix committed there; undefined leaves it out.
 // lines: DH-1 changes lines.txt instead of its own file, so a later change on main makes the merged patch differ.
 // batch: DH-1's batch has the DH-2 traits (dh2Batch), so the merged patch can match the reviewed one.
-function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, batch = false, suffix, fastLane = false } = {}) {
+function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, batch = false, suffix, fastLane = false, delivery = false } = {}) {
   const p = setup(1);
   const { project } = p;
   fs.writeFileSync(path.join(project, 'harness.json'), `${JSON.stringify({ name: 'fixture', ...(allow && { integration: { allow, ...(suffix !== undefined && { mergeMessageSuffix: suffix }) } }) }, null, 2)}\n`);
@@ -55,7 +55,7 @@ function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, b
   const rel = path.join(project, '.harness/releases/test');
   fs.mkdirSync(path.join(rel, 'archon/harness/.shared'), { recursive: true });
   // The release records the rendered workflow its ledger installs, so the host entry point can prove its gate facts.
-  const facts = writeWorkflows(rel, { 'harness-integrate': GATES });
+  const facts = writeWorkflows(rel, { 'harness-integrate': GATES, ...(delivery && { 'harness-task': ['provenance', 'verify', 'final-gate'] }) }, delivery ? { 'harness-task': legacyWorkflow(['provenance', 'verify', 'final-gate']) } : {});
   const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
   const lockFingerprint = writeLock(rel, tools);
   // The check fails without the task's change, so it proves it ran at the candidate; FAKE_CHECK_FAIL fails it on demand.
@@ -79,7 +79,8 @@ process.exit(!fs.existsSync(${JSON.stringify(lines ? 'lines.txt' : 'src/dh-1/DH-
     task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: COORD });
   }
   makeReady(project, 'DH-1');
-  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  task(project, ['claim', 'DH-1'], { as: delivery ? COORD : 'codex:w1' });
+  if (delivery) return p;
   if (lines || batch) {
     const head = batch ? dh2Batch(project) : commitOnTaskBranch(project, 'DH-1', 'lines.txt');
     task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(p.root, 'run.json', { run: `run-${batch ? 'batch' : 'lines'}`, head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });

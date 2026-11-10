@@ -1,3 +1,7 @@
+import path from 'node:path';
+import { fixture as deliveryFixture, useArchon, hb, COORD, ROOT } from './integrate-helpers.mjs';
+import { importHost } from '../src/host.mjs';
+import { builderIdentity } from '../src/build.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fastLaneSettings, fastLaneDiff } from '../components/backlog/lib/fast-lane.mjs';
@@ -132,30 +136,45 @@ test('lane selection cannot reopen work awaiting owner acceptance', () => {
   assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord', fail: true }), /owner acceptance/);
 });
 
-test('a small change moves through the selected lane to explicit owner acceptance', () => {
-  const { project } = fixtures.tasks(1);
-  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
-  task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
-  task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
-  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
-  const head = commitOnTaskBranch(project, 'DH-1', 'docs/change.md');
-  task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
-  const base = task(project, ['status', 'DH-1', '--json']).batchBaseline;
-  task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
-  const before = task(project, ['show', 'DH-1', '--json']).derived;
-  assert.equal(before.fastLane.eligible, false);
-  const diff = task(project, ['fast-lane-diff', 'DH-1', '--json']);
-  task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', diff.digest], { as: 'claude:coord' });
-  assert.equal(task(project, ['show', 'DH-1', '--json']).derived.fastLane.eligible, true);
-  git(project, 'checkout', '-q', 'main');
-  git(project, 'merge', '-q', '--squash', 'origin/hb/task/DH-1');
-  git(project, 'commit', '-qm', 'integrate small change');
-  git(project, 'push', '-q', 'origin', 'main');
-  const integrated = git(project, 'rev-parse', 'HEAD');
-  task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(tmp(), 'verify.json', { integrated, integration: 'main', range: { base, head: integrated }, reviewedHead: head, checks: [{ name: 'test', exitCode: 0 }] })], { as: 'claude:coord' });
-  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
-  task(project, ['accept', 'DH-1', '--channel', 'accepted'], { as: 'human:robert' });
-  assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'DONE');
+test('a small change moves through delivery to explicit owner acceptance', () => {
+  const p = deliveryFixture({ fastLane: true, delivery: true });
+  const archon = useArchon(p);
+  process.env.ARCHON_HOME = path.join(archon.state, 'archon-home');
+  importHost(ROOT, builderIdentity(), { HB_HOME: process.env.HB_HOME });
+  const deliver = () => {
+    const result = hb(p, ['deliver', 'DH-1', '--as', COORD, '--admission', 'isolated test capacity']);
+    if (result.status !== 0) { const logs = fs.readdirSync(path.join(p.project, '.harness')).filter(f => f.startsWith('last-run-')); for (const f of logs) console.error(fs.readFileSync(path.join(p.project, '.harness', f), 'utf8')); }
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    return JSON.parse(result.stdout);
+  };
+  const first = deliver();
+  assert.equal(first.outcome, 'attestation-required', JSON.stringify(first));
+  const history = task(p.project, ['history', '--task', 'DH-1', '--json']);
+  const receipts = history.history.map((r) => JSON.parse(git(p.project, 'show', `${history.ledger}:${r.receipt}`)));
+  const run = receipts.find((r) => r.type === 'run');
+  const review = receipts.find((r) => r.type === 'review');
+  assert.equal(run.verdict, 'passed');
+  assert.equal(review.run, run.run);
+  assert.equal(review.head, run.head);
+  assert.equal(run.delivery.outcome, 'pushed');
+  const source = JSON.parse(fs.readFileSync(path.join(archon.state, 'db.json'), 'utf8')).details[run.run];
+  assert.notDeepEqual(source.nodes.find((n) => n.nodeId === 'implement').sessionIds, source.nodes.find((n) => n.nodeId === 'review-r1').sessionIds);
+  const checks = JSON.parse(fs.readFileSync(path.join(archon.state, 'arch/artifacts/runs', run.run, 'checks.json'), 'utf8'));
+  assert.equal(checks[0].exitCode, 0);
+  assert.equal(task(p.project, ['show', 'DH-1', '--json']).derived.fastLane.eligible, false);
+  const diff = task(p.project, ['fast-lane-diff', 'DH-1', '--json']);
+  task(p.project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', diff.digest], { as: COORD });
+  assert.equal(task(p.project, ['show', 'DH-1', '--json']).derived.fastLane.eligible, true);
+  const final = deliver();
+  assert.equal(final.outcome, 'acceptance-required', JSON.stringify(final));
+  assert.ok(archon.checksRun() >= 1);
+  assert.equal(final.integration.verdict, 'passed');
+  assert.ok(final.packet.verify.checks.some((check) => check.name === 'test' && check.exitCode === 0));
+  assert.deepEqual(archon.argv().filter((args) => args[0] === 'run').map((args) => args[1]), ['harness-task', 'harness-integrate']);
+  assert.equal(task(p.project, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
+  assert.equal(git(p.remote, 'show', 'main:src/dh-1/DH-1.txt'), 'small change');
+  task(p.project, ['accept', 'DH-1', '--channel', 'accepted'], { as: 'human:robert' });
+  assert.equal(task(p.project, ['status', 'DH-1', '--json']).stage, 'DONE');
 });
 
 test('the coordinator cannot select the fast lane after a claim or reviewed source', () => {

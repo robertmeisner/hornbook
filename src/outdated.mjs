@@ -21,6 +21,7 @@ const reasonOf = (e) => String(e?.message ?? e).split('\n')[0].trim();
 
 // Each external lookup is bounded; no host-tool or background requests are made.
 export const defaultLookups = {
+  effective: (url) => run('git', ['ls-remote', '--get-url', url], { timeout: 10000 }).stdout.trim(),
   refs: (url) => run('git', ['ls-remote', '--tags', url], { timeout: 10000 }).stdout,
   head: (url) => run('git', ['ls-remote', url, 'HEAD'], { timeout: 10000 }).stdout.split(/\s+/)[0],
 };
@@ -29,10 +30,16 @@ export const defaultLookups = {
 async function pinResult(id, source, lookups) {
   const { kind, pin } = pinOf(source);
   const row = (state, extra = {}) => ({ id, pin, newest: null, state, link: null, ...extra });
-  const repo = githubRepo(source);
-  if (!repo) return row('unknown', { reason: 'not checked: effective URL is not an unambiguous GitHub repository' });
   const url = repoUrl(source);
+  if (!githubRepo(source)) return row('unknown', { reason: 'not checked: effective URL is not an unambiguous GitHub repository' });
   try {
+    // Git may rewrite the URL through its own configuration. Resolve without a network call,
+    // validate that destination, then pass the original URL to avoid applying the rewrite twice.
+    let effective;
+    try { effective = lookups.effective ? await lookups.effective(url) : url; }
+    catch { return row('unknown', { reason: 'not checked: unable to resolve Git transport URL' }); }
+    const repo = githubRepo({ url: effective });
+    if (!repo) return row('unknown', { reason: 'not checked: Git transport URL is not an unambiguous GitHub repository' });
     if (kind === 'commit') {
       const head = String((await lookups.head(url)) ?? '').trim();
       if (!/^[0-9a-f]{40}$/.test(head)) return row('unknown', { reason: 'no default branch commit' });

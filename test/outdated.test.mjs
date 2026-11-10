@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
@@ -216,4 +217,47 @@ test('shipped guidance names explicit weekly updates and no automatic polling', 
     for (const pattern of [/At least once a week/, /hb outdated/, /builder and base/, /release notes/, /tracked normal task/, /active runs drain/, /changelog/, /Implementation Notes/]) assert.match(text, pattern, file);
   }
   for (const file of ['bin/hb.mjs', 'src/doctor.mjs']) assert.doesNotMatch(doc(file), /maybeRefresh|doctorOutdated/);
+});
+
+test('Git URL rewriting cannot redirect tag or commit lookup to a local repository', async () => {
+  const config = path.join(TEST_TMP, 'rewrite-gitconfig');
+  const trace = path.join(TEST_TMP, 'rewrite-trace.jsonl');
+  const upstream = 'https://github.com/fake/rewritten.git';
+  const destination = pathToFileURL(tagged).href;
+  execFileSync('git', ['config', '--file', config, `url.${destination}.insteadOf`, upstream], { windowsHide: true });
+  const names = ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_TRACE2_EVENT'];
+  const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  try {
+    process.env.GIT_CONFIG_GLOBAL = config;
+    process.env.GIT_CONFIG_NOSYSTEM = '1';
+    process.env.GIT_TRACE2_EVENT = trace;
+    const dir = project({
+      tags: { kind: 'skills', source: { type: 'git', url: upstream, constraint: '1.0.0' } },
+      head: { kind: 'skills', source: { type: 'git', url: upstream, commit: first } },
+    });
+    const rows = byId(await outdatedReport(dir, { env: envOf(storeOf('rewrites')) }));
+    assert.equal(rows.tags.state, 'unknown');
+    assert.equal(rows.head.state, 'unknown');
+    assert.match(rows.tags.reason, /not checked/);
+    assert.match(rows.head.reason, /not checked/);
+    const events = fs.readFileSync(trace, 'utf8');
+    assert.doesNotMatch(events, /upload-pack/);
+  } finally {
+    for (const name of names) {
+      if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name];
+    }
+  }
+});
+
+test('an allowed Git rewrite checks the effective destination and looks up the original once', async () => {
+  const original = 'https://github.com/fake/original';
+  const effective = 'https://github.com/fake/actual';
+  const calls = [];
+  const dir = project({ pinned: { kind: 'skills', source: { type: 'git', url: original, constraint: '1.0.0' } } });
+  const rows = await outdatedReport(dir, { env: envOf(storeOf('allowed-rewrite')), lookups: {
+    effective: (url) => { calls.push(['effective', url]); return effective; },
+    refs: (url) => { calls.push(['refs', url]); return tagsText('v1.1.0'); },
+  } });
+  assert.deepEqual(calls, [['effective', original], ['refs', original]]);
+  assert.equal(rows.components[0].link, effective + '/releases/tag/v1.1.0');
 });

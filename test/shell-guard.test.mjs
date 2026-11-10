@@ -118,6 +118,10 @@ test('refuses recursive deletes that fail the location rule', () => {
     `rd /s /q ${path.join(realTmp, 'victim')}`,
     `del /s ${path.join(realTmp, 'victim')}`,
     `rm -rv ${path.join(realTmp, 'victim')}`,
+    `rm -rd ${path.join(realTmp, 'victim')}`,
+    `rm -rdf ${path.join(realTmp, 'victim')}`,
+    `rm -Rdf ${path.join(realTmp, 'victim')}`,
+    `rm -vrd ${path.join(realTmp, 'victim')}`,
     `Remove-Item -Recurse -Force 'C:\\Windows'`,
     `Remove-Item -Rec 'C:\\Windows'`,
     `rmdir -R ${path.join(realTmp, 'victim')}`,
@@ -146,6 +150,7 @@ test('allows the safer forms and every other command', () => {
     'git reset --hard',
     'rm file.txt',
     'rm -f file.txt',
+    'rm -d file.txt', // --dir alone is not recursive
     'Remove-Item file.txt',
     'Remove-Item -Force file.txt',
     'del file.txt',

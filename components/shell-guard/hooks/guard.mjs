@@ -12,7 +12,7 @@ const WIN = process.platform === 'win32';
 const SEP = WIN ? '\\' : '/';
 const BAD = /[;&|<>`$*?[\]]/;
 const DELETE = new Set(['rm', 'ri', 'rd', 'rmdir', 'del', 'erase', 'remove-item']);
-const SHORT = new Set('firRvI'); // rm's short option letters; a cluster such as -rf is -r and -f
+const SHORT = new Set('firRvId'); // rm's short option letters; a cluster such as -rf is -r and -f
 const GIT_VALUE = /^(-[Cc]|--git-dir|--work-tree|--namespace|--exec-path|--super-prefix|--config-env|--attr-source)$/i;
 
 const name = (t) => t.toLowerCase().replace(/\.exe$/, '');

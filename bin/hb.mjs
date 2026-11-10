@@ -45,8 +45,8 @@ const USAGE = `hb <command> [--project dir]
   report [--since <iso>] [--now <iso>] [--json]
                                         the status panel: what needs you, what finished, active runs and claims,
                                         what is ready and the numbers; read only
-  clean [--yes] [--json]                list merged run and task branches and finished run worktrees;
-                                        --yes removes them; run records and logs are always kept
+  clean [--yes] [--json]                list merged run branches and finished run worktrees; --yes removes
+                                        them; task branches and run records and logs are always kept
   tools                                 install pinned tools for the active release
   sync                                  tools plus machine-local entries, for a fresh clone
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]

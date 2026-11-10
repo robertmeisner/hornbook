@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { actorOf, archonJson, fetchBranch, gone, taskScript, verifyRun } from './archon.mjs';
+import { checkLimitSeconds } from './manifest.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, readJson, sha256 } from './util.mjs';
 
@@ -362,10 +363,14 @@ function hostChecks(project, at, candidate) {
   try {
     if (j.checkSetup) {
       const t = performance.now();
-      const res = spawnSync(j.checkSetup[0], j.checkSetup.slice(1), { cwd: wt, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
-      j.hostSetup = { command: j.checkSetup, exitCode: res.status ?? 1, durationMs: Math.round(performance.now() - t), outputSha256: sha256(`${res.stdout ?? ''}${res.stderr ?? ''}`) };
+      const shared = path.join(releasePath(project, j.release), 'archon/harness/.shared');
+      const limit = readJson(path.join(shared, 'check-limit.json'), null)?.seconds ?? checkLimitSeconds({ testBudget: readJson(path.join(shared, 'test-budget.json'), {}) });
+      if (!(typeof limit === 'number' && Number.isFinite(limit) && limit > 0)) refuse('no-checks', `release ${j.release} has an invalid check limit`, at);
+      // shortcut: limits above the spawn timeout maximum are capped, upgrade if longer setups are needed.
+      const res = spawnSync(j.checkSetup[0], j.checkSetup.slice(1), { cwd: wt, encoding: 'utf8', maxBuffer: 1 << 28, timeout: Math.max(1, Math.min(0xffffffff, Math.ceil(limit * 1000))), killSignal: 'SIGKILL', windowsHide: true });
+      j.hostSetup = { command: j.checkSetup, exitCode: res.status ?? 1, durationMs: Math.round(performance.now() - t), outputSha256: sha256(`${res.stdout ?? ''}${res.stderr ?? ''}`), ...(res.error?.code === 'ETIMEDOUT' && { timedOut: true }) };
       save(at.file, j);
-      if (j.hostSetup.exitCode !== 0) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}`, at);
+      if (j.hostSetup.exitCode !== 0) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}${j.hostSetup.timedOut ? ` (timed out after ${limit} s)` : ''}`, at);
     }
     return Object.entries(j.checks).map(([name, command]) => {
       const t = performance.now();

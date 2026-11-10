@@ -243,3 +243,17 @@ test('malformed and failing host setup refuse safely', async () => {
     assert.equal(j.hostSetup.exitCode, 7); assert.match(j.refusal.message, /setup .* exited 7/); assert.equal(originMain(p), before); assert.equal(verifies(p).length, 0);
   }
 });
+
+test('host setup exceeding the release check limit refuses before checks or update', async () => {
+  const setup = ['node', '-e', 'const end=Date.now()+2000;while(Date.now()<end){}'];
+  const p = fixture({ checkSetup: setup, checkLimit: 0.1 });
+  const st = useArchon(p); const before = originMain(p);
+  assert.equal(await refusal(integrate(p)), 'check-failed');
+  const j = journal(p, journalFiles(p)[0].replace('.json', ''));
+  assert.deepEqual(j.hostSetup.command, setup);
+  assert.equal(j.hostSetup.timedOut, true);
+  assert.match(j.refusal.message, /timed out after 0\.1 s/);
+  assert.equal(st.checksRun(), 0);
+  assert.equal(originMain(p), before);
+  assert.equal(verifies(p).length, 0);
+});

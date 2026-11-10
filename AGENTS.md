@@ -73,3 +73,7 @@ The owner reserves authorization for public pushes, publication and upstream sub
 ## Update check supersession (DH-177)
 
 The earlier automatic doctor-line and acceptance-batch update rule is superseded: At least once a week, run the explicit read-only `hb outdated` check and check Hornbook builder and base updates through the ordinary source update procedure. Read release notes, create or use an applicable tracked normal task, run its checks, and activate after active runs drain. Agents read the relevant update delta and changelog; record the date and outcome in existing task Implementation Notes. Recorded spend limits and publication or new-recipient authority stay binding; never automatically change pins or install global host software.
+
+## Documentation
+
+A change people can see updates `docs/guide.md` and the README in the same change. The shipped documentation duty is project-neutral. Tracked by DH-624.

@@ -13,15 +13,16 @@ import { sha256 } from '../src/util.mjs';
 
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const COORD = 'claude:coord';
+const ALLOW = { allow: [{ target: 'main', actors: [COORD] }] };
 
-function project() {
+function project(integration = ALLOW) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-launch-'));
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
   const dir = path.join(root, 'p');
   git(root, 'clone', '-q', remote, dir);
   for (const [k, v] of [['user.name', 't'], ['user.email', 't@example.com'], ['commit.gpgsign', 'false']]) git(dir, 'config', k, v);
-  fs.writeFileSync(path.join(dir, 'harness.json'), JSON.stringify({ integration: { allow: [{ target: 'main', actors: [COORD] }] } }));
+  fs.writeFileSync(path.join(dir, 'harness.json'), JSON.stringify({ integration }));
   git(dir, 'add', '-A');
   git(dir, 'commit', '-qm', 'base');
   const target = git(dir, 'rev-parse', 'HEAD');
@@ -100,6 +101,40 @@ test('launch pins the task, target, release and checks in a journal and a base b
   settleLaunch(p.dir, j, 'run-1', 1);
   assert.deepEqual(journals(p.dir).map((x) => [path.basename(x.file), x.j.run, x.j.phase]), [['run-1.json', 'run-1', 'running']]);
   assert.equal(bases(p), '');
+});
+
+test('the merge suffix is read from the pinned target commit and pinned in the journal and the message', () => {
+  // No setting, null and an empty string all keep today's message and pin no suffix.
+  for (const mergeMessageSuffix of [undefined, null, '']) {
+    const p = project({ ...ALLOW, mergeMessageSuffix });
+    const j = launch(p);
+    const saved = JSON.parse(fs.readFileSync(j.file, 'utf8'));
+    assert.equal(saved.message, `DH-9 target=${p.target} reviewed=${p.head} launch=${j.launch} actor=${COORD}`, String(mergeMessageSuffix));
+    assert.equal('mergeSuffix' in saved, false, String(mergeMessageSuffix));
+  }
+  // The target commit's value wins over a different, uncommitted worktree copy, and its encoding sits before actor=.
+  const p = project({ ...ALLOW, mergeMessageSuffix: '[skip ci]' });
+  fs.writeFileSync(path.join(p.dir, 'harness.json'), JSON.stringify({ integration: ALLOW }));
+  const j = launch(p);
+  const saved = JSON.parse(fs.readFileSync(j.file, 'utf8'));
+  assert.equal(saved.mergeSuffix, '[skip ci]');
+  assert.equal(saved.message, `DH-9 target=${p.target} reviewed=${p.head} launch=${j.launch} suffix=%5Bskip%20ci%5D actor=${COORD}`);
+  assert.equal(git(p.dir, 'rev-parse', `hb/integrate-base/${j.launch}`), p.target);
+});
+
+test('a malformed merge suffix refuses the launch by name with no journal and no base branch', () => {
+  const cases = [
+    ['not a string', 5],
+    ['a control character', '[skip\u0001ci]'],
+    ['a lone surrogate', '\ud800'],
+    ['over 200 characters', 'x'.repeat(201)],
+  ];
+  for (const [why, mergeMessageSuffix] of cases) {
+    const p = project({ ...ALLOW, mergeMessageSuffix });
+    assert.equal(code(() => launch(p)), 'bad-merge-suffix', why);
+    assert.deepEqual(journals(p.dir), [], why);
+    assert.equal(bases(p), '', why);
+  }
 });
 
 test('zero or multiple matching runs leave the launch pending and block the task', () => {

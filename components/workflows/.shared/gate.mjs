@@ -1206,12 +1206,18 @@ async function jevStep(outDir) {
   }
 }
 
-// harness-integrate: the run message hb builds, "<task> target=<sha> reviewed=<sha> launch=<id> actor=<host>:<name>".
-// The actor is part of Archon's record of the run, so a finish can check the launch actor without trusting the journal.
+// harness-integrate: the run message hb builds, "<task> target=<sha> reviewed=<sha> launch=<id> [suffix=<encoded>]
+// actor=<host>:<name>". The actor is part of Archon's record of the run, so a finish can check the launch actor without
+// trusting the journal; the optional suffix is the pinned decoded value, empty when the launch pinned none.
 function integrateArgs(message) {
-  const m = String(message ?? '').trim().match(/^(\S+) target=([0-9a-f]{40}) reviewed=([0-9a-f]{40}) launch=([\w-]+) actor=(\S+)$/);
-  if (!m) die('the run message is not "<task> target=<sha> reviewed=<sha> launch=<id> actor=<host>:<name>"');
-  return { task: m[1], target: m[2], reviewed: m[3] };
+  const bad = 'the run message is not "<task> target=<sha> reviewed=<sha> launch=<id> actor=<host>:<name>"';
+  const m = String(message ?? '').trim().match(/^(\S+) target=([0-9a-f]{40}) reviewed=([0-9a-f]{40}) launch=([\w-]+)(?: suffix=(\S+))? actor=(\S+)$/);
+  if (!m) die(bad);
+  let suffix = '';
+  if (m[5] !== undefined) {
+    try { suffix = decodeURIComponent(m[5]); } catch { die(bad); }
+  }
+  return { task: m[1], target: m[2], reviewed: m[3], suffix };
 }
 const gitOut = (...a) => { const r = git(...a); return r.status === 0 ? r.stdout.trim() : null; };
 const IDENTITY = { GIT_AUTHOR_NAME: 'hb-integrate', GIT_AUTHOR_EMAIL: 'hb-integrate@localhost', GIT_COMMITTER_NAME: 'hb-integrate', GIT_COMMITTER_EMAIL: 'hb-integrate@localhost' };
@@ -1219,11 +1225,12 @@ const IDENTITY = { GIT_AUTHOR_NAME: 'hb-integrate', GIT_AUTHOR_EMAIL: 'hb-integr
 // A real two-parent merge of the reviewed head into the pinned target, in this worktree only. It never writes the
 // backlog, pushes or judges authority; a conflict is aborted so the worktree stays clean.
 function integrateMerge(message) {
-  const { task, target, reviewed } = integrateArgs(message);
+  const { task, target, reviewed, suffix } = integrateArgs(message);
   if (gitOut('rev-parse', 'HEAD') !== target) die(`HEAD is not the pinned target ${target}`);
   if (git('status', '--porcelain').stdout.trim()) die('the worktree is not clean');
   if (git('merge-base', '--is-ancestor', reviewed, target).status === 0) die(`the target already contains ${reviewed}`);
-  const res = spawnSync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-edit', '--no-verify', '-m', `Integrate ${task} (${reviewed.slice(0, 12)})`, reviewed],
+  const subject = `Integrate ${task} (${reviewed.slice(0, 12)})${suffix ? ` ${suffix}` : ''}`;
+  const res = spawnSync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-edit', '--no-verify', '-m', subject, reviewed],
     { encoding: 'utf8', env: { ...process.env, ...IDENTITY }, windowsHide: true });
   if (res.status !== 0) {
     git('merge', '--abort');

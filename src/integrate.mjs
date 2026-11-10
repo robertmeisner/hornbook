@@ -22,6 +22,7 @@ export const REFUSALS = {
   'fast-forward': 'final', 'already-integrated': 'final', 'candidate-parents': 'final', 'candidate-tree': 'final', 'candidate-dirty': 'final',
   'candidate-changed': 'final', 'evidence-missing': 'final', 'checks-altered': 'final', 'check-failed': 'retry', 'release-changed': 'final',
   'task-changed': 'final', 'target-moved': 'final', 'range-differs': 'retry', permission: 'retry', 'lock-held': 'retry', 'push-failed': 'retry',
+  'bad-merge-suffix': 'final',
   'ambiguous-update': 'hold', 'not-contained': 'hold', 'receipt-refused': 'hold', 'reconciled-already': 'final', 'no-reconcile-window': 'retry',
   'acceptance-blocked': 'retry', 'ledger-unreadable': 'retry', 'run-active': 'retry', 'digest-refused': 'final', 'already-finished': 'final', 'close-refused': 'final',
   closed: 'final',
@@ -124,6 +125,24 @@ export function permission(project, commit, branch, actor) {
   return { ok: true, reason: `integration.allow names ${actor} for ${branch}` };
 }
 
+// The optional subject suffix for the integration merge, read from harness.json at the pinned target commit beside
+// integration.allow. The value is opaque text; absent, null or empty means none. A missing or unparsable file yields
+// none too, so the permission read decides that launch. A present value must be a short string whose percent-encoding
+// keeps it one token of the run message.
+export function mergeSuffix(project, commit) {
+  const shown = git(project, 'show', `${commit}:harness.json`);
+  if (!shown.ok) return { ok: true, suffix: '' };
+  let value;
+  try { value = JSON.parse(shown.stdout)?.integration?.mergeMessageSuffix; } catch { return { ok: true, suffix: '' }; }
+  if (value === undefined || value === null || value === '') return { ok: true, suffix: '' };
+  const bad = (reason) => ({ ok: false, reason });
+  if (typeof value !== 'string') return bad('integration.mergeMessageSuffix is not a string');
+  if (/[\u0000-\u001f\u007f]/.test(value)) return bad('integration.mergeMessageSuffix contains a control character');
+  if (value.length > 200) return bad('integration.mergeMessageSuffix is longer than 200 characters');
+  try { encodeURIComponent(value); } catch { return bad('integration.mergeMessageSuffix cannot be percent-encoded'); }
+  return { ok: true, suffix: value };
+}
+
 // The task facts a launch pins and a finish requires unchanged.
 function facts(show) {
   const d = show.derived;
@@ -141,9 +160,10 @@ const throwRefusal = (code, message) => { throw new Refusal(code, message); };
 
 const checksOf = (project, release) => readJson(path.join(releasePath(project, release), 'archon/harness/.shared/checks.json'), {});
 
-// The run message Archon records for a launch; gate.mjs parses the same shape. The launch actor is in it, so the run
-// itself says who launched it, whatever the journal holds.
-const runMessage = ({ task, target, reviewed, launch, actor }) => `${task} target=${target} reviewed=${reviewed} launch=${launch} actor=${actor}`;
+// The run message Archon records for a launch; gate.mjs parses the same shape. The optional suffix is percent-encoded,
+// so the field stays one token. The launch actor is in it, so the run itself says who launched it, whatever the
+// journal holds.
+const runMessage = ({ task, target, reviewed, launch, actor, suffix = '' }) => `${task} target=${target} reviewed=${reviewed} launch=${launch}${suffix ? ` suffix=${encodeURIComponent(suffix)}` : ''} actor=${actor}`;
 const messageActor = (message) => message.match(/ actor=(\S+)$/)?.[1] ?? null;
 
 // --- launch ---
@@ -175,10 +195,13 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
     const release = readActive(project).release;
     const checks = checksOf(project, release);
     if (!Object.keys(checks).length) throw new Refusal('no-checks', `release ${release} configures no checks; the host has nothing to re-run before it updates ${meta.integration}`);
+    const suffix = mergeSuffix(project, target);
+    if (!suffix.ok) throw new Refusal('bad-merge-suffix', suffix.reason);
     const launch = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const j = {
-      v: 1, launch, run: null, message: runMessage({ task, target, reviewed: d.reviewedHead, launch, actor }), actor, task, ...pinned,
+      v: 1, launch, run: null, message: runMessage({ task, target, reviewed: d.reviewedHead, launch, actor, suffix: suffix.suffix }), actor, task, ...pinned,
       ledger: show.ledger, integration: meta.integration, target, release, workflow: INTEGRATE, checks,
+      ...(suffix.suffix && { mergeSuffix: suffix.suffix }),
       base: `hb/integrate-base/${launch}`, permissionAtLaunch: permission(project, target, meta.integration, actor),
       phase: 'launching', refusal: null, candidate: null, evidence: null, hostChecks: [], intent: null, pushProof: null, reconciled: false, receipt: null, at: now(),
     };

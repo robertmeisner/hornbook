@@ -831,6 +831,10 @@ function fixRoute(outDir, raw) {
   const n = Number(raw);
   const review = readJson(roundFile(outDir, 'reviews', n));
   const previous = n > 1 ? postFix(outDir, n - 1) : null;
+  const provenance = path.join(outDir, 'provenance.json');
+  const pinned = fs.existsSync(provenance) && String(readJson(provenance).task ?? '').split('\n').some((line) => line.startsWith('Task context:'));
+  const context = pinned ? readJson(path.join(outDir, 'task-context.json')) : null;
+  if (context?.derived?.fastLane?.selected && (review.verdict === 'changes' || previous === false)) die(`fast lane stopped by review or check failure; use hb task fast-lane ${context.id} --full --as <coordinator-or-po>, then hb deliver ${context.id} for full route repair, re-review and fresh checks`);
   console.log(review.verdict === 'changes' || previous === false ? 'fix' : 'skip');
 }
 

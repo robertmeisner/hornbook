@@ -2,7 +2,14 @@
 // choose its behaviour (see the comments in each test file). Hangs ignore SIGTERM on purpose. Each started process writes
 // its own pid and start time (DH-174), in the file it writes or the peer message it sends, so a test cleanup can end it
 // by a time the process wrote about itself; hb's supervisor, which loads this shim through NODE_OPTIONS, records itself.
-export function standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD, HELPER }) {
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// The helper the generated shim imports by default: this folder's own copy, so a caller that names no helper still gets
+// a working import in the --supervise and run branches (A1).
+const HELPER_URL = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).href;
+
+export function standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD, HELPER = HELPER_URL }) {
   return `const stateDir = ${JSON.stringify(STATE)};
 if (process.argv.includes('--supervise')) {
   import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => require('fs').writeFileSync(require('path').join(stateDir, 'supervisor-' + process.pid + '.pid'), JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) })));

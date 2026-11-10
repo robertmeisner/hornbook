@@ -1,8 +1,10 @@
 // DH-154: endTree ends a started process and what it started that is still reachable from it; runTimed and run() with a
-// timeout, and callJev, end their processes at the timeout. Each case ends what it started in its own cleanup.
+// timeout, and callJev, end their processes at the timeout. DH-174: endTree refuses a number, and a cleanup ends a started
+// process only by the start time that process wrote about itself at its start. Each case ends what it started in its own
+// cleanup, each recorded target separately, even after an assertion fails.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,14 +13,21 @@ import { TEST_TMP } from './temp-root.mjs';
 import { run } from '../src/util.mjs';
 import { callJev, callJevAsync } from '../components/backlog/lib/jev.mjs';
 import { endTree, runTimed } from '../components/backlog/lib/process-tree.mjs';
+import { endRecordedPid, startTimeOf } from './started-pid.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
 
 const WINDOWS = process.platform === 'win32';
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'process-tree-'));
-const HOLD = "require('fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 120000);";
+const HELPER = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).href;
+// A started process records its own pid and start time in its pid file, which is what lets a cleanup end it by number.
+const SELF_RECORD = `import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => require('fs').writeFileSync(process.argv[1], JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) })));`;
+const HOLD = `${SELF_RECORD} setTimeout(() => {}, 120000);`;
 const IGNORE_TERM = `process.on('SIGTERM', () => {}); ${HOLD}`;
-// A started process: a leader that starts a grandchild with the given script and waits; the grandchild writes its pid to argv[1].
-const leader = (grandchild) => `const hold = ${JSON.stringify(grandchild)}; const c = require('child_process').spawn(process.execPath, ['-e', hold, process.argv[1]], { stdio: 'ignore' }); c.unref(); setTimeout(() => {}, 120000);`;
-// A Jev launcher that starts a descendant holding its output, ignores SIGTERM and waits. The descendant writes its pid to PIDFILE.
+// A started process: a leader that starts a grandchild with the given script and waits; the grandchild records itself in argv[1].
+const leader = (grandchild) => `const hold = ${JSON.stringify(grandchild)}; const c = require('child_process').spawn(process.execPath, ['-e', hold, process.argv[1]], { stdio: 'ignore', windowsHide: true }); c.unref(); setTimeout(() => {}, 120000);`;
+// A leader that records itself, waits, then starts a grandchild that records itself, so the two start times differ.
+const STAGGERED = `const fs = require('fs'); import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => { fs.writeFileSync(process.argv[2], JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) })); setTimeout(() => require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(IGNORE_TERM)}, process.argv[1]], { stdio: 'ignore', windowsHide: true }), 100); }); setTimeout(() => {}, 120000);`;
+// A Jev launcher that starts a descendant holding its output, ignores SIGTERM and waits. The descendant records itself in PIDFILE.
 const DESCENDANT_LAUNCHER = path.join(root, 'launcher-descendant.mjs');
 fs.writeFileSync(DESCENDANT_LAUNCHER, `import { spawn } from 'node:child_process';
 process.on('SIGTERM', () => {});
@@ -29,33 +38,37 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Polls for a condition a started process reaches on its own; the limit only turns a missing event into a failure.
 async function until(check, what, ms = 10000) {
   const end = performance.now() + ms;
-  while (!check()) {
+  for (;;) {
+    const value = check();
+    if (value) return value;
     if (performance.now() > end) throw new Error(`timed out waiting for ${what}`);
     await sleep(50);
   }
 }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
 const pidFile = (name) => path.join(root, name);
-// The pid a started process wrote to its file; the file is written in one call, so a read finds all of it or none.
-async function pidOf(file) {
-  await until(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8').length > 0, `the pid in ${path.basename(file)}`);
-  return Number(fs.readFileSync(file, 'utf8'));
+// The record a started process wrote about itself; the file is written in one call, so a partial read is not yet a record.
+const recordOf = (file) => until(() => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } }, `the record in ${path.basename(file)}`);
+// Ends the record a started process wrote about itself, if it wrote one: registered before a case's assertions, so it runs after a failure too.
+async function endRecorded(file) {
+  let record;
+  try { record = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return false; }
+  return endRecordedPid(record.pid, record.startTime);
 }
 // Waits for a pid to be gone: Windows reports a killed process as gone only after it has ended.
 const gone = (pid) => until(() => !alive(pid), `process ${pid} to end`);
-const deadPid = () => spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid;
 const start = (script, ...args) => spawn(process.execPath, ['-e', script, ...args], { stdio: 'ignore', cwd: os.tmpdir(), windowsHide: true, detached: !WINDOWS });
-const exited = (child) => new Promise((resolve) => child.on('exit', resolve));
+const exited = (child) => child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise((resolve) => child.on('exit', resolve));
 
 describe('endTree', () => {
   test('a stopped child ends the grandchild it started', async (t) => {
     const child = start(leader(HOLD), pidFile('grandchild-1'));
     t.after(() => endTree(child));
-    const grandchild = await pidOf(pidFile('grandchild-1'));
-    t.after(() => endTree(grandchild));
-    assert.ok(alive(grandchild), 'the grandchild runs before the stop');
+    const grandchild = await recordOf(pidFile('grandchild-1'));
+    t.after(() => endRecordedPid(grandchild.pid, grandchild.startTime));
+    assert.ok(alive(grandchild.pid), 'the grandchild runs before the stop');
     await endTree(child);
-    await gone(grandchild);
+    await gone(grandchild.pid);
   });
 
   test('on Linux, a grandchild that ignores SIGTERM and outlives its leader is ended before endTree resolves', { skip: WINDOWS && 'Linux only: Windows cannot ignore TerminateProcess; the tree is ended there by taskkill' }, async (t) => {
@@ -63,28 +76,89 @@ describe('endTree', () => {
     const child = start(`const hold = ${JSON.stringify(IGNORE_TERM)}; require('child_process').spawn(process.execPath, ['-e', hold, process.argv[1]], { stdio: 'ignore', windowsHide: true }).unref();`, pidFile('grandchild-2'));
     t.after(() => endTree(child));
     await exited(child);
-    const grandchild = await pidOf(pidFile('grandchild-2'));
-    t.after(() => endTree(grandchild));
-    assert.ok(alive(grandchild));
+    const grandchild = await recordOf(pidFile('grandchild-2'));
+    t.after(() => endRecordedPid(grandchild.pid, grandchild.startTime));
+    assert.ok(alive(grandchild.pid));
     await endTree(child);
-    assert.ok(!alive(grandchild), 'the grandchild is gone when endTree resolves');
+    await gone(grandchild.pid);
   });
 
-  test('a bare pid ends the live tree below it, as a child object does', async (t) => {
-    const child = start(leader(HOLD), pidFile('grandchild-3'));
+  test('a number is refused and signals nothing', async (t) => {
+    const child = start(HOLD, pidFile('refused-1'));
     t.after(() => endTree(child));
-    const grandchild = await pidOf(pidFile('grandchild-3'));
-    t.after(() => endTree(grandchild));
-    await endTree(child.pid);
-    await gone(grandchild);
+    const proc = await recordOf(pidFile('refused-1'));
+    assert.equal(await endTree(proc.pid), false);
+    assert.ok(alive(proc.pid), 'the process runs after the refused stop');
   });
 
   test('a process that has already ended does not throw', async () => {
     const child = start('');
     await exited(child);
     await endTree(child);
-    await endTree(deadPid());
-    await endTree(0);
+    assert.equal(await endTree(DEAD_PID), false);
+  });
+
+  test('on Linux, an ended root whose group is empty returns without error', { skip: WINDOWS && 'Linux only: the group signal is the Linux path' }, async () => {
+    const child = start('');
+    await exited(child);
+    await endTree(child);
+  });
+
+  test('on Windows, an ended root does not signal its surviving descendant', { skip: !WINDOWS && 'Windows only: the named limit keeps a timed descendant alive, and an ended root does not signal one', timeout: 120000 }, async (t) => {
+    // The descendant is detached, so it outlives the root: endTree of the ended root must leave it alone.
+    const child = start(`const c = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(HOLD)}, process.argv[1]], { stdio: 'ignore', detached: true, windowsHide: true }); c.unref(); setTimeout(() => process.exit(0), 500);`, pidFile('windows-descendant'));
+    t.after(() => endTree(child));
+    await exited(child);
+    const descendant = await recordOf(pidFile('windows-descendant'));
+    t.after(() => endRecordedPid(descendant.pid, descendant.startTime));
+    await endTree(child);
+    assert.ok(alive(descendant.pid), 'the descendant of an ended root is left alone');
+    assert.equal(await endRecordedPid(descendant.pid, descendant.startTime), true);
+    await gone(descendant.pid);
+  });
+});
+
+describe('startTimeOf', () => {
+  test('the same live process reads the same time twice, and a number that is not running has none', () => {
+    assert.equal(typeof startTimeOf(process.pid), 'string');
+    assert.equal(startTimeOf(process.pid), startTimeOf(process.pid));
+    assert.equal(startTimeOf(DEAD_PID), null);
+  });
+});
+
+describe('endRecordedPid', () => {
+  test('a process the test did not start is refused with no time and with another process\'s time', async (t) => {
+    const child = start(STAGGERED, pidFile('foreign-target'), pidFile('foreign-supervisor'));
+    t.after(() => endTree(child));
+    const supervisor = await recordOf(pidFile('foreign-supervisor'));
+    const target = await recordOf(pidFile('foreign-target'));
+    t.after(() => endRecordedPid(target.pid, target.startTime));
+    assert.notEqual(supervisor.startTime, target.startTime, 'the two started at different times');
+    assert.equal(target.startTime, startTimeOf(target.pid), 'the target still is the process that recorded itself');
+    assert.equal(await endRecordedPid(target.pid, undefined), false);
+    assert.ok(alive(target.pid), 'no recorded time signals nothing');
+    // The supervisor's time is a live process's own record, used here only to stand in for a reused pid.
+    assert.equal(await endRecordedPid(target.pid, supervisor.startTime), false);
+    assert.ok(alive(target.pid), 'a time from another live process signals nothing');
+  });
+
+  test('a non-leader process is ended by the record it wrote about itself', async (t) => {
+    const child = start(leader(HOLD), pidFile('non-leader'));
+    t.after(() => endTree(child));
+    const grandchild = await recordOf(pidFile('non-leader'));
+    t.after(() => endRecordedPid(grandchild.pid, grandchild.startTime));
+    assert.ok(alive(grandchild.pid), 'the grandchild runs before the stop');
+    assert.equal(await endRecordedPid(grandchild.pid, grandchild.startTime), true);
+    await gone(grandchild.pid);
+  });
+
+  test('a started process that has exited is refused by its own record', async (t) => {
+    const child = start(HOLD, pidFile('exited'));
+    t.after(() => endTree(child));
+    const proc = await recordOf(pidFile('exited'));
+    await endTree(child);
+    await exited(child);
+    assert.equal(await endRecordedPid(proc.pid, proc.startTime), false);
   });
 });
 
@@ -93,14 +167,14 @@ describe('timed calls end their process', () => {
     // The root starts a grandchild that inherits its output, then waits. Only the timeout ends the root.
     const script = `const hold = ${JSON.stringify(HOLD)}; require('child_process').spawn(process.execPath, ['-e', hold, process.argv[1]], { stdio: 'inherit', windowsHide: true }); setTimeout(() => {}, 120000);`;
     const file = pidFile('grandchild-4');
-    t.after(async () => { if (fs.existsSync(file)) await endTree(Number(fs.readFileSync(file, 'utf8'))); });
+    t.after(() => endRecorded(file));
     const began = performance.now();
-    // On Linux the timeout starts once the grandchild has written its pid (HB_TEST_READY_FILE), so it is one the timeout ends.
+    // On Linux the timeout starts once the grandchild has recorded itself (HB_TEST_READY_FILE), so it is one the timeout ends.
     const r = run(process.execPath, ['-e', script, file], { timeout: 4000, allowFail: true, env: { ...process.env, HB_TEST_READY_FILE: file } });
     assert.ok(Math.round(performance.now() - began) < 20000, `run() returned after ${Math.round(performance.now() - began)} ms`);
     assert.equal(r.ok, false);
     assert.equal(r.status, null, 'the root was ended by the timeout');
-    if (!WINDOWS) await gone(await pidOf(file));
+    if (!WINDOWS) await gone((await recordOf(file)).pid);
   });
 
   test('on Linux, a timed callJev ends the descendants of its launcher at the timeout', { skip: WINDOWS && 'Linux only: the descendants of a timed call are Excluded on Windows' }, async (t) => {
@@ -109,18 +183,16 @@ describe('timed calls end their process', () => {
     fs.writeFileSync(request, '{}');
     const res = callJev('decide', request, env, { timeout: 2000 });
     assert.equal(res.cause, 'Jev did not answer within 2000 ms');
-    const descendant = await pidOf(pidFile('descendant-7'));
-    t.after(() => endTree(descendant));
-    await gone(descendant);
+    const descendant = await recordOf(pidFile('descendant-7'));
+    t.after(() => endRecordedPid(descendant.pid, descendant.startTime));
+    await gone(descendant.pid);
   });
 
   test('callJevAsync settles at its timeout while a descendant holds the output, and the descendant is gone on Linux', async (t) => {
     const file = pidFile('descendant-8');
     // Registered before the call: on Windows the descendant is outside hb's reach, so a failed assertion below must still end it.
-    t.after(async () => {
-      if (fs.existsSync(file) && fs.readFileSync(file, 'utf8').length > 0) await endTree(Number(fs.readFileSync(file, 'utf8')));
-    });
-    // The timeout starts once the descendant has written its pid (HB_TEST_READY_FILE), so it is a descendant the timeout ends.
+    t.after(() => endRecorded(file));
+    // The timeout starts once the descendant has recorded itself (HB_TEST_READY_FILE), so it is a descendant the timeout ends.
     const env = { ...process.env, HB_JEV_LAUNCHER: DESCENDANT_LAUNCHER, PIDFILE: file, HB_TEST_READY_FILE: file };
     const request = path.join(root, 'request-8.json');
     fs.writeFileSync(request, '{}');
@@ -128,22 +200,27 @@ describe('timed calls end their process', () => {
     const res = await callJevAsync('decide', request, env, { timeout: 2000 });
     assert.ok(Math.round(performance.now() - began) < 20000, `callJevAsync settled after ${Math.round(performance.now() - began)} ms`);
     assert.equal(res.cause, 'Jev did not answer within 2000 ms');
-    const descendant = await pidOf(file);
-    if (!WINDOWS) await gone(descendant);
+    const descendant = await recordOf(file);
+    if (!WINDOWS) await gone(descendant.pid);
   });
 
   test('callJev with a launcher that ignores SIGTERM returns the timeout cause at its timeout, and the launcher is gone', async (t) => {
     const launcher = path.join(root, 'launcher.mjs');
-    fs.writeFileSync(launcher, `import fs from 'node:fs';\nprocess.on('SIGTERM', () => {});\nfs.writeFileSync(${JSON.stringify(pidFile('launcher-5'))}, String(process.pid));\nsetTimeout(() => {}, 120000);\n`);
+    fs.writeFileSync(launcher, `import fs from 'node:fs';
+import { startTimeOf } from ${JSON.stringify(HELPER)};
+process.on('SIGTERM', () => {});
+fs.writeFileSync(${JSON.stringify(pidFile('launcher-5'))}, JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) }));
+setTimeout(() => {}, 120000);
+`);
     const request = path.join(root, 'request.json');
     fs.writeFileSync(request, '{}');
-    // On Linux the timeout starts once the launcher has written its pid, so the launcher it ends is one the test can see.
+    // On Linux the timeout starts once the launcher has recorded itself, so the launcher it ends is one the test can see.
     const env = { ...process.env, HB_JEV_LAUNCHER: launcher, HB_TEST_READY_FILE: pidFile('launcher-5') };
     const res = callJev('decide', request, env, { timeout: 2000 });
     assert.deepEqual(res, { ok: false, started: true, cause: 'Jev did not answer within 2000 ms' });
-    const pid = await pidOf(pidFile('launcher-5'));
-    t.after(() => endTree(pid));
-    await gone(pid);
+    const launcherRecord = await recordOf(pidFile('launcher-5'));
+    t.after(() => endRecordedPid(launcherRecord.pid, launcherRecord.startTime));
+    await gone(launcherRecord.pid);
   });
 });
 

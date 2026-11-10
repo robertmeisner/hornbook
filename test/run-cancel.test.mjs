@@ -1,5 +1,6 @@
 // DH-96: hb run cancels its own Archon run when it is stopped, names the run at start and reports stale runs.
 // A copied node binary under tools/archon/ is the stand-in Archon; a --require shim answers from files in STATE.
+// Each started process records its own pid and start time, and a cleanup ends it only by that record (DH-174).
 import { after, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -9,11 +10,13 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { runWorkflow, staleRuns } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
+import { endRecordedPid } from './started-pid.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
@@ -30,7 +33,9 @@ const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(proc
 const plat = `${process.platform}-${process.arch}`;
 // The stand-in run and its descendant connect here and say who they are; their connection closes when they end.
 const PIPE = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(root)}-${process.pid}` : path.join(root, 'ipc');
-const HELLO_GRANDCHILD = `require('net').connect(${JSON.stringify(PIPE)}).write(JSON.stringify({ role: 'grandchild', pid: process.pid }) + '\\n'); setTimeout(() => process.exit(), 120000);`;
+const HELPER = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).href;
+// A started grandchild records its own pid and start time in the file it is given, and says hello with the same record.
+const HELLO_GRANDCHILD = `import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => { const record = { pid: process.pid, startTime: startTimeOf(process.pid) }; require('fs').writeFileSync(process.argv[1], JSON.stringify(record)); require('net').connect(${JSON.stringify(PIPE)}).write(JSON.stringify({ role: 'grandchild', ...record }) + '\\n'); }); setTimeout(() => process.exit(), 120000);`;
 
 fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.copyFileSync(process.execPath, bin);
@@ -52,7 +57,7 @@ importHost(ROOT, builder, { HB_HOME: home });
 
 // Flag files in STATE choose the stand-in's behaviour; argv.jsonl logs every call. Hangs ignore SIGTERM on purpose.
 // The run says hello on PIPE once it is ready; with print.split it writes the rest of its log path when the test says so.
-const SHIM = standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD });
+const SHIM = standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD, HELPER });
 const shim = path.join(root, 'shim.cjs');
 fs.writeFileSync(shim, SHIM);
 const env = { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
@@ -104,8 +109,9 @@ const peer = async (role) => {
   x.taken = true;
   return x;
 };
-// Ends a leftover descendant and waits for its connection to close: Windows cannot remove the temporary folder while it runs.
-const end = async (x) => { try { process.kill(x.pid); } catch {} await within(x.closed, `process ${x.pid} to end`); };
+// Ends a leftover descendant by the record it wrote about itself, and waits for its connection to close: Windows cannot
+// remove the temporary folder while it runs.
+const end = async (x) => { await endRecordedPid(x.pid, x.startTime); await within(x.closed, `process ${x.pid} to end`); };
 // DH-169: a freed pid can be taken by another program within seconds, so the dead owner is DEAD_PID, which installDeadPid() answers as gone.
 after(installDeadPid());
 const deadPid = () => DEAD_PID;
@@ -276,7 +282,7 @@ describe('a signal while the Archon run is alive', () => {
     const s = start(t);
     const run = await s.peer('run');
     const grandchild = await peer('grandchild');
-    t.after(() => endTree(grandchild.pid));
+    t.after(() => endRecordedPid(grandchild.pid, grandchild.startTime));
     s.signals.emit('SIGINT');
     const r = await s.done();
     assert.equal(r.message, message('cancelled'));
@@ -390,14 +396,15 @@ describe('stale runs', () => {
 
 test('a normal launch returns while the run continues and cancellation by ID stops it', async (t) => {
   flag('grandchild.tree', 'cancel.refuse-live');
+  // Each record the fixture processes wrote about themselves is ended separately, including the supervisor's, after a failure too.
   t.after(async () => {
-    for (const name of fs.readdirSync(path.join(p, '.harness')).filter((f) => f.startsWith('last-run-'))) {
-      const pid = fs.readFileSync(path.join(p, '.harness', name), 'utf8').match(/supervisor-pid (\d+)/)?.[1];
-      if (pid) await endTree(Number(pid), { graceMs: 0 });
-    }
-    for (const name of ['grandchild.pid', 'run.pid']) {
-      const file = path.join(STATE, name);
-      if (fs.existsSync(file)) await endTree(Number(fs.readFileSync(file, 'utf8')), { graceMs: 0 });
+    const files = fs.existsSync(STATE) ? fs.readdirSync(STATE).filter((f) => /^supervisor-.*\.pid$/.test(f)).map((f) => path.join(STATE, f)) : [];
+    for (const name of ['grandchild.pid', 'run.pid']) if (fs.existsSync(path.join(STATE, name))) files.push(path.join(STATE, name));
+    for (const file of files) {
+      try {
+        const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+        await endRecordedPid(record.pid, record.startTime, { graceMs: 0 });
+      } catch { /* not a record, or it ended before its record was read */ }
     }
   });
   const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });

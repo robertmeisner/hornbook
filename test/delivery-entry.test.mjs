@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { deliveryLines, writeDeliveryLine } from '../src/archon.mjs';
 import * as sourceApi from '../src/archon.mjs';
@@ -23,7 +24,7 @@ const baseReceipts = () => ({
 function fixture({
   stage = 'IMPLEMENTING', claim = 'codex:worker', coordinator = 'codex:worker', owner = 'human:owner',
   journals = [], active = [], sourceOutcome = 'pushed', sourceVerdict = 'passed', finalStage = 'ACCEPTANCE',
-  history, delegated = true, receipts = {}, deliveryRuns = [], resume: resumeResult, recover: recoverResult,
+  history, delegated = true, receipts = {}, deliveryRuns = [], resume: resumeResult, recover: recoverResult, admission = 'coordinator confirmed the project instruction and capacity',
 } = {}) {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-'));
   fs.mkdirSync(path.join(project, '.git'));
@@ -35,6 +36,7 @@ function fixture({
   const globalRows = delegated ? [{ task: '*', type: 'delegation', receipt: DELEGATION }] : [];
   const values = { ...baseReceipts(), ...receipts };
   const deps = {
+    admission, recordAdmission: () => {}, sayAdmission: () => {}, now: () => '2026-01-01T00:00:00.000Z',
     task: (_project, args) => {
       if (args[0] === 'show') return { ledger: LEDGER, version: 'v', meta: { coordinator, po: 'human:po', owner }, sections: { acceptance: 'criteria' } };
       if (args[0] === 'history') return { ledger: LEDGER, history: args[args.indexOf('--task') + 1] === '*' ? globalRows : rows };
@@ -172,7 +174,7 @@ test('an unproved live completion cannot authorize replay', async () => {
 
 test('a capped inventory is retried and an omitted legacy run blocks replay', async () => {
   const f = fixture();
-  const filler = Array.from({ length: 1000 }, (_, i) => ({ id: 'other-' + i, workflow_name: 'other' }));
+  const filler = Array.from({ length: 1000 }, (_, i) => ({ id: 'other-' + i, workflow_name: 'other', status: 'completed' }));
   f.deps.runs = (_project, args) => ({ total: 1001, runs: Number(args.at(-1)) === 1000 ? filler : [...filler, { id: 'lost', status: 'completed', workflow_name: 'harness-task', user_message: 'Backlog task DH-1 x' }] });
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'blocked');
   assert.deepEqual(f.calls, []);
@@ -456,7 +458,8 @@ test('separate task deliveries in linked worktrees cannot run concurrently', asy
       return { verdict: 'blocked' };
     };
     const result = await deliver(process.argv[2], process.argv[3], 'codex:worker', {
-      task, launch, runs: () => ({ runs: [], total: 0 }), readJournals: () => []
+      task, launch, runs: () => ({ runs: [], total: 0 }), readJournals: () => [],
+      admission: 'coordinator admission', recordAdmission: () => {}, sayAdmission: () => {}
     });
     process.send({ event: 'result', result }, () => process.disconnect());
   `);
@@ -569,7 +572,7 @@ test('the journal retains intent through a crash and binds only its correlated r
 
 test('a complete inventory above one thousand allows a fresh task', async () => {
   const f = fixture();
-  const filler = Array.from({ length: 1001 }, (_, i) => ({ id: 'other-' + i, workflow_name: 'other' }));
+  const filler = Array.from({ length: 1001 }, (_, i) => ({ id: 'other-' + i, workflow_name: 'other', status: 'completed' }));
   f.deps.runs = (_project, args) => ({ total: filler.length, runs: filler.slice(0, Number(args.at(-1))) });
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'acceptance-required');
 });
@@ -640,4 +643,95 @@ test('source recovery refuses ambiguous or mismatched evidence without writing p
     assert.equal(sourceApi.recoverSourceIntent(project, record, mismatch === 'actor' ? 'codex:other' : actor, message, status, listing), false, mismatch);
     assert.equal(deliveryLines(project, task)[0].run, undefined, mismatch);
   }
+});
+
+test('restart at acceptance rebuilds the counted packet without another run', async () => {
+  const ignored = 'receipts/DH-1/verify/ignored.json';
+  const f = fixture({ stage: 'ACCEPTANCE', admission: undefined,
+    history: [{ type: 'verify', receipt: VERIFY }, { type: 'verify', receipt: ignored }],
+    receipts: { [ignored]: { task: 'DH-1', type: 'verify', integrated: 'wrong', checks: [] } },
+  });
+  const base = f.deps.task;
+  f.deps.task = (...args) => { const value = base(...args); if (args[1][0] === 'status') value.ignored = [{ receipt: ignored }]; return value; };
+  const first = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  const second = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(first.outcome, 'acceptance-required');
+  assert.equal(first.packet.verify.receipt, VERIFY);
+  assert.deepEqual(first.packet, second.packet);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.resumed, []);
+});
+
+test('new source launch refuses unknown admission and reports another active route', async () => {
+  const f = fixture({ admission: null, active: [{ id: 'other-run', status: 'running', workflow_name: 'other-workflow' }] });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /admission/i);
+  assert.equal(result.activeRuns[0].id, 'other-run');
+  assert.deepEqual(f.calls, []);
+});
+
+test('a known source attempt resumes without a new admission', async () => {
+  const f = fixture({ admission: null, deliveryRuns: [{ run: 'run-8', workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-8' } }],
+    resume: { run: 'run-8', verdict: 'running', status: 'running' } });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.deepEqual(f.resumed, ['run-8']);
+  assert.deepEqual(f.calls, []);
+});
+
+test('a new integration also requires admission', async () => {
+  const f = fixture({ stage: 'VERIFY', admission: null });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /admission/i);
+  assert.deepEqual(f.calls, []);
+});
+
+test('each new launch records the coordinator admission against the current active inventory', async () => {
+  const f = fixture({ active: [{ id: 'manual-run', status: 'running', workflow_name: 'other' }] });
+  const decisions = [];
+  const shown = [];
+  f.deps.recordAdmission = (_project, entry) => decisions.push(entry.admission);
+  f.deps.sayAdmission = (entry) => shown.push(entry);
+  f.deps.runs = () => {
+    const id = f.calls.includes('harness-task') ? 'new-manual-run' : 'manual-run';
+    return { total: 1, runs: [{ id, status: 'running', workflow_name: 'other' }] };
+  };
+  assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'acceptance-required');
+  assert.deepEqual(decisions.map((d) => d.workflow), ['harness-task', 'harness-integrate']);
+  assert.deepEqual(decisions, shown);
+  assert.equal(decisions[0].activeRuns[0].id, 'manual-run');
+  assert.equal(decisions[1].activeRuns[0].id, 'new-manual-run');
+  assert.equal(decisions[0].actor, 'codex:worker');
+  assert.match(decisions[0].basis, /project instruction/);
+});
+
+test('the CLI exposes admission only for delivery', () => {
+  const cli = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
+  const usage = spawnSync(process.execPath, [cli], { encoding: 'utf8', windowsHide: true });
+  assert.equal(usage.status, 0, usage.stderr);
+  assert.match(usage.stdout, /--admission/);
+  const other = spawnSync(process.execPath, [cli, 'version', '--admission', 'basis'], { encoding: 'utf8', windowsHide: true });
+  assert.equal(other.status, 1);
+  assert.match(other.stderr, /--admission applies only to hb deliver/);
+});
+
+test('a malformed active inventory refuses even an attested launch', async () => {
+  const f = fixture({ active: [{ id: 'other-run', workflow_name: 'other' }] });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, /inventory/);
+  assert.deepEqual(f.calls, []);
+});
+
+test('new launch declarations are durable in the existing run journal', async () => {
+  const f = fixture({ active: [{ id: 'manual', status: 'running', workflow_name: 'other' }] });
+  fs.mkdirSync(path.join(f.project, '.harness'));
+  delete f.deps.recordAdmission;
+  assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'acceptance-required');
+  const entries = fs.readFileSync(path.join(f.project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(entries.map((e) => e.admission.workflow), ['harness-task', 'harness-integrate']);
+  assert.equal(entries[0].admission.actor, 'codex:worker');
+  assert.equal(entries[0].admission.activeRuns[0].id, 'manual');
 });

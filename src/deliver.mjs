@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { ACTIVE, archonJson, deliveryLines, runWorkflow, taskScript, waitRun } from './archon.mjs';
+import { ACTIVE, archonJson, deliveryLines, runWorkflow, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
 import { readActive } from './project.mjs';
 import { git } from './util.mjs';
@@ -17,6 +17,7 @@ const receiptAt = (project, ledger, file) => {
 export async function deliver(project, id, actor, {
   task = taskScript, runs = archonJson, launch = runWorkflow, readJournals = journals,
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines,
+  admission, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`), now = () => new Date().toISOString(),
 } = {}) {
   if (!id || !/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('deliver needs a task id and --as <host>:<name>');
   const common = commonDir(project);
@@ -88,12 +89,25 @@ export async function deliver(project, id, actor, {
       return candidates.length ? { run: candidates[0] } : null;
     };
 
+    const admit = (workflow, state) => {
+      const inventory = listing();
+      if (inventory.some((r) => typeof r?.id !== 'string' || !r.id || ![...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'].includes(r.status) || typeof r.workflow_name !== 'string' || !r.workflow_name))
+        return stop('cannot establish the current active-run inventory; inspect Archon before admission', state);
+      const activeRuns = inventory.filter((r) => [...ACTIVE, 'paused'].includes(r.status))
+        .map((r) => ({ id: r.id, workflow: r.workflow_name, status: r.status }));
+      if (typeof admission !== 'string' || !admission.trim()) return stop(`new ${workflow} launch needs --admission with the applicable instruction and coordinator's capacity decision; inspect activeRuns and confirm the instruction before retrying`, state, { activeRuns });
+      const entry = { admission: { task: id, actor, workflow, basis: admission.trim(), activeRuns, at: now() } };
+      sayAdmission(entry.admission);
+      recordAdmission(project, entry);
+      return null;
+    };
+
     let state = read();
     if (state.status.condition === 'PAUSED') return stop('task is paused', state);
     if (state.status.children?.length) return stop('parent task: deliver its children separately', state);
     if (state.status.claim?.actor?.id !== actor) return stop('actor does not hold the task claim', state);
     if (actor === 'pool:agents' || ![state.show.meta.coordinator, state.show.meta.po].includes(actor)) return stop('actor is not the task coordinator or PO', state);
-    if (!['IMPLEMENTING', 'VERIFY'].includes(state.status.stage)) return stop('task needs a different action before delivery', state);
+    if (!['IMPLEMENTING', 'VERIFY', 'ACCEPTANCE'].includes(state.status.stage)) return stop('task needs a different action before delivery', state);
     if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop('material findings need coordinator adjudication', state);
     // An integration journal belongs to the batch the reviewed head came from; until it is finished or refused for good,
     // no source run starts beside it.
@@ -105,7 +119,11 @@ export async function deliver(project, id, actor, {
       if (attempt?.unknown) return stop(`unresolved source attempt ${attempt.unknown.join(', ')}; inspect .harness/runs.jsonl, .harness/last-run-*.log and hb ui for the actual run. If an actual run ID is found, run hb run --check <actual-run-id> --as ${actor}; mismatched or missing evidence remains blocked. If no run ID can be established, keep the task paused and ask the coordinator to inspect the original host and Archon records before any retry`, state, { runs: attempt.unknown });
       if (attempt?.ambiguous) return stop(`more than one source run could belong to ${id}: ${attempt.ambiguous.join(', ')}; finish each with hb run --check <run-id> --as ${actor}, then run hb deliver ${id} again`, state, { runs: attempt.ambiguous });
       if (attempt) source = await resumeRun(attempt.run, 'source run');
-      else source = await launch(project, 'harness-task', '', { task: id, actor });
+      else {
+        const denied = admit('harness-task', state);
+        if (denied) return denied;
+        source = await launch(project, 'harness-task', '', { task: id, actor });
+      }
       state = read();
       if (source.verdict !== 'passed' || !['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) || state.status.stage !== 'VERIFY') {
         const why = source.verdict === 'running'
@@ -120,6 +138,7 @@ export async function deliver(project, id, actor, {
     if (state.status.claim?.actor?.id !== actor || ![state.show.meta.coordinator, state.show.meta.po].includes(actor)) return stop('claim or integration authority changed', state, { source });
     if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop('material findings need coordinator adjudication', state, { source });
     let integration = null;
+    if (state.status.stage !== 'ACCEPTANCE') {
     const open = openIntegrations();
     if (open.length > 1) return stop(`more than one unfinished integration for ${id}: ${open.map(({ j }) => j.run ?? j.launch).join(', ')}; read each journal under .harness/integration/ and finish one with hb run --check <run-id> --as ${actor}`, state, { source });
     if (open.length === 1) {
@@ -144,9 +163,13 @@ export async function deliver(project, id, actor, {
     } else {
       const active = live('harness-integrate', (m) => m.split(' ')[0] === id);
       if (active.length) return stop(`integration run ${active.map((r) => r.id).join(', ')} is running without a readable journal; finish it with hb run --check <run-id> --as ${actor} before another launch`, state, { source });
+      const denied = admit('harness-integrate', state);
+      if (denied) return { ...denied, source };
       integration = await launch(project, 'harness-integrate', '', { task: id, actor });
       state = read();
       if (integration.verdict !== 'passed' || integration.recorded?.status !== 'ACCEPTANCE' || state.status.stage !== 'ACCEPTANCE') return stop('host integration did not reach acceptance', state, { source, integration });
+    }
+
     }
 
     // The concrete packet the acting owner or delegate assesses. It names the evidence a bound decision must match.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fastLaneSettings } from '../components/backlog/lib/fast-lane.mjs';
+import { fastLaneSettings, fastLaneDiff } from '../components/backlog/lib/fast-lane.mjs';
 
 test('fast lane requires explicit valid settings and defaults to conservative limits', () => {
   assert.equal(fastLaneSettings({}).enabled, false);
@@ -64,4 +64,17 @@ test('the active implementer cannot select the lane even when also coordinator',
   task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   assert.match(task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'codex:w1', fail: true }), /implementer/);
+});
+
+test('diff evidence refuses unreadable, binary and over-limit changes', () => {
+  const limits = { enabled: true, maxFiles: 2, maxLines: 200 };
+  const fake = (stats, patch = 'patch') => (_repo, args) => args.includes('--numstat') ? stats : patch;
+  const base = 'a'.repeat(40), head = 'b'.repeat(40);
+  const one = fastLaneDiff('repo', base, head, limits, fake('1\t2\tfile\0'));
+  assert.deepEqual({ files: one.files, lines: one.lines }, { files: 1, lines: 3 });
+  assert.match(one.digest, /^[a-f0-9]{64}$/);
+  assert.notEqual(one.digest, fastLaneDiff('repo', base, head, limits, fake('1\t2\tfile\0', 'changed')).digest);
+  assert.match(fastLaneDiff('repo', base, head, limits, fake('-\t-\timage\0')).reason, /binary/);
+  assert.match(fastLaneDiff('repo', base, head, limits, fake('201\t0\tfile\0')).reason, /limit/);
+  assert.match(fastLaneDiff('repo', base, head, limits, () => { throw Error('bad'); }).reason, /read/);
 });

@@ -152,6 +152,15 @@ test('checksExpected recomputes the key the gate wrote from the final worktree a
   assert.equal(checksExpected(r.repo, 'r1', ''), null);
 });
 
+test('checksProblems: a key cut by the output preview still counts, a different or too short one does not', () => {
+  const k = '8908bdf9554387f7d85bedfc34d9fca6';
+  const node = (out) => [{ nodeId: 'verify', state: 'completed', outputPreview: out }];
+  const reused = [{ reused: true, key: k }];
+  assert.deepEqual(checksProblems(node('no commit since the run started at 25078a4; the branch holds 1 commit(s)\nchecks key 8908bdf9554387f7d85bedfc3...'), reused, k), []);
+  assert.equal(checksProblems(node('x\nchecks key 8908bdf95543...'), reused, k).length, 1);
+  assert.equal(checksProblems(node('x\nchecks key 1111bdf9554387f7d85bedfc3...'), reused, k).length, 1);
+});
+
 test('checksProblems: reused results count only for the final key printed by a completed gate node', () => {
   const entry = (o) => ({ name: 'test', command: 'c', exitCode: 0, log: 'l', head: 'h', tree: 't', key: 'K', step: 'implement', ...o });
   const verify = (state, out) => [{ nodeId: 'verify', state, outputPreview: `1 commit(s) since origin/main\n${out}` }];

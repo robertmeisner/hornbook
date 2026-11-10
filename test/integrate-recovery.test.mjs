@@ -216,11 +216,10 @@ test('a task fact that moves after the last check refuses the receipt, not the u
   assert.equal(await refusal(check(p, run)), 'task-changed');
   assert.equal(journal(p, run).refusal.kind, 'final');
   assert.equal(verifies(p).length, 0);
-  // Once final, a new launch may start. The hook moved the reviewed head, so its merge is new, and its range check refuses
-  // it (range-differs); the candidate already on origin gets no receipt from any launch, which the coordinator must handle.
-  assert.equal(await refusal(integrate(p)), 'range-differs');
-  assert.equal(originMain(p), journal(p, run).candidate);
-  assert.equal(verifies(p).length, 0);
+  // A new launch merges the moved reviewed head over the earlier candidate.
+  await integrate(p);
+  assert.notEqual(originMain(p), j.candidate);
+  assert.equal(verifies(p).length, 1);
 });
 
 test('a push the origin rejects before the update is retried by hb run --check, once the origin accepts it', async () => {

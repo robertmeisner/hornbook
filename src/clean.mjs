@@ -70,7 +70,8 @@ function receipts(project, L) {
   const names = must(project, ['ls-tree', '-r', '-z', '--name-only', L, '--', 'receipts/'], 'git ls-tree failed')
     .split('\0').filter((n) => n.endsWith('.json'));
   if (!names.length) return [];
-  const r = run('git', ['cat-file', '--batch'], { cwd: project, input: names.map((n) => `${n}\n`).join(''), allowFail: true, encoding: 'buffer' });
+  // <commit>:<path> names the blob at the snapshot, even for a path that is not a valid object id.
+  const r = run('git', ['cat-file', '--batch'], { cwd: project, input: names.map((n) => `${L}:${n}\n`).join(''), allowFail: true, encoding: null });
   if (!r.ok) throw new Error(`git cat-file failed: ${String(r.stderr || r.stdout).trim().split('\n').pop()}`);
   const out = [];
   let pos = 0;

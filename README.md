@@ -43,6 +43,8 @@ git push
 
 `hb apply` writes `harness.json`, which you own, and detects your test commands into `checks`. If no checks are detected, set them in `harness.json` and run `hb apply` again. Commit the generated paths: Archon worktrees contain tracked files only. `.codex/config.toml` and `.codex/hooks.json` are machine-local and stay out of git.
 
+A failed `hb apply` prints one `hb: <message>` line on stderr and exits 1, so a script or an agent can stop instead of carrying on as if the harness were active. A refusal before activation writes nothing outside `.harness/` except the generated `harness.lock.json`; a failure after activation, such as a tool download, can leave the project files it already wrote. A component `overlay` must be `null` (no overlay) or an object of JSON patches, and any other value is refused with a message naming `harness.json`, the component and `overlay`. Running `hb apply` again after a failure rebuilds a release that was never activated at the same version, prints `Replaced never-activated <id>.` and needs no version bump; a release any recorded state names is never removed this way.
+
 If the project keeps its own Markdown task list in a non-empty `backlog/` folder, move that folder aside before `hb apply`: it is not imported. After activation, import the task list once with `hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <name> --as <host:name>`.
 
 A project with no harness at all—no `harness.json`, no `.harness/active.json` and no `.harness/bin/task.mjs`—says so: `hb brief` prints one `no harness yet` block naming that route, and every `hb task` command exits 1 with the same route on one `hb:` line. `hb brief --json` gives one object, `{ "noHarness": true, "text": "<the block>" }`.

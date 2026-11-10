@@ -12,6 +12,7 @@ const pendingFile = (p) => path.join(stateDir(p), 'pending.json');
 
 export const readActive = (p) => readJson(activeFile(p), { release: null, history: [] });
 export const readLedger = (p) => readJson(ledgerFile(p), { files: {}, preexisting: {}, reused: {} });
+export const readPending = (p) => readJson(pendingFile(p), null);
 export const readLocal = (p) => readJson(path.join(stateDir(p), 'local.json'), { entries: [], skipped: [] });
 export const releasePath = (p, id) => path.join(releasesDir(p), id);
 

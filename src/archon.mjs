@@ -496,7 +496,12 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor 
     message += `\nRun input: ${Buffer.from(JSON.stringify([originalMessage, repairNotes].filter(Boolean))).toString('base64')}`;
     message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
     base = `hb/task/${task}`;
-  } else if (task && workflow === 'harness-groom') message = `${task}\nRun input: ${Buffer.from(JSON.stringify([originalMessage].filter(Boolean))).toString('base64')}`;
+  } else if (task && workflow === 'harness-groom') {
+    // A groom proposal must keep the task's po and owner, so a task without them can never settle: refuse before any model step.
+    const missing = ['po', 'owner'].filter((k) => !taskScript(project, ['show', task, '--json']).meta?.[k]);
+    if (missing.length) throw refused(`${task} has no ${missing.join(' or ')}; a groom proposal must keep them. Set po, owner, coordinator and implementer in the task's front matter under backlog/tasks/, run hb task save ${task} --as <you>, then run again`, 'roles-missing');
+    message = `${task}\nRun input: ${Buffer.from(JSON.stringify([originalMessage].filter(Boolean))).toString('base64')}`;
+  }
   else if (task && workflow !== ADJUDICATE) message = `${task} ${message ?? ''}`.trim();
   // The message is one command-line argument; Windows caps a command line near 32K characters.
   const length = (message ?? '').length;

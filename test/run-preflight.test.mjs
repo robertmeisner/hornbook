@@ -63,7 +63,7 @@ function commit(dir, msg) {
 // Origin main names rel-A, the task branch is cut there, then main moves to rel-B, the project's active release.
 // Each set of options is built once per file; every test gets its own copy.
 const setup = (opts = {}) => snapshot(`preflight ${JSON.stringify(opts)}`, () => build(opts));
-function build({ ownCommit = false, claim = ACTOR, integration = '' } = {}) {
+function build({ ownCommit = false, claim = ACTOR, integration = '', roles = true } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-preflight-'));
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
@@ -97,7 +97,7 @@ process.stdout.write(JSON.stringify(stub[process.argv[2]]));
 `);
   fs.writeFileSync(path.join(project, '.harness/stub.json'), JSON.stringify({
     status: { id: ID, claim: claim ? { actor: { id: claim }, baseline: a } : null, batchBaseline: a },
-    show: { id: ID, version: 'f'.repeat(64), derived: { version: 'f'.repeat(64), claim: claim ? { actor: { id: claim }, baseline: a } : null, batchBaseline: a, gates: [{ into: 'IMPLEMENTING', ok: true }] }, meta: { title: 'Stub task', integration }, sections: { description: 'd', scope: 's', excluded: 'e', acceptance: [{ text: 'a' }], dod: [{ text: 'd' }], plan: 'p' } },
+    show: { id: ID, version: 'f'.repeat(64), derived: { version: 'f'.repeat(64), claim: claim ? { actor: { id: claim }, baseline: a } : null, batchBaseline: a, gates: [{ into: 'IMPLEMENTING', ok: true }] }, meta: { title: 'Stub task', integration, ...(roles && { po: 'human:po', owner: 'human:po' }) }, sections: { description: 'd', scope: 's', excluded: 'e', acceptance: [{ text: 'a' }], dod: [{ text: 'd' }], plan: 'p' } },
   }));
   return { root, remote, project, other, a, b };
 }
@@ -273,6 +273,11 @@ test('the branch check runs only for harness-task worktree runs with --task; the
   assert.equal(preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR }).message, `${ID}\nRun input: W10=`);
   const unclaimed = setup({ claim: null }).project;
   assert.match(refusal(() => preflightRun(unclaimed, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true })), new RegExp(`${ID} must be claimed by ${ACTOR} before a run \\(claim: none\\)`));
+});
+
+test('a groom of a task with no po or owner is refused before any model step', () => {
+  const { project } = setup({ claim: null, roles: false });
+  assert.match(refusal(() => preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR })), new RegExp(`^${ID} has no po or owner; a groom proposal must keep them\\. Set po, owner`));
 });
 
 test('a --task run needs a well-formed actor, except harness-adjudicate', () => {

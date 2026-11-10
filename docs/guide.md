@@ -311,7 +311,7 @@ Accepting a code blocker or should means it needs repair; it does not close the 
 
 Outside a workflow node, do project work with the installed workflow that fits it. Each folder in `.archon/workflows/harness/` is one, except `.shared`.
 
-- Refining a task, including its Grill, task rechecks and repairs: `hb run harness-groom --task <id>`.
+- Refining a task, including its Grill, task rechecks and repairs: `hb run harness-groom --task <id>`. A task with no `po` or `owner` is refused before any model step, because a groom proposal must keep them: set `po`, `owner`, `coordinator` and `implementer` in the task front matter and save it with `hb task save <id>` first.
 - Writing or changing code, tests or docs, including review repairs: claim the task and run `hb run harness-task --task <id>`.
 - Weighing findings: `hb run harness-adjudicate --task <id>`, or record the decision by hand as the fallback.
 - Integrating: `harness-integrate` where installed, otherwise the integration step (stage 9) by hand.

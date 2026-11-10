@@ -141,6 +141,12 @@ export async function deliver(project, id, actor, {
     if (state.status.condition === 'PAUSED') return stop('task is paused', state, { source });
     if (state.status.claim?.actor?.id !== actor || ![state.show.meta.coordinator, state.show.meta.po].includes(actor)) return stop('claim or integration authority changed', state, { source });
     if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop('material findings need coordinator adjudication', state, { source });
+    if (state.status.stage === 'VERIFY' && state.status.fastLane && !state.status.fastLane.eligible) {
+      const reason = state.status.fastLane.reason ?? 'diff attestation missing or stale';
+      if (reason === 'diff attestation missing or stale') return { outcome: 'attestation-required', task: id, source, status: state.status, reason,
+        nextAction: `Inspect the diff and follow the attestation instructions from hb task fast-lane-diff ${id}; then run hb deliver ${id} --as ${actor} again.` };
+      return stop(`${reason}; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for the full route`, state, { source });
+    }
     if (source) {
       let activeRuns;
       try { activeRuns = currentActive(); } catch (e) { return stop(e.message, state, { source }); }

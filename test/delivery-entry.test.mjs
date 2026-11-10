@@ -24,7 +24,7 @@ const baseReceipts = () => ({
 function fixture({
   stage = 'IMPLEMENTING', claim = 'codex:worker', coordinator = 'codex:worker', owner = 'human:owner',
   journals = [], active = [], sourceOutcome = 'pushed', sourceVerdict = 'passed', finalStage = 'ACCEPTANCE',
-  history, delegated = true, receipts = {}, deliveryRuns = [], resume: resumeResult, recover: recoverResult, admission = 'coordinator confirmed the project instruction and capacity',
+  history, delegated = true, receipts = {}, deliveryRuns = [], fastLane = null, resume: resumeResult, recover: recoverResult, admission = 'coordinator confirmed the project instruction and capacity',
 } = {}) {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-'));
   fs.mkdirSync(path.join(project, '.git'));
@@ -40,7 +40,7 @@ function fixture({
     task: (_project, args) => {
       if (args[0] === 'show') return { ledger: LEDGER, version: 'v', meta: { coordinator, po: 'human:po', owner }, sections: { acceptance: 'criteria' } };
       if (args[0] === 'history') return { ledger: LEDGER, history: args[args.indexOf('--task') + 1] === '*' ? globalRows : rows };
-      return { ledger: LEDGER, version: 'v', stage: current, claim: claim && { actor: { id: claim } }, open: { task: [], code: [] }, children: [] };
+      return { ledger: LEDGER, version: 'v', stage: current, fastLane, claim: claim && { actor: { id: claim } }, open: { task: [], code: [] }, children: [] };
     },
     runs: () => ({ runs: active, total: active.length }),
     readJournals: () => journals,
@@ -764,4 +764,13 @@ test('a completed source resume hands off before any integration admission', asy
   assert.deepEqual(f.calls, []);
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'blocked');
   assert.deepEqual(f.calls, []);
+});
+
+
+test('a reviewed fast lane hands off to diff inspection before integration', async () => {
+  const f = fixture({ fastLane: { selected: true, eligible: false, reason: 'diff attestation missing or stale' } });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'attestation-required');
+  assert.match(result.nextAction, /hb task fast-lane-diff DH-1/);
+  assert.deepEqual(f.calls, ['harness-task']);
 });

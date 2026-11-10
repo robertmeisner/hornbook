@@ -146,6 +146,8 @@ hb validate .harness/build/my-project-0.2.1
 
 `hb sync`, not `hb tools`, because it also writes the machine-local entries such as the Codex RTK hook. The full order, with the release-notes step and the run check, is in [Keeping the harness up to date](docs/guide.md#keeping-the-harness-up-to-date).
 
+Run `hb outdated` explicitly to check current outside component pins. It makes no automatic changes, and `HB_NO_UPDATE_CHECK` suppresses remote lookups. The weekly tracked update route is in [Keeping the harness up to date](docs/guide.md#keeping-the-harness-up-to-date).
+
 A release can be activated while runs are in flight: each run is checked against the release it started on, so the switch does not fail it.
 
 ```bash

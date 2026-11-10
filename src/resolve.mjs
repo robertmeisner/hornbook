@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { exists, git, run, sha256, storeDir, treeHash, walk } from './util.mjs';
 
-const repoUrl = (s) => s.url ?? `https://github.com/${s.repo}`;
+export const repoUrl = (s) => s.url ?? `https://github.com/${s.repo}`;
 export const EXACT = /^\d+\.\d+\.\d+$/;
 export const COMMIT = /^[0-9a-f]{40}$/;
 // An exact pin names one release (x.y.z) or one full commit; anything else is a range or no pin.
@@ -12,7 +12,7 @@ function exactPin(source) {
 }
 const sameRepo = (a, b) => ['repo', 'url', 'path'].every((k) => a[k] === b[k]);
 
-const compareVersions = (a, b) => {
+export const compareVersions = (a, b) => {
   const [x, y] = [a, b].map((v) => v.split('.').map(Number));
   return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
 };
@@ -43,10 +43,14 @@ export function pinRemote(id, source) {
   return { tag: null, version: commit.slice(0, 12), commit };
 }
 
+export const snapshotDir = (commit) => path.join(storeDir(), 'cache', 'git', commit);
+// The marker snapshotGit writes last: a folder without it is a partial snapshot an offline load must refuse.
+export const snapshotComplete = (commit) => exists(path.join(snapshotDir(commit), '.hb-complete'));
+
 // Line endings stay as committed so shell hooks keep working.
 export function snapshotGit(source, commit) {
-  const dir = path.join(storeDir(), 'cache', 'git', commit);
-  if (exists(path.join(dir, '.hb-complete'))) return dir;
+  const dir = snapshotDir(commit);
+  if (snapshotComplete(commit)) return dir;
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   const url = repoUrl(source);

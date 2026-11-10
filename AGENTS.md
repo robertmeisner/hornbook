@@ -22,6 +22,8 @@ An existing parent claim or a missing child reference is resolved through the le
 
 A change to an outside component's pin (Archon, RTK, Ponytail, egm, ds or shunt, in `profiles/default/harness.json`) goes through a task, tracked by DH-151. The task records the old and new version or commit, the release notes read, and the check and run results. A pin is exact, and an exact pin whose release has moved is refused rather than taken; the upgrade order is in the guide's "Keeping the harness up to date" section.
 
+At least once a week, and after each acceptance batch in which the `hb doctor` line names a newer release, the coordinator runs `hb outdated` and files one upgrade task per newer pinned component, with the old and new version and the release-notes link, unless one is already open (DH-151). Nothing is upgraded automatically.
+
 After a builder change is integrated into the task's integration branch, the coordinator builds and activates a new release here before starting any new workflow run (`hb upgrade --bump patch`, until a harness-release workflow exists), commits and pushes the activation, checks `hb doctor` and a short workflow run, and rolls back and files a task if it breaks. Never activate a release while a workflow run is in progress. Task branches cut before a release are brought up to date before their next run. Tracked by DH-27, DH-53, DH-55 and DH-56.
 
 ## Publishing
@@ -67,3 +69,7 @@ For an authorized task, agents choose the files, helpers, methods and proportion
 ## Current owner reservation on publication
 
 The owner reserves authorization for public pushes, publication and upstream submissions. The older standalone Publishing grant above does not authorize those actions without the owner's current instruction. Preserve existing private and local work and apply any narrower current scope or pause.
+
+## Update check supersession (DH-177)
+
+The earlier automatic doctor-line and acceptance-batch update rule is superseded: At least once a week, run the explicit read-only `hb outdated` check and check Hornbook builder and base updates through the ordinary source update procedure. Read release notes, create or use an applicable tracked normal task, run its checks, and activate after active runs drain. Agents read the relevant update delta and changelog; record the date and outcome in existing task Implementation Notes. Recorded spend limits and publication or new-recipient authority stay binding; never automatically change pins or install global host software.

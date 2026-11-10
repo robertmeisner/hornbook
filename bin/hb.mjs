@@ -22,6 +22,7 @@ import { activate, install, readActive, readRelease, releasePath, rollback, sync
 import { readGuide } from '../src/guide.mjs';
 import { hostPath, hostRelease, importHost, releaseFacts, releaseTools, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
+import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
 import { report as buildReport, render as renderReport } from '../src/report.mjs';
 import { exists } from '../src/util.mjs';
 import { upgrade } from '../src/upgrade.mjs';
@@ -42,6 +43,7 @@ const USAGE = `hb <command> [--project dir]
   rollback [--to <release-id>]          return to the previous release
   uninstall                             remove harness-owned content
   doctor [--json]                       report components, drift and blockers
+  outdated [--json]                     check pinned components against newest upstream
   report [--since <iso>] [--now <iso>] [--json]
                                         the status panel: what needs you, what finished, active runs and claims,
                                         what is ready and the numbers; read only
@@ -264,6 +266,11 @@ const commands = {
     if (opts.json) show(r);
     else printDoctor(r);
     if (r.drift.length) process.exitCode = 1;
+  },
+  async outdated() {
+    const result = await outdatedReport(project);
+    if (opts.json) show(result);
+    else console.log(formatOutdated(result));
   },
   // The status panel. Read only, except the DeepSeek balance snapshot the report itself replaces after a good read.
   async report() {

@@ -553,6 +553,12 @@ A `git:` base (see [Making it yours](#making-it-yours)) follows the same steps: 
 
 A move to another version of an outside component, even within the same minor line, is an edit to its pin, as above. No outside component moves on its own.
 
+**Checking for newer releases:** `hb outdated` prints one row for each outside component, with its pin, the newest stable value upstream, its state and a link when the source is on GitHub: `newer` means a higher stable tag exists, or the default branch points at another commit when the pin is a commit; `current` means none is higher; `unknown` gives the reason, such as no stable tag, an unreachable source, or a source that is not on GitHub. A `range` constraint and an unpinned git source are not compared: their row shows the value `hb update` or `hb build` would take now. Only github.com is read, and no `git:` base is fetched: the manifest is loaded offline from its lock pin and a complete snapshot already in the store, and loading otherwise refuses with `<reference> is not in the store; run hb build or hb update`. `hb outdated --json` prints the same rows as one object.
+
+The check is explicit and read-only; no background refresh or persistent update cache is used. Set `HB_NO_UPDATE_CHECK` to a non-empty value to suppress all lookups and report rows as not checked.
+
+At least once a week, run the explicit read-only `hb outdated` check and check Hornbook builder and base updates through the ordinary source update procedure. Read release notes, create or use an applicable tracked normal task, run its checks, and activate after active runs drain. Agents read the relevant update delta and changelog; record the date and outcome in existing task Implementation Notes. Recorded spend limits and publication or new-recipient authority stay binding; never automatically change pins or install global host software.
+
 ### Removing it
 
 `hb uninstall` removes exactly the files the harness added. It keeps any you changed, and tells you which.

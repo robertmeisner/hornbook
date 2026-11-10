@@ -690,3 +690,39 @@ test('installed surfaces expose the guide and coordinator update playbook', asyn
   }
   assert.match(hb(dir, 'guide').stdout, /update instructions/);
 });
+
+// DH-177: the owner asked for the update check in the installed guidance, with the existing authority boundaries kept.
+test('DH-177: the generated and installed hb-guide and playbook carry the update rule and its boundaries', async () => {
+  const dir = guideProject({ extra: {
+    delivery: { kind: 'plugin', source: { type: 'local', path: components('delivery') }, codexSkills: ['hb-delivery'] },
+  } });
+  const release = await buildRelease(dir);
+  install(dir, release.dir);
+  const concepts = [
+    [/at least once a week/i, 'weekly check'],
+    [/`hb outdated`/, 'the command'],
+    [/release notes/i, 'release notes'],
+    [/tracked normal task/i, 'tracked normal task'],
+    [/checks/i, 'checks'],
+    [/activat\w* after active runs drain/i, 'activation after runs drain'],
+    [/update delta/i, 'update delta'],
+    [/recorded spend/i, 'spend boundary'],
+    [/publication or new-recipient/i, 'publication and new-recipient authority'],
+    [/global host software/i, 'no automatic global update'],
+  ];
+  const assertCarries = (text, where) => {
+    for (const [pattern, label] of concepts) assert.match(text, pattern, `${where} names the ${label}`);
+  };
+  const generated = skillOf(release);
+  assertCarries(generated, 'the generated hb-guide SKILL.md');
+  const guideDoc = fs.readFileSync(path.join(release.dir, GUIDE_DIR, 'guide.md'), 'utf8');
+  assertCarries(guideDoc, 'the generated hb-guide guide.md');
+  for (const surface of ['.agents', '.claude']) {
+    const skills = path.join(dir, surface, 'skills');
+    assert.equal(fs.readFileSync(path.join(skills, 'hb-guide/SKILL.md'), 'utf8'), generated, `${surface}: the installed SKILL.md is the generated one`);
+    assertCarries(fs.readFileSync(path.join(skills, 'hb-guide/guide.md'), 'utf8'), `${surface} hb-guide guide.md`);
+    const playbook = surface === '.claude' ? 'hb-delivery/skills/hb-delivery/coordinator-playbook.md' : 'hb-delivery/coordinator-playbook.md';
+    assertCarries(fs.readFileSync(path.join(skills, playbook), 'utf8'), `${surface} coordinator playbook`);
+    assert.match(fs.readFileSync(path.join(skills, playbook), 'utf8'), /Existing task roles and recorded owner or delegate authority continue to govern acceptance/, `${surface}: recorded acceptance authority is preserved`);
+  }
+});

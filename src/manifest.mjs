@@ -2,7 +2,7 @@ import path from 'node:path';
 import { resolveLimits } from './limits.mjs';
 import { modelSets } from './models.mjs';
 import { ALLOWED } from './retrospect.mjs';
-import { COMMIT, EXACT, pinRemote, snapshotGit } from './resolve.mjs';
+import { COMMIT, EXACT, pinRemote, snapshotComplete, snapshotDir, snapshotGit } from './resolve.mjs';
 import { exists, readJson, writeJson } from './util.mjs';
 
 export const MANIFEST = 'harness.json';
@@ -95,7 +95,8 @@ export function parseGitRef(text) {
 
 // Merge order is base first, then the extending project; components merge by id.
 // A git base is used at the commit its lock entry pins. refresh re-resolves every git base; a reference with no pin is pinned.
-export function loadManifest(projectDir, { refresh = false, locked = false } = {}) {
+// offline never fetches: a git base is read from its lock pin and a complete store snapshot only (the outdated check).
+export function loadManifest(projectDir, { refresh = false, locked = false, offline = false } = {}) {
   // The lock is read only when a git base is loaded, so a build with no git base never parses it.
   let pinsRead;
   const pinsOf = () => (pinsRead ??= readJson(path.join(projectDir, LOCK), {}).bases ?? {});
@@ -111,12 +112,14 @@ export function loadManifest(projectDir, { refresh = false, locked = false } = {
     const next = link(chain, JSON.stringify([url, constraint, sub]), ref);
     let file;
     try {
-      const pins = refresh ? {} : pinsOf();
+      const pins = refresh && !offline ? {} : pinsOf();
+      if (offline && !pins[ref]) throw new Error(`${ref} is not in the store; run hb build or hb update`);
       if (locked && !pins[ref]) throw new Error('missing locked base; run hb update first');
       const pin = !pins[ref] ? pinRemote(ref, { url, constraint }) : pins[ref];
       if (!SHA.test(pin.commit ?? '') || typeof pin.version !== 'string') throw new Error('the pinned commit is not a 40-character SHA; run hb update');
       bases[ref] = { version: pin.version, tag: pin.tag ?? null, commit: pin.commit };
-      file = path.join(snapshotGit({ url }, pin.commit), sub ?? '', MANIFEST);
+      if (offline && !snapshotComplete(pin.commit)) throw new Error(`${ref} is not in the store; run hb build or hb update`);
+      file = path.join(offline ? snapshotDir(pin.commit) : snapshotGit({ url }, pin.commit), sub ?? '', MANIFEST);
       if (!exists(file)) throw new Error(`no ${MANIFEST} at ${sub ?? 'the repository root'}`);
     } catch (err) {
       throw new Error(`${MANIFEST}: ${ref}: ${err.message}`);

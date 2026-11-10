@@ -8,7 +8,7 @@ const TYPE_STAGE = {
   draft: 'REFINING', grill: 'REFINING', 'po-decision': 'READY', claim: 'IMPLEMENTING', heartbeat: 'IMPLEMENTING', run: 'IMPLEMENTING',
   review: 'REVIEW', verify: 'VERIFY', 'owner-decision': 'ACCEPTANCE',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'dependency-override', 'migrated', 'fast-lane']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff']);
 export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL]);
 const MATERIAL = new Set(['blocker', 'should']);
 export const DISPOSITIONS = ['accepted', 'rejected', 'deferred'];
@@ -24,7 +24,7 @@ const REQUIRED = {
   review: ['base', 'head', 'findings'], verify: ['integrated', 'integration', 'range', 'reviewedHead', 'checks'],
   'owner-decision': ['outcome', 'channel'], 'scope-change': ['reason'], checkpoint: ['condition', 'reason'], resume: ['channel'],
   release: ['reason'], delegation: ['role', 'delegate', 'scope', 'channel'], 'dependency-override': ['dependency', 'reason'],
-  migrated: ['legacyStage', 'history'], 'fast-lane': ['taskVersion', 'attestation'],
+  migrated: ['legacyStage', 'history'], 'fast-lane': ['taskVersion', 'attestation'], 'fast-lane-diff': ['taskVersion', 'selection', 'base', 'head', 'digest', 'attestation'],
 };
 
 export function validateReceipt(r) {
@@ -36,6 +36,7 @@ export function validateReceipt(r) {
   if ((r.type === 'adjudication' || r.type === 'recheck') && !['task', 'code'].includes(r.subject)) problems.push('subject must be task or code');
   if (r.type === 'recheck' && r.subject === 'task' && !r.taskVersion) problems.push('missing taskVersion');
   if (r.type === 'recheck' && r.subject === 'code' && !r.head) problems.push('missing head');
+  if (r.type === 'fast-lane-diff' && (r.attestation !== 'eligible' || !/^[0-9a-f]{64}$/.test(r.digest ?? ''))) problems.push('invalid diff attestation');
   if (r.type === 'fast-lane' && r.attestation !== 'observable') problems.push('fast lane requires observability attestation');
   if (r.type === 'po-decision' && !['approve', 'decline'].includes(r.outcome)) problems.push('outcome must be approve or decline');
   if (r.type === 'owner-decision' && !['accept', 'reject'].includes(r.outcome)) problems.push('outcome must be accept or reject');
@@ -221,7 +222,7 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     // A release only ends the claim and the pause stays, so a stopped claimant cannot hold a paused task for ever.
     } else if (paused && !['checkpoint', 'delegation', 'release'].includes(r.type)) { skip(r, 'written while the task was paused'); continue; }
     if (r.type === 'fast-lane' && activeClaim(valid, legacy).claim?.actor.id === r.actor.id) { skip(r, 'the implementer cannot select the fast lane'); continue; }
-    if (r.type === 'fast-lane' && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
+    if (['fast-lane', 'fast-lane-diff'].includes(r.type) && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
     if (r.type === 'owner-decision' && r.outcome === 'reject') {
       if (!holds('owner', r)) { skip(r, `${r.actor.id} is not the owner or a delegate`); continue; }
       valid = invalidate(valid, r.returnTo); drop(r.returnTo);

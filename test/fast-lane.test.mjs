@@ -78,3 +78,15 @@ test('diff evidence refuses unreadable, binary and over-limit changes', () => {
   assert.match(fastLaneDiff('repo', base, head, limits, fake('201\t0\tfile\0')).reason, /limit/);
   assert.match(fastLaneDiff('repo', base, head, limits, () => { throw Error('bad'); }).reason, /read/);
 });
+
+test('diff attestation requires an authorized actor and the inspected exact digest', () => {
+  const { project } = fixtures.at('VERIFY');
+  task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+  task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
+  const probe = task(project, ['fast-lane-diff', 'DH-1', '--json']);
+  assert.match(probe.digest, /^[a-f0-9]{64}$/);
+  assert.match(task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', probe.digest], { as: 'codex:w1', fail: true }), /coordinator|PO/);
+  assert.match(task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', '0'.repeat(64)], { as: 'claude:coord', fail: true }), /digest/);
+  task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', probe.digest], { as: 'claude:coord' });
+  assert.ok(task(project, ['history', '--task', 'DH-1', '--json']).history.find((r) => r.type === 'fast-lane-diff'));
+});

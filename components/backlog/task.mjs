@@ -2,7 +2,7 @@
 // hb task: backlog management on the hb/backlog ledger branch. Zero dependencies; shipped inside the pinned release.
 // Run it as a program, or call runSync() or run() to run one command in the calling process.
 import { documents } from './lib/documents.mjs';
-import { fastLaneSettings } from './lib/fast-lane.mjs';
+import { fastLaneSettings, fastLaneDiff } from './lib/fast-lane.mjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -823,7 +823,7 @@ const RECORD_EXAMPLES = {
   'dependency-override': { dependency: 'DH-1', reason: 'why the override is needed' },
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff'];
 
 const commands = {
   docs(opts) {
@@ -1286,6 +1286,34 @@ const commands = {
       return { message: `Select fast lane for ${id}`, changes: [newReceipt('fast-lane', id, { taskVersion: t.version, attestation: opts.attest }, actor, 'coordinator')] };
     });
     print(opts, { id, ledger: res.commit }, `fast lane selected for ${id}`);
+  },
+
+  'fast-lane-diff'(opts) {
+    const id = opts._[0];
+    const inspect = (model) => {
+      const t = task(model, id);
+      const valid = countedReceipts(model, id).valid;
+      const selection = valid.filter((r) => r.type === 'fast-lane' && r.taskVersion === t.version).at(-1);
+      if (!selection) throw refuse('no authorized fast lane selection for this task version');
+      const d = model.derived(id);
+      if (d.stage !== 'VERIFY' || !d.reviewedHead || d.reviewedHead !== d.inputs.taskBranch) throw refuse('the current task head needs independent review before diff attestation');
+      const result = fastLaneDiff(call.project, d.batchBaseline, d.reviewedHead, fastLaneSettings(model.hb));
+      if (result.reason) throw refuse(`${result.reason}; use hb deliver ${id} for the full route`);
+      return { t, valid, selection, d, result };
+    };
+    if (opts.attest === undefined && opts.digest === undefined) {
+      const { d, result } = inspect(load(opts));
+      return print(opts, { ...result, base: d.batchBaseline, head: d.reviewedHead }, (x) => `Inspect git diff ${x.base} ${x.head}; digest ${x.digest}. After inspection, use hb task fast-lane-diff ${id} --attest eligible --digest ${x.digest} --as <coordinator-or-po>`);
+    }
+    const actor = makeActor(opts, call.env);
+    const res = write(opts, actor, (model) => {
+      const { t, valid, selection, d, result } = inspect(model);
+      const roles = [...(model.receipts.get('*') ?? []), ...valid];
+      if (![t.meta.coordinator, t.meta.po].includes(actor.id) && !delegated(roles, 'coordinator', actor, t) && !delegated(roles, 'po', actor, t)) throw refuse('only the coordinator or PO may attest the diff');
+      if (opts.attest !== 'eligible' || opts.digest !== result.digest) throw refuse('attestation must be eligible and match the inspected diff digest');
+      return { message: `Attest fast lane diff for ${id}`, changes: [newReceipt('fast-lane-diff', id, { taskVersion: t.version, selection: selection.file, base: d.batchBaseline, head: d.reviewedHead, digest: result.digest, attestation: 'eligible' }, actor, 'coordinator')] };
+    });
+    print(opts, { id, ledger: res.commit }, `diff attested for ${id}`);
   },
 
   ready(opts) {

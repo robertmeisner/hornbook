@@ -71,6 +71,11 @@ test('AC1: both hosts ship hb-delivery with every reference unchanged', async ()
       assert.equal(shipped, read(`components/delivery/skills/hb-delivery/${name}`), `${surface}/${name}`);
     }
   }
+  // The generated guide and the project-neutral installed board reference share the release's skills directory.
+  const installedGuide = path.join(built.dir, 'skills/hb-guide/guide.md');
+  const guideBoard = path.resolve(path.dirname(installedGuide), '../hb-delivery/board.md');
+  assert.ok(existsSync(installedGuide));
+  assert.equal(readFileSync(guideBoard, 'utf8'), read(BOARD));
   for (const surface of ['claude', 'skills']) {
     for (const entry of readdirSync(path.join(built.dir, surface), { withFileTypes: true })) {
       if (entry.isDirectory()) assert.doesNotMatch(entry.name, /backlog|board/i, `${surface} ships one backlog skill`);
@@ -230,17 +235,26 @@ test('AC4: the playbook and receipt examples are kept intact and their entry poi
   }
 });
 
-test('AC4: README and guide describe the skill and the scratch board consistently', () => {
-  for (const file of ['README.md', 'docs/guide.md']) {
-    const text = read(file);
+test('AC4: README and guide point to the usable scratch board route', () => {
+  const readme = read('README.md');
+  const guide = read('docs/guide.md');
+  const section = guide.match(/### Viewing the backlog on a scratch board\n([\s\S]*?)(?=\n### )/)?.[1];
+  assert.ok(section, 'guide includes the scratch board section');
+  for (const [file, text] of [['README.md', readme], ['docs/guide.md', section]]) {
     assert.match(text, /hb-delivery/, `${file} names the skill`);
-    assert.ok(text.includes('creating, editing'), `${file} names backlog creation and editing`);
-    assert.ok(text.includes('npx -y -p backlog.md@1.55.3 backlog browser'), `${file} gives the npx route`);
-    assert.ok(text.includes('git archive origin/hb/backlog tasks config.yml'), `${file} gives the archive step`);
     assert.match(text, /Windows Git Bash/, `${file} names the Windows route`);
     for (const command of ['hb task save', 'hb task status', 'hb task show']) assert.ok(text.includes(command), `${file} names ${command}`);
     assert.match(text, /Ctrl\+C/, `${file} says how to stop the server`);
-    assert.match(text, /board export/, `${file} names the export`);
+    assert.match(text, /export/, `${file} names export`);
     assert.match(text, /search/, `${file} names search`);
   }
+  assert.ok(readme.includes('creating, editing'));
+  assert.ok(readme.includes('npx -y -p backlog.md@1.55.3 backlog browser'));
+  assert.ok(readme.includes('git archive origin/hb/backlog tasks config.yml'));
+  assert.doesNotMatch(section, /rm\s+-rf|taskkill|scratch=<|mkdir -p "\$scratch\/backlog"/i, 'guide must not duplicate unsafe shell steps');
+  const sourceLink = section.match(/\[board reference\]\(([^)]+)\)/)?.[1];
+  assert.ok(sourceLink, 'source guide links the canonical board reference');
+  assert.equal(path.resolve(repo, 'docs', sourceLink), path.resolve(repo, BOARD));
+  assert.ok(existsSync(path.resolve(repo, 'docs', sourceLink)));
+  assert.ok(section.includes('../hb-delivery/board.md'), 'installed guide points to the sibling installed reference');
 });

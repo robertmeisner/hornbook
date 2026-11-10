@@ -414,23 +414,11 @@ A task too big for one run is split into smaller ones. Each piece names the orig
 
 ### Viewing the backlog on a scratch board
 
-Backlog.md 1.55.3 can render the task files as a browser board. Serve a disposable copy of the ledger, never the `backlog/` checkout, so nothing done on the board can change the ledger. The board shows each task's Description, Acceptance Criteria, Definition of Done, Implementation Plan, Implementation Notes, labels, milestone, priority and dependencies. It does not show Scope, Excluded, Open Questions or the role fields, and the stage it shows comes from the `status` copy, so read those with `hb task show <id>` and the stage of record with `hb task status <id>`.
+Backlog.md 1.55.3 can render a disposable copy of the ledger as a browser board, never the project's `backlog/` checkout. For the complete Linux and Windows Git Bash steps, including creating a fresh snapshot from the project root, starting the foreground server, refreshing, export and search, use the hb-delivery [board reference](../components/delivery/skills/hb-delivery/board.md) in the source checkout. In an installed release, the same reference is `../hb-delivery/board.md` relative to the installed hb-guide's `guide.md`; use the hb-delivery skill's installed `board.md` on the configured agent surface.
 
-On Linux, from the project root:
+The route uses `npx -y -p backlog.md@1.55.3 backlog browser` without installing the package in the project or globally. Stop the foreground server with Ctrl+C; if an unidentified background process remains, leave it and report it. Never use the board or its MCP server to change ledger tasks: edit through `hb task save`.
 
-```bash
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/hb-backlog-board-XXXXXX")"
-echo "scratch: $scratch"
-mkdir -p "$scratch/backlog"
-git fetch origin "+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog"
-git archive origin/hb/backlog tasks config.yml | tar -x -C "$scratch/backlog"
-cd "$scratch"
-npx -y -p backlog.md@1.55.3 backlog browser --port 6420 --no-open
-```
-
-Open <http://127.0.0.1:6420>. The first run downloads Backlog.md 1.55.3 into npm's cache and installs nothing in the project or globally. To refresh, run the fetch and archive again after `rm -rf "$scratch/backlog"` and `mkdir -p "$scratch/backlog"`, then reload the page; replacing the whole copy is what makes a task deleted from the ledger disappear. In the scratch folder, `npx -y -p backlog.md@1.55.3 backlog search "<words>" --plain` searches, `backlog board export board.md` writes the board to a file, and `backlog task list --plain` lists the tasks. Stop the server with Ctrl+C in its terminal, or `kill <pid>` only for a server you started in the background.
-
-Windows Git Bash uses the same commands; `npx` runs Backlog.md's Windows binary, and a background server is stopped with `taskkill //PID <pid> //T //F`. Never run the board on the `backlog/` checkout, and never use its `task create`, `edit`, `archive`, `delete` or `restore` commands or its MCP server: all editing goes through `hb task save`. The [hb-delivery board reference](../components/delivery/skills/hb-delivery/board.md) has the full route and limits.
+The board's stage is only the snapshot's `status` copy. Use `hb task status <id>` for the current stage and `hb task show <id>` for Scope, Excluded, Open Questions and role fields that the board does not show.
 
 ### Several agents at once
 

@@ -38,8 +38,10 @@ test('a valid manifest keeps each task file, its legacy view and its derived sta
   const ready = item('WP-0002', ['WP-0003']);
   ready.legacyStage = 'READY';
   const idea = item('WP-0001');
-  migrate(p, [done, ready, idea]);
-  for (const supplied of [done, ready, idea]) {
+  const refining = item('WP-0004');
+  refining.legacyStage = 'REFINING';
+  migrate(p, [done, ready, idea, refining]);
+  for (const supplied of [done, ready, idea, refining]) {
     const show = showOf(p, supplied.meta.id);
     assert.deepEqual(show.meta, { ...supplied.meta, status: supplied.legacyStage });
     for (const [key, value] of Object.entries(supplied.sections)) {
@@ -56,6 +58,7 @@ test('a valid manifest keeps each task file, its legacy view and its derived sta
   assert.equal(statusOf(p, 'WP-0003').stage, 'DONE');
   assert.equal(statusOf(p, 'WP-0002').stage, 'READY');
   assert.equal(statusOf(p, 'WP-0001').stage, 'IDEA');
+  assert.equal(statusOf(p, 'WP-0004').stage, 'REFINING');
 });
 
 test('an imported claim and pause stay active, and release ends only the claim', () => {
@@ -67,6 +70,7 @@ test('an imported claim and pause stay active, and release ends only the claim',
   t.pausedReason = 'claim owner unknown';
   migrate(p, [t]);
   let status = statusOf(p, 'WP-0001');
+  assert.equal(showOf(p, 'WP-0001').meta.status, 'IMPLEMENTING');
   assert.equal(status.stage, 'IMPLEMENTING');
   assert.equal(status.condition, 'PAUSED');
   assert.equal(status.claim.actor.id, 'claude:worker');
@@ -101,6 +105,8 @@ test('invalid manifests refuse the whole write', () => {
     ['reserved marker', { schema: 1, tasks: [{ ...valid, sections: { ...valid.sections, description: 'Outcome <!-- AC:BEGIN -->' } }] }],
     ['empty pausedReason', { schema: 1, tasks: [{ ...valid, pausedReason: '  ' }] }],
     ...['constructor', 'toString', '__proto__'].map((stage) => [`invalid legacy stage ${stage}`, { schema: 1, tasks: [{ ...valid, legacyStage: stage }] }]),
+    ...['IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE'].map((stage) => [`stage ${stage} without native evidence`, { schema: 1, tasks: [{ ...valid, legacyStage: stage }] }]),
+    ['REVIEW with a claim', { schema: 1, tasks: [claimItem({ legacyStage: 'REVIEW' })] }],
     ['dangling dependency', { schema: 1, tasks: [item('WP-0001', ['WP-0002'])] }],
     ['cyclic dependency', { schema: 1, tasks: [item('WP-0001', ['WP-0002']), item('WP-0002', ['WP-0001'])] }],
     ['dangling parent', { schema: 1, tasks: [{ ...valid, meta: { ...valid.meta, parent_task_id: 'WP-0002' } }] }],
@@ -117,6 +123,7 @@ test('invalid manifests refuse the whole write', () => {
     assert.equal(ledgerRef(p), ref, name);
     assert.deepEqual(taskFiles(p), files, name);
   }
+  assert.match(task(p, ['migrate', '--manifest', manifest({ schema: 1, tasks: [{ ...valid, legacyStage: 'REVIEW' }] })], { as: 'claude:coord', fail: true }), /cannot import WP-0001 as REVIEW: the ledger derives \w+/);
 });
 
 test('manifest dispatch, help, dry run and the one-time rule', () => {
@@ -133,6 +140,7 @@ test('manifest dispatch, help, dry run and the one-time rule', () => {
   assert.match(help.stdout, /migrate --manifest <file\.json>/);
   const [ref, files] = [ledgerRef(p), taskFiles(p)];
   const paused = item('WP-0002');
+  paused.legacyStage = 'REFINING';
   paused.pausedReason = 'waiting on an owner';
   const dry = task(p, ['migrate', '--manifest', manifest({ schema: 1, tasks: [item('WP-0001'), paused] }), '--dry-run'], { as: 'claude:coord' });
   assert.match(dry, /add tasks\/wp-0001 - Work-WP-0001\.md/);
@@ -141,10 +149,12 @@ test('manifest dispatch, help, dry run and the one-time rule', () => {
   assert.equal(ledgerRef(p), ref);
   assert.deepEqual(taskFiles(p), files);
   const parent = item('WP-0001'), child = item('WP-0002');
+  parent.legacyStage = 'IMPLEMENTING';
   child.meta.parent_task_id = parent.meta.id;
   child.legacyStage = 'IMPLEMENTING';
   child.claim = { implementer: 'claude:worker', branch: 'hb/task/WP-0002', baseline: 'a'.repeat(40) };
   migrate(p, [parent, child]);
+  assert.equal(showOf(p, 'WP-0001').meta.status, 'IMPLEMENTING');
   assert.equal(showOf(p, 'WP-0002').meta.parent_task_id, 'WP-0001');
   assert.equal(statusOf(p, 'WP-0002').claim.actor.id, 'claude:worker');
   assert.match(task(p, ['migrate', '--manifest', manifest({ schema: 1, tasks: [item('WP-0001')] })], { as: 'claude:coord', fail: true }), /migrate runs once/);

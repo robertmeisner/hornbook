@@ -54,7 +54,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
     const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short'].includes(key)) { opts[key] = true; continue; }
+    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help'].includes(key)) { opts[key] = true; continue; }
     const value = argv[++i];
     if (value === undefined) throw new Error(`${a} needs a value`);
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
@@ -1825,7 +1825,15 @@ function migrateManifest(opts) {
       changes.push(newReceipt('migrated', meta.id, { legacyStage: t.legacyStage, history: t.history, legacyView, taskVersion: version, ...(t.claim ? { claim: { ...t.claim, paths: meta.paths } } : {}) }, actor, 'coordinator', new Date(time + i * 2).toISOString()));
       if (t.pausedReason) changes.push(newReceipt('checkpoint', meta.id, { condition: 'PAUSED', reason: t.pausedReason, taskVersion: version }, actor, 'coordinator', new Date(time + i * 2 + 1).toISOString()));
     });
-    return { message: `Migrate manifest ${opts.manifest}`, changes };
+    // The ledger derives each stage from its receipts; a supplied stage the import cannot reproduce would be
+    // rewritten in the task file, so refuse the whole manifest rather than lose the state it promises to keep.
+    const check = (after) => {
+      for (const t of data.tasks) {
+        const stage = after.derived(t.meta.id).stage;
+        if (stage !== t.legacyStage) throw new Error(`cannot import ${t.meta.id} as ${t.legacyStage}: the ledger derives ${stage} from the supplied evidence`);
+      }
+    };
+    return { message: `Migrate manifest ${opts.manifest}`, check, changes };
   });
   print(opts, { ledger: res.commit, tasks: [...ids.keys()] }, `migrated ${ids.size} task(s)`);
 }
@@ -2004,9 +2012,9 @@ function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr
 // Parses the arguments and returns the command to run, or null when the help already answered the call.
 function prepare(args, sync) {
   if (!call.project) throw new Error('the project is missing: pass options.project');
-  // --help is a flag, not an option with a value, so it can stand on its own.
-  if (args.includes('--help')) { out('stdout', `${HELP}\n`); return null; }
   const opts = parseArgs(args);
+  // Help is a flag, so it prints the usage in place of a command; an option value equal to --help stays a value.
+  if (opts.help) { out('stdout', `${HELP}\n`); return null; }
   for (const k of ['file', 'out', 'proposal', 'artifacts']) if (typeof opts[k] === 'string') opts[k] = path.resolve(call.cwd, opts[k]);
   const cmd = call.cmd = opts._.shift();
   if (!cmd || !commands[cmd]) { out('stdout', `${HELP}\n`); call.status = cmd ? 1 : 0; return null; }

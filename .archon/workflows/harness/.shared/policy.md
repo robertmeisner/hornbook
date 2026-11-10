@@ -23,7 +23,7 @@ This is the one policy for this harness. Project instruction files (AGENTS.md, C
 - Project rules: a rule or decision that binds future work goes into the repository or the backlog ledger (the project's instruction file such as AGENTS.md, docs, task notes or a delegation receipt), so every agent, machine and workflow sees it. Private agent memory holds only personal working notes and pointers to those records.
 - Language: write task text, findings, receipts, commit messages, code comments and documents in the language of the task and repository you work in, even when your memories or instructions from other work name another language. In a conversation, answer a person in the language they write in.
 - Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. A shipped component’s source is changed only in the dev-harness repository through a task, or upstream.
-- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.
+- Documentation: a change people can see (a command, a behaviour, a default) updates the project's own user and operating documentation, as its own instructions name it, in the same change.
 - Secrets stay out of run records, logs and commits.
 - Reporting: a report to a person uses the hb-report skill and `hb report`, in the status-panel shape, not free chat.
 

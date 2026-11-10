@@ -218,3 +218,28 @@ test('a run still going is refused as run-active, retryably and without a verdic
   assert.equal(r.recorded.status, 'ACCEPTANCE');
   assert.equal(verifies(p).length, 1);
 });
+
+test('host runs pinned setup before checks and refuses a changed setup', async () => {
+  const setup = ['node', '-e', "require('fs').writeFileSync('setup-marker','ok')"];
+  const p = fixture({ checkSetup: setup, hostCheck: 'node -e "if(!require(\'fs\').existsSync(\'setup-marker\'))process.exit(9)"' }); useArchon(p);
+  const shared = path.join(p.project, '.harness/releases/test/archon/harness/.shared');
+  const r = await integrate(p);
+  const j = journal(p, r.run);
+  assert.deepEqual(j.hostSetup.command, setup); assert.equal(j.hostSetup.exitCode, 0); assert.match(j.hostSetup.outputSha256, /^[a-f0-9]{64}$/);
+  fs.writeFileSync(path.join(shared, 'check-setup.json'), JSON.stringify(['node', '-e', '0']));
+  assert.equal(await refusal(check(p, r.run)), 'checks-altered');
+});
+
+test('malformed and failing host setup refuse safely', async () => {
+  {
+    const p = fixture({ checkSetup: {} }); const st = useArchon(p);
+    const r = hb(p, ['run', 'harness-integrate', '--task', 'DH-1', '--as', COORD]);
+    assert.match(r.stderr, /integrate refused \[no-checks\]/); assert.equal(st.argv().some((x) => x[0] === 'run'), false);
+  }
+  {
+    const p = fixture({ checkSetup: ['node', '-e', 'process.exit(7)'] }); useArchon(p); const before = originMain(p);
+    assert.equal(await refusal(integrate(p)), 'check-failed');
+    const j = journal(p, journalFiles(p)[0].replace('.json', ''));
+    assert.equal(j.hostSetup.exitCode, 7); assert.match(j.refusal.message, /setup .* exited 7/); assert.equal(originMain(p), before); assert.equal(verifies(p).length, 0);
+  }
+});

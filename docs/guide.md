@@ -29,6 +29,26 @@ Each full check receives an absolute `HB_TEST_RESULTS` path to a fresh file. It 
 
 After a full failure, the harness reruns up to 20 reported failing identities in stable check and identity order, substituting the literal identity as one argument to `singleTest` without a shell. Each rerun has the same timeout. `classification/results.json` records logs, exits and guidance: baseline failures predate the change; suite-only failures pass alone; regressions failed alone after explicitly passing at baseline; unknown means the evidence is missing, ambiguous, timed out or over the limit. Investigate the named logs and restore evidence for unknown results. Classification never changes a failing gate.
 
+## Check setup
+
+Set `"checkSetup": ["node", "scripts/check-setup.mjs"]` in `harness.json` to run a project-owned argv command once before each real check run, including the tiered baseline and integration host worktrees. A reused passing result runs no setup. The command runs under `checkLimitSeconds`, must be offline and repeatable, and must leave the worktree clean. Its result and output are recorded in `check-setup.json` and `check-setup.log`; a failure stops that check run. The harness installs nothing.
+
+For example, commit `scripts/check-setup.mjs` to link the primary checkout's dependencies:
+
+```js
+import { execFileSync } from 'node:child_process';
+import { existsSync, symlinkSync } from 'node:fs';
+import path from 'node:path';
+
+if (!existsSync('node_modules')) {
+  const primary = execFileSync('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8' })
+    .split('\n').find((line) => line.startsWith('worktree ')).slice(9);
+  symlinkSync(path.join(primary, 'node_modules'), 'node_modules', process.platform === 'win32' ? 'junction' : 'dir');
+}
+```
+
+This assumes `node_modules` is gitignored and the worktrees are on the same filesystem. When a task changes dependencies, use an offline install instead, such as `pnpm install --frozen-lockfile --offline --silent`, or the project's equivalent.
+
 ## Why it is worth having
 
 - **The same good setup everywhere.** Without it, each project and each person configures their agents differently, and quality depends on who set things up. With it, one definition is built once and installed everywhere, and an improvement reaches every project with one command.
@@ -752,7 +772,7 @@ On Linux, retrospective filing claims identify their live holder by the boot ID 
 
 A domain harness is a repository of your own that builds on this builder for another field, such as 2D games, video or promotional material. Its `harness.json` extends the builder at a version, and it adds that field's skills, plugins, checks and policy text. It receives the builder's updates by moving its pin, and keeps no copy of the builder. Readers need read access to the builder repository; this guide grants none.
 
-**What a domain harness can change.** Through its `harness.json` it can add a component, or change one by id; remove one by id with `null`; add `checks`, `limits`, `testBudget` values, `checkLimitSeconds`, `archon` settings (provider, model, effort) and `policy.append` lines.
+**What a domain harness can change.** Through its `harness.json` it can add a component, or change one by id; remove one by id with `null`; add `checks`, `checkSetup`, `limits`, `testBudget` values, `checkLimitSeconds`, `archon` settings (provider, model, effort) and `policy.append` lines.
 
 **What it cannot change.** Projects cannot change or remove shipped workflows; add domain-specific workflows of their own and propose improvements upstream. Task types with their own checks, review mode and artifact storage are a separate planned change and are not covered here. Spend for image or video generation services is the owner's decision, not a setting of a domain harness. The program that builds, validates and activates a release is the hb installed on the reader's machine; each release records that version and revision as `builder` in `release.json`. A base tag supplies only its profile, components, workflows, checks and policy text.
 

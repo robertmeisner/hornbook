@@ -46,7 +46,7 @@ function dh2Batch(project) {
 // suffix: the integration.mergeMessageSuffix committed there; undefined leaves it out.
 // lines: DH-1 changes lines.txt instead of its own file, so a later change on main makes the merged patch differ.
 // batch: DH-1's batch has the DH-2 traits (dh2Batch), so the merged patch can match the reviewed one.
-function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, batch = false, suffix } = {}) {
+function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, batch = false, suffix, checkSetup, hostCheck } = {}) {
   const p = setup(1);
   const { project } = p;
   fs.writeFileSync(path.join(project, 'harness.json'), `${JSON.stringify({ name: 'fixture', ...(allow && { integration: { allow, ...(suffix !== undefined && { mergeMessageSuffix: suffix }) } }) }, null, 2)}\n`);
@@ -64,6 +64,8 @@ if (process.env.FAKE_CHECK_COUNTER) fs.appendFileSync(process.env.FAKE_CHECK_COU
 process.exit(!fs.existsSync(${JSON.stringify(lines ? 'lines.txt' : 'src/dh-1/DH-1.txt')}) ? 3 : process.env.FAKE_CHECK_FAIL ? 4 : 0);
 `);
   fs.writeFileSync(path.join(rel, 'archon/harness/.shared/checks.json'), JSON.stringify({ test: `node "${path.join(rel, 'check.cjs').replaceAll('\\', '/')}"` }));
+  if (checkSetup !== undefined) fs.writeFileSync(path.join(rel, 'archon/harness/.shared/check-setup.json'), JSON.stringify(checkSetup));
+  if (hostCheck) fs.writeFileSync(path.join(rel, 'archon/harness/.shared/checks.json'), JSON.stringify({ test: hostCheck }));
   fs.cpSync(path.join(project, '.harness/bin'), path.join(rel, 'bin'), { recursive: true });
   installWorkflows(project, rel);
   const content = releaseContent(rel);

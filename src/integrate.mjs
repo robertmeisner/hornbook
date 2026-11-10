@@ -159,6 +159,12 @@ const freshRead = (project, args, fail) => {
 const throwRefusal = (code, message) => { throw new Refusal(code, message); };
 
 const checksOf = (project, release) => readJson(path.join(releasePath(project, release), 'archon/harness/.shared/checks.json'), {});
+const setupOf = (project, release) => {
+  const file = path.join(releasePath(project, release), 'archon/harness/.shared/check-setup.json');
+  if (!fs.existsSync(file)) return null;
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')) ?? false; } catch { return false; }
+};
+const validSetup = (v) => v === null || (Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string' && x.trim()));
 
 // The run message Archon records for a launch; gate.mjs parses the same shape. The optional suffix is percent-encoded,
 // so the field stays one token. The launch actor is in it, so the run itself says who launched it, whatever the
@@ -194,13 +200,15 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
     const target = rev(project, fetched.ref);
     const release = readActive(project).release;
     const checks = checksOf(project, release);
+    const checkSetup = setupOf(project, release);
+    if (!validSetup(checkSetup)) throw new Refusal('no-checks', `release ${release} has malformed checkSetup`);
     if (!Object.keys(checks).length) throw new Refusal('no-checks', `release ${release} configures no checks; the host has nothing to re-run before it updates ${meta.integration}`);
     const suffix = mergeSuffix(project, target);
     if (!suffix.ok) throw new Refusal('bad-merge-suffix', suffix.reason);
     const launch = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const j = {
       v: 1, launch, run: null, message: runMessage({ task, target, reviewed: d.reviewedHead, launch, actor, suffix: suffix.suffix }), actor, task, ...pinned,
-      ledger: show.ledger, integration: meta.integration, target, release, workflow: INTEGRATE, checks,
+      ledger: show.ledger, integration: meta.integration, target, release, workflow: INTEGRATE, checks, checkSetup,
       ...(suffix.suffix && { mergeSuffix: suffix.suffix }),
       base: `hb/integrate-base/${launch}`, permissionAtLaunch: permission(project, target, meta.integration, actor),
       phase: 'launching', refusal: null, candidate: null, evidence: null, hostChecks: [], intent: null, pushProof: null, reconciled: false, receipt: null, at: now(),
@@ -347,10 +355,18 @@ function hostChecks(project, at, candidate) {
   const { j } = at;
   if (!Object.keys(j.checks).length) refuse('no-checks', `release ${j.release} configures no checks`, at);
   if (JSON.stringify(checksOf(project, j.release)) !== JSON.stringify(j.checks)) refuse('checks-altered', `the checks of release ${j.release} differ from the ones pinned at launch`, at);
+  if (JSON.stringify(setupOf(project, j.release)) !== JSON.stringify(j.checkSetup ?? null)) refuse('checks-altered', `the check setup of release ${j.release} differs from the one pinned at launch`, at);
   const wt = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-integrate-')), 'wt');
   const added = git(project, 'worktree', 'add', '-q', '--detach', wt, candidate);
   if (!added.ok) refuse('check-failed', `cannot check out the candidate: ${added.stderr.trim()}`, at);
   try {
+    if (j.checkSetup) {
+      const t = performance.now();
+      const res = spawnSync(j.checkSetup[0], j.checkSetup.slice(1), { cwd: wt, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
+      j.hostSetup = { command: j.checkSetup, exitCode: res.status ?? 1, durationMs: Math.round(performance.now() - t), outputSha256: sha256(`${res.stdout ?? ''}${res.stderr ?? ''}`) };
+      save(at.file, j);
+      if (j.hostSetup.exitCode !== 0) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}`, at);
+    }
     return Object.entries(j.checks).map(([name, command]) => {
       const t = performance.now();
       const res = spawnSync(command, { shell: true, cwd: wt, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
@@ -435,6 +451,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     if (UNFINISHED_RUN.includes(detail.status)) stray('run-active', `run ${runId} is ${detail.status}; hb run --check finishes it once it has ended`);
     if (readActive(project).release !== j.release) fail('release-changed', `the active release is ${readActive(project).release}, not ${j.release}`);
     if (JSON.stringify(checksOf(project, j.release)) !== JSON.stringify(j.checks)) fail('checks-altered', `the checks of release ${j.release} differ from the ones pinned at launch`);
+    if (JSON.stringify(setupOf(project, j.release)) !== JSON.stringify(j.checkSetup ?? null)) fail('checks-altered', `the check setup of release ${j.release} differs from the one pinned at launch`);
     if (!Object.values(j.checks).length || Object.values(j.checks).some((command) => typeof command !== 'string' || !command.trim())) fail('no-checks', `release ${j.release} contains an empty or invalid check command`);
     // Once a candidate is pinned, the run is verified again from its host evidence and git, since its worktree may be gone.
     if (j.candidate && !evidenceOf(project, j)) fail('evidence-missing', `the host's verification evidence for ${runId} is missing or does not match the journal`);

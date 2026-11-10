@@ -20,7 +20,8 @@
   },
   "improvement": {
     "retrospective": "always",
-    "file_to": "project"
+    "file_to": "project",
+    "suggestions": "keep"
   },
   "modelSet": "deepseek-only",
   "jev": true,

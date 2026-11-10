@@ -183,6 +183,18 @@ test('fileSuggestions files one improvement per item, writes the body and the st
   assert.deepEqual(state['harness|Short one'], { step: 'plan', status: 'filed', task: 'DH-9', note: null });
 });
 
+test('with improvement.suggestions keep nothing is filed, and a task item is still noted on the run task', () => {
+  const artifacts = artifactsOf({ plan: [{ kind: 'harness', change: 'Short one', evidence: 'file:1' }, { kind: 'task', change: 'Fix the criterion', evidence: 'ac 2' }] });
+  const { calls, runTask } = stub();
+  const out = fileSuggestions('/p', recordOf(artifacts, { settings: { improvement: { suggestions: 'keep' } } }), { runTask });
+  assert.equal(improvements(calls).length, 0);
+  assert.deepEqual(calls.map((a) => a[0]), ['lesson']);
+  assert.deepEqual([out.filed, out.failed, out.notes], [0, 0, ['DH-1']]);
+  const state = readJson(path.join(artifacts, 'suggestions.json'));
+  assert.equal(state['harness|Short one'].status, 'kept');
+  assert.equal(state.completed, true);
+});
+
 test('suggestionTitle keeps a short change whole and makes two long shared prefixes differ', () => {
   assert.equal(suggestionTitle({ kind: 'harness', change: 'short' }), 'Suggestion: short');
   const a = suggestionTitle({ kind: 'harness', change: `${'a'.repeat(72)}X` });

@@ -704,6 +704,7 @@ Set it under `improvement` in `harness.json`:
 
 - `retrospective`: `off` records nothing; `blocked-only` (the default) keeps the step history of every finished run but looks for problems only in a blocked run and in refused run starts; `always` looks at every finished run. Hornbook uses `always`.
 - `file_to`: `project` (the default) files an idea on this project's backlog; `upstream` writes a draft report instead; `both` does both.
+- `suggestions`: `file` (the default) files each suggestion a step leaves as an idea; `keep` files none of them and leaves them in the run's artifacts (`suggestions/` and `suggestions.json`), and a `task` item is still noted on the run's task. Hornbook uses `keep`.
 
 `hb build` refuses any other value, and `release.json` carries the setting, so a run is judged by the setting of the release it started on. A paused or still running run is looked at only once it has finished. A run whose starting release cannot be read, because its provenance names no installed release or one that does not match its hash, gets no retrospective at all.
 

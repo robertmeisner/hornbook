@@ -23,6 +23,21 @@ const OWN_ROOTS = (rel) => rel.match(/^(\.claude\/skills\/[^/]+|\.agents\/skills
 // The project folder a surface's skills live in: claude's own, and .agents/skills for every other surface (codex, agents).
 const skillFolder = (surface) => (surface === 'claude' ? '.claude/skills' : '.agents/skills');
 
+// The route that makes a project's own skill folder the component's source, printed by the collision and disable
+// refusals and documented in the guide. `skillsFolder` is where the project's copy sits, .agents/skills by default.
+export function workflowSkillRoute(release, id, names, skillsFolder = '.agents/skills') {
+  const plugin = release.components?.[id]?.kind === 'plugin';
+  return `To use the files your project already has, make their folder its source: hb component set ${id} kind '"skills"'; hb component set ${id} source '{"type":"local","path":"${skillsFolder}"}'; hb component set ${id} include '${JSON.stringify(names)}'; then hb build --bump patch and hb apply (or hb upgrade).${plugin ? ` Component ${id} is a plugin, so this replaces its Claude plugin hb-${id}; if its hooks or agents are used, add the original plugin as a separate component with codexSkills '[]'.` : ''}`;
+}
+
+// The collision note for a project's own copy of a workflow skill: the route above, or '' for any other path.
+function skillCollisionNote(release, rel) {
+  const m = rel.match(/^\.(claude|agents)\/skills\/([^/]+)\//);
+  const id = m && release.skills?.[m[2]]?.component;
+  if (!id || !(release.archon?.workflowSkills ?? []).includes(m[2])) return '';
+  return `; component ${id} supplies the workflow skill ${m[2]}. ${workflowSkillRoute(release, id, [m[2]], `.${m[1]}/skills`)}`;
+}
+
 function userSkillHash(surface, name) {
   const dir = path.join(userHome(), skillFolder(surface), name);
   return exists(dir) ? treeHash(fs.realpathSync(dir)) : null;
@@ -54,7 +69,7 @@ function desiredFiles(release, dir, { reuse = true } = {}) {
   return { files, reused };
 }
 
-function plan(project, desired, ledger, force, pending) {
+function plan(project, desired, ledger, force, pending, release) {
   const preexisting = {};
   const conflicts = [];
   const adopt = new Set();
@@ -72,13 +87,13 @@ function plan(project, desired, ledger, force, pending) {
       if (ledger.preexisting?.[rel] || (!ledger.files[rel] && !pending?.files?.[rel])) preexisting[rel] = want;
       continue;
     }
-    if (!owned.has(rel)) conflicts.push(`collision: ${rel} exists and is not owned by the harness`);
+    if (!owned.has(rel)) conflicts.push(`collision: ${rel} exists and is not owned by the harness${skillCollisionNote(release, rel)}`);
     else if (!matches(rel, have) && !force) conflicts.push(`modified: ${rel} was edited after activation`);
   }
   for (const root of roots) {
     for (const f of walk(path.join(project, root))) {
       const rel = `${root}/${f}`;
-      if (!desired.has(rel) && !owned.has(rel)) conflicts.push(`collision: ${rel} is not owned by the harness`);
+      if (!desired.has(rel) && !owned.has(rel)) conflicts.push(`collision: ${rel} is not owned by the harness${skillCollisionNote(release, rel)}`);
     }
   }
   const stale = [...owned].filter((rel) => !desired.has(rel) && exists(path.join(project, rel)));
@@ -315,7 +330,7 @@ export function activate(project, id, { force = false, action = 'activate' } = {
   const { files: desired, reused } = desiredFiles(release, dir);
   const pending = readJson(pendingFile(project), null);
   const prior = pending;
-  const { conflicts, stale, adopt, preexisting } = plan(project, desired, ledger, force, prior);
+  const { conflicts, stale, adopt, preexisting } = plan(project, desired, ledger, force, prior, release);
   if (conflicts.length) throw new Error(`activation refused, nothing written:\n  ${conflicts.join('\n  ')}`);
 
   const active = readActive(project);

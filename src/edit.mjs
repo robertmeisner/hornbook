@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MANIFEST, readProjectManifest, writeProjectManifest } from './manifest.mjs';
+import { readActive, releasePath, workflowSkillRoute } from './project.mjs';
 import { exists, git, readJson, run, storeDir, writeJson, sha256 } from './util.mjs';
 
 function detectChecks(dir) {
@@ -49,9 +50,27 @@ export function addComponent(dir, id, kind, { git: repo, local, path: sub }) {
   writeProjectManifest(dir, m);
 }
 
+// The release record whose skills say what the workflows require: the candidate for the current version, left by a
+// failed apply, else the active release. Reading it resolves no component content and makes no request.
+function releaseRecord(dir, m) {
+  const candidate = path.join(dir, '.harness/build', `${m.name}-${m.version}`, 'release.json');
+  if (exists(candidate)) return readJson(candidate);
+  const active = readActive(dir).release;
+  const file = active && path.join(releasePath(dir, active), 'release.json');
+  return file && exists(file) ? readJson(file) : null;
+}
+
 // `null` removes the component, including one inherited through extends.
 export function setComponent(dir, id, patch) {
   const m = readProjectManifest(dir);
+  if (patch?.enabled === false) {
+    const release = releaseRecord(dir, m);
+    const required = Object.entries(release?.skills ?? {})
+      .filter(([name, s]) => s.component === id && (release.archon?.workflowSkills ?? []).includes(name)).map(([name]) => name);
+    if (required.length) {
+      throw new Error(`component ${id} supplies ${required.map((n) => `workflow skill ${n}`).join(', ')}; archon.workflowSkills requires ${required.length === 1 ? 'it' : 'them'}, so disabling the component is refused and nothing was written. ${workflowSkillRoute(release, id, required)} See the guide section "Your own version of a workflow skill".`);
+    }
+  }
   m.components ??= {};
   m.components[id] = patch === null ? null : { ...m.components[id], ...patch };
   writeProjectManifest(dir, m);

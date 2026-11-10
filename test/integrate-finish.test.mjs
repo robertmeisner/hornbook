@@ -263,7 +263,7 @@ test('host setup exceeding the release check limit refuses before checks or upda
 test('timed out host setup ends its descendant before refusing', async () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-setup-tree-'));
   const ready = path.join(dir, 'ready');
-  const code = `const {spawn}=require('child_process'); const c=spawn(process.execPath,['-e', ${JSON.stringify("require('fs').writeFileSync(process.argv[1], String(process.pid));setInterval(()=>{},1000)")},${JSON.stringify(ready)}],{stdio:'ignore'}); setInterval(()=>{},1000);`;
+  const code = `const {spawn}=require('child_process'); const c=spawn(process.execPath,['-e', ${JSON.stringify("require('fs').writeFileSync(process.argv[1], String(process.pid));setInterval(()=>{},1000)")},${JSON.stringify(ready)}],{stdio:'ignore',windowsHide:true}); setInterval(()=>{},1000);`;
   const p = fixture({ checkSetup: ['node', '-e', code], checkLimit: 1 });
   useArchon(p); const before = originMain(p);
   process.env.HB_TEST_SETUP_READY_FILE = ready;

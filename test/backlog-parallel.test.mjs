@@ -116,6 +116,18 @@ describe('the parallel proposal', () => {
     assert.deepEqual(one.skipped.map((s) => [s.id, s.reason === 'no free slot']), [['C', false], ['D', false], ['F', false], ['B', true]]);
   });
 
+  test('a claim whose lease expired keeps its paths but holds no slot', () => {
+    const m = model(AC8);
+    m.lease = (id) => (id === 'G' ? { expired: true } : null);
+    const p = proposeSet(m, null, 3, settings(2));
+    assert.deepEqual([p.inFlight, p.free], [['A'], 1]);
+    assert.deepEqual(ids(p.tasks), ['E']);
+    // G still holds src/g.mjs, so C (src/) is still refused for the overlap.
+    assert.match(p.skipped.find((s) => s.id === 'C').reason, /C paths overlap (A|G)/);
+    // With the lease alive the cap of 2 is full.
+    assert.equal(proposeSet(model(AC8), null, 3, settings(2)).free, 0);
+  });
+
   test('the actor decides implementer eligibility, as for claim', () => {
     const m = model([...AC8, { id: 'I', paths: ['src/i.mjs'], implementer: 'codex:w9' }, { id: 'J', paths: ['src/j.mjs'], implementer: PERSON }, { id: 'K', paths: ['src/k.mjs'], implementer: 'pool:any' }]);
     const proposed = (actor) => ids(proposeSet(m, actor, 9, settings(9)).tasks);

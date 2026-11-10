@@ -219,6 +219,7 @@ export function validate(m) {
     if (!['suiteSeconds', 'fileSeconds'].includes(k)) fail(`testBudget.${k} is not a setting`);
     if (v !== null && !(typeof v === 'number' && v > 0)) fail(`testBudget.${k} must be a positive number or null`);
   }
+  if (m.checkSetup !== undefined && !(Array.isArray(m.checkSetup) && m.checkSetup.length && m.checkSetup.every((x) => typeof x === 'string' && x.trim()))) fail('checkSetup must be a nonempty argv array of nonempty strings');
   if (m.checkTiers !== undefined) {
     const tiers = m.checkTiers;
     const object = (v) => v && typeof v === 'object' && !Array.isArray(v);

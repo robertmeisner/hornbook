@@ -96,8 +96,8 @@ export function precheck(files) {
   }
 }
 
-// A folder is gone only when its lookup says not found: a lookup that fails for another reason (permissions, an unmounted
-// drive) keeps the entry, so hb never removes a grant it could not check.
+// A folder is gone only when its lookup says not found: a lookup that fails for another reason (such as a permission
+// error) keeps the entry, so hb never removes a grant it could not check.
 export function folderGone(value, stat = fs.statSync) {
   try { stat(value); return false; } catch (e) { return e.code === 'ENOENT'; }
 }

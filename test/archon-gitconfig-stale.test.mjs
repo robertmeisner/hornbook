@@ -224,10 +224,12 @@ describe('removal from the harness', () => {
   test('rewrites that remove stale entries keep every add that reported success', async () => {
     const c = setup({ 'home/.gitconfig': '[user]\n\tname = A\n' });
     const harness = harnessGitConfig(c.env);
+    // A seeded stale entry makes each quiet rewrite run the removal and its read-back while the writers add.
+    addEntry(c.dir, c.env, harness, worktree(c, 'seed-gone'));
     // Each writer prints ready, then adds one entry per turn. Half are worktree entries in a folder it creates first, half
-    // are values that are not worktree entries; no entry is stale, so every add that reports success must survive. While
-    // the test's turn file names a rewrite, each writer makes one add during it and then waits for the next, so three
-    // writers taking Git's lock in turn cannot keep it from the rewrite for its ten-second wait under load.
+    // are values that are not worktree entries; the writers add no stale entry, so every add that reports success must
+    // survive. While the test's turn file names a rewrite, each writer makes one add during it and then waits for the
+    // next, so three writers taking Git's lock in turn cannot keep it from the rewrite for its ten-second wait under load.
     const WRITER = `const fs = require('fs'); const path = require('path'); const { spawnSync } = require('node:child_process');
 const [file, tag, stop, progress, turn, root] = process.argv.slice(1);
 const log = (line) => fs.appendFileSync(progress, line + '\\n');
@@ -316,7 +318,7 @@ log('done');`;
     fs.mkdirSync(folder, { recursive: true });
     git(folder, env, 'init', '-q');
     assert.equal(git(folder, env, 'status', '--porcelain'), '');
-    t.diagnostic(`Git ${git(c.dir, env, '--version')}`);
+    t.diagnostic(git(c.dir, env, '--version'));
   });
 });
 
@@ -340,7 +342,11 @@ describe('doctor', () => {
   test('reports zeros for a missing harness, the same counts when GIT_CONFIG_GLOBAL is the harness, and unavailable with a reason', () => {
     const c = setup({ 'home/.gitconfig': '[user]\n\tname = A\n' });
     const harness = harnessPath(personalSources(c.env), c.env);
-    assert.deepEqual(doctorReport(c.dir, c.env).harnessGitConfig, { file: harness, entries: 0, stale: 0 });
+    const zero = doctorReport(c.dir, c.env);
+    assert.deepEqual(zero.harnessGitConfig, { file: harness, entries: 0, stale: 0 });
+    assert.deepEqual(JSON.parse(JSON.stringify(zero)).harnessGitConfig, { file: harness, entries: 0, stale: 0 });
+    const zeroLines = captured(() => printDoctor(zero));
+    assert.ok(zeroLines.includes(`harness git config ${harness} entries 0 stale 0`), zeroLines.join('\n'));
     harnessGitConfig(c.env);
     addEntry(c.dir, c.env, harness, worktree(c, 'gone'));
     const live = path.join(c.dir, 'workspaces', '_local', 'repo', 'worktrees', 'hb', 'live');

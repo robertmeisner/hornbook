@@ -477,6 +477,8 @@ The shipped profile pins every outside component to one exact release: Archon `0
 
 `hb upgrade` re-resolves each component to its pin and moves a component only when its pin changed. For an exact pin, it refuses a moved release: a tag that now points at another commit, or an asset whose sha256 changed. The refusal names the component, the version and both values, and changes no file. A source without release tags takes an exact `commit`, records its first 12 characters as the version, and stays on that commit when the upstream default branch moves. A range in a project's own `harness.json`, such as `"constraint": "1"`, still moves within that range; that choice belongs to the project.
 
+`hb update` and `hb upgrade` download each tool's checksum file even when its pin has not changed, so a re-uploaded asset is still refused. A download that fails with HTTP 408, 429, 500, 502, 503 or 504, a network or body-read failure, or a 5-second timeout is retried, at most three attempts in total, after 200 ms and then 400 ms; a `Retry-After` header does not lengthen those waits. Any other HTTP error fails at once, and a failure after the last attempt names the component and the last error. A sustained outage still blocks a full refresh: `hb update` and `hb upgrade` need the checksum files, while `hb upgrade <local component>` refreshes only that local component, and `hb upgrade --locked` reuses the lock without downloading checksums.
+
 Each upgrade of an outside component is a backlog task that records the old and new version or commit, the release notes read, and the check and run results. The change itself is one edit to the pin in `harness.json`; `hb update` then writes the new release into `harness.lock.json`.
 
 ```bash

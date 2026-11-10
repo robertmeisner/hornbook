@@ -90,10 +90,43 @@ function resolveLocal(c) {
   };
 }
 
-async function fetchText(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-  return res.text();
+// A checksum service can answer with a transient failure; these statuses are worth another attempt.
+const RETRY_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+const ATTEMPT_TIMEOUT_MS = 5000;
+const RETRY_DELAYS_MS = [200, 400];
+
+class HttpStatusError extends Error {
+  constructor(status) {
+    super(`HTTP ${status}`);
+    this.status = status;
+  }
+}
+
+// One attempt; its 5-second timeout also covers the body read, and an expiry aborts the request.
+async function fetchOnce(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ATTEMPT_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new HttpStatusError(res.status);
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Delays are fixed, so a Retry-After header cannot stretch them; every other failure is a network, body-read
+// or timeout failure and is retried.
+async function fetchText(id, url) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetchOnce(url);
+    } catch (err) {
+      if (err instanceof HttpStatusError && !RETRY_STATUS.has(err.status)) throw new Error(`${id}: ${url}: ${err.message}`);
+      if (attempt === RETRY_DELAYS_MS.length) throw new Error(`${id}: ${url}: checksum download failed after ${attempt + 1} attempts: ${err.message}`);
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+    }
+  }
 }
 
 const moved = (id, locked, now) => `${id} ${locked.version}: tag ${locked.tag} moved from ${locked.commit} to ${now.commit}; refusing the moved release; to take another release, change source.constraint`;
@@ -105,7 +138,7 @@ async function resolveTool(id, c, pinned, locked) {
   const stable = latestStable(run('git', ['ls-remote', '--tags', url]).stdout, c.source.constraint);
   if (!stable) throw new Error(`${id}: ${url}: no stable release`);
   if (locked && stable.commit !== locked.commit) throw new Error(moved(id, locked, stable));
-  const sums = await fetchText(`${url}/releases/download/${stable.tag}/${c.checksums ?? 'checksums.txt'}`);
+  const sums = await fetchText(id, `${url}/releases/download/${stable.tag}/${c.checksums ?? 'checksums.txt'}`);
   const assets = {};
   for (const [platform, name] of Object.entries(c.assets)) {
     const sum = sums.split('\n').map((l) => l.trim().split(/\s+\*?/)).find((p) => p[1] === name)?.[0];

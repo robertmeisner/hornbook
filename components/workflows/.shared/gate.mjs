@@ -840,7 +840,7 @@ function fixRoute(outDir, raw) {
   const review = readJson(roundFile(outDir, 'reviews', n));
   const previous = n > 1 ? postFix(outDir, n - 1) : null;
   const context = fastLaneContext(outDir);
-  if (context && (review.verdict === 'changes' || previous === false)) die(`fast lane stopped by review or check failure; use hb task fast-lane ${context.id} --full --as <coordinator-or-po>, then hb deliver ${context.id} for full route repair, re-review and fresh checks`);
+  if (context && (review.verdict === 'changes' || previous === false || review.head !== git('rev-parse', 'HEAD').stdout.trim())) die(`fast lane stopped by review, check failure or changed revision; use hb task fast-lane ${context.id} --full --as <coordinator-or-po>, then hb deliver ${context.id} for full route repair, re-review and fresh checks`);
   console.log(review.verdict === 'changes' || previous === false ? 'fix' : 'skip');
 }
 

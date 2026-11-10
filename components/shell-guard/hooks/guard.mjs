@@ -86,7 +86,7 @@ function changesGit(tokens) {
     break;
   }
   const args = tokens.slice(after);
-  if (sub === 'worktree') return args.some((t) => t.toLowerCase() === 'prune');
+  if (sub === 'worktree') return args.find((t) => !t.startsWith('-'))?.toLowerCase() === 'prune';
   if (sub === 'push') {
     return args.some((t) => /^--(force|force-with-lease|force-if-includes|mirror|delete)(=|$)/.test(t)
       || /[fd]/.test(short(t))

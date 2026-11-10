@@ -22,23 +22,30 @@ let scratch;
 let target;
 let link;
 
+// Windows needs rmdir for a junction, POSIX needs unlink; either removes only the link.
+const removeLink = (p) => {
+  try {
+    fs.unlinkSync(p);
+  } catch {
+    try {
+      fs.rmdirSync(p);
+    } catch {}
+  }
+};
+
 // One scratch folder and one junction for the location cases, made once and removed at the end.
 before(() => {
   scratch = fs.mkdtempSync(path.join(realTmp, 'hb-guard-'));
   fs.mkdirSync(path.join(scratch, 'sub'));
   target = fs.mkdtempSync(path.join(TEST_TMP, 'guard-target-')); // outside the system temporary folder
   link = path.join(realTmp, `hb-guard-link-${process.pid}`);
-  try {
-    fs.unlinkSync(link);
-  } catch {}
+  removeLink(link);
   fs.symlinkSync(target, link, 'junction');
 });
 after(() => {
-  try {
-    fs.unlinkSync(link); // the link goes before anything it points at
-  } catch {}
-  fs.rmSync(target, { recursive: true, force: true });
-  fs.rmSync(scratch, { recursive: true, force: true });
+  removeLink(link); // the link goes before anything it points at
+  if (target) fs.rmSync(target, { recursive: true, force: true });
+  if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
 });
 
 const hook = (command, guard = GUARD) => spawnSync(process.execPath, [guard], {
@@ -112,6 +119,8 @@ test('refuses recursive deletes that fail the location rule', () => {
     `del /s ${path.join(realTmp, 'victim')}`,
     `rm -rv ${path.join(realTmp, 'victim')}`,
     `Remove-Item -Recurse -Force 'C:\\Windows'`,
+    `Remove-Item -Rec 'C:\\Windows'`,
+    `rmdir -R ${path.join(realTmp, 'victim')}`,
     `rm -rf "${realTmp}${path.sep}hb-safe; ${path.sep}..${path.sep}..${path.sep}victim"`,
     `rm -rf '${realTmp}${path.sep}hb-safe;${path.sep}..${path.sep}victim'`,
     'rm -rf "/tmp/hb-safe; /../../victim"',
@@ -125,6 +134,7 @@ test('allows the safer forms and every other command', () => {
     'Stop-Process -Id 1234',
     'stop-process -Id:12 -Force',
     'git worktree add ../side',
+    'git worktree add prune',
     'git worktree remove ../side',
     'git push origin main',
     'git push -u origin main',

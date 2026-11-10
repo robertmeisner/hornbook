@@ -424,8 +424,17 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const last = (arr) => arr[arr.length - 1];
 
   // READY
+  const drafts = of('draft');
+  const draftActors = (ver) => drafts.filter((d) => d.taskVersion === ver).map((d) => d.actor);
+  // A review by a drafter of the version it covers does not count.
+  const independent = (r, ver) => draftActors(ver).length > 0 && draftActors(ver).every((a) => a.id !== r.actor.id && (a.session === 'unknown' || a.session !== r.actor.session));
+  const taskAdjudications = of('adjudication', (r) => r.subject === 'task');
+  // A counted task recheck of the current version is evidence about it, as a Grill is: its open material findings
+  // withdraw READY, and an admission recorded before them stops counting until they are adjudicated.
+  const versionRechecks = of('recheck', (r) => r.subject === 'task' && r.taskVersion === V).filter((r) => independent(r, V));
+  const recheckOpen = materialUnresolved(versionRechecks, taskAdjudications);
   let ok;
-  if (legacyAt('READY')) ok = gate('READY', [], { legacy: true });
+  if (legacyAt('READY') && !recheckOpen.length) ok = gate('READY', [], { legacy: true });
   else {
     const reasons = [];
     for (const k of NORMATIVE_SECTIONS) {
@@ -436,10 +445,6 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     if (!task.meta.paths?.length) reasons.push('field paths is empty');
     const material = openQuestions(task).filter((q) => q.material);
     if (material.length) reasons.push(`${material.length} material question(s) open`);
-    const drafts = of('draft');
-    const draftActors = (ver) => drafts.filter((d) => d.taskVersion === ver).map((d) => d.actor);
-    // A review by a drafter of the version it covers does not count.
-    const independent = (r, ver) => draftActors(ver).length > 0 && draftActors(ver).every((a) => a.id !== r.actor.id && (a.session === 'unknown' || a.session !== r.actor.session));
     const grills = of('grill');
     const counted = grills.filter((g) => independent(g, g.taskVersion));
     const grill = last(counted);
@@ -451,15 +456,14 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (V !== V0) {
         if (!draftActors(V).length) reasons.push('no draft receipt for the current version');
         const rechecks = of('recheck', (r) => r.subject === 'task' && r.taskVersion === V);
-        const good = rechecks.filter((r) => independent(r, V));
         if (!rechecks.length) reasons.push('the current version differs from the grilled one and has no recheck');
-        else if (!good.length) reasons.push('no independent recheck: recheck by the drafter');
-        sources.push(...good);
+        else if (!versionRechecks.length) reasons.push('no independent recheck: recheck by the drafter');
       }
-      const adjudications = of('adjudication', (r) => r.subject === 'task');
-      open.task = materialUnresolved(sources, adjudications);
+      // The version's own counted task rechecks are sources beside the Grill when the current version is the grilled one.
+      sources.push(...versionRechecks);
+      open.task = materialUnresolved(sources, taskAdjudications);
       if (open.task.length) reasons.push(`unadjudicated material findings: ${openText(open.task)}`);
-      const lastAdj = last(adjudications)?.order ?? -1;
+      const lastAdj = last(taskAdjudications)?.order ?? -1;
       const decision = last(of('po-decision', (r) => r.taskVersion === V));
       if (!decision || decision.outcome !== 'approve') reasons.push(decision ? 'the PO declined this version' : 'no PO approval for the current version');
       else {
@@ -665,6 +669,7 @@ export function snapshotFile(task) {
 const reopenReason = (id, own, versionChanged) => (own.some((a) => a.type === 'owner-decision' && a.outcome === 'reject' && a.counted) ? 'owner reject'
   : own.some((a) => (['adjudication', 'recheck'].includes(a.type) && a.subject === 'code') && a.counted) ? 'code review evidence'
   : own.some((a) => a.type === 'scope-change' && a.counted) ? 'scope-change'
+  : own.some((a) => a.type === 'recheck' && a.subject === 'task' && a.counted) ? 'task recheck'
   : versionChanged.has(id) ? 'new task version'
   : own.some((a) => a.type === 'release' && a.counted && !a.finished) ? 'unfinished release' : null);
 

@@ -240,3 +240,17 @@ describe('ledger cache', () => {
     assert.deepEqual(snap.files, [['notes/x.txt', blob, content]]);
   });
 });
+
+test('merge-base answers survive reopening and malformed answers miss', () => {
+  const common = tmp();
+  const a = 'a'.repeat(40), b = 'b'.repeat(40);
+  const cache = openCache(common, 'merge-base');
+  cache.remember(`m:${a}:${b}`, a);
+  cache.remember(`m:${b}:${a}`, null);
+  cache.remember(`m:${a}:${a}`, 'bad');
+  cache.flush();
+  const reopened = openCache(common, 'merge-base');
+  assert.equal(reopened.answer(`m:${a}:${b}`), a);
+  assert.equal(reopened.answer(`m:${b}:${a}`), null);
+  assert.equal(reopened.answer(`m:${a}:${a}`), undefined);
+});

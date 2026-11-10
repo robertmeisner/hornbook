@@ -316,6 +316,10 @@ export function asker(repo, store = memoryStore()) {
       const res = git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true });
       return { value: res.ok, keep: res.status === 0 || res.status === 1 };
     }),
+    mergeBase: (a, b) => ask('m', a, b, () => {
+      const res = git(repo, ['merge-base', a, b], { allowFail: true });
+      return { value: res.ok ? res.out.trim() : null, keep: res.status === 0 || res.status === 1 };
+    }),
     // The number of commits in a..b, or null when git cannot count them.
     revCount: (a, b) => ask('c', a, b, () => {
       const res = git(repo, ['rev-list', '--count', `${a}..${b}`], { allowFail: true });
@@ -365,21 +369,22 @@ function reachReasons(ctx, target, { integration, integrated, range }) {
 // The range: it names the last reviewed head, its base is an ancestor of its head, and its patch is the reviewed one,
 // or a non-implementer rechecked its head and every material finding of that recheck is adjudicated.
 export function rangeReasons(ctx, { reviewedHead: named, range }) {
-  const { isAncestor, patchId } = ctx.ask();
+  const { isAncestor, patchId, mergeBase } = ctx.ask();
   const reasons = [];
   let open = [];
   if (!isAncestor(range.base, range.head)) reasons.push('the compared range base is not an ancestor of its head');
-  const reviewed = patchId(ctx.batchBaseline, named);
+  const reviewedBase = mergeBase(range.base, named) ?? ctx.batchBaseline;
+  const reviewed = patchId(reviewedBase, named);
   const integrated = patchId(range.base, range.head);
   if (named !== ctx.reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${ctx.reviewedHead?.slice(0, 12)}, not ${named?.slice(0, 12)}; keep it even after an integration recheck`);
   // A patch git cannot compute is not a difference: it blocks by name, and no recheck can settle it.
-  if (reviewed === null) reasons.push(`cannot compute the patch of the reviewed range ${ctx.batchBaseline?.slice(0, 12) ?? 'none'}..${named?.slice(0, 12) ?? 'none'}`);
+  if (reviewed === null) reasons.push(`cannot compute the patch of the reviewed range ${reviewedBase?.slice(0, 12) ?? 'none'}..${named?.slice(0, 12) ?? 'none'}`);
   if (integrated === null) reasons.push(`cannot compute the patch of the integrated range ${range.base?.slice(0, 12) ?? 'none'}..${range.head?.slice(0, 12) ?? 'none'}`);
   const samePatch = reviewed !== null && reviewed === integrated;
   if (reviewed !== null && integrated !== null && !samePatch) {
     // A recheck of the integrated head counts only when its material findings are adjudicated.
     const covering = ctx.codeRechecks.filter((r) => r.head === range.head && !ctx.implementers.has(r.actor.id));
-    if (!covering.length) reasons.push('the integrated change differs from the reviewed one and has no recheck');
+    if (!covering.length) reasons.push(`the integrated change differs from the reviewed one and has no recheck; candidate ${range.head}; run hb task record ${ctx.id} recheck --file <recheck.json> --as <reviewer>`);
     else {
       open = materialUnresolved(covering, ctx.codeAdjudications, covering, ctx.implementers);
       if (open.length) reasons.push(`unadjudicated material findings in the integration recheck: ${openText(open)}; run hb run harness-adjudicate --task ${ctx.id} --subject code --as <coordinator>`);

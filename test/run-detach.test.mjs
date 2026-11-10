@@ -15,6 +15,7 @@ import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -367,4 +368,82 @@ describe('branch names and supervision', () => {
     assert.equal(supervisionOf(dir, UUID, { now }).state, 'unknown');
     assert.equal(supervisionOf(write([]), UUID, { now }).state, 'unsupervised');
   });
+});
+
+test('fractional remaining confirmation keeps the named supervised run', async (t) => {
+  t.after(cleanup);
+  // readMs exceeds the full confirmation budget: the first read has a fractional remainder below readMs.
+  const r = await launch('harness-selftest', { timing: { ...FAST, confirmMs: 15000, readMs: 20000 } });
+  started.push(r.supervisorPid);
+  assert.equal(r.started?.run, UUID, JSON.stringify(r));
+  const line = runsLines().find((item) => item.run === UUID);
+  assert.equal(line.workflow, 'harness-selftest');
+  assert.equal(line.host, os.hostname());
+  assert.equal(line.log, r.started.log);
+  assert.match(line.token, /^[a-f0-9]{24}$/);
+  assert.equal(runsLines().filter((item) => item.run === UUID).length, 1);
+  assert.equal(calls('run').length, 1);
+  assert.ok(alive(r.supervisorPid));
+  assert.match(r.started.wait, new RegExp(UUID));
+});
+
+for (const remaining of [0.5, 0]) {
+  test(`named run with ${remaining} ms remaining is left supervised and unconfirmed`, async (t) => {
+    t.after(cleanup);
+    const actualNow = performance.now.bind(performance);
+    let start;
+    t.mock.method(performance, 'now', () => {
+      if (start === undefined) return (start = actualNow());
+      return runsLines().some((line) => line.run === UUID) ? start + FAST.confirmMs - remaining : start;
+    });
+    const r = await launch();
+    started.push(r.supervisorPid);
+    assert.match(r.error, new RegExp(`run ${UUID} was named but its status was not read in time`));
+    assert.match(r.error, new RegExp(`hb run --wait ${UUID} --as claude:test`));
+    assert.match(r.error, /log: .*last-run-/);
+    assert.equal(calls('get').length, 0);
+    assert.equal(calls('run').length, 1);
+    assert.equal(runsLines().filter((line) => line.run === UUID).length, 1);
+    assert.ok(alive(r.supervisorPid));
+  });
+}
+
+test('expired confirmation preserves the actual task delivery launch proof', async (t) => {
+  const { project } = setup();
+  t.after(async () => {
+    const dir = path.join(project, '.harness');
+    for (const name of fs.readdirSync(dir).filter((f) => f.startsWith('last-run-'))) {
+      const pid = fs.readFileSync(path.join(dir, name), 'utf8').match(/supervisor-pid (\d+)/)?.[1];
+      if (pid) await endTree(Number(pid));
+    }
+    await cleanup();
+  });
+  fs.cpSync(path.join(p, '.harness/releases/test'), path.join(project, '.harness/releases/test'), { recursive: true });
+  fs.copyFileSync(path.join(p, '.harness/active.json'), path.join(project, '.harness/active.json'));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
+  git(project, 'add', '-f', '.harness/ledger.json');
+  git(project, 'commit', '-qm', 'activate test release');
+  git(project, 'push', '-q', 'origin', 'main');
+  makeReady(project, 'DH-1');
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  const journal = path.join(project, '.harness/runs.jsonl');
+  const lines = () => fs.existsSync(journal) ? fs.readFileSync(journal, 'utf8').trim().split('\n').map(JSON.parse) : [];
+  const realNow = performance.now.bind(performance);
+  let start;
+  t.mock.method(performance, 'now', () => {
+    if (start === undefined) return (start = realNow());
+    return lines().some((line) => line.run === UUID) ? start + FAST.confirmMs - 0.5 : start;
+  });
+  const r = await launchDetached(project, 'harness-task', '', { task: 'DH-1', actor: 'codex:w1', timing: FAST });
+  assert.match(r.error, new RegExp(`run ${UUID} was named but its status was not read in time`));
+  assert.match(r.error, new RegExp(`hb run --wait ${UUID} --as codex:w1`));
+  assert.match(r.error, /log: .*last-run-/);
+  const proof = lines().find((line) => line.run === UUID && line.deliveryLaunch);
+  assert.equal(proof.deliveryLaunch.task, 'DH-1');
+  assert.match(proof.deliveryLaunch.branch, /^hb\/harness-task-\d+$/);
+  assert.equal(proof.workflow, 'harness-task');
+  assert.equal(proof.host, os.hostname());
+  assert.ok(alive(r.supervisorPid));
+  assert.equal(calls('run').length, 1);
+  assert.equal(calls('get').length, 0);
 });

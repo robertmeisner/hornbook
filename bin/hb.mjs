@@ -6,7 +6,7 @@ import os from 'node:os';
 import { parseArgs } from 'node:util';
 import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
-import { brief, briefText } from '../src/brief.mjs';
+import { brief, briefText, noHarnessProject, NO_HARNESS_LINE } from '../src/brief.mjs';
 import { cancelDetached, launchDetached } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { stepTable } from '../src/costs.mjs';
@@ -94,9 +94,12 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   const flag = process.argv.indexOf('--project');
   const projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
   if (flag > taskAt) process.argv.splice(flag, 2);
-  const drift = verify(projectDir).filter((p) => /\.harness\/(bin|rules)\//.test(p));
   const script = path.join(projectDir, '.harness/bin/task.mjs');
-  if (!exists(script)) { console.error('hb: this project has no backlog component; add it to harness.json and activate'); process.exit(1); }
+  if (!exists(script)) {
+    if (noHarnessProject(projectDir)) { console.error(NO_HARNESS_LINE); process.exit(1); }
+    console.error('hb: this project has no backlog component; add it to harness.json and activate'); process.exit(1);
+  }
+  const drift = verify(projectDir).filter((p) => /\.harness\/(bin|rules)\//.test(p));
   if (drift.length) { console.error(`hb: the task script differs from the active release:\n  ${drift.join('\n  ')}`); process.exit(1); }
   // HB_PROJECT pins the script to the project whose release was just verified.
   const res = spawnSync(process.execPath, [script, ...process.argv.slice(taskAt + 1)], { stdio: 'inherit', cwd: projectDir, env: { ...process.env, HB_PROJECT: projectDir }, windowsHide: true });

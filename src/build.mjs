@@ -632,6 +632,8 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
   else copyFile(path.join(builderRoot, 'docs/guide.md'), path.join(tmp, GUIDE_DIR, 'guide.md'));
   skills['hb-guide'] = { surfaces: agents, reuse: false };
 
+  if (manifest.taskRunLimit !== undefined) writeJson(path.join(tmp, 'task-run-limit.json'), manifest.taskRunLimit);
+
   const content = treeHash(tmp, walk(tmp).filter((f) => !f.startsWith(GUIDE_DIR)));
   writeJson(path.join(tmp, LOCK), lock);
   const costsFile = path.join(builderRoot, 'docs/costs.md');

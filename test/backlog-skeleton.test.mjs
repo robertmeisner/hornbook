@@ -51,6 +51,21 @@ describe('hb task new writes the full form', () => {
     };
   });
 
+  test('human role defaults apply to new tasks and explicit flags override them', () => {
+    const p = fixtures.tasks(0);
+    for (const [role, value] of Object.entries({ po: 'human:ann', owner: 'human:bob', coordinator: 'claude:c', implementer: 'pool:agents' })) {
+      task(p.project, ['role-default', role, value], { as: 'human:ann' });
+    }
+    const meta = parseTask(file(p, newTask(p, 'Defaults', ['--owner', 'human:override']))).meta;
+    assert.deepEqual([meta.po, meta.owner, meta.coordinator, meta.implementer], ['human:ann', 'human:override', 'claude:c', 'pool:agents']);
+    for (const args of [['po', ''], ['invalid', 'x'], ['po', 'a\nb'], ['po', 'x', '--clear']]) {
+      assert.equal(run(p.project, ['role-default', ...args], { as: 'human:ann' }).status, 1);
+    }
+    assert.equal(run(p.project, ['role-default', 'po', 'x'], { as: CO }).status, 1);
+    task(p.project, ['role-default', 'po', '--clear'], { as: 'human:ann' });
+    assert.equal(parseTask(file(p, newTask(p, 'Cleared'))).meta.po, '');
+  });
+
   test('the front matter keeps its keys in order, with status IDEA', () => {
     const { p, id } = form;
     const front = file(p, id).match(/^---\n([\s\S]*?)\n---\n/)[1];

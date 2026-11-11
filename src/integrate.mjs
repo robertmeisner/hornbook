@@ -411,8 +411,8 @@ export function runHostCheck(command, { cwd, project, run, env = process.env }) 
     status = 1;
   }
   const durationMs = Math.round(performance.now() - t);
-  let text = '';
-  try { text = fs.readFileSync(file, 'utf8'); } catch { /* the check wrote nothing */ }
+  let bytes;
+  try { bytes = fs.readFileSync(file); } catch (error) { holder.releaseSync(); throw error; }
   let loadAverage = null;
   let note = null;
   try {
@@ -424,7 +424,7 @@ export function runHostCheck(command, { cwd, project, run, env = process.env }) 
   fs.rmSync(handoff, { force: true });
   holder.releaseSync();
   if (note) console.error(`heavy checks: ${note}`);
-  return { exitCode: status, durationMs, loadAverage, outputSha256: sha256(text), output: text };
+  return { exitCode: status, durationMs, loadAverage, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes };
 }
 
 // The release's checks, run by the host in a fresh detached worktree at the candidate.
@@ -437,8 +437,15 @@ function hostChecks(project, at, candidate) {
   if (!added.ok) refuse('check-failed', `cannot check out the candidate: ${added.stderr.trim()}`, at);
   try {
     return Object.entries(j.checks).map(([name, command]) => {
-      const { exitCode, durationMs, loadAverage, outputSha256 } = runHostCheck(command, { cwd: wt, project, run: j.run });
-      return { name, command, exitCode, durationMs, loadAverage, outputSha256 };
+      const { exitCode, durationMs, loadAverage, outputSha256, outputBytes } = runHostCheck(command, { cwd: wt, project, run: j.run });
+      const folder = path.join(dir(project), 'host-checks', j.run);
+      fs.mkdirSync(folder, { recursive: true });
+      const id = randomBytes(16).toString('hex');
+      const output = `.harness/integration/host-checks/${j.run}/${id}.log`;
+      fs.writeFileSync(path.join(project, output), outputBytes, { flag: 'wx' });
+      const record = { name, command, candidate, exitCode, durationMs, loadAverage, outputSha256, output };
+      fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
+      return record;
     });
   } finally {
     git(project, 'worktree', 'remove', '--force', wt);

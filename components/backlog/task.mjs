@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
+import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
@@ -55,12 +55,25 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
     const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush'].includes(key)) { opts[key] = true; continue; }
+    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear'].includes(key)) { opts[key] = true; continue; }
     const value = argv[++i];
     if (value === undefined) throw new Error(`${a} needs a value`);
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
   }
   return opts;
+}
+
+const ROLE_DEFAULTS = ['po', 'owner', 'coordinator', 'implementer'];
+function roleDefaults(files) {
+  const text = files.get('config.yml') ?? '';
+  const match = text.match(/^role_defaults:\s*\n((?:[ \t]+[^\n]*\n?)*)/m);
+  if (!match) {
+    if (/^role_defaults:/m.test(text)) throw new Error('invalid role_defaults');
+    return {};
+  }
+  const defaults = parseYaml(match[1].split('\n').filter(Boolean).map((line) => line.replace(/^  /, '')).join('\n'));
+  if (Object.entries(defaults).some(([key, value]) => !ROLE_DEFAULTS.includes(key) || typeof value !== 'string' || !value.trim() || /[\r\n]/.test(value))) throw new Error('invalid role_defaults');
+  return defaults;
 }
 
 // --- model access ---
@@ -901,13 +914,28 @@ const commands = {
     print(opts, { ledger: tip(call.project), checkout }, `ledger ${tip(call.project)?.slice(0, 12)}; checkout ${checkout}`);
   },
 
+  'role-default'(opts) {
+    const actor = makeActor(opts, call.env);
+    if (actor.kind !== 'human' || !/^human:\S+$/.test(actor.id)) throw new Error('only a human may change role defaults');
+    if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'as', 'clear', 'json'].includes(key)) || opts.stage.length || opts.claim.length || opts.image.length || !ROLE_DEFAULTS.includes(opts._[0]) || (opts.clear ? opts._.length !== 1 : opts._.length !== 2 || !opts._[1].trim() || /[\r\n]/.test(opts._[1]))) throw new Error('usage: role-default <role> <value> | <role> --clear --as human:<name>');
+    const res = write(opts, actor, (model, files) => {
+      const defaults = roleDefaults(files);
+      if (opts.clear) delete defaults[opts._[0]]; else defaults[opts._[0]] = opts._[1];
+      let config = (files.get('config.yml') ?? '').replace(/^role_defaults:\s*\n(?:[ \t]+[^\n]*\n?)*/m, '');
+      if (Object.keys(defaults).length) config = config.replace(/\n?$/, '\n') + 'role_defaults:\n' + stringifyYaml(defaults).split('\n').map((line) => `  ${line}`).join('\n') + '\n';
+      return { message: `Role default ${opts._[0]}`, changes: [['config.yml', config]] };
+    });
+    print(opts, { ledger: res.commit }, `updated role default ${opts._[0]}`);
+  },
+
   new(opts) {
     if (opts.batch !== undefined) {
       if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'batch', 'as', 'json'].includes(key) || (['stage', 'claim', 'image'].includes(key) && opts[key].length)) || opts._.length || typeof opts.batch !== 'string') throw new Error('usage: new --batch FILE --as ACTOR --json');
       const entries = JSON.parse(fs.readFileSync(path.resolve(call.cwd, opts.batch), 'utf8'));
       if (!Array.isArray(entries) || !entries.length || entries.some((entry) => !entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some((key) => !['title', 'description'].includes(key)) || typeof entry.title !== 'string' || !entry.title.trim() || (entry.description !== undefined && typeof entry.description !== 'string'))) throw new Error('batch must be a nonempty array of titles and optional descriptions');
       const actor = makeActor(opts, call.env);
-      const res = write(opts, actor, (model) => {
+      const res = write(opts, actor, (model, files) => {
+        const defaults = roleDefaults(files);
         const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
         const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
         const first = Math.max(0, ...ids) + 1;
@@ -915,7 +943,7 @@ const commands = {
         const prefix = model.config.task_prefix ?? 'TASK';
         const result = entries.map((_, i) => `${prefix}-${first + i}`);
         const changes = entries.map((entry, i) => {
-          const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [], ordinal: ordinal + i, po: '', owner: '', coordinator: '', implementer: '', ...creationBranches(model), environment: '', paths: [], permissions: '' };
+          const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [], ordinal: ordinal + i, po: defaults.po ?? '', owner: defaults.owner ?? '', coordinator: defaults.coordinator ?? '', implementer: defaults.implementer ?? '', ...creationBranches(model), environment: '', paths: [], permissions: '' };
           return [`tasks/${taskFileName(meta.id, meta.title)}`, renderSkeleton(meta, entry.description)];
         });
         return { message: `New ${result.join(', ')}`, result, changes };
@@ -931,14 +959,15 @@ const commands = {
     }
     const description = opts.description === undefined ? undefined : String(opts.description);
     const actor = makeActor(opts, call.env);
-    const res = write(opts, actor, (model) => {
+    const res = write(opts, actor, (model, files) => {
+      const defaults = roleDefaults(files);
       const prefix = model.config.task_prefix ?? 'TASK';
       const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
       const n = Math.max(0, ...ids) + 1;
       const id = `${prefix}-${n}`;
       const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
       const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [],
-        ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: opts.po ?? '', owner: opts.owner ?? '', coordinator: opts.coordinator ?? '', implementer: opts.implementer ?? '', ...creationBranches(model, opts.sourceTask), environment: '', paths: [], permissions: '' };
+        ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: opts.po ?? defaults.po ?? '', owner: opts.owner ?? defaults.owner ?? '', coordinator: opts.coordinator ?? defaults.coordinator ?? '', implementer: opts.implementer ?? defaults.implementer ?? '', ...creationBranches(model, opts.sourceTask), environment: '', paths: [], permissions: '' };
       if (opts.priority !== undefined) meta.priority = opts.priority;
       return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
     });
@@ -1676,13 +1705,14 @@ const commands = {
       if (bound) {
         if (model.derived(id).condition === 'PAUSED') throw new Error(`${id} is paused; an owner decision counts only after the task is resumed`);
         if (t.version !== expected.version) throw new Error(`${id} is at version ${t.version}, not the expected ${expected.version}; read the current task and decide again`);
-        if (verify.file !== expected.verify) throw new Error(`the verify to accept is ${verify.file}, not the expected ${expected.verify}; read the current evidence and decide again`);
+        const matches = /^[0-9a-f]{40}$/.test(expected.verify) ? valid.filter((r) => r.type === 'verify' && r.integrated === expected.verify) : valid.filter((r) => r.type === 'verify' && r.file === expected.verify);
+        if (matches.length !== 1 || matches[0].file !== verify.file) throw new Error(`the verify to accept is ${verify.file}, not the expected ${expected.verify}; read the current evidence and decide again`);
         if (expected.integrated !== undefined && verify.integrated !== expected.integrated) throw new Error(`the integrated result is ${verify.integrated}, not the expected ${expected.integrated}; read the current evidence and decide again`);
         if (actor.id !== t.meta.owner && !delegated([...globals, ...valid], 'owner', actor, t)) throw new Error(`${actor.id} may not decide ${id}; only the owner (${t.meta.owner}) or a delegate it recorded may`);
         const scope = opts.scope ?? 'as reviewed';
         const residuals = opts.residuals ?? 'none';
         // A retry of the same decision after its own write finds it and writes nothing twice.
-        if (valid.some((r) => r.type === 'owner-decision' && r.outcome === 'accept' && r.actor.id === actor.id && r.verify === expected.verify
+        if (valid.some((r) => r.type === 'owner-decision' && r.outcome === 'accept' && r.actor.id === actor.id && r.verify === verify.file
           && r.taskVersion === expected.version && r.channel === opts.channel && (r.scope ?? 'as reviewed') === scope && (r.residuals ?? 'none') === residuals)) return null;
       }
       return { message: `Owner accepts ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, taskVersion: t.version, channel: opts.channel, scope: opts.scope ?? 'as reviewed', residuals: opts.residuals ?? 'none' }, actor, 'owner')] };
@@ -2298,7 +2328,8 @@ const HELP = `usage: task.mjs <command> [args]
   init [--prefix DH] [--adopt]         create or adopt the ledger and the backlog/ checkout
   new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?}
   new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
-                                       add a task, its roles set by those flags or left empty; commit your edit of backlog/tasks/<file>
+                                       add a task, its roles set by flags or project defaults; commit your edit of backlog/tasks/<file>
+  role-default <role> <value> | <role> --clear  set or clear a default as a human
   lesson <text> [--task ID] [--source-task ID] add a dated line to a task's Implementation Notes (version and stage stay),
                                        or, without --task, create an IDEA labelled improvement
   improvement --title T --body FILE --cause C [--run IDS] [--source-task ID] [--judge]
@@ -2335,7 +2366,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        inspect the reviewed diff, then attest its eligible contents and exact digest
   set parallel.max|parallel.exclusive|integration|fastLane <value>
                                        backlog-wide settings including integration in the ledger's hb.json (a person only)
-  accept <id> --channel C [--expect-version V --expect-verify FILE [--expect-integrated SHA]]
+  accept <id> --channel C [--expect-version V --expect-verify FILE|SHA [--expect-integrated SHA]]
+    --expect-verify takes the current receipt path or its full integrated commit; use the path if the commit is ambiguous.
                                        accept; the bound form refuses if the task, verify or integrated result moved
   reject <id> --to STAGE --reason R --channel C
   backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit

@@ -940,6 +940,28 @@ export function runChildEnv(env, origin, integration) {
 // launches in one millisecond from different processes still differ.
 export const branchName = (workflow, now = Date.now(), pid = process.pid) => `hb/${workflow}-${now}${pid}`;
 
+export function taskRunLimitCheck(config, list) {
+  if (config === undefined) return null;
+  if (!config || typeof config !== 'object' || Array.isArray(config) || !Number.isSafeInteger(config.limit) || config.limit <= 0 || !['warn', 'refuse'].includes(config.mode) || Object.keys(config).some((k) => !['limit', 'mode'].includes(k)))
+    throw new Error('harness.json: taskRunLimit requires a positive integer limit and mode warn or refuse');
+  let count;
+  try {
+    for (let limit = 1000; limit <= 100000; limit *= 10) {
+      const res = list(limit);
+      if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length) throw new Error('incomplete inventory');
+      if (res.runs.length === res.total) {
+        if (res.runs.some((r) => typeof r?.workflow_name !== 'string' || ![...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'].includes(r.status))) throw new Error('invalid inventory');
+        count = res.runs.filter((r) => r.workflow_name === 'harness-task' && ACTIVE.includes(r.status)).length;
+        break;
+      }
+      if (res.runs.length < limit) break;
+    }
+  } catch { /* unavailable inventory */ }
+  const diagnostic = count === undefined ? `task-run limit ${config.limit}: active count unknown (incomplete or unavailable Archon project inventory)` : count >= config.limit ? `task-run limit ${config.limit} reached: active count ${count}` : null;
+  if (diagnostic && config.mode === 'refuse') throw new Error(`hb: ${diagnostic}; nothing launched`);
+  return diagnostic && `hb: warning: ${diagnostic}`;
+}
+
 export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, queryTimeout = 60000 } = {}) {
   if (subject !== undefined && workflow !== ADJUDICATE) throw new Error(`--subject is only for ${ADJUDICATE}`);
   if (workflow === ADJUDICATE) {
@@ -971,6 +993,11 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   const bin = archonBin(project);
   for (const s of staleRuns(project, { timeout: queryTimeout, env: plain })) {
     console.error(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${s.id}`);
+  }
+  if (workflow === 'harness-task') {
+    const file = path.join(releasePath(project, activeRelease(project).id), 'task-run-limit.json');
+    const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)]));
+    if (warning) console.error(warning);
   }
   const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000']);
   const before = new Set(listing.runs.map((r) => r.id));
@@ -1833,7 +1860,14 @@ const sameBytes = (a, b) => exists(a) && exists(b) && fs.readFileSync(a).equals(
 // evidence; the caller applies a proposal only when the list is empty and nothing else is wrong.
 export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expected }) {
   const byId = new Map(nodes.map((n) => [n.nodeId, n]));
-  const output = (id) => String(byId.get(id)?.outputPreview ?? '');
+  // Archon 0.14 gives a failed exec node no outputPreview: its last output line is the tail of the node's error,
+  // "Bash node '<id>' failed [exit <n>]: <line>". Read without it, the limit message was never found and a groom that
+  // used every round lost its final proposal.
+  const output = (id) => {
+    const n = byId.get(id);
+    // An empty preview counts as none, so a failed node that carries only an error is still read.
+    return String(n?.outputPreview || String(n?.error ?? '').replace(/^Bash node '[\w-]+' failed \[exit \d+\]: /, ''));
+  };
   const message = output(cycle).match(new RegExp(`^${cycle} reached its limit of ([1-9]\\d*) rounds without settling$`, 'm'));
   if (byId.get(cycle)?.state !== 'failed' || !message) return null;
   const problems = [];

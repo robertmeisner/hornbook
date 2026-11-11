@@ -570,22 +570,19 @@ export function lastAttemptOf(project, runId) {
   return last;
 }
 
-// The continuation a run is currently in: the highest attempt whose latest journal line is not a failed or merely
-// starting launch. A legacy run has none and reports attempt zero.
-export function continuationOf(project, runId) {
-  const latest = new Map();
-  for (const row of journalLines(project)) {
-    if (row.run !== runId || !RECOVERY_MODES.includes(row.recovery) || !attemptNumber(row.attempt)) continue;
-    latest.set(attemptNumber(row.attempt), row);
+// The new run an adoption started from this source, or null. Only a started adoption counts: a failed adopt launch
+// started nothing, and a resume continues the same run id, so neither makes the source adopted. The supervisor's launch
+// line stands in when the confirmation was lost with its recovering process, because Archon already named the new run.
+function adoptionOf(project, runId) {
+  const rows = journalLines(project);
+  let adoptedAs = null;
+  let launched = null;
+  for (const row of rows) {
+    if (row.run === runId && row.recovery === 'adopt' && row.state === 'started' && row.continuedBy) adoptedAs = row.continuedBy;
+    if (row.run && row.deliveryLaunch?.continuation?.mode === 'adopt' && row.deliveryLaunch.continuation.sourceRun === runId) launched = row.run;
   }
-  for (const attempt of [...latest.keys()].sort((a, b) => b - a)) {
-    const row = latest.get(attempt);
-    if (row.state !== 'failed' && row.state !== 'starting') return row;
-  }
-  return null;
+  return adoptedAs ?? launched;
 }
-
-export const attemptOf = (project, runId) => attemptNumber(continuationOf(project, runId)?.attempt);
 
 // The latest attempt a run recorded, even when that attempt failed: a check after a failed continuation records the run
 // under that attempt, so a later success is a new receipt and the failed attempt keeps its own.
@@ -1293,6 +1290,12 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
         ? `run ${runId} is paused, not failed; finish or abandon the pause, then check it, or start over; --resume continues a failed run only`
         : `run ${runId} is ${detail.status}; --resume continues a failed run only; use --adopt for an ownerless terminal run, or start over`);
     }
+    // The adopted run is the continuation of this source's work; resuming the source beside it would run two Archon runs
+    // on one worktree, and its stale nodes would repeat work the adopted run already did.
+    const adoptedAs = adoptionOf(project, runId);
+    if (adoptedAs) {
+      throw recoveryRefused(`run ${runId} was already adopted as run ${adoptedAs}; an adopted source is not resumed; continue run ${adoptedAs} instead: hb run --check ${adoptedAs} --as ${actor}`);
+    }
   } else {
     if (!TERMINAL_RUN.includes(detail.status)) {
       throw recoveryRefused(`run ${runId} is still ${detail.status}; --adopt takes only a terminal, ownerless run; respond to or resume it, or abandon it first`);
@@ -1301,13 +1304,9 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
     if (detail.status === 'completed' && prior?.verdict === 'passed') {
       throw recoveryRefused(`run ${runId} completed and its recorded verdict passed; there is no stopped work to adopt; start a new run with hb run harness-task --task ${task} --as ${actor}`);
     }
-    // The supervisor's launch line for an adopted run is written as soon as Archon names it, so it also proves an adoption
-    // whose confirmation was lost with its recovering process.
-    const continuing = continuationOf(project, runId);
-    const launched = journalLines(project).find((r) => r?.run && r.deliveryLaunch?.continuation?.mode === 'adopt' && r.deliveryLaunch.continuation.sourceRun === runId);
-    if (continuing || launched) {
-      const as = continuing?.continuedBy ?? launched?.run;
-      throw recoveryRefused(`run ${runId} was already adopted${as ? ` as run ${as}` : ''}; check that run with: hb run --check ${as ?? '<run>'} --as ${actor}`);
+    const adoptedAs = adoptionOf(project, runId);
+    if (adoptedAs) {
+      throw recoveryRefused(`run ${runId} was already adopted as run ${adoptedAs}; a source is adopted once; continue run ${adoptedAs} instead: hb run --check ${adoptedAs} --as ${actor}`);
     }
   }
   const stopped = recordedStop(project, runId) ?? capStop(detail.nodes ?? []) ?? readJson(path.join(artifacts, 'run-record.json'), null)?.stopped ?? null;
@@ -1489,11 +1488,11 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
     if (close) return { result: await closeIntegrate(project, runId, actor) };
     if (ACTIVE.includes(detail.status)) return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null } };
     // An ownerless source run that a later run adopted is history: its continuation is checked, not recorded again.
-    const continuation = detail.workflow_name === 'harness-task' ? continuationOf(project, runId) : null;
-    if (continuation?.recovery === 'adopt' && continuation.continuedBy) {
-      return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'continued', continuedBy: continuation.continuedBy,
+    const continuedAs = detail.workflow_name === 'harness-task' ? adoptionOf(project, runId) : null;
+    if (continuedAs) {
+      return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'continued', continuedBy: continuedAs,
         problems: [], recorded: null,
-        message: `hb: run ${runId} was adopted by run ${continuation.continuedBy}; check that run with: hb run --check ${continuation.continuedBy} --as ${actor}` } };
+        message: `hb: run ${runId} was adopted by run ${continuedAs}; check that run with: hb run --check ${continuedAs} --as ${actor}` } };
     }
     if (detail.workflow_name === INTEGRATE) return { result: await finishIntegrate(project, runId, actor, { reconcile }) };
     // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.

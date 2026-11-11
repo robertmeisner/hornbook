@@ -77,7 +77,6 @@ const calls = (sub) => {
 // The attempt lifecycle lines of a run: starting/started/failed. A recovery also writes a launch line and a check a
 // verdict line, and neither is an attempt state, so they stay out of these counts.
 const attempts = (run) => journalLines(p).filter((r) => r.run === run && r.recovery && r.state);
-const proofOf = (run) => journalLines(p).find((r) => r.run === run && r.deliveryLaunch)?.deliveryLaunch;
 
 // Every test starts from an empty Archon state and run journal; the project, claim and release stay as they are.
 function fresh() {
@@ -171,8 +170,22 @@ describe('continuing a stopped task run', () => {
     const check = await checkRun(p, r.run, 'claude:coord');
     assert.deepEqual([check.verdict, check.continuedBy, check.recorded], ['continued', ADOPTED, null]);
     assert.match(check.message, new RegExp(`check that run with: hb run --check ${ADOPTED}`));
-    await assert.rejects(recover('adopt', r.run), new RegExp(`was already adopted as run ${ADOPTED}; check that run with: hb run --check ${ADOPTED}`));
+    await assert.rejects(recover('adopt', r.run), new RegExp(`was already adopted as run ${ADOPTED}; a source is adopted once; continue run ${ADOPTED} instead: hb run --check ${ADOPTED}`));
     assert.equal(attempts(r.run).length, 2, 'the refused second adoption wrote no attempt');
+  });
+
+  test('an adopted source is not resumed while the adopting run works in its worktree', async () => {
+    fresh();
+    const r = sourceRun();
+    const result = await recover('adopt', r.run);
+    assert.deepEqual([result.started.run, result.started.mode, state().runs.find((x) => x.id === ADOPTED).status], [ADOPTED, 'adopt', 'running']);
+    const journalBefore = fs.readFileSync(journalFile, 'utf8');
+    const stateBefore = state();
+    await assert.rejects(recover('resume', r.run), new RegExp(`was already adopted as run ${ADOPTED}; an adopted source is not resumed; continue run ${ADOPTED} instead: hb run --check ${ADOPTED}`));
+    assert.equal(fs.readFileSync(journalFile, 'utf8'), journalBefore, 'the refused resume wrote no attempt');
+    assert.deepEqual(state(), stateBefore, 'the refused resume started nothing in Archon');
+    assert.equal(calls('resume').length, 0, 'Archon resume was never launched');
+    assert.equal(fs.existsSync(path.join(r.wt, 'uncommitted.txt')), true);
   });
 });
 
@@ -278,6 +291,27 @@ describe('attempts, dedupe and the shared run lock', () => {
     assert.equal(again.recorded.unchanged, true, 'repeating the check records no second receipt');
     const after_ = task(p, ['history', '--task', 'DH-1', '--json']);
     assert.equal(after_.history.filter((h) => h.type === 'run').length, history.history.filter((h) => h.type === 'run').length);
+  });
+
+  test('a run whose resumed attempt stopped stays adoptable, and the adoption becomes its next attempt', async () => {
+    fresh();
+    const r = sourceRun();
+    const first = await recover('resume', r.run);
+    assert.deepEqual([first.started.attempt, first.started.status], [1, 'running']);
+    // The resumed attempt ends without a passing verdict and Archon reports the run failed again; its resume row stays a
+    // started continuation, which must not be mistaken for an adoption.
+    await within(() => fs.existsSync(path.join(STATE, 'resume.pid')), 'the resumed run pid record');
+    const pid = JSON.parse(fs.readFileSync(path.join(STATE, 'resume.pid'), 'utf8'));
+    await endRecordedPid(pid.pid, pid.startTime, { graceMs: 0 });
+    writeState(state().runs.map((x) => (x.id === r.run ? { ...x, status: 'failed', completed_at: '2026-11-10T03:00:00.000Z' } : x)));
+    flag('adopt.completes');
+    const adopted = await recover('adopt', r.run);
+    assert.deepEqual([adopted.started.run, adopted.started.mode, adopted.started.attempt], [ADOPTED, 'adopt', 2]);
+    assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'started'], [2, 'starting'], [2, 'started']]);
+    assert.equal(attempts(r.run).at(-1).continuedBy, ADOPTED);
+    assert.equal(fs.existsSync(path.join(r.wt, 'uncommitted.txt')), true, 'the adoption kept the worktree and its uncommitted file');
+    const check = await checkRun(p, r.run, 'claude:coord');
+    assert.deepEqual([check.verdict, check.continuedBy, check.recorded], ['continued', ADOPTED, null]);
   });
 
   test('a check racing a failing recovery waits for the lock and records the failed attempt once', async () => {

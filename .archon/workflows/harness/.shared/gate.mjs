@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { acquireHeavyCheck, loadAverage, processIdentity } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 
 const SHARED = '.archon/workflows/harness/.shared';
@@ -83,6 +84,8 @@ let runningGrace = {};
 const JEV_GRACE = { graceMs: 1000 };
 let stopped = null;
 let baselineWorktree = null;
+// The heavy-check slot this gate holds for the check now running (DH-636); stopGate releases or keeps it.
+let heavySlot = null;
 // setTimeout fires at once for a delay above this, so a longer limit is re-armed until its deadline (DH-166).
 const TIMER_MAX = 2 ** 31 - 1;
 const exited = (c) => c.exitCode !== null || c.signalCode !== null;
@@ -118,11 +121,11 @@ const drained = (streams, ms) => new Promise((resolve) => {
 
 // A check has a small owner outside the gate's process group. If the gate is killed, its IPC channel closes and this
 // owner still ends the check's group. It owns only the group it started; separately escaped descendants are not proven.
+// The owner waits for the gate's start message, so the gate can record the owner in the heavy-check slot before any
+// check runs; a gate that dies first leaves no check tree behind (DH-636).
 async function superviseCheck(command) {
-  const child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], {
-    shell: !Array.isArray(command), stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
-  });
-  // This process remains the session and group leader until it kills its group. Its live PID prevents group reuse.
+  let child = null;
+  let started = false;
   let finishing = false;
   const finish = (code) => {
     if (finishing) return;
@@ -135,11 +138,20 @@ async function superviseCheck(command) {
       try { process.send({ status: code ?? 1 }, stop); } catch { stop(); }
     } else stop();
   };
+  const begin = () => {
+    if (started || finishing) return;
+    started = true;
+    child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], {
+      shell: !Array.isArray(command), stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
+    });
+    child.on('error', () => finish(1));
+    child.on('exit', (code) => finish(code));
+  };
   process.on('disconnect', () => finish(1));
   for (const signal of STOP_SIGNALS) process.on(signal, () => finish(128 + os.constants.signals[signal]));
-  child.on('error', () => finish(1));
-  child.on('exit', (code) => finish(code));
-  if (!process.connected) finish(1);
+  process.on('message', (message) => { if (message?.start === true) begin(); });
+  if (!process.connected) return finish(1);
+  try { process.send({ ready: true, pid: process.pid }); } catch { finish(1); }
 }
 
 // Runs one check, with its limit in seconds. At the limit a check whose own process is still running is ended with its
@@ -206,7 +218,17 @@ function runCheck(name, command, env, seconds, options = {}) {
     cancelReady = whenReady(readyFile, () => { if (ended) return; deadline = performance.now() + seconds * 1000; arm(); });
     child.on('error', (e) => settle(null, e));
     let supervisorStatus = null;
-    if (process.platform === 'linux') child.on('message', (message) => { if (Number.isInteger(message?.status)) supervisorStatus = message.status; });
+    let supervisorRecorded = false;
+    if (process.platform === 'linux') child.on('message', (message) => {
+      if (Number.isInteger(message?.status)) { supervisorStatus = message.status; return; }
+      if (message?.ready !== true || supervisorRecorded || ended) return;
+      supervisorRecorded = true;
+      // The slot names the supervisor before the check starts, so a killed gate leaves a tree that can be found.
+      const supervisor = processIdentity(message.pid) ?? (Number.isInteger(message.pid) && message.pid > 0 ? { pid: message.pid, start: null } : null);
+      if (supervisor && options.slot?.supervise) options.slot.supervise(supervisor);
+      if (stopped) return;
+      try { child.send({ start: true }); } catch { /* the supervisor is gone; its exit settles the result */ }
+    });
     child.on('exit', (code) => settle(process.platform === 'linux' ? supervisorStatus : code));
   });
 }
@@ -215,13 +237,15 @@ function runCheck(name, command, env, seconds, options = {}) {
 function stopGate(signal) {
   if (stopped) return;
   stopped = signal;
-  (runningEnd ? runningEnd() : running ? endTree(running, runningGrace).then(() => true) : Promise.resolve(true)).then((confirmed) => {
+  (runningEnd ? runningEnd() : running ? endTree(running, runningGrace).then(() => true) : Promise.resolve(true)).then(async (confirmed) => {
     if (!confirmed) { console.error('check supervisor did not exit; process cleanup unconfirmed'); process.exit(1); }
     if (baselineWorktree) {
       const removed = git('worktree', 'remove', '--force', baselineWorktree.worktree);
       if (removed.status === 0) fs.rmSync(baselineWorktree.temp, { recursive: true, force: true });
       else console.error(`cannot remove baseline worktree ${baselineWorktree.worktree}`);
     }
+    // The check tree has been ended; the slot is released only once that is confirmed, and otherwise kept.
+    try { if (heavySlot) await heavySlot.release(); } catch (e) { console.error(`heavy checks: slot ${heavySlot?.slot ?? '?'} could not be released: ${e.message}`); }
     process.exit(128 + os.constants.signals[signal]);
   });
 }
@@ -231,6 +255,20 @@ function stoppable() {
   const hooks = Object.fromEntries(STOP_SIGNALS.map((s) => [s, () => stopGate(s)]));
   for (const [s, h] of Object.entries(hooks)) process.on(s, h);
   return () => { for (const [s, h] of Object.entries(hooks)) process.off(s, h); };
+}
+
+// Admits one full-tier check to the machine-wide heavy-check limit (DH-636). The wait happens before runCheck, so it is
+// outside the check's own time limit; the holder releases the slot once the supervised tree is confirmed stopped.
+async function admitHeavyCheck(root) {
+  const holder = await acquireHeavyCheck({ project: process.cwd(), run: process.env.WORKFLOW_ID || path.basename(path.resolve(root)), env: process.env });
+  heavySlot = holder;
+  return holder;
+}
+
+async function releaseHeavyCheck(holder) {
+  const released = await holder.release();
+  if (heavySlot === holder) heavySlot = null;
+  return released;
 }
 
 // The limit of each check in seconds (DH-166): check-limit.json, which build writes from checkLimitSeconds, or else the
@@ -348,10 +386,15 @@ async function groomBaseline(outDir) {
         const available = !executable || (executable.includes('/') || executable.includes('\\')
           ? executableFile(path.resolve(worktree, executable))
           : (process.env.PATH ?? '').split(path.delimiter).some((p) => executableFile(path.resolve(worktree, p, executable))));
-        const check = available ? await runCheck(`groom-${log}`, command, process.env, seconds, { cwd: worktree }) : { status: null, timedOut: false, stdout: '', stderr: `cannot start ${executable}` };
+        const slot = available ? await admitHeavyCheck(root) : null;
+        const load = slot ? loadAverage() : null;
+        const t = performance.now();
+        const check = available ? await runCheck(`groom-${log}`, command, process.env, seconds, { cwd: worktree, slot }) : { status: null, timedOut: false, stdout: '', stderr: `cannot start ${executable}` };
+        const durationMs = Math.round(performance.now() - t);
+        if (slot) await releaseHeavyCheck(slot);
         if (check.status === 126 || check.status === 127) check.status = null;
         fs.writeFileSync(path.join(dir, log), `${check.stdout}${check.stderr}`);
-        result.checks.push({ name, exitCode: check.status, timedOut: check.timedOut, log, sha256: hash(path.join(dir, log)) });
+        result.checks.push({ name, exitCode: check.status, timedOut: check.timedOut, log, sha256: hash(path.join(dir, log)), ...(available && { durationMs, loadAverage: load }) });
       }
     } catch (e) { result.error = e.message; }
     finally {
@@ -421,9 +464,14 @@ async function baselineEvidence(root, tiers, release, seconds, env) {
       const stem = sha256(name).slice(0, 16);
       const results = path.join(dir, `${stem}.json`), log = path.join(dir, `${stem}.log`);
       fs.rmSync(results, { force: true });
-      const res = await runCheck(`baseline-${stem}`, command, { ...env, HB_TEST_RESULTS: results }, seconds, { cwd: worktree });
+      const slot = await admitHeavyCheck(root);
+      const load = loadAverage();
+      const t = performance.now();
+      const res = await runCheck(`baseline-${stem}`, command, { ...env, HB_TEST_RESULTS: results }, seconds, { cwd: worktree, slot });
+      const durationMs = Math.round(performance.now() - t);
+      await releaseHeavyCheck(slot);
       fs.writeFileSync(log, `${res.stdout}${res.stderr}`);
-      record.checks.push({ name, exitCode: res.status, timedOut: res.timedOut, results, log });
+      record.checks.push({ name, exitCode: res.status, timedOut: res.timedOut, results, log, durationMs, loadAverage: load });
     }
     record.complete = record.checks.every((x) => !x.timedOut && x.exitCode !== null && testResults(x.results));
     record.reason = record.complete && record.checks.every((x) => x.exitCode === 0) ? null : 'baseline suite failed or evidence unavailable';
@@ -540,12 +588,17 @@ async function checks(outDir, step = null, flag) {
   const stopHandlers = stoppable();
   if (baseline?.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
   for (const [name, command] of list) {
+    // Full-tier checks share the machine-wide heavy-check limit; a quick-tier implement check does not (DH-636).
+    const heavy = !tiers || step !== 'implement';
+    const slot = heavy ? await admitHeavyCheck(root) : null;
+    const load = heavy ? loadAverage() : null;
     const t = performance.now();
     const testFile = tiers && step !== 'implement' ? path.resolve(outDir, `test-results-${sha256(name).slice(0, 16)}.json`) : null;
     if (testFile) fs.rmSync(testFile, { force: true });
-    const res = await runCheck(name, command, testFile ? { ...env, HB_TEST_RESULTS: testFile } : env, seconds);
+    const res = await runCheck(name, command, testFile ? { ...env, HB_TEST_RESULTS: testFile } : env, seconds, { slot });
     if (stopped) return;
     const durationMs = Math.round(performance.now() - t);
+    if (slot) await releaseHeavyCheck(slot);
     const baseLog = path.join(outDir, `check-${name}.log`);
     const text = `${res.stdout ?? ''}${res.stderr ?? ''}`;
     // Never replace earlier output, including a directory occupying the original log path.
@@ -563,7 +616,7 @@ async function checks(outDir, step = null, flag) {
     const slowFiles = on(budget.fileSeconds) ? Object.entries(fileMs).filter(([, ms]) => ms > budget.fileSeconds * 1000).sort((a, b) => b[1] - a[1]).map(([file, ms]) => ({ file, ms })) : [];
     let detail = null;
     try { if (res.status !== 0) detail = failureDetail(text, env); } catch { /* reporting must not affect the check */ }
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, execution, durationMs, ...(detail && { failureDetail: detail }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, execution, durationMs, ...(heavy && { loadAverage: load }), ...(detail && { failureDetail: detail }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
     if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
@@ -1464,9 +1517,36 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   const rule = decisions.length ? 'coordinator-owned work stops retries' : fastFailure ? `fast lane check failed; use hb task fast-lane ${fastFailure.id} --full --as <coordinator-or-po>, then hb deliver ${fastFailure.id} for full route repair, independent review and fresh checks` : '';
   const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length && !rule;
-  writeJson(saved, { ok, blocked: !!rule, message, count: items.length, checks: checksState });
+  const result = { ok, blocked: !!rule, message, count: items.length, checks: checksState };
+  writeJson(saved, result);
+  const run = process.env.WORKFLOW_ID;
+  let evaluation;
+  let provenance;
+  try { provenance = readJson(path.join(outDir, 'provenance.json')); } catch { /* no run identity */ }
+  if (run && provenance?.run === run && provenance.workflow === 'harness-task') {
+    const sequence = path.join(outDir, 'implement-attempts.jsonl');
+    let n = null;
+    try {
+      if (!/^[A-Za-z0-9-]+$/.test(run) || !process.env.LOG_DIR) throw new Error('missing run transcript');
+      const text = fs.readFileSync(path.join(process.env.LOG_DIR, `${run}.jsonl`), 'utf8');
+      if (!text.endsWith('\n')) throw new Error('incomplete run transcript');
+      const history = text.trim().split('\n').map(JSON.parse).filter((e) => /^implement-iteration-/.test(e.step ?? '')
+        && (e.type === 'node_complete' || (e.type === 'exec_output' && e.content === '<until_bash>')));
+      if (history.length % 2 || !history.every((e, i) => e.workflow_id === run && e.step === `implement-iteration-${Math.floor(i / 2) + 1}`
+        && (i % 2 ? e.type === 'node_complete' && e.content === 'implement' : e.type === 'exec_output' && e.exit_code === 1))) throw new Error('incomplete iteration history');
+      n = history.length / 2 + 1;
+    } catch { /* a missing or incomplete transcript cannot establish an attempt identity */ }
+    evaluation = randomUUID();
+    fs.appendFileSync(sequence, `${JSON.stringify({ run, n, id: evaluation, valid: !error, status, result })}\n`);
+  }
   if (rule) return console.log(message);
-  if (!ok) die(message);
+  if (!ok) {
+    if (evaluation && !error && !status.complete) {
+      console.error(`GATE FAILED: ${message}\nimplement-evaluation: ${evaluation}`);
+      process.exit(1);
+    }
+    die(message);
+  }
 }
 
 const [cmd, ...args] = process.argv.slice(2);

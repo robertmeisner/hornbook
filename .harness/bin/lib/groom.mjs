@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { NORMATIVE_SECTIONS, SECTIONS, openQuestions, taskSize } from './format.mjs';
-import { STAGE, activeClaim, countedReceipts, lastActivity } from './state.mjs';
+import { STAGE, activeClaim, countedReceipts, lastActivity, versionContinues } from './state.mjs';
 
 const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']);
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
@@ -78,7 +78,7 @@ export const BUILTIN = [
   { id: 'ready-invalidated', leafOnly: true, check: (t, b) => {
     const { valid } = countedReceipts(b, t.id);
     const approved = valid.filter((r) => r.type === 'po-decision' && r.outcome === 'approve').at(-1);
-    return approved && approved.taskVersion !== t.version ? ['changed since the PO approved it'] : [];
+    return approved && !versionContinues(b, t.id, approved.taskVersion, t.version) ? ['changed since the PO approved it'] : [];
   } },
   { id: 'status-drift', check: (t, b) => {
     const d = b.derived(t.id);

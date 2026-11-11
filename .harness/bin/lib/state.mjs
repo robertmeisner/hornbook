@@ -1,5 +1,5 @@
 // Backlog model, receipt validation and derived state. Gates read only the model and the git objects receipts name.
-import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, normativeValues, openQuestions, parseTask, parseYaml, sha256, taskVersion } from './format.mjs';
+import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, sha256, taskVersion } from './format.mjs';
 import { isId } from './cache.mjs';
 import { git } from './ledger.mjs';
 import { fastLaneDiff, fastLaneSettings } from './fast-lane.mjs';
@@ -9,7 +9,7 @@ const TYPE_STAGE = {
   draft: 'REFINING', grill: 'REFINING', 'po-decision': 'READY', claim: 'IMPLEMENTING', heartbeat: 'IMPLEMENTING', run: 'IMPLEMENTING',
   review: 'REVIEW', verify: 'VERIFY', 'owner-decision': 'ACCEPTANCE',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change']);
 export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL]);
 const MATERIAL = new Set(['blocker', 'should']);
 export const DISPOSITIONS = ['accepted', 'rejected', 'deferred'];
@@ -26,6 +26,7 @@ const REQUIRED = {
   'owner-decision': ['outcome', 'channel'], 'scope-change': ['reason'], checkpoint: ['condition', 'reason'], resume: ['channel'],
   release: ['reason'], delegation: ['role', 'delegate', 'scope', 'channel'], 'dependency-override': ['dependency', 'reason'],
   migrated: ['legacyStage', 'history'], 'fast-lane': ['taskVersion', 'attestation'], 'fast-lane-diff': ['taskVersion', 'selection', 'base', 'head', 'digest', 'attestation'],
+  'path-change': ['from', 'to', 'paths', 'attestation'],
 };
 
 export function validateReceipt(r) {
@@ -38,6 +39,12 @@ export function validateReceipt(r) {
   if (r.type === 'recheck' && r.subject === 'task' && !r.taskVersion) problems.push('missing taskVersion');
   if (r.type === 'recheck' && r.subject === 'code' && !r.head) problems.push('missing head');
   if (r.type === 'fast-lane-diff' && (r.attestation !== 'eligible' || !/^[0-9a-f]{64}$/.test(r.digest ?? ''))) problems.push('invalid diff attestation');
+  if (r.type === 'path-change') {
+    if (!/^[0-9a-f]{64}$/.test(r.from ?? '') || !/^[0-9a-f]{64}$/.test(r.to ?? '')) problems.push('from and to must be full task versions');
+    if (r.attestation !== 'paths-only') problems.push('invalid path-change attestation');
+    if (!Array.isArray(r.paths) || !r.paths.length || r.paths.some((p) => typeof p !== 'string' || !p.trim())) problems.push('paths must be a nonempty list of paths');
+    else if (r.from === r.to) problems.push('from and to must differ');
+  }
   if (r.type === 'fast-lane' && !['observable', 'full'].includes(r.attestation)) problems.push('fast lane requires observability attestation');
   if (r.type === 'po-decision' && !['approve', 'decline'].includes(r.outcome)) problems.push('outcome must be approve or decline');
   if (r.type === 'owner-decision' && !['accept', 'reject'].includes(r.outcome)) problems.push('outcome must be accept or reject');
@@ -66,13 +73,20 @@ export function buildModel(files, order) {
   const errors = [];
   const taskErrors = [];
   const versions = new Set();
+  // Snapshot text, kept by version and parsed only when a path-change receipt needs values for a version no task file
+  // holds any more. A large ledger reads with the same cost as before.
+  const versionRaw = new Map();
   let config = {}, hb = {};
   let seq = order.size;
   for (const [name, text] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) {
     try {
       if (name === 'config.yml') config = parseYaml(text.replace(/\r\n/g, '\n'));
       else if (name === 'hb.json') hb = JSON.parse(text);
-      else if (/^versions\/[0-9a-f]{64}\.json$/.test(name)) versions.add(name.slice(9, -5));
+      else if (/^versions\/[0-9a-f]{64}\.json$/.test(name)) {
+        const version = name.slice(9, -5);
+        versions.add(version);
+        versionRaw.set(version, text);
+      }
       else if (/^tasks\/[^/]+\.md$/.test(name)) {
         const task = parseTask(text);
         const id = task.meta.id;
@@ -96,7 +110,7 @@ export function buildModel(files, order) {
     }
   }
   for (const list of receipts.values()) list.sort((a, b) => a.order - b.order);
-  return { tasks, receipts, errors, taskErrors, versions, config, hb, ...linkTasks(tasks) };
+  return { tasks, receipts, errors, taskErrors, versions, versionRaw, config, hb, ...linkTasks(tasks) };
 }
 
 // Parent links from `parent_task_id`. A link to a missing task, a link on a parent loop and a link into one are dropped,
@@ -204,10 +218,12 @@ export const delegated = (delegations, role, actor, task) => delegations.some((r
 // Receipts that count, in ledger order. Invalid, unauthorised and paused-period receipts are ignored and reported.
 // `globals` holds ledger-wide receipts such as delegations with scope "*". `finished(release)` says whether a release
 // ended finished work; such a release only ends the claim and keeps everything recorded before it.
+// `rejection` is the latest authorized rejection no later acceptance has cleared: its receipt, return stage and reason.
 export function validReceipts(list, task, globals = [], { finished = () => false } = {}) {
   let valid = [];
   let legacy = null;
   let paused = false;
+  let rejection = null;
   const ignored = [];
   const meta = task?.meta ?? {};
   const delegations = () => [...globals, ...valid].filter((r) => r.type === 'delegation');
@@ -228,9 +244,18 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     if (r.type === 'fast-lane' && r.attestation === 'full') {
       valid = invalidate(valid, 'READY'); drop('READY');
     }
+    // A path correction is a decision about approved scope, so only the coordinator or PO (or a delegate) may make it.
+    if (r.type === 'path-change' && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
     if (r.type === 'owner-decision' && r.outcome === 'reject') {
       if (!holds('owner', r)) { skip(r, `${r.actor.id} is not the owner or a delegate`); continue; }
+      // A rejection outlives the later scope changes and releases that empty `valid`, until an acceptance clears it.
+      rejection = { receipt: r.file, returnTo: r.returnTo, reason: r.reason || null };
       valid = invalidate(valid, r.returnTo); drop(r.returnTo);
+    } else if (r.type === 'owner-decision' && r.outcome === 'accept') {
+      // Only an owner's or delegate's acceptance of the verify counting at that moment clears it; a stale or
+      // unauthorized acceptance leaves the rejection standing.
+      const verify = valid.filter((x) => x.type === 'verify').at(-1);
+      if (rejection && r.verify === verify?.file && holds('owner', r)) rejection = null;
     } else if (r.type === 'scope-change') {
       if (!holds('po', r)) { skip(r, `${r.actor.id} is not the PO or a delegate`); continue; }
       valid = invalidate(valid, 'READY', { regrill: r.regrill }); drop('READY');
@@ -246,7 +271,7 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     if (r.type === 'migrated') legacy = r;
     valid.push(r);
   }
-  return { valid, legacy, ignored, paused };
+  return { valid, legacy, ignored, paused, rejection };
 }
 
 // A release is finished when the task, derived from the ledger facts recorded before it, is at VERIFY or later.
@@ -267,6 +292,85 @@ function classifyRelease(model, id, release) {
 export function countedReceipts(model, id) {
   const res = validReceipts(model.receipts.get(id) ?? [], model.tasks.get(id), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r) });
   return { ...res, finished: new Set(res.valid.filter((r) => r.finished).map((r) => r.file)) };
+}
+
+// --- path-only version continuity ---
+
+// A version snapshot as the ledger holds it: { present, values }. Values count only when the file names its version and
+// hashes to it, so a truncated or hand-edited snapshot cannot bridge a path change.
+export function versionSnapshot(model, version) {
+  const text = model.versionRaw?.get(version);
+  if (text === undefined) return { present: false, values: null };
+  try {
+    const data = JSON.parse(text);
+    if (data?.version === version && data.values && sha256(canonical(data.values)) === version) return { present: true, values: data.values };
+  } catch {}
+  return { present: true, values: null };
+}
+
+// Verified snapshot values, parsed once per model. Null when the ledger has no usable snapshot for the version.
+export function versionValues(model, version) {
+  const cache = (model.versionValues ??= new Map());
+  if (cache.has(version)) return cache.get(version);
+  const { values } = versionSnapshot(model, version);
+  cache.set(version, values);
+  return values;
+}
+
+// The normative values of one version as the gates read them. The task file is the authority for its own version, which
+// is also the version a write is creating before its snapshot has joined the change set.
+const valuesFor = (model, task, version) => (task && version === task.version ? normativeValues(task) : versionValues(model, version));
+
+const sameButPaths = (a, b) => {
+  if (!a || !b) return false;
+  const keys = Object.keys(a).sort();
+  if (keys.join('\0') !== Object.keys(b).sort().join('\0')) return false;
+  return keys.every((k) => k === 'paths' || canonical(a[k]) === canonical(b[k]));
+};
+
+// A path-change receipt bridges its two versions only when both values are known and differ in nothing but the paths,
+// which the receipt repeats exactly: a receipt that merely claims "paths-only" does not count.
+export function pathChangeHolds(model, task, r) {
+  if (r.type !== 'path-change' || r.attestation !== 'paths-only') return false;
+  const before = valuesFor(model, task, r.from);
+  const after = valuesFor(model, task, r.to);
+  if (!sameButPaths(before, after)) return false;
+  return canonical(after.paths) === canonical((r.paths ?? []).map((p) => String(p).trim()));
+}
+
+// The versions a counted chain of held path changes reaches from `from`, that version included. Direction follows the
+// receipts, so evidence about a newer version is not evidence about an older one.
+function pathReachable(model, task, valid, from) {
+  const seen = new Set([from]);
+  const queue = [from];
+  const edges = valid.filter((r) => pathChangeHolds(model, task, r));
+  while (queue.length) {
+    const at = queue.shift();
+    for (const r of edges) if (r.from === at && !seen.has(r.to)) { seen.add(r.to); queue.push(r.to); }
+  }
+  return seen;
+}
+
+// Versions joined to `version` by held path changes in either direction: the versions of one drafting history, whose
+// drafters a recheck must therefore be independent of.
+function pathConnected(model, task, valid, version) {
+  const seen = new Set([version]);
+  const queue = [version];
+  const edges = valid.filter((r) => pathChangeHolds(model, task, r));
+  while (queue.length) {
+    const at = queue.shift();
+    for (const r of edges) for (const next of [r.from, r.to]) if ((r.from === at || r.to === at) && !seen.has(next)) { seen.add(next); queue.push(next); }
+  }
+  return seen;
+}
+
+// Whether `to`, the task's version by default, holds the same normative content as `from` apart from paths, across
+// counted path-change receipts.
+export function versionContinues(model, id, from, to = model.tasks.get(id)?.version) {
+  const task = model.tasks.get(id);
+  if (!task || !from || !to) return false;
+  if (from === to) return true;
+  return pathReachable(model, task, countedReceipts(model, id).valid, from).has(to);
 }
 
 // Open material findings as selection entries. The last disposition of a finding wins; deferred never resolves it.
@@ -344,7 +448,10 @@ export function asker(repo, store = memoryStore()) {
   };
 }
 
-// The first claim since the last release wins; a later claim by another actor is superseded.
+// The first claim since the last release wins; a later claim by another actor is superseded. The holder's own later
+// claim renews it: made after a new task version was approved, it is the claim that counts for that version. The holder
+// stays as first recorded, so the session guard names the same session. The batch baseline stays the first claim's, and
+// `hb task claim` gives a renewing claim the same baseline.
 // A finished release ends the claim but keeps it as `released`, which only the IMPLEMENTING gate reads.
 export function activeClaim(valid, legacy) {
   let claim = null;
@@ -356,9 +463,10 @@ export function activeClaim(valid, legacy) {
     if (r.type !== 'claim') continue;
     if (!claim) { claim = r; released = null; }
     else if (r.actor.id !== claim.actor.id) superseded.push(r.file);
+    else claim = { ...r, actor: claim.actor };
   }
   if (!claim && legacy?.claim && STAGE[legacy.legacyStage] >= STAGE.IMPLEMENTING) {
-    const old = { ...legacy.claim, type: 'claim', actor: { id: legacy.claim.implementer }, file: legacy.file, order: legacy.order, at: legacy.at, legacy: true };
+    const old = { ...legacy.claim, type: 'claim', actor: { id: legacy.claim.implementer }, file: legacy.file, order: legacy.order, at: legacy.at, taskVersion: legacy.taskVersion, legacy: true };
     if (!lastRelease || lastRelease.order < legacy.order) claim = old;
     else if (lastRelease.finished) released ??= old;
   }
@@ -416,10 +524,10 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A parent's stage is its earliest child's; its own dependencies and receipts do not move it.
   if (kids) {
     const children = kids.map((c) => ({ id: c, stage: deriveTask(model, c, { repo, memo, stack, ledgerOnly }).stage }));
-    const { ignored, paused } = countedReceipts(model, id);
+    const { ignored, paused, rejection } = countedReceipts(model, id);
     const stage = children.reduce((s, c) => (STAGE[c.stage] < STAGE[s] ? c.stage : s), 'DONE');
     const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: task.version, gates: [], claim: null, released: null, superseded: [], ignored,
-      batchBaseline: null, reviewedHead: null, inputs: {}, open: { task: [], code: [] }, parent, children };
+      batchBaseline: null, reviewedHead: null, inputs: {}, open: { task: [], code: [] }, parent, children, ...(rejection && { rejection }) };
     stack.delete(id);
     memo.set(id, result);
     return result;
@@ -427,10 +535,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const ask = () => (model.ask ??= asker(repo));
   const list = model.receipts.get(id) ?? [];
   const globals = model.receipts.get('*') ?? [];
-  const { valid, legacy, ignored, paused } = countedReceipts(model, id);
+  const { valid, legacy, ignored, paused, rejection } = countedReceipts(model, id);
   const delegations = [...globals, ...valid].filter((r) => r.type === 'delegation');
   const V = task.version;
-  const legacyAt = (stage) => legacy && STAGE[legacy.legacyStage] >= STAGE[stage] && (!legacy.taskVersion || legacy.taskVersion === V);
   const gates = [];
   const inputs = {};
   const open = { task: [], code: [] };
@@ -438,20 +545,44 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const of = (type, pred = () => true) => valid.filter((r) => r.type === type && pred(r));
   const last = (arr) => arr[arr.length - 1];
 
-  const selected = last(of('fast-lane', (r) => r.taskVersion === V));
+  // The versions counted path changes bridge, in either direction, and the ones `ver` reaches forward. A path correction
+  // keeps the content of the approved task, so evidence about a bridged version still counts for the current one.
+  const pathEdges = valid.filter((r) => pathChangeHolds(model, task, r));
+  const classes = new Map();
+  const linked = (a, b) => {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    if (!classes.has(a)) classes.set(a, pathConnected(model, task, valid, a));
+    return classes.get(a).has(b);
+  };
+  const reaches = (ver) => {
+    if (!ver) return false;
+    const seen = new Set([ver]);
+    const queue = [ver];
+    while (queue.length) {
+      const at = queue.shift();
+      for (const r of pathEdges) if (r.from === at && !seen.has(r.to)) { seen.add(r.to); queue.push(r.to); }
+    }
+    return seen.has(V);
+  };
+
+  // A migrated stage belongs to the version the migration imported, and a fast-lane selection to the version it
+  // inspected; both must keep counting across a verified path-only chain, as the READY approval and the claim do.
+  const legacyAt = (stage) => legacy && STAGE[legacy.legacyStage] >= STAGE[stage] && (!legacy.taskVersion || reaches(legacy.taskVersion));
+  const selected = last(of('fast-lane', (r) => reaches(r.taskVersion)));
   const fastSelected = selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled;
 
   // READY
   const drafts = of('draft');
-  // A version's drafters are those whose draft receipts wrote it, and a migration's actor for a version imported
-  // without one, so a migrated task can still be reviewed by someone else.
-  const draftActors = (ver) => [...drafts, ...of('migrated')].filter((d) => d.taskVersion === ver).map((d) => d.actor);
+  // A version's drafters are those whose draft receipts wrote it or a version a path-only chain joins to it, and a
+  // migration's actor for a version imported without one, so a migrated task can still be reviewed by someone else.
+  const draftActors = (ver) => [...drafts, ...of('migrated')].filter((d) => d.taskVersion === ver || linked(d.taskVersion, ver)).map((d) => d.actor);
   // A review by a drafter of the version it covers does not count.
   const independent = (r, ver) => draftActors(ver).length > 0 && draftActors(ver).every((a) => a.id !== r.actor.id && (a.session === 'unknown' || a.session !== r.actor.session));
   const taskAdjudications = of('adjudication', (r) => r.subject === 'task');
-  // A counted task recheck of the current version is evidence about it, as a Grill is: its open material findings
-  // withdraw READY, and an admission recorded before them stops counting until they are adjudicated.
-  const versionRechecks = of('recheck', (r) => r.subject === 'task' && r.taskVersion === V).filter((r) => independent(r, V));
+  // A counted task recheck of the current version, or of a version a path-only chain reaches it from, is evidence about
+  // it, as a Grill is: its open material findings withdraw READY, and an admission recorded before them stops counting.
+  const versionRechecks = of('recheck', (r) => r.subject === 'task' && reaches(r.taskVersion)).filter((r) => independent(r, V));
   const recheckOpen = materialUnresolved(versionRechecks, taskAdjudications);
   let ok;
   if (legacyAt('READY') && !recheckOpen.length) ok = gate('READY', [], { legacy: true });
@@ -468,7 +599,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     if (fastSelected) {
       open.task = recheckOpen;
       if (recheckOpen.length) reasons.push(`unadjudicated material findings: ${openText(recheckOpen)}`);
-      const decision = last(of('po-decision', (r) => r.taskVersion === V));
+      const decision = last(of('po-decision', (r) => reaches(r.taskVersion)));
       if (!decision || decision.outcome !== 'approve') reasons.push(decision ? 'the PO declined this version' : 'no PO approval for the current version');
       else {
         if (decision.order < (last(taskAdjudications)?.order ?? -1)) reasons.push('the PO approval predates the last adjudication');
@@ -483,9 +614,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       else {
         const V0 = grill.taskVersion;
         const sources = counted.filter((r) => r.taskVersion === V0);
-        if (V !== V0) {
+        if (!reaches(V0)) {
           if (!draftActors(V).length) reasons.push('no draft receipt for the current version');
-          const rechecks = of('recheck', (r) => r.subject === 'task' && r.taskVersion === V);
+          const rechecks = of('recheck', (r) => r.subject === 'task' && reaches(r.taskVersion));
           if (!rechecks.length) reasons.push('the current version differs from the grilled one and has no recheck');
           else if (!versionRechecks.length) reasons.push('no independent recheck: recheck by the drafter');
         }
@@ -494,7 +625,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
         open.task = materialUnresolved(sources, taskAdjudications);
         if (open.task.length) reasons.push(`unadjudicated material findings: ${openText(open.task)}`);
         const lastAdj = last(taskAdjudications)?.order ?? -1;
-        const decision = last(of('po-decision', (r) => r.taskVersion === V));
+        const decision = last(of('po-decision', (r) => reaches(r.taskVersion)));
         if (!decision || decision.outcome !== 'approve') reasons.push(decision ? 'the PO declined this version' : 'no PO approval for the current version');
         else {
           if (decision.order < lastAdj) reasons.push('the PO approval predates the last adjudication');
@@ -524,7 +655,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       }
       if (!held) reasons.push('no active claim');
       else {
-        if (!held.legacy && held.taskVersion !== V) reasons.push('the claim is for another version');
+        if (!held.legacy && !reaches(held.taskVersion)) reasons.push('the claim is for another version');
         if (held.branch !== `hb/task/${id}`) reasons.push(`the claim names branch ${held.branch}, not hb/task/${id}`);
         if (!held.legacy && !matchesResponsibility(held.actor, task.meta.implementer)) reasons.push(`${held.actor.id} does not match implementer ${task.meta.implementer}`);
       }
@@ -680,14 +811,29 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const attestation = last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.base === batchBaseline && r.head === reviewedHead && r.digest === diff.digest && r.attestation === 'eligible'));
     fastLane = { selected: true, eligible: !!attestation && !diff.reason && reviewedHead === taskHead, reason: diff.reason ?? (!attestation ? 'diff attestation missing or stale' : reviewedHead !== taskHead ? 'revision changed after review' : null), ...(!diff.reason && { digest: diff.digest }) };
   }
-  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim), released: released && summarizeClaim(released), superseded, ignored, batchBaseline, reviewedHead, inputs, open, repairs, parent, children: [], ...(probe && { probe: probeResult }) };
+  // A claim's paths follow the counted path changes recorded after it, so every reader of the claim (who, path-ownership,
+  // a later claim's overlap check, the shared-path notes) sees the claim's current path snapshot.
+  const claimPaths = (c) => {
+    let version = c.taskVersion;
+    let paths = c.paths ?? [];
+    if (!version) return paths;
+    const seen = new Set([version]);
+    for (;;) {
+      const edge = [...valid].reverse().find((r) => r.type === 'path-change' && r.order > c.order && r.from === version && !seen.has(r.to) && pathChangeHolds(model, task, r));
+      if (!edge) return paths;
+      version = edge.to;
+      paths = edge.paths;
+      seen.add(version);
+    }
+  };
+  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }) };
   stack.delete(id);
   memo.set(id, result);
   return result;
 }
 
-function summarizeClaim(c) {
-  return { actor: c.actor, branch: c.branch, baseline: c.baseline, paths: c.paths ?? [], at: c.at, receipt: c.file, legacy: !!c.legacy };
+function summarizeClaim(c, paths = c.paths ?? []) {
+  return { actor: c.actor, branch: c.branch, baseline: c.baseline, paths, at: c.at, receipt: c.file, legacy: !!c.legacy };
 }
 
 export function lastActivity(list, actorId) {

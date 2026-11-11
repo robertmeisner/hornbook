@@ -1109,7 +1109,9 @@ test('other REVIEW blocks and separately claimed work keep their refusal', async
   const untouched = await deliver(otherReason.project, 'DH-1', 'codex:worker', otherReason.deps);
   assert.equal(untouched.outcome, 'blocked');
   assert.equal(untouched.reason, 'task needs a different action before delivery');
-  assert.equal(untouched.nextAction, undefined);
+  // DH-645: every blocked hb deliver names a next command; for this block it is the status route, never a new launch.
+  assert.equal(untouched.nextAction, 'run hb task status DH-1 --json, fix what it reports, then run hb deliver DH-1 --as codex:worker again');
+  assert.doesNotMatch(untouched.nextAction, /hb run harness-task/);
   assert.deepEqual(otherReason.calls, []);
 
   const claimed = fixture({ stage: 'REVIEW', status: reviewStatus(), claim: 'codex:other' });

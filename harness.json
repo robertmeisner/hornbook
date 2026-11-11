@@ -6,6 +6,7 @@
     "test": "npm test"
   },
   "testBudget": {
+    "suiteSeconds": 600,
     "fileSeconds": 180
   },
   "archon": {

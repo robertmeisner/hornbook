@@ -14,6 +14,8 @@ Inside a workflow node an agent performs only that node's assignment, once. It d
 
 ## Split tasks and the parent handoff
 
+A claimed task, or one whose task branch already holds commits of its own, is fixed: groom tightens it and moves what does not fit to Excluded, and it is never split and needs no coordinator keep-whole decision. A fixed task's split drafts are never turned into children, even from an exhausted run whose final synthesis carries `SPLIT-FIXED`; the run's `split-state.json` records the verdict.
+
 After `hb run --check` records a harness-groom run whose last round has no mismatch and whose `rounds/<last>/split/` holds drafts, the coordinator creates each child with `hb task new <draft title>`, copies every section and field of the draft except its id and status into the child, adds `parent_task_id: <parent id>`, and saves it. A `DH-34.1`-style label in a draft or repair is a placeholder, not a task (`hb task status <id>` says `task: no task`); only the ledger's assigned IDs and parent links say what exists and who can work on it. Map each placeholder to the assigned ID in the parent's acceptance criteria, notes and dependencies before it is used.
 
 A linked parent is not work: it is not claimed or assigned for implementation (`claim` refuses it, `next` skips it, `hb deliver` stops at it), and its stage follows its children. The coordinator reconciles every parent acceptance criterion with the child ID that delivers it (`groom` reports `parent-coverage`), moves each parent dependency to the children that need it (`groom` reports a parent's own dependencies as ignored), and grooms each child with `hb run harness-groom --task <child id>` before its implementation, so each child passes its own grill, READY decision, gates and dependencies. A repair that refers to placeholder child IDs, or that needs child outcomes, waits until those children exist and those outcomes are delivered.
@@ -61,7 +63,7 @@ From [docs/incidents/2026-11-08-builds-stopped-finishing.md](docs/incidents/2026
 1. **Measure outcomes.** A release is judged by real builds, not only by tests and the self-test: track each release's build pass rate, and stop new builds when it falls (DH-248 builds the canary and the alarm).
 2. **An agent that cannot finish stops the line.** When an implementer reports a `coordinator:` item, the task is never relaunched unchanged. The coordinator fixes the task first, and changes the acceptance criteria themselves when they are the problem; implementers treat criteria as binding over notes.
 3. **Gate on defects, not opinions.** Only blocker findings, each citing file:line and how it fails, stop a build. Should and nit findings go to adjudication.
-4. **Small tasks.** Work over 6 acceptance criteria or 6 plan steps is split before READY unless the coordinator records a keep-whole decision with its reason.
+4. **Small tasks.** Work over 6 acceptance criteria or 6 plan steps is split before READY unless the coordinator records a keep-whole decision with its reason. A claimed task, or one whose branch already holds its own commits, is fixed and is never split: groom tightens it and moves what does not fit to Excluded, and needs no coordinator decision.
 5. **One change at a time, measured.** A change to gates, prompts or review rules is checked on real runs before the next one stacks on it.
 6. **Automation reports failure.** Every retry loop the coordinator runs has a limit and raises an alert; nothing retries silently.
 7. **Re-check behaviour after a model change**, not only the tests.

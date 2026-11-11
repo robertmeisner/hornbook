@@ -113,6 +113,7 @@ test('built harness-groom and harness-task pass each gate call its round number,
     assert.match(node(task, `fix-check-r${r}`), new RegExp(`gate\\.mjs fixed "\\$ARTIFACTS_DIR" ${r}\\n[^]*gate\\.mjs post-fix "\\$ARTIFACTS_DIR" ${r}\\n`));
     assert.match(node(task, `save-review-r${r}`), new RegExp(`gate\\.mjs save-review "\\$ARTIFACTS_DIR" ${r} defects-only-v1 >&2\\n[^]*gate\\.mjs fix-route "\\$ARTIFACTS_DIR" ${r}\\n`));
   }
+  assert.match(node(groom, 'split-state'), /gate\.mjs split-state "\$ARTIFACTS_DIR"\n/);
   assert.match(node(groom, 'draft-r1'), /Do not run the scripts in \.archon\/workflows\/harness\/\.shared\//);
   // Sessions: drafts and re-reviews continue their previous round, fixes continue the implementer, judges stay fresh.
   const context = (yaml, id) => node(yaml, id).match(/^    context: (.*)$/m)?.[1];
@@ -324,10 +325,11 @@ test('hb_rounds: the real task and groom workflows chain later rounds to the loo
   assert.match(block('final-gate'), /commits "\$ARTIFACTS_DIR"\n[^]*rounds-ok "\$ARTIFACTS_DIR"\n[^]*checks "\$ARTIFACTS_DIR" final-gate/);
   assert.deepEqual(checkGateRules('harness-task.yaml', task), ['provenance', 'verify', 'final-gate']);
   const groom = expand('harness-groom');
-  assert.equal(deps(groom, 'draft-r1'), 'baseline-check');
-  assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, baseline-check');
-  assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, baseline-check');
-  assert.deepEqual(checkGateRules('harness-groom.yaml', groom), ['provenance', 'baseline-check', 'integrity', 'final-gate']);
+  assert.equal(deps(groom, 'split-state'), 'baseline-check');
+  assert.equal(deps(groom, 'draft-r1'), 'split-state');
+  assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, split-state');
+  assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, split-state');
+  assert.deepEqual(checkGateRules('harness-groom.yaml', groom), ['provenance', 'baseline-check', 'split-state', 'integrity', 'final-gate']);
   // Session keys change no depends_on or when line.
   const graph = (text) => text.split('\n').filter((l) => /^(  - id: |    depends_on: |    when: )/.test(l));
   for (const w of ['harness-groom', 'harness-task']) {

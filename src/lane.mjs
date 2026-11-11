@@ -317,7 +317,8 @@ export function laneCheck(project) {
         fs.rmSync(dir, { recursive: true, force: true });
         if (!removed.ok) lines.push(`the check worktree ${wt} could not be removed (${removed.stderr.trim()}); git worktree prune clears its record`);
       }
-      lane.result = { head: candidate, release, checks, records, at: now() };
+      // onOrigin: the checked commit is on origin, so a failure there cannot be split away (laneStatus reads it without a fetch).
+      lane.result = { head: candidate, release, checks, records, at: now(), onOrigin: k > 0 };
       save(project, lane);
       const ok = records.length === list.length && records.every((r) => r.exitCode === 0);
       // The suspects: tasks whose own merged patch touches a file the failing output names.
@@ -361,6 +362,8 @@ function holds(project, lane, s) {
 // nothing asks for another land: hb lane drop removes what is left.
 function landed(project, lane, lines, actor) {
   const steps = lane.steps.slice(0, lane.landedSteps ?? lane.steps.length), ids = steps.map((s) => s.task), T = steps.at(-1).merge;
+  // A task whose receipt was given up (hb lane drop --give-up) holds none from this lane: the lane steps would all refuse it.
+  const given = new Set((lane.givenUp ?? []).map((g) => g.task)), gaveUp = ids.filter((id) => given.has(id)), recorded = ids.filter((id) => !given.has(id));
   let cleaned = true;
   try { close(project, lane, 'landed'); } catch (e) {
     cleaned = false;
@@ -369,12 +372,13 @@ function landed(project, lane, lines, actor) {
   let stages = null;
   try { stages = Object.fromEntries(ids.map((id) => [id, taskScript(project, ['status', id, '--json']).stage])); } catch { /* the landing stands; the stages are only shown */ }
   lines.push(`landed ${ids.join(' ')} at ${T} on ${lane.integration}${stages ? `: ${ids.map((id) => `${id} ${stages[id]}`).join(', ')}` : ''}`,
-    'one verify receipt per task is recorded; the lane accepts no task, acceptance stays with each task\'s owner');
+    `${gaveUp.length ? `${recorded.length} verify receipt${recorded.length === 1 ? '' : 's'} recorded (${recorded.join(' ') || 'none'}); given up: ${gaveUp.join(' ')}` : 'one verify receipt per task is recorded'}; the lane accepts no task, acceptance stays with each task's owner`);
   // Each task's next step as every write words it: its owner's acceptance command, with the real version and receipt.
   // A release whose task script predates next-step prints none; the landing stands either way.
   try {
-    for (const s of taskScript(project, ['next-step', ...ids, '--no-fetch', '--as', actor, '--json']).steps) lines.push(...s.lines.map((l) => `next: ${l}`));
+    if (recorded.length) for (const s of taskScript(project, ['next-step', ...recorded, '--no-fetch', '--as', actor, '--json']).steps) lines.push(...s.lines.map((l) => `next: ${l}`));
   } catch { /* the next steps are advice only */ }
+  for (const id of gaveUp) lines.push(`next: ${id}: its receipt was given up; record its verify with hb task record ${id} verify --file <verify.json> --as <coordinator>`);
   return { ok: true, lane: lane.id, integration: lane.integration, integrated: T, tasks: ids, stages, cleaned, lines };
 }
 
@@ -529,7 +533,7 @@ export function laneStatus(project) {
     : lane.partial ? `hb lane land --as <coordinator> once what it named for ${lane.partial.left.map((l) => l.task).join(' ')} is settled, or hb lane drop --give-up <task> --as <coordinator> for each`
       : lane.pushed ? 'hb lane land --as <coordinator> (the head is pushed; the receipts are owed; with a stale pass, hb lane check first), or hb lane drop --give-up <task> --as <coordinator>'
         : !lane.steps.length ? 'hb lane prep <task>...' : checks === 'passed' ? 'hb lane land --as <coordinator>'
-          : checks === 'failed' ? (prefix ? 'fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge origin holds' : 'hb lane split [<task>...] (the lane without the named tasks, or its first half)') : 'hb lane check';
+          : checks === 'failed' ? (prefix || r.onOrigin ? 'fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge origin holds' : 'hb lane split [<task>...] (the lane without the named tasks, or its first half)') : 'hb lane check';
   return {
     lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, conflicts, checks, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, next,
     lines: [

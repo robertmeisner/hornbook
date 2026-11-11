@@ -875,7 +875,8 @@ function stepView(model, id, actor) {
   // A resume counts only from a person: the PO, the owner or a human delegate of the PO (state.mjs).
   const canResume = !!actor && actor.kind === 'human' && (t.meta.po === actor.id || t.meta.owner === actor.id || delegated(all, 'po', actor, t));
   const gate = (into) => d.gates.find((g) => g.into === into);
-  const verify = valid.filter((r) => r.type === 'verify').at(-1);
+  // The evidence accept takes: the last verify receipt or direct record (hb task direct).
+  const verify = valid.filter((r) => r.type === 'verify' || r.type === 'direct').at(-1);
   const integration = t.meta.integration || 'main';
   // The other VERIFY tasks one lane can land with this one: same target, and the actor is coordinator or PO of each, as hb lane land requires.
   const peers = d.stage === 'VERIFY' && lead

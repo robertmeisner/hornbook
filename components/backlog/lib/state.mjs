@@ -913,7 +913,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const direct = last(of('direct', (r) => reaches(r.taskVersion)));
   const directOn = !!direct && !(verify && verify.order > direct.order);
   const directTarget = directOn && repo ? gitSha(model, `refs/remotes/origin/${direct.integration}`) ?? gitSha(model, `refs/heads/${direct.integration}`) : null;
-  const directMissing = !directOn ? [] : [...directGaps(task, valid, new Set(direct.implementers)), ...dependencyReasons(),
+  const directMissing = !directOn ? [] : [...directGaps(task, valid, new Set([...direct.implementers, ...implementers])), ...dependencyReasons(),
     ...(valid.some((r) => r.file === direct.review.receipt && approves(r)) ? [] : [`the review ${direct.review.receipt} no longer counts`]),
     ...(repo ? reachReasons({ ask }, directTarget, direct) : [])];
   const directed = directOn && !directMissing.length;

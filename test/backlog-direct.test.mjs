@@ -81,6 +81,21 @@ test('direct records each task with its range, ledger review and checks in one w
   assert.match(task(p.project, ['history', 'DH-99'], { fail: true }), /no task DH-99/);
 });
 
+test('the accept line next-step prints for a direct task names its direct record and is accepted as printed', () => {
+  const p = project(1);
+  p.review('DH-1', 1);
+  const r = direct(p, ['DH-1', ...range(p, 1)]);
+  assert.equal(r.status, 0, r.stderr);
+  const { steps: [step] } = task(p.project, ['next-step', 'DH-1', '--json'], { as: OWNER });
+  const line = step.lines.find((l) => l.startsWith('hb task accept DH-1 '));
+  assert.match(line ?? '', /--expect-verify receipts\/DH-1\/\S+-direct-\S+\.json --expect-integrated [0-9a-f]{40} /, step.lines.join('\n'));
+  // The line as printed, with only the decision's words filled in.
+  const args = line.replace('<the decision and where it was said>', 'chat: accepted as printed').match(/"[^"]*"|\S+/g).slice(2).map((a) => a.replace(/^"|"$/g, ''));
+  const accepted = run(p.project, args);
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(stageOf(p.project, 'DH-1'), 'DONE');
+});
+
 test('direct refuses, naming each gap, a task with no Description, an unadjudicated finding, paused, a parent, closed, claimed, in a run or past VERIFY', () => {
   const p = project(9);
   const dir = p.dir;

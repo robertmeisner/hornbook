@@ -372,6 +372,8 @@ test('every task of a pushed lane without its receipts can be given up, by the t
   fs.rmSync(path.join(p.project, JSON.parse(fs.readFileSync(path.join(p.project, '.harness/integration/lane/current.json'), 'utf8')).result.records[0].output));
   process.env.FAKE_CHECK_FAIL = '1';
   try { assert.equal(laneCheck(p.project).ok, false); } finally { delete process.env.FAKE_CHECK_FAIL; }
+  // Its record was lost, but origin holds the checked head: the status advises giving receipts up, never a split.
+  assert.match(laneStatus(p.project).next, /^fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator>/);
   assert.match(message(() => laneDrop(p.project)), /give each up with hb lane drop --give-up/);
   assert.match(message(() => laneDrop(p.project, { giveUp: 'DH-1', actor: 'claude:other' })), /claude:other is not the coordinator .* of DH-1; nothing is given up/);
   const one = laneDrop(p.project, { giveUp: 'DH-1', actor: COORD });
@@ -379,6 +381,21 @@ test('every task of a pushed lane without its receipts can be given up, by the t
   const two = laneDrop(p.project, { giveUp: 'DH-2', actor: 'human:robert' });
   assert.match(two.lines.join('\n'), /ends landed in part/);
   assert.deepEqual([laneStatus(p.project).lane, originMain(p), receipts(p, 'DH-1', 'verify'), receipts(p, 'DH-2', 'verify')], [null, prep.head, [], []]);
+});
+
+test('a land after one task\'s receipt was given up records the other, counts both, and points the given-up task at its own verify record', () => {
+  const p = fixture();
+  prepared(p);
+  pushedWithoutRecord(p);
+  laneDrop(p.project, { giveUp: 'DH-1', actor: COORD });
+  const landed = laneLand(p.project, { actor: COORD });
+  const text = landed.lines.join('\n');
+  assert.equal(landed.ok, true, text);
+  assert.match(text, /^1 verify receipt recorded \(DH-2\); given up: DH-1; the lane accepts no task/m);
+  assert.match(text, /^next: DH-1: its receipt was given up; record its verify with hb task record DH-1 verify --file <verify\.json> --as <coordinator>$/m);
+  // None of the lane's own steps, which would all refuse DH-1 now.
+  assert.doesNotMatch(text, /hb lane (prep|check|land)|hb deliver DH-1/);
+  assert.deepEqual([receipts(p, 'DH-1', 'verify').length, receipts(p, 'DH-2', 'verify').length], [0, 1]);
 });
 
 // The git in use cleans up an aborted merge itself, so the leftovers are made by hand in a repository named as a lane

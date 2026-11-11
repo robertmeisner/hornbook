@@ -23,18 +23,19 @@ const liveness = (pid) => {
 };
 
 // The lock names its holder: host, process id, process start time and task. Only a lock written by this format, on this
-// machine, whose process is gone, is taken over. The takeover is one atomic rename; the process whose rename finds no
-// file lost the race and retries the normal create, so two processes never both take over.
-function acquireDeliveryLock(lock, id, actor) {
-  const body = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task: id });
+// machine, whose process is gone, is taken over. A taker first claims a marker beside the lock, so only one process may
+// rename a given stale holder, and it re-reads the lock under that claim to rename only the holder it inspected. A rename
+// that finds no file goes back to the normal create, so two processes never both take over.
+function acquireDeliveryLock(lock, id, actor, body, beforeTakeover = null) {
   const manual = (why) => ({
     outcome: 'blocked', task: id,
     reason: `${why}; if no delivery is running, remove ${lock} by hand (rm "${lock}") and run hb deliver ${id} --as ${actor} again`,
     nextAction: `if no delivery is running, remove ${lock} by hand (rm "${lock}"), then run hb deliver ${id} --as ${actor}`,
   });
-  let tookOver = null;
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try { fs.writeFileSync(lock, body, { flag: 'wx' }); return { tookOver }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  let pending = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try { fs.writeFileSync(lock, body, { flag: 'wx' }); return { tookOver: pending }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    pending = null;
     let raw;
     try { raw = fs.readFileSync(lock, 'utf8'); } catch (e) {
       if (e.code === 'ENOENT') continue;
@@ -54,13 +55,36 @@ function acquireDeliveryLock(lock, id, actor) {
       nextAction: `wait for that delivery to finish; if process ${held.pid} is stuck, end it yourself, then run hb deliver ${id} --as ${actor} again`,
     } };
     if (state === 'unknown') return { blocked: manual(`cannot determine whether delivery process ${held.pid} on ${held.host} still exists`) };
-    const stale = `${lock}.${process.pid}.stale`;
-    try { fs.renameSync(lock, stale); } catch (e) {
-      if (e.code === 'ENOENT') continue;
-      return { blocked: manual(`the stale delivery lock ${lock} from process ${held.pid} could not be taken over (${e.code ?? e.message})`) };
+    // The holder is gone, but another delivery may finish its own takeover before this process renames it. The claim lets
+    // only one taker rename this holder, and the re-read below guards the bytes that are actually renamed.
+    beforeTakeover?.();
+    const claim = `${lock}.${held.pid}.takeover`;
+    try { fs.writeFileSync(claim, JSON.stringify({ pid: process.pid, task: id }), { flag: 'wx' }); } catch (e) {
+      if (e.code !== 'EEXIST') return { blocked: manual(`a takeover claim for the stale delivery lock ${lock} could not be created (${e.code ?? e.message})`) };
+      let claimant = null;
+      try { claimant = JSON.parse(fs.readFileSync(claim, 'utf8')); } catch { /* an unreadable claim is named by its path */ }
+      return { blocked: {
+        outcome: 'blocked', task: id,
+        reason: `another delivery${claimant?.pid ? ` (process ${claimant.pid})` : ''} is taking over the stale delivery lock ${lock} for task ${held.task ?? 'unknown'}; wait for it to finish, then run hb deliver ${id} --as ${actor} again`,
+        nextAction: `wait for that delivery, then run hb deliver ${id} --as ${actor}; if its process is gone, remove ${claim} and ${lock} by hand (rm "${claim}"; rm "${lock}"), then run hb deliver ${id} --as ${actor} again`,
+      } };
     }
-    try { fs.rmSync(stale, { force: true }); } catch { /* a leftover stale file blocks nothing */ }
-    tookOver = held;
+    try {
+      let now = null;
+      try { now = fs.readFileSync(lock, 'utf8'); } catch (e) {
+        if (e.code !== 'ENOENT') return { blocked: manual(`the delivery lock ${lock} is unreadable`) };
+      }
+      if (now !== raw) continue;
+      const stale = `${lock}.${process.pid}.stale`;
+      try { fs.renameSync(lock, stale); } catch (e) {
+        if (e.code === 'ENOENT') continue;
+        return { blocked: manual(`the stale delivery lock ${lock} from process ${held.pid} could not be taken over (${e.code ?? e.message})`) };
+      }
+      try { fs.rmSync(stale, { force: true }); } catch { /* a leftover stale file blocks nothing */ }
+      pending = held;
+    } finally {
+      try { fs.rmSync(claim, { force: true }); } catch { /* a leftover claim blocks only later takeovers, which say so */ }
+    }
   }
   return { blocked: manual(`the delivery lock ${lock} kept changing while it was being acquired`) };
 }
@@ -71,14 +95,15 @@ export async function deliver(project, id, actor, {
   task = taskScript, runs = archonJson, launch = runWorkflow, readJournals = journals,
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines,
   admission, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
-  sayLock = (line) => console.error(line), now = () => new Date().toISOString(),
+  sayLock = (line) => console.error(line), now = () => new Date().toISOString(), beforeTakeover = null,
 } = {}) {
   if (!id || !/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('deliver needs a task id and --as <host>:<name>');
   const common = commonDir(project);
   if (!common) throw new Error('cannot identify the project Git common directory; nothing launched');
   const lock = path.join(common, 'hb', 'delivery.lock');
   fs.mkdirSync(path.dirname(lock), { recursive: true });
-  const acquired = acquireDeliveryLock(lock, id, actor);
+  const lockBody = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task: id });
+  const acquired = acquireDeliveryLock(lock, id, actor, lockBody, beforeTakeover);
   if (acquired.blocked) return acquired.blocked;
   if (acquired.tookOver) {
     const prior = acquired.tookOver;
@@ -293,6 +318,11 @@ export async function deliver(project, id, actor, {
     const result = packet();
     return { outcome: 'acceptance-required', task: id, source, integration, status: state.status, taskDetails: state.show, packet: result, nextAction: result.nextAction };
   } finally {
-    fs.unlinkSync(lock);
+    // Release only the lock this process wrote; a lock another delivery installed meanwhile is left alone.
+    try {
+      if (fs.readFileSync(lock, 'utf8') === lockBody) fs.unlinkSync(lock);
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
   }
 }

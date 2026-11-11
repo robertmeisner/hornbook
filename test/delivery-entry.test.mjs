@@ -648,7 +648,58 @@ test('a lock left by a dead local process is taken over once with one line namin
   assert.ok(!lines[0].includes('\n'), 'the notice is one line');
   assert.equal(fs.existsSync(file), false);
   assert.equal(fs.existsSync(`${file}.${process.pid}.stale`), false);
+  assert.equal(fs.existsSync(`${file}.${DEAD_PID}.takeover`), false);
   assert.deepEqual(f.calls, ['harness-task']);
+});
+
+test('a takeover completed between reading a dead lock and renaming is never stolen', async () => {
+  const f = fixture();
+  const { file } = lockAt(f, holder());
+  const fresh = holder({ pid: process.pid, task: 'DH-B', started: '2026-01-01T00:00:01.000Z' });
+  const lines = [];
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', {
+    ...f.deps,
+    sayLock: (line) => lines.push(line),
+    // Another delivery finishes its own takeover inside this process's read-to-rename window.
+    beforeTakeover: () => {
+      fs.rmSync(file);
+      fs.writeFileSync(file, JSON.stringify(fresh));
+    },
+  });
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, new RegExp(`held by process ${process.pid} on .* for task DH-B`));
+  assert.equal(fs.readFileSync(file, 'utf8'), JSON.stringify(fresh), 'the live lock the other delivery installed is kept');
+  assert.deepEqual(lines, [], 'no takeover is announced');
+  assert.deepEqual(f.calls, []);
+});
+
+test('a dead lock claimed by another takeover refuses without stealing it', async () => {
+  const f = fixture();
+  const { file, text } = lockAt(f, holder());
+  const claim = `${file}.${DEAD_PID}.takeover`;
+  fs.writeFileSync(claim, JSON.stringify({ pid: process.pid, task: 'DH-8' }));
+  const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'blocked');
+  assert.match(result.reason, new RegExp(`another delivery \\(process ${process.pid}\\) is taking over the stale delivery lock .* for task DH-9`));
+  assert.ok(result.nextAction.includes(claim), result.nextAction);
+  assert.match(result.nextAction, /remove .* by hand \(rm ".*"; rm ".*"\), then run hb deliver DH-2 --as codex:worker again/);
+  assert.equal(fs.readFileSync(file, 'utf8'), text, 'the dead lock is not renamed');
+  assert.deepEqual(f.calls, []);
+});
+
+test('a delivery releases only the lock it wrote', async () => {
+  const f = fixture();
+  const file = path.join(f.project, '.git', 'hb', 'delivery.lock');
+  const foreign = JSON.stringify(holder({ pid: process.pid, task: 'DH-B', started: '2026-01-01T00:00:01.000Z' }));
+  const task = f.deps.task;
+  f.deps.task = (...args) => {
+    const result = task(...args);
+    fs.writeFileSync(file, foreign);
+    return result;
+  };
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(result.outcome, 'admission-required');
+  assert.equal(fs.readFileSync(file, 'utf8'), foreign, 'a lock this process did not write is kept');
 });
 
 test('two deliveries racing for a dead lock take over once', async () => {

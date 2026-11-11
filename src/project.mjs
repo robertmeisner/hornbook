@@ -394,7 +394,8 @@ export function activate(project, id, { force = false, action = 'activate', igno
   // under .harness/replaced/ (ignored), so a person can get an edit back. Unedited files hold nothing to lose.
   const lastWritten = (rel) => [ledger.files[rel], ...[prior?.files?.[rel] ?? []].flat()];
   const edited = (rel) => exists(path.join(project, rel)) && !lastWritten(rel).includes(hashFile(path.join(project, rel)));
-  const forced = { replaced: [...desired.keys()].filter((rel) => ledger.files[rel] && !adopt.has(rel) && edited(rel)), removed: stale.filter(edited) };
+  // Owned through the ledger or through an interrupted activation's pending record: either way, an edit is kept first.
+  const forced = { replaced: [...desired.keys()].filter((rel) => (ledger.files[rel] || prior?.files?.[rel]) && !adopt.has(rel) && edited(rel)), removed: stale.filter(edited) };
   let kept = null;
   if (forced.replaced.length || forced.removed.length) {
     kept = path.join(stateDir(project), 'replaced', new Date().toISOString().replace(/[:.]/g, '-'));

@@ -1454,7 +1454,7 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 4. **Check the folder in a scratch project before tagging.** Make an empty project in a scratch folder, with its own Archon home set by `ARCHON_HOME`, and start it with `git init`, a first commit and `hb init --local-remote`. Then set its `extends` to the repository folder, `"../2d-game"`, and run:
 
    ```bash
-   hb apply
+   hb apply --as <host>:<name>
    hb sync
    hb doctor
    node .claude/skills/sprite-naming/check-sprite-names.mjs

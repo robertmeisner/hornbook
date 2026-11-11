@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { gone, installTools as installPinnedTools } from './archon.mjs';
@@ -129,10 +128,11 @@ function applySetup(project) {
   };
 }
 
-// Whether this apply would create the backlog ledger: origin has no hb/backlog and the harness has a backlog. Without
-// an origin, or offline, it does not say so: apply refuses for the missing origin, or the backlog init reports it.
+// Whether this apply would create the backlog ledger: origin has no hb/backlog and the harness has a backlog. Origin is
+// asked, never a local remote-tracking ref, which can be stale (the branch deleted on origin, origin re-pointed).
+// Without an origin, or offline, it does not say so: apply refuses for the missing origin, or the backlog init fails;
+// either way task init gets no fallback name, so it never creates the ledger under anyone else's.
 function createsLedger(project) {
-  if (git(project, 'rev-parse', '--verify', '-q', 'refs/remotes/origin/hb/backlog').ok) return false;
   if (git(project, 'ls-remote', '--exit-code', 'origin', 'refs/heads/hb/backlog').status !== 2) return false;
   try { return !exists(path.join(project, 'harness.json')) || Boolean(loadManifest(project).components?.backlog); } catch { return true; }
 }
@@ -202,8 +202,9 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
   const script = path.join(project, '.harness/bin/task.mjs');
   let backlog = null;
   if (exists(script)) {
-    const user = os.userInfo().username.toLowerCase().replace(/[^a-z0-9_-]+/g, '-') || 'unknown';
-    const res = spawnSync(process.execPath, [script, 'init', '--initial-prefix', prefix(manifest.name ?? ''), '--as', actor ?? process.env.HB_ACTOR ?? `human:${user}`, '--json'], { cwd: project, encoding: 'utf8', windowsHide: true });
+    // No fallback name: an existing ledger needs none, and a ledger task init creates refuses an unnamed first commit.
+    const name = actor ?? process.env.HB_ACTOR;
+    const res = spawnSync(process.execPath, [script, 'init', '--initial-prefix', prefix(manifest.name ?? ''), ...(name ? ['--as', name] : []), '--json'], { cwd: project, encoding: 'utf8', windowsHide: true });
     if (res.status !== 0) throw new Error(`backlog init failed: ${res.stderr.trim()}`);
     backlog = JSON.parse(res.stdout);
   }

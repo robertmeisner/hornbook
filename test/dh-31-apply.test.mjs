@@ -149,6 +149,33 @@ test("an agent's first apply with no name is refused before anything is written:
   assert.equal(git(origin, 'branch', '--list', 'hb/backlog'), '');
 });
 
+test('a remote-tracking ref of a ledger origin no longer has does not let an unnamed first apply through', async () => {
+  const dir = path.join(TEST_TMP, 'stale-ref');
+  const origin = path.join(TEST_TMP, 'stale-ref.git');
+  fs.mkdirSync(dir);
+  git(TEST_TMP, 'init', '--bare', '-q', origin);
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'config', 'user.name', 'Test');
+  git(dir, 'config', 'user.email', 'test@example.com');
+  git(dir, 'remote', 'add', 'origin', origin);
+  writeJson(path.join(dir, 'harness.json'), { name: 'stale', version: '1.0.0', agents: [], checks: { test: 'true' }, archon: { provider: 'codex', model: 'm', effort: 'low' },
+    components: { backlog: { kind: 'backlog', source: { type: 'local', path: path.join(root, 'components/backlog') } } } });
+  git(dir, 'add', 'harness.json');
+  git(dir, 'commit', '-qm', 'initial');
+  // The local ref says origin has a ledger; origin has none (the branch was deleted there, or origin re-pointed).
+  git(dir, 'update-ref', 'refs/remotes/origin/hb/backlog', 'HEAD');
+  const before = fs.readdirSync(dir).sort();
+  const savedActor = process.env.HB_ACTOR;
+  delete process.env.HB_ACTOR;
+  let installed = false;
+  try {
+    await assert.rejects(applyProject(dir, { installTools: async () => { installed = true; }, doctor: fakeDoctor }),
+      /^Error: apply refused, nothing written: this apply creates the project's backlog ledger, and its first commit needs your name/);
+  } finally { if (savedActor !== undefined) process.env.HB_ACTOR = savedActor; }
+  assert.deepEqual([fs.readdirSync(dir).sort(), installed], [before, false]);
+  assert.equal(git(origin, 'branch', '--list', 'hb/backlog'), '');
+});
+
 test('apply refuses missing repository, origin and checks before installation', async () => {
   const dir = path.join(TEST_TMP, 'refusals'); fs.mkdirSync(dir);
   writeJson(path.join(dir, 'harness.json'), { name: 'empty', version: '1.0.0', agents: [], archon: { provider: 'codex', model: 'm', effort: 'low' }, components: {}, checks: {} });

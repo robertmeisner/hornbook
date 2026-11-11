@@ -8,7 +8,7 @@ import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brie
 import { partsOf, versionsOf } from './changes.mjs';
 
 // What is shared and what the project pins, said where the versions are shown.
-export const SPLIT = 'hb itself (bin/hb.mjs and src/: init, apply, doctor, run, brief, start, help) is one program, shared on the machine or kept per project; the parts below (skills, workflows, policy, hooks, the task script that runs every hb task command, the lock) were installed into this project by its active release and are pinned by it, so a newer hb can meet an older release. While they are older than this hb, hb refuses every command but apply, upgrade, install, activate, rollback, build, sync, doctor, changes, help, start, --version, projects and the hb run forms that wait for, check, resume or cancel a run:';
+export const SPLIT = 'hb itself (bin/hb.mjs and src/: init, apply, doctor, run, brief, start, help) is one program, shared on the machine or kept per project; the parts below (skills, workflows, policy, hooks, the task script that runs every hb task command, the lock) were installed into this project by its active release and are pinned by it, so a newer hb can meet an older release. While they are older than this hb, hb refuses every command but apply, upgrade, install, activate, rollback, build, validate, diff, sync, doctor, changes, help, start, --version, projects and the hb run forms that wait for, check, resume or cancel a run:';
 import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
 import { builderIdentity, builderRoot } from './build.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';

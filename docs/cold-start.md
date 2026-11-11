@@ -22,10 +22,10 @@ hb --version
 hb brief                                          # prints: no harness yet
 hb init                                           # ends with: next: hb apply --as <host>:<name>
 hb apply --as <host>:<name>                       # your own name; records you as coordinator and product owner; then the two commands under "Setup files to save"
+hb start --as <host>:<name>                       # your roles and, with no task yet, how to make the first one; writes refuse before it
 hb task role-default owner=human:<name> --channel "<their words>" --as <host>:<name>   # the owner the person named
 hb doctor --pointer >> AGENTS.md
 git add -A; git commit -m "Add Hornbook"; git push
-hb start --as <host>:<name>                       # your roles and, with no task yet, how to make the first one
 ```
 
 By default the agent that sets the harness up is the coordinator and the product owner, and a person is the owner. An agent becomes the owner only when a person says so, recorded with their words. The agent writes the goal at the head of `docs/goals.md` and makes the first task (`hb task new`, `hb task goal-fit`, the groom) without waiting; a person changes any role with one command, as themselves; the agent never runs a command under a person's name, never invents a person's words and never picks its own name. It ends with `hb doctor` (exit 0, `drift none`, its `next:` lines done) and `hb brief --as <its name>`.

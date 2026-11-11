@@ -29,8 +29,10 @@ export function workflowStep(project, env = process.env) {
 
 // --- gate 1: the project's release against this hb ---
 
-// The way out of gate 1: the commands that bring the project up to date, or only read where it stands.
-const WAY_OUT = new Set(['apply', 'upgrade', 'install', 'activate', 'rollback', 'build', 'sync', 'doctor', 'changes', 'help', 'version', 'projects', 'start']);
+// The way out of gate 1: the commands that bring the project up to date, or only read where it stands. diff and
+// validate look at release folders an update brings (build, validate, activate is the update by hand); neither writes
+// the project.
+const WAY_OUT = new Set(['apply', 'upgrade', 'install', 'activate', 'rollback', 'build', 'validate', 'diff', 'sync', 'doctor', 'changes', 'help', 'version', 'projects', 'start']);
 // hb run forms that act on a run that exists: finishing or cancelling a run is what unblocks an update, and a run
 // finishes on the release it started on.
 const RUN_FLAGS = ['wait', 'check', 'cancel', 'resume', 'adopt', 'recover-launch'];

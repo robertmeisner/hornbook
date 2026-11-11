@@ -195,7 +195,9 @@ test('a project behind this hb: a ledger command and hb run refuse in three line
   }
   assert.equal(tipOf(remote), before, 'the ledger is unchanged');
   assert.deepEqual(fs.readdirSync(path.join(project, '.harness')).filter((f) => f.startsWith('last-run')), [], 'no run was launched');
-  for (const args of [['changes'], ['help', 'task'], ['--version'], ['projects'], ['task', 'help'], ['start']]) {
+  // diff and validate look at release folders an update brings (here empty ones: each fails on its own terms).
+  const folder = tmp('release');
+  for (const args of [['changes'], ['help', 'task'], ['--version'], ['projects'], ['task', 'help'], ['start'], ['diff', folder, folder], ['validate', folder]]) {
     const res = hb(...args);
     assert.doesNotMatch(res.stderr, GATES, args.join(' '));
   }

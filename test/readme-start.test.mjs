@@ -16,8 +16,10 @@ const hbCommands = new Set([...hbUsage.matchAll(/^ {2}([a-z]+)\b/gm)].map((m) =>
 test('README opens with the start-here section, in the order a new agent needs it', () => {
   assert.match(readme, /^# Hornbook\n\n## Start here\n/);
   const section = readme.split('## Start here\n')[1].split('\n## ')[0];
-  const order = ['node --version', 'npm install -g', 'hb init', 'hb apply', 'hb doctor', 'AGENTS.md', 'hb sync', 'hb brief', 'hb start'];
-  const at = order.map((s) => section.indexOf(s, s === 'hb brief' ? section.indexOf('Every session') : 0));
+  const order = ['node --version', 'npm install -g', 'hb init', 'hb apply', 'git add -f -- .harness/releases', 'hb doctor --pointer >> AGENTS.md', 'git push', 'hb task role-default', 'hb build --bump patch', 'hb sync', 'hb doctor', 'hb brief', 'hb start'];
+  // The last three are found in their own steps: the final check, then every session's first commands.
+  const from = { 'hb doctor': '**Verify.**', 'hb brief': '**Every session.**', 'hb start': '**Every session.**' };
+  const at = order.map((s) => section.indexOf(s, from[s] ? section.indexOf(from[s]) : 0));
   assert.ok(at.every((i) => i >= 0), order.filter((_, i) => at[i] < 0).join(', '));
   assert.deepEqual([...at].sort((a, b) => a - b), at, 'steps in order');
 });

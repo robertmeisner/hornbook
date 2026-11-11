@@ -13,7 +13,8 @@ const ledgerCommits = (project) => { git(project, 'fetch', '-q', 'origin'); retu
 test('a closed task is at CLOSED with its kind and reason, takes no claim or approval, and reopens at the stage it had', () => {
   const { project } = setup(1);
   makeReady(project, 'DH-1');
-  assert.equal(close(project, ['DH-1'], ['--kind', 'not-a-fit', '--reason', 'It does not serve the goals of the project.']), 'closed DH-1 as not-a-fit\n');
+  assert.equal(close(project, ['DH-1'], ['--kind', 'not-a-fit', '--reason', 'It does not serve the goals of the project.']),
+    'closed DH-1 as not-a-fit\nnext: to bring it back at the stage it had: hb task reopen DH-1 --channel "<the PO\'s words and where>" --as human:robert\n');
 
   const closed = task(project, ['status', 'DH-1', '--json']);
   assert.equal(closed.stage, 'CLOSED');
@@ -31,7 +32,9 @@ test('a closed task is at CLOSED with its kind and reason, takes no claim or app
   assert.match(close(project, ['DH-1'], ['--kind', 'obsolete', '--reason', 'Again.'], { as: PO, fail: true }), /DH-1 is already closed \(not-a-fit\)/);
   assert.equal(stageOf(project, 'DH-1'), 'CLOSED');
 
-  assert.equal(task(project, ['reopen', 'DH-1', '--channel', 'chat: "we want it after all"'], { as: PO }), 'reopened DH-1 READY\nnext: DH-1 is READY for its implementer (pool:agents): hb task claim DH-1 --as <an implementer>\n');
+  assert.equal(task(project, ['reopen', 'DH-1', '--channel', 'chat: "we want it after all"'], { as: PO }), ['reopened DH-1 READY', 'next: DH-1 is READY for its implementer (pool:agents): hb task claim DH-1 --as <an implementer>',
+    'next: or, if the project will not do it, close it (kind declined, duplicate with --of <id>, obsolete or not-a-fit; hb task reopen brings it back):',
+    'next: hb task close DH-1 --kind declined --reason "<one sentence>" --as human:robert', ''].join('\n'));
   const reopened = task(project, ['status', 'DH-1', '--json']);
   assert.equal(reopened.stage, 'READY');
   assert.equal(reopened.closed, undefined);
@@ -98,7 +101,8 @@ test('a closed task is absent from list, next, groom and the open counts of the 
 test('several tasks close and reopen in one ledger write, with one reason', () => {
   const { project } = setup(3);
   const before = ledgerCommits(project);
-  assert.equal(close(project, ['DH-1', 'DH-2', 'DH-3'], ['--kind', 'obsolete', '--reason', 'The feature they extend was removed.']), 'closed DH-1, DH-2, DH-3 as obsolete\n');
+  assert.equal(close(project, ['DH-1', 'DH-2', 'DH-3'], ['--kind', 'obsolete', '--reason', 'The feature they extend was removed.']),
+    'closed DH-1, DH-2, DH-3 as obsolete\nnext: to bring them back at the stage each had: hb task reopen DH-1 DH-2 DH-3 --channel "<the PO\'s words and where>" --as human:robert\n');
   assert.equal(ledgerCommits(project), before + 1);
   const closes = task(project, ['history', '--json']).history.filter((r) => r.type === 'close');
   assert.deepEqual(closes.map((r) => r.task).sort(), ['DH-1', 'DH-2', 'DH-3']);

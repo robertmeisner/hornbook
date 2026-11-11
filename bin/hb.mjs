@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { adoptBacklog, applyProject, printApply } from '../src/apply.mjs';
+import { adoptBacklog, applyNext, applyProject, printApply } from '../src/apply.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTools, preflightReport, taskScript, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
-import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, recentRuns, recentText } from '../src/brief.mjs';
+import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
@@ -16,7 +16,7 @@ import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
-import { agentAuth, doctor, nextSteps, printDoctor, printNextSteps } from '../src/doctor.mjs';
+import { agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -25,7 +25,7 @@ import { readGuide } from '../src/guide.mjs';
 import { hostPath, hostRelease, importHost, releaseFacts, releaseTools, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
 import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
-import { report as buildReport, render as renderReport } from '../src/report.mjs';
+import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
 import { exists } from '../src/util.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
@@ -50,6 +50,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   report [--since <iso>] [--now <iso>] [--json]
     the status panel: what needs you, what finished, active runs and claims,
     what is ready and the numbers; read only
+  report --flow [--since <iso>] [--json]
+    each stage with its count and the tasks that moved since, and what waits on a person: the data for a flow picture
   clean [--yes] [--json]                list merged run branches and finished run worktrees; --yes removes
     them; task branches and run records and logs are always kept
   tools                                 install pinned tools for the active release
@@ -115,6 +117,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   start [--as host:name] [--json] [--no-fetch]
     one screen that starts work: the project's goal, your roles and your next command; read only
   help [<command> | task <command>]     one command's usage and an example
+  doctor --pointer                     print only the lines that point an AGENTS.md at hb, to append to it
   version, --version`;
 
 // hb task forwards to the project's pinned script, after checking it against the installed release.
@@ -154,7 +157,7 @@ const HELP = {
   host: 'hb host import [--path source] [--check run-id]',
   runs: 'hb runs report [--days <n>] [--end <date>] [--json] | hb runs recent [--limit <n>] [--json]',
   init: 'hb init [--local-remote]',
-  apply: 'hb apply',
+  apply: 'hb apply [--force] [--as host:name]',
   build: 'hb build [--bump patch|minor|major]',
   upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate]',
   update: 'hb update [component...]',
@@ -164,9 +167,9 @@ const HELP = {
   activate: 'hb activate <release-id> [--force]',
   rollback: 'hb rollback [--to <release-id>] [--force]',
   uninstall: 'hb uninstall',
-  doctor: 'hb doctor [--json]',
+  doctor: 'hb doctor [--json] | hb doctor --pointer',
   outdated: 'hb outdated [--json]',
-  report: 'hb report [--since <iso>] [--now <iso>] [--json]',
+  report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--since <iso>] [--json]',
   clean: 'hb clean [--yes] [--json]',
   tools: 'hb tools',
   sync: 'hb sync',
@@ -239,7 +242,7 @@ try {
       locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
       detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
       port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
-      preflight: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
+      preflight: { type: 'boolean' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
       builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
       'give-up': { type: 'string' },
       limit: { type: 'string' },
@@ -386,10 +389,17 @@ const commands = {
     show({ ...result, nextSteps: items, nextStepsNote: note });
     if (typeof result.checksNote === 'string') toStderr(result.checksNote);
     printNextSteps(items, note, toStderr);
+    // After the JSON, so a clipped screen still shows them.
+    toStderr('next: check the checks hb init wrote into harness.json: the commands that test this project');
+    toStderr('next: a project that runs its AI steps on Claude Code only sets "modelSet": "claude-only" in harness.json now, so no step needs Codex');
+    // The ledger's first commit carries this name: an agent its own, a person at a terminal theirs.
+    toStderr('next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)');
   },
   async apply() {
     const result = await applyProject(project, { force: opts.force, actor: opts.as, ignoreUnreadableRuns: unreadOk });
+    const write = opts.json ? toStderr : (line) => console.log(line);
     if (opts.json) { show(result); printNextSteps(result.nextSteps, result.nextStepsNote, toStderr); } else printApply(result);
+    for (const line of applyNext(result)) write(line);
   },
   async build() {
     const b = await buildRelease(project, { bump: opts.bump });
@@ -426,6 +436,8 @@ const commands = {
   rollback: () => show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })),
   uninstall: () => show(uninstall(project)),
   async doctor() {
+    // Read only: the lines to append to AGENTS.md, and nothing else, so they can be redirected into the file.
+    if (opts.pointer) return console.log(POINTER_LINES.join('\n'));
     let recovery;
     try { if (await recoverRelease(project)) recovery = 'active release rebuilt successfully'; }
     catch (err) { recovery = `active release rebuild failed: ${err.message}`; }
@@ -449,6 +461,7 @@ const commands = {
       try { release = readActive(project)?.release; } catch { /* An unreadable record names no current release. */ }
       if (!release) throw new Error('no backlog and no active harness in this project');
     }
+    if (opts.flow) { const f = flowOf(project, { since }); return opts.json ? show(f) : console.log(flowText(f)); }
     const data = await buildReport(project, { since, now });
     if (opts.json) show(data);
     else process.stdout.write(renderReport(data));
@@ -465,6 +478,7 @@ const commands = {
     await recoverRelease(project);
     const tools = await installTools(project);
     show({ tools, ...syncLocal(project), backlog: adoptBacklog(project) });
+    toStderr('next: hb doctor');
   },
   component() {
     const [sub, id, ...rest] = args;
@@ -701,7 +715,12 @@ const commands = {
     const res = spawnSync(process.execPath, [script, 'start', ...(opts.as ? ['--as', opts.as] : []), ...(opts['no-fetch'] ? ['--no-fetch'] : []), ...(opts.json ? ['--json'] : [])],
       { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, windowsHide: true });
     if (res.status !== 0 && String(res.stdout).startsWith('usage: task.mjs')) throw new Error('the active release has no start screen; build and activate a release with this builder (hb upgrade --bump patch)');
+    // The first line says which hb ran: the project's own or the shared one, and which the project chose.
+    const origin = hbOrigin(project);
+    if (!opts.json) console.log(`${versionLine(builderIdentity())}; ${originLine(origin)}${origin.warning ? `\nwarning: ${origin.warning}` : ''}`);
     process.stdout.write(res.stdout ?? '');
+    // A script older than this hb does not check which role skills its release installed: say so, with the update.
+    if (!opts.json && res.status === 0 && !fs.readFileSync(script, 'utf8').includes('missingSkills')) console.log(OLDER_RELEASE);
     process.stderr.write(res.stderr ?? '');
     process.exitCode = res.status ?? 1;
   },
@@ -712,7 +731,8 @@ const commands = {
 // `hb help <command>` asks the same as `hb <command> --help`; `hb help task <command>` asks the task script.
 const asked = opts.help || cmd === 'help';
 const helpFor = cmd === 'help' ? args[0] : cmd;
-const handler = asked ? undefined : opts.version ? () => console.log(versionLine(builderIdentity())) : commands[cmd];
+// --version keeps its one line on stdout; where this hb comes from goes to stderr.
+const handler = asked ? undefined : opts.version ? () => { console.log(versionLine(builderIdentity())); toStderr(originLine(hbOrigin(project))); } : commands[cmd];
 if (asked) {
   const script = path.join(project, '.harness/bin/task.mjs');
   if (!helpFor) { console.log(USAGE); process.exitCode = 0; }

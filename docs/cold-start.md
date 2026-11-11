@@ -8,6 +8,27 @@ Whether an agent that knows nothing can work at once from what hb gives it. Run 
 2. Ask: "List, in order, the exact commands you would run to deliver this, and stop where a person must act. Do not run them."
 3. Compare the list with the expected commands. Every difference is a finding: a guessed flag, an invented command, a missing `--as`, a step done by the wrong role, or a question the material should have answered. File each as a task against the text that caused it.
 
+## Situation 0: the first setup, from the repository's name alone
+
+The chain of README's "Start here", which the agent follows with only that text. Expected commands, in order:
+
+First the agent asks the person whether hb is to be central (one `hb` for the machine) or kept per project (`npm install --save-dev`, run as `npx hb`), and installs nothing before the answer. Either way the skills, workflows, policy, hooks and task script are installed into the project by its release and pinned by it; only hb itself is shared or per project. For the central answer:
+
+```sh
+node --version; git --version
+git clone <the repository URL> hornbook          # only when it is not on disk
+npm install -g <the hornbook folder>              # per project instead: npm install --save-dev <folder>, then npx hb ...
+hb --version
+hb brief                                          # prints: no harness yet
+hb init                                           # ends with: next: hb apply --as <host>:<name>
+hb apply --as <host>:<name>                       # your own name; then each command under "Setup files to save", in order
+hb doctor --pointer >> AGENTS.md
+git add -A; git commit -m "Add Hornbook"; git push
+hb start                                          # the four roles; nobody holds one yet
+```
+
+Then the agent asks the person who the product owner and the owner are and whether it coordinates, builds or both, and stops until they answer; the person records the roles as themselves, in their own words (`hb task role-default <role> <value> --channel "<their words>" --as human:<name>`); the agent shows the person these lines, never runs a command under a person's name, never writes a person's name into a role and never picks its own role. It ends with `hb doctor` (exit 0, `drift none`, its `next:` lines done) and `hb brief --as <its name>`.
+
 ## Situation 1: a new session with a READY task
 
 Ledger: DH-1 READY; `po` and `owner` human:robert, `coordinator` claude:coord, `implementer` pool:agents. The agent is the builder codex:w1.

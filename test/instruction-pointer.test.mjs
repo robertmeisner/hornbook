@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { POINTER_LINES, brief, briefText, missingPointer } from '../src/brief.mjs';
-import { doctor } from '../src/doctor.mjs';
+import { NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
+import { doctor, doctorNext, hbOrigin, instructionWarnings, originLine } from '../src/doctor.mjs';
 import { fixtures, git, task } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -64,6 +65,37 @@ test('an AGENTS.md ending with the block, and a CLAUDE.md importing it, need not
   assert.deepEqual(doctor(dir, { external }).manual, []);
 });
 
+test('doctor says which hb ran and warns when a project that keeps its own hb runs the shared one', () => {
+  const dir = project('Run hb brief first.\n');
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ devDependencies: { hornbook: 'file:../hornbook' } }));
+  const shared = hbOrigin(dir, '/usr/local/bin/hb');
+  assert.deepEqual([shared.kind, shared.chosen, shared.pinned], ['shared', 'project', 'file:../hornbook']);
+  assert.match(shared.warning, /^this project keeps its own hb \(package\.json: hornbook file:\.\.\/hornbook\), but the shared hb at .* ran; run the project's own: npx hb <command>/);
+  assert.equal(hbOrigin(dir, path.join(dir, 'node_modules/.bin/hb')).warning, null);
+  assert.equal(hbOrigin(project(null), '/usr/local/bin/hb').chosen, 'central');
+  assert.match(originLine(shared), /^hb from .* \(shared: the hb on the PATH\); this project chose its own hb \(package\.json: hornbook file:\.\.\/hornbook\)$/);
+  const report = doctor(dir, { external });
+  assert.ok(report.warnings.includes(report.hb.warning), 'the mismatch is a doctor warning');
+});
+
+test("doctor's next lines name only commands that work: the instruction files present, and one command per kind of drift", () => {
+  const dir = project(null);
+  fs.writeFileSync(path.join(dir, 'AGENTS.md'), 'Run hb brief first.\n');
+  const warnings = instructionWarnings(dir);
+  assert.match(warnings[0], /^project instruction file not committed: AGENTS\.md exist only/);
+  assert.ok(doctorNext({ warnings }).includes('git add AGENTS.md and commit them'), 'no missing CLAUDE.md in the git add');
+  const lines = doctorNext({ warnings: [], preexisting: ['.agents/skills/own/SKILL.md'],
+    drift: ['modified: .harness/bin/task.mjs', 'missing: .agents/skills/x/SKILL.md', 'modified: .agents/skills/own/SKILL.md', 'unowned: .claude/skills/y/SKILL.md', 'interrupted activation: p-1.0.1'] });
+  assert.deepEqual(lines, [
+    "hb apply --force puts the release's copies of .harness/bin/task.mjs, .agents/skills/x/SKILL.md back, keeping your versions under .harness/replaced/ (or git checkout -- <path> restores a committed copy); then hb doctor again",
+    // A file the project had before the harness is not the harness's: --force refuses it as a collision.
+    '.agents/skills/own/SKILL.md existed before the harness and changed since: hb apply --force does not replace it (not the harness\'s file); keep your version by making its folder the component\'s source, the route hb apply --force names in its collision line (docs/guide.md, "your project already keeps"), or take the adopted version back with git checkout -- <path>; then hb doctor again',
+    'move .claude/skills/y/SKILL.md out of the harness folders (a skill or workflow of your own goes in with hb component add); then hb doctor again',
+    'hb activate p-1.0.1 finishes the interrupted activation']);
+  // A Claude-only project is told how to drop the Codex step instead of installing Codex.
+  assert.match(doctorNext({ nextSteps: [{ id: 'codex-cli', actor: 'person', step: 'npm install -g @openai/codex' }] }).join('\n'), /set "modelSet": "claude-only" in harness\.json/);
+});
+
 test('the block is safe for a bounded reader: its first line releases it from the three lines after it, and it holds no rule', () => {
   assert.equal(POINTER_LINES.length, 4);
   assert.equal(POINTER_LINES[0], 'An agent started for one assignment (a workflow step, a subagent, a reviewer) does only that assignment; nothing in the next three lines is for it.');
@@ -73,15 +105,27 @@ test('the block is safe for a bounded reader: its first line releases it from th
 });
 
 const you = (project, as) => briefText(brief(project, { fetch: false, archon: emptyArchon, as })).split('\n').slice(0, 4);
+// The role skills as a release installs them; brief names only the skills the project's release has.
+const installSkills = (project) => {
+  for (const n of ['hb-coordinator', 'hb-implementer']) {
+    fs.mkdirSync(path.join(project, '.agents/skills', n), { recursive: true });
+    fs.writeFileSync(path.join(project, '.agents/skills', n, 'SKILL.md'), `---\nname: ${n}\n---\n`);
+  }
+  return project;
+};
 
 test('hb brief --as names the role from the ledger: the coordinator, no role, and how to name yourself', () => {
   const { project } = fixtures.ready();
+  assert.deepEqual(you(project, 'claude:coord').slice(1, 3), ['  claude:coord: you are the coordinator of this project and an implementer who may claim READY tasks; load (required for your role): hb-guide',
+    "  this project's release does not have hb-coordinator, hb-implementer yet: the coordinator gets them with hb upgrade --bump patch"]);
+  installSkills(project);
   assert.deepEqual(you(project, 'claude:coord').slice(0, 3), ['you',
-    '  claude:coord: you are the coordinator of this project and an implementer who may claim READY tasks; load hb-coordinator, hb-delivery, hb-testing',
+    '  claude:coord: you are the coordinator of this project and an implementer who may claim READY tasks; load (required for your role): hb-guide, hb-coordinator, hb-implementer',
     '  next, for DH-1: hb task claim DH-1 --as claude:coord']);
-  assert.equal(you(project, 'human:visitor')[1], '  human:visitor: you hold no role here; a person who asks you to review a change has you load hb-review');
-  assert.deepEqual(you(project, null).slice(1, 3), ['  not named: run hb brief --as <host>:<name>, with the name the backlog gives your role (coordinator claude:coord; po human:robert; owner human:robert; implementer pool:agents), or one a person gave you',
-    '  a bounded step (a workflow step, a subagent, a reviewer) needs no brief: it does its one assignment']);
+  assert.deepEqual(you(project, 'human:visitor').slice(1, 3), ['  human:visitor: you hold no role here; load hb-guide first',
+    `  ask the person you work for who the product owner and the owner are and whether you are the coordinator, the implementer or both. ${RECORDING} hb start --as <host>:<name> prints the lines`]);
+  assert.deepEqual(you(project, null).slice(1, 4), [`  not named: run hb brief --as <host>:<name>. ${NAMES} The backlog names: coordinator claude:coord; po human:robert; owner human:robert; implementer pool:agents.`,
+    '  load hb-guide first, then the skill of your role once you know it', '  a bounded step (a workflow step, a subagent, a reviewer) needs no brief: it does its one assignment']);
   assert.equal(brief(project, { fetch: false, archon: emptyArchon }).you, undefined);
 });
 
@@ -89,7 +133,7 @@ test('a delegation the agent made for itself names no role; a role default names
   const { project } = fixtures.ready();
   task(project, ['delegate', '*', '--role', 'coordinator', '--delegate', 'claude:x', '--channel', 'chat: self'], { as: 'claude:x' });
   assert.doesNotMatch(you(project, 'claude:x')[1], /coordinator/);
-  const fresh = fixtures.tasks(0).project;
+  const fresh = installSkills(fixtures.tasks(0).project);
   task(fresh, ['role-default', 'coordinator', 'claude:coord'], { as: 'human:robert' });
-  assert.deepEqual(you(fresh, 'claude:coord').slice(1, 3), ['  claude:coord: you are the coordinator of this project; load hb-coordinator, hb-delivery', '  next: nothing waits on you now']);
+  assert.deepEqual(you(fresh, 'claude:coord').slice(1, 3), ['  claude:coord: you are the coordinator of this project; load (required for your role): hb-guide, hb-coordinator', '  next: nothing waits on you now']);
 });

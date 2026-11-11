@@ -390,6 +390,19 @@ export function activate(project, id, { force = false, action = 'activate', igno
   for (const [rel, src] of desired) if (!preexisting[rel]) writes[rel] = [...new Set([...[writes[rel] ?? []].flat(), hashFile(src)])];
   writeJson(pendingFile(project), { target: id, from: active.release, action, files: writes });
   writeFile(path.join(stateDir(project), '.gitignore'), HARNESS_GITIGNORE);
+  // --force replaces edited harness files and removes edited stale ones: keep each edited version first, machine-local
+  // under .harness/replaced/ (ignored), so a person can get an edit back. Unedited files hold nothing to lose.
+  const lastWritten = (rel) => [ledger.files[rel], ...[prior?.files?.[rel] ?? []].flat()];
+  const edited = (rel) => exists(path.join(project, rel)) && !lastWritten(rel).includes(hashFile(path.join(project, rel)));
+  const forced = { replaced: [...desired.keys()].filter((rel) => ledger.files[rel] && !adopt.has(rel) && edited(rel)), removed: stale.filter(edited) };
+  let kept = null;
+  if (forced.replaced.length || forced.removed.length) {
+    kept = path.join(stateDir(project), 'replaced', new Date().toISOString().replace(/[:.]/g, '-'));
+    for (const rel of [...forced.replaced, ...forced.removed]) {
+      fs.mkdirSync(path.dirname(path.join(kept, rel)), { recursive: true });
+      fs.copyFileSync(path.join(project, rel), path.join(kept, rel));
+    }
+  }
   for (const rel of stale) {
     fs.rmSync(path.join(project, rel));
     pruneEmptyDirs(project, rel);
@@ -409,8 +422,15 @@ export function activate(project, id, { force = false, action = 'activate', igno
   const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}), ...(unreadRuns && { unreadableRuns: unreadRuns }) }];
   writeJson(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, previous: active.release === id ? active.previous ?? null : active.release, history });
   fs.rmSync(pendingFile(project));
-  return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)) };
+  return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)),
+    forced: kept ? { kept: path.relative(project, kept).replaceAll('\\', '/'), ...forced } : null };
 }
+
+// What --force did to edited harness files, for the person: each path replaced or removed, and where the edits are kept.
+export const forcedLines = (forced) => (forced ? [
+  `--force replaced ${forced.replaced.length} and removed ${forced.removed.length} edited harness file(s); your versions are kept in ${forced.kept}:`,
+  ...forced.replaced.map((rel) => `  replaced ${rel}`), ...forced.removed.map((rel) => `  removed ${rel}`),
+] : []);
 
 // Worktrees hold tracked files only, so ignored surfaces would be missing from runs.
 function ignoredPaths(project, rels) {

@@ -43,10 +43,15 @@ test('no workflow step gets the skill', () => {
 
 test('the skill names each duty with its reason and the tools for it', () => {
   const skill = read(SOURCE);
-  assert.match(skill, /^---\nname: hb-coordinator\ndescription: [^\n:]*\n---\n/, 'front matter with a one-line description that holds no colon');
-  assert.match(skill, /A workflow node never loads it\./);
+  assert.match(skill, /^---\nname: hb-coordinator\ndescription: "Required: load this skill whenever you act as coordinator in a project that uses the Hornbook harness \(hb\), and read it again after every hb update\. [^\n"]*"\n---\n/, 'front matter with a one-line quoted description that opens with the required sentence');
+  assert.match(skill, /A workflow step with one assignment does not act on it\./);
   const duties = skill.split('\n').filter((l) => l.startsWith('- **'));
-  assert.equal(duties.length, 9);
+  assert.equal(duties.length, 10);
+  // The coordinator leads the person through the process visually, from the command that supplies the data.
+  for (const phrase of ['show the person its steps once', "with the host's visualization tool where the host has one (a diagram), otherwise as a table, never as a paragraph",
+    '`hb report --flow`', "Keep the host's task list current", 'what waits on the person comes first']) assert.ok(skill.includes(phrase), phrase);
+  const report = read('components/delivery/skills/hb-report/SKILL.md');
+  for (const phrase of ['show the person its steps once', 'never as a paragraph', '`hb report --flow`', "Keep the host's task list current", 'what waits on the person comes first']) assert.ok(report.includes(phrase), `hb-report: ${phrase}`);
   for (const d of duties) assert.match(d, / Reason: \S/, d.slice(0, 60));
   for (const phrase of [
     'the one goal at the head of `docs/goals.md` and measure your own work against it', 'how what the project builds is structured', 'how it looks and how a person uses it', 'product owner still decides what the product does',
@@ -68,7 +73,8 @@ test('the policy, hb-delivery and the agent guide point at the skill once and do
   const line = "- Coordinator: a coordinating session also loads the `hb-coordinator` skill, which holds the coordinator's duties, and follows it; a workflow node does not load it.";
   assert.equal(read('components/policy/policy.md').split('\n').filter((l) => l === line).length, 1);
   const delivery = read('components/delivery/skills/hb-delivery/SKILL.md');
-  assert.equal(delivery.split('hb-coordinator').length - 1, 1);
+  // Once in "Start of a session", once in the role table's list of required skills.
+  assert.equal(delivery.split('hb-coordinator').length - 1, 2);
   const start = delivery.split('## Start of a session')[1].split('\n## ')[0];
   assert.match(start, /A coordinating session also loads the `hb-coordinator` skill/);
   assert.match(read('docs/agent-guide.md'), /`hb-coordinator` for the coordinator's duties/);

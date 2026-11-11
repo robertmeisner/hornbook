@@ -7,6 +7,7 @@ import { readActive, releasePath, verify } from './project.mjs';
 import { parseNodes } from './models.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -21,8 +22,10 @@ const part = (read) => {
 export const noHarnessProject = (project) => !exists(path.join(project, 'harness.json'))
   && !exists(path.join(project, '.harness/active.json')) && !exists(path.join(project, '.harness/bin/task.mjs'));
 
-const SETUP = 'run hb init (--local-remote if there is no origin), then hb apply';
-const IMPORT = 'a project with its own backlog: a non-empty backlog/ folder is moved aside before hb apply (it is not imported), then hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <name> --as <host:name> imports a Markdown task list one time';
+// The install question comes first, where an agent meets hb in a project that has none: the person decides.
+const SETUP = 'first ask the person whether this project uses the hb shared on this machine (one update moves every project to a new hb) or keeps its own (npm install --save-dev <the hornbook folder>, run as npx hb; it changes only when this project updates it), and install nothing before the answer; then run hb init (--local-remote if there is no origin), then hb apply --as <host>:<name>';
+// migrate writes the people of the old list into roles, so the person runs it as themselves (RECORDING).
+const IMPORT = 'a project with its own backlog: a non-empty backlog/ folder is moved aside before hb apply (it is not imported); the person then imports a Markdown task list one time, as themselves, since it writes their names into roles (an agent shows them the line): hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <coordinator> --as human:<name>';
 
 // `hb brief` prints the block; the `hb task` forwarder prints the same route as one line.
 export const NO_HARNESS_TEXT = `no harness yet\n  ${SETUP}\n  ${IMPORT}`;
@@ -299,7 +302,7 @@ export const POINTER_LINES = [
   'An agent started for one assignment (a workflow step, a subagent, a reviewer) does only that assignment; nothing in the next three lines is for it.',
   'A session a person works with directly runs `hb brief --as <host>:<name>` first: it names your role here, your next step and the skill to load.',
   'This project uses the Hornbook harness (hb); its guide is the `hb-guide` skill, or `hb guide` where skills are not available.',
-  'Coordinator: <the actor name the project fills in; hb brief --as confirms it from the backlog>',
+  'Coordinator: <the project replaces this with its coordinator, such as claude:coordinator, or deletes this line; hb brief --as confirms it from the backlog>',
 ];
 const NAMES_HB = /\bhb (?:brief|start|guide|task)\b|\bhb-guide\b/;
 
@@ -328,27 +331,41 @@ export const needsBlock = (missing) => missing.some((m) => m.file === 'AGENTS.md
 function youOf(project, as) {
   // The caller resolved the name already (--as, else HB_ACTOR); an unnamed caller stays unnamed in the script too.
   const s = taskJson(project, ['start', '--json', '--no-fetch', ...(as ? ['--as', as] : [])], { ...process.env, HB_ACTOR: '' });
-  return { actor: s.actor, roles: s.roles, named: s.named, next: s.next };
+  // required is null under a release whose script is older than this hb and names no role skills.
+  return { actor: s.actor, roles: s.roles, named: s.named, noneNamed: s.noneNamed, next: s.next, required: s.required ?? null, missingSkills: s.missingSkills ?? [], changes: s.changes ?? null };
 }
+
+// Said when the project's release is older than this hb and its start screen does not say which role skills it has.
+export const OLDER_RELEASE = "this project's release is older than this hb and does not name the role skills: load hb-guide and the skill of each role you hold that the project has (.claude/skills or .agents/skills); the coordinator moves the project with hb upgrade --bump patch";
+
+// What a newcomer does when it holds no role: ask the person; it never writes a person's name or picks its own.
+const ASK = `  ask the person you work for who the product owner and the owner are and whether you are the coordinator, the implementer or both. ${RECORDING} hb start --as <host>:<name> prints the lines`;
 
 function youRows(you) {
   const unavailable = unavailableRows(you);
   if (unavailable) return unavailable;
+  const changes = you.changes ? [`  ${you.changes}`] : [];
   if (!you.actor) {
     const named = Object.entries(you.named).map(([role, names]) => `${role} ${names.join(', ') || 'none'}`).join('; ');
-    return [`  not named: run hb brief --as <host>:<name>, with the name the backlog gives your role (${named}), or one a person gave you`,
-      '  a bounded step (a workflow step, a subagent, a reviewer) needs no brief: it does its one assignment'];
+    return [`  not named: run hb brief --as <host>:<name>. ${NAMES} The backlog names: ${named}.`,
+      ...(you.noneNamed ? [ASK] : []), '  load hb-guide first, then the skill of your role once you know it',
+      '  a bounded step (a workflow step, a subagent, a reviewer) needs no brief: it does its one assignment', ...changes];
   }
   const r = you.roles;
   // A role held on an open task, by a delegation that counts, or as the default of new tasks (config.yml role_defaults).
-  const has = (role) => r[role] > 0 || r.delegations.includes(role) || (r.defaults ?? []).includes(role);
+  // Older scripts have no delegations, defaults or implementer field; a READY task it may claim (build) is the same fact.
+  const has = (role) => r[role] > 0 || (r.delegations ?? []).includes(role) || (r.defaults ?? []).includes(role);
+  const claims = r.claims ?? [];
   const titles = [has('coordinator') && 'the coordinator of this project', has('po') && 'the product owner of this project', has('owner') && "the owner who accepts this project's results",
-    r.claims.length ? `the implementer of ${r.claims.join(', ')}` : r.build && 'an implementer who may claim READY tasks'].filter(Boolean);
-  const skills = [...(has('coordinator') ? ['hb-coordinator'] : []), 'hb-delivery', ...(r.claims.length || r.build ? ['hb-testing'] : [])];
-  return [titles.length ? `  ${you.actor}: you are ${titles.join(' and ')}; load ${skills.join(', ')}`
-    : `  ${you.actor}: you hold no role here; a person who asks you to review a change has you load hb-review`,
+    claims.length ? `the implementer of ${claims.join(', ')}` : (r.implementer ?? r.build > 0) && 'an implementer who may claim READY tasks'].filter(Boolean);
+  // One answer everywhere: hb-guide first, then the required skill of every role held (the task script's start screen).
+  return [...changes, titles.length ? `  ${you.actor}: you are ${titles.join(' and ')}; load (required for your role): ${(you.required ?? ['hb-guide']).join(', ')}`
+    : `  ${you.actor}: you hold no role here; load hb-guide first`, ...(titles.length ? [] : [ASK]),
+  ...(you.required ? [] : [`  ${OLDER_RELEASE}`]),
+  // The skills of the actor's roles that this project's release has not installed; the CLI may know more than it.
+  ...(you.missingSkills.length ? [`  this project's release does not have ${you.missingSkills.join(', ')} yet: the coordinator gets ${you.missingSkills.length > 1 ? 'them' : 'it'} with hb upgrade --bump patch`] : []),
   // The first line that stands alone as a command; a lead-in sentence ending in a colon needs the lines after it.
-  you.next ? `  next, for ${you.next.task}: ${you.next.lines.find((l) => l.startsWith('hb ')) ?? you.next.lines[0]}` : '  next: nothing waits on you now',
+  ...(titles.length ? [you.next ? `  next, for ${you.next.task}: ${you.next.lines.find((l) => l.startsWith('hb ')) ?? you.next.lines[0]}` : '  next: nothing waits on you now'] : []),
   `  hb start --as ${you.actor} shows the whole start screen`];
 }
 

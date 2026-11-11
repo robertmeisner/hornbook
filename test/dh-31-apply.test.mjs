@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { applyProject, printApply } from '../src/apply.mjs';
+import { applyNext, applyProject, printApply } from '../src/apply.mjs';
 import { doctor, doctorProbe } from '../src/doctor.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { toolPath } from '../src/tools.mjs';
@@ -71,8 +71,16 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   assert.match(JSON.stringify(readJson(path.join(project, '.codex/hooks.json'))), /hook codex/);
   assert.deepEqual(first.providers, ['codex', 'claude']);
   assert.match(first.restartWarning, /3090/);
+  // hb apply ends with its next steps: the setup to save when there is some, then hb doctor.
+  assert.deepEqual(applyNext(first), [...(first.setup?.commands?.length ? ['next: save the setup: run the commands listed under "Setup files to save", in order'] : []), 'next: hb doctor']);
+  assert.deepEqual(applyNext({ setup: { commands: ['git add -f -- x'] } }), ['next: save the setup: run the commands listed under "Setup files to save", in order', 'next: hb doctor']);
   const repeated = await applyProject(project, options);
   assert.equal(repeated.restartWarning, null);
+  // The ledger exists now, so an apply with no name writes nothing under anyone's name and is not refused.
+  const { actor: _named, ...unnamed } = options;
+  const savedActor = process.env.HB_ACTOR;
+  delete process.env.HB_ACTOR;
+  try { await applyProject(project, unnamed); } finally { if (savedActor !== undefined) process.env.HB_ACTOR = savedActor; }
   assert.match(git(project, 'show', 'origin/hb/backlog:config.yml'), /task_prefix: SA/);
   assert.ok(fs.existsSync(path.join(project, 'backlog/config.yml')));
   const local = fs.readFileSync(path.join(project, '.harness/local.json'), 'utf8');
@@ -99,9 +107,46 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   assert.ok(fs.existsSync(file));
   writeFile(file, 'edited');
   const before = fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8');
-  await assert.rejects(applyProject(project, options), /modified:/);
+  await assert.rejects(applyProject(project, options), /modified:.*\n.*hb apply --force replaces them/s);
   assert.equal(fs.readFileSync(file, 'utf8'), 'edited');
   assert.equal(fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8'), before);
+  // The command doctor prints for such a file works: --force puts the release's copy back, names the file and keeps the
+  // edited version under .harness/replaced/, which git ignores.
+  const forced = await applyProject(project, { ...options, force: true });
+  assert.notEqual(fs.readFileSync(file, 'utf8'), 'edited');
+  assert.deepEqual([forced.forced.replaced, forced.forced.removed], [[owned], []]);
+  assert.match(forced.forced.kept, /^\.harness\/replaced\/[^/]+$/);
+  assert.equal(fs.readFileSync(path.join(project, forced.forced.kept, owned), 'utf8'), 'edited');
+  assert.equal(git(project, 'check-ignore', '-q', path.join(forced.forced.kept, owned)), '');
+  const printed = [];
+  const log = console.log;
+  console.log = (...a) => printed.push(a.join(' '));
+  try { printApply(forced); } finally { console.log = log; }
+  assert.ok(printed.includes(`--force replaced 1 and removed 0 edited harness file(s); your versions are kept in ${forced.forced.kept}:`), printed.join('\n'));
+  assert.ok(printed.includes(`  replaced ${owned}`));
+  // An empty actor is refused before anything is written, never replaced by a person's name.
+  await assert.rejects(applyProject(project, { ...options, actor: '' }), /the actor is empty .*give --as <host>:<name>/);
+});
+
+test("an agent's first apply with no name is refused before anything is written: the ledger's first commit needs one", async () => {
+  const dir = path.join(TEST_TMP, 'first-apply');
+  const origin = path.join(TEST_TMP, 'first-apply.git');
+  fs.mkdirSync(dir);
+  git(TEST_TMP, 'init', '--bare', '-q', origin);
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'remote', 'add', 'origin', origin);
+  writeJson(path.join(dir, 'harness.json'), { name: 'first', version: '1.0.0', agents: [], checks: { test: 'true' }, archon: { provider: 'codex', model: 'm', effort: 'low' },
+    components: { backlog: { kind: 'backlog', source: { type: 'local', path: path.join(root, 'components/backlog') } } } });
+  const before = fs.readdirSync(dir).sort();
+  const savedActor = process.env.HB_ACTOR;
+  delete process.env.HB_ACTOR;
+  let installed = false;
+  try {
+    await assert.rejects(applyProject(dir, { installTools: async () => { installed = true; }, doctor: fakeDoctor }),
+      /^Error: apply refused, nothing written: this apply creates the project's backlog ledger, and its first commit needs your name: give --as <host>:<name>/);
+  } finally { if (savedActor !== undefined) process.env.HB_ACTOR = savedActor; }
+  assert.deepEqual([fs.readdirSync(dir).sort(), installed], [before, false]);
+  assert.equal(git(origin, 'branch', '--list', 'hb/backlog'), '');
 });
 
 test('apply refuses missing repository, origin and checks before installation', async () => {

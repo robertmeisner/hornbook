@@ -274,7 +274,7 @@ describe('parent commands', () => {
     git(dir, 'commit', '-qam', 'an older release left the status copy behind');
     git(dir, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
     assert.equal(ledgerStatus(p, 'DH-1'), 'IDEA');
-    assert.equal(task(p.project, ['save', 'DH-1'], { as: COORD }).trim(), 'saved DH-1');
+    assert.equal(task(p.project, ['save', 'DH-1'], { as: COORD }).split('\n')[0], 'saved DH-1');
     assert.equal(ledgerStatus(p, 'DH-1'), 'READY');
     assert.deepEqual([status(p.project, 'DH-1').version, drafts(p.project, 'DH-1')], [before.version, n]);
     assert.equal(task(p.project, ['save', 'DH-1'], { as: COORD }).trim(), 'DH-1 unchanged');

@@ -9,7 +9,7 @@ import { doctor as inspect } from './doctor.mjs';
 import { initProject } from './edit.mjs';
 import { readRuns } from './evidence.mjs';
 import { loadManifest } from './manifest.mjs';
-import { install, readActive, readLedger, readPending, readRelease, skipAdvice, syncLocal, verify } from './project.mjs';
+import { forcedLines, install, readActive, readLedger, readPending, readRelease, skipAdvice, syncLocal, verify } from './project.mjs';
 import { exists, git, readJson, run, walk, writeJson } from './util.mjs';
 import { toolInstalled } from './tools.mjs';
 
@@ -129,7 +129,22 @@ function applySetup(project) {
   };
 }
 
+// Whether this apply would create the backlog ledger: origin has no hb/backlog and the harness has a backlog. Without
+// an origin, or offline, it does not say so: apply refuses for the missing origin, or the backlog init reports it.
+function createsLedger(project) {
+  if (git(project, 'rev-parse', '--verify', '-q', 'refs/remotes/origin/hb/backlog').ok) return false;
+  if (git(project, 'ls-remote', '--exit-code', 'origin', 'refs/heads/hb/backlog').status !== 2) return false;
+  try { return !exists(path.join(project, 'harness.json')) || Boolean(loadManifest(project).components?.backlog); } catch { return true; }
+}
+
 export async function applyProject(project, { force, actor, ignoreUnreadableRuns, installTools = installPinnedTools, doctor = inspect } = {}) {
+  // An empty name would reach the ledger's first commit; an agent's write is never put on a person's name instead.
+  if ((actor ?? process.env.HB_ACTOR) === '') throw new Error('apply refused, nothing written: the actor is empty (HB_ACTOR is set to nothing); give --as <host>:<name> or unset HB_ACTOR');
+  // The ledger's first commit carries a name; without one it would be a person's (the OS user's), so it is asked for,
+  // before any write: before hb init's harness.json here, else after the manifest's own checks below.
+  const unnamed = (actor ?? process.env.HB_ACTOR) == null;
+  const noName = () => new Error("apply refused, nothing written: this apply creates the project's backlog ledger, and its first commit needs your name: give --as <host>:<name> (an agent its own name, such as claude:coordinator; a person at a terminal human:<their name>), or set HB_ACTOR");
+  if (unnamed && !exists(path.join(project, 'harness.json')) && createsLedger(project)) throw noName();
   if (!exists(path.join(project, 'harness.json'))) initProject(project, {});
   const workTree = git(project, 'rev-parse', '--is-inside-work-tree');
   if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
@@ -141,8 +156,10 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
     try { assertCheckoutFree(project); }
     catch (err) { throw new Error(`${err.message}; move it aside (mv backlog <scratch>/backlog-aside), run hb apply again, then hb task migrate to bring its tasks over`); }
   }
+  if (unnamed && createsLedger(project)) throw noName();
+  // --force replaces harness files edited after activation (docs/guide.md, "drift modified"); without it apply refuses.
   const modified = verify(project).filter((p) => p.startsWith('modified:'));
-  if (modified.length) throw new Error(`apply refused, nothing written:\n  ${modified.join('\n  ')}`);
+  if (modified.length && !force) throw new Error(`apply refused, nothing written:\n  ${modified.join('\n  ')}\n  hb apply --force replaces them with the release's copies`);
   const id = releaseId(manifest);
   const leftovers = [path.join(project, '.harness/build', id), path.join(project, '.harness/releases', id)];
   let replaced = null;
@@ -203,9 +220,16 @@ function printSetup(setup) {
   for (const command of setup.commands) console.log(`  ${command}`);
 }
 
+// The lines hb apply ends with: save the setup when there is some, then check the project.
+export const applyNext = (result) => [
+  ...(result.setup?.commands?.length ? ['next: save the setup: run the commands listed under "Setup files to save", in order'] : []),
+  'next: hb doctor',
+];
+
 export function printApply(result) {
   if (result.replaced) console.log(`Replaced never-activated ${result.replaced}.`);
   console.log(result.noop ? 'Nothing added or changed.' : `Activated ${result.id}.`);
+  for (const line of forcedLines(result.forced)) console.log(line);
   if (!result.noop) {
     console.log(`Tools: ${Object.keys(result.tools).join(', ') || 'none'}`);
     console.log(`Providers: ${result.providers.join(', ') || 'none'}`);

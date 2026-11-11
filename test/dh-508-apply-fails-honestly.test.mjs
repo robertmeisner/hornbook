@@ -61,8 +61,9 @@ const releaseDir = (dir) => path.join(dir, '.harness/releases', ID);
 const content = (dir) => readJson(path.join(dir, '.harness/releases', ID, 'release.json')).content;
 const fakeTools = async () => ({});
 const fakeDoctor = () => ({ manual: [] });
-const apply = (dir) => applyProject(dir, { installTools: fakeTools, doctor: fakeDoctor });
-const cli = (dir) => spawnSync(process.execPath, [HB, 'apply', '--project', dir], { encoding: 'utf8', windowsHide: true });
+// An agent's apply names itself: a first apply creates the ledger, whose first commit needs a name.
+const apply = (dir) => applyProject(dir, { installTools: fakeTools, doctor: fakeDoctor, actor: 'claude:test' });
+const cli = (dir) => spawnSync(process.execPath, [HB, 'apply', '--as', 'claude:test', '--project', dir], { encoding: 'utf8', windowsHide: true });
 // Every file a person owns, without the generated state and the one root file apply may write.
 const outside = (dir) => treeHash(dir, walk(dir).filter((f) => !f.startsWith('.harness/') && f !== 'harness.lock.json'));
 

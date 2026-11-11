@@ -10,6 +10,7 @@ import { doctor, printDoctor, rtkHookReport, rtkVersion } from '../src/doctor.mj
 import { countStep, pipedKind, transcriptFolder } from '../src/evidence.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { treeHash, writeFile, writeJson } from '../src/util.mjs';
+import { toolPath } from '../src/tools.mjs';
 
 // Every fixture is a plain folder of synthetic records written by this file: no transcript, prompt or output is copied
 // from a real run. Commands are placeholders, and the marker below proves that no record text reaches the report.
@@ -283,9 +284,16 @@ test('RTK is optional: a hook that names a missing RTK gives an unknown version 
   const w = world({ settings: `"${missing}" hook claude` });
   const report = check(w, { versionOf: rtkVersion });
   assert.match(rtkRow(report).active, /claude: user hook runs rtk of unknown version/);
-  assert.ok(report.warnings.includes(`could not read the version of the RTK the Claude hook runs (${missing})`));
+  assert.ok(report.warnings.some((w) => w.startsWith(`could not read the version of the RTK the Claude hook runs (${missing}); harmless for hb`)));
   assert.equal(rtkRow(report).exercised, 'no (no run record)');
   assert.doesNotThrow(() => text(report));
+  // The warning names "the hook command doctor names": with the pinned RTK installed, doctor names it as the person's step.
+  const claude = world({ settings: `"${missing}" hook claude`, release: { ...RELEASE_JSON, agents: ['claude'] } });
+  writeFile(toolPath('rtk', RELEASE_JSON.tools.rtk), 'a stand-in rtk');
+  const step = check(claude, { versionOf: rtkVersion }).nextSteps.find((s) => s.id === 'claude-rtk-version');
+  assert.ok(step, 'the hook step is printed when the version cannot be read');
+  assert.match(step.what, /runs rtk of unknown version, not the pinned 1\.1\.0/);
+  assert.match(step.step, / hook claude /);
 });
 
 test('R1: a Skill call outside the release is named as called, plain or namespaced; an unsafe Skill input is counted and never echoed', () => {

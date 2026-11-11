@@ -5,9 +5,28 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { archonBin, archonEnv } from './archon.mjs';
+import { archonBin, archonEnv, taskScript } from './archon.mjs';
 import { onDeepseek } from './models.mjs';
 import { run, writeJsonAtomic } from './util.mjs';
+
+// hb report --flow: where the work stands in its flow, ready for a diagram or a table. One row per stage in order, with
+// its count, its tasks and the tasks that moved since `since` (a receipt in the window), and what waits on a person.
+const FLOW = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE', 'CLOSED'];
+export function flowOf(project, { since, read = (args) => taskScript(project, args) } = {}) {
+  const rows = read(['list', '--all', '--json', '--no-fetch']).tasks ?? [];
+  const moved = new Set((read(['history', '--json', '--no-fetch']).history ?? []).filter((h) => h.at >= since).map((h) => h.task));
+  const brief = read(['brief', '--json', '--no-fetch']);
+  const stages = FLOW.map((stage) => {
+    const tasks = rows.filter((t) => t.stage === stage).map((t) => t.id);
+    return { stage, count: tasks.length, tasks, moved: tasks.filter((id) => moved.has(id)) };
+  });
+  return { since, stages, waitingOnPerson: brief.decisions ?? [] };
+}
+export const flowText = (f) => [
+  `flow since ${f.since}: stage, count, moved`,
+  ...f.stages.map((s) => `  ${s.stage.padEnd(12)} ${String(s.count).padStart(3)}${s.moved.length ? `  moved: ${s.moved.join(', ')}` : ''}`),
+  f.waitingOnPerson.length ? `waiting on a person: ${f.waitingOnPerson.map((d) => `${d.task} ${d.kind}`).join(', ')}` : 'waiting on a person: none',
+].join('\n');
 
 const IN_FLIGHT = new Set(['running', 'pending', 'queued']);
 const TASK_ID = /^[A-Za-z][A-Za-z0-9]*-\d+$/;

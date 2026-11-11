@@ -53,8 +53,10 @@ describe('hb task new writes the full form', () => {
 
   test('human role defaults apply to new tasks and explicit flags override them', () => {
     const p = fixtures.tasks(0);
+    // A person's name goes into a role only with that person's words.
+    assert.match(task(p.project, ['role-default', 'po', 'human:ann'], { as: 'human:ann', fail: true }), /names a person: add --channel/);
     for (const [role, value] of Object.entries({ po: 'human:ann', owner: 'human:bob', coordinator: 'claude:c', implementer: 'pool:agents' })) {
-      task(p.project, ['role-default', role, value], { as: 'human:ann' });
+      task(p.project, ['role-default', role, value, ...(value.startsWith('human:') ? ['--channel', 'chat: "make it so"'] : [])], { as: 'human:ann' });
     }
     const meta = parseTask(file(p, newTask(p, 'Defaults', ['--owner', 'human:override']))).meta;
     assert.deepEqual([meta.po, meta.owner, meta.coordinator, meta.implementer], ['human:ann', 'human:override', 'claude:c', 'pool:agents']);

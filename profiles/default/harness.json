@@ -69,7 +69,7 @@
     "shell-guard": { "kind": "plugin", "enabled": false, "source": { "type": "local", "path": "../../components/shell-guard" } },
     "policy": { "kind": "policy", "source": { "type": "local", "path": "../../components/policy" } },
     "backlog": { "kind": "backlog", "source": { "type": "local", "path": "../../components/backlog" } },
-    "delivery": { "kind": "plugin", "source": { "type": "local", "path": "../../components/delivery" }, "codexSkills": ["hb-delivery", "hb-testing", "hb-archon", "hb-report", "hb-coordinator", "hb-batch", "hb-review"] },
+    "delivery": { "kind": "plugin", "source": { "type": "local", "path": "../../components/delivery" }, "codexSkills": ["hb-delivery", "hb-testing", "hb-archon", "hb-report", "hb-coordinator", "hb-batch", "hb-review", "hb-po", "hb-owner", "hb-implementer"] },
     "workflows": {
       "kind": "workflows",
       "source": { "type": "local", "path": "../../components/workflows" },

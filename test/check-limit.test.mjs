@@ -94,9 +94,9 @@ function heavyEnv(home, run, extra = {}) {
 
 const withNode = (name) => `"${process.execPath}" "${name}"`;
 
-// With `until`, the script ends as soon as that file exists, and after `ms` at the latest: a check that must still be
-// running when another one starts cannot rely on a fixed duration on a loaded machine.
-function timingScript(repo, file, ms, until = null) {
+// With `until`, the script ends as soon as that file exists, not before `min` and after `ms` at the latest: a check that
+// must still be running when another gate starts or waits cannot rely on a fixed duration on a loaded machine.
+function timingScript(repo, file, ms, until = null, min = 0) {
   const name = `timing-${path.basename(file)}.mjs`;
   fs.writeFileSync(path.join(repo, name), [
     `import fs from 'node:fs';`,
@@ -104,7 +104,7 @@ function timingScript(repo, file, ms, until = null) {
     `fs.appendFileSync(file, 'start ' + Date.now() + '\\n');`,
     `const until = ${JSON.stringify(until)};`,
     `const deadline = Date.now() + ${ms};`,
-    `if (until) { while (!fs.existsSync(until) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25)); }`,
+    `if (until) { await new Promise((resolve) => setTimeout(resolve, ${min})); while (!fs.existsSync(until) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25)); }`,
     `else await new Promise((resolve) => setTimeout(resolve, ${ms}));`,
     `fs.appendFileSync(file, 'end ' + Date.now() + '\\n');`,
   ].join('\n'));
@@ -145,7 +145,8 @@ function startGate(repo, out, env, step = null) {
   child.stdout.on('data', (d) => { stdout += d; });
   child.stderr.on('data', (d) => { stderr += d; });
   const done = new Promise((resolve) => child.on('exit', (status, signal) => resolve({ status, signal, stdout, stderr })));
-  return { child, done };
+  // output() is what the gate has written so far, for a test that acts on a line before the gate ends.
+  return { child, done, output: () => ({ stdout, stderr }) };
 }
 
 function stop(child) { try { child.kill('SIGKILL'); } catch { /* already gone */ } }
@@ -225,13 +226,18 @@ test('two projects sharing an hb home take one full-tier slot each, and both rec
   const home = heavyHome('shared');
   const a = gateProject('shared-a');
   const b = gateProject('shared-b');
-  a.write('checks.json', { slow: timingScript(a.repo, path.join(a.repo, 'a.log'), 1000) });
+  // The first check lasts at least a second and until the second gate has reported that it waits, 15 s at most (less
+  // than the 20 s after which a waiter runs without a slot), so the wait does not depend on how fast that gate starts.
+  const waiting = path.join(a.dir, 'second-gate-waits');
+  a.write('checks.json', { slow: timingScript(a.repo, path.join(a.repo, 'a.log'), 15000, waiting, 1000) });
   b.write('checks.json', { quick: timingScript(b.repo, path.join(b.repo, 'b.log'), 0) });
   const ga = startGate(a.repo, a.out, heavyEnv(home, 'run-a'), 'verify');
   try {
     await waitFor(() => fs.existsSync(path.join(a.repo, 'a.log')), 'the first check to start');
     const gb = startGate(b.repo, b.out, heavyEnv(home, 'run-b'), 'stop');
     try {
+      await waitFor(() => gb.output().stderr.includes('waiting for a slot'), 'the second gate to wait for a slot');
+      fs.writeFileSync(waiting, '');
       const [ra, rb] = await Promise.all([ga.done, gb.done]);
       assert.equal(ra.status, 0, ra.stderr);
       assert.equal(rb.status, 0, rb.stderr);
@@ -250,7 +256,7 @@ test('two projects sharing an hb home take one full-tier slot each, and both rec
       if (process.platform === 'linux') assert.ok(Number.isFinite(ea.loadAverage));
       assert.deepEqual(fs.readdirSync(lockDir(home)), []);
     } finally { stop(gb.child); }
-  } finally { stop(ga.child); }
+  } finally { fs.writeFileSync(waiting, ''); stop(ga.child); }
 });
 
 test("each contender applies its own effective setting: a second slot does not wait behind another project's limit of one", async () => {
@@ -406,28 +412,37 @@ test("the heavy-check wait is outside the check's own time limit", async () => {
   const home = heavyHome('timeout');
   const a = gateProject('timeout-a');
   const b = gateProject('timeout-b');
-  a.write('checks.json', { slow: timingScript(a.repo, path.join(a.repo, 'a.log'), 4000) });
-  // The check itself is instantaneous and has two seconds; the wait before it starts is longer than those two seconds,
-  // so a limit that counted the wait would end the check before or as it starts.
+  // The check itself is instantaneous and has LIMIT_S seconds. The first check holds the slot until this test releases
+  // it, after the second gate has waited longer than that limit, so a limit that counted the wait would end the check
+  // before or as it starts. The times are wide because a loaded machine needs seconds to start a process: with a
+  // two-second limit the instantaneous check itself timed out.
+  const LIMIT_S = 8;
+  const release = path.join(a.dir, 'release-the-slot');
+  const env = (run) => heavyEnv(home, run, { HB_TEST_HEAVY_CHECK_WAIT_MS: '60000' });
+  a.write('checks.json', { slow: timingScript(a.repo, path.join(a.repo, 'a.log'), 45000, release) });
   b.write('checks.json', { slow: timingScript(b.repo, path.join(b.repo, 'b.log'), 0) });
-  b.write('check-limit.json', { seconds: 2 });
-  const ga = startGate(a.repo, a.out, heavyEnv(home, 'run-a'));
+  b.write('check-limit.json', { seconds: LIMIT_S });
+  const ga = startGate(a.repo, a.out, env('run-a'));
   try {
     await waitFor(() => fs.existsSync(path.join(a.repo, 'a.log')), 'the first check to start');
-    const gb = startGate(b.repo, b.out, heavyEnv(home, 'run-b'), 'post-fix');
+    const gb = startGate(b.repo, b.out, env('run-b'), 'post-fix');
     try {
+      await waitFor(() => gb.output().stderr.includes('waiting for a slot'), 'the second gate to wait for a slot');
+      await new Promise((resolve) => setTimeout(resolve, (LIMIT_S + 1) * 1000));
+      fs.writeFileSync(release, '');
       const [ra, rb] = await Promise.all([ga.done, gb.done]);
       assert.equal(ra.status, 0, ra.stderr);
       assert.equal(rb.status, 0, rb.stderr);
-      assert.match(rb.stderr, /slot 1 admitted after \d+\.\d s/);
+      const waited = /slot 1 admitted after (\d+\.\d) s/.exec(rb.stderr);
+      assert.ok(waited && Number(waited[1]) > LIMIT_S, `the wait must be longer than the check's limit of ${LIMIT_S} s: ${rb.stderr}`);
       assert.doesNotMatch(rb.stderr, /timed out/);
       const eb = evidence(b.out)[0];
       assert.deepEqual([eb.exitCode, eb.timedOut, eb.step], [0, undefined, 'post-fix']);
-      assert.ok(Number.isInteger(eb.durationMs) && eb.durationMs >= 0 && eb.durationMs < 2000, JSON.stringify(eb));
+      assert.ok(Number.isInteger(eb.durationMs) && eb.durationMs >= 0 && eb.durationMs < LIMIT_S * 1000, JSON.stringify(eb));
       assert.ok(marks(path.join(b.repo, 'b.log')).start >= marks(path.join(a.repo, 'a.log')).end);
       assert.deepEqual(fs.readdirSync(lockDir(home)), []);
     } finally { stop(gb.child); }
-  } finally { stop(ga.child); }
+  } finally { fs.writeFileSync(release, ''); stop(ga.child); }
 });
 
 test('unusable coordination storage is reported and the check runs without a slot', () => {

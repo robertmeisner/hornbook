@@ -53,7 +53,7 @@ nodes:
 
       Read the whole target, not only the findings:
       - For "subject": "task", read the task file at the captured version: its outcome, scope, exclusions, acceptance criteria, definition of done and plan, and the source receipts' findings. Judge whether the task is clear, complete and consistent enough to build.
-      - For "subject": "code", read the task and the change at the captured head with git show <head>, git show --stat <head> and git diff <head>^ <head>. Judge the code and its tests against the task, not against the current checkout.
+      - For "subject": "code", read the task and the complete change with git diff <batchBaseline> <head>, using the captured values in selection.json. Read affected code and tests at <head> with git show <head>:<path>. List merges with git rev-list --merges <batchBaseline>..<head> and inspect each with git show --remerge-diff <merge>, including conflict resolutions. Judge against the task, not the current checkout. If the baseline or any required evidence is unavailable, return a blocker explaining what could not be read.
 
       For each entry in "findings" (the selected findings), decide unresolved: true when it is still a real problem for this target, false when it is fixed or does not apply. Give a short note with each answer: what still fails when true, or why it is fixed or does not apply when false. Keep its receipt and finding id unchanged.
       For "newFindings", add a blocker or should finding the target itself has, with a new id and the text that a reader needs. Do not repeat an unresolved selected finding's id, and do not report nits. Return every selected finding exactly once and every new finding with id, severity and text. Do not edit anything.

@@ -216,6 +216,25 @@ describe('harness-recheck selection and coverage', () => {
     assert.match(target(p, 'code', ['--head', '0'.repeat(40)], { fail: true }), /is not a commit in this repository/);
   });
 
+  test('code selection captures the batch baseline for a complete multi-commit merge review', () => {
+    const { project: p } = fixtures.ready();
+    task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+    const baseline = status(p).batchBaseline;
+    const first = commitOnTaskBranch(p, 'DH-1', 'src/first.txt');
+    const second = commitOnTaskBranch(p, 'DH-1', 'src/second.txt');
+    const tree = git(p, 'rev-parse', `${second}^{tree}`);
+    const merge = git(p, 'commit-tree', tree, '-p', second, '-p', first, '-m', 'merge');
+    const prop = load(p, 'code', merge, 'run-code-range');
+    assert.equal(prop.res.status, 0, prop.res.stderr);
+    assert.equal(prop.selection.batchBaseline, baseline);
+    const diff = git(p, 'diff', '--name-only', prop.selection.batchBaseline, prop.selection.head);
+    assert.match(diff, /src\/first\.txt/);
+    assert.match(diff, /src\/second\.txt/);
+    const workflow = fs.readFileSync(path.join(ROOT, 'components/workflows/harness-recheck/harness-recheck.yaml'), 'utf8');
+    assert.match(workflow, /git diff <batchBaseline> <head>/);
+    assert.match(workflow, /git show --remerge-diff/);
+  });
+
   test('a branch head is covered by an independent review, a new head needs a recheck, and an off-branch head needs an exact recheck', () => {
     const { project: p } = fixtures.ready();
     task(p, ['claim', 'DH-1'], { as: 'codex:w1' });

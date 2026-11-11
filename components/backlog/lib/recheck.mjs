@@ -130,7 +130,7 @@ export function target(model, task, subject, { head, expectVersion, repo } = {})
   const commit = resolveCommit(repo, head ?? branchHead);
   const findings = selection(valid, 'code');
   const coverage = codeCoverage(valid, legacy, { head: commit, branchHead, repo });
-  return { id: task.id, subject, stage: derived.stage, condition, ledger: model.commit, head: commit, target: commit,
+  return { id: task.id, subject, stage: derived.stage, condition, ledger: model.commit, head: commit, target: commit, batchBaseline: derived.batchBaseline,
     findings, uncovered: coverage.uncovered, reason: coverage.reason, work: findings.length > 0 || coverage.uncovered };
 }
 

@@ -11,7 +11,6 @@ import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { checkLimitSeconds, loadManifest } from '../src/manifest.mjs';
 import { acquireHeavyCheck, groupGone, heavyCheckSettings, identityGone, loadAverage, lockDirectory, processStart, slotName, WAIT_LIMIT_MS } from '../components/workflows/.shared/heavy-checks.mjs';
-import { runHostCheck } from '../src/integrate.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const GATE = path.join(root, 'components/workflows/.shared/gate.mjs');
@@ -336,8 +335,11 @@ test('two contenders reclaiming one stale slot never remove each other\'s lock',
   const shared = path.join(fs.mkdtempSync(path.join(TEST_TMP, 'hb-heavy-race-log-')), 'shared.log');
   const a = gateProject('race-a');
   const b = gateProject('race-b');
-  a.write('checks.json', { check: timingScript(a.repo, shared, 300) });
-  b.write('checks.json', { check: timingScript(b.repo, shared, 300) });
+  // Both checks last until this test has seen a reclaim and a wait, 15 s at most: less than the 20 s after which a
+  // waiter runs without a slot, so the losing contender is still waiting when the release is written.
+  const release = path.join(a.dir, 'release-the-slot');
+  a.write('checks.json', { check: timingScript(a.repo, shared, 15000, release) });
+  b.write('checks.json', { check: timingScript(b.repo, shared, 15000, release) });
   const dead = spawn(process.execPath, ['-e', ''], { stdio: 'ignore', windowsHide: true });
   await new Promise((resolve) => dead.on('exit', resolve));
   await waitFor(() => { try { process.kill(dead.pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } }, 'the dead helper to be reaped');
@@ -347,16 +349,24 @@ test('two contenders reclaiming one stale slot never remove each other\'s lock',
   const ga = startGate(a.repo, a.out, heavyEnv(home, 'run-a'));
   const gb = startGate(b.repo, b.out, heavyEnv(home, 'run-b'));
   try {
+    // The reclaiming gate is not necessarily the gate that ends up holding the slot, and one gate may print both
+    // lines, so the wait looks at the two gates together.
+    await waitFor(() => {
+      const out = ga.output().stderr + gb.output().stderr;
+      return /reclaimed slot 1 from \/work\/gone \(run gone-run\)/.test(out) && out.includes('waiting for a slot');
+    }, 'a reclaim and a wait among the two gates');
+    fs.writeFileSync(release, '');
     const [ra, rb] = await Promise.all([ga.done, gb.done]);
     assert.equal(ra.status, 0, ra.stderr);
     assert.equal(rb.status, 0, rb.stderr);
     const reclaimed = [ra.stderr, rb.stderr].filter((text) => /reclaimed slot 1 from \/work\/gone \(run gone-run\)/.test(text));
     assert.equal(reclaimed.length, 1, `${ra.stderr}\n---\n${rb.stderr}`);
+    assert.match(`${ra.stderr}\n${rb.stderr}`, /waiting for a slot/);
     const events = [...fs.readFileSync(shared, 'utf8').matchAll(/^(start|end) (\d+)$/gm)].map((m) => [m[1], Number(m[2])]);
     assert.deepEqual(events.map(([kind]) => kind), ['start', 'end', 'start', 'end'], JSON.stringify(events));
     assert.ok(events[2][1] >= events[1][1], JSON.stringify(events));
     assert.deepEqual(fs.readdirSync(lockDir(home)), []);
-  } finally { stop(ga.child); stop(gb.child); }
+  } finally { fs.writeFileSync(release, ''); stop(ga.child); stop(gb.child); }
 });
 
 test('a gate killed abruptly leaves a slot that is reclaimed only after its check tree stopped', async () => {
@@ -465,14 +475,35 @@ test('a host integration check waits for a heavy slot and records its duration a
   const home = heavyHome('host');
   const a = gateProject('host-a');
   const b = gateProject('host-b');
-  a.write('checks.json', { slow: timingScript(a.repo, path.join(a.repo, 'a.log'), 1200) });
+  // The holder lasts until the host check has reported that it waits, 15 s at most (less than the 20 s after which a
+  // waiter runs without a slot), so the wait does not depend on how fast the host starts.
+  const waiting = path.join(a.dir, 'host-waits');
+  a.write('checks.json', { slow: timingScript(a.repo, path.join(a.repo, 'a.log'), 15000, waiting) });
   const command = timingScript(b.repo, path.join(b.repo, 'b.log'), 0);
+  const resultFile = path.join(b.dir, 'host-result.json');
+  // runHostCheck is synchronous, so the host runs in a child process: its stderr shows the wait while it happens.
+  const host = path.join(b.dir, 'host.mjs');
+  fs.writeFileSync(host, [
+    `import fs from 'node:fs';`,
+    `import { runHostCheck } from ${JSON.stringify(path.join(root, 'src/integrate.mjs'))};`,
+    `const [command, cwd, file] = process.argv.slice(2);`,
+    `const { exitCode, durationMs, loadAverage, outputSha256 } = runHostCheck(command, { cwd, project: cwd, run: 'run-b', env: process.env });`,
+    `fs.writeFileSync(file, JSON.stringify({ exitCode, durationMs, loadAverage, outputSha256 }));`,
+  ].join('\n'));
   const ga = startGate(a.repo, a.out, heavyEnv(home, 'run-a'));
+  let child = null;
   try {
     await waitFor(() => fs.existsSync(path.join(a.repo, 'a.log')), 'the slot holder to start');
-    const result = runHostCheck(command, { cwd: b.repo, project: b.repo, run: 'run-b', env: heavyEnv(home, 'run-b') });
-    const ra = await ga.done;
+    child = spawn(process.execPath, [host, command, b.repo, resultFile], { cwd: b.repo, env: heavyEnv(home, 'run-b'), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    let stderr = '';
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    const hostDone = new Promise((resolve) => child.on('exit', resolve));
+    await waitFor(() => stderr.includes('heavy checks: waiting for a slot'), 'the host check to wait for a slot');
+    fs.writeFileSync(waiting, '');
+    const [, ra] = await Promise.all([hostDone, ga.done]);
     assert.equal(ra.status, 0, ra.stderr);
+    assert.match(stderr, /heavy checks: waiting for a slot; held by .* \(run run-a\)/);
+    const result = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
     assert.equal(result.exitCode, 0);
     assert.ok(Number.isInteger(result.durationMs) && result.durationMs >= 0);
     if (process.platform === 'linux') assert.ok(Number.isFinite(result.loadAverage), JSON.stringify(result));
@@ -480,7 +511,11 @@ test('a host integration check waits for a heavy slot and records its duration a
     assert.match(result.outputSha256, /^[0-9a-f]{64}$/);
     assert.ok(marks(path.join(b.repo, 'b.log')).start >= marks(path.join(a.repo, 'a.log')).end);
     assert.deepEqual(fs.readdirSync(lockDir(home)), []);
-  } finally { stop(ga.child); }
+  } finally {
+    fs.writeFileSync(waiting, '');
+    if (child) stop(child);
+    stop(ga.child);
+  }
 });
 
 // B1: the supervisor the slot records must lead the check's process group. When the host and the supervisor are

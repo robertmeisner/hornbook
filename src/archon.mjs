@@ -248,9 +248,12 @@ function startProblems(provenance, checkoutBaseline) {
 
 // The event log and a host-side hash check decide the verdict, not the agent-writable worktree.
 // What Archon bound and how each node's session started, for hb doctor's evidence; the release's session map gives the source.
+// The session ids are the ones the agent CLI reported, kept with the provider and requested model so a later run of the
+// same task can find a session it may continue (never across a change of model).
 export function stepRecords(nodes, sessions = {}) {
   return Object.fromEntries(nodes.filter((n) => n.execution?.binding).map((n) => [n.nodeId, {
     provider: n.execution.binding.provider ?? null,
+    model: n.execution.binding.model?.requested ?? null,
     state: n.state,
     sessionIds: n.sessionIds ?? [],
     origin: n.execution.binding.sessionOrigin ?? 'unrecorded',

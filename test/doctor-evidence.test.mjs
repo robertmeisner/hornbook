@@ -399,7 +399,7 @@ test('AC 8: a verified run records its artifacts folder, and each Claude node it
   const recovery = { action: 'fresh', code: 'unsupported', reason: 'Archon test cannot continue a prior session', source: { run: 'prior-run', sessionId: 'prior-s' } };
   writeFile(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run: runId, workflow: 'harness-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/harness-task-1', taskBranch: 'hb/task/DH-1', recovery } })}\n`);
   const nodes = [
-    { nodeId: 'implement', state: 'completed', sessionIds: ['impl-s'], execution: { binding: { provider: 'claude', sessionOrigin: 'fresh' } } },
+    { nodeId: 'implement', state: 'completed', sessionIds: ['impl-s'], execution: { binding: { provider: 'claude', model: { requested: 'sonnet' }, sessionOrigin: 'fresh' } } },
     { nodeId: 'fix-r1', state: 'completed', sessionIds: ['fix-s'], execution: { binding: { provider: 'claude', sessionOrigin: 'resumed' } } },
   ];
   writeJson(path.join(state, 'state.json'), { runs: [{ id: runId, status: 'completed', started_at: '2026-11-06T10:00:00Z', completed_at: '2026-11-06T10:05:00Z', working_path: wt, transcript_path: path.join(logs, `${runId}.jsonl`), checkout_baseline: { commit: baseline }, nodes }] });
@@ -412,8 +412,8 @@ test('AC 8: a verified run records its artifacts folder, and each Claude node it
   }
   assert.equal(record0.artifacts, artifacts);
   assert.deepEqual(record0.steps, {
-    implement: { provider: 'claude', state: 'completed', sessionIds: ['impl-s'], origin: 'fresh', resumeFrom: null },
-    'fix-r1': { provider: 'claude', state: 'completed', sessionIds: ['fix-s'], origin: 'resumed', resumeFrom: 'implement' },
+    implement: { provider: 'claude', model: 'sonnet', state: 'completed', sessionIds: ['impl-s'], origin: 'fresh', resumeFrom: null },
+    'fix-r1': { provider: 'claude', model: null, state: 'completed', sessionIds: ['fix-s'], origin: 'resumed', resumeFrom: 'implement' },
   });
   assert.deepEqual(record0.recovery, recovery);
   const onDisk = JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json'), 'utf8'));

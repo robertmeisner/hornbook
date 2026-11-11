@@ -677,6 +677,8 @@ Every step also runs with `DISABLE_AUTOUPDATER=1`, so the Claude Code CLI a step
 
 `hb runs report [--days <n>] [--end <date>] [--json]` reports UTC days and workflows, with runs, passed, passed first time, median wall time and rounds, USD and input, cached, non-cached and output tokens. A passed task or groom run is first time when it has one completed review or draft round; without a round count it is not first time. Other workflows count all passes. Missing values are a dash and partial sums or medians show how many runs they cover. The default window is seven UTC days ending today; `--end` chooses the last day. A second table lists each step’s provider, requested model and effort and the number of runs using it. The report reads local records only, writes nothing and reports unreadable lines and missing records.
 
+A third table shows cache use per workflow and step over the whole window: the runs, input tokens in all, read from cache and written to cache, and the cached share (read from cache divided by all input); `--json` returns it as `caching`. The `(all steps)` row sums a workflow's steps, and a step inside an aggregate node is counted once, under its own name. A step whose run record has no token counts is left out of the sums and counted under "Steps without counts"; cache writes show only where the run record holds them, with the number of steps they cover. Keep a change to prompts or sessions only when the cached share of the steps it touches rises.
+
 ```bash
 hb brief
 hb task list

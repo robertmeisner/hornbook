@@ -182,8 +182,8 @@ test('resumeDecision: the pinned Archon starts fresh with the unsupported mechan
 
 // --- model-mapping fallback ---
 
-// A project building the real harness-task workflow, with an optional workflow-models.yaml.
-function project(models) {
+// A project building the real workflows in the include list, with an optional workflow-models.yaml.
+function project(models, include = ['.shared', 'harness-task']) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'sessions-'));
   const components = (c) => path.join(REPO, 'components', c);
   writeJson(path.join(dir, 'harness.json'), {
@@ -194,7 +194,7 @@ function project(models) {
       policy: { kind: 'policy', source: { type: 'local', path: components('policy') } },
       backlog: { kind: 'backlog', source: { type: 'local', path: components('backlog') } },
       skills: skillsComponent(fs.mkdtempSync(path.join(TEST_TMP, 'skills-'))),
-      workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include: ['.shared', 'harness-task'] },
+      workflows: { kind: 'workflows', source: { type: 'local', path: components('workflows') }, include },
     },
   });
   if (models) writeFile(path.join(dir, 'workflow-models.yaml'), models);
@@ -221,6 +221,30 @@ test('a fix mapped to another provider, model or effort than implement starts fr
     assert.deepEqual(built.sessionFallbacks, {});
     assert.deepEqual(readJson(path.join(built.dir, 'release.json')).sessionFallbacks, {});
   }
+});
+
+test('groom reviewers keep their mapped provider and model in every round and continue their own previous round', async () => {
+  const models = 'default: claude/opus high\nharness-groom.grill-structure: codex/gpt-6.1-sol medium\nharness-groom.grill-risk: codex/gpt-6.1-sol high\n';
+  const built = await buildRelease(project(models, ['.shared', 'harness-groom']), { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });
+  const yaml = fs.readFileSync(path.join(built.dir, 'archon/harness/harness-groom/harness-groom.yaml'), 'utf8');
+  const node = (id) => yaml.match(new RegExp(`^  - id: ${id}\\n[^]*?(?=^  - id: |^  # )`, 'm'))?.[0] ?? '';
+  const picks = (block) => ({ provider: block.match(/^    provider: (.*)$/m)?.[1], model: JSON.parse(block.match(/^    model: (.*)$/m)[1]), effort: block.match(/^    effort: (.*)$/m)?.[1] });
+  const codex = (effort) => ({ provider: 'codex', model: 'gpt-6.1-sol', effort });
+  const claude = { provider: 'claude', model: 'opus', effort: 'high' };
+  for (const r of [1, 2, 3]) {
+    assert.deepEqual(picks(node(`grill-structure-r${r}`)), codex('medium'), `grill-structure-r${r}`);
+    assert.deepEqual(picks(node(`grill-risk-r${r}`)), codex('high'), `grill-risk-r${r}`);
+    assert.deepEqual(picks(node(`draft-r${r}`)), claude, `draft-r${r}`);
+    assert.deepEqual(picks(node(`synthesize-r${r}`)), claude, `synthesize-r${r}`);
+  }
+  const release = readJson(path.join(built.dir, 'release.json'));
+  const sessions = release.sessions['harness-groom'];
+  for (const id of ['grill-structure', 'grill-risk', 'synthesize']) {
+    assert.equal(sessions[`${id}-r1`], 'fresh');
+    for (const r of [2, 3]) assert.deepEqual(sessions[`${id}-r${r}`], { resume: `${id}-r${r - 1}` }, `${id}-r${r}`);
+  }
+  assert.equal(release.sessionFallbacks['harness-groom'], undefined);
+  assert.deepEqual(built.sessionFallbacks, {});
 });
 
 test('hb build prints the session fallbacks, also when the build is unchanged', () => {

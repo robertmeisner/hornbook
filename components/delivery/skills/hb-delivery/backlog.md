@@ -162,7 +162,7 @@ When a task cannot fit, use the existing split procedure: after `hb run --check`
 
 ## Grooming and decline
 
-`hb run harness-groom --task <id>` drafts the task, has fresh reviewers grill it in parallel for bounded rounds, and settles when nothing material remains. The coordinator adjudicates the findings and the PO or recorded PO delegate records the READY decision. `hb task groom` is the read-only health pass you can run any time.
+`hb run harness-groom --task <id>` drafts the task, has two reviewers grill it in parallel for bounded rounds, and settles when nothing material remains. Round 1 of the drafter, both reviewers and the synthesis starts fresh, and each later round continues its own previous round; a refused or incomplete round ends the run at the next round's continuation, so recovery is a fresh groom run. The coordinator adjudicates the findings and the PO or recorded PO delegate records the READY decision. `hb task groom` is the read-only health pass you can run any time.
 
 A PO or recorded PO delegate records a decline with `hb task ready <id> --decline --channel "<words and where>" --as <actor>`. The decline is recorded even when the task would not otherwise qualify, except on a paused or parent task. It is a decision, not a deletion: keep the task, its decision and its labels so the evidence stays, unless the owner archives it. A declined task is reopened through the supported route, not by editing its status.
 

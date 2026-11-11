@@ -340,13 +340,13 @@ At the time of this check, the grooming run in the test copy stopped with `"verd
 
 **Its own `AGENTS.md` or `CLAUDE.md`.** hb never writes or edits them. Commit them, so that worktrees and other machines see them; without a committed instruction file, doctor prints the warn line above. If you keep both, have `CLAUDE.md` import `AGENTS.md`, as the test copy does with `@AGENTS.md`.
 
-**A `backlog/` folder or a Backlog.md board.** `hb task init` refuses to use it. In the test copy, with a Backlog.md board in `backlog/`, it printed:
+**A `backlog/` folder or a Backlog.md board.** `hb task init` refuses to use it, and the refusal writes nothing anywhere: it checks the folder before it fetches, writes the ledger or creates the checkout. In the test copy, with a Backlog.md board in `backlog/`, it printed:
 
 ```
 task: <project>\backlog exists and is not the ledger checkout
 ```
 
-The refused run had already created the `hb/backlog` ledger on origin: `git ls-remote origin` listed it after the harness push and before the fix. Move the folder out of the project, then initialise again:
+A refused run under a release before this fix had already created the `hb/backlog` ledger on origin: `git ls-remote origin` listed it after the harness push. Such a release can leave that ledger behind when it refuses; this release writes nothing. Move the folder out of the project, then initialise again:
 
 ```bash
 mv backlog <scratch>/backlog-aside

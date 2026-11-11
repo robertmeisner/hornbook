@@ -637,6 +637,27 @@ describe('hb clean retires failed runs and finished integrations', () => {
     assert.match(b.reason, /^checked out by worktree .* since the listing$/);
     assert.ok(fs.existsSync(f.wt('I1')) && branchNames(f.p).has(f.branch));
   });
+
+  // A retire-mode branch gets the ordinary keep rules too: the always-kept names, the run/task-branch gate and the
+  // unmerged rule. The integration branch of (y) is the only non-run name that may pass, and only with its evidence.
+  test('(ad) a retired worktree leaves always-kept and non-run branches; only an evidence-matched integration branch passes the gate', () => {
+    const f = worktreesFixture();
+    const p = f.project;
+    const extra = [['W10', 'hb/keep/x', 20], ['W11', 'hb/backlog', 21], ['W12', 'feature/x', 22]];
+    for (const [w, branch] of extra) git(p, 'worktree', 'add', '-q', '-b', branch, f.wt(w), 'main');
+    writeRuns(f, [...RUNS, ...extra.map(([w, , n]) => [w, n, 'failed', 'blocked'])]);
+    const out = plan(f);
+    const kept = (name) => out.keep.find((i) => i.kind === 'branch' && i.name === name);
+    for (const [w] of extra) assert.ok(byPath(out.remove, f, w), w);
+    assert.equal(kept('hb/keep/x')?.reason, 'hb/keep branches are always kept');
+    assert.equal(kept('hb/backlog')?.reason, 'hb/backlog is always kept');
+    assert.equal(kept('feature/x')?.reason, 'not a run or task branch');
+    for (const name of ['hb/keep/x', 'hb/backlog', 'feature/x']) assert.ok(!out.remove.some((i) => i.kind === 'branch' && i.name === name), name);
+    const r = hb(f, ['--yes', '--json']);
+    assert.equal(r.status, 0, r.stderr);
+    for (const [w] of extra) assert.ok(!fs.existsSync(f.wt(w)), w);
+    for (const name of ['hb/keep/x', 'hb/backlog', 'feature/x']) assert.ok(branchNames(p).has(name), name);
+  });
 });
 
 describe('hb clean --yes removes exactly what it listed', () => {

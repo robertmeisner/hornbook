@@ -295,6 +295,15 @@ function completePlan(project, { cwd = process.cwd() } = {}) {
   // Rules (iii) and (iv) of a candidate; null when it may be removed.
   const branchRule = (name, sha) => keptReason(name) ?? (mergedInto(sha) ? null : unmerged);
   const mainRule = (name) => (main.branch === name ? 'checked out in the main checkout' : null);
+  // A retire-mode worktree leaves its branch behind, so that branch gets the same protections as the ordinary loop:
+  // the always-kept names, the run/task-branch gate, the main checkout and then the task/receipt and merged rules.
+  // Only an integration's journal-matched branch may pass the gate, and only for the worktree it matched.
+  const retireBranchRule = (name, sha, evidenceBranch) => {
+    if (name === 'hb/backlog') return 'hb/backlog is always kept';
+    if (name.startsWith('hb/keep/')) return 'hb/keep branches are always kept';
+    if (!CANDIDATE.test(name) && !evidenceBranch) return 'not a run or task branch';
+    return mainRule(name) ?? branchRule(name, sha);
+  };
 
   const byPath = new Map();
   for (const r of runs) if (r.working_path) byPath.set(key(r.working_path), [...(byPath.get(key(r.working_path)) ?? []), r]);
@@ -350,10 +359,11 @@ function completePlan(project, { cwd = process.cwd() } = {}) {
       continue;
     }
     RETIRE.set(item, mode === 'integration' ? { mode, run: integrated[0].id, evidence: evidence.get(integrated[0].id) } : { mode, run: retirable[0].id });
-    // Abandon and git worktree remove both leave the branch; it goes only when it is merged and unprotected.
+    // Abandon and git worktree remove both leave the branch; it goes only when the ordinary rules allow it.
     if (wt.branch) {
       decidedBranches.add(wt.branch);
-      const why = mainRule(wt.branch) ?? branchRule(wt.branch, wt.sha);
+      const evidenceBranch = mode === 'integration' && RETIRE.get(item).evidence?.branch === wt.branch;
+      const why = retireBranchRule(wt.branch, wt.sha, evidenceBranch);
       (why ? keep : remove).push({ kind: 'branch', name: wt.branch, sha: wt.sha, reason: why ?? `merged into ${mergedInto(wt.sha)}` });
     }
   }

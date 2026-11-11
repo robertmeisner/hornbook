@@ -1449,9 +1449,11 @@ const commands = {
   set(opts) {
     const [key, raw] = opts._;
     if (!SETTINGS.includes(key)) throw new Error(`set changes ${SETTINGS.join(' or ')}, not ${key ?? 'nothing'}`);
-    if (raw === undefined) throw new Error('usage: set <key> <value> --as human:<name>');
+    if (raw === undefined) throw new Error('usage: set <key> <value> --as human:<name> (fastLane also --as <coordinator>)');
     const actor = makeActor(opts, call.env);
-    if (actor.kind !== 'human' || !actor.id.startsWith('human:')) throw new Error('only a person may change backlog settings');
+    const person = actor.kind === 'human' && actor.id.startsWith('human:');
+    // fastLane alone may also be set by the project's coordinator (owner decision 2026-11-11); the check is in the write below.
+    if (!person && key !== 'fastLane') throw new Error('only a person may change backlog settings');
     let value;
     if (key === 'integration' && !raw.startsWith('"')) value = raw;
     else try { value = JSON.parse(raw); } catch { throw new Error(`${key} needs a JSON value, not ${raw}`); }
@@ -1463,6 +1465,9 @@ const commands = {
         return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, integration: value }, null, 2)}\n`]] };
       }
       if (key === 'fastLane') {
+        // The coordinator is an agent to whom a person has delegated a role for the whole ledger (scope "*").
+        const coordinator = (model.receipts.get('*') ?? []).some((r) => r.type === 'delegation' && r.scope === '*' && r.delegate === actor.id && r.actor?.kind === 'human');
+        if (!person && !coordinator) throw new Error(`only a person or the project's coordinator may change fastLane; ${actor.id} holds no ledger-wide delegation from a person`);
         const settings = fastLaneSettings({ fastLane: value });
         if (!settings.enabled && settings.reason !== 'fast lane is disabled') throw new Error(settings.reason);
         if (JSON.stringify(model.hb.fastLane) === JSON.stringify(value)) return null;

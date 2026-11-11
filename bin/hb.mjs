@@ -58,9 +58,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   deliver <task> --as host:name [--admission text]  resume or start delivery
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
-  run <workflow> --message-file <path> [same options]
-    read the message from a UTF-8 file instead of the command line; for
-    harness-task --task it becomes the coordinator notes
+  run <workflow> --message-file <path> [same options]  message from a UTF-8 file, not words
   run <workflow> --preflight [--task ID --as host:name]
     report requirements, estimate and worktree; starts nothing
   run --cancel <run-id>                cancel a supervised run and confirm its outcome

@@ -1752,8 +1752,9 @@ const commands = {
       const listed = model.derived(id).open.task;
       const check = opts.decline ? undefined : (after) => {
         const gate = after.derived(id).gates.find((g) => g.into === 'READY');
-        if (!gate.ok) throw refuse(`${id} is not READY: ${gate.reasons.join('; ')}`);
-        if (listed.length) throw refuse(`${id} is not READY: unadjudicated material findings: ${listed.map((e) => `${e.receipt}#${e.finding}${e.deferred ? ' (deferred)' : ''}`).join(', ')}`);
+        const reasons = gate.ok ? [] : [...gate.reasons];
+        if (listed.length && !reasons.some((r) => r.startsWith('unadjudicated material findings'))) reasons.push(`unadjudicated material findings: ${listed.map((e) => `${e.receipt}#${e.finding}${e.deferred ? ' (deferred)' : ''}`).join(', ')}`);
+        if (reasons.length) throw refuse(`${id} is not READY: ${reasons.join('; ')}`);
       };
       return { message: `PO decision on ${id}`, check, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel: opts.channel }, actor, 'po')] };
     });

@@ -471,7 +471,8 @@ test('setup creates and seeds a disposable trial project', async () => {
     try {
       const gapTask = (...args) => JSON.parse(execFileSync(process.execPath, [path.join(gap.project, '.harness/bin/task.mjs'), ...args, '--json'], { cwd: gap.project, env: gap.env, encoding: 'utf8', windowsHide: true }));
       assert.equal(gapTask('status', 'SHOP-5').stage, 'READY');
-      assert.equal(gapTask('history', '--task', 'SHOP-4').history.length, 0);
+      // The gap scenario seeds SHOP-1 to SHOP-3 and SHOP-5 (src/trial-sandbox.mjs); SHOP-4 is not a task there.
+      assert.throws(() => gapTask('history', '--task', 'SHOP-4'), /no task SHOP-4/);
       assert.equal(gapTask('history', '--task', 'SHOP-5').history.filter(row => row.type === 'delegation').length, 1);
     } finally { await cleanupSandbox(gap); }
     await fs.rm(path.join(project, 'workflow-models.yaml'));

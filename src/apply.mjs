@@ -8,7 +8,7 @@ import { doctor as inspect } from './doctor.mjs';
 import { initProject } from './edit.mjs';
 import { readRuns } from './evidence.mjs';
 import { loadManifest } from './manifest.mjs';
-import { install, readActive, readLedger, readPending, readRelease, syncLocal, verify } from './project.mjs';
+import { install, readActive, readLedger, readPending, readRelease, skipAdvice, syncLocal, verify } from './project.mjs';
 import { exists, git, readJson, run, walk, writeJson } from './util.mjs';
 import { toolInstalled } from './tools.mjs';
 
@@ -208,5 +208,12 @@ export function printApply(result) {
   if (result.restartWarning) console.log(result.restartWarning);
   if (result.manual?.length) console.log('Manual steps:');
   for (const step of result.manual ?? []) console.log(`  ${step}`);
+  const skipped = result.local?.skipped ?? [];
+  if (skipped.length) console.log('Skipped machine-local entries:');
+  for (const skip of skipped) {
+    console.log(`  ${skip}`);
+    const advice = skipAdvice(skip);
+    if (advice) console.log(`    ${advice}`);
+  }
   printSetup(result.setup);
 }

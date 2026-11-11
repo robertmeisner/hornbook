@@ -211,7 +211,7 @@ hb sync
 Use `hb init --local-remote` instead of `hb init` when the repository has no remote.
 
 - `hb init` writes `harness.json` only. It names the project after its folder and fills in [checks](#checks). An existing `harness.json` is left as it is.
-- `hb apply` builds the first release, writes the files listed under [What hb adds and never touches](#what-hb-adds-and-never-touches) and activates it. It installs the pinned tools, writes the machine-local `.codex` files and creates the backlog ledger. It prints `Activated <release>.`, the tools and providers it used, the backlog ledger, the manual steps and the setup files to save; `hb apply --json` carries the same as fields, including `local.skipped`.
+- `hb apply` builds the first release, writes the files listed under [What hb adds and never touches](#what-hb-adds-and-never-touches) and activates it. It installs the pinned tools, writes the machine-local `.codex` files and creates the backlog ledger. It prints `Activated <release>.`, the tools and providers it used, the backlog ledger, the manual steps, any machine-local entries it skipped (each with the action to take) and the setup files to save; `hb apply --json` carries the same as fields, including `local.skipped`.
 - `hb tools` prints the paths of the pinned Archon and RTK. In the test copy `hb apply` had already downloaded them, so the store was 112 MB after `hb apply` and still 112 MB after `hb tools` and `hb sync`.
 - `hb sync` sets up a teammate's machine: it installs any missing pinned tools, re-applies the machine-local entries and prints any `skipped` entries. The Codex RTK hook is written by the first `hb apply`, which installs RTK before it writes the hook.
 
@@ -377,7 +377,15 @@ The second run printed `ledger bd7f29aa191e; checkout current`. Git then shows t
 
 `hb task migrate` moves a board you have written as Markdown into the ledger. It reads one file whose tasks have `## APP-<n>: <title>` headings, takes `--stage APP-<n>=<STATUS>` for each task, and needs an empty ledger, so run it after `hb task init`. Each old body becomes a note marked `Legacy history, unverified by receipts`. It does not read the Backlog.md config or the board's folder, does not turn old statuses into receipts, and verifies and claims nothing: in the test copy the migrated READY task showed `ok READY (legacy, unverified)` and `todo IMPLEMENTING: no active claim`. hb has no import for a Backlog.md board, so convert the board to that heading format first.
 
-**Its own Claude or Codex hook files.** Plain `hb apply` prints no skip lines. `hb apply --json` carries them under `local.skipped`, and `hb sync` prints them in its `skipped` array; `hb doctor` repeats them as warn lines. In the test copy, with a tracked `.codex/config.toml` and an invalid `.codex/hooks.json`, `hb sync` printed:
+**Its own Claude or Codex hook files.** Plain `hb apply` prints each skipped entry under `Skipped machine-local entries:`, with the same text `hb sync` prints, and one line below it naming the action to take; a skip is a warning, so `hb apply` still succeeds. With a tracked `.codex/config.toml` it prints:
+
+```
+Skipped machine-local entries:
+  .codex/config.toml is tracked; policy not added
+    Untrack .codex/config.toml and run hb sync, or add the hb policy to it yourself.
+```
+
+`hb apply --json` carries the entries under `local.skipped`, and `hb sync` prints them in its `skipped` array; `hb doctor` repeats them as warn lines. In the test copy, with a tracked `.codex/config.toml` and an invalid `.codex/hooks.json`, `hb sync` printed:
 
 ```json
 "skipped": [

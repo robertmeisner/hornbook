@@ -171,11 +171,11 @@ const messageActor = (message) => message.match(/ actor=(\S+)$/)?.[1] ?? null;
 // --- launch ---
 
 // Every launch check, then the journal, written before Archon starts; the per-task lock makes check and reservation one step.
-export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) {
+export function launchIntegrate(project, { task, actor, noWorktree, listRuns, preflight = false }) {
   if (!task) throw new Refusal('no-task', `${INTEGRATE} needs --task`);
   if (!ACTOR.test(actor ?? '')) throw new Refusal('not-authorized', 'name the task coordinator or PO with --as <host>:<name>');
   if (noWorktree) throw new Refusal('no-worktree', `${INTEGRATE} runs only in an isolated worktree; drop --no-worktree`);
-  return withLock(path.join(lockDir(project), `task-${sha256(task).slice(0, 16)}.lock`), () => {
+  const check = () => {
     const show = freshRead(project, ['show', task, '--json'], throwRefusal);
     const { meta, derived: d } = show;
     const roles = [meta.coordinator, meta.po].filter((r) => r && r !== 'pool:agents');
@@ -201,6 +201,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
     if (!Object.keys(checks).length) throw new Refusal('no-checks', `release ${release} configures no checks; the host has nothing to re-run before it updates ${meta.integration}`);
     const suffix = mergeSuffix(project, target);
     if (!suffix.ok) throw new Refusal('bad-merge-suffix', suffix.reason);
+    if (preflight) return null;
     const launch = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const j = {
       v: 1, launch, run: null, message: runMessage({ task, target, reviewed: d.reviewedHead, launch, actor, suffix: suffix.suffix }), actor, task, ...pinned,
@@ -217,7 +218,8 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns }) 
       throw new Refusal('base-failed', `cannot create ${j.base}: ${branched.stderr.trim()}`);
     }
     return { ...j, file };
-  });
+  };
+  return preflight ? check() : withLock(path.join(lockDir(project), `task-${sha256(task).slice(0, 16)}.lock`), check);
 }
 
 // Bind as soon as Archon names the run; its base remains until the run settles.

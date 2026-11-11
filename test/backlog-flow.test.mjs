@@ -108,6 +108,7 @@ describe('backlog flow', () => {
       make([tree, '-p', fence, '-m', subject], { GIT_COMMITTER_EMAIL: 'other@localhost' }),
       make([tree, '-p', fence, '-p', base, '-m', subject]),
       make([otherTree, '-p', fence, '-m', subject]),
+      make([tree, '-p', fence, '-m', subject + '\ncontinued']),
     ];
     for (const sha of cases) {
       const result = task(project, ['verify', '--ref', sha, '--json'], { anyExit: true });

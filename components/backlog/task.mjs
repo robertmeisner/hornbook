@@ -2038,8 +2038,8 @@ const commands = {
       const release = body.match(/^Hb-Release: (\S+)/m)?.[1];
       let fence = false;
       if (!script && /^Integration fence [0-9a-f]{16}$/.test(body.split('\n')[0])) {
-        const [author, email, committer, committerEmail, parents, tree] = git(call.project, ['show', '-s', '--format=%an%x01%ae%x01%cn%x01%ce%x01%P%x01%T', sha]).out.split('\x01');
-        if (author === 'Hornbook' && email === 'hornbook@localhost' && committer === 'Hornbook' && committerEmail === 'hornbook@localhost' && /^[0-9a-f]+$/.test(parents)) {
+        const [author, email, committer, committerEmail, parents, tree, subject] = git(call.project, ['show', '-s', '--format=%an%x01%ae%x01%cn%x01%ce%x01%P%x01%T%x01%s', sha]).out.split('\x01');
+        if (/^Integration fence [0-9a-f]{16}$/.test(subject) && author === 'Hornbook' && email === 'hornbook@localhost' && committer === 'Hornbook' && committerEmail === 'hornbook@localhost' && /^[0-9a-f]+$/.test(parents)) {
           fence = tree === git(call.project, ['rev-parse', `${parents}^{tree}`]).out;
         }
       }

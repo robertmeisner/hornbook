@@ -34,7 +34,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate]
-                                        update pins, build, validate, activate; one step
+    update pins, build, validate, activate; one step
   update [component...]                 re-resolve remote versions and show the diff
   diff <release-a> <release-b> [--json] compare two releases
   validate <release-dir>                check a candidate in a disposable project
@@ -45,10 +45,10 @@ const USAGE = `hb <command> [--project dir] [--help]
   doctor [--json]                       report components, drift and blockers
   outdated [--json]                     check pinned components against newest upstream
   report [--since <iso>] [--now <iso>] [--json]
-                                        the status panel: what needs you, what finished, active runs and claims,
-                                        what is ready and the numbers; read only
+    the status panel: what needs you, what finished, active runs and claims,
+    what is ready and the numbers; read only
   clean [--yes] [--json]                list merged run branches and finished run worktrees; --yes removes
-                                        them; task branches and run records and logs are always kept
+    them; task branches and run records and logs are always kept
   tools                                 install pinned tools for the active release
   sync                                  tools plus machine-local entries, for a fresh clone
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
@@ -57,36 +57,36 @@ const USAGE = `hb <command> [--project dir] [--help]
   host import [--path source] [--check run-id]  retain the recorded local host
   deliver <task> --as host:name [--admission text]  resume or start delivery
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
-                                        starts in the background and prints its run id (--detach is optional)
+    starts in the background and prints its run id (--detach is optional)
   run <workflow> --preflight [--task ID --as host:name]
-                                        report requirements, estimate and worktree; starts nothing
+    report requirements, estimate and worktree; starts nothing
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
   run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts;
-                                        a run still going is reported as running and nothing is recorded
+    a run still going is reported as running and nothing is recorded
   run harness-adjudicate --task ID [--subject task|code] --as host:name
-                                        propose dispositions for open findings; records nothing
+    propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
-                                        adjudication: print the proposal; with --digest, confirm it
+    adjudication: print the proposal; with --digest, confirm it
   run --recover-launch <launch-id> --as host:name
-                                        bind an interrupted integration launch to its unique matching run
+    bind an interrupted integration launch to its unique matching run
   run harness-integrate --task ID --as host:name
-                                        merge a VERIFY task in a worktree; the host checks it, updates
-                                        the integration branch and records the verify receipt. Only the
-                                        task's coordinator or PO may launch and finish it
+    merge a VERIFY task in a worktree; the host checks it, updates
+    the integration branch and records the verify receipt. Only the
+    task's coordinator or PO may launch and finish it
   run --check <run-id> --as host:name [--reconcile | --close]
-                                        integration: finish or retry; --reconcile settles, once, an update
-                                        this clone pushed but the run cannot prove. The candidate is kept
-                                        at refs/hb/integrate/<run>; --close, by the launch actor, ends a run
-                                        that has not pushed, so the task can be launched again. See
-                                        docs/workflows.md for the recovery
+    integration: finish or retry; --reconcile settles, once, an update
+    this clone pushed but the run cannot prove. The candidate is kept
+    at refs/hb/integrate/<run>; --close, by the launch actor, ends a run
+    that has not pushed, so the task can be launched again. See
+    docs/workflows.md for the recovery
   runs report [--days <n>] [--end <date>] [--json]
-                                        report past runs by UTC day and workflow
+    report past runs by UTC day and workflow
   guide                                 print the hb-guide skill for the active release
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>]
-                                        the current state and next steps; read only
+    the current state and next steps; read only
   version`;
 
 // hb task forwards to the project's pinned script, after checking it against the installed release.

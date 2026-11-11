@@ -409,6 +409,7 @@ test('AC12: hb guide prints the active release skill, recovers a missing release
   const recovered = hb(dir, 'guide');
   assert.equal(recovered.status, 0, recovered.stderr);
   assert.ok(recovered.stdout.includes('## When something refuses or blocks'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(projectArchive(dir), rel.id, 'release.json'), 'utf8')).estimate, undefined);
 
   fs.rmSync(path.join(projectArchive(dir), rel.id, GUIDE_DIR), { recursive: true, force: true });
   const missing = hb(dir, 'guide');

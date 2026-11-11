@@ -13,8 +13,8 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.106`.
-- Lock fingerprint: `10800de2b47009a5759dc22a72b7583f7b512d3101d4a62765635c546bcae8a0`.
+- Release: `hornbook-0.12.107`.
+- Lock fingerprint: `708438bccf50d5163c273721134a5a5b368163e7002f9e778d9b1307f71c19e9`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -28,9 +28,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `core`: plugin, version local-002a1814a78a, enabled.
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `policy`: policy, version local-9cd60bca6d5a, enabled.
-- `backlog`: backlog, version local-5a3745b51a52, enabled.
+- `backlog`: backlog, version local-262e58131caf, enabled.
 - `delivery`: plugin, version local-dd6339c3cbfd, enabled.
-- `workflows`: workflows, version local-de9de3cb2bc3, enabled.
+- `workflows`: workflows, version local-745c341784b9, enabled.
 
 ### Workflows
 
@@ -63,13 +63,13 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 Every top-level `hb` command, as this release prints its usage:
 
 ```text
-hb <command> [--project dir]
+hb <command> [--project dir] [--help]
 
   init [--local-remote]                 write harness.json for this project
   apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate]
-                                        update pins, build, validate, activate; one step
+    update pins, build, validate, activate; one step
   update [component...]                 re-resolve remote versions and show the diff
   diff <release-a> <release-b> [--json] compare two releases
   validate <release-dir>                check a candidate in a disposable project
@@ -80,10 +80,10 @@ hb <command> [--project dir]
   doctor [--json]                       report components, drift and blockers
   outdated [--json]                     check pinned components against newest upstream
   report [--since <iso>] [--now <iso>] [--json]
-                                        the status panel: what needs you, what finished, active runs and claims,
-                                        what is ready and the numbers; read only
+    the status panel: what needs you, what finished, active runs and claims,
+    what is ready and the numbers; read only
   clean [--yes] [--json]                list merged run branches and finished run worktrees; --yes removes
-                                        them; task branches and run records and logs are always kept
+    them; task branches and run records and logs are always kept
   tools                                 install pinned tools for the active release
   sync                                  tools plus machine-local entries, for a fresh clone
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
@@ -92,35 +92,37 @@ hb <command> [--project dir]
   host import [--path source] [--check run-id]  retain the recorded local host
   deliver <task> --as host:name [--admission text]  resume or start delivery
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
-                                        starts in the background and prints its run id (--detach is optional)
+    starts in the background and prints its run id (--detach is optional)
+  run <workflow> --preflight [--task ID --as host:name]
+    report requirements, estimate and worktree; starts nothing
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
   run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts;
-                                        a run still going is reported as running and nothing is recorded
+    a run still going is reported as running and nothing is recorded
   run harness-adjudicate --task ID [--subject task|code] --as host:name
-                                        propose dispositions for open findings; records nothing
+    propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
-                                        adjudication: print the proposal; with --digest, confirm it
+    adjudication: print the proposal; with --digest, confirm it
   run --recover-launch <launch-id> --as host:name
-                                        bind an interrupted integration launch to its unique matching run
+    bind an interrupted integration launch to its unique matching run
   run harness-integrate --task ID --as host:name
-                                        merge a VERIFY task in a worktree; the host checks it, updates
-                                        the integration branch and records the verify receipt. Only the
-                                        task's coordinator or PO may launch and finish it
+    merge a VERIFY task in a worktree; the host checks it, updates
+    the integration branch and records the verify receipt. Only the
+    task's coordinator or PO may launch and finish it
   run --check <run-id> --as host:name [--reconcile | --close]
-                                        integration: finish or retry; --reconcile settles, once, an update
-                                        this clone pushed but the run cannot prove. The candidate is kept
-                                        at refs/hb/integrate/<run>; --close, by the launch actor, ends a run
-                                        that has not pushed, so the task can be launched again. See
-                                        docs/workflows.md for the recovery
+    integration: finish or retry; --reconcile settles, once, an update
+    this clone pushed but the run cannot prove. The candidate is kept
+    at refs/hb/integrate/<run>; --close, by the launch actor, ends a run
+    that has not pushed, so the task can be launched again. See
+    docs/workflows.md for the recovery
   runs report [--days <n>] [--end <date>] [--json]
-                                        report past runs by UTC day and workflow
+    report past runs by UTC day and workflow
   guide                                 print the hb-guide skill for the active release
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>]
-                                        the current state and next steps; read only
-  version
+    the current state and next steps; read only
+  version, --version
 ```
 
 ## Working in this project

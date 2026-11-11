@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { NORMATIVE_SECTIONS, SECTIONS, openQuestions, taskSize } from './format.mjs';
+import { NORMATIVE_SECTIONS, SECTIONS, openQuestions, taskSize, taskCheckFinding } from './format.mjs';
 import { STAGE, activeClaim, countedReceipts, lastActivity, versionContinues } from './state.mjs';
 
 const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']);
@@ -52,6 +52,10 @@ export const BUILTIN = [
     const s = taskSize({ ...t, title: t.meta.title }, hb);
     return s.class === 'XL' && b.derived(t.id).stage !== 'DONE'
       ? [`size XL: ${s.chars} characters, ${s.criteria} criteria, ${s.steps} plan steps, ${s.paths} paths; consider splitting`] : [];
+  } },
+  { id: 'task-checks', check: (t, b, hb) => {
+    const { message } = taskCheckFinding(t, hb);
+    return message && b.derived(t.id).stage !== 'DONE' ? [message] : [];
   } },
   { id: 'over-budget', check: (t, b, hb) => {
     const { chars, budget, over } = taskSize({ ...t, title: t.meta.title }, hb);

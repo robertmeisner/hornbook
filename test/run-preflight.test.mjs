@@ -550,6 +550,49 @@ test('task context reports prior review-walk merges, none, and unreadable compar
   assert.match(preflightRun(project, 'harness-task', '', options).message, /Prior task-branch merges \(review walk\): unavailable/);
 });
 
+test('matching PO interpretations admit a message-free rerun and are pinned to its context', () => {
+  const fx = setup();
+  git(fx.project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
+  const artifacts = path.join(fx.root, 'artifacts', 'decision-stop');
+  fs.mkdirSync(artifacts, { recursive: true });
+  const version = 'f'.repeat(64), question = 'coordinator: Which shape?';
+  fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ run: 'stopped', workflow: 'harness-task', status: 'failed', completedAt: '2026-11-06T10:00:00Z', artifacts, provenance: { criteriaSnapshot: { id: ID, version: version.slice(0, 12) } } }));
+  fs.writeFileSync(path.join(artifacts, 'implement-diagnostic.json'), JSON.stringify({ blocked: true, message: `coordinator-owned work stops retries; ${question}` }));
+  fs.writeFileSync(path.join(fx.project, '.harness/runs.jsonl'), [
+    { run: 'stopped', workflow: 'harness-task', deliveryLaunch: { task: ID, taskBranch: BRANCH } },
+    { run: 'stopped', workflow: 'harness-task', at: '2026-11-06T10:01:00Z', artifacts },
+  ].map(JSON.stringify).join('\n') + '\n');
+  const stubFile = path.join(fx.project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(stubFile, 'utf8'));
+  const decision = { run: 'stopped', question, criterion: 1, answer: 'The existing shape.', taskVersion: version, at: '2026-11-06T10:02:00Z' };
+  stub.show.interpretations = [decision];
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const prepared = preflightRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR });
+  assert.deepEqual(runInput(prepared.message), []);
+  const match = prepared.message.match(/Task context: source (".*?") \(SHA-256/);
+  const context = JSON.parse(fs.readFileSync(JSON.parse(match[1]), 'utf8'));
+  assert.deepEqual(context.interpretations, [decision]);
+
+  // The next attempt may fail for another reason, after it has already read the decision.
+  const retryArtifacts = path.join(fx.root, 'artifacts', 'retry');
+  fs.mkdirSync(retryArtifacts, { recursive: true });
+  fs.writeFileSync(path.join(retryArtifacts, 'task-context.json'), JSON.stringify(context));
+  fs.writeFileSync(path.join(retryArtifacts, 'run-record.json'), JSON.stringify({ run: 'retry', workflow: 'harness-task', status: 'failed', artifacts: retryArtifacts, provenance: { criteriaSnapshot: { id: ID, version: version.slice(0, 12) } } }));
+  fs.appendFileSync(path.join(fx.project, '.harness/runs.jsonl'), [
+    { run: 'retry', workflow: 'harness-task', deliveryLaunch: { task: ID, taskBranch: BRANCH } },
+    { run: 'retry', workflow: 'harness-task', at: '2026-11-06T10:03:00Z', artifacts: retryArtifacts },
+  ].map(JSON.stringify).join('\n') + '\n');
+  const next = preflightRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR });
+  const nextContext = JSON.parse(fs.readFileSync(JSON.parse(next.message.match(/Task context: source (".*?") \(SHA-256/)[1]), 'utf8'));
+  assert.deepEqual(nextContext.interpretations, [decision]);
+
+  // A decision no longer counted on the current ledger must not be revived from old evidence.
+  delete stub.show.interpretations;
+  fs.writeFileSync(stubFile, JSON.stringify(stub));
+  const invalidated = preflightRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR });
+  const invalidatedContext = JSON.parse(fs.readFileSync(JSON.parse(invalidated.message.match(/Task context: source (".*?") \(SHA-256/)[1]), 'utf8'));
+  assert.equal(invalidatedContext.interpretations, undefined);
+});
 
 test('task run limit counts a complete project inventory and handles unknown counts', () => {
   const runs = ['pending', 'queued', 'running', 'completed'].map((status) => ({ workflow_name: 'harness-task', status }));

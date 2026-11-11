@@ -7,6 +7,8 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, taskScript, verifyRun } from './archon.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { exists, git, readJson, sha256 } from './util.mjs';
@@ -380,6 +382,49 @@ function sourceChecks(project, j, candidate) {
   return null;
 }
 
+// The host check supervisor ships beside the builder's host files, so it exists in the host snapshot this runs from.
+const HEAVY_RUN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'components/backlog/lib/heavy-check-run.mjs');
+
+// One host check, admitted to the shared heavy-check limit and run under a supervisor that outlives this host when it
+// is killed (DH-636). Admission waits before the check starts, so the wait is outside the recorded duration; the load
+// is sampled by the supervisor immediately before the check starts.
+export function runHostCheck(command, { cwd, project, run, env = process.env }) {
+  const holder = acquireHeavyCheckSync({ project, run, env });
+  const file = path.join(os.tmpdir(), `hb-heavy-${process.pid}-${randomBytes(6).toString('hex')}`);
+  const handoff = `${file}.json`;
+  const t = performance.now();
+  let status = 1;
+  try {
+    const fd = fs.openSync(file, 'w');
+    try {
+      const held = holder.file ? JSON.stringify({ pid: holder.pid, start: holder.start, slot: holder.slot }) : '';
+      // The supervisor leads the check's process group, so the identity the slot records names the whole tree even
+      // after this host is killed (DH-636).
+      const res = spawnSync(process.execPath, [HEAVY_RUN, holder.file ?? '', held, handoff, command], { cwd, stdio: ['ignore', fd, fd], windowsHide: true, detached: process.platform !== 'win32', env });
+      status = res.status ?? 1;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    status = 1;
+  }
+  const durationMs = Math.round(performance.now() - t);
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8'); } catch { /* the check wrote nothing */ }
+  let loadAverage = null;
+  let note = null;
+  try {
+    const sample = JSON.parse(fs.readFileSync(handoff, 'utf8'));
+    if (Number.isFinite(sample?.loadAverage)) loadAverage = sample.loadAverage;
+    if (typeof sample?.note === 'string' && sample.note) note = sample.note;
+  } catch { /* no sample: null, as when the platform reports none */ }
+  fs.rmSync(file, { force: true });
+  fs.rmSync(handoff, { force: true });
+  holder.releaseSync();
+  if (note) console.error(`heavy checks: ${note}`);
+  return { exitCode: status, durationMs, loadAverage, outputSha256: sha256(text), output: text };
+}
+
 // The release's checks, run by the host in a fresh detached worktree at the candidate.
 function hostChecks(project, at, candidate) {
   const { j } = at;
@@ -390,9 +435,8 @@ function hostChecks(project, at, candidate) {
   if (!added.ok) refuse('check-failed', `cannot check out the candidate: ${added.stderr.trim()}`, at);
   try {
     return Object.entries(j.checks).map(([name, command]) => {
-      const t = performance.now();
-      const res = spawnSync(command, { shell: true, cwd: wt, encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
-      return { name, command, exitCode: res.status ?? 1, durationMs: Math.round(performance.now() - t), outputSha256: sha256(`${res.stdout ?? ''}${res.stderr ?? ''}`) };
+      const { exitCode, durationMs, loadAverage, outputSha256 } = runHostCheck(command, { cwd: wt, project, run: j.run });
+      return { name, command, exitCode, durationMs, loadAverage, outputSha256 };
     });
   } finally {
     git(project, 'worktree', 'remove', '--force', wt);

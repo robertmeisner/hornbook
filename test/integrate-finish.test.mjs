@@ -68,6 +68,7 @@ test('a plain run merges, checks on the host, updates main by compare-and-swap a
   assert.deepEqual(v.checks.map((c) => [c.name, c.exitCode]), [['test', 0]]);
   assert.match(v.checks[0].command, /check.cjs"$/);
   assert.ok(Number.isInteger(v.checks[0].durationMs) && v.checks[0].durationMs >= 0);
+  assert.ok(v.checks[0].loadAverage === null || Number.isFinite(v.checks[0].loadAverage));
   assert.match(v.checks[0].outputSha256, /^[0-9a-f]{64}$/);
   assert.equal(st.checksRun(), 1);
   // hb run --check re-runs the checks on the host and does not record a second receipt.

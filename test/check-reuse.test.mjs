@@ -52,8 +52,9 @@ test('checks: a passing result is reused only for the same tree, checks and rele
   const tree = r.git('rev-parse', 'HEAD^{tree}');
   const key = checksKey(tree, r.config, 'r1');
   let [e] = r.entries();
-  assert.deepEqual({ ...e, log: undefined, durationMs: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false, execution: EXECUTION, durationMs: undefined, slowCheck: false, slowFiles: [], testConcurrency: null });
+  assert.deepEqual({ ...e, log: undefined, durationMs: undefined, loadAverage: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false, execution: EXECUTION, durationMs: undefined, loadAverage: undefined, slowCheck: false, slowFiles: [], testConcurrency: null });
   assert.ok(Number.isInteger(e.durationMs));
+  assert.ok(Number.isFinite(e.loadAverage) || e.loadAverage === null);
   assert.ok(fs.existsSync(e.log));
   assert.ok(res.stdout.startsWith(`checks key ${key}\n`), res.stdout);
   assert.equal(r.marks(), 1);

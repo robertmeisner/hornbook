@@ -307,13 +307,13 @@ Drift lines: `drift none` when nothing differs from the release. Each drift line
 
 The three drift lines that did occur were each shown by an edit, an extra file or a deletion, and `drift none` returned after the restore.
 
-Warn lines, as printed in the test copies:
+Warn lines a new project can meet:
 
-- `warn  set checks in harness.json`: `checks` is empty. A new project does not reach this line because `hb apply` refuses an empty map first; see [No tests](#no-tests).
+- `warn  set checks in harness.json`: `checks` is empty. The code's line covers a release with an empty map; a new project does not reach it because `hb apply` refuses an empty map first. See [No tests](#no-tests).
 - `warn  no project instruction file: commit an AGENTS.md (and a CLAUDE.md that imports it) so every agent, machine and workflow worktree sees the project's rules`: commit those files.
 - `warn  hb-* plugins are not loading: accept the Claude Code workspace trust dialog in this folder`: open the project in Claude Code and accept its trust dialog.
 - `warn  .codex/config.toml is tracked; policy not added` and `warn  .codex/hooks.json is invalid JSON or has invalid shape; hook not added`: the entries `hb sync` prints in its `skipped` array (and `hb apply --json` under `local.skipped`), repeated by doctor. The code's `RTK tool not installed; Codex hook not added (run hb tools)` line covers a release without the RTK tool; a normal apply installs RTK before it writes the hook. See [Projects with files of their own](#projects-with-files-of-their-own).
-- `warn  Archon project <scratch>\copy-a is in a temporary folder: remove it in the Archon Web UI; agents: find the probe or scratch run that registered it and give it its own ARCHON_HOME`: only the test copies, whose folders are in the temporary folder, printed this.
+- `warn  Archon project <folder> is in a temporary folder: remove it in the Archon Web UI; agents: find the probe or scratch run that registered it and give it its own ARCHON_HOME`: the code's line covers a project registered in a temporary folder; it did not occur in this check because every scratch run set its own `ARCHON_HOME`.
 
 ### Your first task
 
@@ -330,13 +330,13 @@ hb run harness-groom --task CA-1 --as claude:me
 
 After the grooming run:
 
-1. **Adjudicate.** If `hb task findings APP-1` lists open material findings, the coordinator decides each one and records it, as [Weighing findings](#weighing-findings) describes.
+1. **Adjudicate.** If `hb task findings CA-1` lists open material findings, the coordinator decides each one and records it, as [Weighing findings](#weighing-findings) describes.
 2. **Ready.** The PO approves: `hb task ready CA-1 --channel "<your words>" --as human:you`. Then run `hb task status CA-1`: a ready command that exits 0 does not by itself prove the task is READY.
 3. **Claim and implement.** `hb task claim CA-1 --as codex:worker-1`, then `hb run harness-task --task CA-1 --as codex:worker-1`. A passed run delivers the branch `hb/task/CA-1`.
 4. **Verify.** The coordinator integrates `hb/task/CA-1` into the task's `integration` branch, runs every command in `checks` on the integrated revision, and records the verify receipt with `hb task record CA-1 verify --file <file> --as claude:me`. The file holds `integrated`, `integration`, `range`, `reviewedHead` and `checks`; hb-delivery stage 9 has the rules.
 5. **Accept.** The owner decides: `hb task accept CA-1 --channel "<your words>" --as human:you`, then `hb task status CA-1`.
 
-At the time of this check, the grooming run in the test copy stopped with `"verdict": "blocked"` and exit 1: `the run's baseline ledger does not match release <project>-0.1.0: .agents/skills/ds-blast-radius/SKILL.md`, and eleven other skills. The harness reports a reused `.agents` skill as a mismatch. The steps from READY on were not run live, so they are not verified here.
+At the time of this check, the grooming run and the single `harness-task` run passed in both copies: copy A's fixture project and the real-project copy each went from `hb task init` to `hb task accept`, and `hb task status CA-1` showed every gate `ok` through `DONE`. The groom opened material findings in both copies; the coordinator adjudicated each before the PO approved, as step 1 says. The coordinator then merged `hb/task/CA-1` into `main`, ran `npm test` on the merge commit (3 tests in copy A, 5 in the real-project copy), recorded the verify receipt, and the owner accepted. [Checked on](#checked-on) names the runs, tokens and costs.
 
 ### Projects with files of their own
 
@@ -350,7 +350,7 @@ hb: backlog init failed: task: <project>/backlog exists and is not the ledger ch
 
 and exited 1 with the release active. `hb task init` refuses the same folder with `task: <project>/backlog exists and is not the ledger checkout` and exit 1.
 
-The refused run had already created the `hb/backlog` ledger on origin: `git ls-remote origin` listed it after the harness push and before the fix. Move the folder out of the project, then initialise again:
+The failed run had already created the `hb/backlog` ledger on origin: `git ls-remote origin` listed it before the fix. Move the folder out of the project, then initialise again:
 
 ```bash
 mv backlog <scratch>/backlog-aside
@@ -370,7 +370,7 @@ The second run printed `ledger bd7f29aa191e; checkout current`. Git then shows t
 ]
 ```
 
-- A tracked `.codex/config.toml` is left as it is: hb adds the Codex policy block only to an untracked file. The project's Codex sessions then do not get the hb policy. If the file already sets `developer_instructions`, the skipped entry is `.codex/config.toml already sets developer_instructions; policy not added` and nothing changes.
+- A tracked `.codex/config.toml` is left as it is: hb adds the Codex policy block only to an untracked file. The project's Codex sessions then do not get the hb policy. If the file already sets `developer_instructions`, the skipped entry is `.codex/config.toml already sets developer_instructions; policy not added` (from the code) and nothing changes.
 - An invalid `.codex/hooks.json` is left as it is, and the skipped entry says so; no RTK hook is added. Repair the file, then run `hb sync`: the RTK hook is added. In the test copy, the repaired `{"hooks": {}}` gained a Bash hook that runs RTK, and the next `hb sync` printed only the tracked-config entry.
 - A tracked `.codex/hooks.json` gives the skipped entry `.codex/hooks.json is tracked; machine-local RTK hook not added` (from the code).
 
@@ -401,7 +401,7 @@ In the test copy it printed:
 
 ```
 {
-  "removed": 131,
+  "removed": 181,
   "kept": []
 }
 ```
@@ -412,12 +412,12 @@ It keeps `harness.json`, `harness.lock.json`, `AGENTS.md`, `CLAUDE.md`, your own
 
 ### Checked on
 
-- Builder: dev-harness 0.8.0, revision `a130221`, from `hb version`.
-- Release: each copy's release is named after its folder, for example `<project>-0.1.0`.
-- Lock fingerprint (`lockFingerprint` in `.harness/active.json`): `ba89ca13d2e25741321670e29a8f00f8d63c75da01a80dc376201518c79f5d6f`, the same in every copy.
-- Date: 2026-11-07. Node v26.13.0 on the checking machine.
-- Run live: every command in the sections above before the first task, and the first task's `hb task init`, `new`, `save` and `harness-groom` commands. The `harness-groom` run was the first of the two approved paid runs; it stopped blocked after 316,152 tokens (Codex, no dollar figure). The `harness-task` run was not started, so the steps from READY on were not run live.
-- A second real project, a small Python project with its own AGENTS.md and pytest tests, ran the install, `hb tools`, `hb sync`, `hb doctor`, the first task's `hb task init`, `new`, `save` and `status` (no workflow run), and `hb uninstall`. Its lock fingerprint is the same as above.
+- Builder: dev-harness 0.8.0, revision `6ffe7d5f21470b5405265e8caa98c686177c2465`, from `hb version`.
+- Releases: `copy-a-0.1.0` in copy A; `copy-a2-0.1.0` in the real-project copy; and `copy-b-0.1.0`, `copy-c-0.1.1`, `copy-d-0.1.1`, `copy-e-0.1.0`, `copy-f-0.1.0` and `repo-g-0.1.0` in the other copies and repository G. Copy C and copy D built `0.1.0` before their recorded `0.1.1`.
+- Lock fingerprint (`lockFingerprint` in `.harness/active.json`): `0e45aaaf9875560e2d957bc430b879ae0f22932d7d4d3c644c2574dde38d7327`, the same in every copy and repository G.
+- Date: 2026-11-11. Node v24.22.2, Linux x64 (WSL2), on the checking machine.
+- Run live: every command in the sections above before the first task, in copies A, A2 and B to F and repository G; and the first task from `hb task init` to `hb task accept` in copy A and the real-project copy, with one `harness-groom` and one `harness-task` run in each. Copy A: 7,163,299 tokens and $8.57 for the groom, 729,554 tokens and $1.06 for the task. Copy A2: 4,251,990 tokens and $6.48 for the groom, 684,880 tokens and $1.01 for the task. `hb task status CA-1` showed every gate `ok` through `DONE` in both copies, and copy A then ran `hb uninstall`.
+- The real-project copy was a small Node project with its own tests, a committed `AGENTS.md` and `CLAUDE.md` and a `.claude/settings.json`; it ran the same sections and the same first-task walkthrough. Its lock fingerprint is the same as above.
 
 ## Everyday use
 

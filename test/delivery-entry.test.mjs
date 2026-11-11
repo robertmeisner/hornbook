@@ -460,7 +460,8 @@ test('delivery releases its lock when a launch throws', async () => {
   assert.equal((await completeDelivery(retry, f.project)).outcome, 'acceptance-required');
 });
 
-test('separate task deliveries in linked worktrees cannot run concurrently', async () => {
+// The locks live in the Git common directory, so linked worktrees share them. A build holds only its task's lock (DH-693).
+test('from a linked worktree, a task being built is not delivered twice, and another task builds beside it', async () => {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'process-deliver-'));
   const git = (...args) => {
     const result = spawnSync('git', ['-C', project, ...args], { encoding: 'utf8', windowsHide: true });
@@ -509,14 +510,17 @@ test('separate task deliveries in linked worktrees cannot run concurrently', asy
   let second;
   try {
     assert.equal((await receive(first)).event, 'launch');
+    const sameResult = await receive(start(linked, 'DH-1'));
+    assert.equal(sameResult.event, 'result');
+    assert.equal(sameResult.result.outcome, 'blocked');
+    assert.match(sameResult.result.reason, /held by process \d+ on .* for task DH-1; inspect it with hb task status DH-1 --json/);
     second = start(linked, 'DH-2');
-    const secondResult = await receive(second);
-    assert.equal(secondResult.event, 'result');
-    assert.equal(secondResult.result.outcome, 'blocked');
-    assert.match(secondResult.result.reason, /held by process \d+ on .* for task DH-1; inspect it with hb task status DH-1 --json/);
-    const ended = receive(first);
-    first.send('continue');
-    assert.equal((await ended).result.outcome, 'blocked');
+    assert.equal((await receive(second)).event, 'launch');
+    for (const child of [second, first]) {
+      const ended = receive(child);
+      child.send('continue');
+      assert.equal((await ended).result.outcome, 'blocked');
+    }
     await Promise.all(children.map(({ exited }) => exited));
   } finally {
     await Promise.all(children.map(async ({ child, exited }) => {

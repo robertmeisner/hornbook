@@ -8,7 +8,7 @@ import { git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { finishIntegrate } from '../src/integrate.mjs';
 import { CHECK_LIMIT_SECONDS, COORD, check, fixture, hb, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
 
-test('repeat finish runs fresh checks but keeps the original verify evidence', async () => {
+test('a repeat finish reuses its kept pass; once a retained log is gone it runs fresh checks and keeps the original verify evidence', async () => {
   const p = fixture();
   const st = useArchon(p);
   const counter = path.join(st.state, 'output-count');
@@ -19,8 +19,14 @@ test('repeat finish runs fresh checks but keeps the original verify evidence', a
   try {
     const first = await integrate(p);
     const original = verifies(p)[0];
+    // The passed checks of the same candidate are reused while their retained log matches its hash (DH-697).
     process.env.FAKE_CHECK_FAIL = '1';
+    assert.equal((await check(p, first.run)).recorded.status, 'ACCEPTANCE');
+    assert.equal(fs.readFileSync(counter, 'utf8'), '1');
+    const kept = path.join(p.project, journal(p, first.run).hostChecks[0].output);
+    fs.renameSync(kept, `${kept}.aside`);
     assert.equal(await refusal(check(p, first.run)), 'check-failed');
+    fs.renameSync(`${kept}.aside`, kept);
     delete process.env.FAKE_CHECK_FAIL;
     await check(p, first.run);
     const folder = path.join(p.project, '.harness/integration/host-checks', first.run);
@@ -94,15 +100,16 @@ test('a plain run merges, checks on the host, updates main by compare-and-swap a
   assert.ok(v.checks[0].loadAverage === null || Number.isFinite(v.checks[0].loadAverage));
   assert.match(v.checks[0].outputSha256, /^[0-9a-f]{64}$/);
   assert.equal(st.checksRun(), 1);
-  // hb run --check re-runs the checks on the host and does not record a second receipt.
+  // hb run --check reuses the kept pass of the same candidate (DH-697) and does not record a second receipt.
   const again = await check(p, r.run);
   assert.equal(again.recorded.status, 'ACCEPTANCE');
-  assert.equal(st.checksRun(), 2);
+  assert.equal(st.checksRun(), 1);
   assert.equal(verifies(p).length, 1);
   // Only the launch actor finishes it.
   assert.equal(await refusal(check(p, r.run, 'claude:other')), 'wrong-actor');
   assert.equal(journal(p, r.run).phase, 'done');
-  // A finished run is verified again on every --check: a failing check refuses, keeps the push evidence and records nothing.
+  // A finished run whose kept pass is gone is checked again: a failing check refuses, keeps the push evidence and records nothing.
+  fs.rmSync(path.join(p.project, journal(p, r.run).hostChecks[0].output));
   process.env.FAKE_CHECK_FAIL = '1';
   assert.equal(await refusal(check(p, r.run)), 'check-failed');
   delete process.env.FAKE_CHECK_FAIL;
@@ -135,7 +142,7 @@ test('a configured merge suffix reaches the pushed merge subject, with one verif
   assert.equal(j.mergeSuffix, '[skip ci]');
   assert.equal(j.message, `DH-1 target=${before} reviewed=${reviewed} launch=${j.launch} suffix=%5Bskip%20ci%5D actor=${COORD}`);
   assert.equal(r.recorded.status, 'ACCEPTANCE');
-  // hb run --check re-runs the checks on the host and does not record a second receipt.
+  // hb run --check finishes again from the kept pass and does not record a second receipt.
   const again = await check(p, r.run);
   assert.equal(again.recorded.status, 'ACCEPTANCE');
   assert.equal(verifies(p).length, 1);

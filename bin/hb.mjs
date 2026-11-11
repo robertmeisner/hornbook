@@ -9,6 +9,7 @@ import { deliver } from '../src/deliver.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE } from '../src/brief.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
+import { laneCheck, laneDrop, laneLand, lanePrep, laneStatus } from '../src/lane.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
@@ -85,6 +86,12 @@ const USAGE = `hb <command> [--project dir] [--help]
     at refs/hb/integrate/<run>; --close, by the launch actor, ends a run
     that has not pushed, so the task can be launched again. See
     docs/workflows.md for the recovery
+  lane prep <task>... | check | land --as host:name | status [--json] | drop
+    integrate several VERIFY tasks as one batch: prep merges them in order on a
+    temporary worktree (long prose lines word by word), check runs the release's
+    checks once on the batch head, land pushes it and records one verify receipt
+    per task. Only the coordinator or PO of every task may land; no task is accepted
+    and no recheck is recorded: a reviewer records the recheck of a changed merge
   runs report [--days <n>] [--end <date>] [--json]
     report past runs by UTC day and workflow
   guide                                 print the hb-guide skill for the active release
@@ -137,6 +144,7 @@ const HELP = {
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
   deliver: 'hb deliver <task> --as host:name',
+  lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop',
   run: 'hb run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name',
   guide: 'hb guide',
   ui: 'hb ui [--port n]',
@@ -375,6 +383,20 @@ const commands = {
       console.error(`hb: blocked: ${result.reason}; next: ${result.nextAction ?? `run hb deliver ${args[0]} --as <host>:name again from a terminal that can see the stop`}`);
     }
   },
+  // A batch of reviewed tasks: merged in order, checked once, landed together (src/lane.mjs).
+  async lane() {
+    const [sub, ...tasks] = args;
+    if (!['prep', 'check', 'land', 'status', 'drop'].includes(sub) || (sub !== 'prep' && tasks.length)) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
+    if (sub !== 'status') {
+      await recoverRelease(project);
+      const drift = verify(project).filter((p) => /\.harness\/(bin|rules)\//.test(p));
+      if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
+    }
+    const r = sub === 'prep' ? lanePrep(project, tasks) : sub === 'check' ? laneCheck(project) : sub === 'status' ? laneStatus(project) : sub === 'drop' ? laneDrop(project)
+      : laneLand(project, { actor: opts.as ?? process.env.HB_ACTOR });
+    if (opts.json) { const { lines, ...data } = r; show(data); } else for (const line of r.lines) console.log(line);
+    if (r.ok === false) process.exitCode = 1;
+  },
   async run() {
     const actor = opts.as ?? process.env.HB_ACTOR;
     const given = (k) => opts[k] !== undefined;
@@ -561,12 +583,14 @@ if (opts.help) {
 } else {
   try {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
-    if (cmd === 'deliver' || (cmd === 'run' && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined && opts.resume === undefined && opts.adopt === undefined)) {
+    if (cmd === 'deliver' || cmd === 'lane' || (cmd === 'run' && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined && opts.resume === undefined && opts.adopt === undefined)) {
       // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
       // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.
       await recoverRelease(project);
       const snapshot = await selectedHost(opts.wait ?? opts.check);
       if (fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
+        // A release built before hb lane existed has a host without it; that host would only print the usage text.
+        if (cmd === 'lane' && !exists(path.join(snapshot, 'src/lane.mjs'))) throw new Error('the active release was built by a builder without hb lane; build and activate a release with a current builder (hb upgrade), then run hb lane again');
         process.exitCode = await runHost(snapshot);
       } else await handler();
     } else await handler();

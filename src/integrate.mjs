@@ -68,6 +68,8 @@ const finished = (j) => j.phase === 'done' || (j.phase === 'refused' && REFUSALS
 // Any journal that is not finished blocks a new launch: a retryable refusal leaves a run that hb run --check may still
 // finish, and two open integrations of one task would compete for the same target.
 const blocking = (j) => !finished(j);
+// The unfinished harness-integrate journal of a task, if any: a lane leaves such a task to its own run.
+export const openIntegration = (project, task) => journals(project).find((x) => x.j.task === task && blocking(x.j)) ?? null;
 
 // Records a refusal in the journal with the phase it was refused at, unless the code leaves the journal as it is.
 // Callers mark only a journal they have read under the lock, so no stale copy is written.
@@ -99,8 +101,9 @@ export function withLock(file, fn) {
   try { return fn(); } finally { fs.rmSync(file, { force: true }); }
 }
 
-const lockDir = (project) => path.join(dir(project), 'locks');
-const targetLock = (project, integration) => path.join(lockDir(project), `${sha256(`${git(project, 'remote', 'get-url', 'origin').stdout.trim()}\0${integration}`)}.lock`);
+export const lockDir = (project) => path.join(dir(project), 'locks');
+// One lock per origin and integration branch: every update of that branch (a finish here, a landing lane) holds it.
+export const targetLock = (project, integration) => path.join(lockDir(project), `${sha256(`${git(project, 'remote', 'get-url', 'origin').stdout.trim()}\0${integration}`)}.lock`);
 
 // --- facts ---
 
@@ -160,7 +163,7 @@ const freshRead = (project, args, fail) => {
 };
 const throwRefusal = (code, message) => { throw new Refusal(code, message); };
 
-const checksOf = (project, release) => readJson(path.join(releasePath(project, release), 'archon/harness/.shared/checks.json'), {});
+export const checksOf = (project, release) => readJson(path.join(releasePath(project, release), 'archon/harness/.shared/checks.json'), {});
 
 // The run message Archon records for a launch; gate.mjs parses the same shape. The optional suffix is percent-encoded,
 // so the field stays one token. The launch actor is in it, so the run itself says who launched it, whatever the
@@ -442,6 +445,34 @@ export function runHostCheck(command, { cwd, project, run, env = process.env }) 
   return { exitCode: status, durationMs, loadAverage, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes };
 }
 
+// One host check run in `cwd` and kept: its raw output and its record are written under host-checks/<run>.
+export function keptHostCheck(project, run, { name, command, cwd, candidate, execution }) {
+  const { exitCode, durationMs, loadAverage, outputSha256, outputBytes } = runHostCheck(command, { cwd, project, run });
+  const folder = path.join(dir(project), 'host-checks', run);
+  fs.mkdirSync(folder, { recursive: true });
+  const id = randomBytes(16).toString('hex');
+  const output = `.harness/integration/host-checks/${run}/${id}.log`;
+  fs.writeFileSync(path.join(project, output), outputBytes, { flag: 'wx' });
+  const record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output });
+  fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
+  return record;
+}
+
+// Whether kept host-check records are a complete pass of `checks` at `candidate` under `execution` that can stand for a
+// new run: the release still configures exactly these check commands, and there is one passed record per check, in
+// order, each with its retained log still matching its recorded hash. It trusts what the host itself wrote into the
+// project's git-ignored .harness/integration: the records and the logs.
+export function keptPass(project, run, records, { checks, candidate, release, execution }) {
+  const list = Object.entries(checks ?? {});
+  if (!list.length || !execution || !Array.isArray(records) || records.length !== list.length) return false;
+  if (JSON.stringify(checksOf(project, release)) !== JSON.stringify(checks)) return false;
+  return records.every((c, i) => {
+    if (c?.name !== list[i][0] || c.command !== list[i][1] || c.candidate !== candidate || c.exitCode !== 0 || JSON.stringify(c.execution) !== JSON.stringify(execution)) return false;
+    if (typeof c.output !== 'string' || !new RegExp(`^\\.harness/integration/host-checks/${run}/[0-9a-f]{32}\\.log$`).test(c.output)) return false;
+    try { return sha256(fs.readFileSync(path.join(project, c.output))) === c.outputSha256; } catch { return false; }
+  });
+}
+
 // The release's checks, run by the host in a fresh detached worktree at the candidate.
 function hostChecks(project, at, candidate) {
   const { j } = at;
@@ -452,17 +483,7 @@ function hostChecks(project, at, candidate) {
   const added = git(project, 'worktree', 'add', '-q', '--detach', wt, candidate);
   if (!added.ok) refuse('check-failed', `cannot check out the candidate: ${added.stderr.trim()}`, at);
   try {
-    return Object.entries(j.checks).map(([name, command]) => {
-      const { exitCode, durationMs, loadAverage, outputSha256, outputBytes } = runHostCheck(command, { cwd: wt, project, run: j.run });
-      const folder = path.join(dir(project), 'host-checks', j.run);
-      fs.mkdirSync(folder, { recursive: true });
-      const id = randomBytes(16).toString('hex');
-      const output = `.harness/integration/host-checks/${j.run}/${id}.log`;
-      fs.writeFileSync(path.join(project, output), outputBytes, { flag: 'wx' });
-      const record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output });
-      fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
-      return record;
-    });
+    return Object.entries(j.checks).map(([name, command]) => keptHostCheck(project, j.run, { name, command, cwd: wt, candidate, execution }));
   } finally {
     git(project, 'worktree', 'remove', '--force', wt);
     fs.rmSync(path.dirname(wt), { recursive: true, force: true });
@@ -487,8 +508,9 @@ function pushProofOf(j, candidate, runId, nonce, text) {
   return { flag: line?.[0] ?? null, out: line?.join('\t') ?? null };
 }
 
-// Runs this run's push of the candidate, with its output written to the attempt's own file.
-function push(project, j, candidate, runId, nonce, fence, ledger) {
+// Runs this run's push of the candidate, with its output written to the attempt's own file. `j` gives the integration
+// branch and the pinned target; a lane passes its own.
+export function push(project, j, candidate, runId, nonce, fence, ledger) {
   const dst = `refs/heads/${j.integration}`;
   const file = attemptFile(project, nonce);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -564,7 +586,19 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const progress = (phase, extra = {}) => { Object.assign(j, extra, { phase: PHASES.indexOf(phase) < PHASES.indexOf(from) ? from : phase, refusal: null, at: now() }); save(at.file, j); };
     const tipNow = () => (fetchBranch(project, j.integration).ref ? rev(project, `refs/remotes/origin/${j.integration}`) : null);
     progress('prepared', { candidate, evidence });
-    const checks = sourceChecks(project, j, candidate) ?? hostChecks(project, at, candidate);
+    // The ledger's range check comes before the checks (DH-697), so a candidate that needs a recheck is refused, by
+    // name, before the suite is spent on it. Only a task still at VERIFY with the pinned reviewed head and baseline is
+    // refused here; a changed task keeps the refusal the pins below give it. The same check runs again below, on the
+    // ledger the update fences.
+    if (!PUSHED.includes(from)) {
+      const early = freshRead(project, ['integration-check', j.task, '--base', j.target, '--head', candidate, '--json'], fail);
+      if (!early.ok && early.stage === 'VERIFY' && early.reviewedHead === j.reviewedHead && early.batchBaseline === j.batchBaseline) fail('range-differs', early.problems.join('; '));
+    }
+    // A retry of the same candidate reuses the passed host checks the journal holds (DH-697). keptPass compares the
+    // release's check commands with the launch pins again and each retained log with its recorded hash; when the
+    // commands differ nothing is reused and hostChecks refuses checks-altered.
+    const kept = keptPass(project, j.run, j.hostChecks, { checks: j.checks, candidate, release: j.release, execution: checkExecution(project, j.release) }) ? j.hostChecks : null;
+    const checks = kept ?? sourceChecks(project, j, candidate) ?? hostChecks(project, at, candidate);
     progress('checked', { hostChecks: checks });
     const failed = checks.filter((c) => c.exitCode !== 0);
     if (failed.length) fail('check-failed', `check ${failed.map((c) => `${c.name} exited ${c.exitCode}`).join(', ')}`);
@@ -639,7 +673,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       integration: j.integration, integrated: candidate, reviewedHead: j.reviewedHead, range: { base: j.target, head: candidate },
       checks, launch: j.launch, ...(j.reconciled && { reconciled: true }),
     };
-    // A re-check must execute the checks again. Duration and output are observations, so reuse
+    // A re-check reuses its kept pass or executes the checks again. Duration and output are observations, so reuse
     // the first receipt only when its identity, candidate and successful check commands match.
     const history = freshRead(project, ['history', '--task', j.task, '--json'], fail);
     if (!history.ledger || !Array.isArray(history.history)) fail('ledger-unreadable', 'task history has no readable ledger and history');

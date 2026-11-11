@@ -103,8 +103,26 @@ export async function deliver(project, id, actor, {
   const lock = path.join(common, 'hb', 'delivery.lock');
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   const lockBody = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task: id });
-  const acquired = acquireDeliveryLock(lock, id, actor, lockBody, beforeTakeover);
+  // Release only the lock this process wrote; a lock another delivery installed meanwhile is left alone.
+  const release = (file) => {
+    try {
+      if (fs.readFileSync(file, 'utf8') === lockBody) fs.unlinkSync(file);
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
+  };
+  // Two locks (DH-693). The task's own lock is held for the whole delivery, so one task is never delivered twice at
+  // once. The project-wide lock is held only for the steps that cannot run side by side (reading the state, admission,
+  // integration into the shared target) and is released while the task's build runs in its own worktree.
+  const taskLock = path.join(common, 'hb', `delivery-${id.replace(/[^\w.-]/g, '_')}.lock`);
+  const own = acquireDeliveryLock(taskLock, id, actor, lockBody);
+  if (own.blocked) return own.blocked;
+  let acquired = null;
+  // The task's lock is given back whenever the project-wide lock is not taken, also when taking it throws.
+  try { acquired = acquireDeliveryLock(lock, id, actor, lockBody, beforeTakeover); } finally { if (!acquired || acquired.blocked) release(taskLock); }
   if (acquired.blocked) return acquired.blocked;
+  // Nothing after a build in the same call needs the project-wide lock: the call ends by asking for the next admission.
+  const building = () => release(lock);
   if (acquired.tookOver) {
     const prior = acquired.tookOver;
     sayLock(`hb: took over the delivery lock from process ${prior.pid} on host ${prior.host} for task ${prior.task ?? 'unknown'} (started ${prior.started ?? 'unknown'}); continuing delivery`);
@@ -224,6 +242,7 @@ export async function deliver(project, id, actor, {
       const refused = attemptRefusal(attempt);
       if (refused) return refused;
       if (attempt) {
+        building();
         const source = await resumeRun(attempt.run, 'source run');
         state = read();
         if (source.verdict === 'running') return stop(`source run ${source.run} is still ${source.status}; finish it with hb run --wait ${source.run} --as ${actor}, then run hb deliver ${id} --as ${actor} again`, state, { source });
@@ -244,10 +263,13 @@ export async function deliver(project, id, actor, {
       const attempt = sourceAttempt();
       const refused = attemptRefusal(attempt);
       if (refused) return refused;
-      if (attempt) source = await resumeRun(attempt.run, 'source run');
-      else {
+      if (attempt) {
+        building();
+        source = await resumeRun(attempt.run, 'source run');
+      } else {
         const denied = admit('harness-task', state);
         if (denied) return denied;
+        building();
         source = await launch(project, 'harness-task', '', { task: id, actor });
       }
       state = read();
@@ -361,11 +383,7 @@ export async function deliver(project, id, actor, {
     const result = packet();
     return { outcome: 'acceptance-required', task: id, source, integration, status: state.status, taskDetails: state.show, packet: result, nextAction: result.nextAction };
   } finally {
-    // Release only the lock this process wrote; a lock another delivery installed meanwhile is left alone.
-    try {
-      if (fs.readFileSync(lock, 'utf8') === lockBody) fs.unlinkSync(lock);
-    } catch (e) {
-      if (e.code !== 'ENOENT') throw e;
-    }
+    release(lock);
+    release(taskLock);
   }
 }

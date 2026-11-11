@@ -147,7 +147,9 @@ await import(pathToFileURL(gate));`);
     process.kill(gate.pid, 'SIGTERM');
     await done;
     const signals = fs.existsSync(record) ? fs.readFileSync(record, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
-    assert.deepEqual(signals.filter(({ pid }) => pid < 0), [], 'gate must not signal a possibly reused group');
+    // Signal 0 only asks whether a group exists; the gate uses it to confirm a recorded supervisor's tree has stopped
+    // before it frees the heavy-check slot (DH-636). Any real signal to a group by pid is still refused (DH-154).
+    assert.deepEqual(signals.filter(({ pid, signal }) => pid < 0 && signal !== 0), [], 'gate must not signal a possibly reused group');
     await gone(check);
     await gone(grandchild);
   });

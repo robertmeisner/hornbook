@@ -1,7 +1,8 @@
 {
-  "release": "hornbook-0.12.96",
-  "lockFingerprint": "ff02db658438ba9b658bf1b457c5be57ea2da68523f547a6d760a4c8c5369b22",
-  "provider": "codex",
-  "model": "gpt-6.1-terra",
-  "effort": "high"
+  "release": "hornbook-0.12.105",
+  "lockFingerprint": "10800de2b47009a5759dc22a72b7583f7b512d3101d4a62765635c546bcae8a0",
+  "provider": "claude",
+  "model": "deepseek-flash",
+  "effort": "max",
+  "modelSource": "set:deepseek-only"
 }

@@ -306,9 +306,9 @@ test('built workflow retains completion and repair instructions', async () => {
   }));
   const release = await buildRelease(project, { outDir: path.join(project, 'out') });
   const yaml = fs.readFileSync(path.join(release.dir, 'archon/harness/harness-task/harness-task.yaml'), 'utf8');
-  assert.match(yaml, /fresh_context: false\s+max_iterations: 5/);
+  assert.match(yaml, /fresh_context: false\s+max_iterations: 20/);
   assert.match(yaml, /until_bash:.*implement-complete/);
-  assert.match(yaml, /implement-complete \"\$ARTIFACTS_DIR\" final 5/);
+  assert.match(yaml, /implement-complete \"\$ARTIFACTS_DIR\" final 20/);
   assert.match(yaml, /fresh \$ARTIFACTS_DIR\/implement-status.json/);
   assert.match(yaml, /Implement required behaviour that review reports missing within the task Scope, even when it is outside the review diff/);
   assert.match(yaml, /id: implement-result\s+depends_on: \[implement\]\s+trigger_rule: all_done/);
@@ -403,4 +403,21 @@ test('the real final gate stops before checks on incomplete source', () => {
     config('node -e "process.exit(0)"');
     fs.rmSync(fixture, { recursive: true, force: true });
   }
+});
+
+test('fast lane check failure stops retries and directs the full route', () => {
+  const context = JSON.stringify({ id: 'DH-1', derived: { fastLane: { selected: true } } });
+  const digest = createHash('sha256').update(context).digest('hex');
+  fs.writeFileSync(path.join(dir, 'task-context.json'), context);
+  fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify({ ...provenance(), task: `${task}\n\nTask context: source "/tmp/source.json" (SHA-256 ${digest}).` }));
+  config('node -e "process.exit(1)"');
+  clear(); write('{"complete":true,"remaining":[]}');
+  const result = run();
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /full route/);
+  const diagnostic = JSON.parse(fs.readFileSync(path.join(dir, 'implement-diagnostic.json'), 'utf8'));
+  assert.equal(diagnostic.blocked, true);
+  assert.equal(diagnostic.checks, 'failed');
+  fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify(provenance()));
+  config('node -e "process.exit(0)"');
 });

@@ -56,6 +56,7 @@ test('launch refuses every missing authority or task condition by name and start
     ['unnamed actor', {}, { actor: 'robert' }, 'not-authorized'],
     ['no task', {}, { task: '' }, 'no-task'],
     ['--no-worktree', {}, { noWorktree: true }, 'no-worktree'],
+    ['unattested fast lane', (s) => { s.derived.fastLane = { selected: true, eligible: false, reason: 'diff attestation missing or stale' }; return s; }, {}, 'fast-lane-ineligible'],
     ['not VERIFY', (s) => { s.derived.stage = 'ACCEPTANCE'; return s; }, {}, 'wrong-stage'],
     ['no claim baseline', (s) => { s.derived.claim = null; return s; }, {}, 'no-claim-baseline'],
     ['branch moved after review', (s) => { s.derived.inputs.taskBranch = 'd'.repeat(40); return s; }, {}, 'reviewed-head-mismatch'],

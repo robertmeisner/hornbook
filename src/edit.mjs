@@ -4,17 +4,44 @@ import { MANIFEST, readProjectManifest, writeProjectManifest } from './manifest.
 import { readActive, releasePath, workflowSkillRoute } from './project.mjs';
 import { exists, git, readJson, run, storeDir, writeJson, sha256 } from './util.mjs';
 
+const MANAGER_COMMANDS = { npm: 'npm run', pnpm: 'pnpm', yarn: 'yarn', bun: 'bun run' };
+const LOCKFILE_MANAGERS = [
+  ['pnpm-lock.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['bun.lock', 'bun'], ['bun.lockb', 'bun'],
+  ['package-lock.json', 'npm'], ['npm-shrinkwrap.json', 'npm'],
+];
+
+// Corepack's packageManager field decides; otherwise the first lockfile in a fixed order; otherwise npm.
+function detectManager(dir, pkg) {
+  const declared = String(pkg?.packageManager ?? '').split('@')[0];
+  if (Object.hasOwn(MANAGER_COMMANDS, declared)) return declared;
+  return LOCKFILE_MANAGERS.find(([file]) => exists(path.join(dir, file)))?.[1] ?? 'npm';
+}
+
 function detectChecks(dir) {
   const checks = {};
+  let packageManager = null;
   const pkg = path.join(dir, 'package.json');
   if (exists(pkg)) {
-    const scripts = readJson(pkg).scripts ?? {};
-    for (const s of ['lint', 'typecheck', 'test']) if (scripts[s]) checks[s] = `npm run ${s}`;
+    const manifest = readJson(pkg);
+    const manager = detectManager(dir, manifest);
+    const scripts = manifest.scripts ?? {};
+    for (const s of ['lint', 'typecheck', 'test']) {
+      if (!scripts[s]) continue;
+      checks[s] = `${MANAGER_COMMANDS[manager]} ${s}`;
+      packageManager = manager;
+    }
   }
   if (exists(path.join(dir, 'pyproject.toml'))) checks.test ??= 'python -m pytest -q';
   if (exists(path.join(dir, 'Cargo.toml'))) checks.test ??= 'cargo test --quiet';
   if (exists(path.join(dir, 'go.mod'))) checks.test ??= 'go test ./...';
-  return checks;
+  return { checks, packageManager };
+}
+
+function noteFor({ checks, packageManager }) {
+  if (!Object.keys(checks).length) return null;
+  return packageManager
+    ? `checks were derived with ${packageManager}; review them in harness.json before hb apply`
+    : 'checks were derived; review them in harness.json before hb apply';
 }
 
 function addLocalRemote(dir) {
@@ -34,11 +61,11 @@ function addLocalRemote(dir) {
 export function initProject(dir, { localRemote } = {}) {
   const file = path.join(dir, MANIFEST);
   const remote = localRemote ? addLocalRemote(dir) : null;
-  if (exists(file)) return { manifest: 'exists', remote };
+  if (exists(file)) return { manifest: 'exists', remote, checksNote: null };
   const name = path.basename(dir).toLowerCase().replace(/[^a-z0-9-]+/g, '-');
-  const checks = detectChecks(dir);
-  writeJson(file, { name, version: '0.1.0', extends: 'hb:default', checks });
-  return { manifest: 'created', checks, remote };
+  const detected = detectChecks(dir);
+  writeJson(file, { name, version: '0.1.0', extends: 'hb:default', checks: detected.checks });
+  return { manifest: 'created', checks: detected.checks, remote, checksNote: noteFor(detected) };
 }
 
 export function addComponent(dir, id, kind, { git: repo, local, path: sub }) {

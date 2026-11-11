@@ -11,7 +11,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { standInSource } from './archon-stand-in.mjs';
+import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
 import { checkRun, waitRun, withRecordLock } from '../src/archon.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
+import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -28,9 +32,24 @@ fs.copyFileSync(process.execPath, bin);
 fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
 fs.mkdirSync(STATE, { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
-fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
-fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
-fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-selftest': ['x'], 'harness-adjudicate': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+const gates = { 'harness-selftest': ['x'], 'harness-adjudicate': ['x'] };
+writeWorkflows(path.join(p, '.harness/releases/test'), gates);
+installWorkflows(p, path.join(p, '.harness/releases/test'));
+const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+const lockFingerprint = writeLock(path.join(p, '.harness/releases/test'), tools);
+const content = releaseContent(path.join(p, '.harness/releases/test'));
+const builder = builderIdentity();
+const active = { release: 'test', content, lockFingerprint, builder };
+fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify(active));
+fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(path.join(p, '.harness/releases/test')), preexisting: {}, reused: {} }));
+fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', content, lockFingerprint, skills: {}, gates, tools }));
+spawnSync('git', ['add', '-f', '.harness/active.json', '.harness/ledger.json'], { cwd: p, windowsHide: true });
+spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release'], { cwd: p, windowsHide: true });
+const baseline = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: p, encoding: 'utf8', windowsHide: true }).stdout.trim();
+const artifacts = path.join(root, 'artifacts/runs', UUID);
+fs.mkdirSync(artifacts, { recursive: true });
+fs.writeFileSync(path.join(artifacts, 'provenance.json'), JSON.stringify({ release: 'test', lockFingerprint, builder, baseline }));
+importHost(ROOT, builder, { HB_HOME: home });
 const shim = path.join(root, 'shim.cjs');
 fs.writeFileSync(shim, standInSource({ STATE, PIPE: path.join(root, 'ipc'), UUID, HELLO_GRANDCHILD: '' }));
 const previous = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS'].map((k) => [k, process.env[k]]));
@@ -39,14 +58,16 @@ after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined
 
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
 const unflag = (n) => fs.rmSync(path.join(STATE, n), { force: true });
-const runs = (list) => fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: list }));
+const runs = (list) => fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs: list.map((r) => ({ transcript_path: path.join(root, 'logs', `${UUID}.jsonl`), checkout_baseline: { commit: baseline }, ...r })) }));
 const run = (status, extra = {}) => ({ id: UUID, workflow_name: 'harness-selftest', status, metadata: {}, ...extra });
 const calls = (sub) => {
   const f = path.join(STATE, 'argv.jsonl');
   const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   return sub ? all.filter((a) => a[0] === sub) : all;
 };
-const deadPid = () => spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid;
+// DH-169: a freed pid can be taken by another program within seconds, so the dead owner is DEAD_PID, which installDeadPid() answers as gone.
+after(installDeadPid());
+const deadPid = () => DEAD_PID;
 const runsLines = () => (fs.existsSync(path.join(p, '.harness/runs.jsonl')) ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
 const FAST = { readMs: 3000, sleepMs: 50 };
 const quiet = { say: () => {} };
@@ -73,6 +94,28 @@ beforeEach(() => {
 });
 
 describe('hb run --wait reports progress and ends when the run pauses or ends', () => {
+  test('checking a running run as JSON gives one actionable object', () => {
+    const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p, '--json'], { encoding: 'utf8', windowsHide: true });
+    assert.equal(cli.status, 0, cli.stderr);
+    const result = JSON.parse(cli.stdout);
+    assert.equal(result.verdict, 'running');
+    assert.match(result.actionable.next_action, /check.*later/i);
+    assert.deepEqual(result.actionable.blockers, []);
+  });
+
+  test('paused and blocked checks report their recorded state without inventing an artifact', () => {
+    for (const status of ['paused', 'failed']) {
+      runs([run(status, { working_path: p, nodes: [] })]);
+      const cli = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--check', UUID, '--as', 'claude:wait', '--project', p, '--json'], { encoding: 'utf8', windowsHide: true });
+      const result = JSON.parse(cli.stdout);
+      assert.equal(result.verdict, status === 'paused' ? 'paused' : 'blocked');
+      assert.equal(cli.status, status === 'paused' ? 0 : 1);
+      assert.ok(result.actionable.blockers.length);
+      assert.deepEqual(result.actionable.references, [{ kind: 'run', value: `${UUID}:run-record.json` }]);
+      assert.match(result.actionable.next_action, status === 'paused' ? /resolve.*pause/i : /inspect.*run/i);
+    }
+  });
+
   test('progress lines come while the run goes, then the run is recorded as --check does', async () => {
     const log = progress();
     const wait = waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, say: log.say });
@@ -90,12 +133,12 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     flag('get.hang');
     const log = progress();
     const sig = new EventEmitter();
-    const started = Date.now();
-    const wait = waitRun(p, UUID, 'claude:wait', { signals: sig, ...FAST, say: log.say });
+    const started = performance.now();
+    const wait = waitRun(p, UUID, 'claude:wait', { signals: sig, ...FAST, readMs: 500, say: log.say });
     await log.next(/status not read/);
     sig.emit('SIGINT');
     const r = await wait;
-    assert.ok(Date.now() - started < 12000, 'the wait ends within the bound of the status read in progress');
+    assert.ok(performance.now() - started < 12000, 'the wait ends within the bound of the status read in progress');
     assert.equal(r.verdict, 'interrupted');
     assert.equal(r.exitCode, 130);
     assert.match(r.message, new RegExp(`^hb: SIGINT received; run ${UUID} is not reported and keeps going; nothing cancelled; wait again with: hb run --wait ${UUID} --as claude:wait$`));

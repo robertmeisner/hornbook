@@ -1,6 +1,6 @@
 {
-  "name": "dev-harness",
-  "version": "0.12.38",
+  "name": "hornbook",
+  "version": "0.12.106",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -9,8 +9,8 @@
     "fileSeconds": 180
   },
   "archon": {
-    "provider": "claude",
-    "model": "opus",
+    "provider": "codex",
+    "model": "gpt-6.1-terra",
     "effort": "high"
   },
   "components": {
@@ -18,6 +18,26 @@
       "reuse": "none"
     }
   },
+  "improvement": {
+    "retrospective": "always",
+    "file_to": "project",
+    "suggestions": "keep"
+  },
   "modelSet": null,
-  "jev": true
+  "jev": true,
+  "limits": {
+    "dayTokens": 4000000000,
+    "runUsd": 50
+  },
+  "implementMaxTries": 15,
+  "integration": {
+    "allow": [
+      {
+        "target": "hb/task/DH-2",
+        "actors": [
+          "claude:dh-coordinator"
+        ]
+      }
+    ]
+  }
 }

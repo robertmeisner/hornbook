@@ -16,15 +16,19 @@ const HOME = fs.mkdtempSync(path.join(TEST_TMP, 'home-'));
 process.env.HB_HOME = HOME;
 
 const read = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
+const manifest = loadManifest(REPO);
+// Picks with no effort in the mapping take this repository's archon effort; fixture and explicitly mapped efforts keep theirs.
+const repo = (pick) => ({ ...pick, effort: manifest.archon.effort });
 const OPUS = { provider: 'claude', model: 'opus', effort: 'high' };
 const SOL = { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' };
 const sol = (effort) => ({ ...SOL, effort });
 // The mix set resolved against this repository's workflows; test/models.test.mjs checks the same object.
 const MIX = {
   'harness-adjudicate': { propose: sol('high') },
-  'harness-groom': { draft: OPUS, 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: OPUS },
+  'harness-groom': { draft: repo(OPUS), 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: repo(OPUS) },
+  'harness-integrate': {},
   'harness-selftest': {},
-  'harness-task': { plan: OPUS, 'design-review': sol('high'), implement: OPUS, review: sol('high'), fix: OPUS },
+  'harness-task': { implement: repo(OPUS), review: sol('high'), fix: repo(OPUS) },
 };
 
 // A copy of the fixture project; modelSet undefined leaves harness.json without the key.
@@ -48,16 +52,16 @@ const every = (pick) => ({ 'fixture-flow': Object.fromEntries(FLOW_NODES.map((n)
 const lineOf = (name, key) => read(path.join(SETS_DIR, `${name}.yaml`)).split('\n').findIndex((l) => l.startsWith(`${key}:`)) + 1;
 const body = (name) => read(path.join(SETS_DIR, `${name}.yaml`)).split('\n').filter((l) => l && !l.startsWith('#'));
 
-test('the builder ships claude-only, deepseek-only, mix and openai-only, each with one comment line', () => {
-  assert.deepEqual(fs.readdirSync(SETS_DIR).sort(), ['claude-only.yaml', 'deepseek-only.yaml', 'mix.yaml', 'openai-only.yaml']);
-  assert.deepEqual(modelSets(), ['claude-only', 'deepseek-only', 'mix', 'openai-only']);
+test('the builder ships claude-only, deepseek-only, mix, openai-only and terra-haiku, each with one comment line', () => {
+  assert.deepEqual(fs.readdirSync(SETS_DIR).sort(), ['claude-only.yaml', 'deepseek-only.yaml', 'mix.yaml', 'openai-only.yaml', 'terra-haiku.yaml']);
+  assert.deepEqual(modelSets(), ['claude-only', 'deepseek-only', 'mix', 'openai-only', 'terra-haiku']);
   for (const name of modelSets()) assert.match(read(path.join(SETS_DIR, `${name}.yaml`)), /^# [^\n]+\n[^#]/, name);
   assert.deepEqual(body('claude-only'), ['default: claude/opus']);
   assert.deepEqual(body('openai-only'), ['default: codex/gpt-6.1-sol']);
   assert.deepEqual(body('deepseek-only'), ['default: claude/deepseek-flash']);
+  assert.deepEqual(body('terra-haiku'), ['default: codex/gpt-6.1-terra', 'harness-groom.draft: claude/haiku medium']);
   assert.deepEqual(body('mix'), [
     'default: claude/opus',
-    'harness-task.design-review: codex/gpt-6.1-sol high',
     'harness-task.review: codex/gpt-6.1-sol high',
     'harness-groom.grill-risk: codex/gpt-6.1-sol high',
     'harness-groom.grill-structure: codex/gpt-6.1-sol medium',
@@ -66,7 +70,6 @@ test('the builder ships claude-only, deepseek-only, mix and openai-only, each wi
 });
 
 test("each set resolves against this repository's workflows; mix gives the mix split and openai-only renders no #hb-claude line", () => {
-  const manifest = loadManifest(REPO);
   const dir = path.join(REPO, 'components/workflows');
   const workflows = Object.fromEntries(fs.readdirSync(dir).filter((w) => fs.existsSync(path.join(dir, w, `${w}.yaml`))).map((w) => [w, read(path.join(dir, w, `${w}.yaml`))]));
   const resolve = (mapping) => resolveModels(mapping, workflows, manifest.archon, manifest.agents);
@@ -75,10 +78,10 @@ test("each set resolves against this repository's workflows; mix gives the mix s
     for (const [w, nodes] of Object.entries(models)) for (const [n, got] of Object.entries(nodes)) assert.deepEqual(got, pick, `${w}.${n}`);
   };
   const claude = resolve(readModelSet('claude-only'));
-  all(OPUS, claude);
+  all(repo(OPUS), claude);
   assert.ok(Object.keys(claude['harness-task']).includes('implement'));
   const openai = resolve(readModelSet('openai-only'));
-  all(SOL, openai);
+  all(repo(SOL), openai);
   for (const w of ['harness-task', 'harness-groom']) {
     const text = applyModels(workflows[w], openai[w], manifest.archon.provider);
     assert.doesNotMatch(text, /#hb-claude/, w);
@@ -141,12 +144,12 @@ test('a set that cannot be applied is refused naming the set and its line', asyn
   const line = lineOf('openai-only', 'default');
   await assert.rejects(build(dir), { message: new RegExp(`node review keeps skills: on line ${at + 1}, which Codex cannot load; model set openai-only:${line}: default maps it to codex`) });
 
-  await assert.rejects(build(project({ modelSet: 'mix' })), { message: new RegExp(`model set mix:${lineOf('mix', 'harness-task.design-review')}: harness-task\\.design-review: no workflow harness-task in this release`) });
+  await assert.rejects(build(project({ modelSet: 'mix' })), { message: new RegExp(`model set mix:${lineOf('mix', 'harness-task.review')}: harness-task\\.review: no workflow harness-task in this release`) });
   await assert.rejects(build(project({ modelSet: 'openai-only', agents: ['claude'] })), { message: new RegExp(`model set openai-only:${line}: default: provider codex is not in harness\\.json agents`) });
 });
 
 test('harness.json modelSet must name a shipped set or be null', () => {
-  assert.throws(() => loadManifest(project({ modelSet: 'gemini-only' })), { message: 'harness.json: modelSet gemini-only is not a model set; use one of claude-only, deepseek-only, mix, openai-only' });
+  assert.throws(() => loadManifest(project({ modelSet: 'gemini-only' })), { message: 'harness.json: modelSet gemini-only is not a model set; use one of claude-only, deepseek-only, mix, openai-only, terra-haiku' });
   for (const value of [1, ['mix'], { name: 'mix' }]) {
     assert.throws(() => loadManifest(project({ modelSet: value })), { message: 'harness.json: modelSet must be a set name or null' }, JSON.stringify(value));
   }

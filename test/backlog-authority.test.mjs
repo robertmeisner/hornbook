@@ -7,6 +7,17 @@ import { fixtures, gate, git, makeReady, refine, task, tmp, viaProgram, writeJso
 const status = (p, id) => task(p, ['status', id, '--json']);
 
 describe('backlog authority and pauses', () => {
+  test('a release recorded while the task is paused ends the claim, and the pause stays', () => {
+    const { project } = fixtures.claimed();
+    assert.ok(status(project, 'DH-1').claim);
+    task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
+    task(project, ['release', 'DH-1', '--reason', 'the claimant stopped'], { as: 'claude:coord' });
+    const s = status(project, 'DH-1');
+    assert.equal(s.claim, null);
+    assert.equal(s.condition, 'PAUSED');
+    assert.ok(!s.ignored.some((x) => /release/.test(x.receipt)));
+  });
+
   test('only the role holder may reject, change scope, resume or delegate; pause ignores what follows', () => {
     const { project } = fixtures.ready();
     task(project, ['reject', 'DH-1', '--to', 'REFINING', '--reason', 'no', '--channel', 'x'], { as: 'codex:w1' });
@@ -36,11 +47,26 @@ describe('backlog authority and pauses', () => {
 
   test('a paused task does not advance on receipts recorded while paused', () => {
     const { project } = fixtures.tasks(1);
+    // The Grill and its adjudication, as makeReady records them, without the PO's approval.
+    const review = () => {
+      const dir = tmp();
+      task(project, ['record', 'DH-1', 'grill', '--file', writeJsonFile(dir, 'g.json', { findings: [{ id: 'F1', severity: 'should', text: 'tighten' }] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev' } });
+      const g = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'grill').at(-1).receipt;
+      task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(dir, 'a.json', { subject: 'task', dispositions: [{ receipt: g, finding: 'F1', disposition: 'accepted', note: 'no change needed' }] })], { as: 'claude:coord' });
+    };
     task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
-    makeReady(project, 'DH-1');
-    const s = status(project, 'DH-1');
+    review();
+    assert.match(task(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:robert', fail: true }), /DH-1 is paused; a PO decision counts only after the task is resumed/);
+    assert.match(task(project, ['ready', 'DH-1', '--channel', 'chat: hold', '--decline'], { as: 'human:robert', fail: true }), /DH-1 is paused; a PO decision counts only after the task is resumed/);
+    let s = status(project, 'DH-1');
     assert.equal(s.stage, 'REFINING');
     assert.ok(s.ignored.some((x) => /paused/.test(x.reason)));
+    task(project, ['resume', 'DH-1', '--channel', 'chat: go'], { as: 'human:robert' });
+    // The Grill and adjudication are recorded again after the resume; the newest Grill is the one adjudicated.
+    review();
+    task(project, ['ready', 'DH-1', '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
+    s = status(project, 'DH-1');
+    assert.equal(s.stage, 'READY');
   });
 
   test('a regrill scope change drops the Grill too', () => {

@@ -16,6 +16,14 @@ function readyTasks(paths) {
 const overlaps = (project) => task(project, ['groom', '--json', '--no-fetch']).findings.filter((f) => f.rule === 'overlap').map((f) => `${f.task}: ${f.message}`).sort();
 
 describe('backlog overlap by stage', () => {
+  test('a refused claim names every holder it overlaps, not only the first', () => {
+    const project = readyTasks({ 'DH-1': 'lib/a', 'DH-2': 'lib/b', 'DH-3': 'lib' });
+    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+    task(project, ['claim', 'DH-2'], { as: 'codex:w2' });
+    const refusal = task(project, ['claim', 'DH-3'], { as: 'codex:w3', fail: true });
+    assert.match(refusal, /DH-3 paths overlap DH-1, claimed by codex:w1: lib \(DH-3\) and lib\/a \(DH-1\); also DH-2, claimed by codex:w2: lib \(DH-3\) and lib\/b \(DH-2\)/);
+  });
+
   test('claims on tasks in VERIFY, ACCEPTANCE or DONE stop reserving paths but stay visible', () => {
     // next considers DH-4 before DH-5 before DH-6.
     const project = readyTasks({ 'DH-1': 'lib/v', 'DH-2': 'lib/a', 'DH-3': 'lib/d', 'DH-4': 'lib', 'DH-5': 'lib', 'DH-6': 'other/u' });

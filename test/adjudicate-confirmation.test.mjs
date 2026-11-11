@@ -6,6 +6,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
+import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { clone, commitOnTaskBranch, fixtures, gate, git, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -146,14 +149,27 @@ function fakeArchon(p, root, run, prop, subject) {
   const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(archon), { recursive: true });
   fs.copyFileSync(process.execPath, archon);
-  fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
-  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
-  fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
-  fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-adjudicate': ['provenance', 'final-gate'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+  const relDir = path.join(p, '.harness/releases/test');
+  fs.mkdirSync(relDir, { recursive: true });
+  const gates = { 'harness-adjudicate': ['provenance', 'final-gate'] };
+  writeWorkflows(relDir, gates);
+  const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+  const lockFingerprint = writeLock(relDir, tools);
+  const content = releaseContent(relDir);
+  const builder = builderIdentity();
+  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
+  fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), preexisting: {}, reused: {} }));
+  fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', content, lockFingerprint, skills: {}, gates, tools }));
+  git(p, 'add', '-f', '.harness/active.json', '.harness/ledger.json');
+  git(p, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release fixture');
+  const baseline = git(p, 'rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(prop.art, 'provenance.json'), JSON.stringify({ run, release: 'test', lockFingerprint, builder, baseline }));
+  importHost(ROOT, builder, { HB_HOME: home });
   const wt = path.join(root, 'wt');
   fs.mkdirSync(wt);
+  installWorkflows(wt, relDir);
   const fixture = path.join(root, 'detail.json');
-  const detail = (over = {}) => fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-adjudicate', status: 'completed', user_message: `DH-1 ${subject}`, working_path: wt,
+  const detail = (over = {}) => fs.writeFileSync(fixture, JSON.stringify({ workflow_name: 'harness-adjudicate', status: 'completed', user_message: `DH-1 ${subject}`, working_path: wt, checkout_baseline: { commit: baseline },
     transcript_path: `${prop.root}/logs/${run}.jsonl`, runs: [], nodes: [{ nodeId: 'provenance', state: 'completed' }, { nodeId: 'final-gate', state: 'completed' }], ...over }));
   // Only the copied binary acts as Archon; every other node process is unaffected.
   const shim = path.join(root, 'archon-shim.cjs');
@@ -178,7 +194,10 @@ describe('hb run with harness-adjudicate', () => {
     const { hb, started } = fakeArchon(p, root, run, prop, 'code');
     const r = hb('harness-adjudicate', '--task', 'DH-1', '--as', 'claude:coord');
     assert.equal(r.status, 0, err(r));
-    assert.ok(r.stdout.equals(prop.bytes));
+    assert.equal(JSON.parse(r.stdout.toString()).run, run);
+    const proposal = hb('--check', run, '--as', 'claude:coord');
+    assert.equal(proposal.status, 0, err(proposal));
+    assert.ok(proposal.stdout.equals(prop.bytes));
     const [args] = started();
     assert.equal(args.at(-1), 'DH-1 code');
     assert.equal(args[args.indexOf('--base') + 1], git(p, 'branch', '--show-current').trim(), 'the base is the current branch');

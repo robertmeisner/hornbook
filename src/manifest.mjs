@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { resolveLimits } from './limits.mjs';
 import { modelSets } from './models.mjs';
-import { COMMIT, EXACT, pinRemote, snapshotGit } from './resolve.mjs';
+import { ALLOWED } from './retrospect.mjs';
+import { COMMIT, EXACT, pinRemote, snapshotComplete, snapshotDir, snapshotGit } from './resolve.mjs';
 import { exists, readJson, writeJson } from './util.mjs';
 
 export const MANIFEST = 'harness.json';
@@ -94,7 +95,8 @@ export function parseGitRef(text) {
 
 // Merge order is base first, then the extending project; components merge by id.
 // A git base is used at the commit its lock entry pins. refresh re-resolves every git base; a reference with no pin is pinned.
-export function loadManifest(projectDir, { refresh = false } = {}) {
+// offline never fetches: a git base is read from its lock pin and a complete store snapshot only (the outdated check).
+export function loadManifest(projectDir, { refresh = false, locked = false, offline = false } = {}) {
   // The lock is read only when a git base is loaded, so a build with no git base never parses it.
   let pinsRead;
   const pinsOf = () => (pinsRead ??= readJson(path.join(projectDir, LOCK), {}).bases ?? {});
@@ -110,11 +112,14 @@ export function loadManifest(projectDir, { refresh = false } = {}) {
     const next = link(chain, JSON.stringify([url, constraint, sub]), ref);
     let file;
     try {
-      const pins = refresh ? {} : pinsOf();
+      const pins = refresh && !offline ? {} : pinsOf();
+      if (offline && !pins[ref]) throw new Error(`${ref} is not in the store; run hb build or hb update`);
+      if (locked && !pins[ref]) throw new Error('missing locked base; run hb update first');
       const pin = !pins[ref] ? pinRemote(ref, { url, constraint }) : pins[ref];
       if (!SHA.test(pin.commit ?? '') || typeof pin.version !== 'string') throw new Error('the pinned commit is not a 40-character SHA; run hb update');
       bases[ref] = { version: pin.version, tag: pin.tag ?? null, commit: pin.commit };
-      file = path.join(snapshotGit({ url }, pin.commit), sub ?? '', MANIFEST);
+      if (offline && !snapshotComplete(pin.commit)) throw new Error(`${ref} is not in the store; run hb build or hb update`);
+      file = path.join(offline ? snapshotDir(pin.commit) : snapshotGit({ url }, pin.commit), sub ?? '', MANIFEST);
       if (!exists(file)) throw new Error(`no ${MANIFEST} at ${sub ?? 'the repository root'}`);
     } catch (err) {
       throw new Error(`${MANIFEST}: ${ref}: ${err.message}`);
@@ -131,6 +136,8 @@ export function loadManifest(projectDir, { refresh = false } = {}) {
     if ('optimisation' in raw) checkOptimisation(raw.optimisation);
     const lim = raw.limits;
     if ('limits' in raw && (lim === null || typeof lim !== 'object' || Array.isArray(lim))) throw new Error(`${MANIFEST}: limits must be an object`);
+    const imp = raw.improvement;
+    if ('improvement' in raw && (imp === null || typeof imp !== 'object' || Array.isArray(imp))) throw new Error(`${MANIFEST}: improvement must be an object`);
     const dir = path.dirname(file);
     const own = { ...raw, components: absolutize(structuredClone(raw.components ?? {}), dir) };
     if (!raw.extends) {
@@ -161,6 +168,7 @@ export function loadManifest(projectDir, { refresh = false } = {}) {
       testBudget: { ...base.testBudget, ...own.testBudget },
       optimisation: { ...base.optimisation, ...own.optimisation },
       limits: { ...base.limits, ...own.limits },
+      ...((base.improvement || own.improvement) && { improvement: { ...base.improvement, ...own.improvement } }),
       policy: { append: [...(base.policy?.append ?? []), ...(own.policy?.append ?? [])] },
     };
   };
@@ -175,13 +183,22 @@ export function validate(m) {
     throw new Error(`${MANIFEST}: ${msg}`);
   };
   if (!m.name) fail('name is required');
+  // The release id `<name>-<version>` names folders under `.harness/build` and `.harness/releases`; a separator or a
+  // `..` segment would resolve outside them.
+  if (/[\\/]/.test(m.name) || m.name === '..') fail('name must not contain a path separator or be ".."');
   if (!/^\d+\.\d+\.\d+$/.test(m.version ?? '')) fail('version must be x.y.z');
+  if (m.implementMaxTries !== undefined && (!Number.isInteger(m.implementMaxTries) || m.implementMaxTries < 1)) fail('implementMaxTries must be a positive integer');
   if (m.jev !== undefined && typeof m.jev !== 'boolean') fail('jev must be true or false');
   for (const [id, c] of Object.entries(m.components)) {
     if (!KINDS.has(c.kind)) fail(`${id}: unknown kind ${c.kind}`);
     if (!['git', 'local', 'github-release'].includes(c.source?.type)) fail(`${id}: unknown source type`);
     if (c.kind === 'tool' && c.source.type !== 'github-release') fail(`${id}: tools need a github-release source`);
     if (c.source.type === 'github-release' && !c.assets) fail(`${id}: assets required`);
+    // null is the natural way to extend a component that has an overlay with none; a patch object still deletes a key with null.
+    if (c.overlay !== undefined && c.overlay !== null && (typeof c.overlay !== 'object' || Array.isArray(c.overlay))) fail(`${id}: overlay must be null or an object of file patches`);
+    for (const [file, patch] of Object.entries(c.overlay ?? {})) {
+      if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) fail(`${id}: overlay.${file} must be an object patch`);
+    }
     if (c.source.commit !== undefined) {
       if (c.source.type !== 'git') fail(`${id}: commit is for a git source`);
       if (c.source.constraint !== undefined) fail(`${id}: constraint and commit both pin one source; keep one`);
@@ -193,12 +210,33 @@ export function validate(m) {
     if (!modelSets().includes(m.modelSet)) fail(`modelSet ${m.modelSet} is not a model set; use one of ${modelSets().join(', ')}`);
   }
   resolveLimits(m.limits);
+  for (const [k, v] of Object.entries(m.improvement ?? {})) {
+    if (!Object.hasOwn(ALLOWED, k)) fail(`improvement.${k} is not a setting`);
+    if (!ALLOWED[k].includes(v)) fail(`improvement.${k} must be ${ALLOWED[k].slice(0, -1).join(', ')} or ${ALLOWED[k].at(-1)}`);
+  }
   if (m.optimisation !== undefined) checkOptimisation(m.optimisation);
   for (const [k, v] of Object.entries(m.testBudget ?? {})) {
     if (!['suiteSeconds', 'fileSeconds'].includes(k)) fail(`testBudget.${k} is not a setting`);
     if (v !== null && !(typeof v === 'number' && v > 0)) fail(`testBudget.${k} must be a positive number or null`);
   }
+  if (m.checkTiers !== undefined) {
+    const tiers = m.checkTiers;
+    const object = (v) => v && typeof v === 'object' && !Array.isArray(v);
+    const argv = (v) => Array.isArray(v) && v.length && v.every((x) => typeof x === 'string' && x.trim());
+    if (!object(tiers) || Object.keys(tiers).some((k) => !['quick', 'full', 'singleTest', 'baselineSetup'].includes(k))) fail('checkTiers must contain quick, full, singleTest and optional baselineSetup');
+    for (const tier of ['quick', 'full']) {
+      const checks = tiers[tier];
+      if (!object(checks) || !Object.keys(checks).length || Object.entries(checks).some(([k, v]) => !k.trim() || typeof v !== 'string' || !v.trim())) fail(`checkTiers.${tier} must be a nonempty map of commands`);
+    }
+    if (!argv(tiers.singleTest) || tiers.singleTest.filter((x) => x === '{test}').length !== 1 || tiers.singleTest.some((x) => x !== '{test}' && x.includes('{test}'))) fail('checkTiers.singleTest must contain exactly one whole-argument {test}');
+    if (tiers.baselineSetup !== undefined && !argv(tiers.baselineSetup)) fail('checkTiers.baselineSetup must be a nonempty argv array');
+  }
+  if (m.checkLimitSeconds !== undefined && !(typeof m.checkLimitSeconds === 'number' && m.checkLimitSeconds > 0)) fail('checkLimitSeconds must be a positive number of seconds');
 }
+
+// The limit of each check, in seconds (DH-166): checkLimitSeconds when set, else 60 minutes or 15 times suiteSeconds when
+// that is larger. The gate applies the same rule when check-limit.json is absent.
+export const checkLimitSeconds = (m) => m.checkLimitSeconds ?? Math.max(3600, 15 * (m.testBudget?.suiteSeconds ?? 0));
 
 export const readProjectManifest = (dir) => readJson(path.join(dir, MANIFEST));
 export const writeProjectManifest = (dir, m) => writeJson(path.join(dir, MANIFEST), m);

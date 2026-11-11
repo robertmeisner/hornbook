@@ -32,6 +32,10 @@ describe('finished releases', () => {
       git(project, 'push', '-q', 'origin', 'main');
       const integrated = git(project, 'rev-parse', 'HEAD');
       task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head: integrated, findings })], { as: actor });
+      if (findings.length) {
+        const receipt = task(project, ['history', '--task', 'DH-1', '--json']).history.filter((r) => r.type === 'recheck').at(-1).receipt;
+        task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(t, 'a.json', { subject: 'code', dispositions: [{ receipt, finding: 'I1', disposition: 'rejected' }] })], { as: 'claude:coord' });
+      }
       task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(t, 'v.json', { integrated, integration: 'main', range: { base, head: integrated }, reviewedHead, checks: [] })], { as: 'claude:coord' });
       task(project, ['accept', 'DH-1', '--channel', 'chat: ok'], { as: 'human:robert' });
       assert.equal(stageOf(project, 'DH-1'), 'DONE', actor);

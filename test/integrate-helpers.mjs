@@ -1,0 +1,153 @@
+// Fixtures for harness-integrate: a real backlog with DH-1 at VERIFY, a local bare origin, an installed test release,
+// and the stand-in Archon of fixtures/integrate/fake-archon.cjs. Fixture runs prove the host flow locally only.
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { TEST_TMP } from './temp-root.mjs';
+import { advance, commitOnTaskBranch, git, makeReady, setup, snapshot, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
+import { checkRun, runWorkflow } from '../src/archon.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { hashFile } from '../src/util.mjs';
+import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+
+export const COORD = 'claude:coord';
+export const ROOT = path.resolve(import.meta.dirname, '..');
+const GATES = ['provenance', 'candidate', 'final-gate'];
+const plat = `${process.platform}-${process.arch}`;
+
+// One copied node binary per test-file process serves as Archon.
+const home = fs.mkdtempSync(path.join(TEST_TMP, 'hb-integrate-home-'));
+const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
+fs.mkdirSync(path.dirname(archon), { recursive: true });
+fs.copyFileSync(process.execPath, archon);
+const shim = path.join(home, 'shim.cjs');
+fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) require(${JSON.stringify(path.join(ROOT, 'test/fixtures/integrate/fake-archon.cjs'))});\n`);
+
+// The traits of the DH-2 batch, not its content: a task branch with several commits, a merge of a sibling task branch
+// (DH-2 merged its sibling branches four times) and an activation-style change to a root file (its release commits).
+// Returns the reviewed head.
+function dh2Batch(project) {
+  const first = commitOnTaskBranch(project, 'DH-1', 'src/dh-1/DH-1.txt');
+  git(project, 'checkout', '-q', '-B', 'sibling', git(project, 'rev-parse', `${first}~1`));
+  fs.mkdirSync(path.join(project, 'src/sibling'), { recursive: true });
+  fs.writeFileSync(path.join(project, 'src/sibling/S.txt'), 'sibling\n');
+  git(project, 'add', 'src/sibling/S.txt');
+  git(project, 'commit', '-qm', 'sibling work');
+  git(project, 'checkout', '-q', 'work-DH-1');
+  git(project, 'merge', '-q', '--no-ff', '-m', 'merge sibling', 'sibling');
+  fs.writeFileSync(path.join(project, 'VERSION'), '0.1.1\n');
+  git(project, 'add', 'VERSION');
+  git(project, 'commit', '-qm', 'activate 0.1.1');
+  git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+  return git(project, 'rev-parse', 'HEAD');
+}
+
+// allow: the integration.allow list committed in harness.json on main; null leaves it out.
+// suffix: the integration.mergeMessageSuffix committed there; undefined leaves it out.
+// lines: DH-1 changes lines.txt instead of its own file, so a later change on main makes the merged patch differ.
+// batch: DH-1's batch has the DH-2 traits (dh2Batch), so the merged patch can match the reviewed one.
+function build({ allow = [{ target: 'main', actors: [COORD] }], lines = false, batch = false, suffix, fastLane = false, delivery = false } = {}) {
+  const p = setup(1);
+  const { project } = p;
+  if (delivery) {
+    const file = taskPath(project, 'DH-1');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('It works', 'The documentation contains the small change; check docs/change.md.'));
+    task(project, ['save', 'DH-1'], { as: COORD });
+  }
+  fs.writeFileSync(path.join(project, 'harness.json'), `${JSON.stringify({ name: 'fixture', ...(allow && { integration: { allow, ...(suffix !== undefined && { mergeMessageSuffix: suffix }) } }) }, null, 2)}\n`);
+  fs.writeFileSync(path.join(project, 'lines.txt'), Array.from({ length: 10 }, (_, i) => `line ${i + 1}\n`).join(''));
+  const preexisting = Object.fromEntries(git(project, 'ls-files', '.harness/bin').split('\n').map((f) => [f, hashFile(path.join(project, f))]));
+  const rel = path.join(project, '.harness/releases/test');
+  fs.mkdirSync(path.join(rel, 'archon/harness/.shared'), { recursive: true });
+  // The release records the rendered workflow its ledger installs, so the host entry point can prove its gate facts.
+  const facts = writeWorkflows(rel, { 'harness-integrate': GATES, ...(delivery && { 'harness-task': ['provenance', 'verify', 'final-gate'] }) }, delivery ? { 'harness-task': legacyWorkflow(['provenance', 'verify', 'final-gate']) } : {});
+  const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+  const lockFingerprint = writeLock(rel, tools);
+  // The check fails without the task's change, so it proves it ran at the candidate; FAKE_CHECK_FAIL fails it on demand.
+  fs.writeFileSync(path.join(rel, 'check.cjs'), `const fs = require('fs');
+if (process.env.FAKE_CHECK_COUNTER) fs.appendFileSync(process.env.FAKE_CHECK_COUNTER, 'x');
+process.exit(!fs.existsSync(${JSON.stringify(delivery ? 'docs/change.md' : lines ? 'lines.txt' : 'src/dh-1/DH-1.txt')}) ? 3 : process.env.FAKE_CHECK_FAIL ? 4 : 0);
+`);
+  fs.writeFileSync(path.join(rel, 'archon/harness/.shared/checks.json'), JSON.stringify({ test: `node "${path.join(rel, 'check.cjs').replaceAll('\\', '/')}"` }));
+  fs.cpSync(path.join(project, '.harness/bin'), path.join(rel, 'bin'), { recursive: true });
+  installWorkflows(project, rel);
+  const content = releaseContent(rel);
+  const builder = builderIdentity();
+  fs.writeFileSync(path.join(rel, 'release.json'), JSON.stringify({ id: 'test', skills: {}, content, lockFingerprint, gates: facts.gates, sessions: facts.sessions, tools }));
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(rel), reused: {}, preexisting }));
+  git(project, 'add', '-f', 'harness.json', 'lines.txt', '.harness/ledger.json', '.harness/active.json', '.archon/workflows/harness');
+  git(project, 'commit', '-qm', 'fixture release');
+  git(project, 'push', '-q', 'origin', 'main');
+  if (fastLane) {
+    task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+    task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: COORD });
+  }
+  makeReady(project, 'DH-1');
+  task(project, ['claim', 'DH-1'], { as: delivery ? COORD : 'codex:w1' });
+  if (delivery) return p;
+  if (lines || batch) {
+    const head = batch ? dh2Batch(project) : commitOnTaskBranch(project, 'DH-1', 'lines.txt');
+    task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(p.root, 'run.json', { run: `run-${batch ? 'batch' : 'lines'}`, head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
+  }
+  advance(project, 'DH-1', 'VERIFY');
+  git(project, 'checkout', '-q', 'main');
+  return p;
+}
+
+export const fixture = (opts = {}) => snapshot(`integrate ${JSON.stringify(opts)}`, () => build(opts));
+
+// Each test gets its own Archon state; the environment points hb at the stand-in Archon.
+export function useArchon(p, mode = 'merge') {
+  const state = fs.mkdtempSync(path.join(TEST_TMP, 'archon-'));
+  fs.writeFileSync(path.join(state, 'mode.json'), JSON.stringify(mode));
+  Object.assign(process.env, { HB_HOME: home, FAKE_ARCHON_STATE: state, FAKE_CHECK_COUNTER: path.join(state, 'checks.count'), NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` });
+  delete process.env.FAKE_CHECK_FAIL;
+  const lines = (f) => (fs.existsSync(path.join(state, f)) ? fs.readFileSync(path.join(state, f), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  return {
+    state,
+    mode: (m) => fs.writeFileSync(path.join(state, 'mode.json'), JSON.stringify(m)),
+    argv: () => lines('argv.jsonl'),
+    seen: () => lines('seen.jsonl'),
+    checksRun: () => (fs.existsSync(path.join(state, 'checks.count')) ? fs.readFileSync(path.join(state, 'checks.count'), 'utf8').length : 0),
+  };
+}
+
+const quiet = { on() {}, off() {} };
+export const integrate = (p, actor = COORD, opts = {}) => runWorkflow(p.project, 'harness-integrate', '', { task: 'DH-1', actor, signals: quiet, queryTimeout: 30000, pollMs: 600000, ...opts });
+export const check = (p, run, actor = COORD, opts = {}) => checkRun(p.project, run, actor, opts);
+
+// The refusal code of a rejected call.
+export async function refusal(promise) {
+  try { await promise; } catch (e) { return e.code ?? e.message; }
+  throw new Error('expected a refusal');
+}
+
+// Another clone of the same origin, the way a second person works: its changes reach this project only by a fetch.
+export function otherClone(p) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'other-clone-'));
+  git(dir, 'clone', '-q', p.remote, 'clone');
+  const c = path.join(dir, 'clone');
+  git(c, 'config', 'user.name', 'tester');
+  git(c, 'config', 'user.email', 'tester@example.com');
+  return c;
+}
+// The backlog hook that moves DH-1 (test/fixtures/integrate/move-task.mjs), run on another clone.
+export const moveTaskIn = (dir) => spawnSync(process.execPath, [path.join(ROOT, 'test/fixtures/integrate/move-task.mjs'), dir], { encoding: 'utf8', windowsHide: true });
+
+export const journalDir = (p) => path.join(p.project, '.harness/integration');
+export const journalFiles = (p) => (fs.existsSync(journalDir(p)) ? fs.readdirSync(journalDir(p)).filter((f) => /^[\w-]+\.json$/.test(f)) : []);
+export const journal = (p, name) => JSON.parse(fs.readFileSync(path.join(journalDir(p), `${name}.json`), 'utf8'));
+export const originMain = (p) => git(p.remote, 'rev-parse', 'refs/heads/main');
+export const runs = (st) => JSON.parse(fs.readFileSync(path.join(st.state, 'db.json'), 'utf8')).runs;
+
+// Every verify receipt on the ledger, read raw.
+export function verifies(p) {
+  const { ledger, history } = task(p.project, ['history', '--task', 'DH-1', '--json']);
+  return history.filter((h) => h.type === 'verify').map((h) => JSON.parse(git(p.project, 'show', `${ledger}:${h.receipt}`)));
+}
+
+// hb itself, in a child process, for exit codes and process termination.
+export function hb(p, args, env = {}) {
+  return spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', p.project], { encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true });
+}

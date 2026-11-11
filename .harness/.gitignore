@@ -1,6 +1,14 @@
 build/
 releases/
+ui.json
+providers.json
 pending.json
 local.json
 runs.jsonl
 last-run*.log
+friction.jsonl
+steps.jsonl
+retrospective/
+upstream/
+integration/
+task-context/

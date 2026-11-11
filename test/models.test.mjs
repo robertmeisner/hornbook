@@ -191,12 +191,13 @@ test('the mix set maps half of the AI nodes to Codex', () => {
   const workflows = Object.fromEntries(fs.readdirSync(dir).filter((w) => fs.existsSync(path.join(dir, w, `${w}.yaml`))).map((w) => [w, read(path.join(dir, w, `${w}.yaml`))]));
   const models = resolveModels(readModelSet('mix'), workflows, manifest.archon, manifest.agents);
   const sol = (effort) => ({ provider: 'codex', model: 'gpt-6.1-sol', effort });
-  const opus = { provider: 'claude', model: 'opus', effort: 'high' };
+  const opus = { provider: 'claude', model: 'opus', effort: manifest.archon.effort };
   assert.deepEqual(models, {
     'harness-adjudicate': { propose: sol('high') },
     'harness-groom': { draft: opus, 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: opus },
+    'harness-integrate': {},
     'harness-selftest': {},
-    'harness-task': { plan: opus, 'design-review': sol('high'), implement: opus, review: sol('high'), fix: opus },
+    'harness-task': { implement: opus, review: sol('high'), fix: opus },
   });
 });
 

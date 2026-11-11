@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { hashFile, walk } from '../src/util.mjs';
-import { link, makeProject, setup, snapshot, task } from './backlog-helpers.mjs';
+import { git, link, makeProject, setup, snapshot, task } from './backlog-helpers.mjs';
 
 test('doctor reads a real ledger without changing the last-seen tip', () => {
   const { project } = setup(1);
@@ -125,4 +125,31 @@ test('doctor validates responses and preserves verification problems', () => {
   assert.match(doctor(project).backlog.reason, /tips differ/);
   fs.writeFileSync(script, "console.error('first line\\nsecond line'); process.exitCode = 2;");
   assert.deepEqual(doctor(project).backlog, { state: 'unavailable', reason: 'first line' });
+});
+
+test('doctor reports an unreadable task instead of healthy counts', () => {
+  const { project } = setup(1);
+  const wt = path.join(project, 'backlog');
+  fs.writeFileSync(path.join(wt, 'tasks', 'broken.md'), '---\nid: DH-99\nbad line\n---\n');
+  git(wt, 'add', 'tasks/broken.md');
+  git(wt, 'commit', '-qm', 'broken task');
+  git(wt, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+  git(project, 'fetch', '-q', 'origin', 'hb/backlog:refs/remotes/origin/hb/backlog');
+  const report = doctor(project);
+  assert.equal(report.backlog.state, 'unavailable');
+  assert.match(report.backlog.reason, /tasks\/broken\.md:.*line 3: bad line/);
+  const lines = []; const log = console.log; console.log = (s) => lines.push(s);
+  try { printDoctor(report); } finally { console.log = log; }
+  assert.match(lines.join('\n'), /tasks\/broken\.md:.*line 3: bad line/);
+});
+
+ test('doctor reports each branch mismatch in JSON and text', () => {
+  const { project } = setup(1);
+  task(project, ['set', 'integration', '"other"'], { as: 'human:robert' });
+  const report = doctor(project);
+  assert.deepEqual(report.backlog.mismatches.map(({ task, field, actual, configured }) => [task, field, actual, configured]),
+    [['DH-1', 'baseline', 'main', 'other'], ['DH-1', 'integration', 'main', 'other']]);
+  const lines = []; const log = console.log; console.log = (s) => lines.push(s);
+  try { printDoctor(report); } finally { console.log = log; }
+  assert.match(lines.join('\n'), /branch mismatch DH-1 baseline: main; configured other/);
 });

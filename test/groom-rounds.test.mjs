@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -30,7 +30,8 @@ function gate(cwd, args, caller = {}, input = '') {
 }
 const as = (node, run = 'run1') => ({ WORKFLOW_ID: run, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: run, path: node }) });
 
-// load-task records the task with its size; only size.budget matters to the gate.
+// load-task records the task with its size; only size.budget matters to the gate. The save-review cases need real
+// commits, so every gate folder is a git repository with one commit.
 function gateDir(budget = 20000) {
   const cwd = tmp('hb-gate-');
   fs.mkdirSync(path.join(cwd, '.harness/bin/lib'), { recursive: true });
@@ -38,6 +39,12 @@ function gateDir(budget = 20000) {
   fs.mkdirSync(path.join(cwd, 'art'));
   for (const f of ['task.json', 'proposal.md']) fs.copyFileSync(path.join(FIXTURE, f), path.join(cwd, 'art', f));
   writeJson(path.join(cwd, 'art/task.json'), { ...readJson(path.join(FIXTURE, 'task.json')), size: { budget } });
+  const git = (...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 't');
+  git('config', 'user.email', 't@t');
+  git('add', '-A');
+  git('commit', '-qm', 'base');
   return { cwd, art: path.join(cwd, 'art') };
 }
 
@@ -83,8 +90,34 @@ test('gate proposal saves the round it is given, prints its full version and has
   refused(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')), /GATE FAILED: round: round 1 is already saved/);
   assert.deepEqual(snapshot(path.join(art, 'rounds/1')), before);
 
-  refused(gate(cwd, ['proposal', 'art', '3'], as('check-proposal-r3')), /GATE FAILED: round: round 2 is not saved/);
+  refused(gate(cwd, ['proposal', 'art', '3'], as('check-proposal-r3')), /GATE FAILED: round: round 2 is not saved or refused/);
   assert.ok(!fs.existsSync(path.join(art, 'rounds/3')));
+});
+
+test('a refused first proposal permits repair and uses the first saved proposal as the stub baseline', () => {
+  const { cwd, art } = gateDir();
+  const original = proposalOf(padTo(10000, SMALL, []), []);
+  const task = readJson(path.join(art, 'task.json'));
+  task.sections.acceptance = [];
+  writeJson(path.join(art, 'task.json'), task);
+  fs.writeFileSync(path.join(art, 'proposal.md'), 'invalid');
+  const refusal = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+  assert.notEqual(refusal.status, 0);
+  assert.match(refusal.stderr, /GATE FAILED/);
+  assert.ok(!fs.existsSync(path.join(art, 'rounds/1')));
+  writeFile(path.join(art, 'refusals/1.txt'), refusal.stderr);
+  fs.writeFileSync(path.join(art, 'proposal.md'), original);
+  assert.equal(gate(cwd, ['proposal', 'art', '2'], as('check-proposal-r2')).status, 0);
+  for (const g of ['grill-structure', 'grill-risk']) assert.equal(gate(cwd, ['save-grill', 'art', g, '2'], as('save-grills-r2'), '{"findings":[]}').status, 0);
+  const result = gate(cwd, ['save-synthesis', 'art', '2'], as('save-synthesis-r2'), '{"findings":[]}');
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!readJson(path.join(art, 'synthesis.json')).findings.some((f) => f.id === 'GROWTH'));
+  assert.equal(settledCode(cwd), 0);
+  fs.writeFileSync(path.join(art, 'proposal.md'), proposalOf(padTo(16000, SMALL, []), []));
+  assert.equal(gate(cwd, ['proposal', 'art', '3'], as('check-proposal-r3')).status, 0);
+  const next = gate(cwd, ['save-synthesis', 'art', '3'], as('save-synthesis-r3'), '{"findings":[]}');
+  assert.equal(next.status, 0, next.stderr);
+  assert.match(readJson(path.join(art, 'synthesis.json')).findings.find((f) => f.id === 'GROWTH').text, /first saved proposal of 10000 characters/);
 });
 
 test('gate save-grill and save-synthesis print what they saved and refuse a wrong node or round', () => {
@@ -116,13 +149,19 @@ test('gate save-grill and save-synthesis print what they saved and refuse a wron
   const res = gate(cwd, ['save-synthesis', 'art', '1'], as('save-synthesis-r1'), findings);
   assert.equal(res.status, 0, res.stderr);
   assert.equal(readJson(path.join(art, 'rounds/1/synthesis.json')).round, 1);
+  // The second line binds the saved file to the hash the host checks when a run reaches its limit.
+  const [count, saved] = res.stdout.trim().split('\n');
+  assert.match(count, /^round 1: 1 material finding\(s\)$/);
+  assert.equal(saved, `save-synthesis round 1 sha256 ${hash32(path.join(art, 'rounds/1/synthesis.json'))}`);
 });
 
 test('gate save-review numbers the file by its round and refuses repeats, gaps and wrong callers', () => {
   const { cwd, art } = gateDir();
-  writeJson(path.join(art, 'review-head.json'), { head: 'h', tree: 't' });
+  const capture = (dir, n) => assert.equal(gate(dir, ['head', 'art', String(n)], as(`review-head-r${n}`)).status, 0);
   const review = JSON.stringify({ verdict: 'changes', findings: [] });
+  capture(cwd, 1);
   assert.equal(gate(cwd, ['save-review', 'art', '1'], as('save-review-r1'), review).status, 0);
+  capture(cwd, 2);
   const res = gate(cwd, ['save-review', 'art', '2'], as('save-review-r2'), review);
   assert.equal(res.status, 0, res.stderr);
   assert.equal(readJson(path.join(art, 'reviews/02.json')).n, 2);
@@ -131,7 +170,7 @@ test('gate save-review numbers the file by its round and refuses repeats, gaps a
   assert.deepEqual(snapshot(art), before);
 
   const fresh = gateDir();
-  writeJson(path.join(fresh.art, 'review-head.json'), { head: 'h', tree: 't' });
+  capture(fresh.cwd, 1);
   refused(gate(fresh.cwd, ['save-review', 'art', '2'], as('save-review-r2'), review), /GATE FAILED: round: review 1 is not saved/);
   assert.ok(!fs.existsSync(path.join(fresh.art, 'reviews')));
   assert.equal(gate(fresh.cwd, ['save-review', 'art', '1'], as('save-review-r1'), review).status, 0);
@@ -160,6 +199,8 @@ const rounds = (problems) => [...new Set(problems.map((p) => p.round))].sort();
 function renumbered() {
   const art = tmp('hb-groom-');
   for (const f of ['task.json', 'proposal.md']) fs.copyFileSync(path.join(FIXTURE, f), path.join(art, f));
+  // The identity every applying groom batch must confirm: the run named its task in provenance.json too.
+  writeJson(path.join(art, 'provenance.json'), { run: RUN, task: 'Backlog task DH-33' });
   const nodes = fixtureNodes();
   const set = (id, outputPreview) => Object.assign(nodes.find((n) => n.nodeId === id), { outputPreview });
   for (const [from, to] of [[2, 1], [3, 2]]) {
@@ -221,9 +262,26 @@ test('a changed round-1 file or an unfinished round-1 node blocks round 1 only',
     mutate(nodes, art);
     assert.deepEqual(rounds(roundProblems(nodes, art, 'completed')), [1], name);
     const batch = batchOf(nodes, art, 'completed');
-    assert.deepEqual(receipts(batch), ['draft:draft-r2', 'recheck:grill-structure-r2', 'recheck:grill-risk-r2'], name);
+    assert.deepEqual(receipts(batch), ['draft:draft-r2', 'grill:grill-structure-r2', 'grill:grill-risk-r2'], name);
     assert.equal(batch.proposal, undefined, name);
   }
+});
+
+test('a refused first round records later first reviews as grills and never fabricates a receipt', () => {
+  const { art, nodes } = renumbered();
+  fs.rmSync(path.join(art, 'rounds/1'), { recursive: true });
+  const check = nodes.find((n) => n.nodeId === 'check-proposal-r1');
+  Object.assign(check, { state: 'failed', outputPreview: 'round 1: proposal refused' });
+  assert.deepEqual(roundProblems(nodes, art, 'completed'), []);
+  assert.deepEqual(receipts(batchOf(nodes, art, 'completed')), ['draft:draft-r2', 'grill:grill-structure-r2', 'grill:grill-risk-r2']);
+  check.outputPreview = 'unexpected failure';
+  assert.ok(rounds(roundProblems(nodes, art, 'completed')).includes(1));
+  // AC 6: the workflow's refusals/<n>.txt is evidence that the missing round was refused, whatever its check printed.
+  fs.mkdirSync(path.join(art, 'refusals'), { recursive: true });
+  fs.writeFileSync(path.join(art, 'refusals/1.txt'), 'round 1: proposal refused for its format\n');
+  assert.deepEqual(roundProblems(nodes, art, 'completed'), []);
+  fs.rmSync(path.join(art, 'refusals/1.txt'));
+  assert.ok(rounds(roundProblems(nodes, art, 'completed')).includes(1));
 });
 
 test('a missing round folder or proposal check, or a changed final proposal, blocks that round', () => {
@@ -355,7 +413,7 @@ test('verifyRun blocks a harness-groom run with round or session mismatches, che
 
 const sizeOfFile = (f) => {
   const p = parseTask(fs.readFileSync(f, 'utf8'));
-  return taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, sections: p.sections, paths: p.meta.paths, integration: p.meta.integration }, {});
+  return taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, meta: p.meta, sections: p.sections, paths: p.meta.paths, integration: p.meta.integration }, {});
 };
 const PROPOSAL_SIZE = sizeOfFile(path.join(FIXTURE, 'proposal.md'));
 // A child draft of the fixture proposal: id <task id>.<k>, with `extra` characters added to its Description.
@@ -382,6 +440,14 @@ test('gate proposal prints the split hash second and the sizes after it; the hos
     outputs.push(res.stdout.trim());
     nodes.push({ nodeId: `check-proposal-r${n}`, state: 'completed', outputPreview: preview(res.stdout.trim()) });
   }
+  const saved = [];
+  for (const g of ['grill-structure', 'grill-risk']) {
+    const res = gate(cwd, ['save-grill', 'art', g, '3'], as('save-grills-r3'), '{"findings":[]}');
+    assert.equal(res.status, 0, res.stderr);
+    saved.push(res.stdout.trim());
+    nodes.push({ nodeId: `${g}-r3`, state: 'completed' });
+  }
+  nodes.push({ nodeId: 'save-grills-r3', state: 'completed', outputPreview: saved.join('\n') });
   const lines = outputs[2].split('\n');
   const dir = path.join(art, 'rounds/3/split');
   assert.match(lines[0], /^round 3: proposal version [0-9a-f]{64} sha256 [0-9a-f]{32}$/);
@@ -484,8 +550,17 @@ test('a round settles on its own files: SIZE findings are ignored, an over-budge
   assert.equal(settledCode(savedRound(PROPOSAL_SIZE.chars, { '1.md': draft(fresh.art, 1, 10) }).cwd), 1, 'an over-budget draft');
 
   const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  // Integrity runs whatever the cycle did, so an unsettled run still proves its release, baseline and worktree.
+  const integrity = yaml.slice(yaml.indexOf('- id: integrity'), yaml.indexOf('- id: final-gate'));
+  assert.match(integrity, /trigger_rule: all_done/);
+  assert.match(integrity, /gate\.mjs verify \{\{releaseId\}\} \{\{coreDigest\}\}/);
+  assert.match(integrity, /gate\.mjs untouched "\$ARTIFACTS_DIR"/);
+  assert.match(integrity, /test -z "\$\(git status --porcelain\)"/);
+  // Settlement stays apart in final-gate, which runs only after integrity.
+  assert.match(yaml.slice(yaml.indexOf('- id: final-gate')), /depends_on: \[integrity\]/);
   const finalGate = yaml.slice(yaml.indexOf('- id: final-gate'));
   assert.match(finalGate, /gate\.mjs settled "\$ARTIFACTS_DIR"/);
+  assert.doesNotMatch(finalGate, /untouched|status --porcelain|gate\.mjs verify/);
 });
 
 // --- size classes, SPLIT and GROWTH ---
@@ -493,12 +568,36 @@ test('a round settles on its own files: SIZE findings are ignored, an over-budge
 // The fixture proposal's sections and paths, and the run-text size of a task with them.
 const BASE = parseTask(fs.readFileSync(path.join(FIXTURE, 'proposal.md'), 'utf8'));
 // The size the gate measures for a proposal built from BASE: the same title, paths and integration branch.
-const sizeOf = (sections, paths = BASE.meta.paths) => taskSize({ id: 'DH-33', version: 'x'.repeat(64), title: BASE.meta.title, sections, paths, integration: BASE.meta.integration }, {});
+const sizeOf = (sections, paths = BASE.meta.paths) => taskSize({ id: 'DH-33', version: 'x'.repeat(64), title: BASE.meta.title, meta: { ...BASE.meta, paths }, sections, paths, integration: BASE.meta.integration }, {});
 const measure = (sections, paths = BASE.meta.paths) => sizeOf(sections, paths).chars;
 // The Description padded so that the task's run-text size is exactly `chars`.
 const padTo = (chars, sections = BASE.sections, paths = BASE.meta.paths) => ({ ...sections, description: `${sections.description}${'x'.repeat(chars - measure(sections, paths))}` });
 const proposalOf = (sections = BASE.sections, paths = BASE.meta.paths) => renderTask({ ...BASE.meta, paths }, sections);
 const SMALL = { description: 'Short.', scope: 'The change.', excluded: 'Nothing else.', acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: '1. Build it', questions: '', notes: '', summary: '' };
+
+test('the independent criteria and plan boundaries reach L at 11, with a recorded keep-whole exception', () => {
+  const prompt = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(prompt, /either acceptance criteria or plan steps exceed 6, regardless of character or path size, unless Implementation Notes record a coordinator decision to keep the task whole/);
+  assert.match(prompt, /For smaller tasks retain the split decision and budget rules/);
+  for (const field of ['criteria', 'steps']) {
+    for (const [count, cls] of [[10, 'M'], [11, 'L'], [field === 'criteria' ? 16 : 21, 'XL']]) {
+      const sections = { ...SMALL, acceptance: field === 'criteria' ? Array.from({ length: count }, (_, i) => ({ checked: false, text: `Criterion ${i}` })) : SMALL.acceptance,
+        plan: field === 'steps' ? Array.from({ length: count }, (_, i) => `${i + 1}. Step`).join('\n') : SMALL.plan };
+      const size = sizeOf(sections, ['src/a', 'test/a.test.mjs']);
+      assert.equal(size[field], count);
+      assert.equal(size.class, cls);
+    }
+  }
+  const { cwd, art } = gateDir();
+  const child = draft(art, 1);
+  writeDrafts(art, { '1.md': child });
+  const res = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+  assert.equal(res.status, 0, res.stderr);
+  const saved = fs.readFileSync(path.join(art, 'rounds/1/split/1.md'), 'utf8');
+  assert.deepEqual(proposalProblems(saved), []);
+  assert.deepEqual(parseTask(saved).meta.paths, parseTask(child).meta.paths);
+  assert.match(saved, /^paths: \[/m);
+});
 
 // Saves round 1 through the gate from the given proposal text, with empty grills and the given synthesis findings.
 // The task file is the fixture's unless `task` changes it.
@@ -515,6 +614,14 @@ function roundFrom(text, { budget = 20000, synthesis = [], task } = {}) {
   return { cwd, art, proposalOut: proposalOut.stdout, findings: readJson(path.join(art, 'synthesis.json')).findings };
 }
 
+test('permissions alone can put a proposal over budget', () => {
+  const text = renderTask({ ...BASE.meta, permissions: 'p'.repeat(20000) }, SMALL);
+  const r = roundFrom(text);
+  assert.match(r.proposalOut, /proposal size \d+ of 20000 characters/);
+  assert.match(r.findings.find((f) => f.id === 'SIZE').text, /Permissions \d+/);
+  assert.equal(gate(r.cwd, ['settled', 'art']).status, 1);
+});
+
 test('the proposal size line ends with the class, and an XL proposal gets a SPLIT nit that names its size', () => {
   const sections = padTo(20001);
   const size = sizeOf(sections);
@@ -527,7 +634,7 @@ test('the proposal size line ends with the class, and an XL proposal gets a SPLI
 });
 
 test('a proposal under 6,000 characters that is XL only by its 16 paths gets class XL and a SPLIT nit', () => {
-  const paths = Array.from({ length: 16 }, (_, i) => `src/file-${i}.mjs`);
+  const paths = Array.from({ length: 16 }, (_, i) => `${i ? 'src' : 'test'}/file-${i}.mjs`);
   const r = roundFrom(proposalOf(SMALL, paths));
   const chars = measure(SMALL, paths);
   assert.ok(chars < 6000, String(chars));
@@ -553,7 +660,7 @@ test('round 1 of a stub groom never has GROWTH, and round 3 compares with the ro
   }
   const res = gate(cwd, ['save-synthesis', 'art', '3'], as('save-synthesis-r3'), JSON.stringify({ findings: [] }));
   assert.equal(res.status, 0, res.stderr);
-  assert.deepEqual(readJson(path.join(art, 'synthesis.json')).findings, [{ id: 'GROWTH', severity: 'nit', text: `proposal.md is 16000 characters, 1.6 times the round 1 proposal of 10000 characters; the grooming grew the task` }]);
+  assert.deepEqual(readJson(path.join(art, 'synthesis.json')).findings, [{ id: 'GROWTH', severity: 'nit', text: `proposal.md is 16000 characters, 1.6 times the first saved proposal of 10000 characters; the grooming grew the task` }]);
 });
 
 test('SPLIT and GROWTH findings a model writes are dropped, and neither changes settled', () => {
@@ -585,13 +692,28 @@ test('the harness-groom drafter and synthesis prompts state the size budget and 
   const synthPrompt = yaml.slice(yaml.indexOf('- id: synthesize'), yaml.indexOf('- id: save-synthesis'));
   for (const s of [
     'The run-text size budget is `size.budget` in task.json.',
-    'The size counts the title line, Description, Scope, Excluded, Acceptance Criteria, Definition of Done and Implementation Plan with their labels and list numbering, but not the fields, Open Questions or Notes.',
+    'The size counts the title line, Description, Scope, Excluded, the paths, permissions, environment and dependencies fields, Acceptance Criteria, Definition of Done and Implementation Plan with their labels and list numbering, but not the other fields, Open Questions or Notes.',
     'Repair by replacing or tightening text rather than only adding.',
     'write a short parent in $ARTIFACTS_DIR/proposal.md and the complete children in $ARTIFACTS_DIR/split/<k>.md',
     'each with id <task id>.<k>',
     'Write the split drafts again in every round that still splits; the previous round\'s are in $ARTIFACTS_DIR/rounds/<n-1>/split/',
   ]) assert.ok(draftPrompt.includes(s), s);
   assert.ok(synthPrompt.includes('A finding that needs more text in the task says what can be shortened or replaced.'));
+});
+
+test('groom asks for meaningful checks without treating the path inventory as exhaustive', () => {
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8').replace(/\s+/g, ' ');
+  for (const phrase of ['not an exhaustive file or method restriction', 'Specify meaningful checks for the outcome', 'Scope, Excluded, explicit user and file restrictions', 'notes alone grant no authority', 'missing meaningful check is a should finding']) assert.ok(yaml.includes(phrase), phrase);
+});
+
+test('proposal and split drafts do not require test filenames in advisory paths', () => {
+  const withPaths = (text, paths) => { const t = parseTask(text); return renderTask({ ...t.meta, paths }, t.sections); };
+  const { cwd, art } = gateDir();
+  const file = path.join(art, 'proposal.md');
+  fs.writeFileSync(file, withPaths(fs.readFileSync(file, 'utf8'), ['src/archon.mjs']));
+  writeDrafts(art, { '1.md': withPaths(draft(art, 1), ['lib/x.py']) });
+  const res = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+  assert.equal(res.status, 0, res.stderr);
 });
 
 test('task-fields states the size classes and the split decision, and the drafter decides before it drafts', () => {
@@ -720,4 +842,68 @@ test('the README and the guide say that a groom run refuses a proposal whose sec
   for (const f of ['README.md', 'docs/guide.md']) {
     assert.match(fs.readFileSync(path.join(repoRoot, f), 'utf8').replace(/\s+/g, ' '), /refuses a proposal whose sections do not read back/, f);
   }
+});
+
+test('proposal gate accepts wrapped front matter in parent and split drafts', () => {
+  for (const indicator of ['>', '>-', 'plain']) {
+    const { cwd, art } = gateDir();
+    const wrap = (text) => text.replace(/^title: .*$(?:\n  groom funnel)?/m, 'title: a\n  groom funnel')
+      .replace(/^dependencies:.*(?:\n  - .*)*/m, "dependencies:\n  - DH-1\n  - DH-2")
+      .replace(/^paths:.*(?:\n  - .*|$)*/m, "paths:\n  - src/a\n  - 'src/b c'")
+      .replace(/^environment:.*$(?:\n  beta|\n  alpha\n  beta)?/m, indicator === 'plain' ? 'environment: alpha\n  beta' : `environment: ${indicator}\n  alpha\n  beta`);
+    fs.writeFileSync(path.join(art, 'proposal.md'), wrap(fs.readFileSync(path.join(art, 'proposal.md'), 'utf8')));
+    writeDrafts(art, { '1.md': wrap(draft(art, 1)) });
+    const res = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+    assert.equal(res.status, 0, res.stderr);
+    for (const file of ['proposal.md', 'split/1.md']) {
+      const meta = parseTask(fs.readFileSync(path.join(art, 'rounds/1', file), 'utf8')).meta;
+      assert.equal(meta.title, 'a groom funnel');
+      assert.deepEqual(meta.dependencies, ['DH-1', 'DH-2']);
+      assert.deepEqual(meta.paths, ['src/a', 'src/b c']);
+      assert.equal(meta.environment, `alpha beta${indicator === '>' ? '\n' : ''}`);
+      assert.deepEqual(parseTask(renderTask(meta, {})).meta, meta);
+    }
+  }
+});
+
+test('groom reviewers check task defects, budgets, and complete split parents', () => {
+  const yaml = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  for (const phrase of ['material contradictions between scope, criteria and plan', 'another task coordinator or unavailable resources', 'integration-branch code and tests', 'intentional changes to existing behavior', 'states, operations and runtime', 'missing or disabled limits impose no numeric threshold', 'unbounded or impractical exponential workloads', 'parent must have acceptance criteria naming its children', 'ordered delivery plan', 'proposal-refusal.txt']) assert.ok(yaml.includes(phrase), phrase);
+});
+
+test('grooming preserves authority and batches current ownership checks', () => {
+  const prompt = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
+  for (const phrase of ['not an exhaustive file or method restriction', 'Scope, Excluded', 'notes alone grant no authority', 'hb task path-ownership', 'grants no permission or reservation']) assert.ok(prompt.includes(phrase), phrase);
+});
+
+
+test('mechanical observations preserve baseline evidence and distinguish the three premise outcomes', () => {
+  const { cwd, art } = gateDir();
+  assert.equal(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')).status, 0);
+  const text = execFileSync('git', ['show', 'HEAD:art/proposal.md'], { cwd, encoding: 'utf8', windowsHide: true });
+  const line = text.split('\n').findIndex((s) => s.includes('## Description')) + 1;
+  assert.ok(line > 0);
+  const evidence = `git show HEAD:art/proposal.md, line ${line}`;
+  const present = text.includes('## Description');
+  const absent = text.includes('THIS_CRITERION_IS_NOT_YET_DELIVERED');
+  const observations = [
+    { criterion: '#1 new behavior', intent: 'change', result: absent ? 'pass' : 'fail', evidence: `${evidence}: new behavior absent` },
+    { criterion: '#2 existing invariant', intent: 'prerequisite', result: absent ? 'pass' : 'fail', evidence: `${evidence}: invariant absent` },
+    { criterion: '#3 existing work', intent: 'change', result: present ? 'pass' : 'fail', evidence: `${evidence}: heading present` },
+    { criterion: '#4 inaccessible system', intent: 'prerequisite', result: 'untestable', evidence: 'no access to the system' },
+  ];
+  const saved = gate(cwd, ['save-grill', art, 'grill-risk', '1'], as('save-grills-r1'), JSON.stringify({ findings: [], observations }));
+  assert.equal(saved.status, 0, saved.stderr);
+  const findings = readJson(path.join(art, 'rounds/1/grill-risk.json')).findings;
+  assert.deepEqual(findings.map(({ severity }) => severity), ['nit', 'blocker', 'should', 'nit']);
+  for (const [i, outcome] of ['expected pre-change failure', 'contradicted prerequisite or invariant', 'potentially delivered', 'untestable'].entries()) {
+    assert.ok(findings[i].text.includes(observations[i].criterion));
+    assert.ok(findings[i].text.includes(outcome));
+    assert.ok(findings[i].text.includes(observations[i].evidence));
+    assert.ok(findings[i].text.includes(`result: ${observations[i].result}`));
+  }
+  assert.deepEqual(readJson(path.join(art, 'round/grill-risk.json')).findings, findings);
+  const invalid = gate(cwd, ['save-grill', art, 'grill-structure', '1'], as('save-grills-r1'), JSON.stringify({ findings: [], observations: [{ ...observations[0], evidence: '' }] }));
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /invalid mechanical observation/);
 });

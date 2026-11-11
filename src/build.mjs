@@ -2,10 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { LOCK, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
-import { componentContent, diffLocks, lockFingerprint, resolveComponent } from './resolve.mjs';
+import { LOCK, checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
+import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels } from './models.mjs';
+import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
+import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide, usageBlock } from './guide.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
 export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -13,19 +15,26 @@ export const builderVersion = () => readJson(path.join(builderRoot, 'package.jso
 
 export function builderIdentity() {
   const files = walk(builderRoot).filter((f) => /^(bin|src)\/|^package\.json$/.test(f));
+  const hostFiles = walk(builderRoot).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
   const head = git(builderRoot, 'rev-parse', 'HEAD');
-  const clean = head.ok && git(builderRoot, 'status', '--porcelain', '--', 'bin', 'src', 'package.json').stdout.trim() === '';
-  return { version: builderVersion(), fingerprint: treeHash(builderRoot, files), revision: clean ? head.stdout.trim() : null };
+  const clean = head.ok && git(builderRoot, 'status', '--porcelain', '--', 'bin', 'src', 'package.json', 'components/backlog/lib').stdout.trim() === '';
+  return { version: builderVersion(), fingerprint: treeHash(builderRoot, files), hostFingerprint: treeHash(builderRoot, hostFiles), revision: clean ? head.stdout.trim() : null };
 }
 
 export const BASES_FILE = 'bases.json';
 
 // `hb update <component>` names components only, so it leaves every base at its pin.
-export async function lockProject(dir, { refresh = false, only, write = true } = {}) {
-  const manifest = loadManifest(dir, { refresh: refresh && !only?.length });
+export async function lockProject(dir, { refresh = false, only, write = true, locked = false } = {}) {
+  const manifest = loadManifest(dir, { refresh: refresh && !only?.length, locked });
   const file = path.join(dir, LOCK);
   const saved = readJson(file, { components: {} });
-  const before = saved.components;
+  const before = saved.components ?? {};
+  if (locked) for (const [id, c] of Object.entries(manifest.components)) {
+    if (c.source.type === 'local') continue;
+    const pin = before?.[id];
+    if (!pin || pin.kind !== c.kind || JSON.stringify(pin.source) !== JSON.stringify(sourceKey(c.source)) || !/^([0-9a-f]{40})$/.test(pin.commit ?? '') || !pin.version || (c.kind === 'tool' ? !pin.assets || Object.entries(c.assets ?? {}).some(([platform, name]) => pin.assets?.[platform]?.name !== name || !pin.assets?.[platform]?.sha256) : !pin.treeSha256 || JSON.stringify(pin.include ?? null) !== JSON.stringify(c.include ?? null)))
+      throw new Error(`${id}: missing or stale external lock; run hb update first`);
+  }
   const components = {};
   for (const [id, c] of Object.entries(manifest.components)) {
     const reresolve = refresh && (!only?.length || only.includes(id));
@@ -59,12 +68,14 @@ function mergePatch(target, patch) {
 }
 
 // Local adapters stay out of upstream content: overlays are recorded in the manifest.
-function copyComponent({ root, files }, dest, overlay = {}) {
+function copyComponent({ root, files }, dest, overlay) {
   for (const f of files) copyFile(path.join(root, f), path.join(dest, f));
-  for (const [f, patch] of Object.entries(overlay)) {
+  for (const [f, patch] of Object.entries(overlay ?? {})) {
     writeJson(path.join(dest, f), mergePatch(readJson(path.join(dest, f)), patch));
   }
 }
+
+export const releaseId = (manifest) => `${manifest.name}-${manifest.version}`;
 
 function coreDigest(releaseDir) {
   const entries = [];
@@ -76,6 +87,32 @@ function coreDigest(releaseDir) {
   for (const f of walk(shared)) if (f !== 'jev.json') entries.push([`.archon/workflows/harness/.shared/${f}`, path.join(shared, f)]);
   entries.sort((a, b) => (a[0] < b[0] ? -1 : 1));
   return sha256(entries.map(([p, f]) => `${p}\0${hashFile(f)}\n`).join(''));
+}
+
+// The suggestion channel each block prompt is given. It names the step's own final id, so a step never has to guess it.
+export const suggestionInstruction = (nodeId) => `Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/${nodeId}.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.`;
+
+// Inserts the instruction as the first content line of every `prompt: |` block, at that block's own indent. Only the
+// exact block form is touched: bash-only nodes and inline `prompt: text` nodes keep their text byte for byte.
+export function addSuggestionInstructions(text) {
+  const { lines, owner } = parseNodes(text);
+  const out = [...lines];
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!/^\s*prompt: \|\s*$/.test(lines[i])) continue;
+    const node = owner[i];
+    if (!node) continue;
+    const promptIndent = lines[i].match(/^ */)[0].length;
+    // YAML takes a block's indent from its first non-empty line, so insert at that line's indent, not a fixed +2.
+    let indent = promptIndent + 2;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (!lines[j].trim()) continue;
+      const found = lines[j].match(/^ */)[0].length;
+      if (found > promptIndent) indent = found;
+      break;
+    }
+    out.splice(i + 1, 0, `${' '.repeat(indent)}${suggestionInstruction(node.id)}`);
+  }
+  return out.join('\n');
 }
 
 // A skipped ancestor would let a run complete without its gate executing.
@@ -113,6 +150,8 @@ export function checkGateRules(name, yaml) {
 // visible rounds: <id>-r1..rN, a <cycle>-check-rN after each round, and a final <cycle> node that fails at the limit.
 // The first nodes of round 1 take the loop's own depends_on; those of later rounds take the previous check and then the
 // loop's depends_on, so a failed or skipped dependency of the loop skips every round, not just round 1.
+// With guard_bash and continue_after (both or neither), later rounds also wait on the previous round's
+// continue_after node, and each check and the final node fail at once when the guard fails.
 // {{round}} in an inner node becomes its round number, so gate calls name their round instead of counting folders.
 export function expandRounds(text, name) {
   const lines = text.split('\n');
@@ -131,6 +170,9 @@ export function expandRounds(text, name) {
     const body = block.slice(at + 1);
     const max = Number(body.find((l) => /^      max: /.test(l))?.split(':')[1]);
     const until = body.find((l) => /^      until_bash: /.test(l))?.replace(/^      until_bash: /, '');
+    const key = (k) => body.find((l) => new RegExp(`^      ${k}: `).test(l))?.replace(new RegExp(`^      ${k}: `), '').trim();
+    const guard = key('guard_bash');
+    const cont = key('continue_after');
     const nodesAt = body.findIndex((l) => /^      nodes:\s*$/.test(l));
     if (!Number.isInteger(max) || max < 1 || !until || nodesAt < 0) throw new Error(`${name}: ${cycle}: hb_rounds needs max, until_bash and nodes`);
     // Inner nodes, shifted from 8 to 2 spaces.
@@ -144,6 +186,8 @@ export function expandRounds(text, name) {
       else inner.at(-1).lines.push(shifted);
     }
     const ids = inner.map((n) => n.id);
+    if (Boolean(guard) !== Boolean(cont)) throw new Error(`${name}: ${cycle}: hb_rounds needs both guard_bash and continue_after`);
+    if (cont && !ids.includes(cont)) throw new Error(`${name}: ${cycle}: continue_after names no inner node: ${cont}`);
     // Inner nodes exist once per round, so nothing outside the loop may name them.
     const outside = [...lines.slice(0, i), ...lines.slice(end)].join('\n');
     for (const id of ids) if (new RegExp(`\\$${id}\\.output|depends_on: \\[[^\\]]*(?<![\\w-])${id}(?![\\w-])`).test(outside)) throw new Error(`${name}: ${id} is inside ${cycle}; outside nodes may only depend on ${cycle}`);
@@ -165,7 +209,7 @@ export function expandRounds(text, name) {
       out.push(`  # ${cycle}: round ${r} of ${max}`);
       for (const n of inner) {
         if (n.root && r > 1 && n.lines.some((l) => /^    when:/.test(l))) throw new Error(`${name}: ${cycle}.${n.id}: the first node of a round cannot use when`);
-        const deps = (n.root ? (r === 1 ? outer : [`${cycle}-check-r${r - 1}`, ...outer]) : n.deps.map((d) => (ids.includes(d) ? `${d}-r${r}` : d))).join(', ');
+        const deps = (n.root ? (r === 1 ? outer : [`${cycle}-check-r${r - 1}`, ...(cont ? [`${cont}-r${r - 1}`] : []), ...outer]) : n.deps.map((d) => (ids.includes(d) ? `${d}-r${r}` : d))).join(', ');
         // hb_resume: previous continues the same node's previous round; round 1 starts fresh.
         const lines = n.resume === undefined ? n.lines : n.lines.with(n.resume, r === 1 ? '    context: fresh' : `    context: { resume: ${n.id}-r${r - 1} }`);
         const body2 = lines.slice(1).filter((l) => !/^    depends_on: \[/.test(l)).map((l) => ref(l, r).replace(/\{\{round\}\}/g, String(r)));
@@ -175,9 +219,11 @@ export function expandRounds(text, name) {
         out.push(...body2);
       }
       out.push(`  - id: ${cycle}-check-r${r}`, `    depends_on: [${[...leaves.map((l) => `${l}-r${r}`), ...(r > 1 ? [`${cycle}-check-r${r - 1}`] : [])].join(', ')}]`,
-        '    trigger_rule: all_done', '    bash: |', `      if ${until}; then echo settled; else echo open; fi`, '');
+        '    trigger_rule: all_done', '    bash: |', ...(guard ? [`      if ! ${guard}; then echo failed; exit 1; fi`] : []),
+        `      if ${until}; then echo settled; else echo open; fi`, '');
     }
     out.push(`  - id: ${cycle}`, `    depends_on: [${cycle}-check-r${max}]`, '    trigger_rule: all_done', '    bash: |',
+      ...(guard ? [`      if ! ${guard}; then echo "${cycle} stopped: a round failed"; exit 1; fi`] : []),
       `      if ${until}; then echo "${cycle} settled"; else echo "${cycle} reached its limit of ${max} rounds without settling"; exit 1; fi`, '');
     i = end;
   }
@@ -278,6 +324,72 @@ export function capSteps(text, provider, stepUsd) {
   return lines.join('\n');
 }
 
+// The description: value of a workflow file, in the forms this reader carries byte for byte: a one-line plain value; a
+// one-line single- or double-quoted value whose only escapes are \" and \\ (and '' in single quotes); or a literal block
+// (| or |-) whose lines are all text. The text has no final line break. Any other form throws, naming the file, so the
+// skill never shows a value the builder has changed. No description: key, or an empty value, gives null.
+// shortcut: no YAML parser in the builder, so a form outside this list is refused rather than read; add a parser when a workflow needs another form.
+const KEY = /^(?:description|"description"|'description'):(?=\s|$)/;
+const BLANK = /^[ \t]*$/;
+// A plain value cannot start with a block, anchor, alias, tag or flow indicator.
+const INDICATOR = /^[|>&*!%@`[\]{},]/;
+
+export function workflowDescription(yaml, file) {
+  const lines = yaml.replace(/\r\n/g, '\n').split('\n');
+  const at = lines.findIndex((l) => KEY.test(l));
+  if (at < 0) return null;
+  const refuse = () => {
+    throw new Error(`${file}: the description: value is not a form the builder carries byte for byte; rewrite it as a one-line plain value, a one-line quoted value (escapes \\" and \\\\ only, or '' in single quotes), or a literal block (| or |-) with no empty line in it`);
+  };
+  // A value that goes on in a more-indented line below the key is not carried.
+  const continued = () => {
+    const next = lines.slice(at + 1).find((l) => !BLANK.test(l));
+    return next !== undefined && /^[ \t]/.test(next);
+  };
+  const rest = lines[at].replace(KEY, '').replace(/^[ \t]+/, '');
+  if (/^\|-?[ \t]*(#.*)?$/.test(rest)) {
+    const region = [];
+    for (const l of lines.slice(at + 1)) {
+      if (/^\S/.test(l)) break; // the next key, or a comment at the left margin
+      region.push(l);
+    }
+    // A line of spaces or tabs is content past the block's indentation, even at the end, so it is refused before the empty
+    // lines after the text are dropped, as YAML drops them.
+    if (region.some((l) => /^[ \t]+$/.test(l))) refuse();
+    while (region.length && region.at(-1) === '') region.pop();
+    if (!region.length) return null;
+    if (region.includes('')) refuse();
+    const ind = region[0].match(/^ */)[0].length;
+    if (region.some((l) => { const ws = l.match(/^[ \t]*/)[0]; return ws.includes('\t') || ws.length < ind; })) refuse();
+    return region.map((l) => l.slice(ind)).join('\n');
+  }
+  if (rest === '' || rest[0] === '#') {
+    if (continued()) refuse();
+    return null;
+  }
+  if (rest[0] === '"' || rest[0] === "'") {
+    const q = rest[0];
+    let out = '';
+    let i = 1;
+    for (; i < rest.length; i++) {
+      const c = rest[i];
+      if (c === q && (q === '"' || rest[i + 1] !== "'")) break;
+      if (c === q) { out += "'"; i++; continue; } // '' is one quote in a single-quoted value
+      if (c === '\\' && q === '"') {
+        if (rest[i + 1] !== '"' && rest[i + 1] !== '\\') refuse();
+        out += rest[++i];
+        continue;
+      }
+      out += c;
+    }
+    if (i >= rest.length || !/^[ \t]*(#.*)?$/.test(rest.slice(i + 1)) || continued()) refuse();
+    return out.trim() === '' ? null : out;
+  }
+  if (INDICATOR.test(rest) || continued()) refuse();
+  const value = rest.replace(/[ \t]+#.*$/, '').trimEnd();
+  return value === '' || /^(~|null|Null|NULL)$/.test(value) ? null : value;
+}
+
 // With a workflow-models.yaml, node lines and per-node skill syntax go into the source before hb_rounds expansion,
 // so every round instance inherits its logical node's provider.
 function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd) {
@@ -285,6 +397,7 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
   const gates = {};
   const sessions = {};
   const sessionFallbacks = {};
+  const descriptions = {};
   const dir = path.join(releaseDir, 'archon/harness');
   const files = walk(dir).filter((x) => x.endsWith('.yaml'));
   const name = (f) => path.basename(f, '.yaml');
@@ -314,20 +427,23 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
         if (!(k in tokens)) throw new Error(`${f}: unknown token ${all}`);
         return tokens[k];
       });
+    text = addSuggestionInstructions(text);
     text = capSteps(text, provider, stepUsd);
     gates[name(f)] = checkGateRules(f, text);
     sessions[name(f)] = checkSessionRules(f, text);
+    descriptions[name(f)] = workflowDescription(text, f);
     writeFile(path.join(dir, f), text);
   }
-  return { gates, models, sessions, sessionFallbacks };
+  return { gates, models, sessions, sessionFallbacks, descriptions };
 }
 
-export async function buildRelease(dir, { bump, outDir, recovery = false } = {}) {
+// guideSources is the test seam for renderGuide: when given, the skill and guide.md are built from its texts, not the builder's documents.
+export async function buildRelease(dir, { bump, outDir, recovery = false, legacy = false, guideSources } = {}) {
   // Validates first, so a refused build leaves harness.json as it was.
   if (bump) { loadManifest(dir); bumpVersion(dir, bump); }
   const { manifest, lock, diff } = await lockProject(dir, { write: !recovery });
   const limits = resolveLimits(manifest.limits);
-  const id = `${manifest.name}-${manifest.version}`;
+  const id = releaseId(manifest);
   const out = path.resolve(outDir ?? path.join(dir, '.harness/build'), id);
   const tmp = `${out}.tmp`;
   fs.rmSync(tmp, { recursive: true, force: true });
@@ -369,7 +485,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
     } else if (c.kind === 'workflows') {
       // A second workflows component may add workflows but not silently replace one.
       for (const f of content.files) {
-        if (exists(path.join(tmp, 'archon/harness', f))) throw new Error(`${cid}: ${f} is already provided by another workflows component; remove or override that component instead`);
+        if (exists(path.join(tmp, 'archon/harness', f))) throw new Error(`${cid}: ${f} is already provided by another workflows component; choose another path for the new component`);
       }
       copyComponent(content, path.join(tmp, 'archon/harness'));
       workflows = { ...c, shared: { ...workflows?.shared, ...c.shared } };
@@ -396,6 +512,14 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
 
   // In every release, before the hashes, so changing any limit changes the release.
   writeJson(path.join(tmp, LIMITS_FILE), limits);
+  // The Jev switch is the configured one, in release.json and in the settings file. The marker, which jev-check reads, is written
+  // for every Jev release; the legacy layout (recoverRelease's second try) writes it only with a workflows component, as releases
+  // built before this did, so their content hashes the same.
+  const jev = manifest.jev === true;
+  // The settings file hashes the retrospective setting and the Jev switch, Jev off included, so release.json cannot change either
+  // unseen. The legacy layout (recoverRelease's second try) writes it only when the manifest sets an improvement, as before.
+  if (!legacy || manifest.improvement !== undefined) writeJson(path.join(tmp, SETTINGS_FILE), { improvement: manifest.improvement ?? null, jev });
+  if (jev && (workflows || !legacy)) writeJson(path.join(tmp, JEV_MARKER), { enabled: true });
   // Only with pins: a base that moves changes this file, so it changes the release, even when no installed file does.
   if (lock.bases) writeJson(path.join(tmp, BASES_FILE), lock.bases);
   const builder = builderIdentity();
@@ -405,6 +529,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
   let models;
   let modelSource = null;
   let modelSetIgnored;
+  let descriptions = {};
   if (workflows) {
     // A project's own workflow-models.yaml wins over harness.json modelSet.
     const file = readModels(dir);
@@ -421,33 +546,54 @@ export async function buildRelease(dir, { bump, outDir, recovery = false } = {})
     }
     // Loop nodes ignore systemPrompt, so they read the policy from this file.
     writeFile(path.join(tmp, 'archon/harness/.shared/policy.md'), policy);
-    writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), manifest.checks ?? {});
+    writeJson(path.join(tmp, 'archon/harness/.shared/checks.json'), manifest.checkTiers?.full ?? manifest.checks ?? {});
+    if (manifest.checkTiers) writeJson(path.join(tmp, 'archon/harness/.shared/check-tiers.json'), manifest.checkTiers);
     writeJson(path.join(tmp, 'archon/harness/.shared/test-budget.json'), manifest.testBudget ?? {});
+    writeJson(path.join(tmp, 'archon/harness/.shared/check-limit.json'), { seconds: checkLimitSeconds(manifest) });
     writeJson(path.join(tmp, 'archon/harness/.shared/identity.json'), {
       release: id, lockFingerprint: lock.fingerprint, provider: manifest.archon.provider,
       model: manifest.archon.model, effort: manifest.archon.effort, ...(modelSource && { modelSource }),
     });
-    // The installed marker that tells `hb task jev-check` this project turned Jev on.
-    if (manifest.jev === true) writeJson(path.join(tmp, 'archon/harness/.shared/jev.json'), { enabled: true });
-    ({ gates, models, sessions, sessionFallbacks } = renderWorkflows(manifest, tmp, {
+    ({ gates, models, sessions, sessionFallbacks, descriptions } = renderWorkflows(manifest, tmp, {
       provider: manifest.archon.provider, model: manifest.archon.model, effort: manifest.archon.effort,
-      releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
+      implementMaxTries: manifest.implementMaxTries ?? 20, releaseId: id, coreDigest: coreDigest(tmp), policy: JSON.stringify(policy),
     }, mapping, agents, limits.stepUsd));
   }
 
-  const content = treeHash(tmp);
+  // The built-in hb-guide skill has no component: nothing enables, disables or versions it. Its files are left out of
+  // the content hash below, so rebuilding a release with newer guide documents keeps the same release content.
+  if (exists(path.join(tmp, 'skills/hb-guide')) || exists(path.join(tmp, 'claude/hb-guide'))) {
+    throw new Error(`a component already provides hb-guide, which the builder reserves for the agent guide; rename that component's skill or plugin`);
+  }
+  const guideDocs = guideSources ?? readGuideSources();
+  const guide = renderGuide({
+    id, lockFingerprint: lock.fingerprint, builder: { version: builder.version }, components, gates, descriptions,
+    checks: manifest.checkTiers?.full ?? manifest.checks ?? {}, usage: usageBlock(fs.readFileSync(path.join(builderRoot, 'bin/hb.mjs'), 'utf8')),
+  }, guideDocs);
+  writeFile(path.join(tmp, GUIDE_DIR, 'SKILL.md'), guide.skill);
+  if (guideSources) writeFile(path.join(tmp, GUIDE_DIR, 'guide.md'), guide.guide);
+  else copyFile(path.join(builderRoot, 'docs/guide.md'), path.join(tmp, GUIDE_DIR, 'guide.md'));
+  skills['hb-guide'] = { surfaces: agents, reuse: false };
+
+  const content = treeHash(tmp, walk(tmp).filter((f) => !f.startsWith(GUIDE_DIR)));
   writeJson(path.join(tmp, LOCK), lock);
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
     components, plugins, skills, tools, gates, sessions, sessionFallbacks, agents, backlog,
+    improvement: manifest.improvement ?? null, jev,
     archon: models ? { ...manifest.archon, models, modelSource, providers: [...new Set([manifest.archon.provider, ...Object.values(models).flatMap((w) => Object.values(w).map((m) => m.provider))])] } : manifest.archon,
   });
   const source = { ...(modelSource && { modelSource }), ...(modelSetIgnored && { modelSetIgnored }) };
   if (exists(out)) {
     const existing = readJson(path.join(out, 'release.json'));
+    // The stored folder is never rewritten, because runs verify against it. Newer guide documents are reported, not copied in.
+    const guideDiffers = existing.content === content && !sameGuide(tmp, out);
     fs.rmSync(tmp, { recursive: true, force: true });
+    // The setting is checked first, so a rebuild with another setting gets the setting message; the content differs by it too.
+    const sameSetting = JSON.stringify(existing.improvement ?? null) === JSON.stringify(manifest.improvement ?? null) && (existing.jev === true) === jev;
+    if (!sameSetting) throw new Error(`${id} already exists with a different improvement or jev setting; bump the version`);
     if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
-    return { id, dir: out, diff, unchanged: true, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };
+    return { id, dir: out, diff, unchanged: true, guideDiffers, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };
   }
   if (!recovery) writeFile(path.join(dir, '.harness/.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);
@@ -474,12 +620,20 @@ export async function recoverRelease(project) {
   if (!active.release || exists(path.join(project, '.harness/releases', active.release))) return false;
   if (!active.content) throw new Error('active release has no content hash; reinstall it');
   const saved = readJson(path.join(project, LOCK));
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-recovery-'));
-  try {
-    const result = await buildRelease(project, { outDir: temp, recovery: true });
+  const temps = [];
+  // A rebuild in its own temp folder: its result when its content and lock are the recorded ones, otherwise null.
+  const rebuild = async (legacy) => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-recovery-'));
+    temps.push(temp);
+    const result = await buildRelease(project, { outDir: temp, recovery: true, legacy });
     const release = readJson(path.join(result.dir, 'release.json'));
     const rebuiltLock = readJson(path.join(result.dir, LOCK));
-    if (result.id !== active.release || release.content !== active.content || JSON.stringify(saved) !== JSON.stringify(rebuiltLock)) throw new Error('rebuilt release content or lock mismatch');
+    return result.id === active.release && release.content === active.content && JSON.stringify(saved) === JSON.stringify(rebuiltLock) ? result : null;
+  };
+  try {
+    // The current layout first; then the legacy one, for a release built before the marker was written for every Jev project.
+    const result = (await rebuild(false)) ?? (await rebuild(true));
+    if (!result) throw new Error('rebuilt release content or lock mismatch');
     const dest = path.join(project, '.harness/releases', active.release);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const staging = fs.mkdtempSync(path.join(path.dirname(dest), '.rebuild-'));
@@ -488,7 +642,7 @@ export async function recoverRelease(project) {
       fs.renameSync(staging, dest);
     } finally { fs.rmSync(staging, { recursive: true, force: true }); }
     return true;
-  } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+  } finally { for (const temp of temps) fs.rmSync(temp, { recursive: true, force: true }); }
 }
 
 export function bumpVersion(dir, part) {

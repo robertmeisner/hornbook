@@ -6,12 +6,15 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checksExpected, checksKey, checksProblems } from '../src/archon.mjs';
+import { integrationReuse } from '../src/integrate.mjs';
 import { expandRounds } from '../src/build.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const GATE = path.join(root, 'components/workflows/.shared/gate.mjs');
 const SHARED = '.archon/workflows/harness/.shared';
 const tmp = (p) => fs.mkdtempSync(path.join(TEST_TMP, p));
+// The execution contract each mkRepo result records: the runtime running the gate and its default check limit.
+const EXECUTION = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 3600 };
 
 // A temp git repo that is also its own host project, with the gate's shared files and the r1 release copy of checks.json.
 function mkRepo() {
@@ -49,8 +52,9 @@ test('checks: a passing result is reused only for the same tree, checks and rele
   const tree = r.git('rev-parse', 'HEAD^{tree}');
   const key = checksKey(tree, r.config, 'r1');
   let [e] = r.entries();
-  assert.deepEqual({ ...e, log: undefined, durationMs: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false, durationMs: undefined, slowCheck: false, slowFiles: [], testConcurrency: null });
+  assert.deepEqual({ ...e, log: undefined, durationMs: undefined, loadAverage: undefined }, { name: 'test', command: r.config.test, exitCode: 0, log: undefined, head: r.git('rev-parse', 'HEAD'), tree, key, step: 'implement', reused: false, execution: EXECUTION, durationMs: undefined, loadAverage: undefined, slowCheck: false, slowFiles: [], testConcurrency: null });
   assert.ok(Number.isInteger(e.durationMs));
+  assert.ok(Number.isFinite(e.loadAverage) || e.loadAverage === null);
   assert.ok(fs.existsSync(e.log));
   assert.ok(res.stdout.startsWith(`checks key ${key}\n`), res.stdout);
   assert.equal(r.marks(), 1);
@@ -81,6 +85,9 @@ test('checks: a passing result is reused only for the same tree, checks and rele
   r.git('add', 'code.txt');
   r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'next');
   runsAgain('new commit', 'verify', '--reuse');
+  // An empty commit changes HEAD but not the tree: the result still describes another commit, so it is not reused.
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'same tree');
+  runsAgain('empty commit with the same tree', 'verify', '--reuse');
   fs.writeFileSync(path.join(r.repo, 'scratch.txt'), 'x');
   assert.match(runsAgain('untracked file', 'verify', '--reuse').stdout, /^checks key none\n/);
   assert.equal(r.entries()[0].key, null);
@@ -97,11 +104,12 @@ test('checks: a passing result is reused only for the same tree, checks and rele
   assert.match(res.stderr, /GATE FAILED: usage: checks <outDir> \[<step>\] \[--reuse\]/);
   assert.equal(r.marks(), marks);
 
-  r.setConfig({ test: 'node -e "process.exit(3)"' });
+  r.setConfig({ test: 'node -e "console.error(\'boom\'); process.exit(3)"' });
   res = r.gate('implement');
   assert.notEqual(res.status, 0);
   assert.equal(r.entries()[0].exitCode, 3);
   assert.match(res.stdout, /FAIL test/);
+  assert.match(fs.readFileSync(r.entries()[0].log, 'utf8'), /boom/, 'the failed check output stays in its log');
   res = r.gate('verify', '--reuse');
   assert.notEqual(res.status, 0);
   assert.match(res.stdout, /FAIL test/);
@@ -145,23 +153,37 @@ test('checksExpected recomputes the key the gate wrote from the final worktree a
   assert.equal(checksExpected(r.repo, 'r1', ''), null);
 });
 
-test('checksProblems: reused results count only for the final key printed by a completed verify', () => {
+test('checksProblems: a key cut by the output preview still counts, a different or too short one does not', () => {
+  const k = '8908bdf9554387f7d85bedfc34d9fca6';
+  const node = (out) => [{ nodeId: 'verify', state: 'completed', outputPreview: out }];
+  const reused = [{ reused: true, key: k }];
+  assert.deepEqual(checksProblems(node('no commit since the run started at 25078a4; the branch holds 1 commit(s)\nchecks key 8908bdf9554387f7d85bedfc3...'), reused, k), []);
+  assert.equal(checksProblems(node('x\nchecks key 8908bdf95543...'), reused, k).length, 1);
+  assert.equal(checksProblems(node('x\nchecks key 1111bdf9554387f7d85bedfc3...'), reused, k).length, 1);
+});
+
+test('checksProblems: reused results count only for the final key printed by a completed gate node', () => {
   const entry = (o) => ({ name: 'test', command: 'c', exitCode: 0, log: 'l', head: 'h', tree: 't', key: 'K', step: 'implement', ...o });
   const verify = (state, out) => [{ nodeId: 'verify', state, outputPreview: `1 commit(s) since origin/main\n${out}` }];
+  const finalGate = (state, out) => [{ nodeId: 'final-gate', state, outputPreview: out }];
   const ok = verify('completed', 'checks key K reused from implement\nreused test (c)');
   assert.deepEqual(checksProblems(ok, [entry({ reused: false })], 'X'), []);
   assert.deepEqual(checksProblems([], null, 'X'), []);
   assert.deepEqual(checksProblems(ok, [entry({ reused: true })], 'K'), []);
   assert.deepEqual(checksProblems(ok, [entry({ reused: true })], 'X'), ["checks mismatch: the reused checks are for key K, but the final commit's key is X"]);
   assert.deepEqual(checksProblems(ok, [entry({ reused: true })], null), ["checks mismatch: the reused checks are for key K, but the final commit's key is none"]);
-  assert.deepEqual(checksProblems(verify('completed', 'checks key J reused from implement'), [entry({ reused: true })], 'K'), ['checks mismatch: node verify did not print checks key K']);
-  assert.deepEqual(checksProblems(verify('failed', 'checks key K reused from implement'), [entry({ reused: true })], 'K'), ['checks mismatch: node verify did not print checks key K']);
+  assert.deepEqual(checksProblems(verify('completed', 'checks key J reused from implement'), [entry({ reused: true })], 'K'), ['checks mismatch: no completed gate node printed checks key K']);
+  assert.deepEqual(checksProblems(verify('failed', 'checks key K reused from implement'), [entry({ reused: true })], 'K'), ['checks mismatch: no completed gate node printed checks key K']);
+  // A fix's post-fix PASS may be reused by final-gate at the final commit; its key is printed by that completed node.
+  assert.deepEqual(checksProblems(finalGate('completed', 'checks key K reused from post-fix'), [entry({ reused: true, step: 'post-fix' })], 'K'), []);
+  assert.deepEqual(checksProblems([...verify('completed', ''), ...finalGate('completed', 'checks key K reused from post-fix')], [entry({ reused: true })], 'K'), []);
+  assert.deepEqual(checksProblems(finalGate('failed', 'checks key K reused from post-fix'), [entry({ reused: true })], 'K'), ['checks mismatch: no completed gate node printed checks key K']);
 });
 
 const REVIEW = ['$ARTIFACTS_DIR/checks.json', '$ARTIFACTS_DIR/check-<name>.log', 'Do not run the full project checks', 'closest'];
 const NO_MERGE = 'do not merge, rebase, pull or cherry-pick another branch';
 const COMMITS = 'gate.mjs commits "$ARTIFACTS_DIR"';
-const FIX_LAST = (ref) => `Fix these review findings and nothing else, run the checks closest to the change, then commit: ${ref}.output.findings`;
+const FIX_LAST = (ref) => `Fix any failures in the latest $ARTIFACTS_DIR/post-fix/<round>/checks.json and its check logs as well as these review findings, run the checks closest to the change, then commit: ${ref}.output.blockers`;
 const lastLine = (block) => block.split('\n').map((l) => l.trim()).filter(Boolean).at(-1);
 
 // The block of a node: from its id line to the next node or node-level comment.
@@ -174,7 +196,7 @@ function block(text, id, indent = '  ') {
   return lines.slice(start, end).join('\n');
 }
 
-function workflowProblems(source) {
+function workflowProblems(source, gateSource = fs.readFileSync(path.join(root, 'components/workflows/.shared/gate.mjs'), 'utf8')) {
   const src = source.replace(/\r\n/g, '\n');
   const text = expandRounds(src, 'harness-task.yaml');
   const problems = [];
@@ -194,11 +216,12 @@ function workflowProblems(source) {
   }
   const sourceFix = block(src, 'fix', '        ');
   need('fix', sourceFix, NO_MERGE);
-  if (lastLine(sourceFix ?? '') !== FIX_LAST('$review')) problems.push('fix: the source block does not end with $review.output.findings');
+  if (lastLine(sourceFix ?? '') !== FIX_LAST('$review')) problems.push('fix: the source block does not end with $review.output.blockers');
   const implement = block(text, 'implement');
-  need('implement', implement, 'gate.mjs checks "$ARTIFACTS_DIR" implement');
+  need('implement', implement, 'gate.mjs implement-complete "$ARTIFACTS_DIR"');
+  need('implement', gateSource, "[process.argv[1], 'checks', outDir, 'implement']");
   need('implement', implement, NO_MERGE);
-  if (implement?.includes('--reuse')) problems.push('implement: the stop check must not reuse');
+  if (gateSource.includes("[process.argv[1], 'checks', outDir, 'implement', '--reuse']")) problems.push('implement: the stop check must not reuse');
   need('verify', block(text, 'verify'), COMMITS);
   need('verify', block(text, 'verify'), 'gate.mjs checks "$ARTIFACTS_DIR" verify --reuse');
   need('final-gate', block(text, 'final-gate'), COMMITS);
@@ -218,9 +241,10 @@ test('harness-task: the stop check always runs, verify and final-gate reuse, rev
   assert.notEqual(noFixLiteral, src);
   assert.ok(workflowProblems(noFixLiteral).length >= 3);
   assert.ok(workflowProblems(noFixLiteral).every((p) => /^fix-r\d: /.test(p)));
-  const reusingStop = editLine('until_bash: node', 'checks "$ARTIFACTS_DIR" implement', 'checks "$ARTIFACTS_DIR" implement --reuse');
-  assert.notEqual(reusingStop, src);
-  assert.deepEqual(workflowProblems(reusingStop), ['implement: the stop check must not reuse']);
+  const gateSource = fs.readFileSync(path.join(root, 'components/workflows/.shared/gate.mjs'), 'utf8');
+  const reusingStop = gateSource.replace("[process.argv[1], 'checks', outDir, 'implement']", "[process.argv[1], 'checks', outDir, 'implement', '--reuse']");
+  assert.notEqual(reusingStop, gateSource);
+  assert.ok(workflowProblems(src, reusingStop).includes('implement: the stop check must not reuse'));
 });
 
 test('hb-delivery step 7 carries the rule for the coordinator and its builds', () => {
@@ -229,4 +253,229 @@ test('hb-delivery step 7 carries the rule for the coordinator and its builds', (
   const line = skill.split('\n').find((l) => l.startsWith('7. **Implement**'));
   assert.ok(line, 'hb-delivery has no step 7');
   assert.ok(line.includes(NO_MERGE), line);
+});
+
+// Writes the fix receipt for round n at the current HEAD and runs the gate's post-fix checks; returns their checks.json.
+function postFixAt(r, n) {
+  const head = r.git('rev-parse', 'HEAD');
+  const tree = r.git('rev-parse', 'HEAD^{tree}');
+  fs.mkdirSync(path.join(r.out, 'fixes'), { recursive: true });
+  fs.writeFileSync(path.join(r.out, 'fixes', `${String(n).padStart(2, '0')}.json`), JSON.stringify({ n, reviewed: head, head, tree }));
+  const env = { ...process.env, WORKFLOW_ID: 'run', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run', path: `fix-check-r${n}` }) };
+  const result = spawnSync(process.execPath, [GATE, 'post-fix', r.out, String(n)], { cwd: r.repo, env, encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 0, result.stderr);
+  return path.join(r.out, 'post-fix', String(n), 'checks.json');
+}
+
+// DH-55 AC3: a fix's post-fix PASS is full checks for that clean commit, so verify and the final gate reuse it instead of
+// running the suite again. This replaces the earlier rule that a post-fix result never replaced the final gate's check.
+test('a post-fix PASS is reused at verify and final-gate for the same clean commit', () => {
+  const r = mkRepo();
+  const file = postFixAt(r, 1);
+  assert.equal(r.marks(), 1);
+  const key = checksKey(r.git('rev-parse', 'HEAD^{tree}'), r.config, 'r1');
+  for (const step of ['verify', 'final-gate']) {
+    const res = r.gate(step, '--reuse');
+    assert.equal(res.status, 0, `${step}: ${res.stderr}`);
+    assert.equal(r.marks(), 1, `${step} reran a reusable post-fix PASS`);
+    assert.match(res.stdout, new RegExp(`checks key ${key} reused from post-fix`));
+    const [entry] = r.entries();
+    assert.equal(entry.step, 'post-fix');
+    assert.equal(entry.reused, true);
+    assert.ok(fs.existsSync(entry.log), `${step}: the reused log is not accessible`);
+  }
+  assert.ok(fs.existsSync(file));
+});
+
+test('post-fix evidence is reused only for the same clean HEAD and tree', () => {
+  const r = mkRepo();
+  postFixAt(r, 1);
+  // An empty commit changes HEAD but not the tree: the result describes another commit, so the checks run.
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'same tree');
+  const res = r.gate('final-gate', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.marks(), 2, 'a post-fix result from another HEAD was reused');
+  assert.doesNotMatch(res.stdout, /reused from/);
+  assert.equal(r.entries()[0].reused, false);
+});
+
+test('a dirty worktree prevents reusing a post-fix result', () => {
+  const r = mkRepo();
+  postFixAt(r, 1);
+  fs.writeFileSync(path.join(r.repo, 'scratch.txt'), 'x');
+  const res = r.gate('final-gate', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.marks(), 2, 'the checks did not run on the dirty worktree');
+  assert.match(res.stdout, /^checks key none$/m);
+  assert.doesNotMatch(res.stdout, /reused from/);
+});
+
+test('a changed check contract prevents reusing a post-fix result', () => {
+  const r = mkRepo();
+  postFixAt(r, 1);
+  r.setConfig({ test: `${r.config.test} && node -e ""` });
+  const res = r.gate('final-gate', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.marks(), 2, 'a post-fix result from another contract was reused');
+  assert.doesNotMatch(res.stdout, /reused from/);
+});
+
+test('a partial or command-mismatched post-fix list is not reused', () => {
+  const r = mkRepo();
+  r.setConfig({ one: r.config.test, two: r.config.test });
+  const file = postFixAt(r, 1);
+  const before = r.marks();
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify(saved.slice(0, 1)));
+  assert.equal(r.gate('final-gate', '--reuse').status, 0);
+  assert.equal(r.marks(), before + 2, 'a partial list must run every configured check');
+  // The rerun wrote a fresh passing result; remove it so the next call reads the post-fix evidence again.
+  fs.rmSync(path.join(r.out, 'checks.json'), { force: true });
+  fs.writeFileSync(file, JSON.stringify([saved[0], { ...saved[1], command: `${saved[1].command} && node -e ""` }]));
+  const res = r.gate('final-gate', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.marks(), before + 4, 'a command-mismatched list must run every configured check');
+  assert.doesNotMatch(res.stdout, /reused from/);
+});
+
+test('post-fix evidence that is failed, corrupt or from another runtime is not reused', () => {
+  const r = mkRepo();
+  const file = postFixAt(r, 1);
+  const saved = fs.readFileSync(file, 'utf8');
+  const [entry] = JSON.parse(saved);
+  const savedLog = fs.readFileSync(entry.log, 'utf8');
+  const restore = () => { fs.writeFileSync(file, saved); fs.writeFileSync(entry.log, savedLog); };
+  const rerun = (label) => {
+    const before = r.marks();
+    const res = r.gate('final-gate', '--reuse');
+    assert.equal(res.status, 0, `${label}: ${res.stderr}`);
+    assert.equal(r.marks(), before + 1, `${label}: the check did not run`);
+    assert.doesNotMatch(res.stdout, /reused from/, label);
+    assert.equal(r.entries()[0].reused, false, label);
+    // The rerun's own passing result is not post-fix evidence: remove it so the next case reads the fix again.
+    fs.rmSync(path.join(r.out, 'checks.json'), { force: true });
+    restore();
+  };
+  const edit = (change) => fs.writeFileSync(file, JSON.stringify(JSON.parse(saved).map(change)));
+  edit((e) => ({ ...e, exitCode: 1 }));
+  rerun('a failed post-fix entry');
+  edit((e) => ({ ...e, command: `${e.command} && node -e ""` }));
+  rerun('a changed command');
+  edit((e) => ({ ...e, execution: { ...e.execution, limitSeconds: 1200 } }));
+  rerun('another check limit');
+  edit((e) => ({ ...e, execution: { ...e.execution, node: 'v0.0.0' } }));
+  rerun('another runtime');
+  // The platform is the Windows/WSL input: a result from another platform is not equivalent.
+  edit((e) => ({ ...e, execution: { ...e.execution, platform: 'plan9' } }));
+  rerun('another platform');
+  edit((e) => { const { execution, ...rest } = e; return rest; });
+  rerun('no execution identity');
+  edit((e) => ({ ...e, testResults: path.join(r.out, 'missing-results.json') }));
+  rerun('missing test results');
+  fs.rmSync(entry.log);
+  rerun('a missing log');
+  fs.writeFileSync(file, '{');
+  rerun('a corrupt checks.json');
+});
+
+// DH-55: reuse needs a readable regular log, not merely a path that exists (B86-55-1). A directory standing in for the
+// log declines reuse, and the fallback run records a separate readable log.
+test('a directory at a result log path prevents reuse and the checks run again', () => {
+  const r = mkRepo();
+  assert.equal(r.gate('implement').status, 0);
+  const log = path.join(r.out, 'check-test.log');
+  fs.rmSync(log);
+  fs.mkdirSync(log);
+  const res = r.gate('verify', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.marks(), 2, 'a directory at the log path was accepted as reuse evidence');
+  assert.doesNotMatch(res.stdout, /reused from/);
+  assert.equal(r.entries()[0].reused, false);
+  assert.ok(fs.statSync(log).isDirectory(), 'the original directory was not retained');
+  assert.ok(fs.statSync(r.entries()[0].log).isFile(), 'the rerun did not record a readable log');
+});
+
+test('a directory at a post-fix log path prevents reuse and the checks run again', () => {
+  const r = mkRepo();
+  const file = postFixAt(r, 1);
+  const [entry] = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.rmSync(entry.log);
+  fs.mkdirSync(entry.log);
+  const res = r.gate('final-gate', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.marks(), 2, 'a directory at the post-fix log path was accepted as reuse evidence');
+  assert.doesNotMatch(res.stdout, /reused from/);
+  assert.equal(r.entries()[0].reused, false);
+});
+
+// Windows has no file mode that makes an owned file unreadable; root can read a mode-000 file anywhere.
+test('an unreadable log prevents reuse and the checks run again', {
+  skip: process.platform === 'win32' ? 'Windows has no unreadable file mode'
+    : process.getuid?.() === 0 ? 'root can read a mode-000 file' : false,
+}, () => {
+  const r = mkRepo();
+  assert.equal(r.gate('implement').status, 0);
+  const log = path.join(r.out, 'check-test.log');
+  fs.chmodSync(log, 0o000);
+  const res = r.gate('verify', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.marks(), 2, 'an unreadable log was accepted as reuse evidence');
+  assert.doesNotMatch(res.stdout, /reused from/);
+  assert.notEqual(r.entries()[0].log, log);
+  assert.ok(fs.statSync(r.entries()[0].log).isFile(), 'the rerun did not record a readable log');
+});
+
+// A fallback run must keep existing evidence even when the old log path is a nonempty directory.
+test('a nonempty directory at a log path is retained when checks rerun', () => {
+  const r = mkRepo();
+  assert.equal(r.gate('implement').status, 0);
+  const oldLog = r.entries()[0].log;
+  fs.rmSync(oldLog);
+  fs.mkdirSync(oldLog);
+  const retained = path.join(oldLog, 'retained-evidence.txt');
+  fs.writeFileSync(retained, 'retained evidence');
+  const res = r.gate('verify', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.marks(), 2);
+  assert.equal(fs.readFileSync(retained, 'utf8'), 'retained evidence');
+  const [entry] = r.entries();
+  assert.notEqual(entry.log, oldLog);
+  assert.ok(fs.statSync(entry.log).isFile());
+});
+
+test('failed output remains accessible after a later check', () => {
+  const r = mkRepo();
+  r.setConfig({ test: 'node -e "console.error(\'first failure\'); process.exit(3)"' });
+  assert.notEqual(r.gate('implement').status, 0);
+  const failedLog = r.entries()[0].log;
+  r.setConfig(r.config);
+  assert.equal(r.gate('verify').status, 0);
+  assert.notEqual(r.entries()[0].log, failedLog);
+  assert.match(fs.readFileSync(failedLog, 'utf8'), /first failure/);
+});
+
+test('a post-fix rerun with an existing log is reusable', () => {
+  const r = mkRepo();
+  const file = postFixAt(r, 1);
+  const oldLog = JSON.parse(fs.readFileSync(file, 'utf8'))[0].log;
+  postFixAt(r, 1);
+  const newLog = JSON.parse(fs.readFileSync(file, 'utf8'))[0].log;
+  assert.notEqual(newLog, oldLog);
+  assert.ok(fs.statSync(oldLog).isFile());
+  const res = r.gate('verify', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(r.marks(), 2);
+  assert.match(res.stdout, /reused from post-fix/);
+});
+
+test('integration reuse requires the verified reviewed tree, full contract, release and runtime', () => {
+  const tree = 'a'.repeat(40), head = 'b'.repeat(40), release = 'r1';
+  const checks = { test: 'node test' }, execution = { node: process.version, platform: process.platform, arch: process.arch, limitSeconds: 3600 };
+  const key = checksKey(tree, checks, release);
+  const record = { verdict: 'passed', provenance: { release }, nodes: { 'final-gate': 'completed' }, outputs: { 'final-gate': `checks key ${key} reused from implement` }, checks: [{ name: 'test', command: 'node test', exitCode: 0, reused: true, head, tree, key, execution, log: 'readable' }] };
+  const options = { tree, head, release, checks, execution, readable: () => true };
+  assert.equal(integrationReuse(record, options)?.length, 1);
+  for (const bad of [ { ...options, tree: 'c'.repeat(40) }, { ...options, head: 'd'.repeat(40) }, { ...options, release: 'r2' }, { ...options, checks: { test: 'other' } }, { ...options, execution: { ...execution, node: 'other' } }, { ...options, readable: () => false } ]) assert.equal(integrationReuse(record, bad), null);
+  assert.equal(integrationReuse({ ...record, verdict: 'blocked' }, options), null);
+  assert.equal(integrationReuse({ ...record, outputs: {} }, options), null);
 });

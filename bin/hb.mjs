@@ -1,27 +1,39 @@
 #!/usr/bin/env node
+import { adoptBacklog, applyProject, printApply } from '../src/apply.mjs';
 import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
 import { parseArgs } from 'node:util';
-import { checkRun, proposalRouteLine, runWorkflow, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
-import { launchDetached } from '../src/detach.mjs';
+import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { deliver } from '../src/deliver.mjs';
+import { brief, briefText, noHarnessProject, NO_HARNESS_LINE } from '../src/brief.mjs';
+import { cancelDetached, launchDetached } from '../src/detach.mjs';
+import { recoverLaunch } from '../src/integrate.mjs';
 import { stepTable } from '../src/costs.mjs';
-import { buildRelease, builderIdentity, lockProject, recoverRelease } from '../src/build.mjs';
+import { report, formatReport } from '../src/runs.mjs';
+import { buildRelease, builderIdentity, builderRoot, recoverRelease } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
-import { doctor, printDoctor } from '../src/doctor.mjs';
+import { doctor, nextSteps, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
-import { spawnSync } from 'node:child_process';
-import { activate, install, readActive, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
+import { spawn, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
+import { readGuide } from '../src/guide.mjs';
+import { hostPath, hostRelease, importHost, releaseFacts, releaseTools, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
+import { formatOutdated, outdatedReport } from '../src/outdated.mjs';
+import { report as buildReport, render as renderReport } from '../src/report.mjs';
 import { exists } from '../src/util.mjs';
-import { upgrade } from '../src/upgrade.mjs';
+import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 
 const USAGE = `hb <command> [--project dir]
 
   init [--local-remote]                 write harness.json for this project
-  apply                                 init if needed, build, install, activate
+  apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
-  upgrade [component...] [--bump patch|minor|major] [--no-activate]
+  upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate]
                                         update pins, build, validate, activate; one step
   update [component...]                 re-resolve remote versions and show the diff
   diff <release-a> <release-b> [--json] compare two releases
@@ -31,15 +43,22 @@ const USAGE = `hb <command> [--project dir]
   rollback [--to <release-id>]          return to the previous release
   uninstall                             remove harness-owned content
   doctor [--json]                       report components, drift and blockers
-  clean [--yes] [--json]                list merged run and task branches and finished run worktrees;
-                                        --yes removes them; run records and logs are always kept
+  outdated [--json]                     check pinned components against newest upstream
+  report [--since <iso>] [--now <iso>] [--json]
+                                        the status panel: what needs you, what finished, active runs and claims,
+                                        what is ready and the numbers; read only
+  clean [--yes] [--json]                list merged run branches and finished run worktrees; --yes removes
+                                        them; task branches and run records and logs are always kept
   tools                                 install pinned tools for the active release
   sync                                  tools plus machine-local entries, for a fresh clone
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
   component remove|enable|disable <id>
   component set <id> <key> <json>
+  host import [--path source] [--check run-id]  retain the recorded local host
+  deliver <task> --as host:name [--admission text]  resume or start delivery
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
-                                        --detach starts the run in the background and prints its run id
+                                        starts in the background and prints its run id (--detach is optional)
+  run --cancel <run-id>                cancel a supervised run and confirm its outcome
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
   run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts;
                                         a run still going is reported as running and nothing is recorded
@@ -47,8 +66,25 @@ const USAGE = `hb <command> [--project dir]
                                         propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
                                         adjudication: print the proposal; with --digest, confirm it
+  run --recover-launch <launch-id> --as host:name
+                                        bind an interrupted integration launch to its unique matching run
+  run harness-integrate --task ID --as host:name
+                                        merge a VERIFY task in a worktree; the host checks it, updates
+                                        the integration branch and records the verify receipt. Only the
+                                        task's coordinator or PO may launch and finish it
+  run --check <run-id> --as host:name [--reconcile | --close]
+                                        integration: finish or retry; --reconcile settles, once, an update
+                                        this clone pushed but the run cannot prove. The candidate is kept
+                                        at refs/hb/integrate/<run>; --close, by the launch actor, ends a run
+                                        that has not pushed, so the task can be launched again. See
+                                        docs/workflows.md for the recovery
+  runs report [--days <n>] [--end <date>] [--json]
+                                        report past runs by UTC day and workflow
+  guide                                 print the hb-guide skill for the active release
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
+  brief [--json] [--no-fetch] [--now <iso>]
+                                        the current state and next steps; read only
   version`;
 
 // hb task forwards to the project's pinned script, after checking it against the installed release.
@@ -58,64 +94,156 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   const flag = process.argv.indexOf('--project');
   const projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
   if (flag > taskAt) process.argv.splice(flag, 2);
-  const drift = verify(projectDir).filter((p) => /\.harness\/(bin|rules)\//.test(p));
   const script = path.join(projectDir, '.harness/bin/task.mjs');
-  if (!exists(script)) { console.error('hb: this project has no backlog component; add it to harness.json and activate'); process.exit(1); }
+  if (!exists(script)) {
+    if (noHarnessProject(projectDir)) { console.error(NO_HARNESS_LINE); process.exit(1); }
+    console.error('hb: this project has no backlog component; add it to harness.json and activate'); process.exit(1);
+  }
+  const drift = verify(projectDir).filter((p) => /\.harness\/(bin|rules)\//.test(p));
   if (drift.length) { console.error(`hb: the task script differs from the active release:\n  ${drift.join('\n  ')}`); process.exit(1); }
   // HB_PROJECT pins the script to the project whose release was just verified.
   const res = spawnSync(process.execPath, [script, ...process.argv.slice(taskAt + 1)], { stdio: 'inherit', cwd: projectDir, env: { ...process.env, HB_PROJECT: projectDir }, windowsHide: true });
   process.exit(res.status ?? 1);
 }
 
-function adoptBacklog(dir) {
-  const script = path.join(dir, '.harness/bin/task.mjs');
-  if (!exists(script)) return null;
-  const res = spawnSync(process.execPath, [script, 'init', '--adopt', '--json'], { cwd: dir, encoding: 'utf8', windowsHide: true });
-  return res.status === 0 ? JSON.parse(res.stdout) : { warning: `backlog checkout not set up: ${res.stderr.trim()}` };
-}
-
 const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
-    'no-activate': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
-    detach: { type: 'boolean' }, wait: { type: 'string' },
-    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, yes: { type: 'boolean' },
+    days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
+    locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
+    detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
+    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
   },
 });
 const [cmd, ...args] = positionals;
 const project = path.resolve(opts.project ?? '.');
 const show = (o) => console.log(JSON.stringify(o, null, 2));
+const toStderr = (line) => console.error(line);
+
+// The written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
+const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+function isoTime(flag, value) {
+  if (value === undefined) return undefined;
+  const bad = () => new Error(`${flag} must be an ISO 8601 time`);
+  const m = typeof value === 'string' ? ISO.exec(value) : null;
+  const d = m && new Date(value);
+  if (!m || Number.isNaN(d.getTime())) throw bad();
+  const [, y, mo, da, hh, mm, ss, zone] = m;
+  // A date alone is UTC, as ECMAScript reads it; a time without a zone is local, as it reads it; any written zone is
+  // compared in UTC after shifting its offset, so the parts checked are the parts the caller wrote.
+  const zoned = zone !== undefined || hh === undefined;
+  const off = zone && zone !== 'Z' ? (zone[0] === '-' ? -1 : 1) * (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(4, 6))) : 0;
+  const t = new Date(d.getTime() + off * 60000);
+  const parts = zoned ? [t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), t.getUTCHours(), t.getUTCMinutes(), t.getUTCSeconds()]
+    : [t.getFullYear(), t.getMonth() + 1, t.getDate(), t.getHours(), t.getMinutes(), t.getSeconds()];
+  if ([y, mo, da, hh ?? 0, mm ?? 0, ss ?? 0].map(Number).some((v, i) => v !== parts[i])) throw bad();
+  return value;
+}
+
+function hostForRun(id) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('invalid run id; no host selected');
+  // The current release supplies the engine used to read the run's provenance; verify it before the first query.
+  const active = hostRelease(project);
+  releaseTools(active.release, active.dir);
+  const detail = archonJson(project, ['workflow', 'get', id, '--verbose']);
+  const artifacts = runArtifacts(detail, id);
+  let provenance;
+  try { provenance = JSON.parse(fs.readFileSync(path.join(artifacts, 'provenance.json'), 'utf8')); }
+  catch { throw new Error(`run ${id} has no readable provenance; restore its recorded artifacts and retry`); }
+  const baseline = detail.checkout_baseline?.commit;
+  if (!baseline || provenance.baseline !== baseline) throw new Error(`run ${id} has missing or mismatched baseline evidence; restore its recorded artifacts and retry`);
+  return hostRelease(project, { baseline, provenance });
+}
+
+function hostSnapshot(builder) {
+  const snapshot = hostPath(builder);
+  if (!exists(snapshot)) return importHost(builderRoot, builder);
+  return verifyHost(snapshot, builder);
+}
+
+// The parser of the host recorded for the release, so an older release is read the way its own builder wrote it. The
+// snapshot is verified before its code is loaded, so what parses is the code the release names.
+async function hostParser(snapshot, release) {
+  try {
+    const build = await import(pathToFileURL(path.join(snapshot, 'src/build.mjs')).href);
+    const models = await import(pathToFileURL(path.join(snapshot, 'src/models.mjs')).href);
+    return { checkGateRules: build.checkGateRules, checkSessionRules: build.checkSessionRules, parseNodes: models.parseNodes };
+  } catch (e) {
+    throw new Error(`host ${snapshot} cannot read the rendered workflows of release ${release} (${e.message}); restore the recorded host snapshot with hb host import`);
+  }
+}
+
+async function verifiedHost(bound) {
+  const snapshot = hostSnapshot(bound.builder);
+  releaseFacts(bound.release, bound.dir, await hostParser(snapshot, bound.release.id));
+  return snapshot;
+}
+
+async function selectedHost(runId) {
+  if (!runId) return verifiedHost(hostRelease(project));
+  return verifiedHost(hostForRun(runId));
+}
+
+async function runHost(snapshot) {
+  const child = spawn(process.execPath, [path.join(snapshot, 'bin/hb.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', windowsHide: true });
+  const handlers = new Map();
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])]) {
+    const forward = () => { if (!child.killed) child.kill(signal); };
+    handlers.set(signal, forward);
+    process.on(signal, forward);
+  }
+  try {
+    return await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code, signal) => resolve(code ?? 128 + (os.constants.signals[signal] ?? 1)));
+    });
+  } finally { for (const [signal, handler] of handlers) process.off(signal, handler); }
+}
 
 const commands = {
-  init: () => show(initProject(project, { localRemote: opts['local-remote'] })),
+  host() {
+    if (args.length !== 1 || args[0] !== 'import') throw new Error('usage: hb host import [--path source] [--check run-id]');
+    const { builder } = opts.check ? hostForRun(opts.check) : hostRelease(project);
+    show({ host: importHost(path.resolve(opts.path ?? builderRoot), builder) });
+  },
+  runs: () => {
+    if (args.length !== 1 || args[0] !== 'report') throw new Error('usage: hb runs report [--days <n>] [--end <date>] [--json]');
+    const result = report(project, { days: opts.days, end: opts.end });
+    if (opts.json) show(result); else console.log(formatReport(result));
+  },
+  init: () => {
+    const result = initProject(project, { localRemote: opts['local-remote'] });
+    const { items, note } = nextSteps(project, { manifestOnly: true });
+    show({ ...result, nextSteps: items, nextStepsNote: note });
+    if (typeof result.checksNote === 'string') toStderr(result.checksNote);
+    printNextSteps(items, note, toStderr);
+  },
   async apply() {
-    if (!exists(path.join(project, 'harness.json'))) initProject(project, {});
-    const built = await buildRelease(project);
-    show({ ...install(project, built.dir, { force: opts.force }), backlog: adoptBacklog(project) });
+    const result = await applyProject(project, { force: opts.force, actor: opts.as });
+    if (opts.json) { show(result); printNextSteps(result.nextSteps, result.nextStepsNote, toStderr); } else printApply(result);
   },
   async build() {
     const b = await buildRelease(project, { bump: opts.bump });
     if (b.modelSetIgnored) console.error(`modelSet ${b.modelSetIgnored} ignored: ${MODELS_FILE} takes precedence`);
+    if (b.guideDiffers) console.error(`hb: ${b.id} is already built and keeps its guide; its guide documents differ. Bump the version (hb build --bump patch) to ship them.`);
     show({ release: b.id, dir: b.dir, unchanged: b.unchanged, modelSource: b.modelSource, sessionFallbacks: b.sessionFallbacks, lockDiff: b.diff });
   },
   async upgrade() {
-    const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'] });
+    const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked });
     if (opts.json) show(r);
-    else {
-      for (const line of r.lockDiff ?? []) console.log(`  ${line}`);
-      for (const f of r.failed ?? []) console.log(`  FAIL ${f.name}: ${f.detail}`);
-      console.log(r.message);
-    }
+    else console.log(formatUpgrade(r));
     if (r.activated === false && r.failed?.length) process.exitCode = 1;
   },
   async update() {
-    const { diff, lock } = await lockProject(project, { refresh: true, only: args });
-    show({ lockFingerprint: lock.fingerprint, changes: diff });
+    show(await updateReport(project, { only: args }));
   },
   diff() {
     if (args.length !== 2) throw new Error('diff requires two release directories');
-    const result = diffReleases(path.resolve(args[0]), path.resolve(args[1]));
+    const dirs = args.map((arg) => path.resolve(arg));
+    if (dirs.some((dir) => !exists(path.join(dir, 'release.json')))) {
+      throw new Error('release history unavailable: a release directory is missing; read the current hb guide and available history');
+    }
+    const result = diffReleases(dirs[0], dirs[1], readActive(project).history ?? []);
     if (opts.json) show(result);
     else printDiff(result);
   },
@@ -137,6 +265,24 @@ const commands = {
     if (opts.json) show(r);
     else printDoctor(r);
     if (r.drift.length) process.exitCode = 1;
+  },
+  async outdated() {
+    const result = await outdatedReport(project);
+    if (opts.json) show(result);
+    else console.log(formatOutdated(result));
+  },
+  // The status panel. Read only, except the DeepSeek balance snapshot the report itself replaces after a good read.
+  async report() {
+    const now = isoTime('--now', opts.now) ?? new Date().toISOString();
+    const since = isoTime('--since', opts.since) ?? new Date(Date.parse(now) - 86400000).toISOString();
+    if (!exists(path.join(project, '.harness/bin/task.mjs'))) {
+      let release;
+      try { release = readActive(project)?.release; } catch { /* An unreadable record names no current release. */ }
+      if (!release) throw new Error('no backlog and no active harness in this project');
+    }
+    const data = await buildReport(project, { since, now });
+    if (opts.json) show(data);
+    else process.stdout.write(renderReport(data));
   },
   clean() {
     const r = opts.yes ? cleanRemove(project, { print: opts.json ? undefined : (s) => console.log(s) })
@@ -161,9 +307,25 @@ const commands = {
     else throw new Error(USAGE);
     console.log(`harness.json updated; run hb build to produce a candidate`);
   },
+  async deliver() {
+    if (args.length !== 1) throw new Error('usage: hb deliver <task> --as host:name');
+    await recoverRelease(project);
+    const drift = verify(project).filter((p) => /\.harness\/(bin|rules)\//.test(p));
+    if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
+    const result = await deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission });
+    show(result);
+    if (result.outcome === 'blocked') {
+      process.exitCode = 1;
+      console.error(`hb: blocked: ${result.reason}; next: ${result.nextAction ?? `run hb deliver ${args[0]} --as <host>:name again from a terminal that can see the stop`}`);
+    }
+  },
   async run() {
     const actor = opts.as ?? process.env.HB_ACTOR;
     const given = (k) => opts[k] !== undefined;
+    if (opts.cancel !== undefined) {
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'close', 'recover-launch'].some(given)) throw new Error('--cancel takes only a run id');
+      return show(await cancelDetached(project, opts.cancel));
+    }
     // Refusals come before any work: a run is started, checked or waited for, never two of these at once.
     if (opts.detach && ['check', 'wait', 'digest'].some(given)) throw new Error('--detach starts a new run; it goes with neither --check, --wait nor --digest');
     if (opts.wait !== undefined) {
@@ -172,9 +334,15 @@ const commands = {
       if (!actor) throw new Error('--wait <run-id> needs --as host:name: the actor its receipts are recorded as');
     }
     if (opts.digest !== undefined && !opts.check) throw new Error('--digest goes with --check <run-id>');
+    if (opts.reconcile && !opts.check) throw new Error('--reconcile goes with --check <run-id>');
+    if (opts.close && !opts.check) throw new Error('--close goes with --check <run-id>');
     if (opts.subject !== undefined && opts.check) throw new Error('--subject goes with a new run; --check takes the subject from the run');
+    if (opts['recover-launch'] !== undefined) {
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'close'].some(given)) throw new Error('--recover-launch takes only a launch id and --as');
+      return show(recoverLaunch(project, opts['recover-launch'], actor, () => archonJson(project, ['workflow', 'runs', '--limit', '1000'])));
+    }
     await recoverRelease(project);
-    if (opts.detach) {
+    if (opts.wait === undefined && !opts.check) {
       const d = await launchDetached(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
       if (d.error) { console.error(`hb: ${d.error}`); process.exitCode = 1; return; }
       if (d.noWork) return console.log(d.noWork.message);
@@ -182,8 +350,42 @@ const commands = {
       return show(started);
     }
     const r = opts.wait !== undefined ? await waitRun(project, opts.wait, actor)
-      : opts.check ? await checkRun(project, opts.check, actor, { digest: opts.digest })
-        : await runWorkflow(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject });
+      : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close });
+    if (opts.check && opts.json && opts.close) return show({ ...r, actionable: { blockers: [], next_action: null, references: r.run ? [{ kind: 'run', value: r.run }] : [] } });
+    if (opts.check && opts.json) {
+      const reference = { kind: 'run', value: r.artifacts && exists(path.join(r.artifacts, 'run-record.json')) ? `${r.run}:run-record.json` : r.run };
+      const references = r.run ? [reference] : [];
+      if (r.proposal && r.artifacts && exists(path.join(r.artifacts, 'proposal.json'))) references.push({ kind: 'run', value: `${r.run}:proposal.json` });
+      const delivery = r.recorded?.delivery;
+      const blockers = (r.problems ?? []).map((message) => ({ message, references }));
+      if (['failed', 'blocked'].includes(r.verdict) && !blockers.length) blockers.push({ message: `Run status is ${r.status}; no problem details recorded`, references });
+      if (r.verdict === 'paused') blockers.push({ message: 'Run is paused', references });
+      if (delivery?.outcome === 'refused') blockers.push({ message: `Delivery refused: ${delivery.reason}`, references });
+      const check = `hb run --check ${r.run} --as <you>`;
+      const next_action = r.verdict === 'running' ? `Check again later: ${check}`
+        : r.verdict === 'paused' ? `Resolve the pause in the run, then check again: ${check}`
+          : delivery?.outcome === 'refused' ? `Inspect the delivery refusal and retry: ${check}`
+            : r.proposal ? `Inspect the proposal and confirm it: ${check} --digest ${r.proposal.digest}`
+              : r.verdict === 'passed' ? null : `Inspect the run evidence, then check again: ${check}`;
+      const summary = { run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, failedChecks: r.failedChecks, gates: r.gates,
+        ...(r.tokens && { tokens: { total: r.tokens.total, run: r.tokens.run } }),
+        ...(r.spend !== undefined && { spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens } }),
+        stopped: r.stopped, recorded: r.recorded, retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
+        suggestions: r.suggestions ?? null,
+        ...(r.proposal && { proposal: { text: r.proposal.bytes.toString('utf8'), digest: r.proposal.digest, ...(r.proposal.by && { by: r.proposal.by }) } }),
+        actionable: { blockers, next_action, references } };
+      show(summary);
+      if (r.verdict !== 'running' && r.tokens) {
+        console.error(stepTable(r.tokens));
+        if (r.retrospective?.line) console.error(r.retrospective.line);
+        const c = updateCostRecord(project);
+        if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
+        else if (c.error) console.error(`cost record not updated: ${c.error}`);
+      }
+      if (delivery?.outcome === 'refused' || !['passed', 'paused', 'running'].includes(r.verdict)) process.exitCode = r.exitCode ?? 1;
+      return;
+    }
+    if (opts.close) return show(r);
     if (r.status === 'no-work') return console.log(r.message);
     // A run stopped by a signal was cancelled in Archon, or is left running by a wait; its receipts are not recorded.
     if (r.verdict === 'cancelled' || r.verdict === 'interrupted') { console.error(r.message); process.exitCode = r.exitCode; return; }
@@ -194,13 +396,24 @@ const commands = {
       return;
     }
     const summary = {
-      run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, gates: r.gates, tokens: { total: r.tokens.total, run: r.tokens.run },
+      run: r.run, status: r.status, verdict: r.verdict, problems: r.problems, failedChecks: r.failedChecks, gates: r.gates, tokens: { total: r.tokens.total, run: r.tokens.run },
       spend: r.spend && { usd: r.spend.usd, tokens: r.spend.tokens }, stopped: r.stopped, recorded: r.recorded,
+      // What the run's retrospective found and filed; it never changes the exit code.
+      retrospective: r.retrospective ? { line: r.retrospective.line, findings: r.retrospective.findings, filed: r.retrospective.filed, alreadyOpen: r.retrospective.alreadyOpen, upstream: r.retrospective.upstream } : null,
+      // What the run's steps suggested; its failure never changes the exit code either.
+      suggestions: r.suggestions ?? null,
     };
     if (r.spend?.unmetered.length) console.error(`unmetered steps: ${r.spend.unmetered.join(', ')}`);
+    // A collection failure goes to stderr; a line goes to stdout, unless stdout already carries the proposal bytes.
+    const suggestionsTo = (print) => {
+      // The sentinel is in the summary only; printing it would put a line after every run's JSON.
+      if (r.suggestions?.line && r.suggestions.line !== 'no suggestions') print(`suggestions: ${r.suggestions.line}`);
+      else if (r.suggestions?.error) console.error(`suggestions: failed: ${r.suggestions.error}`);
+    };
     // The step table and the cost-record outcome go to stderr after the summary; neither changes the exit code.
     const costs = () => {
       console.error(stepTable(r.tokens));
+      if (r.retrospective?.line) console.error(r.retrospective.line);
       const c = updateCostRecord(project);
       if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
       else if (c.error) console.error(`cost record not updated: ${c.error}`);
@@ -211,10 +424,12 @@ const commands = {
       process.stdout.write(r.proposal.bytes);
       console.error(`proposal ${r.proposal.file}\nsha256 ${r.proposal.digest}\nnothing recorded; to confirm: hb run --check ${r.run} --as <coordinator> --digest ${r.proposal.digest}`);
       if (r.proposal.by) console.error(proposalRouteLine(r.proposal.by));
+      suggestionsTo((line) => console.error(line));
       costs();
       return;
     }
     show(summary);
+    suggestionsTo((line) => console.log(line));
     if (r.recorded?.unchanged) console.error(`already recorded: run ${r.run} was recorded before; this call added nothing`);
     costs();
     const delivery = r.recorded?.delivery;
@@ -226,7 +441,25 @@ const commands = {
     if (r.verdict === 'paused') console.log(`paused: open the run in hb ui, then run hb run --check ${r.run} --as <you>`);
     else if (r.verdict !== 'passed') process.exitCode = 1;
   },
+  // Prints the agent guide the active release carries. The text is the release's copy, not the builder's.
+  async guide() {
+    await recoverRelease(project);
+    const id = readActive(project).release;
+    if (!id) throw new Error('no active release in this project; run hb apply first');
+    const found = readRelease(project, id);
+    if (found.missing) throw new Error(`release ${id} is not installed in ${project}; run hb apply`);
+    // A damaged folder is repaired by moving it aside and rebuilding it: install never replaces a stored release with the same id.
+    if (found.mismatch) throw new Error(`release ${id} fails its content hash: a file in ${releasePath(project, id)} no longer matches the hash it was built with. Move that folder out of .harness/releases (keep it for review), then run hb sync: it rebuilds the release for the current commit from harness.json and harness.lock.json, and checks it against the active release.`);
+    process.stdout.write(readGuide(found.dir));
+  },
   async ui() { process.exitCode = await serve(project, opts.port); },
+  // Read only: the state a new session needs. Every part either answers or says why it could not.
+  brief() {
+    const now = isoTime('--now', opts.now);
+    const result = brief(project, { fetch: !opts['no-fetch'], ...(now && { now }) });
+    if (opts.json) show(result);
+    else console.log(briefText(result));
+  },
   version: () => show({ builder: builderIdentity(), activeHarness: readActive(project).release }),
 };
 
@@ -236,8 +469,18 @@ if (!handler) {
   process.exitCode = cmd ? 2 : 0;
 } else {
   try {
-    await handler();
+    if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
+    if (cmd === 'deliver' || (cmd === 'run' && opts.cancel === undefined && opts['recover-launch'] === undefined)) {
+      // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
+      // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.
+      await recoverRelease(project);
+      const snapshot = await selectedHost(opts.wait ?? opts.check);
+      if (fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
+        process.exitCode = await runHost(snapshot);
+      } else await handler();
+    } else await handler();
   } catch (err) {
+    if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
     console.error(`hb: ${err.message}`);
     process.exitCode = 1;
   }

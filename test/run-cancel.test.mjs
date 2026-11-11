@@ -4,13 +4,20 @@ import { after, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { createHmac, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { runWorkflow, staleRuns } from '../src/archon.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
+import { endTree } from '../components/backlog/lib/process-tree.mjs';
+import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { standInSource } from './archon-stand-in.mjs';
+import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
+import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -27,11 +34,21 @@ const HELLO_GRANDCHILD = `require('net').connect(${JSON.stringify(PIPE)}).write(
 
 fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.copyFileSync(process.execPath, bin);
-fs.mkdirSync(path.join(p, '.harness/releases/test'), { recursive: true });
+const relDir = path.join(p, '.harness/releases/test');
+fs.mkdirSync(relDir, { recursive: true });
 spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
-fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test' }));
-fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ files: {}, preexisting: {}, reused: {} }));
-fs.writeFileSync(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', gates: { 'harness-selftest': ['x'] }, tools: { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } } }));
+const gates = { 'harness-selftest': ['x'] };
+const facts = writeWorkflows(relDir, gates);
+const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+const lockFingerprint = writeLock(relDir, tools);
+const content = releaseContent(relDir);
+const builder = builderIdentity();
+fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
+fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: ledgerFiles(relDir), preexisting: {}, reused: {} }));
+fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', content, lockFingerprint, skills: {}, gates: facts.gates, sessions: facts.sessions, tools }));
+spawnSync('git', ['add', '-f', '.harness/active.json', '.harness/ledger.json'], { cwd: p, windowsHide: true });
+spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'release'], { cwd: p, windowsHide: true });
+importHost(ROOT, builder, { HB_HOME: home });
 
 // Flag files in STATE choose the stand-in's behaviour; argv.jsonl logs every call. Hangs ignore SIGTERM on purpose.
 // The run says hello on PIPE once it is ready; with print.split it writes the rest of its log path when the test says so.
@@ -58,11 +75,13 @@ const within = (promise, what, ms = 30000) => {
   return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
 };
 // The first entry of list that matches, now or when the emitter announces a new one.
-const first = (list, emitter, ok, what) => within(new Promise((resolve) => {
-  const check = () => { const x = list.find(ok); if (x) { emitter.off('new', check); resolve(x); } };
+const first = (list, emitter, ok, what) => new Promise((resolve, reject) => {
+  const cleanup = () => { clearTimeout(timer); emitter.off('new', check); };
+  const check = () => { const x = list.find(ok); if (x) { cleanup(); resolve(x); } };
+  const timer = setTimeout(() => { cleanup(); reject(new Error(`timed out waiting for ${what}`)); }, 30000);
   emitter.on('new', check);
   check();
-}), what);
+});
 
 const peers = [];
 const arrived = new EventEmitter();
@@ -87,9 +106,13 @@ const peer = async (role) => {
 };
 // Ends a leftover descendant and waits for its connection to close: Windows cannot remove the temporary folder while it runs.
 const end = async (x) => { try { process.kill(x.pid); } catch {} await within(x.closed, `process ${x.pid} to end`); };
-const deadPid = () => spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid;
+// DH-169: a freed pid can be taken by another program within seconds, so the dead owner is DEAD_PID, which installDeadPid() answers as gone.
+after(installDeadPid());
+const deadPid = () => DEAD_PID;
+// Waits until a pid has ended; Windows reports a killed process as gone only once it has ended, Linux a zombie until it is reaped.
+const gone = (pid) => within(new Promise((resolve) => { const check = () => (alive(pid) ? setTimeout(check, 50) : resolve()); check(); }), `process ${pid} to end`);
 const owner = (pid, host = os.hostname()) => ({ execution_owner: { host, pid } });
-const message = (status) => `hb: run ${UUID} cancelled after SIGINT; Archon reports it ${status}; nothing recorded`;
+const message = (status) => `hb: run ${UUID} cancelled after SIGINT; Archon reports it ${status}; nothing recorded; process cleanup unconfirmed`;
 
 // Starts runWorkflow with its own signal emitter and records every stderr line with whether `workflow run` had been called.
 function start(t, queryTimeout = 30000) {
@@ -100,13 +123,46 @@ function start(t, queryTimeout = 30000) {
   t.mock.method(console, 'error', (m) => { errors.push({ m: String(m), afterRun: calls('run').length > 0 }); said.emit('new'); });
   t.mock.method(console, 'log', (m) => { logs.push(String(m)); said.emit('new'); });
   const run = runWorkflow(p, 'harness-selftest', 'x', { noWorktree: true, signals, queryTimeout });
+  let settled = false, result;
+  const runEvents = new EventEmitter();
+  const outcome = run.then((value) => ({ value }), (error) => ({ error })).then((r) => {
+    settled = true;
+    result = r;
+    runEvents.emit('settled', r);
+    return r;
+  });
+  const evidence = () => {
+    const files = fs.existsSync(STATE) ? fs.readdirSync(STATE) : [];
+    const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return '(unavailable)'; } };
+    return `flags/files: ${files.join(', ')}\nargv: ${read(path.join(STATE, 'argv.jsonl'))}\nstate: ${read(path.join(STATE, 'state.json'))}\nlast-run: ${read(path.join(p, '.harness', `last-run-${process.pid}.log`))}`;
+  };
+  const cleanup = async () => {
+    if (!settled) { process.stderr.write(`owned run cleanup before fixture reset: ${evidence()}\n`); signals.emit('SIGINT'); }
+    await outcome;
+  };
+  t.after(cleanup);
+  const ownedPeer = (role, ms = 30000) => new Promise((resolve, reject) => {
+    let finished = false;
+    const close = () => { finished = true; clearTimeout(timer); arrived.off('new', check); runEvents.off('settled', ended); };
+    const check = () => {
+      const x = peers.find((y) => y.role === role && !y.taken);
+      if (x) { x.taken = true; close(); resolve(x); }
+    };
+    const fail = (text) => { if (!finished) { close(); reject(new Error(`${text}\n${evidence()}`)); } };
+    const timer = setTimeout(() => fail(`timed out waiting for the stand-in ${role}`), ms);
+    const ended = (r) => fail(`owned run ended before stand-in ${role}: ${r.error ? r.error.stack : JSON.stringify(r.value)}`);
+    arrived.on('new', check);
+    runEvents.on('settled', ended);
+    check();
+    if (settled && !finished) ended(result);
+  });
   const done = async () => {
     const r = await run;
     for (const s of SIGNALS) assert.equal(signals.listenerCount(s), 0, `${s} listener left`);
     return r;
   };
   return {
-    signals, done,
+    signals, done, peer: ownedPeer, cleanup,
     lines: (re) => errors.filter((e) => re.test(e.m)),
     line: (re) => first(errors, said, (e) => re.test(e.m), String(re)),
     logged: (re) => first(logs, said, (m) => re.test(m), String(re)),
@@ -125,7 +181,7 @@ describe('a signal while the Archon run is alive', () => {
     test(`names the run as soon as Archon prints its log path (${mode}), then SIGINT cancels it and records nothing`, async (t) => {
       if (mode === 'split') flag('print.split');
       const s = start(t);
-      const { pid, sock } = await peer('run');
+      const { pid, sock } = await s.peer('run');
       if (mode === 'split') {
         // hb has handled the first part of the log path before the stand-in writes the rest.
         await s.logged(/\[stand-in\] Started/);
@@ -136,7 +192,7 @@ describe('a signal while the Archon run is alive', () => {
       assert.ok(alive(pid), 'the run is still going when its id is shown');
       s.signals.emit('SIGINT');
       const r = await s.done();
-      assert.deepEqual(r, { run: UUID, status: 'cancelled', verdict: 'cancelled', signal: 'SIGINT', exitCode: 130, problems: [], recorded: null, message: message('cancelled') });
+      assert.deepEqual(r, { run: UUID, status: 'cancelled', verdict: 'cancelled', cleanup: 'unknown', signal: 'SIGINT', exitCode: 130, problems: [], recorded: null, message: message('cancelled') });
       assert.deepEqual(s.lines(/started/).map((e) => e.m), [`hb: run ${UUID} started`]);
       assert.equal(calls('cancel').length, 1);
       assert.equal(calls('abandon').length, 0);
@@ -148,7 +204,7 @@ describe('a signal while the Archon run is alive', () => {
 
   test('SIGTERM exits 143 and a second signal cancels nothing more', async (t) => {
     const s = start(t);
-    await peer('run');
+    await s.peer('run');
     s.signals.emit('SIGTERM');
     s.signals.emit('SIGINT');
     const r = await s.done();
@@ -160,7 +216,7 @@ describe('a signal while the Archon run is alive', () => {
   test('a run still running after cancel is abandoned; still running after both, the abandon command is printed', async (t) => {
     flag('cancel.keep');
     let s = start(t);
-    await peer('run');
+    await s.peer('run');
     s.signals.emit('SIGINT');
     let r = await s.done();
     assert.deepEqual(calls().filter((a) => ['cancel', 'abandon'].includes(a[0])), [['cancel', UUID], ['abandon', UUID]]);
@@ -170,10 +226,10 @@ describe('a signal while the Archon run is alive', () => {
     state([]);
     flag('abandon.keep');
     s = start(t);
-    const { pid } = await peer('run');
+    const { pid } = await s.peer('run');
     s.signals.emit('SIGINT');
     r = await s.done();
-    assert.equal(r.message, `hb: run ${UUID} is still running after SIGINT; release it with: "${bin}" workflow abandon ${UUID}`);
+    assert.equal(r.message, `hb: run ${UUID} is still running after SIGINT; release it with: "${bin}" workflow abandon ${UUID}; process cleanup unconfirmed`);
     assert.equal(r.exitCode, 130);
     assert.ok(!alive(pid), 'hb stops its Archon process itself');
   });
@@ -181,7 +237,7 @@ describe('a signal while the Archon run is alive', () => {
   test('a hanging status read leads to no abandon and a check command', async (t) => {
     flag('get.hang');
     const s = start(t, 2000);
-    const { pid } = await peer('run');
+    const { pid } = await s.peer('run');
     // The run's id is known before the signal, so the cancel reads the status alone; the ownership read is not the one under test.
     await s.line(/started/);
     s.signals.emit('SIGINT');
@@ -190,13 +246,13 @@ describe('a signal while the Archon run is alive', () => {
     assert.ok(!alive(pid));
     assert.equal(r.status, null);
     assert.equal(r.exitCode, 130);
-    assert.equal(r.message, `hb: run ${UUID} was asked to cancel after SIGINT, but Archon did not report its status; check it with: "${bin}" workflow get ${UUID}`);
+    assert.equal(r.message, `hb: run ${UUID} was asked to cancel after SIGINT, but Archon did not report its status; check it with: "${bin}" workflow get ${UUID}; process cleanup unconfirmed`);
   });
 
   test('an Archon process that ignores SIGTERM is still stopped', async (t) => {
     flag('ignore-term', 'cancel.keep', 'abandon.keep');
     const s = start(t);
-    const { pid } = await peer('run');
+    const { pid } = await s.peer('run');
     s.signals.emit('SIGINT');
     await s.done();
     assert.ok(!alive(pid));
@@ -205,7 +261,7 @@ describe('a signal while the Archon run is alive', () => {
   test('a signal after Archon exits but while a descendant holds its output still cancels and returns', async (t) => {
     flag('grandchild', 'run.exits');
     const s = start(t);
-    const run = await peer('run');
+    const run = await s.peer('run');
     const grandchild = await peer('grandchild');
     t.after(() => end(grandchild));
     await within(run.closed, 'the stand-in to exit');
@@ -214,13 +270,26 @@ describe('a signal while the Archon run is alive', () => {
     assert.equal(r.message, message('cancelled'));
     assert.ok(alive(grandchild.pid), 'the descendant still holds the pipe');
   });
+
+  test('a SIGINT that stops the run leaves neither its stand-in Archon nor a grandchild running, even one that ignores SIGTERM', async (t) => {
+    flag('grandchild.tree', 'grandchild.resists');
+    const s = start(t);
+    const run = await s.peer('run');
+    const grandchild = await peer('grandchild');
+    t.after(() => endTree(grandchild.pid));
+    s.signals.emit('SIGINT');
+    const r = await s.done();
+    assert.equal(r.message, message('cancelled'));
+    assert.ok(!alive(run.pid), 'the stand-in Archon has ended');
+    await gone(grandchild.pid);
+  });
 });
 
 describe('a signal before Archon names the run', () => {
   test('cancels the one new run this Archon process owns', async (t) => {
     flag('print.none');
     const s = start(t);
-    await peer('run');
+    await s.peer('run');
     s.signals.emit('SIGINT');
     const r = await s.done();
     assert.deepEqual(calls('cancel'), [['cancel', UUID]]);
@@ -233,7 +302,7 @@ describe('a signal before Archon names the run', () => {
       flag('print.none', ...flags);
       fs.writeFileSync(path.join(STATE, 'owner.pid'), String(process.pid));
       const s = start(t);
-      const { pid } = await peer('run');
+      const { pid } = await s.peer('run');
       s.signals.emit('SIGINT');
       const r = await s.done();
       assert.equal(calls('cancel').length + calls('abandon').length, 0);
@@ -243,6 +312,34 @@ describe('a signal before Archon names the run', () => {
       assert.ok(r.message.startsWith('hb: SIGINT received before Archon named the run; nothing cancelled'), r.message);
     });
   }
+});
+
+test('readiness reports the actual early run result without waiting for the timeout', async (t) => {
+  flag('run.completes');
+  const s = start(t);
+  await assert.rejects(s.peer('run'), /owned run ended before stand-in run: .*"status":"completed"/);
+  const result = await s.done();
+  assert.equal(result.status, 'completed');
+  assert.equal(arrived.listenerCount('new'), 0);
+});
+
+test('a readiness timeout keeps evidence and settles the owned run before state reset', async (t) => {
+  flag('run.nohello');
+  const s = start(t);
+  await s.line(/started/);
+  await assert.rejects(s.peer('run', 100), (error) => {
+    assert.match(error.message, /timed out waiting for the stand-in run/);
+    assert.match(error.message, /run.nohello/);
+    assert.match(error.message, /argv:/);
+    assert.match(error.message, /state:/);
+    assert.match(error.message, /last-run:/);
+    return true;
+  });
+  assert.equal(arrived.listenerCount('new'), 0);
+  t.after(async () => {
+    assert.equal((await s.done()).verdict, 'cancelled');
+    assert.equal(calls('cancel').length, 1);
+  });
 });
 
 test('without a signal a run ends as before and leaves no listeners', async (t) => {
@@ -268,7 +365,7 @@ describe('stale runs', () => {
     ]);
     assert.deepEqual(staleRuns(p, { timeout: 30000 }), [{ id: 'run-a', workflow: 'harness-groom', pid: dead }]);
     const s = start(t);
-    await peer('run');
+    await s.peer('run');
     const stale = s.lines(/marked running/);
     assert.deepEqual(stale, [{ m: `hb: run run-a (harness-groom) is marked running but its owner, process ${dead} on this machine, has gone; release it with: "${bin}" workflow abandon run-a`, afterRun: false }]);
     s.signals.emit('SIGINT');
@@ -283,7 +380,7 @@ describe('stale runs', () => {
       flag(`status.${mode}`);
       assert.deepEqual(staleRuns(p, { timeout: 1000 }), []);
       const s = start(t, mode === 'hang' ? 2000 : 30000);
-      await peer('run');
+      await s.peer('run');
       assert.equal(s.lines(/marked running/).length, 0);
       s.signals.emit('SIGINT');
       await s.done();
@@ -291,31 +388,148 @@ describe('stale runs', () => {
   }
 });
 
-test('hb run prints the cancel message, no summary, and exits 128 plus the signal number, even when a descendant keeps a pipe', async (t) => {
-  flag('grandchild');
-  // The wrapper delivers SIGTERM through process.emit when the test writes to its stdin: Windows cannot send a child a
-  // catchable SIGTERM.
-  const wrapper = path.join(root, 'wrapper.mjs');
-  fs.writeFileSync(wrapper, `import { pathToFileURL } from 'node:url';
-const [hb, ...rest] = process.argv.slice(2);
-process.argv = [process.argv[0], hb, ...rest];
-process.stdin.once('data', () => process.emit('SIGTERM'));
-await import(pathToFileURL(hb));
-`);
-  const child = spawn(process.execPath, [wrapper, path.join(ROOT, 'bin/hb.mjs'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });
-  t.after(async () => end(await peer('grandchild')));
-  let stdout = '', stderr = '';
-  const named = new Promise((resolve) => child.stderr.on('data', (d) => { stderr += d; if (stderr.includes(`hb: run ${UUID} started`)) resolve(); }));
-  child.stdout.on('data', (d) => { stdout += d; });
-  await within(named, 'the started line', 30000);
-  child.stdin.end('stop\n');
-  const code = await new Promise((resolve) => {
-    const limit = setTimeout(() => { child.kill(); resolve('hung'); }, 30000);
-    child.on('close', (c) => { clearTimeout(limit); resolve(c); });
+// Real asynchronous gate under the stand-in Archon; cleanup verifies the exact fixture identity.
+function ownedGate(t) {
+  const repo = path.join(STATE, 'gate-repo'), out = path.join(STATE, 'gate-out');
+  const shared = path.join(repo, '.archon/workflows/harness/.shared');
+  fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
+  const identityFile = path.join(STATE, 'check-identity.json');
+  const script = path.join(STATE, 'check.cjs');
+  fs.writeFileSync(script, `const fs = require('fs'); const stat = fs.readFileSync('/proc/' + process.pid + '/stat', 'utf8'); fs.writeFileSync(${JSON.stringify(identityFile)}, JSON.stringify({ pid: process.pid, start: stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] })); setTimeout(() => {}, 120000);`);
+  fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify({ test: `"${process.execPath}" "${script}"` }));
+  fs.writeFileSync(path.join(STATE, 'gate.fixture'), JSON.stringify({ gate: path.join(ROOT, 'components/workflows/.shared/gate.mjs'), repo, out }));
+  const identity = () => { try { return JSON.parse(fs.readFileSync(identityFile)); } catch { return null; } };
+  const stillOwned = (id) => { try { const stat = fs.readFileSync(`/proc/${id.pid}/stat`, 'utf8'); const f = stat.slice(stat.lastIndexOf(')') + 2).split(' '); return f[0] !== 'Z' && f[19] === id.start; } catch { return false; } };
+  t.after(() => { const id = identity(); if (id && stillOwned(id)) try { process.kill(id.pid, 'SIGKILL'); } catch {} });
+  return { identity, stillOwned };
+}
+
+test('an already failed backend remains failed when cancellation is requested', async (t) => {
+  flag('cancel.keep');
+  const s = start(t);
+  await s.peer('run');
+  const current = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+  current.runs[0].status = 'failed';
+  fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify(current));
+  s.signals.emit('SIGINT');
+  const result = await s.done();
+  assert.equal(result.status, 'failed');
+  assert.equal(result.verdict, 'interrupted');
+  assert.equal(result.cleanup, 'unknown');
+  assert.match(result.message, /Archon reports run .* failed/);
+});
+
+test('owned asynchronous gate check ends after foreground cancellation', { skip: process.platform !== 'linux' }, async (t) => {
+  const fixture = ownedGate(t);
+  const s = start(t);
+  await s.peer('run');
+  const wait = async (check, what) => { const deadline = performance.now() + 10000; while (!check()) { if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`); await new Promise(r => setTimeout(r, 20)); } };
+  await wait(fixture.identity, 'check identity');
+  const id = fixture.identity();
+  assert.ok(fixture.stillOwned(id));
+  s.signals.emit('SIGINT');
+  const result = await s.done();
+  assert.equal(result.status, 'cancelled');
+  assert.equal(result.cleanup, 'unknown');
+  await wait(() => !fixture.stillOwned(id), 'owned check cleanup');
+});
+
+test('a normal launch returns while the run continues and cancellation by ID stops it', async (t) => {
+  flag('grandchild.tree', 'cancel.refuse-live');
+  t.after(async () => {
+    for (const name of fs.readdirSync(path.join(p, '.harness')).filter((f) => f.startsWith('last-run-'))) {
+      const pid = fs.readFileSync(path.join(p, '.harness', name), 'utf8').match(/supervisor-pid (\d+)/)?.[1];
+      if (pid) await endTree(Number(pid), { graceMs: 0 });
+    }
+    for (const name of ['grandchild.pid', 'run.pid']) {
+      const file = path.join(STATE, name);
+      if (fs.existsSync(file)) await endTree(Number(fs.readFileSync(file, 'utf8')), { graceMs: 0 });
+    }
   });
-  assert.equal(code, 143, stderr);
-  assert.equal(stdout, '');
-  assert.match(stderr, new RegExp(`hb: run ${UUID} started`));
-  assert.match(stderr, new RegExp(`hb: run ${UUID} cancelled after SIGTERM; Archon reports it cancelled; nothing recorded`));
-  assert.ok(!fs.existsSync(path.join(p, '.harness/runs.jsonl')));
+  const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', 'harness-selftest', 'x', '--no-worktree', '--project', p], { env: { ...process.env, HB_ACTOR: '' }, windowsHide: true });
+  t.after(async () => { if (child.exitCode === null && child.signalCode === null) await endTree(child, { graceMs: 0 }); });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; });
+  child.stderr.on('data', (d) => { stderr += d; });
+  const code = await within(new Promise((resolve) => child.on('close', resolve)), 'the launcher to exit');
+  assert.equal(code, 0, stderr);
+  const result = JSON.parse(stdout);
+  assert.equal(result.run, UUID);
+  assert.match(result.log, /last-run-/);
+  assert.match(result.wait, new RegExp(`hb run --wait ${UUID}`));
+  const run = await peer('run');
+  assert.ok(alive(run.pid), 'the run survives its launcher');
+  assert.equal(calls('cancel').length, 0);
+  const grandchild = await peer('grandchild');
+  const cancelled = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--cancel', UUID, '--project', p], { env: process.env, windowsHide: true, timeout: 30000 });
+  assert.equal(cancelled.status, 0, String(cancelled.stderr));
+  assert.equal(JSON.parse(cancelled.stdout).status, 'cancelled');
+  await within(run.closed, 'the cancelled run to end');
+  await within(grandchild.closed, 'the descendant to end');
+  assert.ok(!alive(run.pid));
+  assert.deepEqual(calls('cancel'), [['cancel', UUID]]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'))).runs[0].status, 'cancelled');
+});
+
+
+test('cancellation refuses a stale supervisor identity without signalling its reused PID', () => {
+  const journal = path.join(p, '.harness/runs.jsonl');
+  fs.writeFileSync(journal, JSON.stringify({ launch: 'old', run: UUID, host: os.hostname(), token: 'a'.repeat(24), log: 'old' }) + '\n');
+  const cancelled = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--cancel', UUID, '--project', p], { env: process.env, windowsHide: true, timeout: 10000 });
+  assert.notEqual(cancelled.status, 0);
+  assert.match(String(cancelled.stderr), /cannot confirm supervisor cancellation/);
+  assert.equal(calls('cancel').length, 0);
+  assert.ok(alive(process.pid));
+});
+
+
+test('a stale endpoint cannot impersonate a supervisor acknowledgement', async (t) => {
+  const token = randomBytes(12).toString('hex');
+  const address = process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : process.platform === 'linux' ? `\0hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
+  const fake = net.createServer((socket) => { socket.on('data', () => socket.end(JSON.stringify({ status: 'cancelled', proof: 'wrong' }))); });
+  await new Promise((resolve, reject) => { fake.once('error', reject); fake.listen(address, resolve); });
+  t.after(() => fake.close());
+  fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify({ launch: 'old', run: UUID, host: os.hostname(), token }) + '\n');
+  const { cancelDetached } = await import('../src/detach.mjs');
+  await assert.rejects(cancelDetached(p, UUID), /cancellation was not confirmed/);
+  assert.equal(calls('cancel').length, 0);
+});
+
+
+test('an authenticated failed backend is reported as failed, with cleanup unconfirmed', async (t) => {
+  const token = randomBytes(12).toString('hex');
+  const address = process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : process.platform === 'linux' ? `\0hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
+  const fake = net.createServer((socket) => { socket.on('data', (data) => {
+    const request = JSON.parse(String(data)); const status = 'failed';
+    const proof = createHmac('sha256', token).update(`${request.challenge}:${status}`).digest('hex');
+    socket.end(JSON.stringify({ status, proof }));
+  }); });
+  await new Promise((resolve, reject) => { fake.once('error', reject); fake.listen(address, resolve); });
+  t.after(() => fake.close());
+  fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify({ launch: 'owned', run: UUID, host: os.hostname(), token }) + '\n');
+  const { cancelDetached } = await import('../src/detach.mjs');
+  await assert.rejects(cancelDetached(p, UUID), /Archon reports failed; process cleanup unconfirmed/);
+});
+
+test('a signal before the run id is printed saves the generated task branch proof', async () => {
+  const { project } = setup();
+  fs.cpSync(path.join(p, '.harness/releases/test'), path.join(project, '.harness/releases/test'), { recursive: true });
+  fs.copyFileSync(path.join(p, '.harness/active.json'), path.join(project, '.harness/active.json'));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
+  git(project, 'add', '-f', '.harness/ledger.json');
+  git(project, 'commit', '-qm', 'activate test release');
+  git(project, 'push', '-q', 'origin', 'main');
+  makeReady(project, 'DH-1');
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  flag('print.none');
+  const signals = new EventEmitter();
+  const pending = runWorkflow(project, 'harness-task', '', { task: 'DH-1', actor: 'codex:w1', signals, queryTimeout: 30000 });
+  await peer('run');
+  signals.emit('SIGINT');
+  const result = await pending;
+  assert.equal(result.run, UUID);
+  const lines = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  const proof = lines.find((line) => line.run === UUID && line.deliveryLaunch);
+  assert.equal(proof.deliveryLaunch.task, 'DH-1');
+  assert.match(proof.deliveryLaunch.branch, /^hb\/harness-task-\d+$/);
 });

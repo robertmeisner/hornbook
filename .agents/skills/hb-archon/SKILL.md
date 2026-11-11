@@ -1,11 +1,11 @@
 ---
 name: hb-archon
-description: Create, change or validate harness workflows (the Archon YAML in a workflows component) for the pinned Archon 0.13.2. Use whenever you create, change or validate a harness workflow, or add a project's own workflows component.
+description: Create, change or validate harness workflows (the Archon YAML in a workflows component) for the pinned Archon 0.14.0. Use whenever you create, change or validate a harness workflow, or add a project's own workflows component.
 ---
 
 # hb-archon: building harness workflows
 
-This guidance applies to Archon **0.13.2**, the version pinned in `harness.lock.json` (tag `v0.13.2`): <https://github.com/coleam00/Archon/tree/v0.13.2>. Deeper paths in that repository's documentation were not checked offline; do not cite them as settled.
+The pinned version is Archon **0.14.0** (tag `v0.14.0`): <https://github.com/coleam00/Archon/tree/v0.14.0>. Historical observations below identify the version tested. Deeper paths in that repository's documentation were not checked offline; do not cite them as settled.
 
 Every claim below carries one tag:
 
@@ -22,13 +22,14 @@ The harness uses three Archon node types (the 0.13.2 validator also accepts `com
 
 - `prompt`: a model step, for example `plan` in `harness-task.yaml`. `hb build` requires every non-loop prompt node to declare `context: fresh` or `context: { resume: <node> }`, and a read-only node (`mutates_checkout: false`) to start fresh or resume its own previous round (enforced: `checkSessionRules`).
 - `bash`: a fixed script, for example `provenance` and every `# hb:gate` node.
-- `loop`: exactly one, `implement` in `harness-task.yaml`, with `max_iterations: 3` and an `until_bash` stop check (see examples.md). Loop nodes ignore `systemPrompt`, so the prompt tells the agent to read `.shared/policy.md` (comment in `buildRelease`), and Archon 0.13.2 ignores `maxBudgetUsd` on them (`capSteps` comment).
+- `loop`: exactly one, `implement` in `harness-task.yaml`, with a configurable `max_iterations` and an `until_bash` stop check (see examples.md). Loop nodes ignore `systemPrompt`, so the prompt tells the agent to read `.shared/policy.md` (comment in `buildRelease`), and Archon 0.13.2 ignores `maxBudgetUsd` on them (`capSteps` comment).
 
 `hb_rounds` is not an Archon type. It is a harness block that `expandRounds` unrolls into ordinary nodes, so each round is visible in the graph:
 
 - inner node `<id>` becomes `<id>-r1` … `<id>-rN`;
 - after each round a `<cycle>-check-rN` bash node (`trigger_rule: all_done`) prints `settled` or `open` from `until_bash`;
 - a later round's first node waits on the previous check and the loop's own `depends_on`, and runs only `when: "$<cycle>-check-r(N-1).output == 'open'"`;
+- the optional `guard_bash` and `continue_after` keys are set together or not at all (`hb_rounds needs both guard_bash and continue_after`, enforced in `expandRounds`), and `continue_after` must name an inner node (`continue_after names no inner node: <id>`). With them, each check and the final `<cycle>` node start with `if ! <guard_bash>; then … exit 1; fi`, and a later round's first node also depends on `<continue_after>-r(N-1)`. `harness-task` uses them so a failed `fix-check` or round check stops the loop;
 - a final `<cycle>` node prints `<cycle> settled` or fails with `<cycle> reached its limit of N rounds without settling`;
 - `{{round}}` in an inner node becomes the round number (`save-review … {{round}}` in `harness-task.yaml`). Outside `hb_rounds` it is an unknown token and fails the build (enforced: test `a build fails on {{round}} outside an hb_rounds block`).
 
@@ -42,17 +43,19 @@ Superseded designs, not current: harness workflows use **no approval node**, bec
 - **Gates** (enforced: `checkGateRules`, test `gate rules reject skippable gates`): at least one node marked `# hb:gate` after its id ("workflow has no # hb:gate node"); a gate takes no `when:`; a gate with a conditional (`when:`) ancestor needs `trigger_rule: all_done`, as `final-gate` in every shipped workflow has. A gate cannot sit inside `hb_rounds`; gate on the cycle node instead (`expandRounds`).
 - **Rounds** (enforced: `expandRounds`): `hb_rounds` needs `max`, `until_bash` and `nodes`; inner `depends_on` is written inline; the first node of a round cannot use `when`; nothing outside may name an inner node in `depends_on` or `$<id>.output`, so outside nodes may only depend on the cycle (`final-gate` depends on `review-cycle`).
 - **Provenance node** (enforced by the gate; every shipped workflow starts with it): `provenance # hb:gate` runs `gate.mjs verify {{releaseId}} {{coreDigest}}`, which only checks the ledger, the release, surface drift and the core digest, then `gate.mjs provenance`, which writes `$ARTIFACTS_DIR/provenance.json` with `baseline` from `git rev-parse HEAD` (examples.md).
-- **Checks**: `harness.json` `checks` is written to `.shared/checks.json`; `gate.mjs checks` runs each and fails with "set checks in harness.json" when there are none. Whenever any workflows component is present, the builder writes `.shared/policy.md`, `.shared/checks.json`, `.shared/test-budget.json` and `.shared/identity.json`, plus each `shared` component folder, such as `egm` from `"shared": { "egm": "egm:agents" }` (`buildRelease`).
+- **Checks**: `harness.json` `checks` is written to `.shared/checks.json`; `gate.mjs checks` runs each and fails with "set checks in harness.json" when there are none. Whenever any workflows component is present, the builder writes `.shared/policy.md`, `.shared/checks.json`, `.shared/test-budget.json`, `.shared/check-limit.json` (the `checkLimitSeconds` of each check) and `.shared/identity.json`, plus each `shared` component folder, such as `egm` from `"shared": { "egm": "egm:agents" }` (`buildRelease`).
 - **Build tokens** (enforced: `renderWorkflows`): `{{provider}}`, `{{model}}`, `{{effort}}`, `{{releaseId}}`, `{{coreDigest}}` and `{{policy}}`; any other `{{name}}` fails with "unknown token". A line `#hb-claude <yaml>` is kept, without the marker, only when the provider is `claude` (`#hb-claude skills: [ds-blueprint, ds-principles]` on `plan`). `#hb-jev` lines are kept only with `jev: true` in `harness.json`, `#hb-nojev` lines only without it (`harness-adjudicate.yaml`).
 - **Skills in prompts** (enforced): `{{skill:name}}` renders as `$name` for Codex and `the name skill` otherwise, and fails unless `name` is in `archon.workflowSkills` ("is not in archon.workflowSkills"). `{{skill-rules:name}}`, alone on its line, inlines the body of the skill's SKILL.md (front matter removed) into the prompt, indented to that line, for steps that cannot load a skill themselves (Codex steps, and Claude steps that only name it in text). It takes the same allowlist, and fails on a dollar sign or a template token in the body; the build names the node. `archon` merges key by key (`src/manifest.mjs`), so a project's `workflowSkills` list **replaces** the profile's; repeat the profile's entries you still use.
 - **Convention, not a builder rule**: every current bash body starts with `set -euo pipefail`. `src/build.mjs` does not check it, although `docs/decision-record.md` ("Blocking rules") reads as if `hb build` did. Keep it: a failed command must fail the node.
 - **Output quoting** (enforced: `checkGateRules`): Archon substitutes `$node.output` already single-quoted, so outside `when:` lines assign it to a variable first, then quote the variable: `out=$review.output` then `printf '%s' "$out"`. A line with `"$x.output…` fails the build. `when:` lines are exempt; `when: "$x.output == 'open'"` is their normal form.
 
+Archon 0.14.0 can complete an exhausted native loop with its last output. The `implement-result` gate checks completion even then, and `verify` depends on both it and `implement` and checks the final commit and checks.
+
 ## Behaviours at Archon 0.13.2
 
 | Behaviour | At 0.13.2 | Source | Tag |
 |---|---|---|---|
-| Output substitution and quoting | `$x.output` and `$x.output.field` are substituted into bash and prompts as single-quoted values; assign before quoting outside `when:` | `checkGateRules` and its test; `design-gate`, `save-review` | enforced |
+| Output substitution and quoting | `$x.output` and `$x.output.field` are substituted into bash and prompts as single-quoted values; assign before quoting outside `when:` | `checkGateRules` and its test; `save-review` | enforced |
 | Skipped-node outputs | A node whose dependency failed or was skipped is skipped, unless it has `trigger_rule: all_done` (check nodes and `final-gate` still run). A skipped node uses no model. `context: { resume: x }` fails when `x` was skipped. The text `$x.output` becomes when `x` was skipped is **unverified**: checked `src/build.mjs`, `docs/workflows.md`, `docs/evidence.md`, `docs/capabilities.md`, the DH-9 evidence and `archon validate workflows`, which accepted an `all_done` node reading a conditional node's output without settling its value. Read artifacts, not a possibly skipped node's output | `docs/workflows.md` ("Two kinds of loop", "Shared sessions", the run-outcome tables) | recorded, value unverified |
 | Trigger rules | Accepted values: `all_success`, `one_success`, `none_failed_min_one_success`, `all_done`. Only a failed node fails a run; a skip does not, which is why gates use `all_done` | validator error for an invalid `trigger_rule`; `checkGateRules`, `expandRounds`, `docs/capabilities.md` row "Final gate cannot be skipped", test `gate rules reject skippable gates`; `docs/decision-record.md` "Blocking rules" | enforced, recorded |
 | Approval outcomes | `approval_received` records `{ via, occurrence, decision, comment }` and no approver identity; `archon workflow approve --comment` attaches text; `workflow respond <run-id> <decision>` resolves a paused gate | Candidate 2 in `docs/upstream/DH-9/evidence.md`; `archon --help` | recorded |
@@ -61,7 +64,7 @@ Superseded designs, not current: harness workflows use **no approval node**, bec
 
 ## From a project workflows component to a run
 
-Prerequisites: Archon installed with `hb tools` (the pinned binary under `~/.dev-harness/tools/archon/0.13.2/`), and Claude Code for the `hb validate` load check.
+Prerequisites: Archon installed with `hb tools` (the pinned binary under `~/.dev-harness/tools/archon/0.14.0/`), and Claude Code for the `hb validate` load check.
 
 1. `hb component add <id> workflows --local <path>`: one folder per workflow, `<path>/<name>/<name>.yaml`.
 2. `hb build`: builds a candidate under `.harness/build/` and also updates the project's `harness.lock.json`. Building activates nothing.
@@ -76,11 +79,11 @@ Why step 5 matters: every workflow starts with `verify` in `components/workflows
 
 ## A project's own workflows component
 
-- All workflows components are copied into one `archon/harness/` folder. A second one may only **add** files: a path another component already provides, such as a shipped workflow name (`harness-task/harness-task.yaml`) or a `.shared/` file (`.shared/gate.mjs`), stops the build with "… is already provided by another workflows component; remove or override that component instead" (enforced: `buildRelease`; test in `test/backlog-builder.test.mjs`).
+- All workflows components are copied into one `archon/harness/` folder. A second one may only **add** files: a path another component already provides, such as a shipped workflow name (`harness-task/harness-task.yaml`) or a `.shared/` file (`.shared/gate.mjs`), stops the build with a duplicate-path error; choose another path for the new component (enforced: `buildRelease`; test in `test/backlog-builder.test.mjs`).
 - `shared` maps of all workflows components are merged (`buildRelease`).
-- `.shared/gate.mjs` belongs to the default `workflows` component. Your workflows can call it as long as that component stays. Removing it (`hb component remove workflows`) or overriding its source means supplying an equivalent gate script yourself.
+- `.shared/gate.mjs` belongs to the default `workflows` component. Your workflows can call it; projects keep the shipped component and propose changes upstream.
 - Every workflow needs a `# hb:gate` (enforced at build). After a run, `verifyRun` blocks the run with "gate <id> is <state>" when a gate did not complete and with "workflow has no declared gates" when the release declares none (`src/archon.mjs`).
-- The supported way to change a shipped workflow is to remove or override the `workflows` component (for example `hb component set workflows source '{"type":"local","path":"./harness/workflows"}'`, a folder that then provides every workflow and gate script the project still needs). Never give a project workflow a shipped name, and never put `.shared/` files in a second component.
+- Add domain-specific workflows in a component of your own. Propose changes to shipped workflows upstream; never give a project workflow a shipped name or put `.shared/` files in a second component.
 
 ## Editing rules from Harness2
 

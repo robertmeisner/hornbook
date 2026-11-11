@@ -5,17 +5,18 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 import { buildBatch, checkRun, runWorkflow, todaySpend, verifyRun } from '../src/archon.mjs';
-import { buildRelease, capSteps } from '../src/build.mjs';
+import { buildRelease, builderIdentity, capSteps } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
 import { printDoctor } from '../src/doctor.mjs';
 import { DEFAULT_LIMITS, LIMITS_FILE, capStop, dayRefusal, daySpend, overLimit, resolveLimits, runSpend, spendLine } from '../src/limits.mjs';
 import { parseNodes } from '../src/models.mjs';
 import { install } from '../src/project.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
+import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
@@ -74,9 +75,9 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     fs.writeFileSync(f('run.pid'), String(process.pid));
     fs.writeSync(1, 'run log logs/' + ${JSON.stringify(RUN)} + '.jsonl\\n');
     const wait = json('wait.json', null);
-    const end = Date.now() + json('run.ms', 0), limit = Date.now() + ${LIMIT_MS};
+    const end = performance.now() + json('run.ms', 0), limit = performance.now() + ${LIMIT_MS};
     const ended = () => (wait?.answers ? answered() >= wait.answers : false);
-    while (wait ? !ended() && Date.now() < limit : Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    while (wait ? !ended() && performance.now() < limit : performance.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     if (wait && !ended()) fs.writeFileSync(f('limit.json'), JSON.stringify({ mode: wait.answers ? 'answers' : 'hold', answered: answered(), expected: wait.answers ?? null }));
   }
   process.exit(0);
@@ -114,7 +115,7 @@ const gate = { nodeId: 'gate', state: 'completed' };
 
 describe('limits', () => {
   test('defaults, merge over them and validation that names the key', () => {
-    assert.deepEqual(DEFAULT_LIMITS, { runUsd: 30, runTokens: 60000000, stepUsd: 10, dayUsd: 1000, dayTokens: 1500000000 });
+    assert.deepEqual(DEFAULT_LIMITS, { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000 });
     assert.deepEqual(resolveLimits(), DEFAULT_LIMITS);
     assert.deepEqual(resolveLimits({ runUsd: 12.5 }), { ...DEFAULT_LIMITS, runUsd: 12.5 });
     for (const v of [0, -1, '10', null, Infinity, NaN, true]) {
@@ -163,16 +164,17 @@ describe('limits', () => {
     const run = (usd, tokens, last = 'x') => ({ usd, tokens, last });
     assert.equal(overLimit({ run: run(29.99, 0) }, L), null);
     assert.equal(overLimit({ run: run(30, 0) }, L), 'run limit $30.00 of $30.00 reached after step x');
-    assert.equal(overLimit({ run: run(1, 60000000) }, L), 'run limit 60000000 of 60000000 tokens reached after step x');
+    assert.equal(overLimit({ run: run(1, 399999999) }, L), null);
+    assert.equal(overLimit({ run: run(1, 400000000) }, L), 'run limit 400000000 of 400000000 tokens reached after step x');
     const dayBefore = { usd: 990, tokens: 0 };
     assert.equal(overLimit({ run: run(10, 0), dayBefore }, L), 'daily limit $1000.00 of $1000.00 reached after step x');
     assert.equal(overLimit({ run: run(10, 0), dayBefore }, L, { day: false }), null);
-    assert.equal(overLimit({ run: run(0, 1), dayBefore: { usd: 0, tokens: 1499999999 } }, L), 'daily limit 1500000000 of 1500000000 tokens reached after step x');
+    assert.equal(overLimit({ run: run(0, 1), dayBefore: { usd: 0, tokens: 3999999999 } }, L), 'daily limit 4000000000 of 4000000000 tokens reached after step x');
     assert.equal(capStop([agent('a', 1, 1, { state: 'failed', error: 'Claude stopped: exceeded cost cap of $0.02.' })]), 'step a reached its $0.02 cap');
     assert.equal(capStop([agent('a', 1, 1, { state: 'failed', error: 'other' })]), null);
     assert.equal(dayRefusal({ usd: 999.99, tokens: 0, runs: 2 }, L), null);
-    assert.match(dayRefusal({ usd: 0, tokens: 1500000000, runs: 2 }, L), /1500000000 of 1500000000 tokens, across 2 runs/);
-    assert.equal(spendLine({ usd: 0, tokens: 0, runs: 0 }, L), 'spend today $0.00 of $1000.00, 0 of 1500000000 tokens, 0 runs');
+    assert.match(dayRefusal({ usd: 0, tokens: 4000000000, runs: 2 }, L), /4000000000 of 4000000000 tokens, across 2 runs/);
+    assert.equal(spendLine({ usd: 0, tokens: 0, runs: 0 }, L), 'spend today $0.00 of $1000.00, 0 of 4000000000 tokens, 0 runs');
   });
 });
 
@@ -208,7 +210,7 @@ describe('builds beside runs', { concurrency: true }, () => {
   describe('the release copy of the limits', { concurrency: false }, () => {
     test('a release has the defaults, or the base profile and the project merged key by key', async () => {
       const plain = await buildRelease(tiny());
-      assert.deepEqual(readJson(path.join(plain.dir, LIMITS_FILE)), { runUsd: 30, runTokens: 60000000, stepUsd: 10, dayUsd: 1000, dayTokens: 1500000000 });
+      assert.deepEqual(readJson(path.join(plain.dir, LIMITS_FILE)), { runUsd: 30, runTokens: 400000000, stepUsd: 10, dayUsd: 1000, dayTokens: 4000000000 });
       const profile = fs.mkdtempSync(path.join(root, 'profile-'));
       writeJson(path.join(profile, 'harness.json'), { name: 'base', version: '0.1.0', limits: { dayUsd: 100 }, components: {} });
       const merged = await buildRelease(tiny({ extend: profile, limits: { runUsd: 10 } }));
@@ -312,7 +314,7 @@ describe('builds beside runs', { concurrency: true }, () => {
       }
       assert.ok(parseNodes(text(claude, 'harness-task')).nodes.find((n) => n.id === 'implement').loop);
 
-      const archon = path.join(os.homedir(), '.dev-harness/tools/archon', repoArchon.version, repoArchon.assets[plat]?.name ?? '');
+      const archon = path.join(process.env.HB_TEST_REAL_HOME, '.dev-harness/tools/archon', repoArchon.version, repoArchon.assets[plat]?.name ?? '');
       if (!fs.existsSync(archon)) { t.skip(`the pinned Archon is not installed at ${archon}`); return; }
       const project = fs.mkdtempSync(path.join(root, 'validate-'));
       spawnSync('git', ['init', '-q', project], { windowsHide: true });
@@ -321,11 +323,13 @@ describe('builds beside runs', { concurrency: true }, () => {
       const named = new Set(WORKFLOWS.flatMap((w) => [...text(claude, w).matchAll(/^ +skills: \[(.*)\]$/gm)].flatMap((m) => m[1].split(',').map((x) => x.trim()))));
       for (const s of named) writeFile(path.join(project, '.claude/skills', s, 'SKILL.md'), `---\nname: ${s}\ndescription: stub\n---\nstub\n`);
       // The test's own Archon home (temp-root) starts with no provider plugins, and `provider add` downloads one. Validation
-      // reads only the provider's install receipt, so the Claude receipt of the pinned Archon version (a repository fixture,
+      // reads only the provider's install receipt, so a version-matched Claude receipt (based on a repository fixture,
       // see test/fixtures/archon/provider-claude/README.md) goes into that home: no network, and the person's home is not read.
       const receipt = path.join(process.env.ARCHON_HOME, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
       fs.mkdirSync(path.dirname(receipt), { recursive: true });
-      fs.copyFileSync(path.join(ROOT, 'test/fixtures/archon/provider-claude/receipt.json'), receipt);
+      const provider = readJson(path.join(ROOT, 'test/fixtures/archon/provider-claude/receipt.json'));
+      provider.descriptor.version = repoArchon.version;
+      writeJson(receipt, provider);
       const validate = (w) => new Promise((resolve) => {
         const child = spawn(archon, ['validate', 'workflows', w, '--cwd', project], { env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, windowsHide: true });
         let output = '';
@@ -354,12 +358,40 @@ describe('builds beside runs', { concurrency: true }, () => {
     fs.mkdirSync(REL, { recursive: true });
     spawnSync('git', ['init', '-q', '-b', 'main', p], { windowsHide: true });
     writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
-    writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
-    writeJson(path.join(REL, 'release.json'), { id: 'test', gates: { w: ['gate'] }, tools: { archon: { version: 'test', bin: { [plat]: NODE } } } });
+    writeJson(path.join(p, '.harness/ledger.json'), { release: 'test', files: {}, preexisting: {}, reused: {} });
+    const tools = { archon: { version: 'test', bin: { [plat]: NODE } } };
+    const facts = writeWorkflows(REL, { w: ['gate'] });
+    const lockFingerprint = writeLock(REL, tools);
+    writeJson(path.join(REL, 'release.json'), { id: 'test', gates: facts.gates, sessions: facts.sessions, tools, lockFingerprint });
 
     const limitsFile = path.join(REL, LIMITS_FILE);
-    const useLimits = (own) => (own ? writeJson(limitsFile, { ...DEFAULT_LIMITS, ...own }) : fs.rmSync(limitsFile, { force: true }));
-    const detail = (status, nodes) => ({ id: RUN, workflow_name: 'w', status, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), working_path: wt, nodes, metadata: {}, started_at: '2026-11-05T12:00:00.000Z', completed_at: '2026-11-05T12:05:00.000Z' });
+    const builder = builderIdentity();
+    importHost(ROOT, builder, { HB_HOME: home });
+    let baseline;
+    const useLimits = (own) => {
+      if (own) writeJson(limitsFile, { ...DEFAULT_LIMITS, ...own }); else fs.rmSync(limitsFile, { force: true });
+      const release = readJson(path.join(REL, 'release.json'));
+      const surface = '.archon/workflows/harness/.shared/limits.json';
+      for (const dir of [p, wt]) fs.rmSync(path.join(dir, surface), { force: true });
+      installWorkflows(p, REL);
+      installWorkflows(wt, REL);
+      const files = ledgerFiles(REL);
+      writeJson(path.join(p, '.harness/ledger.json'), { release: 'test', files, preexisting: {}, reused: {} });
+      release.content = releaseContent(REL);
+      release.skills = {};
+      writeJson(path.join(REL, 'release.json'), release);
+      writeJson(path.join(p, '.harness/active.json'), { release: 'test', content: release.content, lockFingerprint: release.lockFingerprint, builder });
+      const git = (...args) => {
+        const r = spawnSync('git', args, { cwd: p, encoding: 'utf8', windowsHide: true });
+        assert.equal(r.status, 0, r.stderr);
+        return r.stdout.trim();
+      };
+      git('add', '-f', '.harness/active.json', '.harness/ledger.json');
+      git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-qm', 'release fixture');
+      baseline = git('rev-parse', 'HEAD');
+    };
+    const provenance = () => writeJson(path.join(ARTIFACTS, 'provenance.json'), { release: 'test', lockFingerprint: readJson(path.join(REL, 'release.json')).lockFingerprint, builder, baseline });
+    const detail = (status, nodes) => ({ checkout_baseline: { commit: baseline }, id: RUN, workflow_name: 'w', status, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`), working_path: wt, nodes, metadata: {}, started_at: '2026-11-05T12:00:00.000Z', completed_at: '2026-11-05T12:05:00.000Z' });
     const today = (id, usd, tokens = 0) => ({ id, workflow_name: 'w', status: 'completed', started_at: new Date().toISOString(), metadata: { total_tokens_in: tokens, total_tokens_out: 0, total_cost_usd: usd } });
     const runsLog = () => fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 
@@ -421,8 +453,10 @@ describe('builds beside runs', { concurrency: true }, () => {
         assert.deepEqual([verdictLine.verdict, verdictLine.usd, verdictLine.tokens, verdictLine.stopped], ['blocked', 1.1, 300, reason]);
 
         // hb run --check reads the same reason from runs.jsonl and exits 1.
+        provenance();
         const check = hb(['run', '--check', RUN, '--as', 'test:me', '--project', p], p);
         assert.equal(check.status, 1, check.stderr);
+        assert.ok(check.stdout, check.stderr);
         const summary = JSON.parse(check.stdout);
         assert.equal(summary.verdict, 'blocked');
         assert.equal(summary.stopped, reason);
@@ -536,13 +570,13 @@ describe('builds beside runs', { concurrency: true }, () => {
     });
 
     describe('the daily limit at start', () => {
-      for (const [what, run] of [['dayUsd', today('a', 1000)], ['dayTokens', today('a', 0, 1500000000)]]) {
+      for (const [what, run] of [['dayUsd', today('a', 1000)], ['dayTokens', today('a', 0, 4000000000)]]) {
         test(`hb run refuses before any workflow run once today reaches ${what}`, () => {
           put('listing.json', { runs: [run, { ...today('old', 5000), started_at: new Date(Date.now() - 86400000 * 2).toISOString() }] });
           const r = hb(['run', 'w', 'x', '--no-worktree', '--project', p], p);
           assert.equal(r.status, 1, r.stderr);
           assert.equal(calls('run').length, 0);
-          for (const s of [what === 'dayUsd' ? '$1000.00 of $1000.00' : '1500000000 of 1500000000 tokens', 'across 1 runs', 'after local midnight', 'limits.dayUsd or limits.dayTokens', 'hb build --bump patch and hb apply']) {
+          for (const s of [what === 'dayUsd' ? '$1000.00 of $1000.00' : '4000000000 of 4000000000 tokens', 'across 1 runs', 'after local midnight', 'limits.dayUsd or limits.dayTokens', 'hb build --bump patch and hb apply']) {
             assert.ok(r.stderr.includes(s), `${s}: ${r.stderr}`);
           }
         });
@@ -554,10 +588,14 @@ describe('builds beside runs', { concurrency: true }, () => {
         const r = hb(['run', 'w', 'x', '--no-worktree', '--project', p], p);
         assert.equal(calls('run').length, 1);
         assert.equal(r.status, 0, r.stderr);
-        const summary = JSON.parse(r.stdout);
+        assert.equal(JSON.parse(r.stdout).run, RUN);
+        provenance();
+        const checked = hb(['run', '--check', RUN, '--as', 'test:me', '--project', p], p);
+        assert.equal(checked.status, 0, checked.stderr);
+        const summary = JSON.parse(checked.stdout);
         assert.deepEqual(summary.spend, { usd: 0.5, tokens: 100 });
         assert.equal(summary.stopped, null);
-        assert.match(r.stderr, /^unmetered steps: quiet$/m);
+        assert.match(checked.stderr, /^unmetered steps: quiet$/m);
         assert.deepEqual(readJson(path.join(ARTIFACTS, 'run-record.json')).limits, DEFAULT_LIMITS);
       });
     });
@@ -568,14 +606,14 @@ describe('builds beside runs', { concurrency: true }, () => {
         put('details.json', { b: { nodes: [agent('x', 0.75, 200)] } });
         useLimits({ dayUsd: 50 });
         const spend = todaySpend(p);
-        assert.deepEqual(spend, { usd: 2, tokens: 500, runs: 2, dayUsd: 50, dayTokens: 1500000000 });
+        assert.deepEqual(spend, { usd: 2, tokens: 500, runs: 2, dayUsd: 50, dayTokens: 4000000000 });
         const out = [];
         t.mock.method(console, 'log', (m) => out.push(String(m)));
-        const report = { project: p, active: 'test', previous: null, backlog: { state: 'not installed' }, components: [], warnings: [], drift: [] };
+        const report = { project: p, active: 'test', previous: null, backlog: { state: 'not installed' }, claimReleases: { state: 'unavailable', reason: 'backlog unavailable', guidance: '', claims: [] }, components: [], warnings: [], drift: [] };
         printDoctor({ ...report, spend });
         printDoctor({ ...report, spend: { unavailable: 'Archon is not installed; run: hb tools' } });
         t.mock.restoreAll();
-        assert.ok(out.includes('spend today $2.00 of $50.00, 500 of 1500000000 tokens, 2 runs'), out.join('\n'));
+        assert.ok(out.includes('spend today $2.00 of $50.00, 500 of 4000000000 tokens, 2 runs'), out.join('\n'));
         assert.ok(out.includes('spend unavailable: Archon is not installed; run: hb tools'));
       });
 

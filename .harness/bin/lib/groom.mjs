@@ -3,12 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { NORMATIVE_SECTIONS, SECTIONS, openQuestions, taskSize } from './format.mjs';
-import { STAGE, activeClaim, countedReceipts, lastActivity } from './state.mjs';
+import { STAGE, activeClaim, countedReceipts, lastActivity, versionContinues } from './state.mjs';
 
 const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']);
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
 
 export const BUILTIN = [
+  { id: 'no-priority', check: (t, b) => b.derived(t.id).stage !== 'DONE' && !priorityOf(t) ? ['no priority: set high, medium or low'] : [] },
   { id: 'missing-ready-items', leafOnly: true, check: (t, b) => {
     if (STAGE[b.derived(t.id).stage] >= STAGE.READY) return [];
     const empty = NORMATIVE_SECTIONS.filter((k) => (SECTIONS[k].list ? !t.sections[k].length : !t.sections[k])).map((k) => SECTIONS[k].title);
@@ -77,7 +78,7 @@ export const BUILTIN = [
   { id: 'ready-invalidated', leafOnly: true, check: (t, b) => {
     const { valid } = countedReceipts(b, t.id);
     const approved = valid.filter((r) => r.type === 'po-decision' && r.outcome === 'approve').at(-1);
-    return approved && approved.taskVersion !== t.version ? ['changed since the PO approved it'] : [];
+    return approved && !versionContinues(b, t.id, approved.taskVersion, t.version) ? ['changed since the PO approved it'] : [];
   } },
   { id: 'status-drift', check: (t, b) => {
     const d = b.derived(t.id);
@@ -191,6 +192,7 @@ export function claimChecks(model, t, actor, holders, exclusive) {
   if (!d.claim && STAGE[d.stage] >= STAGE.VERIFY) throw refuse(`${id} is ${d.stage}; finished work needs no claim`);
   const ready = d.gates.find((g) => g.into === 'READY');
   if (!ready?.ok) throw refuse(`${id} is not READY: ${ready?.reasons.join('; ')}`);
+  if (d.stage === 'READY' && !t.sections.acceptance.length) throw refuse(`${id} is READY without acceptance criteria; send it back to grooming`);
   if (d.condition === 'PAUSED') throw refuse(`${id} is paused`);
   const implementing = d.gates.find((g) => g.into === 'IMPLEMENTING');
   const depProblems = (implementing?.reasons ?? []).filter((r) => r.startsWith('dependency'));
@@ -198,13 +200,15 @@ export function claimChecks(model, t, actor, holders, exclusive) {
   const current = d.claim;
   if (current && current.actor.id !== actor?.id) throw refuse(`${id} is claimed by ${current.actor.id} since ${current.at}`);
   if (current && current.actor.session && current.actor.session !== actor.session && actor.session !== 'unknown') throw refuse(`${actor.id} already holds ${id} from session ${current.actor.session}`);
-  const shared = [];
+  const shared = [], blocked = [];
   for (const h of holders) {
     if (h.id === id) continue;
     const o = pathOverlap(t.meta.paths ?? [], h.paths, exclusive);
-    if (o.blocking.length) throw refuse(`${id} paths overlap ${h.id}, ${h.by}`);
+    if (o.blocking.length) blocked.push(`${h.id}, ${h.by}: ${o.blocking.map(([own, held]) => `${own} (${id}) and ${held} (${h.id})`).join('; ')}`);
     for (const p of o.shared) shared.push({ path: p, with: h.id });
   }
+  // Every overlapping holder is named at once, so releasing one does not just uncover the next refusal.
+  if (blocked.length) throw refuse(`${id} paths overlap ${blocked.join('; also ')}`);
   const who = actor?.id ?? 'a pool agent';
   if (!current && !['pool:any', 'pool:agents'].includes(t.meta.implementer) && !(actor && t.meta.implementer.split(',').map((s) => s.trim()).includes(actor.id))) throw refuse(`${who} does not match implementer ${t.meta.implementer}`);
   if (!current && t.meta.implementer === 'pool:agents' && actor?.kind === 'human') throw refuse('this task is for agents');
@@ -213,7 +217,7 @@ export function claimChecks(model, t, actor, holders, exclusive) {
 
 // The priority a task writes, as text, or null. A list (`priority: [urgent]`) reads as its items, so the text shown is the
 // text ranked.
-const priorityOf = (task) => {
+export const priorityOf = (task) => {
   const v = task.meta.priority;
   const text = Array.isArray(v) ? v.join(', ') : typeof v === 'string' ? v : '';
   return text.trim() || null;
@@ -264,7 +268,8 @@ export function proposalOrder(model) {
 // after the proposal is full is skipped with "no free slot".
 export function proposeSet(model, actor, n, { max, exclusive }) {
   const claims = pathHolders(model);
-  const inFlight = claims.map((c) => c.id);
+  // An expired lease keeps its paths but holds no slot, so a stopped claimant cannot fill the cap.
+  const inFlight = claims.map((c) => c.id).filter((id) => !model.lease?.(id)?.expired);
   const free = Math.max(0, max - inFlight.length);
   const limit = Math.min(n, free);
   const tasks = [], skipped = [];
@@ -282,7 +287,35 @@ export function proposeSet(model, actor, n, { max, exclusive }) {
     }
   }
   const reason = tasks.length ? null : free === 0 ? `parallel.max ${max} reached; in flight: ${inFlight.join(', ') || 'none'}` : 'no task qualifies';
-  return { max, inFlight, free, reason, tasks, skipped };
+  // With nothing proposed, every unfinished task says why it was passed over; a proposal keeps its own skipped list.
+  return { max, inFlight, free, reason, tasks, skipped: tasks.length ? skipped : passedOver(model, actor, exclusive, { capped: true }) };
+}
+
+// A refusal names its task: claim and the reason lines print it with the id first; skipped in a proposal keeps its own text.
+export const withId = (id, msg) => (msg.startsWith(`${id} `) || msg.startsWith(`${id}:`) ? msg : `${id}: ${msg}`);
+
+// Why each unfinished task (before VERIFY) was not picked, in proposal order: { id, reason }, the reason starting with the
+// id. A READY task that passed every check gets 'no free slot' when the cap is full. Runs only when nothing is picked.
+// refused maps a task to the refusal its claim plan gave in next, which the claim checks alone do not show.
+export function passedOver(model, actor, exclusive, { refused = new Map(), capped = false } = {}) {
+  const holders = pathHolders(model);
+  const check = (t) => {
+    try { claimChecks(model, t, actor, holders, exclusive); return null; } catch (e) { if (!e.refusal) throw e; return withId(t.id, e.message); }
+  };
+  const lines = [];
+  for (const { task: t } of proposalOrder(model)) {
+    const { id } = t;
+    const d = model.derived(id);
+    if (STAGE[d.stage] >= STAGE.VERIFY) continue;
+    const ready = d.gates.find((g) => g.into === 'READY');
+    let reason;
+    if (model.children.has(id)) reason = check(t);
+    else if (d.claim) reason = `${id} is claimed by ${d.claim.actor.id} since ${d.claim.at}`;
+    else if (!ready.ok) reason = `${id} is ${d.stage}, not READY: ${ready.reasons[0]}${ready.reasons.length > 1 ? `, and ${ready.reasons.length - 1} more` : ''}`;
+    else reason = check(t) ?? (refused.has(id) ? withId(id, refused.get(id)) : capped && d.stage === 'READY' ? 'no free slot' : `${id} is ${d.stage} with no active claim`);
+    lines.push({ id, reason });
+  }
+  return lines;
 }
 
 export function leaseOf(list, valid, legacy, hb, now) {

@@ -5,16 +5,17 @@ export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 export const STATUSES = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE'];
 
-// Section key -> heading and Backlog.md sentinel id. Checklists use AC/DOD markers.
+// Section key -> heading and Backlog.md sentinel id. Checklists use AC/DOD markers. `hint` is the line under the heading
+// of a new task's form; the parser never reads it.
 export const SECTIONS = {
-  description: { title: 'Description', marker: 'SECTION:DESCRIPTION' },
-  scope: { title: 'Scope', marker: 'SECTION:HB_SCOPE' },
-  excluded: { title: 'Excluded', marker: 'SECTION:HB_EXCLUDED' },
-  acceptance: { title: 'Acceptance Criteria', marker: 'AC', list: true },
-  dod: { title: 'Definition of Done', marker: 'DOD', list: true },
-  plan: { title: 'Implementation Plan', marker: 'SECTION:PLAN' },
-  questions: { title: 'Open Questions', marker: 'SECTION:HB_QUESTIONS' },
-  notes: { title: 'Implementation Notes', marker: 'SECTION:NOTES' },
+  description: { title: 'Description', marker: 'SECTION:DESCRIPTION', hint: 'Write two to four plain sentences for a person with no context: what the task achieves and why. Type the text between the marker lines below.' },
+  scope: { title: 'Scope', marker: 'SECTION:HB_SCOPE', hint: 'What the change includes, as plain statements a builder can check. Type the text between the marker lines below.' },
+  excluded: { title: 'Excluded', marker: 'SECTION:HB_EXCLUDED', hint: 'What the change must not do, so the builder does not widen it. Type the text between the marker lines below.' },
+  acceptance: { title: 'Acceptance Criteria', marker: 'AC', list: true, hint: 'Checks that can be observed, one per line as `- [ ] text`. Type the items between the marker lines below.' },
+  dod: { title: 'Definition of Done', marker: 'DOD', list: true, hint: 'Checks every change must pass before review, one per line as `- [ ] text`. Type the items between the marker lines below.' },
+  plan: { title: 'Implementation Plan', marker: 'SECTION:PLAN', hint: 'The steps to build it, numbered, with the files each step touches. Type the text between the marker lines below.' },
+  questions: { title: 'Open Questions', marker: 'SECTION:HB_QUESTIONS', hint: 'Open questions, one per line as `- [ ] text`; start one with `material:` if it blocks READY. Type the items between the marker lines below.' },
+  notes: { title: 'Implementation Notes', marker: 'SECTION:NOTES', hint: 'Decisions and their reasons, added as the work goes. Type the text between the marker lines below.' },
   summary: { title: 'Final Summary', marker: 'SECTION:FINAL_SUMMARY' },
 };
 
@@ -50,27 +51,45 @@ export function parseYaml(text) {
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (!line.trim() || line.trimStart().startsWith('#')) continue;
-    const m = line.match(/^([A-Za-z_][\w-]*):(?:\s+(.*))?$/);
-    if (!m) throw new Error(`unreadable front matter line: ${line}`);
-    const [, key, raw = ''] = m;
-    const value = raw.trim();
-    if (value === '' || value === '>-' || value === '|-' || value === '>' || value === '|') {
-      const items = [];
-      const block = [];
-      // Blank lines belong to the block while indented lines follow them.
-      const continues = (j) => j < lines.length && (/^\s+\S/.test(lines[j]) || (!lines[j].trim() && continues(j + 1)));
-      while (continues(i + 1)) {
-        const next = lines[++i];
-        if (!next.trim()) { block.push(''); continue; }
-        const item = next.match(/^\s+-\s+(.*)$/) ?? next.match(/^\s+-$/);
-        if (item && !block.length) items.push(unquote((item[1] ?? '').trim()));
-        else block.push(next.trim());
-      }
-      if (block.length) data[key] = block.join(value.startsWith('|') ? '\n' : ' ');
-      else data[key] = items.length || LIST_FIELDS.has(key) ? items : '';
-    } else if (value.startsWith('[') && value.endsWith(']')) data[key] = splitFlow(value.slice(1, -1));
-    else data[key] = unquote(value);
+    try {
+      if (!line.trim() || line.trimStart().startsWith('#')) continue;
+      const m = line.match(/^([A-Za-z_][\w-]*):(?:\s+(.*))?$/);
+      if (!m) throw new Error(`unreadable front matter line: ${line}`);
+      const [, key, raw = ''] = m;
+      const value = raw.trim();
+      if (/^>(?:[+-]\d*|\d+[+-]?)$/.test(value) && value !== '>-') throw new Error(`unsupported folded indicator: ${value}`);
+      const folded = value === '>' || value === '>-';
+      const plainContinuation = value && !/^[\[\"'|>]/.test(value) && /^\s+\S/.test(lines[i + 1] ?? '');
+      if (folded || plainContinuation) {
+        if (plainContinuation && (/^#/.test(value) || /:(?:\s|$)|\s#/.test(raw))) throw new Error(`unreadable multiline scalar: ${line}`);
+        const parts = plainContinuation ? [value] : [];
+        let indent;
+        while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]) || !lines[i + 1].trim())) {
+          const next = lines[++i];
+          const match = next.match(/^( +)(\S.*)$/);
+          if (!match || (indent !== undefined && match[1].length !== indent) || (plainContinuation ? /:(?:\s|$)|\s#/.test(match[2]) : /:$/.test(match[2])) || match[2].startsWith('#')) throw new Error(`unreadable multiline scalar: ${next}`);
+          indent ??= match[1].length;
+          parts.push(match[2].trimEnd());
+        }
+        if (!parts.length) throw new Error(`unreadable multiline scalar: ${line}`);
+        data[key] = parts.join(' ') + (value === '>' ? '\n' : '');
+      } else if (value === '' || value === '|-' || value === '|') {
+        const items = [];
+        const block = [];
+        // Blank lines belong to the block while indented lines follow them.
+        const continues = (j) => j < lines.length && (/^\s+\S/.test(lines[j]) || (!lines[j].trim() && continues(j + 1)));
+        while (continues(i + 1)) {
+          const next = lines[++i];
+          if (!next.trim()) { block.push(''); continue; }
+          const item = next.match(/^\s+-\s+(.*)$/) ?? next.match(/^\s+-$/);
+          if (value === '' && item && !block.length) items.push(unquote((item[1] ?? '').trim()));
+          else block.push(next.trim());
+        }
+        if (block.length) data[key] = block.join(value.startsWith('|') ? '\n' : ' ');
+        else data[key] = items.length || LIST_FIELDS.has(key) ? items : '';
+      } else if (value.startsWith('[') && value.endsWith(']')) data[key] = splitFlow(value.slice(1, -1));
+      else data[key] = unquote(value);
+    } catch (e) { e.line = i + 1; e.lineText = lines[i]; throw e; }
   }
   if (data.ordinal !== undefined && data.ordinal !== '') data.ordinal = Number(data.ordinal);
   return data;
@@ -79,6 +98,7 @@ export function parseYaml(text) {
 const PLAIN = /^[A-Za-z0-9_./@][\w ./@()+-]*$/;
 function scalar(v) {
   const s = String(v);
+  if (s.includes('\n') || s.includes('\r')) return JSON.stringify(s);
   if (s !== '' && PLAIN.test(s) && !/^(true|false|null|yes|no|~|\d[\d.:\- ]*)$/i.test(s) && !s.endsWith(' ')) return s;
   return `'${s.replace(/'/g, "''")}'`;
 }
@@ -102,7 +122,7 @@ const normalizeText = (s) => String(s ?? '').replace(/^﻿/, '').replace(/\r\n?/
   .split('\n').map((l) => l.replace(/[ \t]+$/, '')).join('\n').replace(/^\n+|\n+$/g, '');
 
 // A checklist line, as Acceptance Criteria, Definition of Done and Open Questions hold them.
-const CHECKLIST = /^- \[([ xX])\] (?:#\d+ )?(.*)$/;
+export const CHECKLIST = /^- \[([ xX])\] (?:#\d+ )?(.*)$/;
 
 function parseList(body) {
   return body.split('\n').map((l) => l.match(CHECKLIST)).filter(Boolean)
@@ -113,7 +133,11 @@ export function parseTask(raw) {
   const text = raw.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
   const m = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   if (!m) throw new Error('task file has no front matter');
-  const meta = parseYaml(m[1]);
+  let meta;
+  try { meta = parseYaml(m[1]); } catch (e) {
+    if (e.line) e.message += ` (line ${e.line + 1}: ${e.lineText})`;
+    throw e;
+  }
   const body = m[2];
   const sections = {};
   for (const [key, s] of Object.entries(SECTIONS)) {
@@ -127,14 +151,22 @@ export function parseTask(raw) {
   return { meta, sections, body };
 }
 
-function sectionBlock(key, value) {
+function sectionBlock(key, value, hint) {
   const s = SECTIONS[key];
   const content = s.list ? value.map((item, i) => `- [${item.checked ? 'x' : ' '}] #${i + 1} ${item.text}`).join('\n') : normalizeText(value);
-  return `## ${s.title}\n\n<!-- ${s.marker}:BEGIN -->\n${content ? `${content}\n` : ''}<!-- ${s.marker}:END -->`;
+  return `## ${s.title}\n\n${hint ? `${hint}\n\n` : ''}<!-- ${s.marker}:BEGIN -->\n${content ? `${content}\n` : ''}<!-- ${s.marker}:END -->`;
 }
 
 export function renderTask(meta, sections) {
   const blocks = Object.keys(SECTIONS).filter((k) => (SECTIONS[k].list ? sections[k]?.length : normalizeText(sections[k]))).map((k) => sectionBlock(k, sections[k]));
+  return `---\n${stringifyYaml(meta)}\n---\n\n${blocks.join('\n\n')}\n`;
+}
+
+// The bare task `new` writes: every section but Final Summary, each with its hint and marker lines. A given description
+// (even an empty one) fills the Description section and gets no hint.
+export function renderSkeleton(meta, description) {
+  const blocks = Object.entries(SECTIONS).filter(([k]) => k !== 'summary').map(([k, s]) => (
+    k === 'description' && description !== undefined ? sectionBlock(k, description) : sectionBlock(k, s.list ? [] : '', s.hint)));
   return `---\n${stringifyYaml(meta)}\n---\n\n${blocks.join('\n\n')}\n`;
 }
 
@@ -231,6 +263,33 @@ export function proposalProblems(raw) {
   return problems;
 }
 
+// The marker lines each section lacks under its own heading (any case), read as whole lines up to the next region start.
+// A marker inside a prose line does not count. Sections whose heading is absent are not listed.
+// Headings inside a complete marker span are section text.
+// A marker is missing when any heading of its section lacks it.
+export function markerGaps(raw) {
+  const lines = raw.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim());
+  const headingOf = (line) => Object.values(SECTIONS).find((s) => line.toLowerCase() === `## ${s.title.toLowerCase()}`);
+  const headings = lines.flatMap((line, i) => (line.startsWith('## ') ? [i] : []));
+  const held = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    const section = Object.values(SECTIONS).find((s) => markersOf(s)[0] === lines[i]);
+    if (!section) continue;
+    const end = lines.indexOf(markersOf(section)[1], i + 1);
+    if (end < 0) continue;
+    while (i <= end) held.add(i++);
+    i--;
+  }
+  const starts = headings.filter((i) => !held.has(i));
+  return Object.values(SECTIONS).flatMap((s) => {
+    const own = starts.filter((i) => headingOf(lines[i]) === s);
+    if (!own.length) return [];
+    const regions = own.map((at) => new Set(lines.slice(at + 1, starts.find((i) => i > at) ?? lines.length)));
+    const missing = markersOf(s).filter((m) => regions.some((r) => !r.has(m)));
+    return missing.length ? [{ title: s.title, missing }] : [];
+  });
+}
+
 export function stamp(at) {
   return new Date(at).toISOString().replace(/[-:]/g, '').replace('.', '');
 }
@@ -239,15 +298,25 @@ export function stamp(at) {
 
 const numbered = (items) => items.map((i, n) => `${n + 1}. ${i.text}`).join('\n');
 // Section key -> label in the run message, in message order.
-const RUN_BLOCKS = [['description', 'Outcome'], ['scope', 'Scope'], ['excluded', 'Excluded'], ['acceptance', 'Acceptance criteria'], ['dod', 'Definition of done'], ['plan', 'Plan']];
-const runBlocks = (sections) => RUN_BLOCKS.map(([key, label]) => ({ key, text: `${label}:\n${SECTIONS[key].list ? numbered(sections[key]) : sections[key]}` }));
+const RUN_BLOCKS = [['description', 'Outcome'], ['scope', 'Scope'], ['excluded', 'Excluded'], ['acceptance', 'Acceptance criteria'], ['dod', 'Definition of done'], ['plan', 'Plan (advisory)']];
+const runBlocks = (sections, meta = {}) => {
+  const blocks = RUN_BLOCKS.map(([key, label]) => ({ name: SECTIONS[key].title, text: `${label}:\n${SECTIONS[key].list ? numbered(sections[key]) : sections[key]}` }));
+  const paths = Array.isArray(meta.paths) && meta.paths.length ? `\n${meta.paths.map((p) => `- ${p}`).join('\n')}` : ' none';
+  const dependencies = Array.isArray(meta.dependencies) && meta.dependencies.length ? meta.dependencies.join(', ') : 'none';
+  blocks.splice(3, 0,
+    { name: 'Paths', text: `Paths (planning and ownership inventory; not an exhaustive file restriction):${paths}` },
+    { name: 'Permissions', text: `Permissions (additional authority beyond ordinary local implementation): ${typeof meta.permissions === 'string' && meta.permissions || 'none'}` },
+    { name: 'Environment', text: `Environment (where the acceptance checks run): ${typeof meta.environment === 'string' && meta.environment || 'none'}` },
+    { name: 'Dependencies', text: `Dependencies (tasks this one builds on): ${dependencies}` });
+  return blocks;
+};
 
 // The message hb run hands a workflow for a backlog task: its normative content, the batch baseline and the review range
 // (origin/<integration>...HEAD: the task's own change since its merge base with the integration branch).
-export function runMessage({ id, version, title, sections }, { batchBaseline, integration, notes } = {}) {
+export function runMessage({ id, version, title, sections, meta }, { batchBaseline, integration, notes } = {}) {
   return [`Backlog task ${id} (version ${version.slice(0, 12)}): ${title}`,
     `Batch baseline: ${batchBaseline}\nReview range: origin/${integration}...HEAD`,
-    ...runBlocks(sections).map((b) => b.text), notes ? `Coordinator notes: ${notes}` : ''].filter(Boolean).join('\n\n');
+    ...runBlocks(sections, meta).map((b) => b.text), notes ? `Coordinator notes: ${notes}` : ''].filter(Boolean).join('\n\n');
 }
 
 // The run-text budget from the ledger's hb.json, 20000 when it names none.
@@ -273,7 +342,7 @@ export function taskSize(task, hb = {}) {
   const budget = runBudget(hb);
   const integration = (task.integration ?? task.meta?.integration) || 'main';
   const chars = runMessage(task, { batchBaseline: '0'.repeat(40), integration }).length;
-  const largest = runBlocks(task.sections).map((b) => ({ section: SECTIONS[b.key].title, chars: b.text.length }))
+  const largest = runBlocks(task.sections, task.meta).map((b) => ({ section: b.name, chars: b.text.length }))
     .sort((a, b) => b.chars - a.chars).slice(0, 3);
   const criteria = task.sections.acceptance.length;
   const steps = task.sections.plan.split('\n').filter((l) => PLAN_STEP.test(l)).length;

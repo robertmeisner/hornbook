@@ -1,8 +1,7 @@
 {
-  "release": "dev-harness-0.12.38",
-  "lockFingerprint": "6f3a58200aef3b11273aabc5ac4ffb8c0ed6fe5150679fe821a2bb37d6343784",
-  "provider": "claude",
-  "model": "opus",
-  "effort": "high",
-  "modelSource": "workflow-models.yaml"
+  "release": "hornbook-0.12.106",
+  "lockFingerprint": "10800de2b47009a5759dc22a72b7583f7b512d3101d4a62765635c546bcae8a0",
+  "provider": "codex",
+  "model": "gpt-6.1-terra",
+  "effort": "high"
 }

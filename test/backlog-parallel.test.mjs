@@ -13,11 +13,11 @@ const PERSON = 'human:robert';
 const agent = (id) => ({ id, kind: 'agent', session: 'unknown' });
 const person = (id) => ({ id, kind: 'human', session: 'unknown' });
 
-// The run text every stub task has: the same for all, so the run-text size is the same too.
+// The sections every stub task has; paths also contribute to its run-text size.
 const RUN = { description: 'The outcome.', scope: 'The change.', excluded: 'Nothing else.', acceptance: [{ checked: false, text: 'It works' }], dod: [{ checked: false, text: 'Tests pass' }], plan: '1. Build it' };
 const VERSION = 'f'.repeat(64);
 // The run-text size of a stub task with this id: its title is its id.
-const sized = (id) => taskSize({ id, version: VERSION, title: id, sections: RUN }, {}).chars;
+const sized = (id, paths) => taskSize({ id, version: VERSION, title: id, sections: RUN, meta: { paths } }, {}).chars;
 
 // A model with what the claim rules and the proposal read: tasks in ordinal order and their derived stage, claim, condition
 // and gates. Each spec: { id, paths, stage = 'READY', by (claimant), paused, dep (unfinished dependency), implementer }.
@@ -73,6 +73,13 @@ describe('graded overlap', () => {
       const holders = [{ id: 'A', paths: a, by: 'claimed by codex:a' }];
       assert.throws(() => claimChecks(m, m.tasks.get('B'), agent('codex:b'), holders, ['src/a.mjs']), /B paths overlap A, claimed by codex:a/, `${a} vs ${b}`);
     }
+    // AC 1: the refusal names each blocking pair, every pair against one holder joined by '; '.
+    const pair = (paths) => {
+      const m = model([{ id: 'A', paths: ['src/shared'], stage: 'IMPLEMENTING', by: 'codex:a' }, { id: 'B', paths }]);
+      return () => claimChecks(m, m.tasks.get('B'), agent('codex:b'), [{ id: 'A', paths: ['src/shared'], by: 'claimed by codex:a' }], PARALLEL_DEFAULTS.exclusive);
+    };
+    assert.throws(pair(['src/shared/a.mjs']), { message: 'B paths overlap A, claimed by codex:a: src/shared/a.mjs (B) and src/shared (A)' });
+    assert.throws(pair(['src/shared/a.mjs', 'src/shared/b.mjs']), { message: 'B paths overlap A, claimed by codex:a: src/shared/a.mjs (B) and src/shared (A); src/shared/b.mjs (B) and src/shared (A)' });
     const paths = ['README.md', 'docs/guide.md', 'src/a.mjs'];
     const m = model([{ id: 'A', paths, stage: 'IMPLEMENTING', by: 'codex:a' }, { id: 'B', paths }]);
     assert.deepEqual(claimChecks(m, m.tasks.get('B'), agent('codex:b'), [{ id: 'A', paths, by: 'claimed by codex:a' }], PARALLEL_DEFAULTS.exclusive),
@@ -101,10 +108,10 @@ describe('the parallel proposal', () => {
   test('proposes READY tasks in proposal order within the free slots, with shared files, and skips the rest with the first failing check', () => {
     const p = proposeSet(model(AC8), null, 3, settings(4));
     assert.deepEqual([p.max, p.inFlight, p.free, p.reason], [4, ['A', 'G'], 2, null]);
-    // No task unblocks another and none has a priority, and the run texts are equal, so the id decides: B before E.
+    // No task unblocks another or has a priority; E has fewer path characters than B.
     assert.deepEqual(p.tasks, [
-      { id: 'B', title: 'B', paths: AC8[3].paths, shared: [{ path: 'docs/guide.md', with: 'A' }], unblocks: 0, priority: null, chars: sized('B') },
-      { id: 'E', title: 'E', paths: AC8[6].paths, shared: [{ path: 'README.md', with: 'B' }], unblocks: 0, priority: null, chars: sized('E') },
+      { id: 'E', title: 'E', paths: AC8[6].paths, shared: [], unblocks: 0, priority: null, chars: sized('E', AC8[6].paths) },
+      { id: 'B', title: 'B', paths: AC8[3].paths, shared: [{ path: 'docs/guide.md', with: 'A' }, { path: 'README.md', with: 'E' }], unblocks: 0, priority: null, chars: sized('B', AC8[3].paths) },
     ]);
     assert.deepEqual(ids(p.skipped), ['C', 'D', 'F']);
     assert.match(p.skipped[0].reason, /C paths overlap (A|G)/);
@@ -112,15 +119,27 @@ describe('the parallel proposal', () => {
     assert.match(p.skipped[2].reason, /paused/);
     // A task that passes every check after the proposal is full gets "no free slot"; the others keep their reasons.
     const one = proposeSet(model(AC8), null, 1, settings(4));
-    assert.deepEqual(ids(one.tasks), ['B']);
-    assert.deepEqual(one.skipped.map((s) => [s.id, s.reason === 'no free slot']), [['C', false], ['D', false], ['E', true], ['F', false]]);
+    assert.deepEqual(ids(one.tasks), ['E']);
+    assert.deepEqual(one.skipped.map((s) => [s.id, s.reason === 'no free slot']), [['C', false], ['D', false], ['F', false], ['B', true]]);
+  });
+
+  test('a claim whose lease expired keeps its paths but holds no slot', () => {
+    const m = model(AC8);
+    m.lease = (id) => (id === 'G' ? { expired: true } : null);
+    const p = proposeSet(m, null, 3, settings(2));
+    assert.deepEqual([p.inFlight, p.free], [['A'], 1]);
+    assert.deepEqual(ids(p.tasks), ['E']);
+    // G still holds src/g.mjs, so C (src/) is still refused for the overlap.
+    assert.match(p.skipped.find((s) => s.id === 'C').reason, /C paths overlap (A|G)/);
+    // With the lease alive the cap of 2 is full.
+    assert.equal(proposeSet(model(AC8), null, 3, settings(2)).free, 0);
   });
 
   test('the actor decides implementer eligibility, as for claim', () => {
     const m = model([...AC8, { id: 'I', paths: ['src/i.mjs'], implementer: 'codex:w9' }, { id: 'J', paths: ['src/j.mjs'], implementer: PERSON }, { id: 'K', paths: ['src/k.mjs'], implementer: 'pool:any' }]);
     const proposed = (actor) => ids(proposeSet(m, actor, 9, settings(9)).tasks);
-    assert.deepEqual(proposed(null), ['B', 'E', 'K']);
-    assert.deepEqual(proposed(agent('codex:w9')), ['B', 'E', 'I', 'K']);
+    assert.deepEqual(proposed(null), ['K', 'E', 'B']);
+    assert.deepEqual(proposed(agent('codex:w9')), ['I', 'K', 'E', 'B']);
     assert.deepEqual(proposed(person(PERSON)), ['J', 'K']);
   });
 
@@ -159,7 +178,7 @@ describe('the task script', () => {
     assert.deepEqual(Object.keys(p).sort(), ['free', 'inFlight', 'ledger', 'max', 'reason', 'skipped', 'tasks']);
     assert.deepEqual([p.max, p.inFlight, p.free, p.reason, ids(p.tasks)], [3, [a], 2, null, [b]]);
     assert.deepEqual(p.tasks[0].shared, ['src/a.mjs', 'docs/guide.md', 'README.md'].map((f) => ({ path: f, with: a })));
-    assert.deepEqual(p.skipped, [{ id: pkg, reason: `${pkg} paths overlap ${a}, claimed by codex:w1` }]);
+    assert.deepEqual(p.skipped, [{ id: pkg, reason: `${pkg} paths overlap ${a}, claimed by codex:w1: package.json (${pkg}) and package.json (${a})` }]);
     // The line gives why the task is proposed: its unblocks count, its priority (none here) and its run-text size in k.
     const k = (p.tasks[0].chars / 1000).toFixed(1);
     assert.equal(task(project, ['next', '--parallel', '1']), `${b} B (unblocks 0, no priority, ${k}k) (shares src/a.mjs with ${a}, docs/guide.md with ${a}, README.md with ${a})\nclaim each task under its own --as name: hb task claim <id> --as <host>:<name>\n`);

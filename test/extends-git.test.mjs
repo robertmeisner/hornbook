@@ -398,3 +398,11 @@ test('extends cycles name their links, without a stack overflow, and leave the l
   await assert.rejects(lockProject(dir), { message: `harness.json: extends cycle: ${ref(aBare)} -> ${ref(bBare)} -> ${ref(aBare)}` });
   assert.equal(fs.existsSync(path.join(dir, LOCK)), false);
 });
+
+test('locked upgrade refuses an unpinned git base without resolving it', async () => {
+  const dir = project(ref(base));
+  const manifest = fs.readFileSync(path.join(dir, 'harness.json'));
+  await assert.rejects(upgrade(dir, { locked: true }), /missing locked base/);
+  assert.deepEqual(fs.readFileSync(path.join(dir, 'harness.json')), manifest);
+  assert.equal(fs.existsSync(path.join(dir, LOCK)), false);
+});

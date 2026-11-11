@@ -1,5 +1,6 @@
 // DH-155: the test runs going under the test root, counted by the wrapper that npm test runs (test/run-suite.mjs).
 import assert from 'node:assert/strict';
+import { DEAD_PID } from './dead-pid.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,7 +17,11 @@ const cores = os.availableParallelism();
 // This test process: alive for the whole file, so it stands for another live test run.
 const LIVE = process.pid;
 // The pid of a process that has exited; spawnSync returns once its process is gone.
-const deadPid = () => spawnSync(process.execPath, ['-e', ''], { encoding: 'utf8', windowsHide: true }).pid;
+// DH-169: a dead entry never uses a just-freed pid, which another program can take within seconds. Odd numbers counting
+// down from DEAD_PID are never a live pid (Windows pids are multiples of 4; Linux pids stay below pid_max), so the
+// operating system answers ESRCH for each in every process.
+let deadPids = 0;
+const deadPid = () => DEAD_PID - 2 * deadPids++;
 const tmp = (name) => fs.mkdtempSync(path.join(TEST_TMP, name));
 // One wrapper run's test root; its registry is <root>/running-suites, and no other run uses that root.
 const rootFor = (name) => tmp(`${name}-`);
@@ -110,6 +115,16 @@ function whenTrue(folder, cond, proc) {
     proc.once('exit', () => { watcher.close(); reject(new Error('the process exited before its condition held')); });
     check();
   });
+}
+
+// Resolves once pid is no longer a process, as runningSuites counts it; the limit only turns a missing event into a failure.
+async function gone(pid, ms = 30000) {
+  const end = performance.now() + ms;
+  for (;;) {
+    try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return; }
+    if (performance.now() > end) throw new Error();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 // Starts a COUNTER on dir. `ready` resolves once it has listed the folder; `done` resolves with its status and stdout.
@@ -217,8 +232,9 @@ test('a killed wrapper leaves its test process counting until that process ends;
   const closed = new Promise((resolve) => wrapper.once('close', resolve));
   try {
     // The marker shows the test process runs; the entry shows the wrapper has handed over. The wrapper may be descheduled
-    // after spawn, so the test process can run before the entry exists: wait for both, not for the marker alone.
-    await whenTrue(root, () => fs.existsSync(started) && fs.existsSync(dir) && names(dir).some((n) => n !== String(wrapper.pid)), wrapper);
+    // after spawn, so the test process can run before the entry exists: wait for both, not for the marker alone. The
+    // handover writes the test process's entry before it removes the wrapper's own, so wait until that one is gone too.
+    await whenTrue(root, () => fs.existsSync(started) && fs.existsSync(dir) && names(dir).length === 1 && names(dir)[0] !== String(wrapper.pid), wrapper);
     const [entry] = names(dir).filter((n) => n !== String(wrapper.pid));
     assert.ok(entry, 'the test process has an entry while it runs');
     wrapper.kill();
@@ -231,6 +247,8 @@ test('a killed wrapper leaves its test process counting until that process ends;
     fs.writeFileSync(release, '');
   }
   await closed;
+  // The output closes as the test process exits, a moment before the system has removed it: wait for that event.
+  await gone(Number(names(dir)[0]));
   assert.equal(runningSuites(dir), 0);
   assert.deepEqual(names(dir), []);
 });

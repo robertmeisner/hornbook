@@ -8,6 +8,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { lockProject } from '../src/build.mjs';
 import { checkShippedPins, loadManifest, validate } from '../src/manifest.mjs';
 import { resolveComponent } from '../src/resolve.mjs';
+import { upgrade } from '../src/upgrade.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -51,6 +52,66 @@ function releaseSums(digest) {
   globalThis.fetch = async () => ({ ok: true, text: async () => `${digest}  tool.tar.gz\n` });
 }
 
+// Checksum retries wait on timers; this clock replaces setTimeout and clearTimeout with a queue the test fires in
+// order, so a retry, a backoff and a 5-second attempt timeout never make the test wait. The durations fired are
+// exactly the ones the code asked for.
+function fakeClock() {
+  const real = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+  const timers = [];
+  globalThis.setTimeout = (callback, ms) => {
+    const timer = { callback, ms, fired: false, cleared: false };
+    timers.push(timer);
+    return timer;
+  };
+  globalThis.clearTimeout = (timer) => { if (timer) timer.cleared = true; };
+  return {
+    timers,
+    fired: () => timers.filter((t) => t.fired).map((t) => t.ms),
+    restore() { globalThis.setTimeout = real.setTimeout; globalThis.clearTimeout = real.clearTimeout; },
+    // Runs work to its end, firing each pending timer while the code awaits it.
+    async run(work) {
+      const state = { done: false };
+      Promise.resolve().then(work).then((result) => { state.result = result; state.done = true; }, (error) => { state.error = error; state.done = true; });
+      while (!state.done) {
+        await new Promise((resolve) => setImmediate(resolve));
+        if (state.done) break;
+        const next = timers.find((t) => !t.fired && !t.cleared);
+        if (next) { next.fired = true; next.callback(); }
+      }
+      if (state.error) throw state.error;
+      return state.result;
+    },
+  };
+}
+
+// A stand-in for the release download service. A step is an HTTP status, an error thrown as a network failure,
+// 'body-error' for a response whose body fails to read, 'stall' for a request that never answers, or 'stall-body'
+// for a response whose body never arrives. Every status response carries Retry-After: 5.
+function checksumService(steps) {
+  const calls = [];
+  const aborted = () => new DOMException('This operation was aborted', 'AbortError');
+  globalThis.fetch = (url, { signal } = {}) => {
+    const step = steps[Math.min(calls.length, steps.length - 1)];
+    calls.push(url);
+    if (step instanceof Error) return Promise.reject(step);
+    if (step === 'stall') return new Promise((_, reject) => signal.addEventListener('abort', () => reject(aborted())));
+    if (step === 'stall-body' || step === 'body-error') return Promise.resolve({
+      ok: true,
+      status: 200,
+      text: () => (step === 'stall-body'
+        ? new Promise((_, reject) => signal.addEventListener('abort', () => reject(aborted())))
+        : Promise.reject(new TypeError('terminated'))),
+    });
+    return Promise.resolve({
+      ok: step >= 200 && step < 300,
+      status: step,
+      headers: { get: (name) => (name.toLowerCase() === 'retry-after' ? '5' : null) },
+      text: async () => `${'a'.repeat(64)}  tool.tar.gz\n`,
+    });
+  };
+  return calls;
+}
+
 const gitUp = (url, source) => ({ kind: 'skills', source: { type: 'git', url, path: 'skills', ...source } });
 const tool = (url, constraint) => ({ kind: 'tool', source: { type: 'github-release', url, constraint }, assets: { 'linux-x64': 'tool.tar.gz' } });
 
@@ -74,7 +135,8 @@ const bytes = (dir) => ['harness.json', 'harness.lock.json'].map((f) => (fs.exis
 // A copy of the builder, so a test can edit its shipped profile without touching this checkout.
 function builderCopy(name, edit = () => {}) {
   const dir = path.join(tmp, 'builders', name);
-  for (const f of ['bin', 'src', 'profiles', 'components', 'model-sets', 'package.json']) {
+  // The built-in hb-guide skill reads these two documents from the builder root, so a build of the copy needs them.
+  for (const f of ['bin', 'src', 'profiles', 'components', 'model-sets', 'package.json', 'docs/agent-guide.md', 'docs/guide.md']) {
     fs.cpSync(path.join(repoRoot, f), path.join(dir, f), { recursive: true });
   }
   const file = path.join(dir, 'profiles/default/harness.json');
@@ -193,6 +255,92 @@ test('a moved tag is refused on refresh and leaves the lock bytes alone; a chang
     await assert.rejects(lockProject(sumDir, { refresh: true }), (err) => err.message.includes(`tool 1.0.0: tool.tar.gz sha256 is ${'b'.repeat(64)} in the release and ${'a'.repeat(64)} in the lock`));
     assert.equal(fs.readFileSync(path.join(sumDir, 'harness.lock.json'), 'utf8'), toolBytes);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+const transient = [408, 429, 500, 502, 503, 504];
+
+test('checksum downloads retry transient statuses, network and body-read failures and timeouts, then use the retried checksums', async () => {
+  const upstream = fork('retry-transient');
+  releaseSums('a'.repeat(64));
+  try {
+    const locked = await resolveComponent('tool', tool(upstream, '1.0.0'));
+    const cases = [
+      ...transient.map((status) => [`HTTP ${status}`, [status, 200], [200]]),
+      ['a network failure', [new TypeError('fetch failed'), 200], [200]],
+      ['a body-read failure', ['body-error', 200], [200]],
+      ['a stalled request', ['stall', 200], [5000, 200]],
+      ['a stalled body', ['stall-body', 200], [5000, 200]],
+    ];
+    for (const [label, steps, delays] of cases) {
+      const calls = checksumService(steps);
+      const clock = fakeClock();
+      try {
+        const refreshed = await clock.run(() => resolveComponent('tool', tool(upstream, '1.0.0'), locked, true));
+        assert.deepEqual(refreshed, locked, label);
+        // The success after the retry is used, so a 504 followed by a release resolves that release.
+        assert.equal(refreshed.assets['linux-x64'].sha256, 'a'.repeat(64), label);
+        assert.equal(calls.length, 2, label);
+        assert.deepEqual(clock.fired(), delays, label);
+      } finally { clock.restore(); }
+    }
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('checksum retries stop after three attempts, wait 200 ms and then 400 ms, ignore Retry-After and name the component', async () => {
+  const upstream = fork('retry-exhausted');
+  const calls = checksumService([503]);
+  const clock = fakeClock();
+  try {
+    await assert.rejects(
+      clock.run(() => resolveComponent('tool', tool(upstream, '1.0.0'))),
+      (err) => err.message.includes(`tool: ${upstream}/releases/download/v1.0.0/checksums.txt: checksum download failed after 3 attempts: HTTP 503`),
+    );
+    assert.equal(calls.length, 3);
+    assert.deepEqual(clock.fired(), [200, 400]);
+    // One 5-second abort per attempt, each cleared when its attempt ends.
+    assert.equal(clock.timers.filter((t) => t.ms === 5000).length, 3);
+    assert.ok(clock.timers.filter((t) => t.ms === 5000).every((t) => t.cleared));
+  } finally { clock.restore(); globalThis.fetch = originalFetch; }
+});
+
+test('a non-transient checksum HTTP error fails at once and names the component', async () => {
+  const upstream = fork('retry-permanent');
+  try {
+    for (const status of [400, 403, 404]) {
+      const calls = checksumService([status, 200]);
+      const clock = fakeClock();
+      try {
+        await assert.rejects(
+          clock.run(() => resolveComponent('tool', tool(upstream, '1.0.0'))),
+          (err) => err.message.includes(`tool: ${upstream}/releases/download/v1.0.0/checksums.txt: HTTP ${status}`),
+        );
+        assert.equal(calls.length, 1, `HTTP ${status}`);
+        assert.deepEqual(clock.fired(), [], `HTTP ${status}`);
+      } finally { clock.restore(); }
+    }
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('an exhausted checksum retry fails the upgrade and leaves the manifest, lock and active release unchanged', async () => {
+  const upstream = fork('retry-upgrade');
+  const dir = project('retry-upgrade', { tool: tool(upstream, '1.0.0') });
+  releaseSums('a'.repeat(64));
+  await lockProject(dir);
+  fs.mkdirSync(path.join(dir, '.harness'), { recursive: true });
+  const activeFile = path.join(dir, '.harness/active.json');
+  writeJson(activeFile, { release: 'fixture-0.9.0', content: 'f'.repeat(64) });
+  const before = [...bytes(dir), fs.readFileSync(activeFile, 'utf8')];
+  const calls = checksumService([504]);
+  const clock = fakeClock();
+  try {
+    await assert.rejects(
+      clock.run(() => upgrade(dir, { bump: 'patch', validate: () => ({ ok: true, results: [] }) })),
+      (err) => err.message.includes('tool:') && err.message.includes('checksum download failed after 3 attempts: HTTP 504'),
+    );
+    assert.equal(calls.length, 3);
+    assert.deepEqual(clock.fired(), [200, 400]);
+  } finally { clock.restore(); globalThis.fetch = originalFetch; }
+  assert.deepEqual([...bytes(dir), fs.readFileSync(activeFile, 'utf8')], before);
 });
 
 test('an intentional pin change resolves the new release and writes the lock; a range made exact checks the locked release', async () => {
@@ -329,6 +477,9 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
   assert.match(guide, /refuses a moved release/);
   assert.match(guide, /still moves within that range/);
   assert.match(guide, /first 12 characters/);
+  assert.match(guide, /checksum file even when its pin has not changed/);
+  assert.match(guide, /at most three attempts in total, after 200 ms and then 400 ms/);
+  assert.match(guide, /A sustained outage still blocks a full refresh/);
   const order = ['^1\\. \\*\\*Change the pin\\.\\*\\*', '^2\\. \\*\\*Read the new release\'s notes\\*\\*', '^3\\. \\*\\*Check and activate\\.\\*\\*', '^4\\. \\*\\*Run the project\'s checks\\*\\*'];
   let at = 0;
   for (const line of order) {
@@ -351,7 +502,60 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
   assert.match(readme, /docs\/guide\.md#keeping-the-harness-up-to-date/);
   assert.match(readme, /a moved release is refused/);
   assert.match(readme, /a range in your own `harness\.json` still moves within that range/);
+  assert.match(readme, /checksum file on every refresh, even when its pin is unchanged/);
+  assert.match(readme, /at most three attempts in total, after 200 ms and then 400 ms/);
+  assert.match(readme, /A sustained outage still blocks a full refresh/);
   const agents = doc('AGENTS.md');
   assert.match(agents, /goes through a task, tracked by DH-151/);
   assert.match(agents, /an exact pin whose release has moved is refused rather than taken/);
+});
+
+test('locked upgrade reuses a cached pin and refuses missing or changed pins and component arguments', async () => {
+  const { upgrade } = await import('../src/upgrade.mjs');
+  const upstream = fork('locked');
+  const policy = path.join(tmp, 'locked-policy');
+  fs.cpSync(path.join(repoRoot, 'components/policy'), policy, { recursive: true });
+  const dir = project('locked', { up: gitUp(upstream, { constraint: '1.0.0' }), archon: { ...tool(upstream, '1.0.0'), bin: { 'linux-x64': 'archon' } }, policy: { kind: 'policy', source: { type: 'local', path: policy } } });
+  releaseSums('a'.repeat(64));
+  await lockProject(dir);
+  writeFile(path.join(process.env.HB_HOME, '.dev-harness/tools/archon/1.0.0/archon'), 'cached fixture');
+  const original = bytes(dir);
+  await assert.rejects(upgrade(dir, { locked: true, only: ['up'] }), /cannot be combined/);
+  const cli = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'upgrade', 'up', '--locked', '--project', dir], { encoding: 'utf8', windowsHide: true });
+  assert.notEqual(cli.status, 0);
+  assert.match(cli.stderr, /cannot be combined/);
+  editHarness(dir, (m) => { m.components.up.source.constraint = '1.1.0'; });
+  const changed = bytes(dir);
+  await assert.rejects(upgrade(dir, { locked: true }), /stale external lock/);
+  assert.deepEqual(bytes(dir), changed);
+  fs.writeFileSync(path.join(dir, 'harness.json'), original[0]);
+  fs.rmSync(path.join(dir, 'harness.lock.json'));
+  await assert.rejects(upgrade(dir, { locked: true }), /missing or stale external lock/);
+  assert.equal(fs.existsSync(path.join(dir, 'harness.lock.json')), false);
+  fs.writeFileSync(path.join(dir, 'harness.lock.json'), original[1]);
+  sh(upstream, 'tag', '-f', 'v1.0.0', 'v1.1.0');
+  const result = await upgrade(dir, { locked: true, bump: 'patch' });
+  assert.equal(result.activated, true);
+  assert.equal(lockOf(dir).up.version, '1.0.0');
+  fs.rmSync(upstream, { recursive: true, force: true });
+  fs.appendFileSync(path.join(policy, 'policy.md'), '\nA local change.\n');
+  const beforeFailure = bytes(dir);
+  const failed = await upgrade(dir, { locked: true, bump: 'patch', validate: () => ({ ok: false, results: [{ ok: false }] }) });
+  assert.equal(failed.activated, false);
+  assert.deepEqual(bytes(dir), beforeFailure);
+  const released = await upgrade(dir, { locked: true, bump: 'patch' });
+  assert.equal(released.activated, true);
+  assert.notEqual(released.release, result.release);
+});
+
+test('locked resolution reuses tool checksums and refuses changed asset names', async () => {
+  const upstream = fork('locked-tool');
+  const dir = project('locked-tool', { tool: tool(upstream, '1.0.0') });
+  releaseSums('a'.repeat(64));
+  await lockProject(dir, { refresh: true });
+  globalThis.fetch = () => { throw new Error('unexpected checksum fetch'); };
+  sh(upstream, 'tag', '-f', 'v1.0.0', 'v1.1.0');
+  await lockProject(dir, { locked: true });
+  editHarness(dir, (m) => { m.components.tool.assets['linux-x64'] = 'changed.tar.gz'; });
+  await assert.rejects(lockProject(dir, { locked: true }), /stale external lock/);
 });

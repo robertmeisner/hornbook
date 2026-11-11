@@ -1,0 +1,119 @@
+// A stand-in Archon for harness-integrate tests, loaded with --require into a copied node binary under tools/archon/.
+// It keeps its runs in $FAKE_ARCHON_STATE/db.json. `workflow run` cuts a real worktree from --from, runs the real
+// gate.mjs merge and candidate commands in it, then applies the mode in $FAKE_ARCHON_STATE/mode.json:
+// merge (default), ff, noop, extra, tree, dirty, gate-fail, forged-checks, message, none, two, quiet.
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const STATE = process.env.FAKE_ARCHON_STATE;
+const GATE = path.resolve(__dirname, '../../../components/workflows/.shared/gate.mjs');
+const at = (f) => path.join(STATE, f);
+const readState = (f, d) => { try { return JSON.parse(fs.readFileSync(at(f), 'utf8')); } catch { return d; } };
+const out = (o) => fs.writeSync(1, JSON.stringify(o));
+const env = { ...process.env };
+delete env.NODE_OPTIONS;
+const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8', env, windowsHide: true });
+const node = (cwd, ...a) => spawnSync(process.execPath, [GATE, ...a], { cwd, encoding: 'utf8', env, windowsHide: true });
+
+const args = process.argv.slice(2);
+fs.appendFileSync(at('argv.jsonl'), `${JSON.stringify(args)}\n`);
+const db = readState('db.json', { n: 0, runs: [], details: {} });
+const [sub, ...rest] = args;
+let announcement;
+
+if (path.basename(process.argv[1] ?? '') === 'project' && sub === 'list') out({ projects: [] });
+else if (sub === 'runs') out({ runs: db.runs, total: db.runs.length });
+else if (sub === 'status') out({ runs: [] });
+else if (sub === 'get') out(db.details[rest[0]] ?? {});
+else if (sub === 'run') {
+  const name = rest[0];
+  const flag = (f) => rest[rest.indexOf(f) + 1];
+  const message = rest[rest.length - 1];
+  const mode = readState('mode.json', 'merge');
+  const project = process.cwd();
+  const journals = path.join(project, '.harness/integration');
+  const seen = (fs.existsSync(journals) ? fs.readdirSync(journals) : []).filter((f) => /^[\w-]+\.json$/.test(f))
+    .some((f) => { try { return JSON.parse(fs.readFileSync(path.join(journals, f), 'utf8')).message === message; } catch { return false; } });
+  fs.appendFileSync(at('seen.jsonl'), `${JSON.stringify({ journalSeen: seen, branch: flag('--branch'), base: flag('--base'), from: flag('--from') })}\n`);
+  const make = () => {
+    db.n += 1;
+    const id = `00000000-0000-4000-8000-${String(db.n).padStart(12, '0')}`;
+    const wt = at(`wt-${db.n}`);
+    const added = git(project, 'worktree', 'add', '-q', '-b', name === 'harness-task' ? flag('--branch') : `${flag('--branch')}-${db.n}`, wt, name === 'harness-task' ? `origin/${flag('--base')}` : flag('--from'));
+    if (added.status !== 0) throw Error(JSON.stringify({ args, error: added.stderr }));
+    const [, target, reviewed] = message.match(/target=(\w+) reviewed=(\w+)/) ?? [];
+    if (name === 'harness-task') {
+      const baseline = git(wt, 'rev-parse', 'HEAD').stdout.trim();
+      fs.mkdirSync(path.join(wt, 'docs'), { recursive: true });
+      fs.writeFileSync(path.join(wt, 'docs/change.md'), 'small change\n');
+      git(wt, 'add', 'docs/change.md');
+      git(wt, 'commit', '-qm', 'small change');
+      const head = git(wt, 'rev-parse', 'HEAD').stdout.trim();
+      const tree = git(wt, 'rev-parse', 'HEAD^{tree}').stdout.trim();
+      const art = at(`arch/artifacts/runs/${id}`);
+      fs.mkdirSync(path.join(art, 'reviews'), { recursive: true });
+      const active = JSON.parse(fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8'));
+      fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: id, workflow: name, branch: flag('--branch'), task: message, release: active.release, lockFingerprint: active.lockFingerprint, builder: active.builder, baseline }));
+      const context = message.match(/Task context: source "([^"]+)"/);
+      if (context) fs.copyFileSync(context[1], path.join(art, 'task-context.json'));
+      fs.writeFileSync(path.join(art, 'reviews/1.json'), JSON.stringify({ n: 1, head, tree, verdict: 'approve', findings: [] }));
+      const check = spawnSync(process.execPath, [path.join(project, '.harness/releases/test/check.cjs')], { cwd: wt, env, windowsHide: true });
+      fs.writeFileSync(path.join(art, 'checks.json'), JSON.stringify([{ name: 'test', exitCode: check.status }]));
+      const events = ['node_started', 'node_completed'].map(event_type => ({ workflow_run_id: id, event_type, step_name: 'review-r1', data: { attempt: { id: 'attempt-1' }, ...(event_type === 'node_completed' && { node_output: JSON.stringify({ verdict: 'approve', findings: [] }) }) } }));
+      const status = check.status === 0 ? 'completed' : 'failed';
+      const nodes = ['provenance', 'implement', 'verify', 'review-r1', 'final-gate'].map(nodeId => ({ nodeId, state: nodeId === 'verify' || nodeId === 'final-gate' ? status : 'completed', ...(nodeId === 'implement' && { sessionIds: ['implementation'] }), ...(nodeId === 'review-r1' && { sessionIds: ['review'], outputPreview: '{\"verdict\":\"approve\"}', execution: { attempt: { id: 'attempt-1' }, binding: { sessionOrigin: 'fresh' } } }) }));
+      db.runs.push({ id, workflow_name: name, status, user_message: message });
+      db.details[id] = { id, workflow_name: name, status, user_message: message, working_path: wt, checkout_baseline: { commit: baseline }, transcript_path: `${STATE.replaceAll('\\', '/')}/arch/logs/${id}.jsonl`, nodes, events };
+      return id;
+    }
+    const art = at(`arch/artifacts/runs/${id}`);
+    fs.mkdirSync(art, { recursive: true });
+    // The run records the activation at its baseline, as the real provenance gate copies it from the release record.
+    const active = (() => { try { return JSON.parse(fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8')); } catch { return {}; } })();
+    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: id, workflow: name, task: message, release: active.release ?? 'test', lockFingerprint: active.lockFingerprint, builder: active.builder, baseline: target }));
+    const states = { provenance: 'completed' };
+    const forged = ['ff', 'noop', 'extra', 'tree', 'dirty'].includes(mode);
+    if (mode === 'ff') git(wt, 'merge', '-q', '--ff-only', reviewed);
+    if (!forged || ['extra', 'tree', 'dirty'].includes(mode)) states.merge = node(wt, 'integrate-merge', message).status === 0 ? 'completed' : 'failed';
+    else states.merge = 'completed';
+    if (mode === 'extra') {
+      fs.writeFileSync(path.join(wt, 'extra.txt'), 'extra\n');
+      git(wt, 'add', 'extra.txt');
+      git(wt, '-c', 'user.name=x', '-c', 'user.email=x@x', 'commit', '-qm', 'extra');
+    }
+    if (mode === 'tree') {
+      fs.writeFileSync(path.join(wt, 'extra.txt'), 'extra\n');
+      git(wt, 'add', 'extra.txt');
+      git(wt, '-c', 'user.name=x', '-c', 'user.email=x@x', 'commit', '-q', '--amend', '--no-edit');
+    }
+    if (mode === 'dirty') fs.writeFileSync(path.join(wt, 'untracked.txt'), 'dirty\n');
+    if (mode === 'forged-checks') fs.writeFileSync(path.join(art, 'checks.json'), JSON.stringify([{ name: 'test', command: 'x', exitCode: 0 }]));
+    if (states.merge === 'completed') {
+      states.candidate = forged || node(wt, 'integrate-candidate', message).status === 0 ? 'completed' : 'failed';
+      if (mode === 'gate-fail') states.candidate = 'failed';
+      if (states.candidate === 'completed') states['final-gate'] = 'completed';
+    }
+    const status = states['final-gate'] === 'completed' ? 'completed' : 'failed';
+    const userMessage = mode === 'message' ? `${message} x` : message;
+    db.runs.push({ id, workflow_name: name, status, user_message: userMessage });
+    db.details[id] = {
+      id, workflow_name: name, status, user_message: userMessage, working_path: wt, checkout_baseline: { commit: target },
+      transcript_path: `${STATE.replaceAll('\\', '/')}/arch/logs/${id}.jsonl`,
+      nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state })),
+    };
+    return id;
+  };
+  if (mode !== 'none') {
+    const id = make();
+    if (mode === 'two') make();
+    else if (mode !== 'quiet') announcement = `log: ${STATE}/arch/logs/${id}.jsonl\n`;
+  }
+}
+if (sub === 'run') {
+  const tmp = at(`db-${process.pid}.tmp`);
+  fs.writeFileSync(tmp, JSON.stringify(db));
+  fs.renameSync(tmp, at('db.json'));
+  if (announcement) process.stdout.write(announcement);
+}
+process.exit(0);

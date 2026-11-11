@@ -58,6 +58,7 @@ Confirmed by Robert on 2026-11-03. Backlog management comes first because the re
   - Grooming: report tasks that are missing READY items, stale, blocked, unordered, too large or overlapping, and propose splits. Grooming may draft; only the PO publishes READY.
   - A `harness-groom` Archon workflow: draft refinement, fresh-context Grill reviewers, synthesis, PO decision gate.
   - `harness-task` takes a task id, reads its acceptance criteria and writes its run, review and verdict receipts back to the task, bound to commits.
+  - Acceptance on the task page (DH-168, 2026-11-07): every write sets each touched task's ticks and Final Summary `hb-acceptance` record from its receipts, in the same commit as its status line. Ticks and the record appear only for a DONE task whose owner decision (by the owner or a delegate) binds its last verify receipt and its current version; reject, scope change, a new version and a reopened child or parent clear them. The record holds the accepting actor and delegation, the decision's channel, scope and residuals, the version, the verify receipt with each check, and the reviews before it. `hb task save` notes when it changed a tick or the record; `hb task backfill-acceptance` applies the rule to every task in one commit and reports the changed and the unbound DONE ids. Documented in [docs/guide.md](guide.md#a-task-from-idea-to-done) and the README.
   - The same commands and skill text on Claude Code and Codex.
 - **Excluded (draft):** hosted trackers such as GitHub Issues or Linear in the first version; only the adapter boundary for them.
 
@@ -145,3 +146,5 @@ Batch C's run `8b2d769c` was blocked on one narrow new issue, which the coordina
 **Integration.** Commit `18ac42f` on `main`, pushed to the local bare remote only. Harness 0.10.1 active, built from builder 0.7.1 at `13d5c47`. Selftest under it: `4902382d` passed, `c0d3b914` and `29153ff8` blocked as intended.
 
 **Acceptance, 2026-11-03, DH-1.** Robert (acceptance owner) accepted builder 0.7.1 with active harness 0.10.1 as is, including the accepted limits in R4, R5 and `docs/evidence.md`. Open user-side steps, not part of DH-1: `claude auth login` for Archon's Claude provider, the Claude Code workspace trust dialog, Codex project trust and `/hooks` review.
+
+Refresh browser documents with `hb task docs refresh --as <actor>`.

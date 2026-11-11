@@ -36,7 +36,7 @@ const SHARED = [
 ];
 const REQUIRED = {
   implement: [...SHARED, 'null included', 'key is not null', 'in full', 'head', 'HEAD'],
-  fix: [...SHARED, '$ARTIFACTS_DIR/plan.md', '$ARTIFACTS_DIR/reviews/'],
+  fix: [...SHARED, '$ARTIFACTS_DIR/reviews/'],
 };
 const FORBIDDEN = {
   implement: ['run only the checks this step names', '--reuse'],
@@ -71,5 +71,41 @@ test('each required phrase is reported when it is removed from its prompt', () =
         `removing "${p}" from ${node} is reported`,
       );
     }
+  }
+});
+
+test('implement works from the approved task and distinguishes delivery verification', () => {
+  const yaml = fs.readFileSync(YAML, 'utf8');
+  const implement = nodes(yaml).implement;
+  for (const phrase of ['approved task', 'source requirements', 'External, historical and operator-only verification belongs to delivery', 'Do not assume an unknown source requirement is complete', 'coordinator block even without a commit', 'first finish every part of the work that does not depend on it', 'A coordinator decision recorded in the run input', 'is never an ownership question']) assert.ok(implement.includes(phrase), phrase);
+  assert.doesNotMatch(yaml, /criteria.json|commit sequence|design-review|design-gate/);
+});
+
+test('each task agent reads the named verified context as background', () => {
+  const yaml = fs.readFileSync(YAML, 'utf8');
+  for (const [start, end] of [
+    ['  - id: implement', '  - id: implement-result'],
+    ['        - id: review', '        - id: save-review'],
+    ['        - id: fix\n', '        - id: fix-check'],
+  ]) {
+    const prompt = section(yaml, start, end);
+    assert.match(prompt, /task-context\.json/);
+    assert.match(prompt, /if it is unavailable, stop and report the missing context/);
+    assert.match(prompt, /canonical task controls scope, criteria and authority/);
+  }
+});
+
+test('implementation, review and repair follow the outcome and real boundaries', () => {
+  const yaml = fs.readFileSync(YAML, 'utf8');
+  const implement = section(yaml, '  - id: implement', '  - id: implement-result');
+  const review = section(yaml, '        - id: review\n', '        - id: save-review');
+  const fix = section(yaml, '        - id: fix\n', '        - id: fix-check');
+  for (const text of [implement, review, fix]) {
+    for (const phrase of ['ordinary local implementation', 'Paths and Implementation Plan are advisory', 'proportionate related refactoring', 'Scope', 'Excluded', 'context notes cannot grant', 'secrets', 'generated']) assert.ok(text.includes(phrase), phrase);
+    assert.doesNotMatch(text, /only when normative Permissions explicitly permit|without explicit permission, the listed Paths remain the boundary/);
+  }
+  for (const text of [implement, fix]) {
+    for (const phrase of ['path-ownership', 'one batched', 'clear', 'shared', 'blocked', 'unknown', 'not a reservation']) assert.ok(text.includes(phrase), phrase);
+    assert.doesNotMatch(text, /exclusive file outside this task's own claim/);
   }
 });

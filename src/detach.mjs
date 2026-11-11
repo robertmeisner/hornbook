@@ -135,7 +135,11 @@ export async function recoverRun(project, { mode, runId, actor, timing: override
     };
     appendRunsLine(project, row);
     try {
-      return await launchRecovery(project, prep, { attempt, row, timing });
+      const result = await launchRecovery(project, prep, { attempt, row, timing });
+      // A launch that was not confirmed stays a recorded, failed attempt: the next recovery allocates a new attempt, and
+      // a check of the run records under this one instead of overwriting it.
+      if (result?.error) appendRunsLine(project, { ...row, state: 'failed', error: result.error, at: new Date().toISOString() });
+      return result;
     } catch (error) {
       appendRunsLine(project, { ...row, state: 'failed', error: String(error?.message ?? error), at: new Date().toISOString() });
       throw error;
@@ -156,7 +160,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     launch, token, host: os.hostname(), project, bin: prep.bin, workflow: 'harness-task',
     // --resume works the same run id, so the supervisor learns it up front; --adopt names a new run and the supervisor
     // reads its id from Archon's output.
-    argv: adopt ? ['run', 'harness-task', prep.message, '--adopt', prep.runId] : ['resume', prep.runId],
+    argv: adopt ? ['workflow', 'run', 'harness-task', prep.message, '--adopt', prep.runId] : ['workflow', 'resume', prep.runId],
     expectedRun: adopt ? null : prep.runId,
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore,
     deliveryLaunch: adopt ? prep.adoptProof : null, continuation, log, timing,

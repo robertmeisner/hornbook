@@ -1,0 +1,345 @@
+// DH-123: hb run --resume and --adopt continue an eligible stopped harness-task run on the run and worktree it already
+// has, keep the original release, claim and provenance authoritative, and record the continuing actor under a durable
+// attempt. The stand-in Archon resumes the same run or adopts a new one on the old worktree; the tests also show every
+// refusal landing before anything is written or started, the worktree and its uncommitted files staying put, a recorded
+// failure followed by a successful attempt, and a check racing a recovery through the run's record lock.
+import { after, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { TEST_TMP } from './temp-root.mjs';
+import { checkRun, journalLines, lastAttemptOf } from '../src/archon.mjs';
+import { recoverRun } from '../src/detach.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { importHost } from '../src/host.mjs';
+import { endRecordedPid } from './started-pid.mjs';
+import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
+import { standInAdoptedId, standInSource } from './archon-stand-in.mjs';
+import { git, makeReady, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const UUID = 'abcdef01-2345-4789-abcd-ef0123456789';
+const ADOPTED = standInAdoptedId(UUID);
+const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-resume-'));
+const home = path.join(root, 'home');
+const STATE = path.join(root, 'state');
+const PIPE = process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(root)}-${process.pid}` : path.join(root, 'ipc');
+const HELPER = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).href;
+const HELLO_GRANDCHILD = '';
+const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
+const plat = `${process.platform}-${process.arch}`;
+
+// A real project with DH-1 claimed by codex:w1, its task branch on origin, and an active test release pinned to the
+// copied node the stand-in loads. Recovery reads this release, claim and task version, so they are the real ones.
+const { project: p } = setup(1);
+makeReady(p, 'DH-1');
+task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+const show = task(p, ['show', 'DH-1', '--json']);
+const claimed = task(p, ['status', 'DH-1', '--json']);
+
+fs.mkdirSync(path.dirname(bin), { recursive: true });
+fs.copyFileSync(process.execPath, bin);
+const relDir = path.join(p, '.harness/releases/test');
+fs.mkdirSync(relDir, { recursive: true });
+const facts = writeWorkflows(relDir, { 'harness-task': ['provenance', 'verify', 'final-gate'] });
+const tools = { archon: { version: 'test', bin: { [plat]: path.basename(process.execPath) } } };
+const lockFingerprint = writeLock(relDir, tools);
+const content = releaseContent(relDir);
+const builder = builderIdentity();
+fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({ id: 'test', skills: {}, content, lockFingerprint, gates: facts.gates, sessions: facts.sessions, tools }));
+fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'test', content, lockFingerprint, builder }));
+fs.writeFileSync(path.join(p, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
+importHost(ROOT, builder, { HB_HOME: home });
+
+const SHIM = standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD, HELPER });
+const shim = path.join(root, 'shim.cjs');
+fs.writeFileSync(shim, SHIM);
+const env = { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
+const previous = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+Object.assign(process.env, env);
+after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+
+const journalFile = path.join(p, '.harness/runs.jsonl');
+const FAST = { confirmMs: 15000, pollMs: 20, heartbeatMs: 1000, spendMs: 3000, readMs: 5000 };
+const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
+const unflag = () => { for (const n of fs.readdirSync(STATE)) if (!['state.json', 'argv.jsonl'].includes(n)) fs.rmSync(path.join(STATE, n)); };
+const state = () => JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+const writeState = (runs) => fs.writeFileSync(path.join(STATE, 'state.json'), JSON.stringify({ runs }));
+const calls = (sub) => {
+  const f = path.join(STATE, 'argv.jsonl');
+  const all = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  return sub ? all.filter((a) => a[0] === sub) : all;
+};
+// The attempt lifecycle lines of a run: starting/started/failed. A recovery also writes a launch line and a check a
+// verdict line, and neither is an attempt state, so they stay out of these counts.
+const attempts = (run) => journalLines(p).filter((r) => r.run === run && r.recovery && r.state);
+const proofOf = (run) => journalLines(p).find((r) => r.run === run && r.deliveryLaunch)?.deliveryLaunch;
+
+// Every test starts from an empty Archon state and run journal; the project, claim and release stay as they are.
+function fresh() {
+  fs.rmSync(STATE, { recursive: true, force: true });
+  fs.mkdirSync(STATE);
+  fs.rmSync(journalFile, { force: true });
+  writeState([]);
+}
+
+let runs = 0;
+// A stopped harness-task run of DH-1: a real worktree on its own branch with one uncommitted file, the host launch proof
+// hb writes, the provenance.json the run writes, and Archon's record of it. Overrides change exactly one fact per test.
+function sourceRun({ status = 'failed', proofOver = {}, omitProof = [], provenanceOver = {}, detailOver = {}, mutate } = {}) {
+  runs += 1;
+  const run = `00000000-0000-4000-8000-${String(runs).padStart(12, '0')}`;
+  const branch = `hb/harness-task-${runs}`;
+  const wt = path.join(root, `wt-${runs}`);
+  git(p, 'fetch', '-q', 'origin');
+  git(p, 'worktree', 'add', '-q', '-b', branch, wt, 'origin/hb/task/DH-1');
+  fs.writeFileSync(path.join(wt, 'uncommitted.txt'), `keep ${runs}\n`);
+  const baseline = git(wt, 'rev-parse', 'HEAD');
+  const text = `Backlog task DH-1 (version ${show.version.slice(0, 12)}): Task 1\nHost launch branch: ${branch}`;
+  const proof = { task: 'DH-1', branch, taskBranch: 'hb/task/DH-1', actor: 'codex:w1', version: show.version,
+    claimBaseline: claimed.claim.baseline, claimReceipt: claimed.claim.receipt, baseline, release: 'test',
+    messageHash: createHash('sha256').update(text).digest('hex'), ...proofOver };
+  for (const k of omitProof) delete proof[k];
+  fs.appendFileSync(journalFile, JSON.stringify({ run, workflow: 'harness-task', deliveryLaunch: proof }) + '\n');
+  const art = path.join(root, 'arch/artifacts/runs', run);
+  fs.mkdirSync(art, { recursive: true });
+  fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run, workflow: 'harness-task', task: text, branch,
+    baseline, claimBaseline: claimed.claim.baseline, release: 'test', builder: { fingerprint: builder.fingerprint },
+    lockFingerprint, criteriaSnapshot: { id: 'DH-1', version: show.version.slice(0, 12) }, ...provenanceOver }));
+  writeState([{ id: run, workflow_name: 'harness-task', status, user_message: text, working_path: wt,
+    checkout_baseline: { commit: baseline }, transcript_path: path.join(root, 'arch/logs', `${run}.jsonl`),
+    started_at: '2026-11-10T00:00:00.000Z', completed_at: status === 'failed' ? '2026-11-10T01:00:00.000Z' : null,
+    nodes: [{ nodeId: 'implement', state: status === 'completed' ? 'completed' : 'failed' }], ...detailOver }]);
+  if (mutate) mutate({ run, branch, wt, art, baseline, text, proof });
+  return { run, branch, wt, art, baseline, text };
+}
+
+const recover = (mode, run, { actor = 'codex:w1', timing = FAST } = {}) => recoverRun(p, { mode, runId: run, actor, timing });
+const within = async (check, what, ms = 20000) => {
+  const end = Date.now() + ms;
+  while (!check()) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 20)); }
+};
+const uncommitted = (wt) => ({ file: fs.readFileSync(path.join(wt, 'uncommitted.txt'), 'utf8'), head: git(wt, 'rev-parse', 'HEAD'), status: git(wt, 'status', '--porcelain') });
+
+after(async () => {
+  if (!fs.existsSync(STATE)) return;
+  const files = fs.readdirSync(STATE).filter((f) => /^(supervisor-.*\.pid|run\.pid|resume\.pid)$/.test(f)).map((f) => path.join(STATE, f));
+  for (const file of files) {
+    try { const record = JSON.parse(fs.readFileSync(file, 'utf8')); await endRecordedPid(record.pid, record.startTime, { graceMs: 0 }); } catch { /* ended already */ }
+  }
+});
+
+describe('continuing a stopped task run', () => {
+  test('--resume continues the same run through the CLI, keeps the worktree and its uncommitted file, and records the actor and attempt', () => {
+    fresh();
+    flag('resume.completes');
+    const r = sourceRun();
+    const before = uncommitted(r.wt);
+    const res = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--resume', r.run, '--as', 'codex:w1', '--project', p], {
+      encoding: 'utf8', env: { ...process.env, HB_ACTOR: '' }, windowsHide: true, timeout: 30000,
+    });
+    assert.equal(res.status, 0, res.stderr);
+    const started = JSON.parse(res.stdout);
+    assert.deepEqual([started.run, started.mode, started.attempt, started.actor, started.originalActor, started.status], [r.run, 'resume', 1, 'codex:w1', 'codex:w1', 'completed']);
+    assert.deepEqual(calls('resume'), [['resume', r.run]]);
+    const rows = attempts(r.run);
+    assert.deepEqual(rows.map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'started']]);
+    assert.equal(rows.at(-1).actor, 'codex:w1');
+    assert.deepEqual(uncommitted(r.wt), before, 'the uncommitted file and checkout are untouched');
+    assert.equal(state().runs[0].status, 'completed');
+  });
+
+  test('--adopt starts a new run on the original worktree, and the source now reports its continuation instead of recording again', async () => {
+    fresh();
+    flag('adopt.completes');
+    const r = sourceRun();
+    const before = uncommitted(r.wt);
+    const result = await recover('adopt', r.run);
+    assert.deepEqual([result.started.run, result.started.mode, result.started.attempt, result.started.sourceRun], [ADOPTED, 'adopt', 1, r.run]);
+    const adopted = state().runs.find((x) => x.id === ADOPTED);
+    assert.deepEqual([adopted.working_path, adopted.user_message, adopted.adopted_from_run_id], [r.wt, r.text, r.run]);
+    assert.deepEqual(calls('run').at(-1).slice(0, 4), ['run', 'harness-task', r.text, '--adopt']);
+    const source = attempts(r.run);
+    assert.deepEqual([source.at(-1).state, source.at(-1).continuedBy], ['started', ADOPTED]);
+    const fresh_ = attempts(ADOPTED);
+    assert.deepEqual([fresh_.at(-1).recovery, fresh_.at(-1).attempt, fresh_.at(-1).sourceRun], ['adopt', 1, r.run]);
+    assert.deepEqual(uncommitted(r.wt), before, 'the adopted run works in the same tree, uncommitted file included');
+    const check = await checkRun(p, r.run, 'claude:coord');
+    assert.deepEqual([check.verdict, check.continuedBy, check.recorded], ['continued', ADOPTED, null]);
+    assert.match(check.message, new RegExp(`check that run with: hb run --check ${ADOPTED}`));
+    await assert.rejects(recover('adopt', r.run), new RegExp(`was already adopted as run ${ADOPTED}; check that run with: hb run --check ${ADOPTED}`));
+    assert.equal(attempts(r.run).length, 2, 'the refused second adoption wrote no attempt');
+  });
+});
+
+describe('refusals land before anything is written or started', () => {
+  const refusal = (name, opts, expect) => test(`${name}`, async () => {
+    fresh();
+    const r = sourceRun(opts.source ?? {});
+    if (opts.prepare) opts.prepare(r);
+    const journalBefore = fs.existsSync(journalFile) ? fs.readFileSync(journalFile, 'utf8') : '';
+    const stateBefore = state();
+    await assert.rejects(recover(opts.mode ?? 'resume', opts.runId ?? r.run, { actor: opts.actor ?? 'codex:w1' }), expect);
+    assert.equal(fs.existsSync(journalFile) ? fs.readFileSync(journalFile, 'utf8') : '', journalBefore, 'the run journal is unchanged');
+    assert.deepEqual(state(), stateBefore, 'Archon state is unchanged');
+    assert.equal(calls().filter((a) => a[0] === 'resume' || a[0] === 'run').length, 0, 'nothing was launched');
+  });
+
+  refusal('an unknown run', { runId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' }, /is an unknown workflow, not harness-task/);
+  refusal('a short run id', { runId: 'abcd' }, /recovery needs the full run id/);
+  refusal('an unknown recovery mode', { mode: 'restart' }, /recovery mode must be resume or adopt/);
+  refusal('a run of another workflow', { source: { detailOver: { workflow_name: 'harness-other' } } }, /is harness-other, not harness-task/);
+  refusal('a run with no provenance', { prepare: (r) => fs.rmSync(path.join(r.art, 'provenance.json')) }, /has no readable provenance.json/);
+  refusal('a run with no host launch proof', { prepare: () => fs.rmSync(journalFile) }, /has no host launch proof/);
+  refusal('a launch proof for another task', { source: { proofOver: { task: 'DH-2' } } }, /carries task DH-1, but its host launch proof names DH-2/);
+  refusal('another actor than the claimant', { actor: 'codex:w2' }, /was launched as codex:w1, but --as names codex:w2; recovery must be run by the active claimant/);
+  refusal('a launch proof without its claim receipt', { source: { omitProof: ['claimReceipt'] } }, /launched before its claim receipt was recorded/);
+  refusal('a claim receipt that changed', { source: { proofOver: { claimReceipt: 'receipts/DH-1/other.json' } } }, /the claim changed, so the run cannot be continued/);
+  refusal('a claim baseline that changed', { source: { proofOver: { claimBaseline: '0'.repeat(40) } } }, /the claim changed, so the run cannot be continued/);
+  refusal('a task version that changed', { source: { proofOver: { version: '1'.repeat(64) } } }, /the task changed after the run started/);
+  refusal('provenance naming another branch', { source: { provenanceOver: { branch: 'hb/harness-task-other' } } }, /provenance branch is hb\/harness-task-other, but its launch proof records/);
+  refusal('another run baseline in Archon', { source: { detailOver: { checkout_baseline: { commit: '2'.repeat(40) } } } }, /Archon records run .* baseline as 2222/);
+  refusal('a live owner', { source: { detailOver: { metadata: { execution_owner: { host: os.hostname(), pid: process.pid } } } } }, /still has a live owner process/);
+  refusal('resuming a run that is not failed', { source: { detailOver: { status: 'running' } } }, /is running; --resume continues a failed run only/);
+  refusal('adopting a run that is still running', { mode: 'adopt', source: { detailOver: { status: 'running' } } }, /is still running; --adopt takes only a terminal, ownerless run/);
+  refusal('adopting a completed run whose verdict passed', {
+    mode: 'adopt',
+    source: { detailOver: { status: 'completed' } },
+    prepare: (r) => fs.writeFileSync(path.join(r.art, 'run-record.json'), JSON.stringify({ verdict: 'passed' })),
+  }, /completed and its recorded verdict passed; there is no stopped work to adopt/);
+  refusal('a deleted worktree', { prepare: (r) => fs.rmSync(r.wt, { recursive: true, force: true }) }, /has no worktree at .*a deleted one is not recoverable/);
+  refusal('a worktree on another branch', { prepare: (r) => git(r.wt, 'checkout', '-q', '--detach') }, /is on a detached HEAD, not its recorded branch/);
+
+  test('a changed active release is refused rather than migrated', async () => {
+    fresh();
+    const r = sourceRun();
+    const activeFile = path.join(p, '.harness/active.json');
+    const saved = fs.readFileSync(activeFile, 'utf8');
+    // The other release is installed, so the run can be read through it; only its identity differs from the launch's.
+    const other = path.join(p, '.harness/releases/other');
+    fs.mkdirSync(other, { recursive: true });
+    fs.writeFileSync(path.join(other, 'release.json'), JSON.stringify({ id: 'other', skills: {}, content, lockFingerprint, gates: facts.gates, sessions: facts.sessions, tools }));
+    fs.writeFileSync(activeFile, JSON.stringify({ ...JSON.parse(saved), release: 'other' }));
+    try {
+      await assert.rejects(recover('resume', r.run), /the active release is other, but run .* started on test; activate that release .* recovery never migrates a run across releases/);
+    } finally {
+      fs.writeFileSync(activeFile, saved);
+    }
+    assert.equal(attempts(r.run).length, 0);
+    assert.equal(calls('resume').length, 0);
+    assert.equal(fs.existsSync(path.join(r.wt, 'uncommitted.txt')), true);
+  });
+
+  test('a spend-stopped run is refused with its reason and keeps its limit record', async () => {
+    fresh();
+    const r = sourceRun();
+    const reason = 'run limit $5.00 of $5.00 reached after step build';
+    fs.appendFileSync(journalFile, JSON.stringify({ run: r.run, workflow: 'harness-task', stopped: reason, at: '2026-11-10T02:00:00.000Z' }) + '\n');
+    await assert.rejects(recover('resume', r.run), new RegExp(`is spend-stopped: ${reason.replace(/[$.]/g, '\\$&')}; a stopped run cannot be resumed or adopted and its limit record is kept`));
+    await assert.rejects(recover('adopt', r.run), /is spend-stopped: run limit/);
+    assert.equal(journalLines(p).filter((x) => x.run === r.run && x.stopped === reason).length, 1, 'the limit record is retained');
+    assert.equal(attempts(r.run).length, 0);
+    assert.equal(fs.existsSync(path.join(r.wt, 'uncommitted.txt')), true);
+  });
+});
+
+describe('attempts, dedupe and the shared run lock', () => {
+  test('a recorded failure is followed by a successful attempt; the receipts name that attempt and a repeated check records nothing', async () => {
+    fresh();
+    flag('resume.refuse');
+    const r = sourceRun();
+    const failed = await recover('resume', r.run);
+    assert.match(failed.error, /the resume of run .* was not accepted: Archon exited/);
+    assert.match(failed.error, /the worktree and its uncommitted files are kept/);
+    assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'failed']]);
+    assert.equal(lastAttemptOf(p, r.run), 1);
+    assert.equal(fs.existsSync(path.join(r.wt, 'uncommitted.txt')), true, 'the failed attempt kept the worktree');
+
+    unflag();
+    flag('resume.completes');
+    const second = await recover('resume', r.run);
+    assert.deepEqual([second.started.attempt, second.started.status], [2, 'completed']);
+    assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'failed'], [2, 'starting'], [2, 'started']]);
+    assert.equal(lastAttemptOf(p, r.run), 2);
+
+    const check = await checkRun(p, r.run, 'claude:coord');
+    assert.equal(check.verdict, 'blocked');
+    const record = JSON.parse(fs.readFileSync(path.join(r.art, 'run-record.json'), 'utf8'));
+    assert.deepEqual([record.attempt, record.continuation.mode, record.continuation.actor, record.continuation.originalActor], [2, 'resume', 'codex:w1', 'codex:w1']);
+    const history = task(p, ['history', '--task', 'DH-1', '--json']);
+    const stored = history.history.map((h) => JSON.parse(git(p, 'show', `${history.ledger}:${h.receipt}`))).filter((x) => x.type === 'run' && x.run === r.run);
+    assert.equal(stored.length, 1);
+    assert.deepEqual([stored[0].attempt, stored[0].recovery, stored[0].originalActor], [2, 'resume', 'codex:w1']);
+    const again = await checkRun(p, r.run, 'claude:coord');
+    assert.equal(again.recorded.unchanged, true, 'repeating the check records no second receipt');
+    const after_ = task(p, ['history', '--task', 'DH-1', '--json']);
+    assert.equal(after_.history.filter((h) => h.type === 'run').length, history.history.filter((h) => h.type === 'run').length);
+  });
+
+  test('a check racing a failing recovery waits for the lock and records the failed attempt once', async () => {
+    fresh();
+    flag('resume.keep');
+    const r = sourceRun();
+    const recovery = recover('resume', r.run);
+    await within(() => attempts(r.run).some((x) => x.state === 'starting'), 'the starting row');
+    const check = checkRun(p, r.run, 'claude:coord');
+    const [rec, chk] = await Promise.all([recovery, check]);
+    assert.match(rec.error, /was not accepted: Archon exited/);
+    assert.equal(chk.status, 'failed', 'the check saw the settled run, not the starting one');
+    assert.ok(chk.recorded?.receipts >= 1);
+    const record = JSON.parse(fs.readFileSync(path.join(r.art, 'run-record.json'), 'utf8'));
+    assert.deepEqual([record.attempt, record.continuation.mode], [1, 'resume']);
+    assert.deepEqual(attempts(r.run).map((x) => x.state), ['starting', 'failed'], 'the failed attempt and the check did not add each other');
+    const again = await checkRun(p, r.run, 'claude:coord');
+    assert.equal(again.recorded.unchanged, true);
+  });
+
+  test('two recoveries of one run started together cannot both start', async () => {
+    fresh();
+    flag('resume.completes');
+    const r = sourceRun();
+    const settled = await Promise.allSettled([recover('resume', r.run), recover('resume', r.run)]);
+    const started = settled.filter((s) => s.status === 'fulfilled' && s.value.started).map((s) => s.value.started);
+    const refused = settled.filter((s) => s.status === 'rejected').map((s) => s.reason.message);
+    assert.equal(started.length, 1, JSON.stringify(settled.map((s) => (s.status === 'fulfilled' ? s.value : String(s.reason)))));
+    assert.equal(refused.length, 1);
+    assert.match(refused[0], /--resume continues a failed run only|completed; there is no stopped work|still running/);
+    assert.deepEqual(started[0].attempt, 1);
+    assert.deepEqual(attempts(r.run).map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'started']]);
+    assert.equal(lastAttemptOf(p, r.run), 1);
+  });
+});
+
+test('record-batch keeps each attempt of a run receipt and skips a repeated attempt', () => {
+  const run = '00000000-0000-4000-8000-00000000f00d';
+  const head = git(p, 'rev-parse', 'HEAD');
+  const actor = { id: 'codex:w1', kind: 'agent', host: 'codex', session: 's-run', model: 'unknown' };
+  const receipt = (attempt, verdict) => ({ task: 'DH-1', type: 'run', node: 'run', ...(attempt !== undefined && { attempt }), actor, role: 'coordinator', run, head, verdict });
+  const dir = tmp();
+  const batch = (name, receipts) => writeJsonFile(dir, name, { message: `record ${name}`, receipts });
+  const recorded = () => {
+    const history = task(p, ['history', '--task', 'DH-1', '--json']);
+    return history.history.map((h) => JSON.parse(git(p, 'show', `${history.ledger}:${h.receipt}`))).filter((x) => x.type === 'run' && x.run === run);
+  };
+  // A legacy receipt without an attempt is attempt zero; a new attempt of the same run and node is recorded beside it.
+  task(p, ['record-batch', '--file', batch('a.json', [receipt(undefined, 'blocked')]), '--as', 'codex:w1', '--json']);
+  task(p, ['record-batch', '--file', batch('b.json', [receipt(1, 'blocked'), receipt(2, 'pass')]), '--as', 'codex:w1', '--json']);
+  assert.deepEqual(recorded().map((x) => [x.attempt ?? 0, x.verdict]), [[0, 'blocked'], [1, 'blocked'], [2, 'pass']]);
+  // Recording attempt 2 again with the same evidence adds nothing and leaves every earlier receipt in place.
+  const repeated = task(p, ['record-batch', '--file', batch('c.json', [receipt(2, 'pass')]), '--as', 'codex:w1', '--json']);
+  assert.equal(repeated.unchanged, true);
+  assert.deepEqual(recorded().map((x) => x.attempt ?? 0), [0, 1, 2]);
+});
+
+test('a released claim cannot be continued, and recovery does not create one', async () => {
+  fresh();
+  const r = sourceRun();
+  task(p, ['release', 'DH-1', '--reason', 'stop'], { as: 'codex:w1' });
+  await assert.rejects(recover('resume', r.run), /DH-1 is not claimed; recovery does not create or transfer a claim/);
+  assert.equal(attempts(r.run).length, 0);
+  assert.equal(calls('resume').length, 0);
+});

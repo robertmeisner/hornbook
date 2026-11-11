@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -471,8 +472,9 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
   const modelSource = release?.archon?.modelSource;
   // The delivery launch the run started with carries the rerun recovery decision, so the record keeps it with the run.
   const deliveredLaunch = workflow === 'harness-task' ? deliveryLaunchOf(project, runId) : null;
-  // A continuation is identified by its durable attempt; a legacy run has none and is attempt zero.
-  const continuation = workflow === 'harness-task' ? continuationOf(project, runId) : null;
+  // A continuation is identified by its durable attempt; a legacy run has none and is attempt zero. A run whose latest
+  // attempt failed still records under that attempt, so the failure and a later success never merge.
+  const continuation = workflow === 'harness-task' ? latestAttemptOf(project, runId) : null;
   const record = {
     run: runId, workflow, status: detail.status,
     ...(continuation && { attempt: continuation.attempt, continuation: {
@@ -584,6 +586,17 @@ export function continuationOf(project, runId) {
 }
 
 export const attemptOf = (project, runId) => attemptNumber(continuationOf(project, runId)?.attempt);
+
+// The latest attempt a run recorded, even when that attempt failed: a check after a failed continuation records the run
+// under that attempt, so a later success is a new receipt and the failed attempt keeps its own.
+export function latestAttemptOf(project, runId) {
+  let latest = null;
+  for (const row of journalLines(project)) {
+    if (row.run !== runId || !RECOVERY_MODES.includes(row.recovery) || !attemptNumber(row.attempt)) continue;
+    if (!latest || attemptNumber(row.attempt) >= attemptNumber(latest.attempt)) latest = row;
+  }
+  return latest;
+}
 
 export const taskScript = (project, args, { exec = run, ...opts } = {}) => {
   const res = exec(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...args], { cwd: project, allowFail: true, ...opts });
@@ -1258,8 +1271,9 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   }
   // The run continues on the release it started on. A changed active release refuses rather than migrating the run.
   const active = readActive(project);
-  const current = activeRelease(project);
-  if (active.release !== proof.release || current.id !== proof.release) {
+  // A release id whose record is missing is not the release the run started on, even when the id happens to match.
+  const current = active.release && active.release === proof.release ? activeRelease(project) : null;
+  if (!current || current.id !== proof.release) {
     throw recoveryRefused(`the active release is ${active.release ?? 'none'}, but run ${runId} started on ${proof.release ?? 'none'}; activate that release (hb activate ${proof.release ?? '<release>'}) or start over with a new run; recovery never migrates a run across releases`);
   }
   if (provenance.builder?.fingerprint && active.builder?.fingerprint && provenance.builder.fingerprint !== active.builder.fingerprint) {
@@ -1364,22 +1378,23 @@ export function checkSpend(project, { runId, workflow, detail, limits, dayBefore
 // or unreadable holder is never removed. A caller that waits longer than waitMs refuses, having recorded nothing.
 const recordRef = (runId) => `refs/hb/record/${runId}`;
 const NO_REF = '0'.repeat(40);
-// The locks this process holds, so a check that must re-read status under a lock can call the one recording path without
-// waiting on itself. Each key is the resolved project and the run id.
-const heldRecordLocks = new Set();
+// The locks this call chain holds, so a check that must re-read status under a lock can call the one recording path without
+// waiting on itself. Each key is the resolved project and the run id. The marker follows the async call chain, not the
+// process: two recoveries of one run started together in one process are rivals and wait for each other, while a nested
+// call made by the holder passes straight through.
+const recordLockScope = new AsyncLocalStorage();
 const lockKey = (project, runId) => `${path.resolve(project)}\0${runId}`;
+const holdsRecordLock = (key) => recordLockScope.getStore()?.has(key) ?? false;
+const underRecordScope = (key, fn) => recordLockScope.run(new Set([...(recordLockScope.getStore() ?? []), key]), fn);
 function holderOf(project, sha) {
   const r = git(project, 'cat-file', '-p', sha);
   try { return r.ok ? JSON.parse(r.stdout) : null; } catch { return null; }
 }
 export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollMs = 250, say = (m) => console.error(m) } = {}) {
   const key = lockKey(project, runId);
-  if (heldRecordLocks.has(key)) return fn();
+  if (holdsRecordLock(key)) return fn();
   // A folder that is not a git repository has no backlog ledger to record into, so there is no record to lock.
-  if (!git(project, 'rev-parse', '--git-dir').ok) {
-    heldRecordLocks.add(key);
-    try { return await underRecordLock(runId, fn); } finally { heldRecordLocks.delete(key); }
-  }
+  if (!git(project, 'rev-parse', '--git-dir').ok) return underRecordScope(key, fn);
   const ref = recordRef(runId);
   const mine = run('git', ['hash-object', '-w', '--stdin'], { cwd: project, input: `${JSON.stringify({ host: os.hostname(), pid: process.pid, token: randomBytes(8).toString('hex'), at: new Date().toISOString() })}\n` }).stdout.trim();
   const deadline = Date.now() + waitMs;
@@ -1394,8 +1409,7 @@ export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollM
     if (!said) { say(`hb: waiting for the record lock of run ${runId}, held by ${who}`); said = true; }
     await new Promise((r) => setTimeout(r, pollMs));
   }
-  heldRecordLocks.add(key);
-  try { return await underRecordLock(runId, fn); } finally { heldRecordLocks.delete(key); git(project, 'update-ref', '-d', ref, mine); }
+  try { return await underRecordScope(key, () => underRecordLock(runId, fn)); } finally { git(project, 'update-ref', '-d', ref, mine); }
 }
 
 // Writes the run's step rows under the record lock; the error, if any, is returned for the retrospective to report.

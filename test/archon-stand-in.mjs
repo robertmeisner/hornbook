@@ -9,7 +9,11 @@ import { pathToFileURL } from 'node:url';
 // a working import in the --supervise and run branches (A1).
 const HELPER_URL = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).href;
 
+// The new run id the stand-in gives an adopted run: the fixture run id with its last digit changed, so a test knows it.
+export const standInAdoptedId = (UUID) => `${UUID.slice(0, -1)}${UUID.endsWith('9') ? '8' : '9'}`;
+
 export function standInSource({ STATE, PIPE, UUID, HELLO_GRANDCHILD, HELPER = HELPER_URL }) {
+  const ADOPTED = standInAdoptedId(UUID);
   return `const stateDir = ${JSON.stringify(STATE)};
 if (process.argv.includes('--supervise')) {
   import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => require('fs').writeFileSync(require('path').join(stateDir, 'supervisor-' + process.pid + '.pid'), JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) })));
@@ -52,8 +56,33 @@ if (process.argv.includes('--supervise')) {
     return;
   }
   if (sub === 'abandon' && !has('abandon.keep')) set(id, 'cancelled');
+  // resume: the same run id leaves its terminal state and keeps going, as Archon's blocking resume does.
+  if (sub === 'resume') {
+    if (has('resume.unknown')) { fs.writeSync(2, 'Error: Workflow run not found\\n'); process.exit(1); }
+    const s = state();
+    const r = s.runs.find((x) => x.id === id);
+    if (!r) { fs.writeSync(2, 'Error: Workflow run not found\\n'); process.exit(1); }
+    fs.writeSync(1, 'Resuming workflow: ' + r.workflow_name + '\\nPath: ' + (r.working_path ?? '') + '\\n\\n');
+    if (has('resume.refuse')) process.exit(1);
+    if (has('resume.keep')) { sleep(200); process.exit(0); }
+    if (has('resume.completes')) { r.status = 'completed'; r.completed_at = new Date().toISOString(); save(s); process.exit(0); }
+    r.status = 'running';
+    r.started_at = new Date().toISOString();
+    save(s);
+    // The resumed run records its own pid and start time, so a test cleanup ends it by that record.
+    import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => fs.writeFileSync(f('resume.pid'), JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) })));
+    setTimeout(() => process.exit(0), 60000);
+    require('module').runMain = () => {};
+    return;
+  }
   if (sub === 'run') {
     if (has('ignore-term')) process.on('SIGTERM', () => {});
+    // --adopt names an ownerless terminal run: the stand-in starts a new run on the same worktree and message.
+    const adoptAt = process.argv.indexOf('--adopt');
+    const adopting = adoptAt > 0 ? process.argv[adoptAt + 1] : null;
+    const source = adopting ? state().runs.find((x) => x.id === adopting) : null;
+    if (adopting && (has('adopt.refuse') || !source)) { fs.writeSync(2, 'Error: cannot adopt run ' + adopting + '\\n'); process.exit(1); }
+    const runId = adopting ? ${JSON.stringify(ADOPTED)} : ${JSON.stringify(UUID)};
     // detached: on Windows libuv's job object would otherwise end the descendant with this process. It runs the real node
     // outside the temporary folder, so it locks nothing there.
     // grandchild.tree: on Linux the descendant stays in this process's group, so a stop of the group reaches it; grandchild.resists
@@ -70,19 +99,19 @@ if (process.argv.includes('--supervise')) {
       });
     }
     const owner = has('owner.pid') ? Number(fs.readFileSync(f('owner.pid'), 'utf8')) : process.pid;
-    if (!has('run.unlisted')) { const s = state(); s.runs.push({ id: ${JSON.stringify(UUID)}, workflow_name: has('name.other') ? 'harness-other' : process.argv[3], status: 'running', metadata: { execution_owner: { host: os.hostname(), pid: owner } }, nodes: has('spend.over') ? [{ nodeId: 'build', state: 'running', execution: { node: { kind: 'agent' }, spend: { costUsd: { source: 'provider', value: 40 } } } }] : [] }); save(s); }
-    const line = 'logs/' + ${JSON.stringify(UUID)} + '.jsonl\\n';
+    if (!has('run.unlisted')) { const s = state(); s.runs.push({ id: runId, workflow_name: has('name.other') ? 'harness-other' : process.argv[3], status: 'running', metadata: { execution_owner: { host: os.hostname(), pid: owner } }, nodes: has('spend.over') ? [{ nodeId: 'build', state: 'running', execution: { node: { kind: 'agent' }, spend: { costUsd: { source: 'provider', value: 40 } } } }] : [], ...(adopting && { user_message: process.argv[4], working_path: has('adopt.wrongpath') ? path.join(stateDir, 'elsewhere') : source.working_path, adopted_from_run_id: adopting, transcript_path: path.join(stateDir, 'logs', runId + '.jsonl') }) }); save(s); }
+    const line = 'logs/' + runId + '.jsonl\\n';
     if (has('print.split')) fs.writeSync(1, '[stand-in] Started\\nrun log ' + line.slice(0, 20));
     else if (!has('print.none')) fs.writeSync(1, 'run log ' + line);
     // The run records its own pid and start time, then says hello with the same record.
     import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => {
       const record = { pid: process.pid, startTime: startTimeOf(process.pid) };
       fs.writeFileSync(f('run.pid'), JSON.stringify(record));
-      if (has('run.completes')) { set(${JSON.stringify(UUID)}, 'completed'); process.exit(0); }
+      if (has(adopting ? 'adopt.completes' : 'run.completes')) { set(runId, 'completed'); process.exit(0); }
       const sock = require('net').connect(${JSON.stringify(PIPE)});
       if (!has('run.nohello')) sock.write(JSON.stringify({ role: 'run', ...record }) + '\\n');
       if (has('run.exits')) sock.end(() => process.exit(0));
-      else sock.on('data', () => { if (has('complete.on.signal')) { set(${JSON.stringify(UUID)}, 'completed'); sock.end(() => process.exit(0)); } else fs.writeSync(1, line.slice(20)); });
+      else sock.on('data', () => { if (has('complete.on.signal')) { set(runId, 'completed'); sock.end(() => process.exit(0)); } else fs.writeSync(1, line.slice(20)); });
     });
     // The arguments name no script: Node is kept from loading one, and the open connection keeps the run alive.
     require('module').runMain = () => {};

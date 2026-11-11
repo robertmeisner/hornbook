@@ -191,7 +191,7 @@ process.stdout.write(JSON.stringify(data[cmd] ?? {}));
 `);
 }
 
-const runGate = (args, options = {}) => spawnSync(process.execPath, [gate, ...args], { encoding: 'utf8', windowsHide: true, ...options });
+const runGate = (args, options = {}) => spawnSync(process.execPath, [gate, ...args], { encoding: 'utf8', ...options, windowsHide: true });
 const pointerLine = (sha256, file) => `Run message: sha256 ${sha256} at ${file}`;
 const pointerText = (first, sha256, file) => `${first}\n${pointerLine(sha256, file)}`;
 

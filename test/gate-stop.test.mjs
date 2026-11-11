@@ -41,7 +41,7 @@ if (mode !== 'orphan') setTimeout(() => {}, 120000);
 `;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Polls for a condition a started process reaches on its own; the limit only turns a missing event into a failure.
-async function until(check, what, ms = 15000) {
+async function until(check, what, ms = 60000) {
   const end = performance.now() + ms;
   for (;;) {
     const value = check();

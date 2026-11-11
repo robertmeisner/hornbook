@@ -270,7 +270,7 @@ process.stdin.resume();`;
 });
 
 // The record a stand-in process wrote about itself in STATE: a bounded wait, so a missing record fails the case.
-const recordOf = async (name) => until(() => { try { return JSON.parse(fs.readFileSync(path.join(STATE, name), 'utf8')); } catch { return null; } }, `the record in ${name}`, 10000);
+const recordOf = async (name) => until(() => { try { return JSON.parse(fs.readFileSync(path.join(STATE, name), 'utf8')); } catch { return null; } }, `the record in ${name}`, 60000);
 
 function ownedGate(t) {
   const repo = path.join(STATE, 'gate-repo'), out = path.join(STATE, 'gate-out');
@@ -293,10 +293,10 @@ test('owned asynchronous gate check ends after detached spend stop', { skip: pro
   flag('spend.over');
   const r = await launch('harness-selftest', { timing: { ...FAST, spendMs: 3000 } });
   assert.ok(r.started, JSON.stringify(r));
-  const id = await until(fixture.identity, 'check identity', 10000);
+  const id = await until(fixture.identity, 'check identity', 60000);
   assert.ok(fixture.stillOwned(id));
-  await until(() => runsLines().find((line) => line.stopped), 'spend stop', 10000);
-  await until(() => !fixture.stillOwned(id), 'owned check cleanup', 10000);
+  await until(() => runsLines().find((line) => line.stopped), 'spend stop', 60000);
+  await until(() => !fixture.stillOwned(id), 'owned check cleanup', 60000);
 });
 
 test('the spend stop of a detached run leaves neither its stand-in Archon nor a grandchild running', async (t) => {

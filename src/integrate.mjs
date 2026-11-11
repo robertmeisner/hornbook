@@ -486,7 +486,7 @@ function push(project, j, candidate, runId, nonce, fence, ledger) {
     && text.includes(`cannot lock ref 'refs/heads/hb/backlog': is at `)
     && text.includes(` but expected ${ledger}`)
     && (text.match(/cannot lock ref /g) ?? []).length === 1;
-  const ledgerRace = res.status !== 0 && lines.length === 2 && (stale || transaction);
+  const ledgerRace = Number.isInteger(res.status) && res.status !== 0 && lines.length === 2 && (stale || transaction);
   return { error: text.trim() || `git exited ${res.status}`, ledgerRace };
 }
 
@@ -560,44 +560,44 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     if (reconcile && !window) stray('no-reconcile-window', '--reconcile applies only to a target that equals the candidate after a recorded intent without push proof');
     let show;
     for (let attempt = 0; attempt < 5; attempt++) {
-    show = freshRead(project, ['show', j.task, '--json'], fail);
-    // Authority is re-read from the ledger at every finish: the launch actor must still be the task's coordinator or PO.
-    if (j.actor === 'pool:agents' || ![show.meta.coordinator, show.meta.po].includes(j.actor)) fail('not-authorized', `${j.actor} is no longer the coordinator or PO of ${j.task}`);
-    if ((show.derived.fastLane?.digest ?? null) !== (j.fastLaneDigest ?? null) || (show.derived.fastLane && !show.derived.fastLane.eligible)) fail('fast-lane-ineligible', `fast lane evidence changed or is missing; use hb task fast-lane ${j.task} --full --as <coordinator-or-po> and hb deliver ${j.task} for the full route`);
-    if (show.meta.integration !== j.integration) fail('task-changed', `${j.task} integrates into ${show.meta.integration}, not the pinned ${j.integration}`);
-    const changed = Object.entries(facts(show)).filter(([k, v]) => v !== j[k]).map(([k, v]) => `${k} ${v} (pinned ${j[k]})`);
-    if (changed.length) fail('task-changed', `${j.task} changed since launch: ${changed.join(', ')}`);
-    if (!pushedBefore && !window && show.derived.stage !== 'VERIFY') fail('task-changed', `${j.task} is at ${show.derived.stage}, not VERIFY`);
-    const range = freshRead(project, ['integration-check', j.task, '--base', j.target, '--head', candidate, '--json'], fail);
-    if (!range.ok) fail('range-differs', range.problems.join('; '));
-    if (show.ledger !== range.ledger) fail('ledger-unreadable', 'the ledger advanced during validation; retry the check');
-    if (!pushedBefore && !window) {
-      // The target is read again just before the intent, and the permission is read from that tip: a moved target refuses.
-      const before = tipNow();
-      if (before !== j.target) fail('target-moved', `origin's ${j.integration} is at ${before ?? 'none'}, not the pinned ${j.target}, before the update`);
-      const allowed = permission(project, before, j.integration, j.actor);
-      if (!allowed.ok) fail('permission', allowed.reason);
-      const nonce = randomBytes(8).toString('hex');
-      const prepared = freshRead(project, ['integration-fence', '--base', range.ledger, '--attempt', nonce, '--json'], fail);
-      progress('intent', { intent: { at: now(), from: j.target, to: candidate, attempt: nonce, ledger: range.ledger, fence: prepared.fence } });
-      crash('before-push');
-      const pushed = push(project, j, candidate, runId, nonce, prepared.fence, range.ledger);
-      crash('after-push');
-      if (pushed.ambiguous) fail('ambiguous-update', `the target was already current: ${pushed.ambiguous}`);
-      if (pushed.error) {
-        if (tipNow() !== j.target) fail('target-moved', `the atomic push failed: ${pushed.error}`);
-        if (pushed.ledgerRace && attempt < 4) {
-          const latest = freshRead(project, ['show', j.task, '--json'], fail);
-          if (latest.ledger !== range.ledger) {
-            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** attempt);
-            continue;
+      show = freshRead(project, ['show', j.task, '--json'], fail);
+      // Authority is re-read from the ledger at every finish: the launch actor must still be the task's coordinator or PO.
+      if (j.actor === 'pool:agents' || ![show.meta.coordinator, show.meta.po].includes(j.actor)) fail('not-authorized', `${j.actor} is no longer the coordinator or PO of ${j.task}`);
+      if ((show.derived.fastLane?.digest ?? null) !== (j.fastLaneDigest ?? null) || (show.derived.fastLane && !show.derived.fastLane.eligible)) fail('fast-lane-ineligible', `fast lane evidence changed or is missing; use hb task fast-lane ${j.task} --full --as <coordinator-or-po> and hb deliver ${j.task} for the full route`);
+      if (show.meta.integration !== j.integration) fail('task-changed', `${j.task} integrates into ${show.meta.integration}, not the pinned ${j.integration}`);
+      const changed = Object.entries(facts(show)).filter(([k, v]) => v !== j[k]).map(([k, v]) => `${k} ${v} (pinned ${j[k]})`);
+      if (changed.length) fail('task-changed', `${j.task} changed since launch: ${changed.join(', ')}`);
+      if (!pushedBefore && !window && show.derived.stage !== 'VERIFY') fail('task-changed', `${j.task} is at ${show.derived.stage}, not VERIFY`);
+      const range = freshRead(project, ['integration-check', j.task, '--base', j.target, '--head', candidate, '--json'], fail);
+      if (!range.ok) fail('range-differs', range.problems.join('; '));
+      if (show.ledger !== range.ledger) fail('ledger-unreadable', 'the ledger advanced during validation; retry the check');
+      if (!pushedBefore && !window) {
+        // The target is read again just before the intent, and the permission is read from that tip: a moved target refuses.
+        const before = tipNow();
+        if (before !== j.target) fail('target-moved', `origin's ${j.integration} is at ${before ?? 'none'}, not the pinned ${j.target}, before the update`);
+        const allowed = permission(project, before, j.integration, j.actor);
+        if (!allowed.ok) fail('permission', allowed.reason);
+        const nonce = randomBytes(8).toString('hex');
+        const prepared = freshRead(project, ['integration-fence', '--base', range.ledger, '--attempt', nonce, '--json'], fail);
+        progress('intent', { intent: { at: now(), from: j.target, to: candidate, attempt: nonce, ledger: range.ledger, fence: prepared.fence } });
+        crash('before-push');
+        const pushed = push(project, j, candidate, runId, nonce, prepared.fence, range.ledger);
+        crash('after-push');
+        if (pushed.ambiguous) fail('ambiguous-update', `the target was already current: ${pushed.ambiguous}`);
+        if (pushed.error) {
+          if (tipNow() !== j.target) fail('target-moved', `the atomic push failed: ${pushed.error}`);
+          if (pushed.ledgerRace && attempt < 4) {
+            const latest = freshRead(project, ['show', j.task, '--json'], fail);
+            if (latest.ledger && latest.ledger !== range.ledger) {
+              Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** attempt);
+              continue;
+            }
           }
+          fail('push-failed', `the atomic push failed: ${pushed.error}`);
         }
-        fail('push-failed', `the atomic push failed: ${pushed.error}`);
+        progress('pushed', { pushProof: pushed.proof });
       }
-      progress('pushed', { pushProof: pushed.proof });
-    }
-    break;
+      break;
     }
     if (window) {
       // The window closes under the permission the launch read at the pinned target: the tip is the candidate now.

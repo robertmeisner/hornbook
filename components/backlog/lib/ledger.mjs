@@ -167,7 +167,7 @@ export function addedOrder(repo, commit) {
 function isRejection(output, base) {
   const ledger = output.split('\n').find((line) => line.includes(':refs/heads/hb/backlog\t'));
   if (/\[rejected\] \((fetch first|non-fast-forward|stale info)\)/i.test(ledger ?? '')) return true;
-  return /\[remote rejected\] \(atomic transaction failed\)/.test(ledger ?? '')
+  return /\[remote rejected\] \((atomic transaction failed|failed to update ref|incorrect old value provided)\)/.test(ledger ?? '')
     && output.includes(`cannot lock ref 'refs/heads/hb/backlog': is at `)
     && output.includes(` but expected ${base}`)
     && (output.match(/cannot lock ref /g) ?? []).length === 1;
@@ -228,7 +228,7 @@ export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache } =
       return { commit, attempts: i + 1, result: plan.result, ...(trackingError ? { trackingError } : {}) };
     }
     lastErr = `${res.err}\n${res.out}`;
-    if (!isRejection(lastErr, base) || fetchLedger(repo) === base) throw new Error(`push failed: ${lastErr.trim()}`);
+    if (!Number.isInteger(res.status) || !isRejection(lastErr, base) || fetchLedger(repo) === base) throw new Error(`push failed: ${lastErr.trim()}`);
     if (i + 1 < attempts) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** i);
   }
   const e = new Error(`contention: ${BRANCH} changed during ${attempts} attempts; try again`);

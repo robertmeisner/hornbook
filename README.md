@@ -289,6 +289,8 @@ The ledger's integration default is `main` when absent; set it with `hb task set
 
 ## Run workflows
 
+Set `"taskRunLimit": { "limit": 3, "mode": "warn" }` in `harness.json` and rebuild and activate the release to check concurrent project `harness-task` runs at launch. Use `"refuse"` to stop at the limit or when the inventory is unavailable; `"warn"` proceeds with a diagnostic. With no setting the default is nonblocking. This is a snapshot, so simultaneous launches can both pass; policy text and `parallel.max` do not enforce this run limit.
+
 `hb run`, `hb deliver`, `hb run --check` and `hb run --wait` use the verified host recorded for the workflow release. Development source may advance independently. The host is retained under `$HB_HOME/.dev-harness/hosts` (or `~/.dev-harness/hosts`); keep it while any run may need it. For local bootstrap and recovery, use `hb host import --path <local-builder-source>`; for an older run use `hb host import --check <run-id> --path <local-builder-repository>`. See [host snapshots and recovery](docs/guide.md#host-snapshots-and-recovery).
 
 

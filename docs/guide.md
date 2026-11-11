@@ -688,6 +688,8 @@ It exits 0 only when every check passes and every sign-in or key is present, and
 
 ### Starting a run in the background, and waiting for it
 
+Set `"taskRunLimit": { "limit": 3, "mode": "warn" }` in `harness.json` and rebuild and activate the release to check concurrent project `harness-task` runs at launch. Use `"refuse"` to stop at the limit or when the inventory is unavailable; `"warn"` proceeds with a diagnostic. With no setting the default is nonblocking. This is a snapshot, so simultaneous launches can both pass; policy text and `parallel.max` do not enforce this run limit.
+
 A command an assistant runs may end before a long run does. `hb run <workflow> ...` starts the run under a supervisor process, waits until Archon has named the run and confirmed it, and prints a JSON summary with the run id, its status, the log path and the `hb run --wait` command, then exits 0. The run and its supervisor go on without the command. The supervisor appends one launch line to `.harness/runs.jsonl` once Archon names the run, writes a heartbeat to the launch's log every 30 seconds, and enforces the spend limits, so a detached run that reaches a limit stops after the command has returned, with the reason in `runs.jsonl`.
 
 ```bash

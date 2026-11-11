@@ -825,7 +825,7 @@ const RECORD_EXAMPLES = {
   'dependency-override': { dependency: 'DH-1', reason: 'why the override is needed' },
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation'];
 
 // --- refreshing a task branch after a release ---
 
@@ -1367,6 +1367,32 @@ const commands = {
     print(opts, { id, ledger: res.commit }, `Diff attested for ${id}; continue with hb deliver ${id} --as <coordinator>.`);
   },
 
+  interpret(opts) {
+    const id = opts._[0], actor = makeActor(opts, call.env);
+    if (opts.widenScope === 'yes') throw refuse('an answer that widens scope needs hb task scope-change');
+    if (opts.widenScope !== 'no' || !opts.run || !opts.question?.trim() || !opts.answer?.trim() || !/^[1-9][0-9]*$/.test(opts.criterion ?? '')) throw new Error('usage: interpret <id> --run R --question Q --criterion N --answer A --widen-scope no --as <po>');
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id), valid = countedReceipts(model, id).valid;
+      if (actor.id !== t.meta.po && !delegated([...(model.receipts.get('*') ?? []), ...valid], 'po', actor, t)) throw refuse('only the PO or its recorded delegate may interpret a criterion');
+      if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused`);
+      const criterion = Number(opts.criterion);
+      if (!t.sections.acceptance?.[criterion - 1]) throw refuse('criterion does not exist on the current task version');
+      if (valid.some((r) => r.type === 'interpretation' && r.run === opts.run && r.question === opts.question)) throw refuse('this question already has a decision; use scope-change for a new answer');
+      let lines, record, diagnostic, context;
+      try {
+        lines = fs.readFileSync(path.join(call.project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+        const line = lines.filter((r) => r.run === opts.run && r.workflow === 'harness-task' && r.artifacts).at(-1);
+        record = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'run-record.json'), 'utf8'));
+        diagnostic = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'implement-diagnostic.json'), 'utf8'));
+        context = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'task-context.json'), 'utf8'));
+      } catch { throw refuse('cannot read the named run and its stop evidence'); }
+      const questions = Array.isArray(diagnostic?.coordinatorItems) ? diagnostic.coordinatorItems : diagnostic?.message?.match(/coordinator:.*?(?=; (?:coordinator|run|verify):|$)/gs) ?? [];
+      if (context.id !== id || context.version !== t.version || record.run !== opts.run || !['failed', 'completed', 'cancelled'].includes(record.status) || !Number.isFinite(Date.parse(record.completedAt)) || record.provenance?.criteriaSnapshot?.id !== id || record.provenance?.criteriaSnapshot?.version !== t.version.slice(0, 12) || diagnostic.blocked !== true || !questions.includes(opts.question)) throw refuse('the run does not contain that coordinator item on the current task version');
+      return { message: `Interpret criterion for ${id}`, changes: [newReceipt('interpretation', id, { taskVersion: t.version, run: opts.run, question: opts.question, criterion, answer: opts.answer }, actor, 'po')] };
+    });
+    print(opts, { id, ledger: res.commit }, `Interpretation recorded for ${id}.`);
+  },
+
   ready(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
@@ -1783,7 +1809,7 @@ const commands = {
     const t = task(model, opts._[0]);
     const d = model.derived(t.id);
     const size = sizeOf(t, model.hb);
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, sections: t.sections, derived: d, size, raw: t.raw }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, sections: t.sections, derived: d, size, raw: t.raw, ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}`);
   },
 
   // Prepare an object only; the host pushes it together with the integration ref under leases.
@@ -2279,6 +2305,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        accept; the bound form refuses if the task, verify or integrated result moved
   reject <id> --to STAGE --reason R --channel C
   backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit
+  interpret <id> --run R --question Q --criterion N --answer A --widen-scope no --as <po>
   pause <id> --reason R | resume <id> --channel C | scope-change <id> --reason R [--regrill]
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R
   migrate <file.md> --stage ID=STATUS ... [--claim ID=actor,branch,baseline] --po A --coordinator A

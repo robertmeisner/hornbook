@@ -324,8 +324,9 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
   const states = Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.state]));
   const problems = [...started.problems, ...required.filter((g) => states[g] !== 'completed').map((g) => `gate ${g} is ${states[g] ?? 'absent'}`)];
   // A file-route run carries a pointer in Archon's recorded message; the artifact it names must still be that message.
+  // Only a run whose own release pins the file route is checked: on the command-line route such a line was legal text.
   const recorded = String(detail.user_message ?? '').trimEnd();
-  if (states.provenance === 'completed' && /^Run message:/m.test(recorded)) {
+  if (states.provenance === 'completed' && /^Run message:/m.test(recorded) && releaseFileRoute(project, started.id, workflow)) {
     const pointer = messagePointer(recorded);
     if (!pointer) problems.push('run message pointer unreadable in run');
     else {
@@ -817,6 +818,40 @@ export function prepareMessage(message) {
 }
 export function removeMessageFile(dir) {
   if (dir) try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* a disposable temp folder; the run result stands */ }
+}
+// The full message a file-route run recorded only as a pointer, read from the artifacts copy the gate wrote. Null when
+// the recorded message is not a pointer, or the copy is missing or its bytes no longer match the pointer.
+export function recordedFullMessage(artifacts, message) {
+  const pointer = messagePointer(message);
+  if (!pointer) return null;
+  try {
+    const bytes = fs.readFileSync(path.join(artifacts, 'message.md'));
+    return createHash('sha256').update(bytes).digest('hex') === pointer.sha256 ? bytes.toString('utf8') : null;
+  } catch { return null; }
+}
+// Put back the file a file-route run's recorded pointer names, so Archon can read the message again when the run is
+// continued. Only hb's own run-message folder is written. Returns the folder for the continuation's cleanup.
+export function restoreMessageFile(message, text) {
+  const pointer = messagePointer(message);
+  if (!pointer) return null;
+  const dir = path.dirname(pointer.file);
+  if (path.basename(pointer.file) !== 'message.md' || !path.basename(dir).startsWith('hb-run-message-')) {
+    throw new Error(`the recorded run message names ${pointer.file}, which is not an hb run message file; nothing launched`);
+  }
+  const bytes = Buffer.from(String(text ?? ''), 'utf8');
+  if (createHash('sha256').update(bytes).digest('hex') !== pointer.sha256) {
+    throw new Error('the run message rebuilt from the run artifacts does not match the recorded pointer sha256; nothing launched');
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(pointer.file, bytes);
+  return { dir };
+}
+// The route a run's own release pins for a workflow: a run recorded before the file route must keep the command-line
+// message it was started with, even when a newer release is active now.
+function releaseFileRoute(project, releaseId, workflow) {
+  try {
+    return fs.readFileSync(path.join(releasePath(project, releaseId), 'archon', 'harness', workflow, `${workflow}.yaml`), 'utf8').includes('gate.mjs run-message');
+  } catch { return false; }
 }
 // Refuses before any file is written or any Archon process starts: the route's length limit and the reserved label.
 export function checkRunMessage(workflow, route, message) {
@@ -1436,16 +1471,29 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw recoveryRefused(refusal);
   const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
-  const message = String(detail.user_message ?? '');
+  const recorded = String(detail.user_message ?? '');
+  // A file-route run recorded only its pointer; the gate's message.md holds the full message. Rebuild it so the
+  // continuation's own gates read the task, and hash the full text as the original launch proof did.
+  let message = recorded;
+  let messageText = recorded;
+  if (runMessageRoute(project, 'harness-task') === 'file') {
+    const pointer = messagePointer(recorded);
+    if (pointer === undefined) throw recoveryRefused(`run ${runId}'s recorded message has a Run message line that does not parse, so its task cannot be read; the worktree is kept; start over with hb run harness-task --task ${task} --as ${actor}`);
+    if (pointer) {
+      const rebuilt = recordedFullMessage(artifacts, recorded);
+      if (rebuilt === null) throw recoveryRefused(`run ${runId}'s run message file ${pointer.file} is gone and its artifacts copy ${path.join(artifacts, 'message.md')} is missing or changed, so its task cannot be read; the worktree is kept; start over with hb run harness-task --task ${task} --as ${actor}`);
+      messageText = rebuilt;
+    }
+  }
   const adoptProof = mode === 'adopt' ? {
     task, branch: proof.branch, taskBranch: proof.taskBranch ?? `hb/task/${task}`, actor, originalActor: proof.actor,
     version: proof.version, claimBaseline: proof.claimBaseline, claimReceipt: proof.claimReceipt,
-    baseline: proof.baseline, release: proof.release, messageHash: createHash('sha256').update(message).digest('hex'),
+    baseline: proof.baseline, release: proof.release, messageHash: createHash('sha256').update(messageText).digest('hex'),
     continuation: { mode: 'adopt', sourceRun: runId },
   } : null;
   const integration = show.meta?.integration || 'main';
   return {
-    mode, runId, actor, originalActor: proof.actor, task, message, workingPath, branch,
+    mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
     proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env,
     envForRun: runChildEnv(env, origin, integration), gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project),
@@ -1790,6 +1838,8 @@ export function recoverSourceIntent(project, record, actor, message, status, lis
     if (record.workflow !== 'harness-task' || typeof message !== 'string') return false;
     const p = record.provenance;
     const context = readJson(path.join(record.artifacts, 'task-context.json'), null);
+    // The launch proof hashed the full message; a file-route run recorded only the pointer, so read the artifact copy.
+    const fullText = recordedFullMessage(record.artifacts, message) ?? message;
     const lines = fs.readFileSync(RUNS(project), 'utf8').split('\n').flatMap((line) => {
       try { return [JSON.parse(line)]; } catch { return []; }
     });
@@ -1799,7 +1849,7 @@ export function recoverSourceIntent(project, record, actor, message, status, lis
     if (lines.some((r) => r.run && r.deliveryLaunch?.branch === d.branch)) return false;
     if (!/^[0-9a-f]{64}$/.test(d.version ?? '') || !/^[0-9a-f]{40,64}$/.test(d.baseline ?? '') ||
         !/^[0-9a-f]{40,64}$/.test(d.claimBaseline ?? '') || !d.release || d.actor !== actor ||
-        d.messageHash !== createHash('sha256').update(message).digest('hex')) return false;
+        d.messageHash !== createHash('sha256').update(fullText).digest('hex')) return false;
     if (p.run !== record.run || p.workflow !== 'harness-task' || p.task !== message || p.branch !== d.branch ||
         p.release !== d.release || p.baseline !== d.baseline || record.baseline !== d.baseline ||
         p.claimBaseline !== d.claimBaseline || p.criteriaSnapshot?.id !== d.task || p.criteriaSnapshot?.version !== d.version.slice(0, 12) ||

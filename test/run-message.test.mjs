@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { COMMAND_LINE_LIMIT, RUN_MESSAGE_LIMIT, buildBatch, checkRunMessage, messagePointer, preflightRun, prepareMessage, prepareRun, runMessageRoute, runWorkflow, verifyRun } from '../src/archon.mjs';
+import { COMMAND_LINE_LIMIT, RUN_MESSAGE_LIMIT, buildBatch, checkRunMessage, messagePointer, preflightRun, prepareMessage, prepareRecovery, prepareRun, recordedFullMessage, recoverSourceIntent, removeMessageFile, restoreMessageFile, runMessageRoute, runWorkflow, verifyRun } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { runMessage as taskRunMessage } from '../components/backlog/lib/format.mjs';
 import { buildRelease } from '../src/build.mjs';
@@ -41,7 +41,7 @@ fs.mkdirSync(path.dirname(BIN), { recursive: true });
 fs.copyFileSync(process.execPath, BIN);
 
 const saved = Object.fromEntries(['HB_HOME', 'NODE_OPTIONS', 'TMPDIR', 'TMP', 'TEMP', 'HB59_STATE', 'HB59_WORKFLOW', 'HB59_STATUS', 'HB59_NODES',
-  'HB59_USER_MESSAGE_BASE64', 'HB59_GATE_FILE', 'HB59_RUN_EXIT'].map((k) => [k, process.env[k]]));
+  'HB59_USER_MESSAGE_BASE64', 'HB59_GATE_FILE', 'HB59_RUN_EXIT', 'HB59_WORKING_PATH', 'HB59_CHECKOUT_BASELINE'].map((k) => [k, process.env[k]]));
 const restore = () => {
   for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
 };
@@ -66,6 +66,8 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
     if (user === null) { try { user = fs.readFileSync(path.join(state, 'last-message.json'), 'utf8'); } catch { user = ''; } }
     out({ id, workflow_name: process.env.HB59_WORKFLOW || 'harness-task', status: process.env.HB59_STATUS || 'completed',
       transcript_path: path.join(state, 'logs', id + '.jsonl'), user_message: user,
+      working_path: process.env.HB59_WORKING_PATH || undefined,
+      checkout_baseline: process.env.HB59_CHECKOUT_BASELINE ? { commit: process.env.HB59_CHECKOUT_BASELINE } : undefined,
       nodes: JSON.parse(process.env.HB59_NODES || '[]'), started_at: '2026-01-01T00:00:00.000Z', completed_at: '2026-01-01T00:01:00.000Z' });
     process.exit(0);
   }
@@ -128,6 +130,11 @@ const WORKFLOWS = {
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
       node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 `,
+  'harness-selftest': `  - id: provenance # hb:gate
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
+`,
   w: `  - id: provenance
     bash: |
       node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
@@ -158,8 +165,12 @@ function project(name, { workflow = [], task = false } = {}) {
     tools: { archon: { version: 'test', bin: { [PLAT]: NODE_BASE } } },
   }));
   for (const w of workflow) {
+    const text = `name: ${w}\nnodes:\n${WORKFLOWS[w]}`;
     fs.mkdirSync(path.join(dir, `.archon/workflows/harness/${w}`), { recursive: true });
-    fs.writeFileSync(path.join(dir, `.archon/workflows/harness/${w}/${w}.yaml`), `name: ${w}\nnodes:\n${WORKFLOWS[w]}`);
+    fs.writeFileSync(path.join(dir, `.archon/workflows/harness/${w}/${w}.yaml`), text);
+    // The same workflow as the active release pins it, so a run's own route is readable from its release.
+    fs.mkdirSync(path.join(dir, `.harness/releases/test/archon/harness/${w}`), { recursive: true });
+    fs.writeFileSync(path.join(dir, `.harness/releases/test/archon/harness/${w}/${w}.yaml`), text);
   }
   if (task) stubTask(dir);
   fs.writeFileSync(path.join(dir, 'AGENTS.md'), 'base\n');
@@ -414,7 +425,7 @@ test('#4 the built workflows read the whole run message and keep their gates', a
 
 test('#5 verifyRun checks the recorded pointer and the run message.md', () => {
   resetState();
-  const p = project('verify');
+  const p = project('verify', { workflow: ['harness-selftest'] });
   const artifact = (run) => path.join(STATE, 'artifacts', 'runs', run);
   const message = 'the task as hb passed it';
   const pointer = prepareMessage(message);
@@ -464,6 +475,98 @@ test('#5 verifyRun checks the recorded pointer and the run message.md', () => {
     }
   }
   resetState();
+});
+
+test('B1: restoreMessageFile puts the recorded message file back, and refuses a foreign path or changed text', () => {
+  const text = 'Backlog task DH-59\nsecond line with CRLF\r\nand a non-ASCII ✓';
+  const prepared = prepareMessage(text);
+  try {
+    fs.rmSync(prepared.dir, { recursive: true, force: true });
+    const restored = restoreMessageFile(prepared.text, text);
+    assert.equal(fs.readFileSync(prepared.file, 'utf8'), text);
+    assert.equal(sha(fs.readFileSync(prepared.file)), prepared.sha256);
+    assert.equal(path.resolve(restored.dir), path.resolve(prepared.dir));
+    assert.throws(() => restoreMessageFile(pointerText('first', sha(text), path.join(ROOT, 'not-hb', 'message.md')), text), /not an hb run message file/);
+    assert.throws(() => restoreMessageFile(prepared.text, 'changed'), /does not match the recorded pointer sha256/);
+  } finally { removeMessageFile(prepared.dir); }
+});
+
+test('B1: recoverSourceIntent matches the launch proof against the full message behind a file-route pointer', () => {
+  const text = 'Backlog task DH-59\nbody\nmore';
+  const prepared = prepareMessage(text);
+  const root = fs.mkdtempSync(path.join(ROOT, 'recover-source-'));
+  try {
+    const project = path.join(root, 'project');
+    const artifacts = path.join(root, 'state/artifacts/runs/run-1');
+    fs.mkdirSync(path.join(project, '.harness'), { recursive: true });
+    fs.mkdirSync(artifacts, { recursive: true });
+    fs.writeFileSync(path.join(artifacts, 'message.md'), text);
+    const version = 'f'.repeat(64);
+    const baseline = 'a'.repeat(40);
+    const claimBaseline = 'b'.repeat(40);
+    fs.writeFileSync(path.join(artifacts, 'task-context.json'), JSON.stringify({ id: 'DH-59', version, derived: { version } }));
+    const proof = { task: 'DH-59', branch: 'hb/harness-task-1', actor: 'claude:tester', version, claimBaseline, baseline, release: 'test', messageHash: sha(text) };
+    fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ workflow: 'harness-task', deliveryLaunch: proof })}\n`);
+    const record = {
+      run: 'run-1', workflow: 'harness-task', artifacts, baseline,
+      provenance: { run: 'run-1', workflow: 'harness-task', task: prepared.text, branch: proof.branch, release: 'test', baseline, claimBaseline, criteriaSnapshot: { id: 'DH-59', version: version.slice(0, 12) } },
+    };
+    const status = { version, claim: { actor: { id: 'claude:tester' }, baseline: claimBaseline } };
+    const list = () => ({ runs: [{ id: 'run-1', workflow_name: 'harness-task', user_message: prepared.text }], total: 1 });
+    const lines = () => fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(recoverSourceIntent(project, record, 'claude:tester', prepared.text, status, list), true);
+    assert.equal(lines().at(-1).run, 'run-1');
+  } finally {
+    removeMessageFile(prepared.dir);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('B1: prepareRecovery rebuilds and hashes the full message behind a file-route pointer', () => {
+  resetState();
+  const p = project('recover', { workflow: ['harness-task'], task: true });
+  const full = `Backlog task DH-59 (version ${VERSION.slice(0, 12)}): Long task\n\nDescription\n\n${'body line\n'.repeat(20)}`;
+  const prepared = prepareMessage(full);
+  const keys = ['HB59_WORKFLOW', 'HB59_STATUS', 'HB59_NODES', 'HB59_USER_MESSAGE_BASE64', 'HB59_WORKING_PATH', 'HB59_CHECKOUT_BASELINE'];
+  const before = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  const runId = '00000000-0000-4000-8000-000000000059';
+  const wt = path.join(ROOT, 'recover-wt');
+  try {
+    sh(p, 'worktree', 'add', '-q', '-b', 'hb/harness-task-1', wt);
+    const baseline = sh(wt, 'rev-parse', 'HEAD');
+    const art = path.join(STATE, 'artifacts', 'runs', runId);
+    fs.mkdirSync(art, { recursive: true });
+    fs.copyFileSync(prepared.file, path.join(art, 'message.md'));
+    fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({
+      run: runId, workflow: 'harness-task', task: prepared.text, branch: 'hb/harness-task-1', baseline,
+      claimBaseline: 'a'.repeat(40), release: 'test', criteriaSnapshot: { id: 'DH-59', version: VERSION.slice(0, 12) },
+    }));
+    const proof = {
+      task: 'DH-59', branch: 'hb/harness-task-1', taskBranch: 'hb/task/DH-59', actor: ACTOR, version: VERSION,
+      claimBaseline: 'a'.repeat(40), claimReceipt: 'claim-r1', baseline, release: 'test', messageHash: sha(full),
+    };
+    fs.mkdirSync(path.join(p, '.harness'), { recursive: true });
+    fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), `${JSON.stringify({ run: runId, workflow: 'harness-task', deliveryLaunch: proof })}\n`);
+    process.env.HB59_WORKFLOW = 'harness-task';
+    process.env.HB59_STATUS = 'failed';
+    process.env.HB59_NODES = '[]';
+    process.env.HB59_USER_MESSAGE_BASE64 = Buffer.from(prepared.text, 'utf8').toString('base64');
+    process.env.HB59_WORKING_PATH = wt;
+    process.env.HB59_CHECKOUT_BASELINE = baseline;
+    // The recorded message stays exactly what Archon saw; the full text is rebuilt from the gate's artifact copy.
+    assert.equal(recordedFullMessage(art, prepared.text), full);
+    const resume = prepareRecovery(p, { mode: 'resume', runId, actor: ACTOR });
+    assert.equal(resume.message, prepared.text);
+    assert.equal(resume.messageText, full);
+    // An adoption hashes the full message, as the original launch proof did, not the recorded pointer.
+    const adopt = prepareRecovery(p, { mode: 'adopt', runId, actor: ACTOR });
+    assert.equal(adopt.adoptProof.messageHash, sha(full));
+  } finally {
+    for (const k of keys) if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k];
+    removeMessageFile(prepared.dir);
+    fs.rmSync(wt, { recursive: true, force: true });
+    resetState();
+  }
 });
 
 test('#6 both routes refuse before any Archon process or file write', () => {

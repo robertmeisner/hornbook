@@ -58,6 +58,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   deliver <task> --as host:name [--admission text]  resume or start delivery
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
+  run <workflow> --message-file <path> [same options]
+    read the message from a UTF-8 file instead of the command line; for
+    harness-task --task it becomes the coordinator notes
   run <workflow> --preflight [--task ID --as host:name]
     report requirements, estimate and worktree; starts nothing
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
@@ -137,7 +140,7 @@ const HELP = {
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
   deliver: 'hb deliver <task> --as host:name',
-  run: 'hb run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name',
+  run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name',
   guide: 'hb guide',
   ui: 'hb ui [--port n]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>]',
@@ -164,7 +167,7 @@ try {
       locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
       detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
       port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
-      preflight: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      preflight: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' },
     },
   }));
 } catch (err) {
@@ -173,6 +176,21 @@ try {
 }
 const [cmd, ...args] = positionals;
 const project = path.resolve(opts.project ?? '.');
+// --message-file replaces the message words: its UTF-8 text, without the leading byte-order mark and trailing carriage
+// returns and newlines. It is read and checked here, before the release is recovered and before any Archon process
+// starts, so a bad file or a conflicting command line refuses the run with nothing done.
+let fileMessage;
+function readMessageFile() {
+  if (opts['message-file'] === undefined) return;
+  if (opts.check !== undefined) throw new Error('--message-file goes with a new run; --check reads the message Archon recorded');
+  if (args.length > 1) throw new Error('give the message as words or with --message-file, not both');
+  if (['wait', 'cancel', 'resume', 'adopt', 'recover-launch'].some((k) => opts[k] !== undefined)) throw new Error('--message-file goes with a new run; it does not go with reading or continuing a run');
+  try {
+    fileMessage = fs.readFileSync(opts['message-file'], 'utf8').replace(/^\uFEFF/, '').replace(/[\r\n]+$/, '');
+  } catch (e) {
+    throw new Error(`cannot read --message-file ${opts['message-file']}: ${e.message}`);
+  }
+}
 const show = (o) => console.log(JSON.stringify(o, null, 2));
 const toStderr = (line) => console.error(line);
 
@@ -421,7 +439,7 @@ const commands = {
       if (!args.length) throw Object.assign(new Error('usage: hb run <workflow> --preflight [--task ID --as host:name]'), { exitCode: 2 });
       await recoverRelease(project);
       const report = preflightReport(project, args[0], {
-        task: opts.task, actor, subject: opts.subject, branch: opts.branch, message: args.slice(1).join(' '), noWorktree: opts['no-worktree'], env: process.env, auth: agentAuth,
+        task: opts.task, actor, subject: opts.subject, branch: opts.branch, message: fileMessage ?? args.slice(1).join(' '), noWorktree: opts['no-worktree'], env: process.env, auth: agentAuth,
       });
       for (const line of report.lines) console.log(line);
       if (!report.ok) process.exitCode = 1;
@@ -429,7 +447,7 @@ const commands = {
     }
     await recoverRelease(project);
     if (opts.wait === undefined && !opts.check) {
-      const d = await launchDetached(project, args[0], args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head });
+      const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head });
       if (d.error) { console.error(`hb: ${d.error}`); process.exitCode = 1; return; }
       if (d.noWork) return console.log(d.noWork.message);
       const { supervisorPid, ...started } = d.started;
@@ -561,6 +579,8 @@ if (opts.help) {
 } else {
   try {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
+    // The message file is read before the release is recovered: a bad file refuses the run with nothing checked or started.
+    if (cmd === 'run') readMessageFile();
     if (cmd === 'deliver' || (cmd === 'run' && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined && opts.resume === undefined && opts.adopt === undefined)) {
       // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
       // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.

@@ -63,7 +63,7 @@ const REFUSAL_REPRO = {
   'stale-task-branch': 'Claim a task whose hb/task/<id> branch on origin holds an older harness release than the active one, then start a run of that task with --task. hb refuses the run before any paid work.',
   'actor-missing': 'Start a --task run without --as and without HB_ACTOR. hb refuses the run before any paid work.',
   'claim-missing': 'Start a --task run of a task that has no claim, or whose claim another actor holds. hb refuses the run before any paid work.',
-  'message-too-long': 'Start a run whose message is longer than 24000 characters, for example with a 24001-character message argument. hb refuses the run before any paid work.',
+  'message-too-long': 'Start a run whose message is longer than its installed workflow accepts: over 24000 characters on the command-line route, or over 200000 through a message file. hb refuses the run before any paid work.',
   'stop-unanswered': 'Let a managed harness-task run stop on a coordinator: item, then start the same task again without answering it in the task notes or in the rerun message. hb refuses the rerun before any paid work.',
 };
 

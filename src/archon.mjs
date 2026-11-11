@@ -323,6 +323,17 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
   const required = release?.gates[workflow] ?? [];
   const states = Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.state]));
   const problems = [...started.problems, ...required.filter((g) => states[g] !== 'completed').map((g) => `gate ${g} is ${states[g] ?? 'absent'}`)];
+  // A file-route run carries a pointer in Archon's recorded message; the artifact it names must still be that message.
+  const recorded = String(detail.user_message ?? '').trimEnd();
+  if (states.provenance === 'completed' && /^Run message:/m.test(recorded)) {
+    const pointer = messagePointer(recorded);
+    if (!pointer) problems.push('run message pointer unreadable in run');
+    else {
+      const artifact = path.join(artifacts, 'message.md');
+      if (!exists(artifact)) problems.push('run message missing in run: message.md');
+      else if (createHash('sha256').update(fs.readFileSync(artifact)).digest('hex') !== pointer.sha256) problems.push('run message changed in run: message.md');
+    }
+  }
   const wt = detail.working_path;
   // An untrusted release skips every check that depends on it; started.problems already block the run.
   if (release) {
@@ -373,7 +384,9 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
   // Sessions are checked against what the run's own release declared, so a run on an earlier release keeps its rules.
   problems.push(...sessionProblems(detail.nodes ?? [], release?.sessions?.[workflow] ?? {}));
   if (workflow === 'harness-task' && (detail.nodes ?? []).some((n) => n.nodeId === 'review-r1' && n.state === 'completed')) {
-    const match = String(provenance?.task ?? '').match(/^Task context: source ".*" \(SHA-256 ([0-9a-f]{64})\)\./m);
+    // The full message lives in message.md on a file-route run; provenance.task is its short pointer there.
+    const full = (() => { try { return fs.readFileSync(path.join(artifacts, 'message.md'), 'utf8'); } catch { return String(provenance?.task ?? ''); } })();
+    const match = full.match(/^Task context: source ".*" \(SHA-256 ([0-9a-f]{64})\)\./m);
     if (match) {
       try {
         const bytes = fs.readFileSync(path.join(artifacts, 'task-context.json'));
@@ -770,6 +783,53 @@ function taskContent(show) {
 }
 const taskContentDigest = (show) => createHash('sha256').update(JSON.stringify(taskContent(show))).digest('hex');
 
+// hb hands a run message to Archon one of two ways, decided by the installed workflow: a workflow whose provenance node
+// also runs `gate.mjs run-message` reads the full message from a file, so the command line carries only two short lines;
+// any other (an older release's workflow, or one not installed) takes the whole message as one command-line argument.
+export const RUN_MESSAGE_LIMIT = 200000;
+export const COMMAND_LINE_LIMIT = 24000;
+export const RUN_MESSAGE_LABEL = 'Run message:';
+export const RUN_MESSAGE_LINE_REFUSAL = 'a run message line may not start with "Run message:"; hb keeps that for its pointer to the message file';
+const RUN_MESSAGE_POINTER = /^Run message: sha256 ([0-9a-f]{64}) at (.+)$/;
+export function runMessageRoute(project, workflow) {
+  try {
+    return fs.readFileSync(path.join(project, '.archon', 'workflows', 'harness', workflow, `${workflow}.yaml`), 'utf8').includes('gate.mjs run-message') ? 'file' : 'command-line';
+  } catch { return 'command-line'; }
+}
+// The pointer hb appends on the file route: null when no line starts with the label, undefined when one does but no
+// single valid pointer line ends the message.
+export function messagePointer(message) {
+  const lines = String(message ?? '').trimEnd().split('\n');
+  const named = lines.filter((line) => line.startsWith(RUN_MESSAGE_LABEL));
+  if (!named.length) return null;
+  const match = lines.at(-1).match(RUN_MESSAGE_POINTER);
+  return named.length === 1 && match ? { sha256: match[1], file: match[2] } : undefined;
+}
+// Writes the full message to a fresh temp file and returns the two-line argument naming it, plus the file's raw sha256.
+export function prepareMessage(message) {
+  const text = String(message ?? '');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-run-message-'));
+  const file = path.resolve(dir, 'message.md');
+  fs.writeFileSync(file, text, 'utf8');
+  const hash = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  const first = text.split('\n')[0].slice(0, 200);
+  return { text: `${first}\nRun message: sha256 ${hash} at ${file.split(path.sep).join('/')}`, file, dir, sha256: hash };
+}
+export function removeMessageFile(dir) {
+  if (dir) try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* a disposable temp folder; the run result stands */ }
+}
+// Refuses before any file is written or any Archon process starts: the route's length limit and the reserved label.
+export function checkRunMessage(workflow, route, message) {
+  const text = String(message ?? '');
+  if (route === 'file') {
+    if (text.length > RUN_MESSAGE_LIMIT) throw refused(`the run message is ${text.length} characters, over the 200,000-character limit; split the task`, 'message-too-long');
+    if (text.split('\n')[0].startsWith(RUN_MESSAGE_LABEL)) throw refused(RUN_MESSAGE_LINE_REFUSAL, 'message-too-long');
+    return;
+  }
+  if (text.length > COMMAND_LINE_LIMIT) throw refused(`the run message is ${text.length} characters, over the 24,000-character limit: ${workflow} takes the message on the command line, which Windows caps near 32,000 characters, so shorten the message or activate a release whose workflow reads the run message from a file`, 'message-too-long');
+  if (/^Run message:/m.test(text)) throw refused(RUN_MESSAGE_LINE_REFUSAL, 'message-too-long');
+}
+
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
 // Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
@@ -838,9 +898,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     message = `${task}\nRun input: ${Buffer.from(JSON.stringify([originalMessage].filter(Boolean))).toString('base64')}`;
   }
   else if (task && workflow !== ADJUDICATE && workflow !== RECHECK) message = `${task} ${message ?? ''}`.trim();
-  // The message is one command-line argument; Windows caps a command line near 32K characters.
-  const length = (message ?? '').length;
-  if (length > 24000) throw refused(`the run message is ${length} characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it`, 'message-too-long');
+  checkRunMessage(workflow, runMessageRoute(project, workflow), message);
   return { message, base, integration, sourceFacts, warnings, ...(recovery && { recovery }) };
 }
 
@@ -1040,7 +1098,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
     // Both subjects run on the current branch: a code finding is read at its own head from the shared object store.
     message = `${task} ${sel.subject}`;
   }
-  let pre, launch;
+  let pre, launch, messageFile = null;
   try {
     precheck(personalFiles(process.env));
     launch = workflow === INTEGRATE
@@ -1083,7 +1141,10 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
     ? { task, branch: where[1], taskBranch: pre.base, ...(pre.recovery && { recovery: pre.recovery }) } : null;
   // Keep Run input followed by Claim baseline as the terminal suffix parsed by the provenance gate.
   const launchMessage = deliveryLaunch ? pre.message.replace('\nRun input:', `\nHost launch branch: ${deliveryLaunch.branch}\nRun input:`) : pre.message;
-  if (launchMessage.length > 24000) throw refused(`the run message is ${launchMessage.length} characters, over the 24000-character command-line limit`, 'message-too-long');
+  // The final message decides the route's limits; the file is written only after every refusal check passed.
+  const route = runMessageRoute(project, workflow);
+  checkRunMessage(workflow, route, launchMessage);
+  messageFile = route === 'file' ? prepareMessage(launchMessage) : null;
   if (deliveryLaunch) {
     const resolved = git(project, 'rev-parse', '--verify', `refs/remotes/origin/${pre.base}^{commit}`);
     const baseline = resolved.ok ? resolved.stdout.trim() : null;
@@ -1092,7 +1153,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
       baseline, release: readActive(project).release ?? null,
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
   }
-  const prep = { message: launchMessage, integration: pre.integration, launch, bin, plain, env: runChildEnv(env, origin, pre.integration), gitConfig,
+  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: runChildEnv(env, origin, pre.integration), gitConfig,
     limits, dayBefore, where, before, ledgerBefore: ledgerTip(project), deliveryLaunch, warnings: pre.warnings ?? [] };
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.
@@ -1101,6 +1162,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   for (const warning of prep.warnings) console.error(warning);
   return prep;
   } catch (error) {
+    removeMessageFile(messageFile?.dir);
     if (launch) settleFailedLaunch(project, { ...launch, started: false }, workflow, error);
     throw error;
   }
@@ -1123,6 +1185,9 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   try { return await startRun(); } catch (e) {
     if (launch) settleFailedLaunch(project, launch, workflow, e);
     throw e;
+  } finally {
+    // The full message stays readable until the Archon workflow process has exited; the run settles above first.
+    removeMessageFile(prep.messageFile?.dir);
   }
   async function startRun() {
   const log = path.join(project, '.harness', `last-run-${process.pid}.log`);

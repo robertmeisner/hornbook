@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { NORMATIVE_SECTIONS, SECTIONS, openQuestions, taskSize, taskCheckFinding } from './format.mjs';
+import { NORMATIVE_SECTIONS, RUN_TEXT_WARN, SECTIONS, openQuestions, taskSize, taskCheckFinding } from './format.mjs';
 import { STAGE, activeClaim, countedReceipts, lastActivity, versionContinues } from './state.mjs';
 
 const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']);
@@ -60,6 +60,13 @@ export const BUILTIN = [
   { id: 'over-budget', check: (t, b, hb) => {
     const { chars, budget, over } = taskSize({ ...t, title: t.meta.title }, hb);
     return over && b.derived(t.id).stage !== 'DONE' ? [`run text is ${chars} characters, over the budget of ${budget}; split or tighten it before its next run`] : [];
+  } },
+  // A task past the tightening threshold but still inside the configured budget fits: grooming advises tightening it and
+  // never refuses; only the hard budget does that.
+  { id: 'long-run-text', check: (t, b, hb) => {
+    const { chars, budget, over } = taskSize({ ...t, title: t.meta.title }, hb);
+    return chars > RUN_TEXT_WARN && !over && b.derived(t.id).stage !== 'DONE'
+      ? [`run text is ${chars} characters, over the ${RUN_TEXT_WARN}-character tightening threshold; tighten it before it grows past the budget of ${budget}`] : [];
   } },
   { id: 'overlap', leafOnly: true, check: (t, b, c) => {
     const mine = pathClaim(b, t.id);

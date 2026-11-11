@@ -15,6 +15,51 @@ const sha256 = (d) => createHash('sha256').update(d).digest('hex');
 const hashFile = (f) => sha256(fs.readFileSync(f).toString('latin1').replace(/\r\n/g, '\n'));
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 const die = (msg) => { console.error(`GATE FAILED: ${msg}`); process.exit(1); };
+// hb hands a long run message through a file: the last line of the short message names the file and its sha256. null when
+// no line starts with the label (the message itself is the run message); undefined when the pointer does not parse.
+const RUN_MESSAGE_LABEL = 'Run message:';
+const RUN_MESSAGE_POINTER = /^Run message: sha256 ([0-9a-f]{64}) at (.+)$/;
+function messagePointer(message) {
+  const lines = String(message ?? '').trimEnd().split('\n');
+  const named = lines.filter((line) => line.startsWith(RUN_MESSAGE_LABEL));
+  if (!named.length) return null;
+  const match = lines.at(-1).match(RUN_MESSAGE_POINTER);
+  return named.length === 1 && match ? { sha256: match[1], file: match[2] } : undefined;
+}
+
+// The full run message the pointer names, checked against its sha256. Without a pointer the message is the run message.
+function fullMessage(message) {
+  const text = String(message ?? '');
+  const pointer = messagePointer(text);
+  if (pointer === null) return text;
+  if (pointer === undefined) die('run message pointer does not parse');
+  let bytes;
+  try { bytes = fs.readFileSync(pointer.file); } catch { die(`run message file ${pointer.file} is missing`); }
+  const actual = sha256(bytes);
+  if (actual !== pointer.sha256) die(`run message file ${pointer.file} changed: sha256 ${actual}, expected ${pointer.sha256}`);
+  return bytes.toString('utf8');
+}
+
+// Publishes the run message for the node prompts: message.md holds the full message, and a pointer is checked first.
+function runMessage(outDir, message) {
+  if (!outDir) die('usage: run-message <run artifacts folder> <message>');
+  const text = String(message ?? '').trimEnd();
+  const pointer = messagePointer(text);
+  if (pointer === undefined) die('run message pointer does not parse');
+  if (pointer === null) {
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'message.md'), text, 'utf8');
+    console.log(`run message ${text.length} characters`);
+    return;
+  }
+  let bytes;
+  try { bytes = fs.readFileSync(pointer.file); } catch { die(`run message file ${pointer.file} is missing`); }
+  const actual = sha256(bytes);
+  if (actual !== pointer.sha256) die(`run message file ${pointer.file} changed: sha256 ${actual}, expected ${pointer.sha256}`);
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(outDir, 'message.md'), bytes);
+  console.log(`run message sha256 ${actual}, ${bytes.toString('utf8').length} characters`);
+}
 const on = (s) => typeof s === 'number' && s > 0;
 
 function walk(dir, prefix = '') {
@@ -667,7 +712,7 @@ const blocked = (outDir) => diagnostic(outDir).blocked === true;
 function batchBaseline(outDir) {
   if (diagnostic(outDir).ok !== true && diagnostic(outDir).completeReport !== true) return null;
   let task;
-  try { task = readJson(path.join(outDir, 'provenance.json')).task; } catch { return null; }
+  try { task = fullMessage(readJson(path.join(outDir, 'provenance.json')).task); } catch { return null; }
   const m = typeof task === 'string' && task.match(/^Batch baseline: ([0-9a-f]{40})$/m);
   return m && spawnHidden('git', ['merge-base', '--is-ancestor', m[1], 'HEAD'], { encoding: 'utf8' }).status === 0 ? m[1] : null;
 }
@@ -753,6 +798,8 @@ function provenance(outDir, runId, workflow, task) {
   if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
   const originalTask = task;
   let snapshot;
+  // With a file route the message here is the short pointer; the checks below read the full message it names.
+  task = fullMessage(task);
   const input = task.match(/\nRun input: ([A-Za-z0-9+/=]+)(?=\n\nClaim baseline: [^\n]+$|$)/);
   if (input && (workflow === 'harness-task' || workflow === 'harness-groom')) {
     try {
@@ -866,7 +913,7 @@ function checkTaskContext(outDir) {
   if (!fs.existsSync(file)) return;
   let provenance;
   try { provenance = readJson(file); } catch (e) { die(`cannot check task context provenance: ${e.message}`); }
-  const lines = typeof provenance.task === 'string' ? provenance.task.split('\n').filter((line) => line.startsWith('Task context:')) : [];
+  const lines = fullMessage(provenance.task).split('\n').filter((line) => line.startsWith('Task context:'));
   if (!lines.length) return;
   const match = lines.length === 1 && lines[0].match(/^Task context: source (".*") \(SHA-256 ([0-9a-f]{64})\)\./);
   if (!match) die('invalid task context reference in provenance');
@@ -878,7 +925,7 @@ function checkTaskContext(outDir) {
 
 function fastLaneContext(outDir) {
   const provenance = path.join(outDir, 'provenance.json');
-  const pinned = fs.existsSync(provenance) && String(readJson(provenance).task ?? '').split('\n').some((line) => line.startsWith('Task context:'));
+  const pinned = fs.existsSync(provenance) && fullMessage(readJson(provenance).task).split('\n').some((line) => line.startsWith('Task context:'));
   const context = pinned ? readJson(path.join(outDir, 'task-context.json')) : null;
   return context?.derived?.fastLane?.selected ? context : null;
 }
@@ -1690,6 +1737,7 @@ else if (cmd === 'groom-baseline-report') {
 }
 else if (cmd === 'commits') commits(...args);
 else if (cmd === 'provenance') provenance(...args);
+else if (cmd === 'run-message') runMessage(...args);
 else if (cmd === 'untouched') untouched(...args);
 else if (cmd === 'integrate-merge') integrateMerge(args.join(' '));
 else if (cmd === 'integrate-candidate') integrateCandidate(args.join(' '));

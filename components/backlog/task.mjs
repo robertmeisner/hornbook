@@ -923,7 +923,7 @@ const commands = {
         message: 'Create the backlog',
         changes: [
           ['config.yml', `${stringifyYaml({ task_prefix: prefix })}\nstatuses: [${STATUSES.join(', ')}]\ndefault_status: IDEA\nremote_operations: false\ncheck_active_branches: false\n`],
-          ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 20000, integration: 'main' }, null, 2)}\n`],
+          ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 40000, integration: 'main' }, null, 2)}\n`],
           ['tasks/.keep', ''],
         ],
       }));
@@ -1640,8 +1640,13 @@ const commands = {
     if (key === 'integration' && !raw.startsWith('"')) value = raw;
     else try { value = JSON.parse(raw); } catch { throw new Error(`${key} needs a JSON value, not ${raw}`); }
     if (key === 'integration' && (typeof value !== 'string' || !value || value.startsWith('-') || !git(call.project, ['check-ref-format', '--branch', value], { allowFail: true }).ok || !git(call.project, ['check-ref-format', `refs/heads/${value}`], { allowFail: true }).ok)) throw new Error('integration needs a valid nonempty Git branch name');
+    if (key === 'maxRunChars' && (!Number.isInteger(value) || value <= 0)) throw new Error('maxRunChars needs a positive integer');
     const sub = key.split('.')[1];
     const res = write(opts, actor, (model) => {
+      if (key === 'maxRunChars') {
+        if (model.hb.maxRunChars === value) return null;
+        return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, maxRunChars: value }, null, 2)}\n`]] };
+      }
       if (key === 'integration') {
         if (model.hb.integration === value) return null;
         return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, integration: value }, null, 2)}\n`]] };
@@ -2315,7 +2320,7 @@ function control(opts, type, fields, receiptTask) {
   print(opts, { id, type }, `recorded ${type} for ${id}`);
 }
 
-const SETTINGS = ['parallel.max', 'parallel.exclusive', 'integration', 'fastLane'];
+const SETTINGS = ['parallel.max', 'parallel.exclusive', 'integration', 'fastLane', 'maxRunChars'];
 
 // One stderr note per other task a successful claim shares exact files with.
 function sharedNotes(id, shared) {

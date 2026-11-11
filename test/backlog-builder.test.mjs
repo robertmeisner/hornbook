@@ -123,6 +123,10 @@ test('built harness-groom and harness-task pass each gate call its round number,
   const groomContexts = Object.assign(ownPrevious('draft'), ...['grill-structure', 'grill-risk', 'synthesize'].map(ownPrevious));
   assert.deepEqual(contexts(groom, Object.keys(groomContexts)), groomContexts);
   assert.equal([...groom.matchAll(/^    context:/gm)].length, Object.keys(groomContexts).length, 'no other groom node declares a context');
+  // The built reviewer and synthesis prompts carry the continuation and recheck wording.
+  assert.match(node(groom, 'grill-structure-r2'), /a later round continues its own previous round/);
+  assert.match(node(groom, 'grill-risk-r2'), /recheck each blocker and should finding you reported earlier against the new draft/);
+  assert.match(node(groom, 'synthesize-r2'), /Merge only this round's two files/);
   assert.deepEqual(contexts(task, ['implement', 'review-r1', 'review-r2', 'review-r3', 'fix-r1', 'fix-r2', 'fix-r3']), {
     implement: undefined, 'review-r1': 'fresh', 'review-r2': '{ resume: review-r1 }', 'review-r3': '{ resume: review-r2 }',
     'fix-r1': '{ resume: implement }', 'fix-r2': '{ resume: implement }', 'fix-r3': '{ resume: implement }',

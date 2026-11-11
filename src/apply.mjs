@@ -179,7 +179,7 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
   let backlog = null;
   if (exists(script)) {
     const user = os.userInfo().username.toLowerCase().replace(/[^a-z0-9_-]+/g, '-') || 'unknown';
-    const res = spawnSync(process.execPath, [script, 'init', '--prefix', prefix(manifest.name ?? ''), '--as', actor ?? process.env.HB_ACTOR ?? `human:${user}`, '--json'], { cwd: project, encoding: 'utf8', windowsHide: true });
+    const res = spawnSync(process.execPath, [script, 'init', '--initial-prefix', prefix(manifest.name ?? ''), '--as', actor ?? process.env.HB_ACTOR ?? `human:${user}`, '--json'], { cwd: project, encoding: 'utf8', windowsHide: true });
     if (res.status !== 0) throw new Error(`backlog init failed: ${res.stderr.trim()}`);
     backlog = JSON.parse(res.stdout);
   }

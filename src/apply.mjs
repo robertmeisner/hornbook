@@ -9,7 +9,7 @@ import { initProject } from './edit.mjs';
 import { readRuns } from './evidence.mjs';
 import { loadManifest } from './manifest.mjs';
 import { install, readActive, readLedger, readPending, readRelease, syncLocal, verify } from './project.mjs';
-import { exists, git, readJson, walk, writeJson } from './util.mjs';
+import { exists, git, readJson, run, walk, writeJson } from './util.mjs';
 import { toolInstalled } from './tools.mjs';
 
 export function adoptBacklog(dir) {
@@ -67,12 +67,13 @@ function ledgerPaths(project, ref) {
 }
 
 // Activation-owned files a project's own ignore rules hide: `git status` never reports them, so a fresh worktree would
-// lack them until they are force-added and committed too.
+// lack them until they are force-added and committed too. Both sides are NUL-separated: without -z Git C-quotes a
+// non-ASCII, quote or backslash path, and the quoted string is not a pathname Git accepts back.
 function ignoredOwned(project, owned) {
   const rels = [...owned].filter((rel) => exists(path.join(project, rel)));
   if (!rels.length) return [];
-  const res = git(project, 'check-ignore', '--', ...rels);
-  return res.status === 0 ? res.stdout.split(/\r?\n/).filter(Boolean) : [];
+  const res = run('git', ['check-ignore', '-z', '--stdin'], { cwd: project, allowFail: true, input: rels.map((rel) => `${rel}\0`).join('') });
+  return res.status === 0 ? res.stdout.split('\0').filter(Boolean) : [];
 }
 
 // The active release payload is ignored by `.harness/.gitignore`, so it is outstanding until force-added and committed.

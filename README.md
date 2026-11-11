@@ -87,6 +87,8 @@ hb component remove shunt
 hb component set ponytail source '{"type":"git","repo":"DietrichGebert/ponytail","constraint":"5.3.3"}'
 ```
 
+The optional Claude Code guard is enabled with `hb component enable shell-guard` and switched off with `hb component disable shell-guard`, as the read guard is switched off with `hb component disable read-guard`.
+
 Then build, validate and activate. A component that supplies a skill listed in `archon.workflowSkills` cannot be disabled: `hb component disable` and `hb component set <id> enabled false` refuse it, and [Your own version of a workflow skill](docs/guide.md#your-own-version-of-a-workflow-skill) shows how to keep your project's own copy. In `harness.json` you can also set `checks`, `archon` (provider, model, effort) and project policy lines:
 
 ```json

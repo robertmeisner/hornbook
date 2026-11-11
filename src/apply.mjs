@@ -66,6 +66,15 @@ function ledgerPaths(project, ref) {
   try { return Object.keys(JSON.parse(res.stdout).files ?? {}); } catch { return []; }
 }
 
+// Activation-owned files a project's own ignore rules hide: `git status` never reports them, so a fresh worktree would
+// lack them until they are force-added and committed too.
+function ignoredOwned(project, owned) {
+  const rels = [...owned].filter((rel) => exists(path.join(project, rel)));
+  if (!rels.length) return [];
+  const res = git(project, 'check-ignore', '--', ...rels);
+  return res.status === 0 ? res.stdout.split(/\r?\n/).filter(Boolean) : [];
+}
+
 // The active release payload is ignored by `.harness/.gitignore`, so it is outstanding until force-added and committed.
 function payloadChanged(project, rel, changed) {
   const tracked = new Set(git(project, 'ls-files', '-z', '--', `:(literal)${rel}`).stdout.split('\0').filter(Boolean));
@@ -76,11 +85,12 @@ const SHELL_SAFE = /^[A-Za-z0-9_./@+=,:-]+$/;
 const shellArg = (arg) => (SHELL_SAFE.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`);
 
 // A literal pathspec, so a `*`, `?`, `[` or leading `:` in a project path never widens the staging command.
-function stagingCommands(paths, release) {
+function stagingCommands(paths, ignored, release) {
   const literal = (rel) => `:(literal)${rel}`;
   const commands = [];
   if (paths.length) commands.push(`git add -A -- ${paths.map((rel) => shellArg(literal(rel))).join(' ')}`);
-  if (release) commands.push(`git add -f -- ${shellArg(literal(release))}`);
+  const forced = [...ignored, ...(release ? [release] : [])];
+  if (forced.length) commands.push(`git add -f -- ${forced.map((rel) => shellArg(literal(rel))).join(' ')}`);
   return commands;
 }
 
@@ -90,7 +100,9 @@ function applySetup(project) {
   const id = readActive(project).release;
   const owned = new Set(Object.keys(readLedger(project).files ?? {}));
   const changed = changedPaths(project);
+  const ignored = new Set(ignoredOwned(project, owned));
   const paths = new Set([...owned, ...SETUP_STATE].filter((rel) => changed.has(rel)));
+  for (const rel of ignored) paths.add(rel);
   const removals = new Set();
   for (const rel of [...ledgerPaths(project, 'HEAD'), ...ledgerPaths(project, ':0')]) {
     if (owned.has(rel) || exists(path.join(project, rel)) || !changed.has(rel)) continue;
@@ -101,15 +113,17 @@ function applySetup(project) {
   const release = payload && exists(path.join(project, payload)) && payloadChanged(project, payload, changed) ? payload : null;
   const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
   const sorted = [...paths].sort();
-  // A removal already staged has nothing left to add, and Git refuses an explicit path that matches no file.
-  const addable = sorted.filter((rel) => !(removals.has(rel) && changed.get(rel) === 'D '));
+  // A removal already staged has nothing left to add, and Git refuses an explicit path that matches no file. An ignored
+  // path needs -f, so the plain command never names it.
+  const addable = sorted.filter((rel) => !ignored.has(rel) && !(removals.has(rel) && changed.get(rel) === 'D '));
   return {
     branch: branch.ok ? branch.stdout.trim() : null,
     detached: !branch.ok,
     paths: sorted,
     removals: [...removals].sort(),
+    ignored: [...ignored].sort(),
     release,
-    commands: stagingCommands(addable, release),
+    commands: stagingCommands(addable, [...ignored].sort(), release),
   };
 }
 
@@ -176,7 +190,8 @@ function printSetup(setup) {
   if (!setup.paths.length && !setup.release) return console.log(`Setup files to save (${where}): none.`);
   console.log(`Setup files to save (${where}):`);
   const removed = new Set(setup.removals);
-  for (const rel of setup.paths) console.log(`  ${removed.has(rel) ? 'removed ' : ''}${rel}`);
+  const ignored = new Set(setup.ignored ?? []);
+  for (const rel of setup.paths) console.log(`  ${removed.has(rel) ? 'removed ' : ''}${rel}${ignored.has(rel) ? ' (ignored; needs -f)' : ''}`);
   if (setup.release) console.log(`  ${setup.release} (ignored; needs -f)`);
   for (const command of setup.commands) console.log(`  ${command}`);
 }

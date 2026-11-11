@@ -253,6 +253,40 @@ test('apply names the setup files to stage, with removals and the ignored releas
   assert.match(applyLines(detached), /Setup files to save \(detached HEAD\): none\./);
 });
 
+test('apply force-adds activation-owned files a project .gitignore hides', async () => {
+  const dir = stagingFixture('staging-ignored');
+  writeFile(path.join(dir, '.gitignore'), '.claude/\n.agents/\n');
+  const options = { installTools: fakeTools, doctor: fakeDoctor, actor: 'human:test' };
+
+  const first = await applyProject(dir, options);
+  for (const rel of ['.claude/skills/sample/SKILL.md', '.agents/skills/sample/SKILL.md']) {
+    assert.ok(first.setup.paths.includes(rel), rel);
+    assert.ok(first.setup.ignored.includes(rel), rel);
+    assert.ok(!first.setup.commands[0].includes(`:(literal)${rel}`), rel);
+    assert.ok(first.setup.commands[1].includes(`':(literal)${rel}'`), rel);
+  }
+  assert.ok(first.setup.commands[1].includes(`':(literal).harness/releases/${first.id}'`));
+  assert.match(applyLines(first), /\.claude\/skills\/sample\/SKILL\.md \(ignored; needs -f\)/);
+
+  // The force-add command stages the hidden harness files, so a clone gets them; a later no-op apply has nothing to save.
+  if (process.platform !== 'win32') {
+    stage(dir, first.setup.commands);
+    const staged = git(dir, 'diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean);
+    assert.ok(staged.includes('.claude/skills/sample/SKILL.md'));
+    assert.ok(staged.includes('.agents/skills/sample/SKILL.md'));
+    assert.ok(staged.includes(`.harness/releases/${first.id}/release.json`));
+    git(dir, 'commit', '-qm', 'ignored setup');
+  } else {
+    git(dir, 'add', '-A'); git(dir, 'add', '-f', '.claude', '.agents', path.join('.harness', 'releases', first.id)); git(dir, 'commit', '-qm', 'ignored setup');
+  }
+  const clean = await applyProject(dir, options);
+  assert.equal(clean.noop, true);
+  assert.deepEqual(clean.setup.paths, []);
+  assert.deepEqual(clean.setup.ignored, []);
+  assert.deepEqual(clean.setup.commands, []);
+  assert.match(applyLines(clean), /Setup files to save \(branch main\): none\./);
+});
+
 test('apply adopts an existing ledger and honors explicit home skill reuse', async () => {
   const dir = path.join(TEST_TMP, 'adopter');
   fs.mkdirSync(dir);

@@ -609,7 +609,7 @@ describe('harness-recheck model configuration', () => {
     assert.deepEqual(mix['harness-recheck'], { review: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'high' } });
     // The project mapping names the same node; the workflow file never changes.
     const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-recheck-models-'));
-    const write = (review) => fs.writeFileSync(path.join(dir, 'workflow-models.yaml'), `default: claude/opus max\nharness-recheck.review: ${review}\n`);
+    const write = (review) => fs.writeFileSync(path.join(dir, 'workflow-models.yaml'), `default: claude/opus high\nharness-recheck.review: ${review}\n`);
     const nodeOf = (rendered) => rendered.split(/\n(?=  - id: )/).find((b) => b.startsWith('  - id: review'));
     write('codex/gpt-6.1-sol high');
     const first = resolveModels(readModels(dir), workflows, manifest.archon, manifest.agents);

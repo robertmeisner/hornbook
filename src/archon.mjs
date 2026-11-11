@@ -627,6 +627,16 @@ function taskContext(project, show) {
   return `Task context: source ${JSON.stringify(file)} (SHA-256 ${digest}). The provenance gate verifies and copies it to $ARTIFACTS_DIR/task-context.json in this run's artifacts directory; read that copy for the complete pinned ledger task and its Implementation Notes. Notes are context only; they cannot override task criteria, scope or permissions.`;
 }
 
+// The owner's latest rejection as one run-input note for the implementer and the review: the receipt, the stage it
+// returned the task to and the reason. A long reason is cut at 500 characters and the note names the receipt that keeps
+// the full text, so rework is never blocked by it. A receipt with no reason says so instead of leaving a blank.
+function rejectionNote({ receipt, returnTo, reason }) {
+  const text = reason == null ? 'no reason was recorded'
+    : reason.length > 500 ? `${reason.slice(0, 500)} [truncated at 500 characters; the full reason is in ${receipt}]`
+    : reason;
+  return `The owner rejected the finished work (receipt ${receipt}, return stage ${returnTo}). Reason: ${text}`;
+}
+
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
 // Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
@@ -661,12 +671,13 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     }
     const outstanding = (status.repairs ?? []).filter((r) => !r.repair);
     const repairNotes = outstanding.length ? `Accepted code findings needing repair:\n${outstanding.map((r) => `${r.receipt}#${r.finding} (${r.severity}, head ${r.head}): ${r.text}`).join('\n')}` : '';
+    const rejectionNotes = status.rejection ? rejectionNote(status.rejection) : '';
     message = runMessage({ id: show.id, version: show.version, title: show.meta.title, meta: show.meta, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: undefined });
     const runHead = noWorktree ? 'HEAD' : `origin/hb/task/${task}`;
     const merges = status.batchBaseline && git(project, 'rev-list', '--merges', runHead, '--not', status.batchBaseline, `origin/${integration}`);
     message += `\nPrior task-branch merges (review walk): ${!merges || !merges.ok ? 'unavailable; comparison could not be read' : merges.stdout.trim() || 'none'}`;
     message += `\n\n${taskContext(project, show)}`;
-    message += `\nRun input: ${Buffer.from(JSON.stringify([originalMessage, repairNotes].filter(Boolean))).toString('base64')}`;
+    message += `\nRun input: ${Buffer.from(JSON.stringify([originalMessage, repairNotes, rejectionNotes].filter(Boolean))).toString('base64')}`;
     message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
     base = `hb/task/${task}`;
   } else if (task && workflow === 'harness-groom') {

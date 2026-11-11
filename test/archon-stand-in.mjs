@@ -62,6 +62,8 @@ if (process.argv.includes('--supervise')) {
     const s = state();
     const r = s.runs.find((x) => x.id === id);
     if (!r) { fs.writeSync(2, 'Error: Workflow run not found\\n'); process.exit(1); }
+    // The attempt hb hands the resumed run, which its nodes inherit.
+    fs.writeFileSync(f('resume.attempt'), process.env.HB_RESUME_ATTEMPT ?? '(none)');
     fs.writeSync(1, 'Resuming workflow: ' + r.workflow_name + '\\nPath: ' + (r.working_path ?? '') + '\\n\\n');
     if (has('resume.refuse')) process.exit(1);
     if (has('resume.keep')) { sleep(200); process.exit(0); }
@@ -82,6 +84,8 @@ if (process.argv.includes('--supervise')) {
     const adopting = adoptAt > 0 ? process.argv[adoptAt + 1] : null;
     const source = adopting ? state().runs.find((x) => x.id === adopting) : null;
     if (adopting && (has('adopt.refuse') || !source)) { fs.writeSync(2, 'Error: cannot adopt run ' + adopting + '\\n'); process.exit(1); }
+    // An adopted run is a new run, never a resume: it must not see a resume attempt.
+    if (adopting) fs.writeFileSync(f('adopt.attempt'), process.env.HB_RESUME_ATTEMPT ?? '(none)');
     const runId = adopting ? ${JSON.stringify(ADOPTED)} : ${JSON.stringify(UUID)};
     // detached: on Windows libuv's job object would otherwise end the descendant with this process. It runs the real node
     // outside the temporary folder, so it locks nothing there.

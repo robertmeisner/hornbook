@@ -361,9 +361,11 @@ const executionOf = (seconds) => ({ node: process.version, platform: process.pla
 
 // A saved result may be reused only for the exact candidate and execution contract it ran under (DH-55): a complete
 // passing list in the configured order, the same clean HEAD and tree, key, release and runtime, with readable logs.
+// A recorded command is compared by value: an argv array read back from JSON is never the same object (DH-357).
+const sameCommand = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function reusable(entries, list, { key, head, tree, execution, root }) {
   return Array.isArray(entries) && list.length > 0 && entries.length === list.length
-    && entries.every((r, i) => r && r.name === list[i][0] && r.command === list[i][1]
+    && entries.every((r, i) => r && r.name === list[i][0] && sameCommand(r.command, list[i][1])
       && r.exitCode === 0 && !r.timedOut && r.head === head && r.tree === tree && r.key === key
       && JSON.stringify(r.execution) === JSON.stringify(execution)
       && typeof r.log === 'string' && path.resolve(r.log).startsWith(`${path.resolve(root)}${path.sep}`) && logEvidence(r.log)
@@ -653,12 +655,23 @@ async function classify(root, tiers, baseline, results, seconds, env) {
         else if (item.baseline === 'passed') item.classification = 'regression';
       }
     } else item.reason = '20 isolated rerun limit reached';
-    item.guidance = { baseline: 'Investigate the pre-existing failure.', 'suite-only': 'Investigate suite ordering or shared state.', regression: 'Investigate the change affecting this test.', unknown: 'Inspect logs and restore missing or ambiguous evidence.' }[item.classification];
+    // Each label says whose failure it is (DH-148), so a builder does not repair a failure its change did not cause.
+    item.guidance = {
+      baseline: 'Failed at the claim baseline too: this change did not cause it. Do not repair it unless the task covers it; when it keeps the checks failing, report it as a coordinator: item that names the test.',
+      'suite-only': 'Passed at the claim baseline and passes when run alone: load-sensitive, or dependent on test order or shared state. Repair it only when this change added that state or load; otherwise leave the code as it is and report again, which runs the checks again.',
+      regression: 'Passed at the claim baseline and fails when run alone: caused by this change. Repair it first.',
+      unknown: 'Inspect logs and restore missing or ambiguous evidence.',
+    }[item.classification];
     evidence.push(item);
   }
   const output = { baseline: { reason: baseline.reason, checks: baseline.checks }, evidence, limitReached: failures.length > 20 };
   fs.writeFileSync(path.join(dir, 'results.json'), JSON.stringify(output, null, 2));
   console.log(`failure classifications: ${path.join(dir, 'results.json')}${output.limitReached ? ' (20 rerun limit reached)' : ''}`);
+  const LABELS = { regression: 'caused by this change', baseline: 'failed before this change', 'suite-only': 'passes alone: load-sensitive or shared state', unknown: 'cause not established' };
+  for (const [label, meaning] of Object.entries(LABELS)) {
+    const ids = evidence.filter((x) => x.classification === label).map((x) => x.id ?? x.check);
+    if (ids.length) console.log(`${ids.length} ${label} (${meaning}): ${ids.slice(0, 5).map(oneLine).join(', ')}${ids.length > 5 ? ` and ${ids.length - 5} more` : ''}`);
+  }
 }
 
 // A result is reusable only for the same committed tree, checks and release, on a clean worktree, after a pass.
@@ -821,7 +834,10 @@ function commits(outDir) {
   const ancestor = spawnHidden('git', ['merge-base', '--is-ancestor', start, 'HEAD'], { encoding: 'utf8' });
   if (ancestor.status === 1) die(`the run's start commit ${short} is no longer on this branch: the branch was reset or rewritten during the run. Keep the run's commits on top of that commit. ${DURING}`);
   if (ancestor.status !== 0) die(`cannot compare this branch with ${short}: ${ancestor.stderr.trim()}`);
-  const res = git('--count', `${start}..HEAD`);
+  // A checkpoint the host made from a stopped run's uncommitted edits is unfinished work and is the host's commit, not
+  // the run's: it is never counted, here or below (DH-656), so a run whose only commit is a checkpoint has no commit.
+  const NOT_CHECKPOINT = ['--invert-grep', '--grep=^hb checkpoint:'];
+  const res = git('--count', ...NOT_CHECKPOINT, `${start}..HEAD`);
   if (res.status !== 0) die(`cannot compare with ${short}: ${res.stderr.trim()}`);
   const count = res.stdout.trim();
   const batch = Number(count) === 0 && batchBaseline(outDir);
@@ -840,7 +856,7 @@ function commits(outDir) {
   const sha = (c) => c.slice(0, 7);
   if (batch) {
     // The run added nothing; the branch's own (non-merge) commits since the batch baseline are the work it reported.
-    const own = list('--no-merges', 'HEAD', '--not', batch, ref).length;
+    const own = list('--no-merges', ...NOT_CHECKPOINT, 'HEAD', '--not', batch, ref).length;
     if (!own) die(`no commits on this branch since the run started at ${short}, and none of its own since the batch baseline ${sha(batch)}`);
     return console.log(`no commit since the run started at ${short}; the implementer reported the work complete and the branch holds ${own} commit(s) of its own since the batch baseline ${sha(batch)}`);
   }
@@ -1060,6 +1076,43 @@ function saveReview(outDir, raw, contract = 'legacy') {
   if (bad) die(`round: the review output ${bad}`);
   writeJson(file(n), review);
   console.log(`review ${n}: ${review.verdict}, ${review.findings.length} finding(s)`);
+  // The ledger is context for the next review and fix, never a gate: a ledger that cannot be written stops nothing.
+  try {
+    for (const e of findingsLedger(outDir, n)) console.log(`finding ${oneLine(e.id)} is open again in round ${n}: round ${e.closed} closed it as ${e.was}. A finding that comes back needs the commit that broke it again, or a coordinator decision; see findings-ledger.json`);
+  } catch (e) { console.log(`findings ledger not written: ${e.message}`); }
+}
+
+// The findings ledger (DH-298): every finding of every saved round with its state now, derived again at each save from
+// the saved reviews and the fixes' declined files, so the next review and fix read one list and a finding that was
+// closed cannot come back unnoticed. A finding keeps the id its review gave it; one that an open finding's next review
+// no longer raises is closed, as declined when the fix before that review declined it with a reason, else as resolved.
+// Returns the findings that round n raised again after an earlier round had closed them.
+function findingsLedger(outDir, n) {
+  const ledger = new Map();
+  const back = [];
+  for (let k = 1; k <= n; k++) {
+    const findings = readJson(roundFile(outDir, 'reviews', k)).findings;
+    const raised = new Set(findings.map((f) => f.id));
+    let reasons = new Map();
+    try { reasons = new Map(readJson(roundFile(outDir, 'declined', k - 1)).map((d) => [d.id, d.reason])); } catch { /* the fix before this round declined nothing */ }
+    for (const e of ledger.values()) {
+      if (e.status !== 'open' || raised.has(e.id)) continue;
+      Object.assign(e, { status: reasons.has(e.id) ? 'declined' : 'resolved', closed: k, ...(reasons.has(e.id) && { reason: reasons.get(e.id) }) });
+    }
+    for (const f of findings) {
+      const e = ledger.get(f.id);
+      if (!e) { ledger.set(f.id, { id: f.id, severity: f.severity, text: f.text, status: 'open', rounds: [k] }); continue; }
+      if (e.status !== 'open') {
+        if (k === n) back.push({ id: e.id, closed: e.closed, was: e.status });
+        Object.assign(e, { status: 'open', reopened: k });
+        delete e.closed;
+      }
+      e.rounds.push(k);
+      e.text = f.text;
+    }
+  }
+  writeJson(path.join(outDir, 'findings-ledger.json'), { round: n, findings: [...ledger.values()] });
+  return back;
 }
 
 // Fails when this round's fix left HEAD where the review saw it; the findings and the summary stay in stderr's tail.
@@ -1119,7 +1172,7 @@ function postFixEvidence(outDir, n) {
   const list = Object.entries(config);
   const key = release && fix.tree ? sha256(JSON.stringify([fix.tree, checkKeyConfig(tierConfig(), 'post-fix', config), release])).slice(0, 32) : null;
   if (!key || !list.length || !Array.isArray(entries) || entries.length !== list.length ||
-      entries.some((r, i) => !r || r.name !== list[i][0] || r.command !== list[i][1] ||
+      entries.some((r, i) => !r || r.name !== list[i][0] || !sameCommand(r.command, list[i][1]) ||
         r.head !== fix.head || r.tree !== fix.tree || r.key !== key || !Number.isInteger(r.exitCode) ||
         !checkLogPath(dir, r.name, r.log) || !logEvidence(r.log))) {
     return { error: `post-fix ${n}: invalid check evidence` };
@@ -1160,14 +1213,16 @@ async function postFixChecks(outDir, raw) {
   postFix(outDir, n);
 }
 
-function fixRoute(outDir, raw) {
+async function fixRoute(outDir, raw) {
   checkTaskContext(outDir);
   const n = Number(raw);
   const review = readJson(roundFile(outDir, 'reviews', n));
   const previous = n > 1 ? postFix(outDir, n - 1) : null;
   const context = fastLaneContext(outDir);
   if (context && (review.verdict === 'changes' || previous === false || review.head !== git('rev-parse', 'HEAD').stdout.trim())) die(`fast lane stopped by review, check failure or changed revision; use hb task fast-lane ${context.id} --full --as <coordinator-or-po>, then hb deliver ${context.id} for full route repair, re-review and fresh checks`);
-  console.log(review.verdict === 'changes' || previous === false ? 'fix' : 'skip');
+  const route = review.verdict === 'changes' || previous === false ? 'fix' : 'skip';
+  if (route === 'fix') await taskNotes(outDir);
+  console.log(route);
 }
 
 // Every round's evidence must agree, and a fix must have moved HEAD; an unreadable or malformed file fails closed.
@@ -1738,19 +1793,126 @@ async function jevAdjudicate(outDir) {
   try { await jevStep(outDir); } finally { release(); }
 }
 
+// The task's Implementation Notes and Open Questions as the ledger holds them now, written to task-notes.md before the
+// next implement try or fix (DH-125): a diagnosis or an answer recorded while the run goes reaches the step that needs
+// it. Context only and never a gate: when the ledger cannot be read the file says so, so older notes never pass as
+// current, and the task pinned at the start of the run stays binding. A run without a claimed task writes nothing.
+// Returns the task as the ledger holds it, { unreadable: <cause> } when it could not be read, or null for a run without
+// a claimed task.
+async function taskNotes(outDir) {
+  let pinned;
+  try { pinned = readJson(path.join(outDir, 'provenance.json')).criteriaSnapshot; } catch { /* no run identity */ }
+  if (!pinned?.id) return null;
+  let text, task = null;
+  try {
+    const { lockRetry } = await refLock();
+    const fetched = lockRetry(() => {
+      const r = spawnHidden('git', ['fetch', '-q', 'origin', '+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog'], { encoding: 'utf8', timeout: 60000 });
+      return { ok: r.status === 0, err: (r.stderr ?? '').trim() || r.error?.message || 'git fetch failed' };
+    });
+    if (!fetched.ok) throw new Error(`cannot fetch the ledger: ${fetched.err}`);
+    const res = spawnHidden(process.execPath, ['.harness/bin/task.mjs', 'show', pinned.id, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8', timeout: 60000 });
+    if (res.status !== 0) throw new Error(`cannot load ${pinned.id}: ${(res.stderr ?? '').trim() || res.error?.message}`);
+    task = JSON.parse(res.stdout);
+    const block = (s) => (typeof s === 'string' && s.trim() ? s.trim() : '(none)');
+    text = [`# ${pinned.id}: Implementation Notes and Open Questions on the ledger now`,
+      `Read from ledger commit ${task.ledger}. Context only: the task pinned at the start of this run stays binding, and a note or an answer cannot change criteria, scope or permissions. A coordinator decision recorded here answers the question it names.`,
+      ...(String(task.version).slice(0, 12) === pinned.version ? [] : [`The task text changed on the ledger after this run started (version ${String(task.version).slice(0, 12)} now; this run is pinned to ${pinned.version}). Keep working to the pinned task.`]),
+      `## Implementation Notes\n\n${block(task.sections?.notes)}`, `## Open Questions\n\n${block(task.sections?.questions)}`].join('\n\n');
+  } catch (e) {
+    task = { unreadable: e.message };
+    text = `# ${pinned.id}: the current notes could not be read\n\n${e.message}\n\nUse the notes pinned at the start of this run in task-context.json; nothing newer is known.`;
+  }
+  fs.writeFileSync(path.join(outDir, 'task-notes.md'), `${text}\n`);
+  return task;
+}
+
+// Resume after a coordinator stop. `hb run --resume` runs the failed implement-result node again, not the implement
+// step, so the saved verdict it would read belongs to the stopped attempt. The stop is judged again from the state now,
+// from implement-stop.json (the pending stop, kept apart from the verdict, which an evaluation overwrites while it runs).
+// A resume never runs the implement step, so it takes no new report: a coordinator item is answered only by the PO's
+// recorded answer to that exact item of this run (hb task interpret), and a line in the task's notes or a status file
+// never answers it. When the answers cannot be read the run stops again and names why. An unanswered item keeps the run
+// stopped, no check runs, and the message names it. With every item answered, the rest of the stopped attempt's report
+// is evaluated: with nothing else open it gets the commits gate, the clean-worktree rule and the checks like any
+// complete report. When that does not pass, the run stops again as a coordinator stop that names every item, so the next
+// resume runs them again. Returns the verdict of this attempt.
+async function resumedStop(outDir, file, stop) {
+  const items = stop.coordinatorItems;
+  const stopped = (open, cause) => {
+    const result = { ok: false, blocked: true, count: open.length, checks: 'not-run', coordinatorItems: open, message: ['coordinator-owned work stops retries', ...open, cause].join('; ') };
+    writeJson(path.join(outDir, 'implement-diagnostic.json'), result);
+    return result;
+  };
+  const task = await taskNotes(outDir);
+  if (!task) return stopped(items, 'the run has no pinned task in provenance.json, so no answer can be looked up; continue with hb run --adopt <run-id> or a new run');
+  if (task.unreadable) return stopped(items, `the ledger could not be read, so the answers to ${items.length === 1 ? 'this item are' : 'these items are'} not known: ${task.unreadable}; the run stops again and can be resumed once the ledger can be read`);
+  if (task.interpretations !== undefined && !Array.isArray(task.interpretations)) return stopped(items, 'the ledger\'s interpretations of this task are not a list, so the answers are not known; the run stops again');
+  // Archon's own run id first: provenance.json is a file a step can write.
+  let run = process.env.WORKFLOW_ID || null;
+  if (!run) try { run = readJson(path.join(outDir, 'provenance.json')).run || null; } catch { /* no run identity */ }
+  if (!run) return stopped(items, 'the run identity could not be read (no WORKFLOW_ID and no run in provenance.json), so no answer can be matched to this run; the run stops again');
+  // The ledger lists an interpretation only when its actor is the task's PO or the PO's recorded delegate: hb task
+  // interpret refuses anyone else, and the ledger skips such a receipt when it counts receipts. hb task interpret
+  // stores the question exactly as given and accepts only a string equal to an item of the stop.
+  const decisions = task.interpretations ?? [];
+  const answered = (item) => decisions.some((d) => d && d.question === item && d.run === run && typeof d.answer === 'string' && d.answer.trim());
+  const open = items.filter((item) => !answered(item));
+  if (open.length) return stopped(open, `no answer to ${open.length === 1 ? 'this item' : 'these items'} of run ${run} is recorded, so the resumed run stops again: the PO answers each item with hb task interpret <id> --run ${run} --question '<item>' (a line in the task's notes does not answer it), then resume again`);
+  const rest = stop.remaining.filter((x) => !/^coordinator:/i.test(x));
+  writeJson(file, { complete: rest.every((x) => /^verify:/i.test(x)), remaining: rest });
+  const again = spawnHidden(process.execPath, [process.argv[1], 'implement-complete', outDir], { encoding: 'utf8' });
+  console.log(`resumed after a coordinator stop: the stop was judged again from the current state\n${`${again.stdout ?? ''}${again.stderr ?? ''}`.trim()}`);
+  const result = diagnostic(outDir);
+  if (result.ok || result.blocked) return result;
+  const still = { ...result, blocked: true, coordinatorItems: items,
+    message: ['coordinator-owned work stops retries', ...items, `the resumed run did not pass, so the stop is still open: ${result.message ?? 'status was not evaluated'}`, 'hb run --resume does not run the implement step again: when work is left for it, continue with hb run --adopt <run-id> or a new run'].join('; ') };
+  writeJson(path.join(outDir, 'implement-diagnostic.json'), still);
+  return still;
+}
+
 async function implementComplete(outDir, final = false, maxTries = '5') {
   checkTaskContext(outDir);
   const file = path.join(outDir, 'implement-status.json');
+  const previous = path.join(outDir, 'implement-status.previous.json');
   const saved = path.join(outDir, 'implement-diagnostic.json');
+  // A coordinator stop still waiting for its answer. It is kept apart from the verdict, which an evaluation overwrites
+  // while it runs, so an evaluation cut short (cancel, reboot, node timeout) never loses it. Only a resumed judgement that
+  // found every item answered and passed removes it, or the next implement try, which only a new run starts.
+  const stopFile = path.join(outDir, 'implement-stop.json');
+  const resumed = /^[1-9][0-9]*$/.test(process.env.HB_RESUME_ATTEMPT ?? '');
   if (final) {
-    const result = diagnostic(outDir);
+    let result = diagnostic(outDir);
+    let stop = null;
+    try { stop = readJson(stopFile); } catch { /* no coordinator stop is pending */ }
+    if (!Array.isArray(stop?.coordinatorItems) || !Array.isArray(stop.remaining)) stop = null;
+    // A resume is known only from hb run --resume, which hands the run its attempt number (src/detach.mjs). The stop is
+    // judged again once per attempt: a node that Archon retries, or a later node of the same attempt, reads that verdict.
+    const attempt = process.env.HB_RESUME_ATTEMPT;
+    const judged = path.join(outDir, 'implement-resume-judged.json');
+    if (stop && resumed) {
+      let last = null;
+      try { last = readJson(judged).attempt; } catch { /* no resumed attempt has judged this stop yet */ }
+      if (last !== attempt) {
+        result = await resumedStop(outDir, file, stop);
+        writeJson(judged, { attempt });
+        if (result.ok) fs.rmSync(stopFile, { force: true });
+      }
+    }
+    // An evaluation cut short leaves an interim verdict; the pending stop is what the run waits on.
+    if (stop && !result.ok && !result.blocked && fs.existsSync(stopFile)) result = { ...result, blocked: true, message: stop.message };
     if (!result.ok) die(result.blocked ? result.message : `implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`);
     return;
   }
   writeJson(saved, { ok: false, message: 'implement report is being evaluated', checks: 'not-run' });
   let status, error;
   try { status = readJson(file); } catch { error = 'missing or invalid implement-status.json'; }
-  finally { fs.rmSync(file, { force: true }); }
+  // The consumed report stays readable as the last try's report (DH-279); a try that wrote none leaves no older one,
+  // and the stop check never takes it for a fresh report, so every try still needs one.
+  finally {
+    fs.rmSync(previous, { recursive: true, force: true });
+    try { fs.renameSync(file, previous); } catch { fs.rmSync(file, { force: true }); }
+  }
   if (!error && (!status || typeof status.complete !== 'boolean' || !Array.isArray(status.remaining)
       || !status.remaining.every((x) => typeof x === 'string' && /^\s*(run|coordinator|verify):\s*\S/i.test(x))
       || (status.complete && status.remaining.some((x) => !/^\s*verify:/i.test(x)))
@@ -1809,8 +1971,15 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     evaluation = randomUUID();
     fs.appendFileSync(sequence, `${JSON.stringify({ run, n, id: evaluation, valid: !error, status, result })}\n`);
   }
+  // An implement try (only a new run starts one) replaces any earlier stop with its own. Inside a resume the only
+  // evaluation is of the stopped report's rest, which the resumed judgement wrote; it never changes the stop.
+  if (!resumed) {
+    if (decisions.length) writeJson(stopFile, { coordinatorItems: decisions, remaining: reported, message });
+    else fs.rmSync(stopFile, { force: true });
+  }
   if (rule) return console.log(message);
   if (!ok) {
+    await taskNotes(outDir);
     if (evaluation && !error && !status.complete) {
       console.error(`GATE FAILED: ${message}\nimplement-evaluation: ${evaluation}`);
       process.exit(1);
@@ -1841,7 +2010,7 @@ else if (cmd === 'head') head(...args);
 else if (cmd === 'save-review') saveReview(...args);
 else if (cmd === 'fixed') fixed(...args);
 else if (cmd === 'post-fix') await postFixChecks(...args);
-else if (cmd === 'fix-route') fixRoute(...args);
+else if (cmd === 'fix-route') await fixRoute(...args);
 else if (cmd === 'rounds-ok') roundsOk(...args);
 else if (cmd === 'approved') approved(...args);
 else if (cmd === 'load-task') await loadTask(args[0], args.slice(1).join(' '));

@@ -246,3 +246,27 @@ test('hb run --check binds only a corroborated interrupted source intent', () =>
   assert.equal(origin(), head);
   assert.ok(fs.readFileSync(journal, 'utf8').split('\n').some((l) => l && JSON.parse(l).deliveryLaunch && JSON.parse(l).run === run));
 });
+
+test('--check commits the uncommitted work of a stopped run as a checkpoint and delivers it (DH-656)', () => {
+  const { p, root, hb, runCase, origin } = project();
+  const r = runCase({ status: 'failed' });
+  const wt = path.join(root, 'wt-1');
+  // A managed run works on its run branch, not on a detached head.
+  git(wt, 'checkout', '-q', 'hb/harness-task-1');
+  fs.writeFileSync(path.join(wt, 'src/dh-1/half-done.txt'), 'not committed\n');
+  // An untracked file outside the task's paths (src/dh-1) is never published: it stays and the summary names it.
+  fs.writeFileSync(path.join(wt, 'scratch.txt'), 'nobody chose to publish this\n');
+  const res = hb('--check', r.run, '--as', 'claude:coord');
+  const { checkpoint, delivery } = res.out.recorded;
+  assert.deepEqual([checkpoint.files, checkpoint.left], [['src/dh-1/half-done.txt'], ['scratch.txt']], res.stderr);
+  assert.deepEqual(git(p, 'show', '--name-only', '--format=', checkpoint.commit).split('\n'), ['src/dh-1/half-done.txt']);
+  assert.match(git(p, 'log', '-1', '--format=%b', checkpoint.commit), /- scratch\.txt/);
+  assert.match(git(p, 'log', '-1', '--format=%s', checkpoint.commit), /^hb checkpoint: uncommitted work of run /);
+  assert.equal(git(p, 'rev-parse', `${checkpoint.commit}^`), r.head);
+  assert.deepEqual([delivery.outcome, delivery.to, origin()], ['pushed', checkpoint.commit, checkpoint.commit]);
+  assert.equal(git(wt, 'status', '--porcelain'), '?? scratch.txt');
+  // A second check adds no second checkpoint and says where the file that stayed behind is.
+  const again = hb('--check', r.run, '--as', 'claude:coord').out.recorded.checkpoint;
+  assert.deepEqual([again.commit, again.path, again.files], [undefined, wt, ['scratch.txt']]);
+  assert.equal(origin(), checkpoint.commit);
+});

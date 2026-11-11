@@ -150,11 +150,19 @@ export const PARALLEL_DEFAULTS = { max: 3, exclusive: ['package.json', 'package-
 export function parallelSettings(hb = {}) {
   const p = hb.parallel === undefined ? {} : hb.parallel;
   if (p === null || typeof p !== 'object' || Array.isArray(p)) throw new Error('hb.json parallel must be an object with max and exclusive');
-  const { max = PARALLEL_DEFAULTS.max, exclusive = PARALLEL_DEFAULTS.exclusive } = p;
+  const { max = PARALLEL_DEFAULTS.max, exclusive = PARALLEL_DEFAULTS.exclusive, additive = [] } = p;
   if (!Number.isInteger(max) || max < 1) throw new Error(`hb.json parallel.max must be a positive integer, not ${JSON.stringify(max)}`);
   if (!Array.isArray(exclusive) || exclusive.some((x) => typeof x !== 'string')) throw new Error(`hb.json parallel.exclusive must be an array of strings, not ${JSON.stringify(exclusive)}`);
-  return { max, exclusive };
+  // An additive entry is one exact file, or a folder written with a trailing `/`. A `*`, `?` or bracket is refused, so an
+  // entry never widens to the folder that holds it. An absolute path or a `..` segment is not below the repository root.
+  const bad = Array.isArray(additive) ? additive.find((x) => typeof x !== 'string' || /[*?\[\]]/.test(x) || /^([\\/]|[A-Za-z]:)|(^|[\\/])\.\.([\\/]|$)/.test(x) || !entry(x).key || !(x.endsWith('/') || entry(x).file)) : additive;
+  if (bad !== undefined) throw new Error(`hb.json parallel.additive must be an array of exact file paths, or folder paths ending in /, below the repository root, with no * ? [ or ]; not ${JSON.stringify(bad)}`);
+  return { max, exclusive: withAdditive([...exclusive], additive) };
 }
+
+// The additive shared files (DH-657) travel with the exclusive list as a property that is not listed among its items, so
+// every overlap check that is handed the exclusive list applies both lists and no caller passes a second one.
+export const withAdditive = (exclusive, additive) => Object.defineProperty(exclusive, 'additive', { value: additive });
 
 // One paths entry, on the string alone. key: the normalised path, '' for the repository root; an entry with `*` stands
 // for the folder holding its first `*`. file: the entry names one file (no `*`, no trailing `/`, and a `.` after the
@@ -171,14 +179,20 @@ function entry(raw) {
 
 // Graded overlap of two path lists. The root, a folder, a folder prefix, or the same file on the exclusive list blocks;
 // the same file elsewhere is shared, because integration lands the tasks one at a time and merges it.
+// An overlap that lies wholly inside an additive entry of hb.json parallel.additive (a file many tasks add lines to, or
+// a folder of such files) is shared too, whatever shape the two entries have; the exclusive list wins over it.
 // Returns { blocking: [[x, y]...], shared: [x...] } with the entries as `a` writes them.
 export function pathOverlap(a = [], b = [], exclusive = PARALLEL_DEFAULTS.exclusive) {
   const only = new Set(exclusive.map((x) => entry(x).key));
+  const additive = (exclusive.additive ?? []).map((x) => entry(x).key);
   const blocking = [], shared = [];
   for (const x of a) for (const y of b) {
     const [p, q] = [entry(x), entry(y)];
     if (p.key && q.key && p.key !== q.key && !p.key.startsWith(`${q.key}/`) && !q.key.startsWith(`${p.key}/`)) continue;
+    // Two overlapping entries overlap in the narrower one: the longer key.
+    const common = p.key.length >= q.key.length ? p.key : q.key;
     if (p.key && p.key === q.key && p.file && q.file && !only.has(p.key)) shared.push(x);
+    else if (!only.has(common) && additive.some((k) => common === k || common.startsWith(`${k}/`))) shared.push(x);
     else blocking.push([x, y]);
   }
   return { blocking, shared };
@@ -195,12 +209,24 @@ export const pathHolders = (model) => byOrdinal(model).flatMap((t) => {
   return c ? [{ id: t.id, paths: c.paths ?? [], by: `claimed by ${c.actor.id}` }] : [];
 });
 
+// A split parent names the tasks it is to be delivered as in its front matter field `expected_children` (DH-269). While
+// that list is not empty the task is a container, also before its first child exists: it is not approved READY and not
+// claimed. Returns the listed ids, or null for a task that declares none.
+export function expectedChildren(t) {
+  const v = t.meta?.expected_children;
+  if (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length)) return null;
+  return (Array.isArray(v) ? v : [v]).map(String);
+}
+const splitParent = (id, expected, verb) => `${id} is a split parent that expects the children ${expected.join(', ')}; ${verb} those instead (each child names ${id} in parent_task_id), or empty expected_children when the task is delivered whole`;
+
 // The claim rules that need no git, shared by claim, next and next --parallel; the first that fails throws a refusal.
 // A null actor is an agent from the pool. Returns the files shared with holders: [{ path, with }].
 export function claimChecks(model, t, actor, holders, exclusive) {
   const id = t.id;
   const kids = model.children.get(id);
   if (kids) throw refuse(`${id} is a parent task; claim one of its children: ${kids.join(', ')}`);
+  const expected = expectedChildren(t);
+  if (expected) throw refuse(splitParent(id, expected, 'create and claim'));
   const d = model.derived(id);
   if (d.stage === CLOSED) throw refuse(`${id} is closed (${d.closed?.kind ?? 'its children are closed'}); its PO reopens it with hb task reopen ${id} --channel "<words>" --as <po>`);
   if (!d.claim && STAGE[d.stage] >= STAGE.VERIFY) throw refuse(`${id} is ${d.stage}; finished work needs no claim`);

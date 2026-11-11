@@ -213,7 +213,9 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     const fd = fs.openSync(log, 'a');
     try {
       // A continued run gets what a new run gets: the read-only backlog, HB_CLI and hb on PATH (envForRun).
-      child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env: { ...(prep.envForRun ?? prep.env), HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig }, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
+      // A resumed run learns its attempt from HB_RESUME_ATTEMPT: its implement gate judges a coordinator stop again only then.
+      const env = { ...(prep.envForRun ?? prep.env), HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig, ...(!adopt && { HB_RESUME_ATTEMPT: String(attempt) }) };
+      child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
     } finally { fs.closeSync(fd); }
   } catch (e) {
     removeMessageFile(messageFile?.dir);

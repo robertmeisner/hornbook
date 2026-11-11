@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
-import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withId } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { CLOSED, CLOSE_KINDS, STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, ended, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt, versionContinues, versionSnapshot } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
@@ -170,7 +170,7 @@ export function delivered(project, base, head) {
 // Compare ownership case-insensitively on Windows without changing the ledger's historical claim rules.
 export function ownershipOverlap(a, b, exclusive, platform = process.platform) {
   const canonical = (p) => platform === 'win32' ? p.replace(/\\/g, '/').split('/').map((part) => part.replace(/[ .]+$/, '').toLowerCase()).join('/') : p;
-  return pathOverlap(a.map(canonical), b.map(canonical), exclusive.map(canonical));
+  return pathOverlap(a.map(canonical), b.map(canonical), withAdditive(exclusive.map(canonical), (exclusive.additive ?? []).map(canonical)));
 }
 
 // Aliased filesystem paths cannot establish ownership from path strings alone.
@@ -1231,6 +1231,14 @@ const commands = {
       const changes = [[rel, content]];
       if (current && current.file !== rel) { changes.push([current.file, null]); saved.set(current.file, null); }
       const parsed = parseTask(content);
+      // expected_children restrains the claim (DH-269): from READY on only the PO, the coordinator or a delegate they
+      // recorded may change it, so the claimant cannot lift the refusal that restrains it.
+      if (current && JSON.stringify(expectedChildren(parsed)) !== JSON.stringify(expectedChildren(current)) && STAGE[model.derived(id).stage] >= STAGE.READY) {
+        const roles = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
+        if (![current.meta.coordinator, current.meta.po].includes(actor.id) && !delegated(roles, 'coordinator', actor, current) && !delegated(roles, 'po', actor, current)) {
+          throw refuse(`${actor.id} may not change expected_children of ${id} at ${model.derived(id).stage}; only the coordinator (${current.meta.coordinator || 'unset'}), the PO (${current.meta.po || 'unset'}) or a delegate they recorded may`);
+        }
+      }
       const version = taskVersion(parsed);
       const changed = !current || current.version !== version;
       if (changed) changes.push(newReceipt('draft', id, { taskVersion: version }, actor, 'drafter'));
@@ -1581,16 +1589,18 @@ const commands = {
       const criterion = Number(opts.criterion);
       if (!t.sections.acceptance?.[criterion - 1]) throw refuse('criterion does not exist on the current task version');
       if (valid.some((r) => r.type === 'interpretation' && r.run === opts.run && r.question === opts.question)) throw refuse('this question already has a decision; use scope-change for a new answer');
-      let lines, record, diagnostic, context;
+      let lines, record, diagnostic, context, pending = [];
       try {
         lines = fs.readFileSync(path.join(call.project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
         const line = lines.filter((r) => r.run === opts.run && r.workflow === 'harness-task' && r.artifacts).at(-1);
         record = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'run-record.json'), 'utf8'));
         diagnostic = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'implement-diagnostic.json'), 'utf8'));
         context = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'task-context.json'), 'utf8'));
+        // The stop still pending after a resumed evaluation was cut short and left an interim verdict.
+        try { pending = JSON.parse(fs.readFileSync(path.join(line.artifacts, 'implement-stop.json'), 'utf8')).coordinatorItems ?? []; } catch { /* no pending stop */ }
       } catch { throw refuse('cannot read the named run and its stop evidence'); }
-      const questions = Array.isArray(diagnostic?.coordinatorItems) ? diagnostic.coordinatorItems : diagnostic?.message?.match(/coordinator:.*?(?=; (?:coordinator|run|verify):|$)/gs) ?? [];
-      if (context.id !== id || context.version !== t.version || record.run !== opts.run || !['failed', 'completed', 'cancelled'].includes(record.status) || !Number.isFinite(Date.parse(record.completedAt)) || record.provenance?.criteriaSnapshot?.id !== id || record.provenance?.criteriaSnapshot?.version !== t.version.slice(0, 12) || diagnostic.blocked !== true || !questions.includes(opts.question)) throw refuse('the run does not contain that coordinator item on the current task version');
+      const questions = [...(diagnostic?.blocked !== true ? [] : Array.isArray(diagnostic.coordinatorItems) ? diagnostic.coordinatorItems : diagnostic.message?.match(/coordinator:.*?(?=; (?:coordinator|run|verify):|$)/gs) ?? []), ...(Array.isArray(pending) ? pending : [])];
+      if (context.id !== id || context.version !== t.version || record.run !== opts.run || !['failed', 'completed', 'cancelled'].includes(record.status) || !Number.isFinite(Date.parse(record.completedAt)) || record.provenance?.criteriaSnapshot?.id !== id || record.provenance?.criteriaSnapshot?.version !== t.version.slice(0, 12) || !questions.includes(opts.question)) throw refuse('the run does not contain that coordinator item on the current task version');
       return { message: `Interpret criterion for ${id}`, changes: [newReceipt('interpretation', id, { taskVersion: t.version, run: opts.run, question: opts.question, criterion, answer: opts.answer }, actor, 'po')] };
     });
     print(opts, { id, ledger: res.commit }, `Interpretation recorded for ${id}.`);
@@ -1685,6 +1695,9 @@ const commands = {
       // A refused decision writes nothing. The order: a parent, the actor, a paused task, then the run-text budget.
       const kids = model.children.get(id);
       if (kids) throw refuse(`${id} is a parent task; decide one of its children instead: ${kids.join(', ')}`);
+      // A split parent is never approved itself, also before its first child exists (DH-269); a decline is still recorded.
+      const expected = expectedChildren(t);
+      if (expected && !opts.decline) throw refuse(`${id} is a split parent that expects the children ${expected.join(', ')}; create and decide those instead, or empty expected_children when the task is delivered whole`);
       const globals = model.receipts.get('*') ?? [];
       if (actor.id !== t.meta.po && !delegated([...globals, ...countedReceipts(model, id).valid], 'po', actor, t)) {
         throw refuse(t.meta.po
@@ -2519,7 +2532,7 @@ function control(opts, type, fields, receiptTask, check) {
   print(opts, { id, type }, `recorded ${type} for ${id}`);
 }
 
-const SETTINGS = ['parallel.max', 'parallel.exclusive', 'integration', 'fastLane', 'goalFit', 'maxRunChars'];
+const SETTINGS = ['parallel.max', 'parallel.exclusive', 'parallel.additive', 'integration', 'fastLane', 'goalFit', 'maxRunChars'];
 
 // One stderr note per other task a successful claim shares exact files with.
 function sharedNotes(id, shared) {
@@ -2690,6 +2703,8 @@ const HELP = `usage: task.mjs <command> [args]
   set parallel.max|parallel.exclusive|integration|fastLane <value>
                                        backlog-wide settings including integration in the ledger's hb.json (a person only)
   set goalFit warn|required            whether ready warns about or refuses a task without a goal-fit line (a person only)
+  set parallel.additive '["CHANGELOG.md","locales/"]'
+                                       files and folders many tasks add lines to: claims that overlap only there never block
   accept <id> --channel C [--expect-version V --expect-verify FILE|SHA [--expect-integrated SHA]]
     --expect-verify takes the current receipt path or its full integrated commit; use the path if the commit is ambiguous.
                                        accept; the bound form refuses if the task, verify or integrated result moved

@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { runSync } from '../components/backlog/task.mjs';
 import { resumeDecision, buildBatch } from '../src/archon.mjs';
-import { fixtures } from './backlog-helpers.mjs';
+import { fixtures, git } from './backlog-helpers.mjs';
 
 const version = 'a'.repeat(64);
 const question = 'coordinator: Which interpretation?';
@@ -33,11 +33,24 @@ test('PO interpretations are authorized, version bound and do not change READY',
   assert.equal(after.interpretations[0].question, question);
   assert.equal(after.interpretations[0].taskVersion, before.version);
   assert.match(call([...args, '--as', 'human:robert']).stderr, /already has a decision/);
+  // An interpretation committed to the ledger by hand under another actor is not listed by show --json, the output the
+  // implement gate reads its answers from, so it can never answer a coordinator stop.
+  // The same receipt by the PO is listed, so the other one is left out for its actor alone.
+  const control = 'coordinator: A control question?';
+  const hand = (id, q, kind) => ({ task: 'DH-1', type: 'interpretation', at: '2026-11-07T09:00:00.000Z', actor: { id, kind, host: id.split(':')[0], session: 's', model: 'm' }, role: 'po', harness: { release: 'test', scriptHash: 'test' }, taskVersion: before.version, run: 'r1', question: q, criterion: 1, answer: 'By hand.' });
+  const ledger = path.join(project, 'backlog');
+  fs.mkdirSync(path.join(ledger, 'receipts/DH-1'), { recursive: true });
+  fs.writeFileSync(path.join(ledger, 'receipts/DH-1/hand-interpretation-1.json'), `${JSON.stringify(hand('codex:other', second, 'agent'), null, 2)}\n`);
+  fs.writeFileSync(path.join(ledger, 'receipts/DH-1/hand-interpretation-2.json'), `${JSON.stringify(hand('human:robert', control, 'human'), null, 2)}\n`);
+  git(ledger, 'add', '-A');
+  git(ledger, 'commit', '-qm', 'hand interpretations');
+  git(ledger, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+  assert.deepEqual(show().interpretations.map((d) => [d.question, d.actor.id]).sort(), [[control, 'human:robert'], [question, 'human:robert']].sort());
   const delegate = call(['delegate', '*', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: delegated', '--as', 'human:robert']);
   assert.equal(delegate.status, 0, delegate.stderr);
   const delegated = call(['interpret', 'DH-1', '--run', 'r1', '--question', second, '--criterion', '1', '--answer', 'Also use the criterion.', '--widen-scope', 'no', '--as', 'claude:deputy']);
   assert.equal(delegated.status, 0, delegated.stderr);
-  assert.equal(show().interpretations.length, 2);
+  assert.equal(show().interpretations.length, 3);
 });
 
 test('retry requires every exact decision for the latest stopped version', () => {

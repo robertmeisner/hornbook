@@ -355,7 +355,7 @@ const hook = (point, cwd) => {
 export function integrationReuse(record, { tree, head, release, checks, execution, readable = (file) => { try { fs.accessSync(file, fs.constants.R_OK); return fs.statSync(file).isFile(); } catch { return false; } } }) {
   const list = Object.entries(checks ?? {}), key = checksKey(tree, checks, release);
   if (record?.verdict !== 'passed' || record.provenance?.release !== release || record.nodes?.['final-gate'] !== 'completed' || !String(record.outputs?.['final-gate'] ?? '').split(/\r?\n/).some((line) => line.startsWith(`checks key ${key} reused from `)) || !list.length || !Array.isArray(record.checks) || record.checks.length !== list.length) return null;
-  if (!record.checks.every((c, i) => c.name === list[i][0] && c.command === list[i][1] && c.exitCode === 0 && c.reused === true && !c.timedOut && c.head === head && c.tree === tree && c.key === key && ['node', 'platform', 'arch', 'limitSeconds'].every((k) => c.execution?.[k] === execution[k]) && readable(c.log))) return null;
+  if (!record.checks.every((c, i) => c.name === list[i][0] && JSON.stringify(c.command) === JSON.stringify(list[i][1]) && c.exitCode === 0 && c.reused === true && !c.timedOut && c.head === head && c.tree === tree && c.key === key && ['node', 'platform', 'arch', 'limitSeconds'].every((k) => c.execution?.[k] === execution[k]) && readable(c.log))) return null;
   return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key }));
 }
 

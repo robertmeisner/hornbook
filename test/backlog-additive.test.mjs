@@ -1,0 +1,53 @@
+// DH-657: a project lists its additive shared files in the ledger's hb.json (parallel.additive); two claims that overlap
+// only inside that list share the path instead of refusing each other.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { parallelSettings, pathOverlap } from '../components/backlog/lib/groom.mjs';
+import { ownershipOverlap } from '../components/backlog/task.mjs';
+import { run, setup } from './backlog-helpers.mjs';
+
+const { exclusive } = parallelSettings({ parallel: { exclusive: ['package.json'], additive: ['CHANGELOG.md', 'locales/', 'package.json'] } });
+
+test('an overlap that lies inside an additive entry is shared, whatever shape the two paths have', () => {
+  // Two folder-wide claims on the additive folder, and a file in it against a folder that holds it.
+  assert.deepEqual(pathOverlap(['locales/'], ['locales/'], exclusive), { blocking: [], shared: ['locales/'] });
+  assert.deepEqual(pathOverlap(['locales/en.json'], ['src/', 'locales/'], exclusive), { blocking: [], shared: ['locales/en.json'] });
+  assert.deepEqual(pathOverlap(['.'], ['CHANGELOG.md'], exclusive), { blocking: [], shared: ['.'] });
+  // The path-ownership query a builder makes before it edits a file answers shared as well.
+  assert.deepEqual(ownershipOverlap(['locales/pl.json'], ['locales/'], exclusive, 'linux'), { blocking: [], shared: ['locales/pl.json'] });
+});
+
+test('every other overlap keeps its rule', () => {
+  assert.equal(pathOverlap(['src/'], ['src/'], exclusive).blocking.length, 1);
+  // A folder that holds more than the additive folder still blocks another claim on that wider folder.
+  assert.equal(pathOverlap(['.'], ['src/'], exclusive).blocking.length, 1);
+  // The exclusive list wins over the additive one.
+  assert.equal(pathOverlap(['package.json'], ['package.json'], exclusive).blocking.length, 1);
+  // Without the setting nothing changes.
+  assert.equal(pathOverlap(['locales/'], ['locales/'], parallelSettings({}).exclusive).blocking.length, 1);
+});
+
+test('an entry is one exact file or a folder ending in /; anything else is refused with its key', () => {
+  // A glob would silently stand for the folder that holds it, and a folder without its slash could be meant as a file.
+  for (const bad of ['CHANGELOG.md', [1], ['.'], [''], ['src/*.json'], ['docs/chapter?.md'], ['src/[ab].json'], ['src/locales'],
+    ['../shared/'], ['docs/../../x.md'], ['/etc/hosts'], ['C:/repo/x.md'], ['\\\\server\\share\\x.md']]) {
+    assert.throws(() => parallelSettings({ parallel: { additive: bad } }), /hb\.json parallel\.additive must be an array of exact file paths, or folder paths ending in \//, JSON.stringify(bad));
+  }
+  // A name that only starts with two dots is still below the root.
+  assert.doesNotThrow(() => parallelSettings({ parallel: { additive: ['..config/', 'docs/..notes.md'] } }));
+});
+
+test('only a person sets the additive list, as for the other parallel settings', () => {
+  const { project } = setup(1);
+  const value = '["CHANGELOG.md","locales/"]';
+  // An implementer and the project's coordinator are agents: both are refused.
+  for (const as of ['codex:a', 'claude:coord']) {
+    const refused = run(project, ['set', 'parallel.additive', value], { as });
+    assert.equal(refused.status, 1, as);
+    assert.match(refused.stderr, /only a person may change backlog settings/, as);
+  }
+  assert.equal(run(project, ['set', 'parallel.additive', value], { as: 'human:robert' }).status, 0);
+  const glob = run(project, ['set', 'parallel.additive', '["src/*.json"]'], { as: 'human:robert' });
+  assert.equal(glob.status, 1);
+  assert.match(glob.stderr, /parallel\.additive must be an array of exact file paths/);
+});

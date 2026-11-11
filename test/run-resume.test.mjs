@@ -139,12 +139,15 @@ describe('continuing a stopped task run', () => {
     const r = sourceRun();
     const before = uncommitted(r.wt);
     const res = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--resume', r.run, '--as', 'codex:w1', '--project', p], {
-      encoding: 'utf8', env: { ...process.env, HB_ACTOR: '' }, windowsHide: true, timeout: 120000,
+      encoding: 'utf8', env: { ...process.env, HB_ACTOR: '', HB_RESUME_ATTEMPT: '7' }, windowsHide: true, timeout: 120000,
     });
     assert.equal(res.status, 0, res.stderr);
     const started = JSON.parse(res.stdout);
     assert.deepEqual([started.run, started.mode, started.attempt, started.actor, started.originalActor, started.status], [r.run, 'resume', 1, 'codex:w1', 'codex:w1', 'completed']);
     assert.deepEqual(calls('resume'), [['resume', r.run]]);
+    // The resumed run is told its own attempt, not one inherited from the shell, so its gate knows it was resumed (a
+    // retried node in one run is not).
+    assert.equal(fs.readFileSync(path.join(STATE, 'resume.attempt'), 'utf8'), '1');
     const rows = attempts(r.run);
     assert.deepEqual(rows.map((x) => [x.attempt, x.state]), [[1, 'starting'], [1, 'started']]);
     assert.equal(rows.at(-1).actor, 'codex:w1');
@@ -157,7 +160,11 @@ describe('continuing a stopped task run', () => {
     flag('adopt.completes');
     const r = sourceRun();
     const before = uncommitted(r.wt);
-    const result = await recover('adopt', r.run);
+    // A resume attempt inherited from the shell never reaches a run, and an adoption sets none of its own.
+    process.env.HB_RESUME_ATTEMPT = '7';
+    let result;
+    try { result = await recover('adopt', r.run); } finally { delete process.env.HB_RESUME_ATTEMPT; }
+    assert.equal(fs.readFileSync(path.join(STATE, 'adopt.attempt'), 'utf8'), '(none)');
     assert.deepEqual([result.started.run, result.started.mode, result.started.attempt, result.started.sourceRun], [ADOPTED, 'adopt', 1, r.run]);
     const adopted = state().runs.find((x) => x.id === ADOPTED);
     assert.deepEqual([adopted.working_path, adopted.user_message, adopted.adopted_from_run_id], [r.wt, r.text, r.run]);

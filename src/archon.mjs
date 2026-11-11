@@ -35,7 +35,9 @@ export function archonEnv() {
     const found = run(process.platform === 'win32' ? 'where' : 'which', ['codex'], { allowFail: true }).stdout.split(/\r?\n/);
     codexBin = (found.find((l) => l.endsWith('.exe')) ?? found[0]).trim();
   }
-  return { ...process.env, DO_NOT_TRACK: '1', ...(codexBin ? { CODEX_BIN_PATH: codexBin } : {}) };
+  // Only hb run --resume hands a run its attempt number (src/detach.mjs); one inherited from a shell never reaches a run.
+  const { HB_RESUME_ATTEMPT: _inherited, ...env } = process.env;
+  return { ...env, DO_NOT_TRACK: '1', ...(codexBin ? { CODEX_BIN_PATH: codexBin } : {}) };
 }
 
 // Archon 0.13.2 has no per-step base URL or key, so a DeepSeek release points the whole Archon process at DeepSeek.
@@ -2486,6 +2488,64 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
   return { id, batch };
 }
 
+// A run that ends without passing can leave edits uncommitted in its worktree, and the next run starts from a fresh one
+// (DH-656). They are committed on the run branch as a checkpoint whose subject starts with CHECKPOINT, so the task branch
+// carries them to the next run and nobody reads them as finished work: the commits gate does not count a checkpoint as
+// the task's own work. Only a managed run's own worktree is touched, on its hb/harness-task-<n> branch; backlog/ and the
+// harness's folders are left out, because a run may not change them, and a run that changed a harness surface is not
+// committed at all. A checkpoint is delivered to origin, so it holds only what the task's claim covers: every change
+// (added, changed, deleted, or either side of a move) inside the task's declared paths and outside backlog/, .harness/
+// and .archon/. Every other change stays uncommitted in the worktree, unstaged when the run had staged it, and is named
+// in the commit message. Returns null when nothing is uncommitted, { commit, files } after a checkpoint (with path and
+// left when changes stayed behind), or { path, files, reason } when no commit was made: the work is still in that folder.
+export const CHECKPOINT = 'hb checkpoint:';
+
+// Whether a claim's paths entry, as written, names a file (a relative path with `/`): the root `.` covers everything, a
+// folder covers what is under it, a plain path equals itself, and an entry with `*` is a pattern on the whole path whose
+// `*` never crosses a `/`. Unlike the overlap check, nothing widens to the folder holding a pattern.
+export function declares(entry, file) {
+  const raw = String(entry).replace(/\\/g, '/');
+  if (/^\.\/?$/.test(raw)) return true;
+  const e = raw.replace(/^\.\//, '');
+  if (!e) return false;
+  if (e.includes('*')) return new RegExp(`^${e.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')}$`).test(file);
+  const dir = e.replace(/\/+$/, '');
+  return file === dir || file.startsWith(`${dir}/`);
+}
+export function checkpointWork(wt, runId, branch, { problems = [], paths = [] } = {}) {
+  if (!wt || !exists(wt) || !/^hb\/harness-task-\d+$/.test(branch ?? '') || git(wt, 'branch', '--show-current').stdout.trim() !== branch) return null;
+  const KEPT_OUT = ['backlog', '.harness', '.archon'];
+  const inside = (file) => !KEPT_OUT.some((d) => file.startsWith(`${d}/`)) && paths.some((entry) => declares(entry, file));
+  // -z: names come whole and unquoted. --no-renames: a move is its deletion and its addition, each judged by its own path.
+  const names = (res) => res.stdout.split('\0').filter(Boolean);
+  const literal = (list) => list.map((f) => `:(literal)${f}`);
+  const status = git(wt, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all');
+  const rows = status.ok ? names(status) : [];
+  const changed = rows.map((l) => l.slice(3));
+  if (!changed.length) return null;
+  const files = changed.filter(inside);
+  const other = changed.filter((f) => !inside(f));
+  // A change already staged with nothing more in the worktree (a staged deletion matches no path) needs no add.
+  const toAdd = rows.filter((l) => l[1] !== ' ' && inside(l.slice(3))).map((l) => l.slice(3));
+  const left = (reason) => ({ path: wt, files: changed.slice(0, 20), reason: `uncommitted work was not committed: ${reason}` });
+  if (!files.length) return left('only changes outside the task\'s paths are there');
+  if (problems.some((p) => p.startsWith('surface changed in run'))) return left('the run changed a harness surface');
+  const failed = (step, res) => { git(wt, 'reset', '-q'); return left((res.stderr.trim() || `${step} exited ${res.status}`).slice(-300)); };
+  const added = toAdd.length ? git(wt, 'add', '-A', '--', ...literal(toAdd)) : status;
+  if (!added.ok) return failed('git add', added);
+  // Whatever else is staged, by the run or by the move of a file, stays out; when it cannot be unstaged nothing is committed.
+  const staged = git(wt, 'diff', '--cached', '--name-only', '-z', '--no-renames');
+  if (!staged.ok) return failed('git diff --cached', staged);
+  const out = names(staged).filter((f) => !inside(f));
+  const unstaged = out.length ? git(wt, 'reset', '-q', '--', ...literal(out)) : staged;
+  if (!unstaged.ok) return failed('git reset', unstaged);
+  if (git(wt, 'diff', '--cached', '--quiet').ok) return other.length ? left('only changes outside the task\'s paths are there') : null;
+  const leftNote = other.length ? `\n\nLeft out of this commit and still uncommitted only in the run's worktree at ${wt} (outside the task's paths, or in backlog/, .harness/ or .archon/):\n${other.map((f) => `- ${f}`).join('\n')}` : '';
+  const committed = git(wt, 'commit', '-q', '-m', `${CHECKPOINT} uncommitted work of run ${runId}\n\nThe run ended without passing and left these edits uncommitted. They are unfinished and unreviewed; the next run continues from them.${leftNote}`);
+  if (!committed.ok) return failed('git commit', committed);
+  return { commit: git(wt, 'rev-parse', 'HEAD').stdout.trim(), files: files.slice(0, 20), ...(other.length && { path: wt, left: other.slice(0, 20) }) };
+}
+
 // trustedId is the task named by hb's own run message; only delivery depends on it.
 function recordRun(project, record, actor, trustedId, message) {
   if (!actor) throw new Error('name the recording actor with --as');
@@ -2507,9 +2567,11 @@ function recordRun(project, record, actor, trustedId, message) {
   let head = wt && exists(wt) ? git(wt, 'rev-parse', 'HEAD').stdout.trim() : null;
   let tree = head ? git(wt, 'rev-parse', `${head}^{tree}`).stdout.trim() : null;
   if (!head && reviews.length) ({ head, tree } = readReview(path.join(record.artifacts, 'reviews', reviews.at(-1))) ?? {});
-  let delivery;
+  let delivery, checkpoint;
   if (record.workflow === 'harness-task' && (trustedId || record.verdict === 'passed')) {
     const runBranch = record.provenance.branch;
+    // Before the run head is read, so the delivered head holds the checkpoint.
+    if (trustedId && record.verdict !== 'passed') checkpoint = checkpointWork(wt, record.run, runBranch, { problems: record.problems, paths: status.claim?.paths ?? [] });
     let proof = null;
     for (const line of (exists(RUNS(project)) ? fs.readFileSync(RUNS(project), 'utf8').split('\n') : [])) {
       try { const row = JSON.parse(line); if (row.run === record.run && row.workflow === 'harness-task' && row.deliveryLaunch) proof = row.deliveryLaunch; } catch { /* partial journal line */ }
@@ -2526,7 +2588,7 @@ function recordRun(project, record, actor, trustedId, message) {
     if (delivery.outcome === 'refused') { head = null; tree = null; }
   }
   const { batch, refusal } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree, delivery, id });
-  if (refusal) return { task: id, refused: refusal };
+  if (refusal) return { task: id, refused: refusal, ...(checkpoint && { checkpoint }) };
   if (!batch) return { skipped: `${record.workflow} records no backlog receipts` };
   const deferred = [];
   if (delivery) batch.receipts = batch.receipts.filter((receipt) => {
@@ -2560,7 +2622,7 @@ function recordRun(project, record, actor, trustedId, message) {
   const file = path.join(record.artifacts, 'receipts-batch.json');
   writeJsonAtomic(file, batch);
   const written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);
-  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged };
+  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged, ...(checkpoint && { checkpoint }) };
 }
 
 const COSTS_BEGIN = /^<!-- hb:costs:begin -->\r?\n/m;

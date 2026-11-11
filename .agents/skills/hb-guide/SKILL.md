@@ -13,8 +13,8 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.108`.
-- Lock fingerprint: `40afdbb7422ac75ff7f23c14be78393f2d6645dd855216cc7d62c4e864753199`.
+- Release: `hornbook-0.12.109`.
+- Lock fingerprint: `0e45aaaf9875560e2d957bc430b879ae0f22932d7d4d3c644c2574dde38d7327`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -29,18 +29,20 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `shell-guard`: plugin, version local-48ccaefb3070, disabled.
 - `policy`: policy, version local-9cd60bca6d5a, enabled.
-- `backlog`: backlog, version local-496ca50502e5, enabled.
-- `delivery`: plugin, version local-dd6339c3cbfd, enabled.
-- `workflows`: workflows, version local-05d71402a7b6, enabled.
+- `backlog`: backlog, version local-b3e7030b601c, enabled.
+- `delivery`: plugin, version local-acc112f4c946, enabled.
+- `workflows`: workflows, version local-1171d202645e, enabled.
 
 ### Workflows
 
 - `harness-adjudicate`: Propose dispositions for one task's open findings selected for adjudication. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
   Gates: `provenance`, `final-gate`. Run: `hb run harness-adjudicate`.
 - `harness-groom`: Draft and review in rounds; adjudicate, then PO decides READY. Message is the task ID, e.g. "DH-3".
-  Gates: `provenance`, `baseline-check`, `integrity`, `final-gate`. Run: `hb run harness-groom`.
+  Gates: `provenance`, `baseline-check`, `split-state`, `integrity`, `final-gate`. Run: `hb run harness-groom`.
 - `harness-integrate`: Merges a reviewed task branch into the pinned integration target in an isolated worktree, without any model. The run only prepares and gates the candidate; hb run checks it again on the host, updates the target and records the verify receipt.
   Gates: `provenance`, `candidate`, `final-gate`. Run: `hb run harness-integrate`.
+- `harness-recheck`: Recheck one task version or one code commit with a fresh, read-only reviewer. The reviewer reads the whole task or change, marks each selected finding it still finds unresolved, and proposes any new blocker or should finding. It records nothing; the coordinator inspects the proposal with hb run --check and confirms its sha256 with --digest, and hb records one recheck receipt. Message is "<task id> <task|code> <version|commit>", for example "DH-3 code <commit>"; hb run sets it.
+  Gates: `provenance`, `final-gate`. Run: `hb run harness-recheck`.
 - `harness-selftest`: Proves the harness gates without any model. A message containing FAIL fails the required check; a message containing REJECT fails the verdict gate. Either must block every later stage.
   Gates: `provenance`, `required-check`, `verdict-gate`, `final-gate`. Run: `hb run harness-selftest`.
 - `harness-task`: Implement the approved task, check, then review, fix and re-review in a bounded loop, final gate. Use for substantive repository changes; not for questions.
@@ -97,13 +99,18 @@ hb <command> [--project dir] [--help]
   run <workflow> --preflight [--task ID --as host:name]
     report requirements, estimate and worktree; starts nothing
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
+  run --resume <run-id> --as host:name  continue a failed harness-task run in place through
+    Archon's resume, keeping its worktree, uncommitted files, release and claim
+  run --adopt <run-id> --as host:name   adopt an ownerless terminal harness-task run into a new
+    Archon run on the same worktree; the original run stays as it was
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
   run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts;
-    a run still going is reported as running and nothing is recorded
-  run harness-adjudicate --task ID [--subject task|code] --as host:name
-    propose dispositions for open findings; records nothing
+    a run still going is reported as running and nothing is recorded; an adopted run
+    reports its continuation
+  run harness-adjudicate|harness-recheck --task ID [--subject task|code] [--head SHA] --as host:name
+    propose dispositions or a recheck; records nothing
   run --check <run-id> --as host:name [--digest sha256]
-    adjudication: print the proposal; with --digest, confirm it
+    adjudication or recheck: print the proposal; with --digest, confirm it
   run --recover-launch <launch-id> --as host:name
     bind an interrupted integration launch to its unique matching run
   run harness-integrate --task ID --as host:name
@@ -128,13 +135,13 @@ hb <command> [--project dir] [--help]
 
 ## Working in this project
 
-Work goes through hb and the installed workflows. A step is done by hand only in an emergency, when the harness cannot do it: a named refusal the task itself must fix, a missing workflow, or a provider or tool outage. Before hand work, record the block with `hb task lesson <text> --task <id>`.
+Work uses hb and installed workflows. Work by hand only in an emergency when the harness cannot do it: a named refusal the task itself must fix, a missing workflow, or a provider or tool outage. Before hand work, record the block with `hb task lesson <text> --task <id>`.
 
 Load this skill before you start work and when a command refuses or a run blocks.
 
 Start a coordinator session with `hb brief`. Run `hb doctor` on setup, change or diagnosis; complete agent steps and give person steps to the person. Without a provider, backlog, build, install, activate and checks work locally; provider runs do not.
 
-1. Find work with `hb task next`; read `hb task show <id>` and `hb task status <id>`; check PO, coordinator, implementer and owner delegations. Before READY, refine and obtain independent native-subagent Grill/recheck under the managed-delivery default; do not simulate a reviewer or start another provider.
+1. Find work with `hb task next`; read `hb task show <id>` and `hb task status <id>`; check PO, coordinator, implementer and owner delegations. Before READY, refine and obtain an independent native-subagent Grill; use `harness-recheck` for a recheck. Do not simulate a reviewer or start another provider.
 2. For the foreground route, the coordinator or PO runs `hb task claim <id> --as <actor>` as an allowed implementer, then runs `hb deliver <id> --as <same-actor>`. The ID is positional; the actor needs integration authority. Serialize deliveries. Rerun after a stop to resume its one recorded attempt. Paths and plan guide planning; Scope and explicit restrictions bind. Batch new paths with `hb task path-ownership <id> <path...> --json`; stop on blocked or unknown. This is not a reservation. Respect pauses; never retry a coordinator-blocked task unchanged.
 3. `acceptance-required` returns an evidence packet for a checked remote integration candidate, not owner acceptance or an updated checkout. Verify its exact revision and evidence. Before operator or release work, fetch the target and confirm the candidate; fast-forward only a clean checkout on the correct branch whose HEAD is its ancestor. Preserve dirty, diverged or differently checked-out work. Run required operator checks on the exact result; the owner or existing authorized delegate assesses the returned packet and records a bound `hb task accept` decision with `--expect-version` and `--expect-verify`, refused if either moved. For separate claimants or unsupported cases, use hb-delivery's fallback route for a blocked workflow with hb and the installed workflows, under actual actors on `hb/task/<id>` in its worktree.
 
@@ -145,7 +152,7 @@ Start a coordinator session with `hb brief`. Run `hb doctor` on setup, change or
 
 ## Improving the harness
 
-Use the local route first; use upstream for fixes needed by every project.
+Use local fixes first; send universal fixes upstream.
 
 **Local route.** In a project task, change its components, workflows, skills or `harness.json` policy and record why. Build with `hb build --bump patch`, check it with `hb validate .harness/build/<release-id>`, and install and activate it with `hb install .harness/build/<release-id>` and `hb activate <release-id>`. `hb upgrade` builds, validates and activates. `hb upgrade --locked --bump patch` can report upToDate for builder-only changes when pins did not change; use the explicit build, validate and install route if a new builder-bound release is needed. Activate only with no workflow run in progress, then run `hb doctor` and a short workflow run.
 

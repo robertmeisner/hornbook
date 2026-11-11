@@ -18,6 +18,8 @@ The acting owner or existing authorized delegate then assesses the packet themse
 ```sh
 hb task accept APP-1 --expect-version <version> --expect-verify <receipt> --expect-integrated <commit> --channel "<decision>" --as <owner-or-delegate>
 ```
+For bound acceptance, `--expect-verify` takes the current verify receipt path or its full integrated commit. If the commit identifies multiple valid receipts, use the receipt path after reviewing the current evidence.
+
 
 Inside the ledger compare-and-swap, on every retry, the bound accept rechecks that the task version, the last verify receipt, the integrated head and the current owner or delegate authority are the ones assessed. If any changed it refuses and writes nothing, and an identical retry writes nothing twice. An actor who is not the owner or a current owner delegate leaves the task at ACCEPTANCE for them. Silence and earlier approval are not acceptance.
 

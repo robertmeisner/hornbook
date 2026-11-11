@@ -797,8 +797,8 @@ const git = (...a) => spawnHidden('git', a, { encoding: 'utf8' });
 const stdin = () => fs.readFileSync(0, 'utf8');
 const writeJson = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`); };
 const MATERIAL = new Set(['blocker', 'should']);
-// SIZE, SPLIT and GROWTH are the gate's own findings; one a model writes with these ids is dropped.
-const GATE_FINDINGS = new Set(['SIZE', 'SPLIT', 'GROWTH']);
+// SIZE, SPLIT, GROWTH and SPLIT-FIXED are the gate's own findings; one a model writes with these ids is dropped.
+const GATE_FINDINGS = new Set(['SIZE', 'SPLIT', 'GROWTH', 'SPLIT-FIXED']);
 const notGate = (findings) => (findings ?? []).filter((f) => !GATE_FINDINGS.has(f.id));
 // Raw bytes, no line-ending conversion: the host compares this with the hash it computes from the same file.
 const hash32 = (f) => sha256(fs.readFileSync(f)).slice(0, 32);
@@ -1120,6 +1120,41 @@ async function loadTask(outDir, args) {
   console.log(`${id} version ${task.version.slice(0, 12)} at ledger ${task.ledger.slice(0, 12)}`);
 }
 
+// A claimed or already implemented task is fixed: grooming tightens it and never splits it, because a split would
+// discard the work and context it holds. The verdict reads the loaded task's derived state and the fetched task-branch
+// ref; a branch or comparison it cannot read is fixed too, the safe side.
+function splitState(task) {
+  const d = task?.derived;
+  if (!d || typeof d !== 'object') return { fixed: true, reason: 'task.json has no derived state' };
+  if (d.claim) return { fixed: true, reason: `the task is claimed by ${d.claim.actor?.id ?? 'an actor'}` };
+  const ref = `refs/remotes/origin/hb/task/${task.id}`;
+  const branch = git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+  let head;
+  if (branch.status === 0) head = branch.stdout.trim();
+  else if (branch.status === 1) {
+    if (d.inputs?.taskBranch) return { fixed: true, reason: `the ledger names a head for ${ref}, which cannot be read` };
+    return { fixed: false, reason: `the task is unclaimed and ${ref} does not exist` };
+  } else return { fixed: true, reason: `cannot read ${ref}: ${branch.stderr.trim()}` };
+  const base = d.batchBaseline ?? (task.meta?.integration ? `refs/remotes/origin/${task.meta.integration}` : null);
+  if (!base) return { fixed: true, reason: 'the task names no batch baseline or integration branch to compare with' };
+  const count = git('rev-list', '--count', `${base}..${head}`);
+  if (count.status !== 0) return { fixed: true, reason: `cannot compare ${ref} with ${base}: ${count.stderr.trim()}` };
+  const n = Number(count.stdout.trim());
+  if (n === 0) return { fixed: false, reason: `the task is unclaimed and ${ref} has no commit of its own beyond ${base}` };
+  return { fixed: true, reason: `${ref} holds ${n} commit(s) of its own beyond ${base}` };
+}
+
+// The deterministic verdict the drafter and reviewers read from split-state.json before the first round.
+function splitStateCommand(outDir) {
+  const file = path.join(outDir, 'task.json');
+  if (!fs.existsSync(file)) die(`no ${file}; run the load node first`);
+  let task;
+  try { task = readJson(file); } catch (e) { die(`${file} is unreadable: ${e.message}`); }
+  const state = splitState(task);
+  writeJson(path.join(outDir, 'split-state.json'), state);
+  console.log(`split-state: ${state.fixed ? 'fixed' : 'open'} (${state.reason})`);
+}
+
 const format = () => import(pathToFileURL(path.resolve('.harness/bin/lib/format.mjs')).href);
 const byNumber = (a, b) => parseInt(a, 10) - parseInt(b, 10) || (a < b ? -1 : 1);
 const draftNames = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).sort(byNumber) : []);
@@ -1213,19 +1248,25 @@ async function saveSynthesis(outDir, raw) {
   const round = currentRound(outDir, roundCall('save-synthesis', raw));
   const out = JSON.parse(stdin());
   const data = { round: round.n, version: round.version, findings: notGate(out.findings) };
+  const task = readJson(path.join(outDir, 'task.json'));
+  const state = splitState(task);
   const sizes = await roundSizes(outDir, round.n);
   const over = sizes.filter((x) => x.size.over);
   if (over.length) {
     const files = over.map(({ name, size }) => `${name} is ${size.chars} characters, over the budget of ${size.budget}; largest sections: ${size.largest.map((s) => `${s.section} ${s.chars}`).join(', ')}`);
-    data.findings.push({ id: 'SIZE', severity: 'blocker', text: `${files.join('. ')}. Tighten or replace text, or split the task.` });
+    const route = state.fixed ? 'Tighten or replace text, or move text that does not fit to Excluded; a fixed task is never split.' : 'Tighten or replace text, or split the task.';
+    data.findings.push({ id: 'SIZE', severity: 'blocker', text: `${files.join('. ')}. ${route}` });
   }
   // Nits: the proposal is XL by the size classes, or it grew past 1.5 times the size the task started from. Round 1
-  // of a stub has no growth, because its baseline is its own proposal.
+  // of a stub has no growth, because its baseline is its own proposal. A fixed task never gets the SPLIT nit.
   const { size: proposal } = sizes[0];
-  if (proposal.class === 'XL') {
+  if (proposal.class === 'XL' && !state.fixed) {
     data.findings.push({ id: 'SPLIT', severity: 'nit', text: `proposal.md is XL: ${proposal.chars} characters, ${proposal.criteria} criteria, ${proposal.steps} plan steps, ${proposal.paths} paths; consider splitting` });
   }
-  const task = readJson(path.join(outDir, 'task.json'));
+  const drafts = draftNames(path.join(outDir, 'rounds', String(round.n), 'split'));
+  if (state.fixed && drafts.length) {
+    data.findings.push({ id: 'SPLIT-FIXED', severity: 'blocker', text: `this task is fixed (${state.reason}), but its round holds ${drafts.length} split draft(s). No children may be created from those drafts: tighten the task or move text that does not fit to Excluded, and put a material: question for the coordinator in Open Questions if it still cannot fit.` });
+  }
   const { NORMATIVE_SECTIONS, SECTIONS } = await format();
   const complete = NORMATIVE_SECTIONS.every((k) => (SECTIONS[k].list ? task.sections[k].length > 0 : !!task.sections[k]));
   const [base, from] = complete ? [task.size.chars, 'the task'] : [(await roundSizes(outDir, Math.min(...fs.readdirSync(path.join(outDir, 'rounds')).filter((x) => /^[1-9]\d*$/.test(x)).map(Number))))[0].size.chars, 'the first saved proposal'];
@@ -1250,6 +1291,7 @@ async function settled(outDir) {
   const material = [s, ...grills].flatMap((x) => x.findings).filter((f) => MATERIAL.has(f.severity) && !GATE_FINDINGS.has(f.id));
   if (s.round !== round.n || material.length) process.exit(1);
   if ((await roundSizes(outDir, round.n)).some((x) => x.size.over)) process.exit(1);
+  if (splitState(readJson(path.join(outDir, 'task.json'))).fixed && draftNames(path.join(outDir, 'rounds', String(round.n), 'split')).length) process.exit(1);
   console.log(`round ${round.n} settled`);
 }
 
@@ -1341,6 +1383,91 @@ async function finalAdjudication(outDir) {
   } catch (e) { die(`cannot read selection.json: ${e.message}`); }
   const digest = await checkAdjudication(outDir, fs.readFileSync(file));
   checkFreshness(loaded, await currentSelection(loaded.id, loaded.subject));
+  console.log(`proposal sha256 ${digest}`);
+}
+
+const recheck = () => import(pathToFileURL(path.resolve('.harness/bin/lib/recheck.mjs')).href);
+
+// The current recheck target for "<id> <subject> <version|commit>": a fresh ledger fetch, then the task script's
+// own selection and coverage. For a task the captured version must still be current; a code commit never changes.
+async function currentRecheck(id, subject, target) {
+  await fetchRefs('cannot fetch', '+refs/heads/*:refs/remotes/origin/*');
+  const args = ['recheck-target', id, '--subject', subject, '--ref', 'origin/hb/backlog', '--json',
+    ...(subject === 'task' ? ['--expect-version', target] : ['--head', target])];
+  const res = spawnHidden(process.execPath, ['.harness/bin/task.mjs', ...args], { encoding: 'utf8' });
+  if (res.status !== 0) die(`cannot load the recheck target for ${id}: ${(res.stderr ?? '').trim() || res.error?.message || 'the task script failed'}`);
+  try { return JSON.parse(res.stdout); } catch (e) { die(`cannot read the recheck target for ${id}: ${e.message}`); }
+}
+
+// Snapshots the captured recheck target and copies each selected source receipt, checking its hash.
+async function loadRecheck(outDir, args) {
+  const [id, subject, target] = String(args).trim().split(/\s+/);
+  if (!id || !['task', 'code'].includes(subject) || !target) die('message must be "<task id> <task|code> <version|commit>"');
+  fs.mkdirSync(path.join(outDir, 'evidence'), { recursive: true });
+  const selection = await currentRecheck(id, subject, target);
+  if (selection.condition === 'PAUSED') die(`${id} is paused`);
+  if (!selection.findings.length && !selection.uncovered) die(`${id} has no selected finding and no uncovered ${subject} target; nothing to recheck`);
+  for (const receipt of new Set(selection.findings.map((f) => f.receipt))) {
+    const blob = spawnHidden('git', ['cat-file', 'blob', `${selection.ledger}:${receipt}`], { maxBuffer: 1 << 28 });
+    if (blob.status !== 0) die(`source receipt ${receipt} is unavailable at ledger ${selection.ledger}`);
+    if (sha256(blob.stdout) !== selection.findings.find((f) => f.receipt === receipt).hash) die(`source receipt ${receipt} does not match its hash`);
+    fs.mkdirSync(path.dirname(path.join(outDir, 'evidence', receipt)), { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'evidence', receipt), blob.stdout);
+  }
+  writeJson(path.join(outDir, 'selection.json'), selection);
+  const show = spawnHidden(process.execPath, ['.harness/bin/task.mjs', 'show', id, '--ref', selection.ledger, '--json'], { encoding: 'utf8' });
+  if (show.status !== 0) die(`cannot load ${id}: ${show.stderr.trim()}`);
+  fs.writeFileSync(path.join(outDir, 'evidence', 'task.json'), show.stdout);
+  // The task file itself, byte for byte, so the reviewer can read and cite it as evidence/<file>.
+  const { file } = JSON.parse(show.stdout);
+  const taskBlob = spawnHidden('git', ['cat-file', 'blob', `${selection.ledger}:${file}`], { maxBuffer: 1 << 28 });
+  if (taskBlob.status !== 0) die(`task file ${file} is unavailable at ledger ${selection.ledger}`);
+  fs.mkdirSync(path.dirname(path.join(outDir, 'evidence', file)), { recursive: true });
+  fs.writeFileSync(path.join(outDir, 'evidence', file), taskBlob.stdout);
+  console.log(`${id} ${subject} ${target.slice(0, 12)}: ${selection.findings.length} selected finding(s); ${selection.uncovered ? 'needs a recheck' : 'target covered'} at ledger ${selection.ledger.slice(0, 12)}`);
+}
+
+// The proposal checks, shared by save and the final gate.
+async function checkRecheck(outDir, bytes) {
+  const { checkProposal } = await recheck();
+  const selection = readJson(path.join(outDir, 'selection.json'));
+  const { run } = readJson(path.join(outDir, 'provenance.json'));
+  const { problems, digest } = checkProposal(bytes, { run, task: selection.id, subject: selection.subject,
+    ...(selection.subject === 'task' ? { taskVersion: selection.taskVersion } : { head: selection.head }), selection: selection.findings });
+  if (problems.length) die(`proposal refused: ${problems.join('; ')}`);
+  return digest;
+}
+
+// Turns the reviewer's output into proposal.json; nothing is written unless every check passes.
+async function saveRecheck(outDir) {
+  const { buildProposal } = await recheck();
+  const file = path.join(outDir, 'proposal.json');
+  fs.rmSync(file, { force: true });
+  let output;
+  try { output = JSON.parse(stdin()); } catch (e) { die(`the reviewer output is not JSON: ${e.message}`); }
+  const bytes = buildProposal(readJson(path.join(outDir, 'selection.json')), output, readJson(path.join(outDir, 'provenance.json')).run);
+  const digest = await checkRecheck(outDir, bytes);
+  fs.writeFileSync(file, bytes);
+  console.log(`proposal sha256 ${digest}`);
+}
+
+// The final gate reloads the captured target and refuses a run whose task version or selected findings changed
+// while it reviewed. A code commit never changes, so a moved branch does not fail this gate.
+async function finalRecheck(outDir) {
+  const { freshnessProblems } = await recheck();
+  const file = path.join(outDir, 'proposal.json');
+  if (!fs.existsSync(file)) die('no proposal.json');
+  let loaded;
+  try {
+    loaded = readJson(path.join(outDir, 'selection.json'));
+    if (typeof loaded?.id !== 'string' || !['task', 'code'].includes(loaded.subject)
+      || (loaded.subject === 'task' ? typeof loaded.taskVersion !== 'string' : typeof loaded.head !== 'string')) throw new Error('missing the task, subject or target');
+  } catch (e) { die(`cannot read selection.json: ${e.message}`); }
+  const digest = await checkRecheck(outDir, fs.readFileSync(file));
+  const current = await currentRecheck(loaded.id, loaded.subject, loaded.subject === 'task' ? loaded.taskVersion : loaded.head);
+  if (current.condition === 'PAUSED') die(`${loaded.id} is paused; nothing was recorded. Resume the task and run harness-recheck again`);
+  const stale = freshnessProblems(loaded, current);
+  if (stale.length) die(`${stale.join('; ')}; run harness-recheck again and confirm the new proposal`);
   console.log(`proposal sha256 ${digest}`);
 }
 
@@ -1574,6 +1701,7 @@ else if (cmd === 'fix-route') fixRoute(...args);
 else if (cmd === 'rounds-ok') roundsOk(...args);
 else if (cmd === 'approved') approved(...args);
 else if (cmd === 'load-task') await loadTask(args[0], args.slice(1).join(' '));
+else if (cmd === 'split-state') splitStateCommand(...args);
 else if (cmd === 'proposal') await proposal(...args);
 else if (cmd === 'save-grill') saveGrill(...args);
 else if (cmd === 'save-synthesis') await saveSynthesis(...args);
@@ -1581,5 +1709,8 @@ else if (cmd === 'settled') await settled(...args);
 else if (cmd === 'load-findings') await loadFindings(args[0], args.slice(1).join(' '));
 else if (cmd === 'save-adjudication') await saveAdjudication(...args);
 else if (cmd === 'check-adjudication') await finalAdjudication(...args);
+else if (cmd === 'load-recheck') await loadRecheck(args[0], args.slice(1).join(' '));
+else if (cmd === 'save-recheck') await saveRecheck(...args);
+else if (cmd === 'check-recheck') await finalRecheck(...args);
 else if (cmd === 'jev-adjudicate') await jevAdjudicate(...args);
 else die(`unknown command ${cmd}`);

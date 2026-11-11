@@ -7,7 +7,7 @@ nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.108 cb623cc39328ee7217ce58f02747bfbab7c3e6969fc59c881cedce5d3c66665d
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.109 e2be5b8d83810ad7c95a7eddeaca39898bc74b0c85bcf070691b2c944d88fdb8
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
 
   - id: implement
@@ -766,7 +766,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.108 cb623cc39328ee7217ce58f02747bfbab7c3e6969fc59c881cedce5d3c66665d
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.109 e2be5b8d83810ad7c95a7eddeaca39898bc74b0c85bcf070691b2c944d88fdb8
       node .archon/workflows/harness/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/harness/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

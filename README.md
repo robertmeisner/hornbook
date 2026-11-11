@@ -278,6 +278,8 @@ To view the backlog in a browser, serve Backlog.md 1.55.3 from a disposable copy
 
 The coordinator sets priority at creation and reviews it before each batch and at least daily with `hb runs report` (DH-191). High means work the owner wants now, work blocking delivery or another task, a safety rule, or a response to measured speed or quality loss; medium means planned improvements; low means branding, long-term research, or work waiting on upstream. The groom proposes a priority with a reason in Implementation Notes; correct an existing priority by editing and saving the task. `hb task status` shows a missing priority as `none`, and `hb task groom` reports it as `no-priority` for every unfinished task, including parents. A READY task without acceptance criteria cannot be claimed and goes back to grooming.
 
+`hb apply` creates the ledger with a prefix derived from the project name. While the ledger holds no task, `hb task init --prefix APP` sets the prefix, so the first task is `APP-1`; once it holds a task, init keeps the prefix, exits 0 and says on stderr which one it kept. A later `hb apply` never changes the prefix.
+
 ```bash
 hb task init --prefix APP --as claude:me
 hb task new "Rate-limit the export endpoint" --priority high --as claude:me

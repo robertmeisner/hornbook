@@ -292,7 +292,7 @@ spend today $0.00 of $1000.00, 0 of 4000000000 tokens, 0 runs
 backlog ledger dd08ad41975735a6840de8a9885692c40fe36a16 stages {} parents 0 claims 0
 ```
 
-`active` names the release in use and the one before it. `spend today` shows the spend against the limits in `harness.json` and the token count. `backlog` names the ledger `hb apply` created; `hb task init` then prints `ledger <id>; checkout current`.
+`active` names the release in use and the one before it. `spend today` shows the spend against the limits in `harness.json` and the token count. `backlog` names the ledger `hb apply` created, with a prefix derived from the project name; `hb task init` then prints `ledger <id>; checkout current`, and `hb task init --prefix <P>` first sets the prefix to P while the ledger holds no task.
 
 Each component has one row, with the columns `id version enabled installed auth active exercised`:
 
@@ -332,19 +332,19 @@ Follow [A task from idea to done](#a-task-from-idea-to-done). Its commands, in t
 ```bash
 hb task init --prefix APP --as claude:me
 hb task new "Add a shout function" --as claude:me
-hb task save CA-1 --as claude:me
-hb run harness-groom --task CA-1 --as claude:me
+hb task save APP-1 --as claude:me
+hb run harness-groom --task APP-1 --as claude:me
 ```
 
-`hb apply` already created the ledger, so `hb task init` only reports it (`ledger dd08ad419757; checkout current`) and keeps the prefix it derived from the project name; copy A's prefix is `CA`, so `hb task new` printed `created CA-1`. Use the ID `hb task new` prints.
+`hb apply` already created the ledger with a prefix derived from the project name (`CA` for copy A). While the ledger holds no task, `hb task init --prefix APP` sets the prefix to `APP` and prints `ledger <id>; checkout current`, so `hb task new` prints `created APP-1`; `hb apply` passes its derived prefix as `init --initial-prefix`, which applies only when the ledger is created, so a later apply keeps `APP`. Once the ledger holds a task the prefix stays: `hb task init --prefix <other>` changes nothing, exits 0 and says on stderr which prefix it kept. Use the ID `hb task new` prints.
 
 After the grooming run:
 
-1. **Adjudicate.** If `hb task findings CA-1` lists open material findings, the coordinator decides each one and records it, as [Weighing findings](#weighing-findings) describes.
-2. **Ready.** The PO approves: `hb task ready CA-1 --channel "<your words>" --as human:you`. Then run `hb task status CA-1`: a ready command that exits 0 does not by itself prove the task is READY.
-3. **Claim and implement.** `hb task claim CA-1 --as codex:worker-1`, then `hb run harness-task --task CA-1 --as codex:worker-1`. A passed run delivers the branch `hb/task/CA-1`.
-4. **Verify.** The coordinator integrates `hb/task/CA-1` into the task's `integration` branch, runs every command in `checks` on the integrated revision, and records the verify receipt with `hb task record CA-1 verify --file <file> --as claude:me`. The file holds `integrated`, `integration`, `range`, `reviewedHead` and `checks`; hb-delivery stage 9 has the rules.
-5. **Accept.** The owner decides: `hb task accept CA-1 --channel "<your words>" --as human:you`, then `hb task status CA-1`.
+1. **Adjudicate.** If `hb task findings APP-1` lists open material findings, the coordinator decides each one and records it, as [Weighing findings](#weighing-findings) describes.
+2. **Ready.** The PO approves: `hb task ready APP-1 --channel "<your words>" --as human:you`. Then run `hb task status APP-1`: a ready command that exits 0 does not by itself prove the task is READY.
+3. **Claim and implement.** `hb task claim APP-1 --as codex:worker-1`, then `hb run harness-task --task APP-1 --as codex:worker-1`. A passed run delivers the branch `hb/task/APP-1`.
+4. **Verify.** The coordinator integrates `hb/task/APP-1` into the task's `integration` branch, runs every command in `checks` on the integrated revision, and records the verify receipt with `hb task record APP-1 verify --file <file> --as claude:me`. The file holds `integrated`, `integration`, `range`, `reviewedHead` and `checks`; hb-delivery stage 9 has the rules.
+5. **Accept.** The owner decides: `hb task accept APP-1 --channel "<your words>" --as human:you`, then `hb task status APP-1`.
 
 At the time of this check, the grooming run and the single `harness-task` run passed in both copies: copy A's fixture project and the real-project copy each went from `hb task init` to `hb task accept`, and `hb task status CA-1` showed every gate `ok` through `DONE`. The groom opened material findings in both copies; the coordinator adjudicated each before the PO approved, as step 1 says. The coordinator then merged `hb/task/CA-1` into `main`, ran `npm test` on the merge commit (3 tests in copy A, 5 in the real-project copy), recorded the verify receipt, and the owner accepted. [Checked on](#checked-on) names the runs, tokens and costs.
 

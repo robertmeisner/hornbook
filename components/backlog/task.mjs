@@ -1071,18 +1071,30 @@ const commands = {
     assertCheckoutFree(call.project);
     const base = fetchLedger(call.project);
     // A dry run on an existing ledger goes through write(), which reports it unchanged and creates no checkout.
-    if (!base || opts.dryRun) {
+    // So does a --prefix that differs from the ledger's: write() decides on a fresh read whether it still can apply.
+    const differs = base && !opts.dryRun && opts.prefix !== undefined && (load({ ...opts, noFetch: true }).config.task_prefix ?? 'TASK') !== opts.prefix;
+    if (!base || opts.dryRun || differs) {
       if (opts.adopt && !base) return print(opts, { ledger: null }, 'no ledger on origin; nothing to adopt');
       const actor = makeActor(opts, call.env);
-      const prefix = opts.prefix ?? 'TASK';
-      write(opts, actor, (model) => (model.commit ? null : {
-        message: 'Create the backlog',
-        changes: [
-          ['config.yml', `${stringifyYaml({ task_prefix: prefix })}\nstatuses: [${[...STATUSES, CLOSED].join(', ')}]\ndefault_status: IDEA\nremote_operations: false\ncheck_active_branches: false\n`],
-          ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 40000, integration: 'main' }, null, 2)}\n`],
-          ['tasks/.keep', ''],
-        ],
-      }));
+      let kept = null;
+      write(opts, actor, (model, files) => {
+        if (model.commit) {
+          if (opts.prefix === undefined || (model.config.task_prefix ?? 'TASK') === opts.prefix) return null;
+          if (model.tasks.size) { kept = model.config.task_prefix ?? 'TASK'; return null; }
+          const line = stringifyYaml({ task_prefix: opts.prefix }).trim();
+          const config = files.get('config.yml') ?? '';
+          return { message: `Set the task prefix to ${opts.prefix}`, changes: [['config.yml', /^task_prefix:.*$/m.test(config) ? config.replace(/^task_prefix:.*$/m, () => line) : `${line}\n${config}`]] };
+        }
+        return {
+          message: 'Create the backlog',
+          changes: [
+            ['config.yml', `${stringifyYaml({ task_prefix: opts.prefix ?? opts.initialPrefix ?? 'TASK' })}\nstatuses: [${[...STATUSES, CLOSED].join(', ')}]\ndefault_status: IDEA\nremote_operations: false\ncheck_active_branches: false\n`],
+            ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 40000, integration: 'main' }, null, 2)}\n`],
+            ['tasks/.keep', ''],
+          ],
+        };
+      });
+      if (kept) out('stderr', `note: the ledger already holds tasks, so its prefix stays ${kept}; --prefix ${opts.prefix} was not applied\n`);
     }
     const checkout = ensureCheckout(call.project);
     print(opts, { ledger: tip(call.project), checkout }, `ledger ${tip(call.project)?.slice(0, 12)}; checkout ${checkout}`);
@@ -2961,7 +2973,8 @@ function rewrites() {
 
 const HELP = `usage: task.mjs <command> [args]
   docs refresh [--commit ref]          refresh the browser documents
-  init [--prefix DH] [--adopt]         create or adopt the ledger and the backlog/ checkout
+  init [--prefix DH] [--initial-prefix DH] [--adopt]
+                                       create or adopt the ledger and the backlog/ checkout; --prefix sets it while the ledger holds no task, --initial-prefix only when creating
   new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?}
   new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
                                        add a task, its roles set by flags or project defaults; commit your edit of backlog/tasks/<file>

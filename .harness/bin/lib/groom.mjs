@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { NORMATIVE_SECTIONS, SECTIONS, openQuestions, taskSize, taskCheckFinding } from './format.mjs';
-import { STAGE, activeClaim, countedReceipts, lastActivity, versionContinues } from './state.mjs';
+import { CLOSED, STAGE, activeClaim, countedReceipts, ended, lastActivity, versionContinues } from './state.mjs';
 
 const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']);
 const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
@@ -40,7 +40,9 @@ export const BUILTIN = [
   { id: 'dependency-not-done-or-cycle', check: (t, b) => {
     const d = b.derived(t.id);
     if (d.cycle) return ['dependency cycle'];
-    return (t.meta.dependencies ?? []).filter((dep) => !b.tasks.has(dep)).map((dep) => `dependency ${dep} does not exist`);
+    // A closed dependency never becomes DONE, so an unfinished task that waits for one is shown to its PO.
+    return (t.meta.dependencies ?? []).flatMap((dep) => (!b.tasks.has(dep) ? [`dependency ${dep} does not exist`]
+      : b.derived(dep).stage === CLOSED && !ended(d.stage) ? [`dependency ${dep} is CLOSED; drop the dependency, or have its PO reopen ${dep}`] : []));
   } },
   { id: 'ordinal-gap-or-duplicate', check: (t, b) => {
     if (t.meta.ordinal === undefined || t.meta.ordinal === '') return b.derived(t.id).stage === 'DONE' ? [] : ['no ordinal'];
@@ -193,6 +195,7 @@ export function claimChecks(model, t, actor, holders, exclusive) {
   const kids = model.children.get(id);
   if (kids) throw refuse(`${id} is a parent task; claim one of its children: ${kids.join(', ')}`);
   const d = model.derived(id);
+  if (d.stage === CLOSED) throw refuse(`${id} is closed (${d.closed?.kind ?? 'its children are closed'}); its PO reopens it with hb task reopen ${id} --channel "<words>" --as <po>`);
   if (!d.claim && STAGE[d.stage] >= STAGE.VERIFY) throw refuse(`${id} is ${d.stage}; finished work needs no claim`);
   const ready = d.gates.find((g) => g.into === 'READY');
   if (!ready?.ok) throw refuse(`${id} is not READY: ${ready?.reasons.join('; ')}`);
@@ -252,7 +255,7 @@ export function proposalOrder(model) {
       const cur = stack.pop();
       const parent = model.parents.get(cur);
       for (const next of [...(waiting.get(cur) ?? []), ...(parent ? [parent] : [])]) {
-        if (seen.has(next) || model.derived(next).stage === 'DONE') continue;
+        if (seen.has(next) || ended(model.derived(next).stage)) continue;
         seen.add(next);
         if (!model.children.has(next)) count++;
         stack.push(next);

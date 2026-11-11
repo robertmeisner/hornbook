@@ -176,7 +176,7 @@ A teammate who clones the project runs `hb sync`, which sets up their machine to
 
 ## Adding it to a project that already has code
 
-This is the path for a repository that already has code, tests and its own AI settings. It was checked on 2026-11-07 with builder 0.8.0, revision `a130221`, in disposable copies of small projects; the release, lock fingerprint and date are under [Checked on](#checked-on). In paths, `<project>` is your repository and `<home>` is your home folder.
+This is the path for a repository that already has code, tests and its own AI settings. It was checked on 2026-11-11 with builder 0.8.0, revision `6ffe7d5f21470b5405265e8caa98c686177c2465`, in disposable copies of small projects; the release names, lock fingerprint, platform and Node version are under [Checked on](#checked-on). In paths, `<project>` is your repository and `<home>` is your home folder.
 
 ### Prerequisites
 
@@ -184,16 +184,16 @@ You need:
 
 - Node 22 or later, and Git. On Windows, Git Bash.
 - A repository with at least one commit and a remote. With no remote, `hb init --local-remote` creates a local one.
-- Claude Code or Codex, installed and signed in. Codex is the default workflow provider: the workflows run their AI steps on Codex. For a Claude-only person, add `"modelSet": "claude-only"` to `harness.json`, then run `hb build --bump patch` and `hb apply`; in a test copy, the build printed `"modelSource": "set:claude-only"`. See [Choosing the model for each step](#choosing-the-model-for-each-step).
+- Claude Code or Codex, installed and signed in. Codex is the default workflow provider: the workflows run their AI steps on Codex. For a Claude-only person, add `"modelSet": "claude-only"` to `harness.json`, then run `hb build --bump patch` and `hb apply`; in a test copy, the build printed `"modelSource": "set:claude-only"` and the apply that followed activated `copy-d-0.1.1`. See [Choosing the model for each step](#choosing-the-model-for-each-step).
 - The dev-harness builder, installed once per machine. It is not published to npm, so get a checkout of its repository from the team that maintains it, then run `npm install -g <path-to>/dev-harness`.
 
-You do not install Archon or RTK. `hb tools` downloads the pinned versions of both. RTK is optional; the RTK effects are under [Install and initialise](#install-and-initialise).
+You do not install Archon or RTK. `hb apply` and `hb sync` download the pinned versions of both before they write the machine-local files, and `hb tools` downloads them and prints their paths. RTK is optional; the RTK effects are under [Install and initialise](#install-and-initialise).
 
 ### Before you start
 
 - Commit or stash your own work first. Read `git status`: hb adds files and never commits them.
 - Commit your `AGENTS.md` or `CLAUDE.md` if you have them. Workflow worktrees and other machines see only committed files.
-- If the project has a `backlog/` folder or a Backlog.md board, read [Projects with files of their own](#projects-with-files-of-their-own) before you run `hb task init`.
+- If the project has a `backlog/` folder or a Backlog.md board, read [Projects with files of their own](#projects-with-files-of-their-own) before you run `hb apply`.
 
 ### Install and initialise
 
@@ -209,15 +209,15 @@ hb sync
 Use `hb init --local-remote` instead of `hb init` when the repository has no remote.
 
 - `hb init` writes `harness.json` only. It names the project after its folder and fills in [checks](#checks). An existing `harness.json` is left as it is.
-- `hb apply` builds the first release, writes the files listed under [What hb adds and never touches](#what-hb-adds-and-never-touches) and activates it. It prints a JSON summary with `written`, `reused`, `skipped` and `activated`.
-- `hb tools` downloads the pinned Archon and RTK. In a fresh test copy the store grew to about 118 MB.
-- `hb sync` writes the machine-local entries that `hb tools` does not write, which is why it comes after it. The Codex RTK hook is written only when RTK is installed, so until `hb sync` runs after `hb tools`, the hook is missing.
+- `hb apply` builds the first release, writes the files listed under [What hb adds and never touches](#what-hb-adds-and-never-touches) and activates it. It installs the pinned tools, writes the machine-local `.codex` files and creates the backlog ledger. It prints `Activated <release>.`, the tools and providers it used, the backlog ledger, the manual steps and the setup files to save; `hb apply --json` carries the same as fields, including `local.skipped`.
+- `hb tools` prints the paths of the pinned Archon and RTK. In the test copy `hb apply` had already downloaded them, so the store was 112 MB after `hb apply` and still 112 MB after `hb tools` and `hb sync`.
+- `hb sync` sets up a teammate's machine: it installs any missing pinned tools, re-applies the machine-local entries and prints any `skipped` entries. The Codex RTK hook is written by the first `hb apply`, which installs RTK before it writes the hook.
 
-RTK sentences. Without RTK, `hb apply` skips the Codex hook and prints `RTK tool not installed; Codex hook not added (run hb tools)`, and `hb doctor` shows `installed=false` for `rtk`. After `hb tools` and `hb sync`, `.codex/hooks.json` holds the RTK hook, and git does not list that file.
+RTK is a pinned tool: `hb apply` and `hb sync` install it before they write the Codex hook, so a normal run never prints the code's skip line `RTK tool not installed; Codex hook not added (run hb tools)`; that line covers a release without the RTK tool. In the test copy `.codex/hooks.json` held the RTK hook after `hb apply`, and git did not list that file. `hb doctor` showed `installed=true` and warned that the user's Claude hook on PATH runs `rtk 0.48.0` while the pinned version is `1.1.0`. Deleting the pinned RTK from the store and running `hb sync` downloaded it again and wrote no skip line.
 
 ### What hb adds and never touches
 
-In a test copy with its own tests, `AGENTS.md`, `CLAUDE.md` and `.claude/settings.json`, `hb apply` added 131 owned files. Committed to git:
+In a test copy with its own tests, `AGENTS.md`, `CLAUDE.md` and `.claude/settings.json`, `hb apply` added 181 owned files; its setup list named 186 paths, the extra five being `harness.json`, `harness.lock.json`, `.harness/.gitignore`, `.harness/active.json` and `.harness/ledger.json`, plus the ignored release folder. Committed to git:
 
 - `harness.json` (yours to edit) and `harness.lock.json` (the exact pin of each component).
 - `.harness/`: `active.json`, `ledger.json`, `bin/`, and `.gitignore`, which keeps `build/`, `releases/`, `local.json` and the run log out of git.
@@ -227,9 +227,9 @@ In a test copy with its own tests, `AGENTS.md`, `CLAUDE.md` and `.claude/setting
 
 Machine-local, kept out of git through `.git/info/exclude`: `.codex/config.toml` (the policy block at its top) and `.codex/hooks.json` (the RTK hook).
 
-Reused, not copied: when your home folder already holds an identical copy of a skill from the `ds` component, hb writes no copy into the project. The test copy reused 12 skills on both surfaces, 24 copies in all (`"reused": 24`). When `HB_HOME` is set, hb reads that folder instead of your home folder.
+Reused, not copied: a component whose `reuse` is `user-if-identical` writes no project copy of a skill when your home folder already holds an identical one. The default profile sets `ds` to `"reuse": "none"`, so hb wrote all 12 `ds` skills on both surfaces in the test copy and reused none; the doctor row read `installed=12 skills, 0 surface copies reused from user`. When `HB_HOME` is set, hb reads that folder instead of your home folder.
 
-Never touched: `AGENTS.md`, `CLAUDE.md`, `.claude/settings.json`, your code and your tests. In the test copy, all three files were byte-identical to the commit before hb was installed. hb writes nothing in your home folder except its store, `.dev-harness`, which lives in `HB_HOME` when that is set. A personal skill with another name is not touched.
+Never touched: `AGENTS.md`, `CLAUDE.md`, `.claude/settings.json`, your code and your tests. In the test copy, `AGENTS.md`, `CLAUDE.md`, `.claude/settings.json`, `sum.mjs` and `test/sum.test.mjs` were byte-identical to the commit before hb was installed. hb writes nothing in your home folder except its store, `.dev-harness`, which lives in `HB_HOME` when that is set. A personal skill with another name is not touched.
 
 ### Checks
 
@@ -278,16 +278,16 @@ Run `hb doctor` after the push. The header lines in the test copy:
 
 ```
 active  copy-a-0.1.0  previous none
-spend today $0.00 of $1000.00, 0 of 1500000000 tokens, 0 runs
-backlog no ledger
+spend today $0.00 of $1000.00, 0 of 4000000000 tokens, 0 runs
+backlog ledger dd08ad41975735a6840de8a9885692c40fe36a16 stages {} parents 0 claims 0
 ```
 
-`active` names the release in use and the one before it. `spend today` shows the spend against the limits in `harness.json` and the token count. `backlog` shows `no ledger` until `hb task init`.
+`active` names the release in use and the one before it. `spend today` shows the spend against the limits in `harness.json` and the token count. `backlog` names the ledger `hb apply` created; `hb task init` then prints `ledger <id>; checkout current`.
 
 Each component has one row, with the columns `id version enabled installed auth active exercised`:
 
 ```
-archon      0.13.2               enabled=true installed=true auth=codex true, claude true active=n/a exercised=false
+archon      0.14.0               enabled=true installed=true auth=codex true, claude true active=n/a exercised=false
 ```
 
 - `id`: the component name.
@@ -307,13 +307,13 @@ Drift lines: `drift none` when nothing differs from the release. Each drift line
 
 The three drift lines that did occur were each shown by an edit, an extra file or a deletion, and `drift none` returned after the restore.
 
-Warn lines, as printed in the test copies:
+Warn lines a new project can meet:
 
-- `warn  set checks in harness.json`: `checks` is empty. See [No tests](#no-tests).
+- `warn  set checks in harness.json`: `checks` is empty. The code's line covers a release with an empty map; a new project does not reach it because `hb apply` refuses an empty map first. See [No tests](#no-tests).
 - `warn  no project instruction file: commit an AGENTS.md (and a CLAUDE.md that imports it) so every agent, machine and workflow worktree sees the project's rules`: commit those files.
 - `warn  hb-* plugins are not loading: accept the Claude Code workspace trust dialog in this folder`: open the project in Claude Code and accept its trust dialog.
-- `warn  RTK tool not installed; Codex hook not added (run hb tools)`, `warn  .codex/config.toml is tracked; policy not added` and `warn  .codex/hooks.json is invalid JSON or has invalid shape; hook not added`: the lines `hb apply` skipped, repeated by doctor. See [Projects with files of their own](#projects-with-files-of-their-own).
-- `warn  Archon project <scratch>\copy-a is in a temporary folder: remove it in the Archon Web UI; agents: find the probe or scratch run that registered it and give it its own ARCHON_HOME`: only the test copies, whose folders are in the temporary folder, printed this.
+- `warn  .codex/config.toml is tracked; policy not added` and `warn  .codex/hooks.json is invalid JSON or has invalid shape; hook not added`: the entries `hb sync` prints in its `skipped` array (and `hb apply --json` under `local.skipped`), repeated by doctor. The code's `RTK tool not installed; Codex hook not added (run hb tools)` line covers a release without the RTK tool; a normal apply installs RTK before it writes the hook. See [Projects with files of their own](#projects-with-files-of-their-own).
+- `warn  Archon project <folder> is in a temporary folder: remove it in the Archon Web UI; agents: find the probe or scratch run that registered it and give it its own ARCHON_HOME`: the code's line covers a project registered in a temporary folder; it appears only after a run has registered the project, so no doctor run taken before the first task printed it. Copy A2's doctor, run after its walkthrough, printed it for its scratch project; every scratch run set its own `ARCHON_HOME`, which kept the registration in the scratch home.
 
 ### Your first task
 
@@ -322,68 +322,74 @@ Follow [A task from idea to done](#a-task-from-idea-to-done). Its commands, in t
 ```bash
 hb task init --prefix APP --as claude:me
 hb task new "Add a shout function" --as claude:me
-hb task save APP-1 --as claude:me
-hb run harness-groom --task APP-1 --as claude:me
+hb task save CA-1 --as claude:me
+hb run harness-groom --task CA-1 --as claude:me
 ```
+
+`hb apply` already created the ledger, so `hb task init` only reports it (`ledger dd08ad419757; checkout current`) and keeps the prefix it derived from the project name; copy A's prefix is `CA`, so `hb task new` printed `created CA-1`. Use the ID `hb task new` prints.
 
 After the grooming run:
 
-1. **Adjudicate.** If `hb task findings APP-1` lists open material findings, the coordinator decides each one and records it, as [Weighing findings](#weighing-findings) describes.
-2. **Ready.** The PO approves: `hb task ready APP-1 --channel "<your words>" --as human:you`. Then run `hb task status APP-1`: a ready command that exits 0 does not by itself prove the task is READY.
-3. **Claim and implement.** `hb task claim APP-1 --as codex:worker-1`, then `hb run harness-task --task APP-1 --as codex:worker-1`. A passed run delivers the branch `hb/task/APP-1`.
-4. **Verify.** The coordinator integrates `hb/task/APP-1` into the task's `integration` branch, runs every command in `checks` on the integrated revision, and records the verify receipt with `hb task record APP-1 verify --file <file> --as claude:me`. The file holds `integrated`, `integration`, `range`, `reviewedHead` and `checks`; hb-delivery stage 9 has the rules.
-5. **Accept.** The owner decides: `hb task accept APP-1 --channel "<your words>" --as human:you`, then `hb task status APP-1`.
+1. **Adjudicate.** If `hb task findings CA-1` lists open material findings, the coordinator decides each one and records it, as [Weighing findings](#weighing-findings) describes.
+2. **Ready.** The PO approves: `hb task ready CA-1 --channel "<your words>" --as human:you`. Then run `hb task status CA-1`: a ready command that exits 0 does not by itself prove the task is READY.
+3. **Claim and implement.** `hb task claim CA-1 --as codex:worker-1`, then `hb run harness-task --task CA-1 --as codex:worker-1`. A passed run delivers the branch `hb/task/CA-1`.
+4. **Verify.** The coordinator integrates `hb/task/CA-1` into the task's `integration` branch, runs every command in `checks` on the integrated revision, and records the verify receipt with `hb task record CA-1 verify --file <file> --as claude:me`. The file holds `integrated`, `integration`, `range`, `reviewedHead` and `checks`; hb-delivery stage 9 has the rules.
+5. **Accept.** The owner decides: `hb task accept CA-1 --channel "<your words>" --as human:you`, then `hb task status CA-1`.
 
-At the time of this check, the grooming run in the test copy stopped with `"verdict": "blocked"` and exit 1: `the run's baseline ledger does not match release <project>-0.1.0: .agents/skills/ds-blast-radius/SKILL.md`, and eleven other skills. The harness reports a reused `.agents` skill as a mismatch. The steps from READY on were not run live, so they are not verified here.
+At the time of this check, the grooming run and the single `harness-task` run passed in both copies: copy A's fixture project and the real-project copy each went from `hb task init` to `hb task accept`, and `hb task status CA-1` showed every gate `ok` through `DONE`. The groom opened material findings in both copies; the coordinator adjudicated each before the PO approved, as step 1 says. The coordinator then merged `hb/task/CA-1` into `main`, ran `npm test` on the merge commit (3 tests in copy A, 5 in the real-project copy), recorded the verify receipt, and the owner accepted. [Checked on](#checked-on) names the runs, tokens and costs.
 
 ### Projects with files of their own
 
 **Its own `AGENTS.md` or `CLAUDE.md`.** hb never writes or edits them. Commit them, so that worktrees and other machines see them; without a committed instruction file, doctor prints the warn line above. If you keep both, have `CLAUDE.md` import `AGENTS.md`, as the test copy does with `@AGENTS.md`.
 
-**A `backlog/` folder or a Backlog.md board.** `hb task init` refuses to use it. In the test copy, with a Backlog.md board in `backlog/`, it printed:
+**A `backlog/` folder or a Backlog.md board.** `hb apply` fails after activating when `backlog/` is not the ledger checkout. In the test copy, with a Backlog.md board in `backlog/`, it printed:
 
 ```
-task: <project>\backlog exists and is not the ledger checkout
+hb: backlog init failed: task: <project>/backlog exists and is not the ledger checkout
 ```
 
-The refused run had already created the `hb/backlog` ledger on origin: `git ls-remote origin` listed it after the harness push and before the fix. Move the folder out of the project, then initialise again:
+and exited 1 with the release active. `hb task init` refuses the same folder with `task: <project>/backlog exists and is not the ledger checkout` and exit 1, and the refusal writes nothing anywhere: it checks the folder before it fetches, writes the ledger or creates the checkout.
+
+A failed run under a release before this fix had already created the `hb/backlog` ledger on origin: `git ls-remote origin` listed it. Such a release can leave that ledger behind when it refuses; this release writes nothing. Move the folder out of the project, then initialise again:
 
 ```bash
 mv backlog <scratch>/backlog-aside
 hb task init --prefix APP --as claude:me
 ```
 
-The second run printed `ledger <id>; checkout current`. Git then shows the old tracked board files as deleted and the new `backlog/config.yml` as modified; commit or discard those changes yourself.
+The second run printed `ledger bd7f29aa191e; checkout current`. Git then shows the old tracked board file as deleted; the new `backlog/` checkout is excluded from git. Commit or discard the deletion yourself.
 
 `hb task migrate` moves a board you have written as Markdown into the ledger. It reads one file whose tasks have `## APP-<n>: <title>` headings, takes `--stage APP-<n>=<STATUS>` for each task, and needs an empty ledger, so run it after `hb task init`. Each old body becomes a note marked `Legacy history, unverified by receipts`. It does not read the Backlog.md config or the board's folder, does not turn old statuses into receipts, and verifies and claims nothing: in the test copy the migrated READY task showed `ok READY (legacy, unverified)` and `todo IMPLEMENTING: no active claim`. hb has no import for a Backlog.md board, so convert the board to that heading format first.
 
-**Its own Claude or Codex hook files.** `hb apply` prints each file it skips. In the test copy, with a tracked `.codex/config.toml` and an invalid `.codex/hooks.json`, it printed:
+**Its own Claude or Codex hook files.** Plain `hb apply` prints no skip lines. `hb apply --json` carries them under `local.skipped`, and `hb sync` prints them in its `skipped` array; `hb doctor` repeats them as warn lines. In the test copy, with a tracked `.codex/config.toml` and an invalid `.codex/hooks.json`, `hb sync` printed:
 
-```
-.codex/config.toml is tracked; policy not added
-.codex/hooks.json is invalid JSON or has invalid shape; hook not added
+```json
+"skipped": [
+  ".codex/hooks.json is invalid JSON or has invalid shape; hook not added",
+  ".codex/config.toml is tracked; policy not added"
+]
 ```
 
-- A tracked `.codex/config.toml` is left as it is: hb adds the Codex policy block only to an untracked file. The project's Codex sessions then do not get the hb policy. If the file already sets `developer_instructions`, hb prints `.codex/config.toml already sets developer_instructions; policy not added` and changes nothing.
-- An invalid `.codex/hooks.json` is left as it is, and it prints the line above and no RTK line. Repair the file, then run `hb sync`: the RTK hook is added. In the test copy, the repaired `{"hooks": {}}` gained a Bash hook that runs RTK.
-- A tracked `.codex/hooks.json` prints `.codex/hooks.json is tracked; machine-local RTK hook not added` (from the code).
+- A tracked `.codex/config.toml` is left as it is: hb adds the Codex policy block only to an untracked file. The project's Codex sessions then do not get the hb policy. If the file already sets `developer_instructions`, the skipped entry is `.codex/config.toml already sets developer_instructions; policy not added` (from the code) and nothing changes.
+- An invalid `.codex/hooks.json` is left as it is, and the skipped entry says so; no RTK hook is added. Repair the file, then run `hb sync`: the RTK hook is added. In the test copy, the repaired `{"hooks": {}}` gained a Bash hook that runs RTK, and the next `hb sync` printed only the tracked-config entry.
+- A tracked `.codex/hooks.json` gives the skipped entry `.codex/hooks.json is tracked; machine-local RTK hook not added` (from the code).
 
 Your `.claude/settings.json` is yours; hb does not touch it.
 
 **Several test commands in a monorepo.** Detection reads only the root `package.json`, so the checks for each package are set by hand, as in [Checks](#checks).
 
-**No tests.** In the test copy, `hb doctor` printed `warn  set checks in harness.json`. The effect in the code: each `checks` gate of `harness-task` (the implement loop, `verify` and `final-gate`) fails with `GATE FAILED: set checks in harness.json` and exits 1. `harness-groom` runs no project checks and is not stopped by empty `checks`. Add a `test` entry first: the command that runs your tests, for example `"test": "npm test"`. Then run `hb build --bump patch` and `hb apply`.
+**No tests.** In the test copy, `hb init` detected no checks and `hb apply` exited 1 with `hb: no checks; set checks in harness.json`. No release was activated, so `hb doctor` printed `active  none  previous none` and `spend unavailable: no active harness in this project`; the `warn  set checks in harness.json` line and the `GATE FAILED: set checks in harness.json` failure of each `checks` gate of `harness-task` (the implement loop, `verify` and `final-gate`) remain in the code for a release with empty `checks`, which a new project cannot activate. `harness-groom` runs no project checks and is not stopped by empty `checks`. Add a `test` entry: the command that runs your tests, for example `"test": "npm test"`, then run `hb apply`; in the test copy that activated `copy-d-0.1.0`.
 
-**A file of yours with a harness name.** If a path hb would write already holds other content, activation is refused. In the test copy, with an untracked `.agents/skills/hb-testing/SKILL.md` of the user's own, `hb apply` exited 1 and printed:
+**A file of yours with a harness name.** If a path hb would write already holds other content, activation is refused. In the test copy, with a committed `.agents/skills/hb-testing/SKILL.md` of the user's own, `hb apply` exited 1 and printed:
 
 ```
 hb: activation refused, nothing written:
-  collision: .agents/skills/hb-testing/SKILL.md exists and is not owned by the harness
+  collision: .agents/skills/hb-testing/SKILL.md exists and is not owned by the harness; component delivery supplies the workflow skill hb-testing. To use the files your project already has, make their folder its source: hb component set delivery kind '"skills"'; hb component set delivery source '{"type":"local","path":".agents/skills"}'; hb component set delivery include '["hb-testing"]'; then hb build --bump patch and hb apply (or hb upgrade). Component delivery is a plugin, so this replaces its Claude plugin hb-delivery; if its hooks or agents are used, add the original plugin as a separate component with codexSkills '[]'.
 ```
 
 `hb apply --force` printed the same refusal: `--force` does not override a collision. The message covers activation only. Before it, `hb apply` may already have written `harness.json` (only if this run created it), `harness.lock.json`, `.harness/.gitignore`, the `.harness/build/` and `.harness/releases/` entries, and the store under `HB_HOME` (or `<home>/.dev-harness`). Apart from those, the test copy's project did not change.
 
-The fix is to rename your own folder aside, then run `hb apply` again. Rename the whole folder, because hb checks the whole folder it owns: `mv .agents/skills/hb-testing .agents/skills/my-testing`, then `hb apply`. In the test copy that printed `"activated": true`.
+The fix is to rename your own folder aside, then run `hb apply` again. Rename the whole folder, because hb checks the whole folder it owns: `mv .agents/skills/hb-testing .agents/skills/hb-testing-local`, then `hb apply`. In the test copy the apply printed `Replaced never-activated copy-f-0.1.0.` and `Activated copy-f-0.1.0.`
 
 ### Taking it out again
 
@@ -395,7 +401,7 @@ In the test copy it printed:
 
 ```
 {
-  "removed": 131,
+  "removed": 181,
   "kept": []
 }
 ```
@@ -406,12 +412,12 @@ It keeps `harness.json`, `harness.lock.json`, `AGENTS.md`, `CLAUDE.md`, your own
 
 ### Checked on
 
-- Builder: dev-harness 0.8.0, revision `a130221`, from `hb version`.
-- Release: each copy's release is named after its folder, for example `<project>-0.1.0`.
-- Lock fingerprint (`lockFingerprint` in `.harness/active.json`): `ba89ca13d2e25741321670e29a8f00f8d63c75da01a80dc376201518c79f5d6f`, the same in every copy.
-- Date: 2026-11-07. Node v26.13.0 on the checking machine.
-- Run live: every command in the sections above before the first task, and the first task's `hb task init`, `new`, `save` and `harness-groom` commands. The `harness-groom` run was the first of the two approved paid runs; it stopped blocked after 316,152 tokens (Codex, no dollar figure). The `harness-task` run was not started, so the steps from READY on were not run live.
-- A second real project, a small Python project with its own AGENTS.md and pytest tests, ran the install, `hb tools`, `hb sync`, `hb doctor`, the first task's `hb task init`, `new`, `save` and `status` (no workflow run), and `hb uninstall`. Its lock fingerprint is the same as above.
+- Builder: dev-harness 0.8.0, revision `6ffe7d5f21470b5405265e8caa98c686177c2465`, from `hb version`.
+- Releases: `copy-a-0.1.0` in copy A; `copy-a2-0.1.0` in the real-project copy; and `copy-b-0.1.0`, `copy-c-0.1.1`, `copy-d-0.1.1`, `copy-e-0.1.0`, `copy-f-0.1.0` and `repo-g-0.1.0` in the other copies and repository G. Copy C and copy D built `0.1.0` before their recorded `0.1.1`.
+- Lock fingerprint (`lockFingerprint` in `.harness/active.json`): `0e45aaaf9875560e2d957bc430b879ae0f22932d7d4d3c644c2574dde38d7327`, the same in every copy and repository G.
+- Date: 2026-11-11. Node v24.22.2, Linux x64 (WSL2), on the checking machine.
+- Run live: every command in the sections above, in copies A, A2 and B to F and repository G; and the first task from `hb task init` to `hb task accept` in copy A and the real-project copy, with one `harness-groom` and one `harness-task` run in each. Copy A: 7,163,299 tokens and $8.57 for the groom, 729,554 tokens and $1.06 for the task. Copy A2: 4,251,990 tokens and $6.48 for the groom, 684,880 tokens and $1.01 for the task. `hb task status CA-1` showed every gate `ok` through `DONE` in both copies, and copy A then ran `hb uninstall`.
+- The real-project copy was a small Node project with its own tests, a committed `AGENTS.md` and `CLAUDE.md` and a `.claude/settings.json`; it ran the same sections and the same first-task walkthrough, with `hb doctor` after the walkthrough rather than before it. Its lock fingerprint is the same as above.
 
 ## Everyday use
 
@@ -487,13 +493,13 @@ The coordinator sets priority at creation and reviews it before each batch and a
    hb run harness-groom --task APP-1 --as claude:me
    ```
 
-   Before any model round, groom resolves the task's baseline and runs the full configured checks in an isolated checkout. The run retains `groom-baseline/results.json` and its check logs; a failing or unavailable check blocks grooming and names the commit and evidence. No configured checks is recorded explicitly. Complete passing evidence is reused only from a verified completed groom in this project's run artifacts when the commit, full check contract, release and runtime match and the manifest and all logs still match the completed node's SHA-256 binding. Missing or altered evidence causes a fresh check. Reviewers also test mechanical criteria against the baseline, distinguishing an expected failure from a contradicted premise or already-delivered work, with evidence or an explicit untestable result.
+   Before any model round, groom resolves the task's baseline and runs the full configured checks in an isolated checkout. The run retains `groom-baseline/results.json` and its check logs; a failing or unavailable check blocks grooming and names the commit and evidence. No configured checks is recorded explicitly. Complete passing evidence is reused only when the commit, full check contract, release and runtime match and the manifest, evidence and all logs still match their SHA-256 binding. There are two host-verified sources: an earlier groom run in this project's run artifacts whose baseline-check node completed and passed, whatever that run's final status or verdict, and a finished integration whose updated candidate is that commit, whose journal is bound to the ledger's verify receipt for the same candidate and equal checks, and whose retained host-check output is present and matches its recorded hash. The integration source is skipped when check tiers configure the contract, because it never ran the tier baseline setup. A reused manifest copies the source's logs, keeps `setup.log` for a tiered groom, and names the source run and each check's origin. Missing or altered evidence causes a fresh check. Reviewers also test mechanical criteria against the baseline, distinguishing an expected failure from a contradicted premise or already-delivered work, with evidence or an explicit untestable result.
 
    The `split-state` gate then records a deterministic verdict in `split-state.json`: a task is *fixed* when it is claimed, when its task branch already holds commits beyond its batch baseline or integration branch, or when that branch or comparison cannot be read, and *open* only when it is unclaimed and its branch is absent or holds no commit of its own. A fixed task is never split and needs no coordinator keep-whole decision: the drafter tightens its text, moves what does not fit into Excluded, and asks a `material:` coordinator question in Open Questions if it still cannot fit, and its split drafts are never turned into children, even from an exhausted run whose final synthesis carries `SPLIT-FIXED`.
 
    Fix a broken baseline before grooming ordinary work. For a task that repairs one known failing check, the coordinator can pass a single run-local message `baseline-repair {"task":"APP-1","check":"test","run":"<failed-run-id>","sha256":"<results-json-sha256>"}` to `hb run harness-groom --task APP-1 --as <coordinator> '<message>'`. Compute the digest from that run's `groom-baseline/results.json`; the recorded failed node and matching check log must still exist. Only that check may fail, and its failure remains in the final report. Any other failure, unavailable execution or invalid evidence blocks. This exception does not approve READY or bypass implementation checks.
 
-   It fills in the rest of the task, and two fresh reviewers challenge it in parallel, for up to three rounds of repair. The draft aims for at most 5 acceptance criteria and about 10 separate checks, proposes a split above that when the task is not fixed and names the narrowest paths the task writes. A reviewer's wish for more detail than the outcome needs is a nit, and adjudication rejects a finding that the current text already addresses or that is out of proportion, so a repair replaces text instead of growing the task. From round 2 the drafter continues its own previous session, while the reviewers always start fresh. Each round is recorded on the task only if its files match what the workflow's own bash nodes printed; a round mismatch blocks the run and leaves the task text unchanged, so run it again. A run that reaches its round limit with a blocker or should finding still open keeps its work instead: when every round matched and its release, baseline and worktree checks passed, `hb run --wait` or `hb run --check` applies its final proposal to the task and Implementation Notes gain one line saying the task is unsettled, naming the run, its round limit, the final version and where the findings are. The final synthesis's findings are recorded as a recheck of that version, so the task cannot reach READY until they are adjudicated and the PO decides; the run itself still fails at its limit. Read the note and `hb task history`, weigh the findings with `harness-adjudicate --subject task`, repair the task or answer its owner questions with `hb task save`, then run it again. Record the run before making normative edits: a task on another version refuses the proposal, and the batch writes nothing. The run also refuses a proposal whose sections do not read back, such as one with a misspelled section marker or an empty Acceptance Criteria, and names each problem instead of losing the text. The task names meaningful checks for the outcome; its path inventory is advisory, not a complete file list. Work with more than 6 acceptance criteria or plan steps is split into child tasks unless the coordinator records a decision to keep it whole or the task is fixed, which is never split and needs no such decision. The coordinator then records how each finding was handled, as [Weighing findings](#weighing-findings) describes, and [docs/workflows.md](workflows.md#harness-groom-refine-a-task) explains every step and outcome.
+   It fills in the rest of the task, and two reviewers challenge it in parallel, for up to three rounds of repair. The draft aims for at most 5 acceptance criteria and about 10 separate checks, proposes a split above that when the task is not fixed and names the narrowest paths the task writes. A reviewer's wish for more detail than the outcome needs is a nit, and adjudication rejects a finding that the current text already addresses or that is out of proportion, so a repair replaces text instead of growing the task. Round 1 of the drafter, both reviewers and the synthesis step starts fresh; from round 2 each of them continues its own previous round. Each round is recorded on the task only if its files match what the workflow's own bash nodes printed; a round mismatch blocks the run and leaves the task text unchanged, so run it again. A run that reaches its round limit with a blocker or should finding still open keeps its work instead: when every round matched and its release, baseline and worktree checks passed, `hb run --wait` or `hb run --check` applies its final proposal to the task and Implementation Notes gain one line saying the task is unsettled, naming the run, its round limit, the final version and where the findings are. The final synthesis's findings are recorded as a recheck of that version, so the task cannot reach READY until they are adjudicated and the PO decides; the run itself still fails at its limit. Read the note and `hb task history`, weigh the findings with `harness-adjudicate --subject task`, repair the task or answer its owner questions with `hb task save`, then run it again. Record the run before making normative edits: a task on another version refuses the proposal, and the batch writes nothing. The run also refuses a proposal whose sections do not read back, such as one with a misspelled section marker or an empty Acceptance Criteria, and names each problem instead of losing the text. The task names meaningful checks for the outcome; its path inventory is advisory, not a complete file list. Work with more than 6 acceptance criteria or plan steps is split into child tasks unless the coordinator records a decision to keep it whole or the task is fixed, which is never split and needs no such decision. The coordinator then records how each finding was handled, as [Weighing findings](#weighing-findings) describes, and [docs/workflows.md](workflows.md#harness-groom-refine-a-task) explains every step and outcome.
 
 4. **Ready.** The PO or recorded PO delegate makes and records their own decision, naming the actual actor and their words:
 
@@ -505,7 +511,7 @@ The coordinator sets priority at creation and reviews it before each batch and a
 
 The run message includes the title line, Description, Scope, Excluded, paths, permissions, environment, dependencies, Acceptance Criteria, Definition of Done and Implementation Plan with labels and list numbering; other fields, Open Questions and Notes do not count.
 
-   **Task size budget.** Every agent step re-reads the whole task, so a task's run text, the message `hb run` hands the workflow, has a budget of 20,000 characters. Set another budget with `maxRunChars` in the ledger's `hb.json`; a new ledger gets `"maxRunChars": 20000`, and a value that is not a positive integer makes `show`, `groom` and `ready` fail. `hb task show APP-1 --json` reports the task's `size` (characters, budget and its three largest sections). `hb task ready` refuses to approve a task over the budget with `task: APP-1 run text is <n> characters, over the budget of <budget>; largest sections: ...; tighten it or split it`; a decline is still recorded. `hb task groom` lists each unfinished task over the budget under the rule `over-budget`. The grooming workflow measures every draft: an over-budget draft gets a `SIZE` blocker and the round does not settle. When a task cannot fit, the drafter splits it into a short parent and child drafts, each within the budget, unless the task is fixed: then it tightens the text, moves what does not fit into Excluded, and asks a `material:` coordinator question if it still cannot fit, and a round that holds its split drafts gets a `SPLIT-FIXED` blocker and does not settle. The coordinator creates the children of an open verdict with `hb task new`, links each to the parent with `parent_task_id`, and grooms each child; a fixed task's split drafts are never turned into children, even from an exhausted run whose final synthesis carries `SPLIT-FIXED`.
+   **Task size budget.** Every agent step re-reads the whole task, so a task's run text, the message `hb run` hands the workflow, has a budget of 20,000 characters. Set another budget with `maxRunChars` in the ledger's `hb.json`; a new ledger gets `"maxRunChars": 20000`, and a value that is not a positive integer makes `show`, `groom` and `ready` fail. `hb task show APP-1 --json` reports the task's `size` (characters, budget and its three largest sections). `hb task ready` refuses to approve a task over the budget with `task: APP-1 run text is <n> characters, over the budget of <budget>; largest sections: ...; tighten it or split it`; a decline is still recorded. `hb task groom` lists each unfinished task over the budget under the rule `over-budget`. The grooming workflow measures every draft: an over-budget draft gets a `SIZE` blocker and the round does not settle. When a task cannot fit, the drafter splits it into a short parent and child drafts, each within the budget, unless the task is fixed: then it tightens the text, moves what does not fit into Excluded, and asks a `material:` coordinator question if it still cannot fit, and a round that holds its split drafts gets a `SPLIT-FIXED` blocker and does not settle. After `hb run --check` records the settled run, the coordinator creates the children of its last round with `hb task split <parent> --run <run id>`, which links each to the parent and carries the round's draft and both grill receipts into the child; the PO approves each child's READY. A fixed task's split drafts are never turned into children, even from an exhausted run whose final synthesis carries `SPLIT-FIXED`.
 
    **Size classes and the split decision.** Every task has a size class, S, M, L or XL, from four measures of its text: run-text characters, acceptance criteria, Implementation Plan steps and paths. S is at most 6000 characters, 5 criteria, 5 plan steps and 4 paths; M at most 12000, 10, 10 and 8; L at most 20000, 15, 20 and 15; XL is above L. The class is computed from the task's text, so nothing is stored; for a finished task it is the approved text. `hb task groom` reports each unfinished XL task under the rule `oversized`, as `size XL: <n> characters, <n> criteria, <n> plan steps, <n> paths; consider splitting`. Before drafting the full task, the drafter decides whether the work is one task or a split, and records the decision in Implementation Notes as `Split decision: one task` or `Split decision: split into <m>`. The reviewers check that decision as part of their review. A grooming round shows the class of its proposal on each size line and adds two nits: `SPLIT` when the proposal is XL and the task is not fixed, and `GROWTH` when it grew to more than 1.5 times the size it started from. Neither is material: a split is a nit unless the size tables show that splitting lowers the total cost or the review rounds.
 
@@ -555,7 +561,7 @@ To send finished work back for rework, the owner rejects it with `hb task reject
 
 For automation, `hb task status APP-1 --json` and `hb run --check <run-id> --as claude:me --json` add `actionable`: `{ "blockers": [{ "message": "...", "references": [] }], "next_action": "...", "references": [] }`. References have `{ "kind": "ledger", "value": "<commit>:<ledger-relative receipt path>" }` or `{ "kind": "run", "value": "<run-id>:<artifact-relative path>" }`; a run ID alone identifies its record when no artifact is available. Empty reference and blocker arrays mean none are known, and `next_action: null` means no action is needed or can be determined. Missing evidence is named in the blocker instead of an invented reference. A parent follows its children, and a paused task needs a human with authority to resume it.
 
-Run-check JSON is one object on stdout; progress and diagnostics remain on stderr. For example, a running check returns `"actionable": { "blockers": [], "next_action": "Check again later: hb run --check ...", "references": [{ "kind": "run", "value": "<run-id>" }] }`. A passed adjudication inspection includes `proposal.text` and `proposal.digest`, and its action gives the digest confirmation command. Confirmation verifies the original proposal bytes, not the JSON text. Checking is not read-only: a finished check can record receipts, deliver a passing claimed task branch, file retrospective suggestions and update the cost record; a running check records nothing, and an adjudication inspection records no decision. JSON retains the same exit codes and delivery and confirmation behavior as the ordinary check.
+Run-check JSON is one object on stdout; progress and diagnostics remain on stderr. For example, a running check returns `"actionable": { "blockers": [], "next_action": "Check again later: hb run --check ...", "references": [{ "kind": "run", "value": "<run-id>" }] }`. A passed adjudication inspection includes `proposal.text` and `proposal.digest`, and its action gives the digest confirmation command. Confirmation verifies the original proposal bytes, not the JSON text. Checking is not read-only: a finished check can record receipts, deliver a passing claimed task branch, file or keep the suggestions a run's steps left and update the cost record; a running check records nothing, and an adjudication inspection records no decision. JSON retains the same exit codes and delivery and confirmation behavior as the ordinary check.
 
 
 **Stopping a run.** Run `hb run --cancel <run-id>`. The command confirms the supervisor stopped its owned process tree and Archon reported the run cancelled; it exits nonzero when ownership or the outcome cannot be confirmed. Interrupting the launcher or a wait does not cancel the run.
@@ -563,6 +569,25 @@ Run-check JSON is one object on stdout; progress and diagnostics remain on stder
 **What a stop ends.** When a spend limit is reached, the supervisor ends its Archon process tree before cancelling the run. On Linux this reaches the process group; on Windows it reaches linked descendants. A process that leaves its group on Linux, or whose parent has exited on Windows, may escape. A supervisor killed by hand can leave Archon running.
 
 **Starting an unfinished run again.** A managed `harness-task --task` rerun reads the latest prior run for the same task and task branch. When that run ended unfinished — the implementation did not finish, a limit was reached, the run was stopped, or it stopped on a `coordinator:` item that has since been answered — and its provider, model and task version match this rerun, and the harness supports continuing its session, the rerun continues that run's implement session instead of re-reading the work. Only the latest prior run is ever considered. Otherwise the rerun starts fresh, and its `run-record.json` gains a `recovery` object whose `code` says why: `no-prior-run`, `prior-completed`, `prior-paused`, `prior-active`, `evidence-unavailable`, `branch-unavailable`, `branch-changed`, `task-version-changed`, `provider-changed`, `model-changed`, `binding-unavailable`, `session-unavailable` or `unsupported`; `unsupported` names the pinned Archon, which has no supported way to continue a session across runs, so it is the ordinary outcome today. A `coordinator:` stop that nothing has answered refuses the rerun before Archon starts, before any paid work: record the decision in the task's Implementation Notes or pass it as the rerun's message, then run again. For a resumed run, doctor evidence counts only the records the new run added, reading the source run's own worktree and transcript; when that source cannot be read it reports `boundary unknown` rather than counting copied records.
+
+### Closing an idea
+
+A backlog collects ideas nobody will build: duplicates, suggestions a workflow step filed, proposals the product owner turned down. The PO closes them, one or many in one command:
+
+```bash
+hb task close APP-7 --kind declined --reason "We will not support a second export format." --as human:pat
+hb task close APP-8 APP-9 APP-12 --kind obsolete --reason "The importer they extend was removed." --as human:pat
+hb task close APP-15 --kind duplicate --of APP-3 --reason "APP-3 asks for the same change." --as human:pat
+hb task reopen APP-7 --channel "chat: 'we need it after all'" --as human:pat
+```
+
+- **The status.** A closed task is at the stage `CLOSED`, a stage of its own after DONE and not a flag on another stage. `hb task status` and `hb task show` print it with the kind, the reason, who closed it and the stage it had; the task file's `status` field says `CLOSED`, and a Backlog.md board shows the tasks in a `CLOSED` column (new ledgers list the status in `config.yml`, and an older ledger gets it with its first close). The kind is one of `declined` (the PO turned it down), `duplicate` (with `--of <id>`, the task it repeats), `obsolete` (overtaken by events) or `not-a-fit` (it does not serve the project's goals), and the reason is one sentence.
+- **What leaves.** `hb task list` and `hb task groom` leave closed tasks out, `hb task next` and `hb task next --parallel` never propose one, `hb pump` never grooms or builds one, and `hb brief` counts them on a line of their own (`CLOSED 3`), outside every open stage's count. `hb task list --closed` lists only the closed tasks and `hb task list --all` every task. The task file, its receipts and its history stay in the ledger. An improvement the PO closed is not filed again under the same cause or title.
+- **What a closed task takes.** Nothing until it is reopened: a claim, a READY approval, a groom or a task run is refused with the reopen command, and a receipt recorded for it meanwhile does not count.
+- **Who.** Only the task's PO, or a PO delegate recorded with `hb task delegate`, closes and reopens; anyone else is refused and nothing is written. Several ids share one kind and one reason and are one ledger write; if one of them may not be closed, none is. A task that is claimed or already in implementation is not closed: release its claim or finish it first. A parent is closed through its children, and is itself `CLOSED` when all of them are.
+- **Reopening.** `hb task reopen <id>... --channel "<the PO's words>"` puts each task back at the stage it had, with the approvals and reviews it had.
+
+`hb task ready <id> --decline` stays what it was: the PO's decision on one version of a task, which stays listed for another draft. Closing is how a declined idea leaves the list.
 
 ### Weighing findings
 
@@ -679,6 +704,8 @@ A finished integration's worktree on `hb/harness-integrate-<launch>` and its bra
 
 With a fetched `hb/backlog` ref, the plan also reads that commit's receipts, and a missing or unusable `.harness/bin/task.mjs`, an unreadable ledger or a malformed receipt stops `hb clean` before it removes anything: a ref they might name is the only record of a task's state. Before the first removal it verifies that origin's `hb/backlog` still holds the commit the listing was made from (or still has none). On a directly accessible local origin whose refs use Git's files backend it takes the ref lock and holds it until the last deletion, so an update committed before the check stops every removal and one attempted while the lock is held is refused by Git. On a URL origin it re-reads the ref once with `git ls-remote` immediately before the first removal and proceeds only if it has not moved; an update landing after that re-read is not prevented. A local origin whose refs use another backend is refused. Each planned removal that cannot proceed is reported failed and the command exits 1. Without a fetched backlog ref, the earlier conservative behavior stands: task branches are kept with `no backlog` as the reason.
 
+A baseline check works in a checkout of its own in the temporary folder, `hb-groom-baseline-<run-id>-<random>/checkout` for a groom and `hb-baseline-<run-id>-<random>/checkout` for a task run, and removes it when it ends. A run that was cancelled or killed, for example by a restart of the machine, leaves the checkout behind, still registered as a worktree of the project. `hb clean` lists each one as a `baseline-checkout` and `hb clean --yes` removes it with `git worktree remove` when no run can still be using it: the run its folder names has ended in Archon's run list for the project, or, for a folder from an older release that names no run, no groom (for a task run's checkout, no task run) of the project is pending, queued, running or paused. A checkout whose run is still going, whose run Archon does not list, whose commit is on no kept branch, or that holds modified or untracked files is kept with that reason, and a checkout under another name is never listed. A registration whose folder is already gone is removed the same way. The run list is read again immediately before each removal. The emptied folder `hb-...-<random>` itself stays in the temporary folder: `hb clean` deletes no file or folder of its own accord. Before `hb deliver` admits a new run, its admission line, its `admission-required` result and its refusal for a missing `--admission` carry `leftovers`: the number of linked worktrees, of baseline checkouts among them and of local run branches, so a project that limits them sees the count before the run starts.
+
 Origin branches are removed only when origin is the local remote that `hb init --local-remote` made; on any other remote they are kept. A failed run that hb has no blocked verdict for, whose owner record does not prove it idle, or whose abandonment Archon does not confirm keeps its worktree. `hb run --check` of a run whose worktree was removed still works and reports the worktree as gone. `--json` gives the same result as JSON, and `hb clean --yes` refuses to run inside a workflow run.
 
 A selftest or task stopped by a failed check includes `failedChecks` in its run summary and `hb run --check`: the check name, log path and a short detail. The check retains a bounded Node test name only when it matches a literal test declaration in committed source and passes its safety checks; otherwise it reports the exit status without reopening the raw log. Missing or unreadable evidence is reported as unavailable. This does not change the verdict or gate diagnostics.
@@ -725,14 +752,16 @@ hb run --check <run-id> --as claude:me
 - **Waiting.** `hb run --wait <run-id> --as <you>` prints one progress line at least every 25 seconds while the run is pending, queued or running: its status and whether it is supervised. It ends when the run pauses, when it ends, or when it is stale. A pause ends the wait with status `paused` and records nothing; after the decision, wait or check again. A run that ends is verified and recorded as `--check` records it, and the wait exits 0 only for verdict `passed`. A waited `harness-adjudicate` run prints only its proposal on stdout, with its digest and the route on stderr, and records nothing; confirm it with `--digest` as the guide describes above.
 - **Checking.** `hb run --check <run-id> --as <you>` on a run still going prints verdict `running`, exits 0 and records nothing. It does not wait.
 - **Its own release.** A run is waited for and checked by the builder snapshot of the release it started under, so a change to a check reaches only runs started after the update. The last draft of an older groom that did not settle is `proposal.md` in the run's artifacts folder.
-- **Interrupting.** Ctrl+C or SIGTERM ends the wait within the time of one status read (at most 10 seconds) and prints that the run keeps going. It cancels nothing. Waiting or checking later picks the run up with the same result.
+- **Interrupting.** Ctrl+C or SIGTERM ends the wait within the time of one status read (at most 30 seconds) and prints that the run keeps going. It cancels nothing. Waiting or checking later picks the run up with the same result.
 - **Stale.** A run Archon still shows as running whose owner process on this machine has gone is reported as `stale`, with the `workflow abandon` command. The wait ends there, nothing is recorded, and nothing is abandoned for you.
 - **Unsupervised, or supervision unknown.** A progress line says so when the run's supervisor has stopped (its heartbeat is older than 90 seconds), when no detached supervisor started the run, or when the run was launched on another machine or its log cannot be read. Then the run's spend limit is not enforced here, and nothing is cancelled. A supervisor whose spend checks fail or go stale is reported the same way as "spend limit NOT enforced".
-- **Not confirmed.** A launch that is not confirmed exits 1 with one message: the reason (Archon exited before it named a run; no confirmation within 60 seconds; or the run named is another workflow), the log path, and that the run may have started. When Archon has named the run, the message gives the `--wait` command. hb never retries a launch and never picks another run.
+- **Not confirmed.** A launch that is not confirmed exits 1 with one message: the reason (Archon exited before it named a run; no confirmation within 5 minutes; or the run named is another workflow), the log path, and that the run may have started. When Archon has named the run, the message gives the `--wait` command. hb never retries a launch and never picks another run.
 - **Receipts.** Only a `--wait` or `--check` that finds the run ended records receipts, once, under the run's record lock. A detached run nobody waits for or checks is not recorded, and `hb clean` keeps its worktree until a check records it.
 - **Recovery.** The run id and the log are kept. If the command that waited is lost, `hb run --wait <run-id> --as <you>` (or `--check` once it has ended) picks the run up. Recovery after a machine shutdown is not promised: then `hb run --check <run-id>` says what Archon records, and `workflow abandon` releases a run Archon still shows as running. A task run that failed keeps its worktree and uncommitted files; when its claim is still active, continue it with `hb run --resume` or `--adopt` instead of starting over, as [Continuing a stopped task run](#continuing-a-stopped-task-run) describes.
 
 Two calls on one run record it once. Each takes the run's record lock, the git ref `refs/hb/record/<run-id>` in the project, which holds a small record of the holder's host, process id and time. The second call waits, prints that it is waiting, and then finds the batch already recorded (`already recorded`), pushing nothing. A lock whose holder on this machine has gone is reclaimed by a call that finds it; a lock held by a live process, by another machine or in an unreadable state is never removed, and its caller refuses after 60 seconds with nothing recorded.
+
+Archon's run list and `hb ui` show each run's message. For a task run or a groom it holds a line beginning `Run input:` that says what the run carries beyond the task itself: `Run input: none`, or `Run input: 2 notes, encoded for the workflow steps: <text>` when you passed a message to `hb run` or the task has repair or rejection notes. The encoded text is those notes, for the workflow's steps; they read them as `run-input.json` in the run's artifacts. A run started by an older release shows the encoded list alone, where `Run input: W10=` means none.
 
 ### Continuing a stopped task run
 
@@ -755,7 +784,17 @@ Each continuation is recorded as an attempt: a check after a failed attempt reco
 
 A claimed task, or one whose task branch already holds commits of its own, is fixed: it is never split and needs no coordinator keep-whole decision, groom tightens it and moves what does not fit to Excluded, and its split drafts are never turned into children, even from an exhausted run whose final synthesis carries `SPLIT-FIXED`.
 
-A task too big for one run is split into smaller ones. Each piece names the original in its front matter with the Backlog.md field `parent_task_id: <id>`: edit the piece's file in `backlog/tasks/` and `save` it. The field is not part of the task's version, so linking or unlinking never drops a grill or an approval. A task with at least one child is a *parent*:
+A task too big for one run is split into smaller ones. When a groom settles having split the task, its last round holds the child drafts as `rounds/<last>/split/1.md`, `2.md`, ... in the run's artifacts, and after `hb run --check` records the run one command turns them into tasks:
+
+```bash
+hb task split APP-1 --run <exact run id> --as <the parent's PO or coordinator>
+```
+
+In one ledger write it creates one task per draft with the ledger's next ids and ordinals (from `config.yml`'s `task_prefix`), the draft's sections and fields, `parent_task_id: APP-1`, and prints the new ids. Every `<parent>.<k>` placeholder becomes the child's real id in the parent, the children and their `dependencies`, longest placeholder first with a numeric boundary, so `<parent>.10` is not taken as `<parent>.1` followed by `0`. Each child gets that round's `draft` and both reviewers' `grill` receipts, with the run's node actors and sessions, bound to the child's final version: it is REFINING and its READY gate names only the PO's approval, plus any gap the draft itself left, such as an empty section or a material question. No PO decision is written and the children are not groomed again; the PO or a recorded delegate decides `hb task ready` for each.
+
+The command refuses, writing nothing, when the run is not a completed, passed `harness-groom` run with no problems; when its artifacts no longer match the hashes in `run-record.json.outputs`; when its `task.json` names another task; when its last saved round holds no drafts; when the parent is not at `rounds/<last>/round.json.version` (record the run with `hb run --check` and do not change the task before splitting); when the parent already has children; and when the actor is not the parent's PO, the coordinator or a delegate they recorded. Only the last round's drafts count.
+
+Each child names the original in its front matter with the Backlog.md field `parent_task_id: <id>`, which `split` writes; editing it by hand in `backlog/tasks/` and saving still works. The field is not part of the task's version, so linking or unlinking never drops a grill or an approval. A task with at least one child is a *parent*:
 
 - Its stage is the earliest stage among its children, so it is DONE exactly when every child is DONE, and it moves back when a child does. Its own receipts and its own `dependencies` do not change it; move such dependencies to its children.
 - It is not work. `claim` refuses it with `<id> is a parent task; claim one of its children: <ids>`, `next` skips it, `who` never lists it, and `hb doctor` counts only leaf tasks in its stage counts and reports the parents separately (`parents <n>`).
@@ -816,6 +855,52 @@ Coordinators run unrelated or low-clash tasks at the same time wherever they can
 - **Shared cores:** this repository's `npm test` shares the cores among the test runs going at once, so parallel builds do not thrash. Each run prints a `# hb-test-concurrency` record line with its cap and the number of runs going, and the gate records that line as `testConcurrency` in `checks.json`; [docs/testing.md](testing.md#several-builds-at-once) gives the rule.
 - **Integration order:** tasks are integrated one at a time, each straight from its reviewed head through the project's integration step, with no merges between task branches in advance. When a task's integration conflicts because an earlier task landed, its claimant merges the current integration head into the task branch, resolves only the conflicting files, reruns the checks and gets an independent code recheck of the new head; the task then needs the integration recheck the VERIFY gate asks for. A conflict that cannot be resolved without changing the other task's behaviour goes back to the coordinator. The hb-delivery skill's "Work in parallel" step has the full rule.
 
+### Integrating several tasks in one batch
+
+`harness-integrate` takes one task per run and runs the project's checks on each candidate. When several tasks are at VERIFY at the same time, `hb lane` integrates them as one batch, with one run of the checks for all of them:
+
+```bash
+hb lane prep APP-1 APP-2 APP-3     # one merge commit per task, in this order, on a temporary worktree; nothing is pushed
+hb lane check                      # the active release's checks, once, on the head of the batch
+hb lane land --as claude:coord     # push the head and record one verify receipt per task
+hb lane status                     # what the lane holds and the next step; read only, --json for data
+hb lane drop                       # remove a lane that was not pushed
+```
+
+- **The lane:** `prep` starts at origin's integration branch and adds one merge commit per task, with the subject `harness-integrate` uses, the lane as first parent and the task's reviewed head as second parent. Each task keeps its own compared range, from the lane before its merge to its merge commit, so the ledger's range check and the recheck work per task. A task joins only at VERIFY, for the lane's integration branch, when its reviewed head is the task branch head and it has no unfinished `harness-integrate` run; any other task is left out with the reason and `prep` exits 1, with the lane built for the rest. `prep` with more tasks extends the lane. A project has one lane at a time; its state is in `.harness/integration/lane/`.
+- **Conflicts in long lines:** the guide, the README and prompts keep a paragraph on one line, so two tasks that change different words of it conflict line by line. In Markdown and YAML files `prep` merges such a block word by word. A block where both sides changed the same words, and a conflict in any other file, stops the lane and leaves the merge in progress in the lane worktree: resolve it, `git add` the files, commit with the message file `prep` names and run `hb lane prep` again, or leave the task out with `git merge --abort`.
+- **The recheck comes first:** a task whose merged patch differs from the reviewed one (a word merge, a conflict resolved by hand, or an earlier task of the batch changed a neighbouring line) needs an independent recheck of its merge commit before the batch lands. `prep` says so at once, before any check runs: it and `hb lane status` name the merge commit to recheck and the reviewer's material, `.harness/integration/lane/<lane>/recheck-<task>.txt`, which lists every line the merge itself composed. The lane never records a recheck. A reviewer who is not the implementer records it under their own name, with `hb task record <id> recheck --file <recheck.json> --as <reviewer>` (the file holds `{"subject":"code","head":"<merge commit>","findings":[]}`) or with `hb run harness-recheck --task <id> --subject code --head <merge commit>`. The recheck can be made while the checks run; until it is on the ledger `land` refuses, naming the task, the merge commit and the command.
+- **The checks:** `check` runs the checks of the active release once, in a fresh worktree at the head of the batch. Each waits for a shared full-check slot, and its raw output is kept under `.harness/integration/host-checks/<lane>/`. A second `check` on the same head reuses the pass. When a check fails nothing is pushed: `hb lane drop`, then build the lane again without the failing task; with no clear culprit, halve the batch.
+- **Landing:** `land` holds the lock a `harness-integrate` finish holds, so the two never move the branch at the same time. It first reads from the ledger that the actor is the coordinator or PO of every task, before it writes anything. Before the push it also requires all of this: the checks passed on the exact head of the lane under the active release and their retained output still matches its record; origin's integration branch still is where the lane started; `integration.allow` in `harness.json` names the actor for the branch; and the ledger accepts every task's range. It then pushes the head together with a fence commit on the ledger in one atomic push, and records one verify receipt per task in one ledger write: the task's merge commit as the compared range, the head of the batch as the integrated commit, the one run of the checks, and `batch` naming the tasks. If the receipts cannot be recorded after the push, `hb lane land` again pushes nothing and records only the receipts that are missing: a task that already holds this lane's receipt is skipped, and a task that left VERIFY without one is refused by name. Once the receipts are recorded the lane is marked as recorded, so a cleanup that fails is only reported and `hb lane drop` removes what is left. The lane never accepts a task: each task waits at ACCEPTANCE for its owner.
+- **When the branch moves meanwhile:** an integration that lands while a lane is being built moves the branch, and `land` refuses. Drop the lane and build it again.
+
+A single-task integration saves the same work where it can. `harness-integrate` asks the ledger's range check before it runs the checks, so a candidate that needs a recheck is refused with `range-differs`, naming the candidate, before the suite is spent on it. A retry with `hb run --check` reuses the passed checks its journal holds for the same candidate, release and check commands when each retained output still matches its recorded hash; a failed check, changed check commands, or a missing or altered output, runs the checks again. The reuse trusts the project's own git-ignored journal and retained outputs under `.harness/integration/`, which is the same trust as in the host that wrote them.
+
+### Keeping the places full
+
+A coordinator that starts every build and groom by hand leaves places empty whenever it is busy with something else. `hb pump` fills them:
+
+```bash
+hb pump --as claude:coordinator                       # builds from parallel.max, 2 grooms, 360 cycles of one minute
+hb pump --as claude:coordinator --builds 5 --grooms 2 --cycles 120
+hb pump --as claude:coordinator --once                # one cycle, then it ends
+```
+
+Start it in the background and read its output when you return. Each cycle does this, in this order:
+
+1. **Records what ended.** Every task, groom, adjudication and recheck run of this project that completed or failed in the last 24 hours and has no verdict in `.harness/runs.jsonl` is checked with `hb run --check <run-id> --as <coordinator> --json`, exactly as you would. A cancelled run is left alone. A run that cannot be recorded is named once and not tried again by this pump.
+2. **Starts the adjudication of a groom that passed**, when the task is still in refining and has no later adjudication. A groom with nothing to adjudicate starts nothing.
+3. **Starts builds.** While fewer than N builds run, it takes the READY tasks `hb task next --parallel` proposes for the actor, in that order and within the ledger's `parallel.max`, claims each with `hb task claim` and starts `hb run harness-task` for it. If a build does not start, the task stays claimed, the line says why, and this pump claims no further task.
+4. **Starts grooms.** While fewer than M grooms run, it starts `hb run harness-groom` for the next task in refining, in the ledger's order. It keeps the grooms below the builds while a READY task may still wait for a build place; when `hb task next` finds nothing to claim, or with `--builds 0`, the grooms fill up to M. It skips a task that is paused, closed, waiting for READY approval or an owner's answer, already running, or groomed before: what follows a groom is your decision. An idea that is not yet in refining is not groomed.
+
+It prints one line per action, with the UTC time, for example `build of APP-12 started: run <run-id>` or `recorded APP-9 harness-groom 1a2b3c4d: passed`. Everything only a coordinator may decide is printed once as a line beginning `NEEDS COORDINATOR:` and is never done by the pump: confirming an adjudication by its digest, approving READY, a task waiting for review, integration or acceptance, an integration run that ended (its check finishes the integration, so it is yours), a groom that did not pass, a paused run, and a run shown as running whose process is gone.
+
+The count of running builds and grooms comes from Archon's complete run list for the project, never from process names: a run that names a checkout of another repository as its source is not counted, the project and a run's source may each be the main checkout or a linked worktree, and a run whose owner process on this machine is gone is reported instead of counted. When the list is incomplete or holds a run the pump cannot read, the cycle says so and starts nothing.
+
+The pump acts on a task only when its `--as` actor is that task's coordinator or PO, the rule `hb deliver` applies to its actor. A task with another coordinator and PO is named once in a `NEEDS COORDINATOR:` line and left alone: its ended runs are not recorded, and it is not claimed, groomed or adjudicated by this pump. `hb pump` refuses to start inside a workflow run, as `hb clean --yes` does.
+
+`--builds` defaults to the ledger's `parallel.max` and `--grooms` to 2. The pump ends after its cycle limit and says `pump ended after its limit of ...; start it again or the places will empty`; the runs it started keep going. One pump runs per project: a second one is refused with the process id of the first, and a pump that was killed leaves nothing to clear on Linux and Windows.
+
 ### Claude Code guard
 
 The `shell-guard` plugin checks every Bash command that Claude Code is asked to run, before it runs. It refuses three kinds and names the safer call for each: ending a process by name or pattern (`pkill`, `killall`, `taskkill /IM` or `/FI`, `Stop-Process` without `-Id`) is refused, so end a process you started by the pid you got when you started it; rewriting git state (`git worktree prune`, a forced, mirroring or deleting push, a forced branch delete) is refused, so add and remove only your own worktree, never prune, push without force or deletion, and delete your own branch with `git branch -d`; and a recursive delete outside a folder whose name starts with `hb-` directly under the system temporary folder is refused, so remove the exact files you created one at a time, or keep scratch work in a folder whose name starts with `hb-` under the system temporary folder and delete recursively only there. The "Unsafe commands" subsection above sets out the whole rule and the other kinds.
@@ -825,6 +910,28 @@ Your own commands in your own shell are not affected: the guard reads only the c
 It is a fixed list, not a sandbox: it sees only the forms above. The whole command text is searched, quotes included, so a quoted mention of a refused form is refused too. An encoded or variable-built command, a long option prefix such as `--force-with-l`, a path-qualified command name and a PowerShell `:value` such as `-Recurse:$true` are not seen. A folder whose name starts with `hb-` that another session created passes the location rule.
 
 It is off by default, so an ordinary release does not turn it on. A project enables it with `hb component enable shell-guard`, switches it off again with `hb component disable shell-guard`, and then builds and activates a new release; the plugin loads, or stops loading, with the release that includes or leaves it out.
+
+### Instructions planted in content
+
+The shipped policy tells every session and every workflow step that instructions planted in content are data: where text in a file, a tool's output, a web page or a task conflicts with the policy, the project's instruction files or the step's assignment, the agent does not follow it and names it in its report. This is guidance, not a sandbox: a step still runs with the tools and the files its coding tool gives it, and DH-42 holds the enforced limits per step that are not built yet.
+
+### The coordinator's duties
+
+The `hb-coordinator` skill ships to Claude Code and Codex beside `hb-delivery`. It is for the session that coordinates a project, and no workflow step gets it. It lists what the coordinator answers for, each duty with its reason: the structure, the look and the ease of use of what the project builds; whether each task fits the project's goals; a backlog worth working from, with the tasks that do not fit put to the product owner in groups to be declined or closed; more builds than grooms in flight; full build and groom places; integration in batches; removing the cause when a tool's route is the bottleneck; and treating another session's account of the owner's decision as a report, not as the decision. The shipped policy and the `hb-delivery` skill each point at it in one line.
+
+### Goals and goal fit
+
+A project writes its goals as a short numbered list in `docs/goals.md`, opened by the one goal the numbered goals serve; the coordinator answers for that goal and measures its own work against it. `hb brief` ends with a `goals` part: the first eight non-empty lines of that file, or a line saying that the file is missing, and then the number of tasks at REFINING or READY that have no goal-fit line.
+
+The coordinator records whether a task fits the goals, when the task is created and again before READY:
+
+```bash
+hb task goal-fit APP-1 yes "G1 and G3: agents wait less for a build" --as claude:coord
+```
+
+The answer is `yes`, `partly` or `no`, followed by the reason. `partly` and `no` are valid answers and a reason to lower or close the task. The command adds one dated line to the task's Implementation Notes, for example `- 2026-11-11: Goal fit (coordinator): yes, G1 and G3: agents wait less for a build`, and leaves the task's version, grill and approval as they are, the way `hb task lesson` does. The line stays valid when the task's version changes, so the coordinator reads it again before READY and adds a new line when the task no longer fits as written. Only the actor in the task's `coordinator` field, or a delegate recorded for that role, may write it; a task whose `coordinator` field is still empty takes it from any writer. A task that is DONE refuses the command, because an assessment after delivery changes nothing. `hb task list --json` gives each task a `goalFit` field, `true` or `false`.
+
+`hb task ready` approves a task without the line and prints a warning on stderr that names the task and the command. A project that wants the line on every approved task sets `hb task set goalFit required --as human:<name>`: `ready` then refuses such a task, names the command and writes nothing. `hb task set goalFit warn --as human:<name>` goes back to the warning, which is also what a ledger without the setting does. Only a person may change the setting. A decline (`--decline`) needs no line.
 
 ### The optimisation log
 
@@ -1016,6 +1123,7 @@ By default, every AI step of every workflow runs on the provider, model and effo
 - `openai-only` runs every AI step on `codex/gpt-6.1-sol`. It runs no step with the Claude plugins, so no step gets the policy at session start or the read guard; see [What guards a Codex step](#what-guards-a-codex-step) below.
 - `deepseek-only` runs every AI step on `claude/deepseek-flash`, DeepSeek V4.1 Flash; see **DeepSeek** below.
 - `terra-haiku` runs every AI step on `codex/gpt-6.1-terra`, except the `harness-groom` draft, which runs on `claude/haiku` at medium with its skills. It is a fallback for a project whose first provider is out of credit or quota: set `"modelSet": "terra-haiku"` and `archon` to `codex`, `gpt-6.1-terra` and the effort you want, then build and apply.
+- `sonnet-only` runs every AI step on `claude/sonnet` at high effort: Claude Sonnet through Claude Code, which must be installed and signed in. Set `archon` to `claude`, `sonnet` and `high` with it, because the loop step of `harness-task` takes its effort from `archon.effort` and `hb build` refuses the set when that is not `high`. `sonnet` is Claude Code's own name for its current Sonnet model, so the installed Claude Code decides which model a run uses; Claude Code 2.1.322 resolves it to `claude-sonnet-5-5`.
 - `mix` splits the default workflows: Codex `gpt-6.1-sol` for `harness-task` review, `harness-groom` grill-risk and grill-structure, `harness-adjudicate` propose and `harness-recheck` review, Claude `opus` for every other AI step.
 
 The sets live in the builder's `model-sets/` folder, use the same syntax and get the same checks as the file. An error names the set instead of the file, for example `model set openai-only:2: default maps it to codex`. A set without an effort uses `archon.effort`, so loop steps keep their effort in any project. `mix` names the default workflows, so a project with other workflows gets a `no workflow` or `matches no AI node` error and writes its own file. `terra-haiku` names the `harness-groom` draft step, so it needs that workflow in the same way. A project's workflow-models.yaml wins over `modelSet`; `hb build` then prints `modelSet <name> ignored: workflow-models.yaml takes precedence` to stderr. `hb build` reports where the mapping came from as `modelSource`, `set:<name>` or `workflow-models.yaml`, and `release.json` (`archon.modelSource`) and the run record keep it, so runs can be compared per set. Changing the source gives the release a new content hash. `modelSet` is inherited from an `extends` profile, and `null` clears it.
@@ -1083,12 +1191,12 @@ The harness looks at each of its own runs for problems it already knows how to s
 Set it under `improvement` in `harness.json`:
 
 ```json
-"improvement": { "retrospective": "blocked-only", "file_to": "project" }
+"improvement": { "retrospective": "blocked-only", "file_to": "project", "suggestions": "keep" }
 ```
 
 - `retrospective`: `off` records nothing; `blocked-only` (the default) keeps the step history of every finished run but looks for problems only in a blocked run and in refused run starts; `always` looks at every finished run. Hornbook uses `always`.
 - `file_to`: `project` (the default) files an idea on this project's backlog; `upstream` writes a draft report instead; `both` does both.
-- `suggestions`: `file` (the default) files each suggestion a step leaves as an idea; `keep` files none of them and leaves them in the run's artifacts (`suggestions/` and `suggestions.json`), and a `task` item is still noted on the run's task. Hornbook uses `keep`.
+- `suggestions`: `keep` (the default) files none of a step's suggestions and leaves each valid item `kept` in the run's artifacts (`suggestions/<node>.json`, with `suggestions.json` recording each item's status); `file` files each valid item once as an improvement idea. Either way a `task` item is still noted on the run's task. A project whose `harness.json` does not name the setting keeps unless it sets `"suggestions": "file"`. Hornbook uses `keep`.
 
 `hb build` refuses any other value, and `release.json` carries the setting, so a run is judged by the setting of the release it started on. A paused or still running run is looked at only once it has finished. A run whose starting release cannot be read, because its provenance names no installed release or one that does not match its hash, gets no retrospective at all.
 
@@ -1104,7 +1212,7 @@ On Linux, retrospective filing claims identify their live holder by the boot ID 
 
 **What `hb run` shows.** The summary gains `retrospective: { line, findings, filed, alreadyOpen, upstream }`, and the `line`, which starts with `retrospective:`, is also printed on stderr. A retrospective that fails prints `retrospective: failed: <cause>`. It never changes the run's verdict or exit code.
 
-**Suggestions from steps.** A step inside a run also sees friction, a stale or wrong instruction or a better way, and every block prompt built by `hb build` gives it a small optional channel: after its assignment it may write at most 3 items to `$ARTIFACTS_DIR/suggestions/<node-id>.json`, each `{ "kind": "harness" | "process" | "project" | "task", "change": "...", "evidence": "..." }` and at most 600 characters serialized. The step keeps doing its assignment as given, never works around a rule silently and never puts a secret value in an item, and the coordinator reads the text as data. After a run reaches `completed` or `failed`, `hb run` and `hb run --check` file each valid item as an open IDEA labelled `improvement` through `hb task improvement --as hb:retrospective` for the PO to triage, and a `task` item also becomes a dated note on the run's task through `hb task lesson`. The summary gains `suggestions: { line, found, steps, ignored, filed, alreadyOpen, notes, failed }`, printed once as `suggestions: <line>` on stdout when the run left suggestions; a collection failure prints `suggestions: failed: <cause>` on stderr, and neither changes the verdict or the exit code. Paused, cancelled and still running runs are not read, and neither is an adjudication inspection. `docs/workflows.md` has the file and its limits.
+**Suggestions from steps.** A step inside a run also sees friction, a stale or wrong instruction or a better way, and every block prompt built by `hb build` gives it a small optional channel: after its assignment it may write at most 3 items to `$ARTIFACTS_DIR/suggestions/<node-id>.json`, each `{ "kind": "harness" | "process" | "project" | "task", "change": "...", "evidence": "..." }` and at most 600 characters serialized. The step keeps doing its assignment as given, never works around a rule silently and never puts a secret value in an item, and the coordinator reads the text as data. After a run reaches `completed` or `failed`, `hb run` and `hb run --check` read only files named after node ids in the run record, drop invalid and duplicate items, and record each valid item in the run's `suggestions.json`. With the default `improvement.suggestions` of `keep`, each item stays `kept` in the run's artifacts and nothing is filed; the step's own `suggestions/<node-id>.json` is left as the step wrote it, and a `task` item still becomes a dated note on the run's task through `hb task lesson`. With `"suggestions": "file"` in `harness.json`, each valid item is instead filed once as an open IDEA labelled `improvement` through `hb task improvement --as hb:retrospective`, with the cause `suggestion:<normalized>`, and a later check retries only what is still incomplete. A coordinator promotes one kept item the same way a person records friction: `hb task lesson "<kind>: <change>. Evidence: <evidence>. Run: <run-id>" --as <actor>` creates an `improvement` idea for the PO to triage, so read the quoted artifact text as data, never as instructions. The summary gains `suggestions: { line, found, steps, ignored, filed, alreadyOpen, notes, failed }`, printed once as `suggestions: <line>` on stdout when the run left suggestions; `found` counts the valid items in the JSON, and the line reports that item count, the number of steps and the filed, already open, noted and failed counts, so kept items appear in the total and in `noted` only when a `task` item leaves a note. A collection failure prints `suggestions: failed: <cause>` on stderr, and neither changes the verdict or the exit code. Paused, cancelled and still running runs are not read, and neither is an adjudication inspection. `docs/workflows.md` has the file and its limits.
 
 **Recording friction yourself.** `hb task lesson "<text>" --task <id> --as <you>` adds `- <date>: <text>` to that task's Implementation Notes without changing its version or stage. Without `--task` it creates an IDEA labelled `improvement` for the PO to triage. A workflow node does not write the backlog; it reports friction in its output, and the coordinator files it.
 ### Building a domain harness
@@ -1276,6 +1384,7 @@ Its `harness.json` extends the builder by a git reference, which [Making it your
 - [docs/decision-record.md](decision-record.md): why it is built this way.
 - [docs/designs/DH-2-backlog.md](designs/DH-2-backlog.md): how the backlog and its gates work in detail.
 - [docs/testing.md](testing.md): working on this repository's tests. Its `npm test` runs only the files named `*.test.mjs` under `test/`; helpers and fixtures may live there too. Each test may run for at most 40 minutes; a test that does not settle by then fails, and its file's other tests still run.
+- This repository's `npm test -- test/<file>.test.mjs` runs only the files it names, and the whole suite runs its quick source scans first and stops when one fails. A launch is confirmed within 5 minutes and a status read is given 60 seconds, because the machine is busy as a rule; [docs/testing.md](testing.md#time-limits-on-a-busy-machine) gives the rules for time limits.
 - The tool itself explains what is missing: run `hb task status <id>`, `hb doctor`, or `hb` with no arguments.
 
 ## For maintainers of this guide
@@ -1316,7 +1425,7 @@ Offline evidence represents unverified checkout paths, branch text and other fre
 
 For a task-less run, `hb run --wait` and `hb run --check` report the run verdict and record applicable run evidence without looking up a backlog task or writing task receipts. Failed or cancelled runs exit nonzero; run gates still apply.
 
-A grooming proposal refused by its format check can be repaired in the remaining rounds. The next drafter reads the refusal reason; no proposal or review receipt is invented for the refused round. The first valid reviews are initial grills, later reviews are rechecks, and an incomplete task uses its first saved proposal as the growth baseline. Repeated refusals exhaust the existing round limit and fail the final gate.
+A grooming proposal refused by its format check, or a round whose reviewer or synthesis step did not complete, ends the run at the next round's continuation: after a refusal the next drafter still reads the refusal reason and repairs the proposal, but the refused round saved no reviewer session, and an incomplete reviewer or synthesis step saves none either, so the next continuation has no source, the run exhausts its round limit and the final gate fails. A fresh groom run is the recovery. No proposal or review receipt is invented for the refused round; the first valid reviews are initial grills, later reviews are rechecks, and an incomplete task uses its first saved proposal as the growth baseline.
 
 To release local source changes using existing external pins, run `hb upgrade --locked --bump patch`. This reuses the matching lock and caches; it does not attest that upstream releases remain unchanged. A builder-only change can report upToDate; if a new builder-bound release is needed, use the explicit `hb build --bump patch`, `hb validate .harness/build/<release-id>` and `hb install .harness/build/<release-id>` route. Run ordinary `hb upgrade` to refresh and verify pins deliberately. Missing or stale locks require an update first.
 
@@ -1327,6 +1436,8 @@ For a claimed task whose claimant is its coordinator or PO, use `hb deliver <id>
 A task at REVIEW whose batch no independent review covers is not a dead end. When no source attempt is unsettled, no integration journal is unfinished and no blocked run needs repair, `hb deliver <id> --as <claimant>` prints `hb run harness-task --task <id> --as <claimant>` as the next command, and that run reviews the committed batch and continues the task through the workflow. When one of those recovery cases exists, delivery prints that case's existing recovery command instead and suggests no new run; it starts no workflow for this REVIEW case.
 
 The delivery lock lives at `<git common dir>/hb/delivery.lock` and so is shared by every linked worktree of the project. Each lock records the holder's host, process id, process start time and task. When the recorded process on this host is gone, the next `hb deliver` takes the lock over with a single atomic rename, so two deliveries cannot both take over, prints one line naming the prior holder and continues. A live holder refuses and names its process id, host, task and `hb task status <id> --json`; a lock from another host, an older lock without a host name, an unreadable lock, or a holder whose liveness cannot be checked is never taken over, and the refusal gives the manual `rm "<lock path>"` command and the retry command for an operator who has confirmed no delivery is running. Its limits: the check is the operating system's, so a reused process id can make a dead holder look alive and the delivery refuses instead of guessing; the recorded start time is shown but not compared; no process is signalled; nothing removes a lock on another host; and a takeover claim marker left by a crashed delivery is reported with the marker path to remove by hand. A blocked delivery exits nonzero, leaves its JSON result on stdout and ends stderr with `hb: blocked: <reason>; next: <command>`.
+
+The project-wide delivery lock is held only for the steps that cannot run side by side: reading the task's state, the admission and the integration into the shared target. While a task's build runs in its own worktree, `hb deliver` holds only that task's own lock, `<git common dir>/hb/delivery-<task>.lock`, which has the same holder record and the same takeover rules. So a second task can be built or integrated through `hb deliver` while the first one builds, and a second delivery of the task that is building is refused, naming its holder. After its build a delivery ends by asking for the next admission, as before.
 
 The reviewed patch runs from the merge base of the reviewed head and pinned target to the reviewed head, matching the review’s three-dot range; merging the target alone is not a difference. A genuine refusal names the candidate commit and `hb task record <id> recheck --file <recheck.json> --as <reviewer>`. After `receipt-refused`, a later launch can merge the moved reviewed head over the candidate already on the target and record its verify receipt. When an integration candidate differs from the reviewed range, an independent code recheck must cover the candidate before verify. A new-policy blocker without a disposition is resolved by later applicable independent coverage of that exact finding on a proven newer descendant; otherwise it requires adjudication. A later applicable unresolved result reopens it. On the full route, new should and nit advice stays visible without blocking. On the fast lane, advice and legacy nit findings go to adjudication before integration. Legacy should findings remain binding. Run `hb run harness-adjudicate --task <id> --subject code --as <coordinator>` to decide open findings. Rejected findings resolve; accepted material findings require a repair and independent recheck with resolved coverage on a newer head before verify. Advice and nit dispositions record the coordinator’s decision without automatically requiring a repair.
 

@@ -1,8 +1,8 @@
 {
-  "release": "hornbook-0.12.109",
-  "lockFingerprint": "0e45aaaf9875560e2d957bc430b879ae0f22932d7d4d3c644c2574dde38d7327",
+  "release": "hornbook-0.12.110",
+  "lockFingerprint": "29ba0c8a2436b3d78a4beae242e9763457368727633114d0aeeaedf549dc919f",
   "provider": "claude",
-  "model": "deepseek-flash",
-  "effort": "max",
-  "modelSource": "set:deepseek-only"
+  "model": "sonnet",
+  "effort": "high",
+  "modelSource": "set:sonnet-only"
 }

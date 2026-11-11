@@ -259,8 +259,17 @@ function stoppable() {
 
 // Admits one full-tier check to the machine-wide heavy-check limit (DH-636). The wait happens before runCheck, so it is
 // outside the check's own time limit; the holder releases the slot once the supervised tree is confirmed stopped.
+// The run this gate works for: the id Archon gives every node, or the name of the run's artifacts folder.
+const runIdOf = (root) => process.env.WORKFLOW_ID || path.basename(path.resolve(root));
+// The temporary folder of a baseline checkout, <prefix><run id>-<six characters>. The name carries the run id, so hb
+// clean can tell a leftover of an ended run from a checkout in use; an id that is not a plain name is left out.
+function baselineTemp(prefix, root) {
+  const id = runIdOf(root);
+  return fs.mkdtempSync(path.join(os.tmpdir(), /^[A-Za-z0-9._-]+$/.test(id) ? `${prefix}${id}-` : prefix));
+}
+
 async function admitHeavyCheck(root) {
-  const holder = await acquireHeavyCheck({ project: process.cwd(), run: process.env.WORKFLOW_ID || path.basename(path.resolve(root)), env: process.env });
+  const holder = await acquireHeavyCheck({ project: process.cwd(), run: runIdOf(root), env: process.env });
   heavySlot = holder;
   return holder;
 }
@@ -316,6 +325,73 @@ function reusable(entries, list, { key, head, tree, execution, root }) {
       && (r.testResults === undefined || testResults(r.testResults) !== null));
 }
 
+// The project's main checkout: a run worktree's .harness holds only tracked files, so its integration state and the
+// ledger ref live here (DH-678).
+function projectCheckout() {
+  const common = git('rev-parse', '--git-common-dir');
+  return common.status === 0 ? path.dirname(path.resolve(common.stdout.trim())) : null;
+}
+
+// The ledger's verify receipt for one integration run, read from a local hb/backlog ref so the gate reads no network.
+// A missing, stale or unreadable ref is not evidence; a second receipt for the same run is ambiguous (DH-678).
+function ledgerVerifyReceipt(project, task, run) {
+  const at = (...args) => spawnHidden('git', ['-C', project, ...args], { encoding: 'utf8', maxBuffer: 1 << 28 });
+  const found = [];
+  for (const ref of ['refs/remotes/origin/hb/backlog', 'refs/heads/hb/backlog']) {
+    if (at('rev-parse', '--verify', '-q', `${ref}^{commit}`).status !== 0) continue;
+    const listed = at('ls-tree', '-r', '--name-only', ref, '--', `receipts/${task}/`);
+    if (listed.status !== 0) continue;
+    for (const file of listed.stdout.split('\n').filter(Boolean)) {
+      if (!/^receipts\/[^/]+\/[^/]+-verify-[0-9a-f]+\.json$/.test(file)) continue;
+      const blob = at('cat-file', 'blob', `${ref}:${file}`);
+      if (blob.status !== 0) continue;
+      try {
+        const receipt = JSON.parse(blob.stdout);
+        if (receipt?.type === 'verify' && receipt.task === task && receipt.run === run) found.push(receipt);
+      } catch { /* not a receipt */ }
+    }
+    if (found.length) return found.length === 1 ? found[0] : null;
+  }
+  return null;
+}
+
+// The host checks of a finished integration whose updated candidate is now the baseline (DH-678). The journal is an
+// index only: it counts only when the ledger's verify receipt records the same candidate and equal checks, and every
+// retained output still hashes to its record. Checks with their source files are returned for copying.
+function integrationEvidence(project, contract, baseline) {
+  const folder = path.join(project, '.harness/integration');
+  if (!fs.existsSync(folder)) return null;
+  const list = Object.entries(contract.checks);
+  for (const name of fs.readdirSync(folder)) {
+    if (!/^[\w-]+\.json$/.test(name)) continue;
+    try {
+      const j = readJson(path.join(folder, name));
+      if (j?.v !== 1 || j.phase !== 'done' || j.candidate !== baseline || j.release !== contract.release || JSON.stringify(j.checks) !== JSON.stringify(contract.checks)) continue;
+      if (typeof j.run !== 'string' || !/^[\w-]+$/.test(j.run) || typeof j.task !== 'string' || !/^[A-Za-z0-9._-]+$/.test(j.task)) continue;
+      const supply = j.hostChecks;
+      if (!Array.isArray(supply) || supply.length !== list.length) continue;
+      const checks = [];
+      for (const [i, [checkName, command]] of list.entries()) {
+        const h = supply[i];
+        if (!h || h.name !== checkName || JSON.stringify(h.command) !== JSON.stringify(command) || h.exitCode !== 0
+          || !Number.isInteger(h.durationMs) || h.durationMs < 0 || h.durationMs > contract.execution.limitSeconds * 1000
+          || typeof h.output !== 'string' || typeof h.outputSha256 !== 'string'
+          || !['node', 'platform', 'arch', 'limitSeconds'].every((k) => h.execution?.[k] === contract.execution[k])) break;
+        const file = path.resolve(project, h.output);
+        if (path.dirname(file) !== path.join(folder, 'host-checks', j.run) || !logEvidence(file)) break;
+        const bytes = fs.readFileSync(file);
+        if (sha256(bytes) !== h.outputSha256) break;
+        checks.push({ name: checkName, exitCode: 0, timedOut: false, log: `${sha256(checkName).slice(0, 16)}.log`, sha256: sha256(bytes), durationMs: h.durationMs, logFile: file });
+      }
+      if (checks.length !== list.length) continue;
+      const receipt = ledgerVerifyReceipt(project, j.task, j.run);
+      if (!receipt || receipt.integrated !== baseline || JSON.stringify(receipt.checks) !== JSON.stringify(supply)) continue;
+      return { run: j.run, checks };
+    } catch { /* an unreadable journal is not evidence */ }
+  }
+  return null;
+}
+
 // Groom evidence is scoped to this project's canonical run directory and bound by the completed node output.
 async function groomBaseline(outDir) {
   const root = path.resolve(outDir), runs = path.dirname(root);
@@ -335,34 +411,50 @@ async function groomBaseline(outDir) {
   fs.mkdirSync(dir, { recursive: true });
   const hash = (f) => sha256(fs.readFileSync(f));
   const manifestFile = path.join(dir, 'results.json');
-  const readEvidence = (candidate, requirePass) => {
+  // A baseline-check node that completed and passed is evidence whatever the run's final status or verdict (DH-678);
+  // its record identity, contract, manifest digest, node output and log hashes still have to match.
+  const readEvidence = (candidate) => {
     try {
       const runDir = path.join(runs, candidate);
       if (path.basename(candidate) !== candidate || fs.realpathSync(runDir) !== path.resolve(runDir)) return null;
       const record = readJson(path.join(runDir, 'run-record.json'));
       const file = path.join(runDir, 'groom-baseline/results.json');
       const result = readJson(file);
-      if (record.run !== candidate || record.workflow !== 'harness-groom' || record.status !== 'completed' || record.verdict !== 'passed' || record.artifacts !== runDir || record.nodes?.['baseline-check'] !== 'completed' || record.baselineEvidence !== hash(file) || record.outputs?.['baseline-check']?.split(/\r?\n/)[0] !== `baseline evidence ${hash(file)}` || JSON.stringify(result.contract) !== JSON.stringify(contract)) return null;
-      if (!Array.isArray(result.checks) || result.checks.length !== Object.keys(config).length || result.checks.some((x, i) => x.name !== Object.keys(config)[i] || typeof x.log !== 'string' || !/^[a-f0-9]{16}\.log$/.test(x.log) || hash(path.join(runDir, 'groom-baseline', x.log)) !== x.sha256 || x.exitCode === null || x.timedOut || (requirePass && x.exitCode !== 0))) return null;
+      if (record.run !== candidate || record.workflow !== 'harness-groom' || record.artifacts !== runDir || record.nodes?.['baseline-check'] !== 'completed' || record.baselineEvidence !== hash(file) || record.outputs?.['baseline-check']?.split(/\r?\n/)[0] !== `baseline evidence ${hash(file)}` || JSON.stringify(result.contract) !== JSON.stringify(contract)) return null;
+      if (!Array.isArray(result.checks) || result.checks.length !== Object.keys(config).length || result.checks.some((x, i) => x.name !== Object.keys(config)[i] || typeof x.log !== 'string' || !/^[a-f0-9]{16}\.log$/.test(x.log) || hash(path.join(runDir, 'groom-baseline', x.log)) !== x.sha256 || x.exitCode !== 0 || x.timedOut)) return null;
       if (result.setup && (result.setup.exitCode !== 0 || hash(path.join(runDir, 'groom-baseline/setup.log')) !== result.setup.sha256)) return null;
       if (!!tiers?.baselineSetup !== !!result.setup) return null;
       return { result, runDir };
     } catch { return null; }
   };
-  let reused;
+  let reused = null;
   for (const candidate of fs.readdirSync(runs)) {
     if (candidate === path.basename(root)) continue;
-    const evidence = readEvidence(candidate, true);
+    const evidence = readEvidence(candidate);
     if (evidence) { reused = { ...evidence, candidate }; break; }
   }
+  // A tier contract includes a baseline setup the integration never ran, so that source is skipped under tiers.
+  const project = reused || tiers ? null : projectCheckout();
+  const integration = project ? integrationEvidence(project, contract, baseline) : null;
   let result;
   if (reused) {
-    result = { ...reused.result, reusedFrom: reused.candidate };
-    for (const entry of result.checks) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline', entry.log), path.join(dir, entry.log));
+    result = {
+      ...reused.result,
+      checks: reused.result.checks.map((x) => ({ ...x, origin: { source: 'groom', run: reused.candidate } })),
+      reusedFrom: reused.candidate, reusedSource: 'groom',
+    };
+    for (const entry of reused.result.checks) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline', entry.log), path.join(dir, entry.log));
     if (result.setup) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline/setup.log'), path.join(dir, 'setup.log'));
+  } else if (integration) {
+    result = {
+      contract,
+      checks: integration.checks.map(({ logFile, ...x }) => ({ ...x, origin: { source: 'integration', run: integration.run } })),
+      setup: null, reusedFrom: integration.run, reusedSource: 'integration',
+    };
+    for (const entry of integration.checks) fs.copyFileSync(entry.logFile, path.join(dir, entry.log));
   } else {
     result = { contract, checks: [], setup: null };
-    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-groom-baseline-'));
+    const temp = baselineTemp('hb-groom-baseline-', root);
     const worktree = path.join(temp, 'checkout');
     let added = false;
     const releaseStop = stoppable();
@@ -445,7 +537,7 @@ async function baselineEvidence(root, tiers, release, seconds, env) {
     if (saved.key === key && saved.complete && (!tiers.baselineSetup || (saved.setup?.exitCode === 0 && fs.existsSync(saved.setup.log))) && saved.checks.length === Object.keys(tiers.full).length && saved.checks.every((x) => fs.existsSync(x.log) && testResults(x.results))) return saved;
   } catch {}
   const record = { key, baseline, complete: false, checks: [], reason: 'baseline unavailable' };
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-baseline-'));
+  const temp = baselineTemp('hb-baseline-', root);
   const worktree = path.join(temp, 'checkout');
   let added = false;
   try {
@@ -753,10 +845,12 @@ function provenance(outDir, runId, workflow, task) {
   if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
   const originalTask = task;
   let snapshot;
-  const input = task.match(/\nRun input: ([A-Za-z0-9+/=]+)(?=\n\nClaim baseline: [^\n]+$|$)/);
+  // The line says in words what it carries ("none", or the number of notes before the encoded list); a run started by
+  // an older hb carries the encoded list alone.
+  const input = task.match(/\nRun input: (?:none|(?:\d+ notes?, encoded for the workflow steps: )?([A-Za-z0-9+/=]+))(?=\n\nClaim baseline: [^\n]+$|$)/);
   if (input && (workflow === 'harness-task' || workflow === 'harness-groom')) {
     try {
-      const notes = JSON.parse(Buffer.from(input[1], 'base64').toString('utf8'));
+      const notes = input[1] === undefined ? [] : JSON.parse(Buffer.from(input[1], 'base64').toString('utf8'));
       if (!Array.isArray(notes) || notes.some((note) => typeof note !== 'string')) throw new Error('invalid run input');
       fs.writeFileSync(path.join(outDir, 'run-input.json'), JSON.stringify(notes, null, 2));
       task = task.slice(0, input.index) + task.slice(input.index + input[0].length);

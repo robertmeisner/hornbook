@@ -9,10 +9,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
-import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
+import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
-import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt, versionContinues, versionSnapshot } from './lib/state.mjs';
+import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
+import { CLOSED, CLOSE_KINDS, STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, ended, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt, versionContinues, versionSnapshot } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
@@ -56,7 +57,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
     const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear'].includes(key)) { opts[key] = true; continue; }
+    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear', 'closed', 'all'].includes(key)) { opts[key] = true; continue; }
     const value = argv[++i];
     if (value === undefined) throw new Error(`${a} needs a value`);
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
@@ -493,6 +494,7 @@ function print(opts, data, text) {
 }
 
 const linkText = (d) => [
+  ...(d.closed ? [`closed as ${d.closed.kind}${d.closed.duplicateOf ? ` of ${d.closed.duplicateOf}` : ''} by ${d.closed.by} at ${d.closed.at}: ${d.closed.reason} (it was ${d.closed.from}; reopen: hb task reopen ${d.id} --channel "<words>" --as <po>)`] : []),
   ...(d.children.length ? [`parent of ${d.children.map((c) => `${c.id} ${c.stage}`).join(', ')}; its stage follows its children`] : []),
   ...(d.parent ? [`child of ${d.parent}`] : []),
 ].map((l) => `${l}\n`).join('');
@@ -535,6 +537,11 @@ function appendNote(raw, line) {
   return `${before}${before.endsWith('\n') ? '' : '\n'}${line}\n${text.slice(b)}`;
 }
 
+// The coordinator's goal-fit line in a task's Implementation Notes, as `goal-fit` writes it; a line typed by hand may
+// lack the date.
+const hasGoalFit = (t) => /^(?:- \d{4}-\d{2}-\d{2}: )?Goal fit \(coordinator\): /m.test(t.sections.notes ?? '');
+const goalFitHow = (id) => `hb task goal-fit ${id} yes|partly|no "<reason>" --as <coordinator>`;
+
 // Test seam, unset in every real run: HB_JEV_HOLD lists the points where a command stops ("lease", before it publishes its
 // lease; "ask", before it calls Jev). At each listed point it says so on stderr and blocks reading its stdin until a newline
 // or the end of stdin, so a test releases each call at a point it has seen. Nothing here waits on time.
@@ -559,10 +566,10 @@ function askJev(request, route = 'decide') {
   }
 }
 
-// Open tasks in ordinal order: not done, not paused and not superseded.
+// Open tasks in ordinal order: not done, not closed, not paused and not superseded.
 const openTasks = (model) => byOrdinal(model).filter((t) => {
   const d = model.derived(t.id);
-  return d.stage !== 'DONE' && !['PAUSED', 'SUPERSEDED'].includes(d.condition);
+  return !ended(d.stage) && !['PAUSED', 'SUPERSEDED'].includes(d.condition);
 });
 // --- optimisation log: the rules are in lib/optimisation.mjs; each write is one ledger commit that appends one line ---
 
@@ -728,7 +735,7 @@ function actionableTask(model, d) {
   const gate = d.gates.find((g) => !g.ok);
   const next_action = d.condition === 'PAUSED' ? `The PO, owner or delegated human must resume ${d.id} with hb task resume ${d.id} --channel "<channel>" --as <actor>; inspect hb task history --task ${d.id}.${d.children.length ? ` Follow the status of children ${d.children.map((c) => c.id).join(', ')}.` : ''}`
     : d.children.length ? `Follow the status of children ${d.children.map((c) => c.id).join(', ')} with hb task status <id> --json.`
-      : d.stage === 'DONE' ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.` : null;
+      : ended(d.stage) ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.` : null;
   const references = [...new Map(blockers.flatMap((b) => b.references).map((r) => [r.value, r])).values()];
   return { blockers, next_action, references };
 }
@@ -766,7 +773,7 @@ function briefDecisions(model, ordered) {
   const out = [];
   for (const t of ordered) {
     const d = model.derived(t.id);
-    if (d.stage === 'DONE') continue;
+    if (ended(d.stage)) continue;
     for (const q of openQuestions(t)) if (q.text.startsWith('material: owner:')) out.push({ task: t.id, kind: 'owner-question', text: q.text });
     if (d.stage === 'REFINING') {
       const gate = d.gates.find((g) => g.into === 'READY');
@@ -788,8 +795,10 @@ function receiptsInOrder(model) {
 // The full brief of the backlog: the JSON of acceptance point #1, its text and its short form.
 export function briefOf(model) {
   const ordered = byOrdinal(model);
+  // Closed tasks are counted on their own, so no stage's count holds them.
   const stages = Object.fromEntries(STATUSES.map((s) => [s, 0]));
-  for (const t of ordered) stages[model.derived(t.id).stage] += 1;
+  let closed = 0;
+  for (const t of ordered) { const { stage } = model.derived(t.id); if (stage === CLOSED) closed += 1; else stages[stage] += 1; }
   const claims = ordered.flatMap((t) => {
     const c = pathClaim(model, t.id);
     if (!c) return [];
@@ -810,7 +819,7 @@ export function briefOf(model) {
   const runs = rows.filter(({ r }) => r.run !== undefined)
     .map(({ task, r }) => ({ run: r.run, task: r.task ?? task, type: r.type, verdict: r.verdict ?? null, head: r.head ?? null }));
 
-  const stagesShown = Object.entries(stages).filter(([, n]) => n > 0).map(([s, n]) => `${s} ${n}`);
+  const stagesShown = [...Object.entries(stages).filter(([, n]) => n > 0).map(([s, n]) => `${s} ${n}`), ...(closed ? [`${CLOSED} ${closed}`] : [])];
   const planCount = new Set([...plan.claim, ...plan.parallel, ...plan.refine]).size;
   const planText = `claim ${ids(plan.claim)}; parallel ${ids(plan.parallel)}; refine ${ids(plan.refine)}`;
   const shortLine = (part, entries, count = entries.length) => `${part}: ${count}${count ? ` — ${entries.slice(0, 3).join('; ')}` : ''}`;
@@ -834,7 +843,7 @@ export function briefOf(model) {
     shortLine('claims', claims.map((c) => `${c.task} ${c.actor.id}${c.expired ? ' EXPIRED' : ''}`)),
     shortLine('delegations', delegations.map((d) => `${d.delegate} ${d.scope}`)),
   ].join('\n');
-  return { ledger: model.commit, now: model.now, stages, claims, next, plan, ...(mismatches.length && { mismatches }), decisions, delegations, runs, text, short };
+  return { ledger: model.commit, now: model.now, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), decisions, delegations, runs, text, short };
 }
 
 // --- commands ---
@@ -856,7 +865,7 @@ const RECORD_EXAMPLES = {
   'dependency-override': { dependency: 'DH-1', reason: 'why the override is needed' },
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen'];
 
 // --- refreshing a task branch after a release ---
 
@@ -913,6 +922,8 @@ const commands = {
     out('stdout', `${result.results.join('\n')}\n`);
   },
   init(opts) {
+    // Before the fetch, the write and the checkout: a refused init writes nothing anywhere.
+    assertCheckoutFree(call.project);
     const base = fetchLedger(call.project);
     // A dry run on an existing ledger goes through write(), which reports it unchanged and creates no checkout.
     if (!base || opts.dryRun) {
@@ -922,7 +933,7 @@ const commands = {
       write(opts, actor, (model) => (model.commit ? null : {
         message: 'Create the backlog',
         changes: [
-          ['config.yml', `${stringifyYaml({ task_prefix: prefix })}\nstatuses: [${STATUSES.join(', ')}]\ndefault_status: IDEA\nremote_operations: false\ncheck_active_branches: false\n`],
+          ['config.yml', `${stringifyYaml({ task_prefix: prefix })}\nstatuses: [${[...STATUSES, CLOSED].join(', ')}]\ndefault_status: IDEA\nremote_operations: false\ncheck_active_branches: false\n`],
           ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 20000, integration: 'main' }, null, 2)}\n`],
           ['tasks/.keep', ''],
         ],
@@ -992,6 +1003,107 @@ const commands = {
     print(opts, { id: res.result, ledger: res.commit }, `created ${res.result}`);
   },
 
+  // A settled groom run's last-round split drafts become child tasks in one ledger write.
+  split(opts) {
+    const id = opts._[0];
+    const run = typeof opts.run === 'string' ? opts.run : '';
+    if (!id || !run) throw new Error('usage: split <parent> --run <exact run id> --as <po-or-coordinator> [--dry-run]');
+    const actor = makeActor(opts, call.env);
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      // The same authority as hb task ready and hb task paths: the parent's PO, coordinator or a recorded delegate.
+      const roles = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
+      if (actor.id !== t.meta.coordinator && !delegated(roles, 'coordinator', actor, t) && actor.id !== t.meta.po && !delegated(roles, 'po', actor, t)) {
+        throw refuse(`${actor.id} may not split ${id}; only the PO (${t.meta.po || 'unset'}), the coordinator (${t.meta.coordinator || 'unset'}) or a delegate they recorded may`);
+      }
+      const kids = model.children.get(id);
+      if (kids) throw refuse(`${id} already has children (${kids.join(', ')}); its drafts were turned into tasks already`);
+      // The run must be the exact harness-groom run .harness/runs.jsonl recorded, with its artifacts and no problems.
+      let line = null;
+      try {
+        const lines = fs.readFileSync(path.join(call.project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+        line = lines.filter((r) => r.run === run && r.workflow === 'harness-groom' && r.artifacts).at(-1);
+      } catch { /* reported below */ }
+      if (!line) throw refuse(`cannot find harness-groom run ${run} in .harness/runs.jsonl; nothing written`);
+      const artifacts = line.artifacts;
+      let record;
+      try { record = JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json'), 'utf8')); } catch (e) { throw refuse(`cannot read the artifacts of run ${run}: ${e.message}; nothing written`); }
+      if (record.run !== run || record.workflow !== 'harness-groom') throw refuse(`run ${run} is not a harness-groom run; nothing written`);
+      if (record.status !== 'completed' || record.verdict !== 'passed') throw refuse(`run ${run} is ${record.status} with verdict ${record.verdict}; only a completed, passed run can create children`);
+      if ((record.problems ?? []).length) throw refuse(`run ${run} recorded problems: ${record.problems.join('; ')}; nothing written`);
+      let taskRecord;
+      try { taskRecord = JSON.parse(fs.readFileSync(path.join(artifacts, 'task.json'), 'utf8')); } catch { throw refuse(`run ${run} has no readable task.json; nothing written`); }
+      if (taskRecord.id !== id) throw refuse(`run ${run} groomed ${taskRecord.id ?? 'no task'}, not ${id}; nothing written`);
+      // Only the last saved round's drafts count: a later round holds drafts only if its drafter wrote them again.
+      const roundsDir = path.join(artifacts, 'rounds');
+      const rounds = fs.existsSync(roundsDir)
+        ? fs.readdirSync(roundsDir).filter((n) => /^[1-9]\d*$/.test(n) && fs.existsSync(path.join(roundsDir, n, 'round.json'))).map(Number).sort((a, b) => a - b)
+        : [];
+      if (!rounds.length) throw refuse(`run ${run} has no saved round; nothing written`);
+      const n = rounds.at(-1);
+      const dir = path.join(roundsDir, String(n));
+      let round;
+      try { round = JSON.parse(fs.readFileSync(path.join(dir, 'round.json'), 'utf8')); } catch { throw refuse(`round ${n} has no readable round.json; nothing written`); }
+      if (round.n !== n || !/^[0-9a-f]{64}$/.test(round.version ?? '')) throw refuse(`round ${n}'s round.json is not the gate's record; nothing written`);
+      const splitDir = path.join(dir, 'split');
+      const names = draftNames(splitDir);
+      if (!names.length) throw refuse(`run ${run}'s last round (${n}) holds no split drafts; nothing written`);
+      for (const [i, name] of names.entries()) {
+        if (name !== `${i + 1}.md` || !fs.statSync(path.join(splitDir, name)).isFile()) {
+          throw refuse(`round ${n} holds split/${name}; drafts are files named 1.md, 2.md, ... without gaps; nothing written`);
+        }
+      }
+      // The evidence the host recorded must still describe these bytes: the proposal, the split and both grills.
+      const evidence = roundEvidence(record, n);
+      if (!evidence.version || !evidence.proposal || evidence.count === null || !evidence.split) {
+        throw refuse(`run-record.json holds no proposal and split evidence for round ${n}; nothing written`);
+      }
+      if (evidence.version !== round.version) {
+        throw refuse(`run-record.json records round ${n} at version ${evidence.version.slice(0, 12)}, but round.json says ${round.version.slice(0, 12)}; nothing written`);
+      }
+      let proposal;
+      try { proposal = fs.readFileSync(path.join(dir, 'proposal.md')); } catch { throw refuse(`round ${n} has no readable proposal.md; nothing written`); }
+      if (hash32(proposal) !== evidence.proposal) throw refuse(`round ${n}'s proposal changed since the run recorded it; nothing written`);
+      if (evidence.count !== names.length || evidence.split !== splitHash(splitDir, names)) {
+        throw refuse(`round ${n}'s split drafts changed since the run recorded them; nothing written`);
+      }
+      const grills = {};
+      for (const reviewer of GRILLS) {
+        let raw, saved;
+        try { raw = fs.readFileSync(path.join(dir, `${reviewer}.json`)); saved = JSON.parse(raw); } catch { throw refuse(`round ${n} has no readable ${reviewer}.json; nothing written`); }
+        if (evidence.grills[reviewer] !== hash32(raw)) throw refuse(`round ${n}'s ${reviewer} evidence changed since the run recorded it; nothing written`);
+        if (!Array.isArray(saved.findings)) throw refuse(`round ${n}'s ${reviewer}.json holds no findings list; nothing written`);
+        grills[reviewer] = saved.findings;
+      }
+      // The run is recorded with hb run --check only when the parent already holds the last round's proposal.
+      if (t.version !== round.version) {
+        throw refuse(`${id} is at version ${t.version.slice(0, 12)}, but run ${run}'s last round settled at ${round.version.slice(0, 12)}; record the run with hb run --check and do not change the task before splitting; nothing written`);
+      }
+      // The real ids and ordinals come from the fresh ledger inside the write, so a retry never reuses either.
+      const drafts = names.map((name, i) => {
+        const raw = fs.readFileSync(path.join(splitDir, name), 'utf8');
+        let parsed;
+        try { parsed = parseTask(raw); } catch (e) { throw refuse(`round ${n}'s split/${name} is not a task file: ${e.message}; nothing written`); }
+        if (parsed.meta.id !== `${id}.${i + 1}`) throw refuse(`round ${n}'s split/${name} has id ${parsed.meta.id ?? 'none'}, expected ${id}.${i + 1}; nothing written`);
+        return raw;
+      });
+      const prefix = model.config.task_prefix ?? 'TASK';
+      const numbers = [...model.tasks.keys()].map((key) => Number(key.split('-').pop())).filter(Number.isFinite);
+      const first = Math.max(0, ...numbers) + 1;
+      const ordinals = [...model.tasks.values()].map((x) => x.meta.ordinal).filter(Number.isFinite);
+      const firstOrdinal = Math.max(0, ...ordinals) + 1;
+      const ids = names.map((_, i) => `${prefix}-${first + i}`);
+      const children = drafts.map((raw, i) => ({ id: ids[i], ...childTask(raw, { id: ids[i], parent: id, ordinal: firstOrdinal + i, ids }) }));
+      const changes = [[t.file, rewritePlaceholders(t.raw, id, ids)]];
+      for (const child of children) {
+        changes.push([`tasks/${child.file}`, child.text]);
+        for (const r of childReceipts(record, n, child.version, grills)) changes.push(newReceipt(r.type, child.id, r.fields, r.actor, r.role));
+      }
+      return { message: `Split ${id} from run ${run.slice(0, 8)} into ${ids.join(', ')}`, result: ids, changes };
+    });
+    print(opts, { id, run, children: res.result, ledger: res.commit }, `created ${res.result.join(', ')} as children of ${id}; each is REFINING with the run's draft and both grills; the PO decides READY`);
+  },
+
   // An improvement idea filed by the retrospective, at most one open per cause or title.
   improvement(opts) {
     // The evidence policy applies to every improvement: no secret, absolute path or e-mail address reaches the ledger or Jev.
@@ -1004,8 +1116,9 @@ const commands = {
     const description = text.split('\n').includes(line) ? text : `${text}\n\n${line}`;
     const runs = String(opts.run ?? '').split(',').filter(Boolean);
     const reply = (data) => print(opts, data, data.filed ? `filed ${data.task}` : `not filed (${data.reason}${data.task ? ` ${data.task}` : ''})`);
-    // The check is exact and covers every open task; only Jev's choice is limited to the first 40.
-    const duplicate = (model) => openTasks(model).find((t) => [].concat(t.meta.labels ?? []).includes('improvement')
+    // The check is exact and covers every open task, and every task the PO closed as declined, duplicate or not-a-fit,
+    // so that idea is not filed again; one closed as obsolete may come back. Jev's choice is limited to the first 40 open tasks.
+    const duplicate = (model) => [...openTasks(model), ...byOrdinal(model).filter((t) => model.derived(t.id).closed && model.derived(t.id).closed.kind !== 'obsolete')].find((t) => [].concat(t.meta.labels ?? []).includes('improvement')
       && (t.sections.description.split('\n').includes(line) || t.meta.title === title));
     const model = load(opts);
     const dup = duplicate(model);
@@ -1065,6 +1178,25 @@ const commands = {
       return { message: `Lesson for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: ${text}`)]] };
     });
     print(opts, { id, version: res.result, ledger: res.commit }, `noted on ${id}`);
+  },
+
+  // Whether a task fits the project's goals, by its coordinator: one dated line in its Implementation Notes, written
+  // the way a lesson is, so the version, the grill and the approval stay.
+  'goal-fit'(opts) {
+    const [id, verdict, ...words] = opts._;
+    const reason = scrub(words.join(' ')).replace(/\s+/g, ' ').trim();
+    if (!id || !['yes', 'partly', 'no'].includes(verdict) || !reason) throw new Error('usage: goal-fit <id> yes|partly|no "<reason>" --as <coordinator>');
+    const actor = makeActor(opts, call.env);
+    const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      if (model.derived(id).stage === 'DONE') throw refuse(`${id} is DONE; a goal-fit line is for a task not yet delivered`);
+      // A task that names no coordinator yet, such as a new idea, takes the line from any writer.
+      const valid = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
+      if (t.meta.coordinator && actor.id !== t.meta.coordinator && !delegated(valid, 'coordinator', actor, t)) throw refuse(`${actor.id} may not assess ${id}; only its coordinator (${t.meta.coordinator}) or a delegate recorded for that role may`);
+      return { message: `Goal fit for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: Goal fit (coordinator): ${verdict}, ${reason}`)]] };
+    });
+    print(opts, { id, verdict, version: res.result, ledger: res.commit }, `goal fit noted on ${id}`);
   },
 
   save(opts) {
@@ -1547,7 +1679,7 @@ const commands = {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
     if (!opts.channel) throw new Error('ready needs --channel with the PO\'s words and where they were said');
-    let sizeWarning;
+    let sizeWarning, goalFitMissing;
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
       // A refused decision writes nothing. The order: a parent, the actor, a paused task, then the run-text budget.
@@ -1559,12 +1691,16 @@ const commands = {
           ? `${actor.id} may not decide ${id}; only the PO (${t.meta.po}) or a delegate it recorded may`
           : `${actor.id} may not decide ${id}; the PO field is empty, so set po in the task file and run hb task save ${id}`);
       }
+      if (model.derived(id).stage === CLOSED) throw refuse(`${id} is closed; a PO decision counts only after hb task reopen ${id} --channel "<words>" --as <po>`);
       if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused; a PO decision counts only after the task is resumed`);
       const { chars, budget, over, largest } = sizeOf(t, model.hb);
       if (over && !opts.decline) throw refuse(`${id} run text is ${chars} characters, over the budget of ${budget}; largest sections: ${largest.map((s) => `${s.section} ${s.chars}`).join(', ')}; tighten it or split it`);
       const finding = taskCheckFinding(t, model.hb);
       if (!opts.decline && finding.message && finding.enforcement === 'refuse') throw refuse(`${id} ${finding.message}`);
       if (!opts.decline) sizeWarning = finding.message;
+      // An approval without the coordinator's goal-fit line is warned about, or refused when hb.json says goalFit "required".
+      goalFitMissing = !opts.decline && !hasGoalFit(t);
+      if (goalFitMissing && model.hb.goalFit === 'required') throw refuse(`${id} has no goal-fit line; its coordinator records one with: ${goalFitHow(id)}`);
       // An approval must leave the task READY; the check reads the gate on the model the write would produce.
       const check = opts.decline ? undefined : (after) => {
         const gate = after.derived(id).gates.find((g) => g.into === 'READY');
@@ -1573,6 +1709,7 @@ const commands = {
       return { message: `PO decision on ${id}`, check, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel: opts.channel }, actor, 'po')] };
     });
     if (sizeWarning) out('stderr', `warning: ${id} ${sizeWarning}\n`);
+    if (goalFitMissing) out('stderr', `warning: ${id} has no goal-fit line; its coordinator records one with: ${goalFitHow(id)}\n`);
     commands.status({ ...opts, _: [id], noFetch: true, ledgerCommit: res.commit });
   },
 
@@ -1637,14 +1774,15 @@ const commands = {
     // fastLane alone may also be set by the project's coordinator (owner decision 2026-11-11); the check is in the write below.
     if (!person && key !== 'fastLane') throw new Error('only a person may change backlog settings');
     let value;
-    if (key === 'integration' && !raw.startsWith('"')) value = raw;
+    if (['integration', 'goalFit'].includes(key) && !raw.startsWith('"')) value = raw;
     else try { value = JSON.parse(raw); } catch { throw new Error(`${key} needs a JSON value, not ${raw}`); }
     if (key === 'integration' && (typeof value !== 'string' || !value || value.startsWith('-') || !git(call.project, ['check-ref-format', '--branch', value], { allowFail: true }).ok || !git(call.project, ['check-ref-format', `refs/heads/${value}`], { allowFail: true }).ok)) throw new Error('integration needs a valid nonempty Git branch name');
+    if (key === 'goalFit' && !['warn', 'required'].includes(value)) throw new Error('goalFit must be warn or required');
     const sub = key.split('.')[1];
     const res = write(opts, actor, (model) => {
-      if (key === 'integration') {
-        if (model.hb.integration === value) return null;
-        return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, integration: value }, null, 2)}\n`]] };
+      if (key === 'integration' || key === 'goalFit') {
+        if (model.hb[key] === value) return null;
+        return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, [key]: value }, null, 2)}\n`]] };
       }
       if (key === 'fastLane') {
         // The coordinator is an agent to whom a person has delegated a role for the whole ledger (scope "*").
@@ -1784,6 +1922,43 @@ const commands = {
     return reply('pushed', { release: { from: branchRelease, to: active }, from: head, to }, `${id} refreshed: merged origin/${integration} into ${branch} (${branchRelease} -> ${active}) and pushed ${head.slice(0, 12)} -> ${to.slice(0, 12)} without force.`);
   },
 
+  // The PO closes one task or several for good, with one kind and one reason, in one ledger write: the tasks leave
+  // list, next and the brief's open counts, and their files and receipts stay. Only a task before implementation with
+  // no claim is closed; work in progress is released or finished first.
+  close(opts) {
+    const ids = [...new Set(opts._)];
+    const actor = makeActor(opts, call.env);
+    if (!ids.length || !CLOSE_KINDS.includes(opts.kind) || !String(opts.reason ?? '').trim()) throw new Error(`usage: close <id>... --kind ${CLOSE_KINDS.join('|')} --reason "<one sentence>" [--of <id>] --as <po>`);
+    if ((opts.kind === 'duplicate') !== (opts.of !== undefined)) throw new Error('--of <id> names the task a duplicate repeats; it goes with --kind duplicate and with no other kind');
+    const res = write(opts, actor, (model, files) => {
+      if (opts.of !== undefined) { task(model, opts.of); if (ids.includes(opts.of)) throw refuse(`${opts.of} cannot be closed as a duplicate of itself`); }
+      for (const id of ids) {
+        const d = poDecides(model, id, actor, 'close');
+        if (d.stage === CLOSED) throw refuse(`${id} is already closed (${d.closed.kind})`);
+        if (d.claim || STAGE[d.stage] >= STAGE.IMPLEMENTING) throw refuse(`${id} is ${d.stage}${d.claim ? `, claimed by ${d.claim.actor.id}` : ''}; only a task before implementation with no claim is closed: release its claim or finish it first`);
+      }
+      const fields = { kind: opts.kind, reason: String(opts.reason).trim(), ...(opts.of !== undefined && { duplicateOf: opts.of }) };
+      // An older ledger's board settings do not list the status yet; they get it with the first close.
+      const config = files.get('config.yml') ?? '';
+      const board = /^statuses: \[.*\]$/m.test(config) && !/^statuses: \[.*\bCLOSED\b.*\]$/m.test(config) ? [['config.yml', config.replace(/^statuses: \[(.*)\]$/m, `statuses: [$1, ${CLOSED}]`)]] : [];
+      return { message: `PO closes ${ids.join(', ')} (${opts.kind})`, changes: [...ids.map((id) => newReceipt('close', id, fields, actor, 'po')), ...board] };
+    });
+    print(opts, { ids, kind: opts.kind, ledger: res.commit }, `closed ${ids.join(', ')} as ${opts.kind}`);
+  },
+
+  // The PO reopens closed tasks: each returns to the stage it had.
+  reopen(opts) {
+    const ids = [...new Set(opts._)];
+    const actor = makeActor(opts, call.env);
+    if (!ids.length || !String(opts.channel ?? '').trim()) throw new Error('usage: reopen <id>... --channel "<the PO\'s words and where they were said>" --as <po>');
+    const res = write(opts, actor, (model) => {
+      for (const id of ids) if (poDecides(model, id, actor, 'reopen').stage !== CLOSED) throw refuse(`${id} is not closed`);
+      return { message: `PO reopens ${ids.join(', ')}`, changes: ids.map((id) => newReceipt('reopen', id, { channel: opts.channel }, actor, 'po')) };
+    });
+    const stages = ids.map((id) => `${id} ${res.after?.derived(id).stage ?? ''}`.trim());
+    print(opts, { ids, ledger: res.commit }, `reopened ${stages.join(', ')}`);
+  },
+
   pause(opts) { control(opts, 'checkpoint', { condition: 'PAUSED', reason: opts.reason }); },
   resume(opts) { control(opts, 'resume', { channel: opts.channel }); },
 
@@ -1846,7 +2021,7 @@ const commands = {
   reject(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
-    if (!STAGE[opts.to]) throw new Error(`--to must be one of ${STATUSES.slice(1).join(', ')}`);
+    if (!STATUSES.slice(1).includes(opts.to)) throw new Error(`--to must be one of ${STATUSES.slice(1).join(', ')}`);
     write(opts, actor, () => ({ message: `Owner rejects ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'reject', returnTo: opts.to, reason: opts.reason, channel: opts.channel }, actor, 'owner')] }));
     commands.status({ ...opts, _: [id], noFetch: true });
   },
@@ -1860,14 +2035,16 @@ const commands = {
     const row = (t, depth) => {
       const d = model.derived(t.id);
       return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null,
-        parent: d.parent, children: d.children.map((c) => c.id), depth, done: d.children.filter((c) => c.stage === 'DONE').length };
+        parent: d.parent, children: d.children.map((c) => c.id), goalFit: hasGoalFit(t), depth, done: d.children.filter((c) => c.stage === 'DONE').length };
     };
     // Without --status: top-level tasks by ordinal, each parent followed by its children. With it: leaf tasks only, flat.
     const tree = (t, depth) => [row(t, depth), ...(model.children.get(t.id) ?? []).flatMap((c) => tree(model.tasks.get(c), depth + 1))];
-    const rows = opts.status ? byOrdinal(model).map((t) => row(t, 0)).filter((r) => !r.children.length && r.stage === opts.status)
-      : byOrdinal(model).filter((t) => !model.parents.has(t.id)).flatMap((t) => tree(t, 0));
+    // Closed tasks leave the list: --closed lists only them, --all lists every task, and --status CLOSED names them too.
+    const shown = (r) => (opts.all || opts.status === CLOSED ? true : opts.closed ? r.stage === CLOSED : r.stage !== CLOSED);
+    const rows = (opts.status ? byOrdinal(model).map((t) => row(t, 0)).filter((r) => !r.children.length && r.stage === opts.status)
+      : byOrdinal(model).filter((t) => !model.parents.has(t.id)).flatMap((t) => tree(t, 0))).filter(shown);
     const line = (r) => `${'  '.repeat(r.depth)}${r.id.padEnd(8)} ${r.stage.padEnd(12)} ${r.claimant ?? ''} ${r.title}${r.children.length ? ` (parent, ${r.done}/${r.children.length} children DONE)` : ''}`;
-    print(opts, { ledger: model.commit, mismatches: byOrdinal(model).filter((t) => { const d = model.derived(t.id); return d.stage !== 'DONE' && d.condition !== 'SUPERSEDED'; }).flatMap((t) => branchMismatches(model, t)), tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
+    print(opts, { ledger: model.commit, mismatches: byOrdinal(model).filter((t) => { const d = model.derived(t.id); return !ended(d.stage) && d.condition !== 'SUPERSEDED'; }).flatMap((t) => branchMismatches(model, t)), tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
   },
 
   // Read only: the estimate of each finished task and what its last verified range delivered, with its rounds.
@@ -2135,7 +2312,8 @@ const commands = {
     // Checked once, so an invalid budget or parallel setting fails even a ledger with no tasks.
     runBudget(hb);
     parallelSettings(hb);
-    const ids = opts._.length ? opts._ : [...model.tasks.keys()].sort();
+    // A closed task is groomed only when it is named.
+    const ids = opts._.length ? opts._ : [...model.tasks.keys()].sort().filter((id) => model.derived(id).stage !== CLOSED);
     const findings = [];
     for (const id of ids) {
       const t = task(model, id);
@@ -2212,7 +2390,7 @@ const commands = {
       const changes = [];
       parts.forEach(([, id, title, body], i) => {
         const legacyStage = stages[id];
-        if (!legacyStage || STAGE[legacyStage] === undefined) throw new Error(`--stage ${id}=<status> is required`);
+        if (!STATUSES.includes(legacyStage)) throw new Error(`--stage ${id}=<status> is required`);
         const outcome = body.match(/\*\*Outcome:\*\* (.+)/)?.[1] ?? title;
         const meta = { id, title, status: legacyStage, created_date: opts.date ?? new Date().toISOString().slice(0, 10), labels: ['migrated'], dependencies: [], ordinal: i + 1,
           po: opts.po ?? '', owner: opts.owner ?? opts.po ?? '', coordinator: opts.coordinator ?? '', implementer: claims[id]?.implementer ?? '', baseline: '', integration: opts.integration ?? 'main', environment: '', paths: [], permissions: '' };
@@ -2308,6 +2486,19 @@ function migrateManifest(opts) {
   print(opts, { ledger: res.commit, tasks: [...ids.keys()] }, `migrated ${ids.size} task(s)`);
 }
 
+// The derived task, for a close or a reopen: refused for a parent and for anyone but the task's PO or a delegate.
+function poDecides(model, id, actor, verb) {
+  const t = task(model, id);
+  const kids = model.children.get(id);
+  if (kids) throw refuse(`${id} is a parent task; ${verb} its children instead: ${kids.join(', ')}`);
+  if (actor.id !== t.meta.po && !delegated([...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid], 'po', actor, t)) {
+    throw refuse(t.meta.po
+      ? `${actor.id} may not ${verb} ${id}; only the PO (${t.meta.po}) or a delegate it recorded may`
+      : `${actor.id} may not ${verb} ${id}; the PO field is empty, so set po in the task file and run hb task save ${id}`);
+  }
+  return model.derived(id);
+}
+
 function control(opts, type, fields, receiptTask) {
   const id = receiptTask ?? opts._[0];
   const actor = makeActor(opts, call.env);
@@ -2315,7 +2506,7 @@ function control(opts, type, fields, receiptTask) {
   print(opts, { id, type }, `recorded ${type} for ${id}`);
 }
 
-const SETTINGS = ['parallel.max', 'parallel.exclusive', 'integration', 'fastLane'];
+const SETTINGS = ['parallel.max', 'parallel.exclusive', 'integration', 'fastLane', 'goalFit'];
 
 // One stderr note per other task a successful claim shares exact files with.
 function sharedNotes(id, shared) {
@@ -2430,9 +2621,13 @@ const HELP = `usage: task.mjs <command> [args]
   new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?}
   new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
                                        add a task, its roles set by flags or project defaults; commit your edit of backlog/tasks/<file>
+  split <parent> --run RUN --as <po-or-coordinator>
+                                       create the child tasks of a settled groom run's last-round split drafts in one write
   role-default <role> <value> | <role> --clear  set or clear a default as a human
   lesson <text> [--task ID] [--source-task ID] add a dated line to a task's Implementation Notes (version and stage stay),
                                        or, without --task, create an IDEA labelled improvement
+  goal-fit <id> yes|partly|no "<reason>"  the coordinator's dated goal-fit line in the task's Implementation Notes
+                                       (version and stage stay); ready warns about a task without one
   improvement --title T --body FILE --cause C [--run IDS] [--source-task ID] [--judge]
                                        file an improvement IDEA unless one with that cause or title is open
   list | show <id> | status <id>       read; add --json for deterministic output, --now <iso>, --ref <ref>
@@ -2461,6 +2656,11 @@ const HELP = `usage: task.mjs <command> [args]
   confirm-recheck <id> --run R --subject task|code --target V|SHA --proposal F --digest D --artifacts DIR
                                        record a confirmed harness-recheck proposal (coordinator)
   ready <id> --channel "<PO words>" [--decline]
+  close <id>... --kind declined|duplicate|obsolete|not-a-fit --reason "<one sentence>" [--of <id>]
+                                       the PO closes tasks for good, in one write: stage CLOSED, out of list, next and
+                                       the brief's open counts; --of names the task a duplicate repeats
+  reopen <id>... --channel "<PO words>"  the PO reopens closed tasks, each back at the stage it had
+  list [--closed | --all]              closed tasks are left out; --closed lists only them, --all every task
   claim <id> | next | heartbeat <id> | release <id> --reason R
   refresh <id> [--no-push]             merge origin's task integration target into a stale task branch after a release;
                                        only the claimant, coordinator or PO pushes it, without force; --no-push keeps the merge
@@ -2471,6 +2671,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        inspect the reviewed diff, then attest its eligible contents and exact digest
   set parallel.max|parallel.exclusive|integration|fastLane <value>
                                        backlog-wide settings including integration in the ledger's hb.json (a person only)
+  set goalFit warn|required            whether ready warns about or refuses a task without a goal-fit line (a person only)
   accept <id> --channel C [--expect-version V --expect-verify FILE|SHA [--expect-integrated SHA]]
     --expect-verify takes the current receipt path or its full integrated commit; use the path if the commit is ambiguous.
                                        accept; the bound form refuses if the task, verify or integrated result moved
@@ -2479,7 +2680,7 @@ const HELP = `usage: task.mjs <command> [args]
   interpret <id> --run R --question Q --criterion N --answer A --widen-scope no --as <po>
   pause <id> --reason R | resume <id> --channel C | scope-change <id> --reason R [--regrill]
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R
-  migrate <file.md> --stage ID=STATUS ... [--claim ID=actor,branch,baseline] --po A --coordinator A
+  migrate <file.md> --stage ID=STATUS ... [--claim ID=actor,branch,baseline] --po A --coordinator A [--owner A] [--integration B]
   migrate --manifest <file.json>
 Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.
   optimise add | confirm <id> | archive <id> | list

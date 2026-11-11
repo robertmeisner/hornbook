@@ -105,7 +105,7 @@ test('built harness-groom and harness-task pass each gate call its round number,
   const read = (w) => fs.readFileSync(path.join(built.dir, `archon/harness/${w}/${w}.yaml`), 'utf8');
   const groom = read('harness-groom');
   const task = read('harness-task');
-  const node = (yaml, id) => yaml.match(new RegExp(`^  - id: ${id}\\n[^]*?(?=^  - id: |^  # )`, 'm'))?.[0] ?? '';
+  const node = (yaml, id) => yaml.match(new RegExp(`^  - id: ${id}(?: #.*)?\\n[^]*?(?=^  - id: |^  # )`, 'm'))?.[0] ?? '';
   for (const r of [1, 2, 3]) {
     assert.match(node(groom, `check-proposal-r${r}`), new RegExp(`gate\\.mjs proposal "\\$ARTIFACTS_DIR" ${r} 2>"\\$ARTIFACTS_DIR/proposal-refusal.txt"`));
     assert.match(node(groom, `save-grills-r${r}`), new RegExp(`save-grill "\\$ARTIFACTS_DIR" grill-structure ${r}\\n[^]*save-grill "\\$ARTIFACTS_DIR" grill-risk ${r}\\n`));
@@ -249,7 +249,7 @@ ${deps}    hb_rounds:
     trigger_rule: all_done
     bash: echo done
 `;
-  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
+  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}(?: #.*)?\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
   const several = expandRounds(loop('    depends_on: [a, b]\n'), 'w.yaml');
   for (const root of ['left', 'right']) {
     assert.equal(deps(several, `${root}-r1`), 'a, b');
@@ -305,7 +305,7 @@ nodes:
 
 test('hb_rounds: the real task and groom workflows chain later rounds to the loop dependency', () => {
   const expand = (w) => expandRounds(fs.readFileSync(path.join(components('workflows'), w, `${w}.yaml`), 'utf8').replace(/\r\n/g, '\n'), `${w}.yaml`);
-  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
+  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}(?: #.*)?\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
   const task = expand('harness-task');
   assert.equal(deps(task, 'review-head-r1'), 'verify');
   assert.equal(deps(task, 'review-head-r2'), 'review-cycle-check-r1, fix-check-r1, verify');

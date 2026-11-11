@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskVersion } from './lib/format.mjs';
+import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
@@ -175,7 +175,7 @@ function checkOwnershipPath(project, value) {
 
 const sizeLine = (t) => `${t.id.padEnd(8)} ${t.class} ${t.chars} characters, ${t.criteria} criteria, ${t.steps} plan steps, ${t.paths} paths; `
   + `delivered ${t.files ?? 'unknown'} files, code ${t.lines.code ?? 'unknown'}, tests ${t.lines.tests ?? 'unknown'}, docs ${t.lines.docs ?? 'unknown'}; `
-  + `groom rounds ${t.groomRounds}, review rounds ${t.reviewRounds ?? 'unknown'}`;
+  + `groom rounds ${t.groomRounds}, review rounds ${t.reviewRounds ?? 'unknown'}` + (t.finding ? `; ${t.finding}` : '');
 
 const task = (model, id) => {
   const t = model.tasks.get(id);
@@ -1397,6 +1397,7 @@ const commands = {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
     if (!opts.channel) throw new Error('ready needs --channel with the PO\'s words and where they were said');
+    let sizeWarning;
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
       // A refused decision writes nothing. The order: a parent, the actor, a paused task, then the run-text budget.
@@ -1411,6 +1412,9 @@ const commands = {
       if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused; a PO decision counts only after the task is resumed`);
       const { chars, budget, over, largest } = sizeOf(t, model.hb);
       if (over && !opts.decline) throw refuse(`${id} run text is ${chars} characters, over the budget of ${budget}; largest sections: ${largest.map((s) => `${s.section} ${s.chars}`).join(', ')}; tighten it or split it`);
+      const finding = taskCheckFinding(t, model.hb);
+      if (!opts.decline && finding.message && finding.enforcement === 'refuse') throw refuse(`${id} ${finding.message}`);
+      if (!opts.decline) sizeWarning = finding.message;
       // An approval must leave the task READY; the check reads the gate on the model the write would produce.
       const check = opts.decline ? undefined : (after) => {
         const gate = after.derived(id).gates.find((g) => g.into === 'READY');
@@ -1418,6 +1422,7 @@ const commands = {
       };
       return { message: `PO decision on ${id}`, check, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel: opts.channel }, actor, 'po')] };
     });
+    if (sizeWarning) out('stderr', `warning: ${id} ${sizeWarning}\n`);
     commands.status({ ...opts, _: [id], noFetch: true, ledgerCommit: res.commit });
   },
 
@@ -1720,12 +1725,13 @@ const commands = {
     runBudget(model.hb);
     const tasks = [...model.tasks.keys()].filter((id) => model.derived(id).stage === 'DONE').sort(idOrder).map((id) => {
       const { chars, criteria, steps, paths, class: cls } = sizeOf(model.tasks.get(id), model.hb);
+      const finding = taskCheckFinding(model.tasks.get(id), model.hb);
       const { valid } = countedReceipts(model, id);
       const verify = valid.filter((r) => r.type === 'verify').at(-1);
       const diff = verify ? delivered(call.project, verify.range.base, verify.range.head) : null;
       const runs = [...new Map(valid.filter((r) => r.type === 'run').map((r) => [r.run, r])).values()].filter((r) => r.tokens);
       const reviews = runs.flatMap((r) => r.tokens.nodes ?? []).filter((n) => /^review-r\d+$/.test(n.node) && n.state === 'completed').length;
-      return { id, chars, class: cls, criteria, steps, paths, files: diff?.files ?? null, lines: diff?.lines ?? { code: null, tests: null, docs: null },
+      return { id, chars, class: cls, criteria, checks: finding.checks, finding: finding.message, steps, paths, files: diff?.files ?? null, lines: diff?.lines ?? { code: null, tests: null, docs: null },
         groomRounds: valid.filter((r) => r.type === 'draft' && r.actor?.kind === 'workflow-node').length, reviewRounds: runs.length ? reviews : null };
     });
     print(opts, { ledger: model.commit, tasks }, () => tasks.map(sizeLine).join('\n') || 'no finished tasks');

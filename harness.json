@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.105",
+  "version": "0.12.106",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -9,9 +9,9 @@
     "fileSeconds": 180
   },
   "archon": {
-    "provider": "claude",
-    "model": "deepseek-flash",
-    "effort": "max"
+    "provider": "codex",
+    "model": "gpt-6.1-terra",
+    "effort": "high"
   },
   "components": {
     "ds": {
@@ -23,7 +23,7 @@
     "file_to": "project",
     "suggestions": "keep"
   },
-  "modelSet": "deepseek-only",
+  "modelSet": null,
   "jev": true,
   "limits": {
     "dayTokens": 4000000000,

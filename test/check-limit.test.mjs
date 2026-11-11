@@ -94,13 +94,18 @@ function heavyEnv(home, run, extra = {}) {
 
 const withNode = (name) => `"${process.execPath}" "${name}"`;
 
-function timingScript(repo, file, ms) {
+// With `until`, the script ends as soon as that file exists, and after `ms` at the latest: a check that must still be
+// running when another one starts cannot rely on a fixed duration on a loaded machine.
+function timingScript(repo, file, ms, until = null) {
   const name = `timing-${path.basename(file)}.mjs`;
   fs.writeFileSync(path.join(repo, name), [
     `import fs from 'node:fs';`,
     `const file = ${JSON.stringify(file)};`,
     `fs.appendFileSync(file, 'start ' + Date.now() + '\\n');`,
-    `await new Promise((resolve) => setTimeout(resolve, ${ms}));`,
+    `const until = ${JSON.stringify(until)};`,
+    `const deadline = Date.now() + ${ms};`,
+    `if (until) { while (!fs.existsSync(until) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25)); }`,
+    `else await new Promise((resolve) => setTimeout(resolve, ${ms}));`,
     `fs.appendFileSync(file, 'end ' + Date.now() + '\\n');`,
   ].join('\n'));
   return withNode(name);
@@ -252,7 +257,9 @@ test("each contender applies its own effective setting: a second slot does not w
   const home = heavyHome('effective');
   const a = gateProject('effective-a');
   const b = gateProject('effective-b');
-  a.write('checks.json', { slow: timingScript(a.repo, path.join(a.repo, 'a.log'), 1200) });
+  // The first check lasts until the second has started, 10 s at most: shorter than the 20 s after which a waiter runs
+  // without a slot, so a second check that wrongly waited would still start after the first ended.
+  a.write('checks.json', { slow: timingScript(a.repo, path.join(a.repo, 'a.log'), 10000, path.join(b.repo, 'b.log')) });
   b.write('checks.json', { quick: timingScript(b.repo, path.join(b.repo, 'b.log'), 0) });
   const ga = startGate(a.repo, a.out, heavyEnv(home, 'run-a', { HB_HEAVY_CHECKS: '1' }));
   try {
@@ -265,7 +272,7 @@ test("each contender applies its own effective setting: a second slot does not w
       assert.doesNotMatch(rb.stderr, /waiting for a slot/);
       const first = marks(path.join(a.repo, 'a.log'));
       const second = marks(path.join(b.repo, 'b.log'));
-      assert.ok(second.start < first.end, `the second check started at ${second.start}, not alongside the first (ends ${first.end})`);
+      assert.ok(second.start <= first.end, `the second check started at ${second.start}, not alongside the first (ends ${first.end})`);
       assert.deepEqual(fs.readdirSync(lockDir(home)), []);
     } finally { stop(gb.child); }
   } finally { stop(ga.child); }

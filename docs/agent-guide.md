@@ -17,13 +17,13 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## Working in this project
 
-Work goes through hb and the installed workflows. A step is done by hand only in an emergency, when the harness cannot do it: a named refusal the task itself must fix, a missing workflow, or a provider or tool outage. Before hand work, record the block with `hb task lesson <text> --task <id>`.
+Work uses hb and installed workflows. Work by hand only in an emergency when the harness cannot do it: a named refusal the task itself must fix, a missing workflow, or a provider or tool outage. Before hand work, record the block with `hb task lesson <text> --task <id>`.
 
 Load this skill before you start work and when a command refuses or a run blocks.
 
 Start a coordinator session with `hb brief`. Run `hb doctor` on setup, change or diagnosis; complete agent steps and give person steps to the person. Without a provider, backlog, build, install, activate and checks work locally; provider runs do not.
 
-1. Find work with `hb task next`; read `hb task show <id>` and `hb task status <id>`; check PO, coordinator, implementer and owner delegations. Before READY, refine and obtain independent native-subagent Grill/recheck under the managed-delivery default; do not simulate a reviewer or start another provider.
+1. Find work with `hb task next`; read `hb task show <id>` and `hb task status <id>`; check PO, coordinator, implementer and owner delegations. Before READY, refine and obtain an independent native-subagent Grill; use `harness-recheck` for a recheck. Do not simulate a reviewer or start another provider.
 2. For the foreground route, the coordinator or PO runs `hb task claim <id> --as <actor>` as an allowed implementer, then runs `hb deliver <id> --as <same-actor>`. The ID is positional; the actor needs integration authority. Serialize deliveries. Rerun after a stop to resume its one recorded attempt. Paths and plan guide planning; Scope and explicit restrictions bind. Batch new paths with `hb task path-ownership <id> <path...> --json`; stop on blocked or unknown. This is not a reservation. Respect pauses; never retry a coordinator-blocked task unchanged.
 3. `acceptance-required` returns an evidence packet for a checked remote integration candidate, not owner acceptance or an updated checkout. Verify its exact revision and evidence. Before operator or release work, fetch the target and confirm the candidate; fast-forward only a clean checkout on the correct branch whose HEAD is its ancestor. Preserve dirty, diverged or differently checked-out work. Run required operator checks on the exact result; the owner or existing authorized delegate assesses the returned packet and records a bound `hb task accept` decision with `--expect-version` and `--expect-verify`, refused if either moved. For separate claimants or unsupported cases, use hb-delivery's fallback route for a blocked workflow with hb and the installed workflows, under actual actors on `hb/task/<id>` in its worktree.
 
@@ -34,7 +34,7 @@ Start a coordinator session with `hb brief`. Run `hb doctor` on setup, change or
 
 ## Improving the harness
 
-Use the local route first; use upstream for fixes needed by every project.
+Use local fixes first; send universal fixes upstream.
 
 **Local route.** In a project task, change its components, workflows, skills or `harness.json` policy and record why. Build with `hb build --bump patch`, check it with `hb validate .harness/build/<release-id>`, and install and activate it with `hb install .harness/build/<release-id>` and `hb activate <release-id>`. `hb upgrade` builds, validates and activates. `hb upgrade --locked --bump patch` can report upToDate for builder-only changes when pins did not change; use the explicit build, validate and install route if a new builder-bound release is needed. Activate only with no workflow run in progress, then run `hb doctor` and a short workflow run.
 

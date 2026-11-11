@@ -266,7 +266,7 @@ test('a live holder keeps its slot, a reused PID is reclaimed, and an incomplete
   const p = gateProject('identity');
   p.write('checks.json', { ok: withNode('ok.mjs') });
   fs.writeFileSync(path.join(p.repo, 'ok.mjs'), '');
-  const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
   try {
     const start = await waitFor(() => processStart(helper.pid), 'the helper process to appear');
     const lockFile = path.join(lockDir(home), slotName(1));
@@ -296,7 +296,7 @@ test('a live holder keeps its slot, a reused PID is reclaimed, and an incomplete
     assert.match(res.stderr, /still waiting after 300 ms; running without a slot/);
     assert.equal(fs.readFileSync(lockFile, 'utf8'), truncated);
     // A dead holder without a start time cannot prove PID reuse, so its lock is unverifiable too.
-    const dead = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' });
+    const dead = spawn(process.execPath, ['-e', ''], { stdio: 'ignore', windowsHide: true });
     await new Promise((resolve) => dead.on('exit', resolve));
     await waitFor(() => { try { process.kill(dead.pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } }, 'the dead helper to be reaped');
     const gone = { version: 1, slot: 1, pid: dead.pid, start: null, project: '/work/gone', run: 'gone-run', at: new Date().toISOString() };
@@ -315,7 +315,7 @@ test('two contenders reclaiming one stale slot never remove each other\'s lock',
   const b = gateProject('race-b');
   a.write('checks.json', { check: timingScript(a.repo, shared, 300) });
   b.write('checks.json', { check: timingScript(b.repo, shared, 300) });
-  const dead = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' });
+  const dead = spawn(process.execPath, ['-e', ''], { stdio: 'ignore', windowsHide: true });
   await new Promise((resolve) => dead.on('exit', resolve));
   await waitFor(() => { try { process.kill(dead.pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } }, 'the dead helper to be reaped');
   const lockFile = path.join(lockDir(home), slotName(1));

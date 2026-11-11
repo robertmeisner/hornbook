@@ -121,7 +121,8 @@ const node = (nodeId, state, durationMs, input, outputPreview = `${nodeId} done`
   execution: { node: { kind: 'agent' }, spend: { tokens: { source: 'provider', value: { input, output: 10 } } } } });
 
 function stage({ improvement, stub = { improvement: { filed: true, task: 'DH-9' } }, implementMs = 40 * MIN, gate = 'completed', seed = true, projectSetting,
-  release = 'rel-1', workflow = 'harness-task', legacy = false, builder = BUILDER, taskGates = ['final-gate'], extraNodes = [], status = 'completed', diagnostic = null } = {}) {
+  release = 'rel-1', workflow = 'harness-task', legacy = false, builder = BUILDER, taskGates = ['final-gate'], extraNodes = [], status = 'completed', diagnostic = null,
+  implementState = 'completed' } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'run-retro-'));
   const p = project(root, improvement, stub, legacy, builder, taskGates);
   // The project is a repository whose baseline commit holds the ledger naming the release, as a run's baseline does.
@@ -141,7 +142,7 @@ function stage({ improvement, stub = { improvement: { filed: true, task: 'DH-9' 
   writeJson(detail, {
     status, workflow_name: workflow, user_message: 'Backlog task DH-1 v', working_path: wt, transcript_path: path.join(root, 'logs', `${RUN}.jsonl`),
     started_at: '2026-11-05T10:00:00.000Z', completed_at: '2026-11-05T11:00:00.000Z', checkout_baseline: { commit: baseline },
-    nodes: [node('implement', 'completed', implementMs, 200_000), node('final-gate', gate, 1000, 0), ...extraNodes],
+    nodes: [node('implement', implementState, implementMs, 200_000), node('final-gate', gate, 1000, 0), ...extraNodes],
   });
   if (seed) {
     const rows = [0, 1, 2].map((i) => ({ run: `old-${i}`, workflow, node: 'implement', durationMs: 10 * MIN, inputTokens: 200_000, at: `2026-11-0${i + 1}T00:00:00.000Z` }));
@@ -750,9 +751,16 @@ test('check and wait show unavailable post-fix evidence when its source marker i
   }
 });
 
+// The shape Archon 0.14.0 records when implement exhausts max_iterations: the loop node fails with the exceeded-limit
+// error, implement-result fails with the last diagnostic, verify is skipped, the unrolled review cycle fails with no
+// output preview, and final-gate fails. The attempt sequence and transcript are added below.
 test('check and wait report only proven unblocked exhaustion and retain gate failures', () => {
   const result = { ok: false, blocked: false, message: 'run: finish work', count: 1, checks: 'not-run' };
-  const s = coordinatorStop({ improvement: { retrospective: 'off' }, diagnostic: result });
+  const s = stage({
+    improvement: { retrospective: 'off' }, taskGates: ['verify', 'final-gate'], gate: 'failed', status: 'failed', seed: false,
+    implementState: 'failed', diagnostic: result,
+    extraNodes: [node('implement-result', 'failed', 1000, 0), node('verify', 'skipped', 0, 0), node('review-cycle', 'failed', 1000, 0, null)],
+  });
   const sequence = path.join(s.artifacts, 'implement-attempts.jsonl');
   const row = (n) => ({ run: RUN, n, id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, valid: true,
     status: { complete: false, remaining: ['run: finish work'] }, result });
@@ -788,6 +796,13 @@ test('check and wait report only proven unblocked exhaustion and retain gate fai
       assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
     }
     write(rows);
+    // A successful implement node cannot have ended in an unfinished report, so its shape is never unblocked exhaustion.
+    const passedImplement = JSON.parse(fs.readFileSync(s.detail));
+    passedImplement.nodes.find((n) => n.nodeId === 'implement').state = 'completed';
+    fs.writeFileSync(s.detail, JSON.stringify(passedImplement));
+    assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));
+    passedImplement.nodes.find((n) => n.nodeId === 'implement').state = 'failed';
+    fs.writeFileSync(s.detail, JSON.stringify(passedImplement));
     const wrongEvaluation = history.map((e, i) => i === 2 ? { ...e, stderr_tail: 'GATE FAILED: a different evaluation' } : e);
     fs.writeFileSync(transcript, wrongEvaluation.map(JSON.stringify).join('\n') + '\n');
     assert.ok(!verifyRun(s.p, RUN, 'harness-task', { actor: 'claude:tester' }).problems.some((x) => x.includes('nothing blocks it')));

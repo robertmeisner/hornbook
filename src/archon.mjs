@@ -444,11 +444,10 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
           && a.result.message === [...a.status.remaining.filter((x) => /^\s*run:/i.test(x)), ...a.status.remaining.filter((x) => /^\s*verify:/i.test(x))].map((x) => x.trim()).join('; ');
       });
     if (valid && JSON.stringify(attempts.at(-1).result) === JSON.stringify(diagnostic)
-        && detail.status === 'failed' && states.implement === 'completed' && states['implement-result'] === 'failed'
-        && states.verify === 'skipped' && states['final-gate'] === 'failed'
+        && detail.status === 'failed' && states.implement === 'failed' && states['implement-result'] === 'failed'
+        && states.verify === 'skipped' && states['review-cycle'] === 'failed' && states['final-gate'] === 'failed'
         && new Set((detail.nodes ?? []).map((n) => n.nodeId)).size === (detail.nodes ?? []).length
-        && (detail.nodes ?? []).every((n) => n.state !== 'failed' || ['implement-result', 'review-cycle', 'final-gate'].includes(n.nodeId))
-        && (states['review-cycle'] !== 'failed' || /^review-cycle reached its limit of [1-9]\d* rounds without settling$/.test((detail.nodes ?? []).find((n) => n.nodeId === 'review-cycle')?.outputPreview ?? ''))
+        && (detail.nodes ?? []).every((n) => n.state !== 'failed' || ['implement', 'implement-result', 'review-cycle', 'final-gate'].includes(n.nodeId))
         && (!Array.isArray(checks) || checks.every((c) => c?.exitCode === 0))
         && !(detail.nodes ?? []).some((n) => /^review-r\d+$/.test(n.nodeId) && n.state === 'completed')
         && problems.length > 0 && problems.every((p) => expectedProblems.has(p))

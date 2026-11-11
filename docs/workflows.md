@@ -65,7 +65,7 @@ Each workflow below has a table of its nodes. The Kind column says what sort of 
 
 Workflows repeat work in two ways.
 
-**An Archon loop node.** `harness-task`'s `implement` node is one node that runs its prompt again and again, up to `max_iterations` (the project's `implementMaxTries`, default 20). After each try, Archon runs a stop check. When the check passes, the node completes. When the node reaches its limit and the check has still not passed, Archon can complete the loop with its last output. The always-run implement-result gate fails with the last completion diagnostic; verify and review are skipped.
+**An Archon loop node.** `harness-task`'s `implement` node is one node that runs its prompt again and again, up to `max_iterations` (the project's `implementMaxTries`, default 20). After each try, Archon runs a stop check. When the check passes, the node completes. When the node reaches its limit and the check has still not passed, the node fails with `Loop node 'implement' exceeded max iterations (N) without a passing 'until_bash' check`. The always-run implement-result gate fails with the last completion diagnostic; verify and review are skipped. When every try left a valid unfinished report and the run-local attempt sequence and iteration transcript prove it, check and wait add the continuation command, as `harness-task`'s `How it can end` table describes under `Blocked: implement limit`.
 
 **Rounds that `hb build` unrolls.** A group written as `hb_rounds` in a workflow becomes separate, visible nodes, so you can watch each round in Archon and in `hb ui`:
 

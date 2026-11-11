@@ -53,7 +53,7 @@ let probedOk = false;
 export function agentCliProblem(steps, { spawn, env = process.env, warn = (line) => console.error(line) } = {}) {
   if (!steps.some((s) => s.provider === 'claude')) return null;
   if (!spawn && probedOk) return null;
-  const ask = spawn ?? spawnSync;
+  const ask = spawn ?? ((command, args, options) => spawnSync(command, args, { ...options, windowsHide: true }));
   const found = ask(process.platform === 'win32' ? 'where' : 'which', ['claude'], { encoding: 'utf8', windowsHide: true, env });
   const lines = found.status === 0 ? String(found.stdout ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
   // shortcut: on Windows only a claude.exe is started directly; a .cmd shim is not judged, upgrade if Windows runs return.

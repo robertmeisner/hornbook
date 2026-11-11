@@ -22,9 +22,10 @@ export const gitEnv = () => callEnv;
 // the caller asked for failures back (allowFail), which keeps what such a caller gets today.
 const RETRY_MS = [25, 50, 100, 200];
 const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
-let starter = { spawn: spawnSync, sleep: pause };
+const spawnHidden = (command, args, options) => spawnSync(command, args, { ...options, windowsHide: true });
+let starter = { spawn: spawnHidden, sleep: pause };
 // Test seam: replace the spawn and the sleep; no argument restores them.
-export const setGitSpawn = (over = {}) => { starter = { spawn: spawnSync, sleep: pause, ...over }; };
+export const setGitSpawn = (over = {}) => { starter = { spawn: spawnHidden, sleep: pause, ...over }; };
 const notStarted = (res) => res.error?.syscall === 'spawnSync git' && res.status === null && res.signal === null;
 const refused = (res) => notStarted(res) && ['EAGAIN', 'ENOMEM'].includes(res.error.code);
 export function spawnGit(args, options, { allowFail = false } = {}) {

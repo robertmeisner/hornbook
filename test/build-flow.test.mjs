@@ -266,7 +266,7 @@ test('a checkpoint whose staged harness files cannot be unstaged commits nothing
   r.write('backlog/tasks/x.md', 'edited by the run');
   // The run staged its backlog edit itself.
   r.git('add', 'backlog/tasks/x.md');
-  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8', windowsHide: true }).stdout.trim();
   const bin = fs.mkdtempSync(path.join(TEST_TMP, 'fake-git-'));
   fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nif [ "$1" = reset ] && [ "$3" = "--" ]; then echo "index.lock exists" >&2; exit 128; fi\nexec ${JSON.stringify(real)} "$@"\n`, { mode: 0o755 });
   const saved = process.env.PATH;
@@ -490,7 +490,7 @@ test('resume after a coordinator stop: an evaluation killed midway is judged aga
   const { r, onLedger, env, result, answer, runs, needed, hang, verdict } = stoppedRun('killed', [item]);
   onLedger('Split decision: one task.', { interpretations: [answer(item)] });
   fs.writeFileSync(hang, '');
-  const child = spawn(process.execPath, [GATE, 'implement-complete', r.out, 'final', '5'], { cwd: r.repo, env: { ...process.env, ...env(1) }, detached: true, stdio: 'ignore' });
+  const child = spawn(process.execPath, [GATE, 'implement-complete', r.out, 'final', '5'], { cwd: r.repo, env: { ...process.env, ...env(1) }, detached: true, stdio: 'ignore', windowsHide: true });
   const exited = new Promise((resolve) => child.on('exit', resolve));
   for (const end = Date.now() + 60000; !fs.existsSync(`${hang}.started`);) {
     assert.ok(Date.now() < end, 'the checks did not start within 60 seconds');

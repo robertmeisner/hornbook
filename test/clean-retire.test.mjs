@@ -23,9 +23,9 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
   // Node reads the first argument as a script path, so the command is that path's last part.
   const [cmd, branch] = [require('path').basename(process.argv[1] ?? ''), process.argv[2]];
   if (cmd === 'complete') {
-    const block = execFileSync('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8' }).split('\\n\\n').find((b) => b.includes('branch refs/heads/' + branch + '\\n') || b.endsWith('branch refs/heads/' + branch));
-    execFileSync('git', ['worktree', 'remove', block.split('\\n')[0].slice(9)]);
-    execFileSync('git', ['branch', '-D', branch]);
+    const block = execFileSync('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8', windowsHide: true }).split('\\n\\n').find((b) => b.includes('branch refs/heads/' + branch + '\\n') || b.endsWith('branch refs/heads/' + branch));
+    execFileSync('git', ['worktree', 'remove', block.split('\\n')[0].slice(9)], { windowsHide: true });
+    execFileSync('git', ['branch', '-D', branch], { windowsHide: true });
   } else process.stdout.write(require('fs').readFileSync(${JSON.stringify(RUNS)}, 'utf8'));
   process.exit(0);
 }\n`);

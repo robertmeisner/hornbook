@@ -17,7 +17,7 @@ const startError = (code, syscall = 'spawnSync git') => ({ error: Object.assign(
 function seam(...queued) {
   const seen = { attempts: 0, sleeps: [] };
   setGitSpawn({
-    spawn: (cmd, args, options) => { seen.attempts += 1; return queued.length ? queued.shift() : spawnSync(cmd, args, options); },
+    spawn: (cmd, args, options) => { seen.attempts += 1; return queued.length ? queued.shift() : spawnSync(cmd, args, { ...options, windowsHide: true }); },
     sleep: (ms) => seen.sleeps.push(ms),
   });
   return seen;

@@ -525,16 +525,12 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const { valid, legacy, ignored, paused } = countedReceipts(model, id);
   const delegations = [...globals, ...valid].filter((r) => r.type === 'delegation');
   const V = task.version;
-  const legacyAt = (stage) => legacy && STAGE[legacy.legacyStage] >= STAGE[stage] && (!legacy.taskVersion || legacy.taskVersion === V);
   const gates = [];
   const inputs = {};
   const open = { task: [], code: [] };
   const gate = (into, reasons, extra = {}) => { gates.push({ into, ok: reasons.length === 0, reasons, ...extra }); return reasons.length === 0; };
   const of = (type, pred = () => true) => valid.filter((r) => r.type === type && pred(r));
   const last = (arr) => arr[arr.length - 1];
-
-  const selected = last(of('fast-lane', (r) => r.taskVersion === V));
-  const fastSelected = selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled;
 
   // The versions counted path changes bridge, in either direction, and the ones `ver` reaches forward. A path correction
   // keeps the content of the approved task, so evidence about a bridged version still counts for the current one.
@@ -556,6 +552,12 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     }
     return seen.has(V);
   };
+
+  // A migrated stage belongs to the version the migration imported, and a fast-lane selection to the version it
+  // inspected; both must keep counting across a verified path-only chain, as the READY approval and the claim do.
+  const legacyAt = (stage) => legacy && STAGE[legacy.legacyStage] >= STAGE[stage] && (!legacy.taskVersion || reaches(legacy.taskVersion));
+  const selected = last(of('fast-lane', (r) => reaches(r.taskVersion)));
+  const fastSelected = selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled;
 
   // READY
   const drafts = of('draft');

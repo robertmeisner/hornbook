@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { canonical, normativeValues, parseTask, renderTask, sha256, taskVersion } from '../components/backlog/lib/format.mjs';
 import { buildModel, deriveTask } from '../components/backlog/lib/state.mjs';
-import { clone, fixtures, gate, git, ledgerTip, makeReady, refine, run, setup, task, taskPath } from './backlog-helpers.mjs';
+import { clone, commitOnTaskBranch, fixtures, gate, git, ledgerTip, makeProject, makeReady, refine, run, setup, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const history = (project, id) => task(project, ['history', '--task', id, '--json']).history;
 const pathChanges = (project, id) => history(project, id).filter((r) => r.type === 'path-change');
@@ -79,6 +79,68 @@ describe('backlog path changes', () => {
     task(project, ['delegate', '*', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: paths'], { as: 'human:robert' });
     task(project, ['paths', 'DH-1', 'src/by-deputy.mjs'], { as: 'claude:deputy' });
     assert.equal(status(project, 'DH-1').stage, 'READY');
+  });
+
+  test('a fast-lane task keeps its lane, stage and claim across path changes', () => {
+    const { project } = fixtures.tasks(1);
+    task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+    task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
+    task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
+    assert.equal(status(project, 'DH-1').stage, 'READY');
+    task(project, ['paths', 'DH-1', 'src/fast-a.mjs'], { as: 'claude:coord' });
+    const ready = status(project, 'DH-1');
+    assert.equal(ready.stage, 'READY');
+    assert.equal(ready.fastLane.selected, true);
+    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+    assert.equal(status(project, 'DH-1').stage, 'IMPLEMENTING');
+    task(project, ['paths', 'DH-1', 'src/fast-b.mjs'], { as: 'human:robert' });
+    const claimed = status(project, 'DH-1');
+    assert.equal(claimed.stage, 'IMPLEMENTING');
+    assert.equal(claimed.fastLane.selected, true);
+    assert.deepEqual(claimOf(project, 'DH-1').paths, ['src/fast-b.mjs']);
+    assert.equal(pathChanges(project, 'DH-1').length, 2);
+  });
+
+  test('a migrated READY task keeps its imported stage and admission through a path change', () => {
+    const { root, project } = makeProject();
+    task(project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+    const md = path.join(root, 'legacy.md');
+    fs.writeFileSync(md, '## DH-1: Legacy work\n\n- **Outcome:** it worked.\n');
+    task(project, ['migrate', md, '--stage', 'DH-1=READY', '--po', 'human:robert', '--coordinator', 'claude:coord'], { as: 'claude:coord' });
+    const before = status(project, 'DH-1');
+    assert.equal(before.stage, 'READY');
+    task(project, ['paths', 'DH-1', 'src/legacy.mjs'], { as: 'claude:coord' });
+    const after = status(project, 'DH-1');
+    assert.equal(after.stage, 'READY');
+    assert.equal(after.gates.find((g) => g.into === 'READY').legacy, true);
+    const [change] = pathChanges(project, 'DH-1');
+    assert.deepEqual(receiptOf(project, change.receipt).paths, ['src/legacy.mjs']);
+    assert.equal(receiptOf(project, change.receipt).from, before.version);
+    assert.equal(receiptOf(project, change.receipt).to, after.version);
+  });
+
+  test('a fast-lane task keeps its lane but must attest the diff again for the version a path change creates', () => {
+    const { project } = fixtures.tasks(1);
+    task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
+    task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
+    task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
+    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+    const head = commitOnTaskBranch(project, 'DH-1', 'docs/change.md');
+    task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
+    const base = status(project, 'DH-1').batchBaseline;
+    task(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', { base, head, findings: [] })], { as: 'claude:reviewer' });
+    assert.equal(status(project, 'DH-1').stage, 'VERIFY');
+    const digest = task(project, ['fast-lane-diff', 'DH-1', '--json']).digest;
+    task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', digest], { as: 'claude:coord' });
+    assert.equal(status(project, 'DH-1').fastLane.eligible, true);
+    task(project, ['paths', 'DH-1', 'docs/moved.md'], { as: 'claude:coord' });
+    const moved = status(project, 'DH-1');
+    assert.equal(moved.stage, 'VERIFY');
+    assert.equal(moved.fastLane.selected, true);
+    assert.equal(moved.fastLane.eligible, false);
+    const again = task(project, ['fast-lane-diff', 'DH-1', '--json']).digest;
+    task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', again], { as: 'human:robert' });
+    assert.equal(status(project, 'DH-1').fastLane.eligible, true);
   });
 
   test('a claimed task keeps its claim across repeated changes, and the claim reports the new path snapshot', () => {

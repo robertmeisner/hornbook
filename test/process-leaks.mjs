@@ -1,15 +1,26 @@
 // Cooperative Node-process leak detection; children clearing NODE_OPTIONS are outside this guard.
+// Every Node process a test starts loads this file, so it loads only what that process needs: the rest is imported where it is used.
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
 import { isMainThread, parentPort, workerData, Worker } from 'node:worker_threads';
+// Imported here and not where it is patched: test/windows-hidden.test.mjs follows only a static import of child_process.
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { endTree } from '../components/backlog/lib/process-tree.mjs';
 const registry = process.env.HB_TEST_PROCESS_REGISTRY;
+const LINUX = process.platform === 'linux';
+// A /proc/<pid>/stat line: the start time in clock ticks (field 22) and whether it is a zombie; null when it does not read.
+// The comm field may hold spaces and parentheses, so the fields after it start at the last ')'.
+export function parseStat(stat) {
+  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  return /^\d+$/.test(fields[19] ?? '') ? { startTime: fields[19], zombie: fields[0] === 'Z' || fields[0] === 'X' } : null;
+}
+// What /proc shows for a pid; null when no such process is listed or /proc cannot be read.
+function procStat(pid) {
+  try { return parseStat(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return null; }
+}
 if (!isMainThread && workerData?.leakGuard) {
   // The control endpoint stays responsive even when the owned process's main event loop is blocked.
+  const net = await import('node:net');
   const server = net.createServer((socket) => {
     socket.setEncoding('utf8');
     socket.once('data', (data) => {
@@ -19,7 +30,7 @@ if (!isMainThread && workerData?.leakGuard) {
   });
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
   parentPort.postMessage(server.address().port);
-} else if (registry) {
+} else if (registry && isMainThread) {
   if (process.argv[1]?.endsWith('.test.mjs')) {
     process.env.HB_TEST_PROCESS_OWNER = path.resolve(process.argv[1]);
     const children = new Set();
@@ -53,6 +64,7 @@ if (!isMainThread && workerData?.leakGuard) {
       await new Promise((resolve) => setImmediate(resolve));
       const leaked = [...children].filter((child) => child.pid && child.exitCode === null && child.signalCode === null);
       if (!leaked.length) return;
+      const { endTree } = await import('../components/backlog/lib/process-tree.mjs');
       await Promise.all(leaked.map(async (child) => {
         const exited = new Promise((resolve) => {
           if (child.exitCode !== null || child.signalCode !== null) return resolve();
@@ -67,7 +79,18 @@ if (!isMainThread && workerData?.leakGuard) {
     });
   }
   const owner = process.env.HB_TEST_PROCESS_OWNER;
-  if (owner) {
+  // On Linux a process registers with the start time /proc shows for it: one small file and no thread, because the
+  // endpoint below cost every started Node process about 130 ms. The collector ends it only while /proc still shows that
+  // start time for its pid, from outside, so a blocked event loop does not matter. Without a readable /proc (a chroot, a
+  // sandbox) it registers an endpoint as on other systems.
+  const own = owner && LINUX ? procStat(process.pid) : null;
+  if (own) {
+    const { startTime } = own;
+    const file = path.join(registry, process.pid + '-' + startTime + '.json');
+    fs.writeFileSync(file, JSON.stringify({ owner, pid: process.pid, startTime }));
+    process.once('exit', () => { try { fs.unlinkSync(file); } catch {} });
+  } else if (owner) {
+    const { randomBytes } = await import('node:crypto');
     const nonce = randomBytes(24).toString('hex');
     const worker = new Worker(new URL(import.meta.url), {
       workerData: { leakGuard: true, nonce }, execArgv: [], env: { NODE_OPTIONS: '' },
@@ -83,43 +106,56 @@ if (!isMainThread && workerData?.leakGuard) {
     process.once('exit', () => { try { fs.unlinkSync(file); } catch {} });
   }
 }
-// An authenticated process ends itself, so a reused PID is never signalled by the supervisor.
-export async function collectLeaks(dir) {
-  const entries = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
-  const results = await Promise.all(entries.map(async (file) => {
-    let entry;
-    try { entry = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')); } catch { return null; }
-    return await new Promise((resolve) => {
-      let reply = '';
-      const socket = net.connect({ host: '127.0.0.1', port: entry.port });
-      const timer = setTimeout(() => { socket.destroy(); resolve(null); }, 10000);
-      socket.setEncoding('utf8');
-      socket.once('connect', () => socket.write(entry.nonce + '\n'));
-      socket.on('data', (data) => { reply += data; });
-      socket.once('close', () => { clearTimeout(timer); resolve(reply.trim() === 'owned' ? entry : null); });
-      socket.once('error', () => {});
-    });
-  }));
-  await Promise.all(results.map(async (entry) => {
-    if (!entry) return;
+
+// A process registered with its start time: a leak while /proc still shows that time for its pid, and then ended here.
+// A pid that is gone, a zombie or another program's by now is not a leak and is never signalled.
+async function recordedLeak(entry) {
+  const now = procStat(entry.pid);
+  if (now?.startTime !== entry.startTime || now.zombie) return null;
+  try { process.kill(entry.pid, 'SIGKILL'); } catch { /* it ended between the read and the signal */ }
+  // Stopped means the system no longer lists it: a zombie still holds its pid, so the wait goes on until it is reaped.
+  const listed = () => procStat(entry.pid)?.startTime === entry.startTime;
+  for (const end = performance.now() + 30000; listed() && performance.now() < end;) await new Promise((resolve) => setTimeout(resolve, 10));
+  return { ...entry, stopped: !listed() };
+}
+
+// A process registered with an endpoint: an authenticated process ends itself, so a reused PID is never signalled by the supervisor.
+async function endpointLeak(entry, file) {
+  const net = await import('node:net');
+  const owned = await new Promise((resolve) => {
+    let reply = '';
+    const socket = net.connect({ host: '127.0.0.1', port: entry.port });
+    const timer = setTimeout(() => { socket.destroy(); resolve(false); }, 10000);
+    socket.setEncoding('utf8');
+    socket.once('connect', () => socket.write(entry.nonce + '\n'));
+    socket.on('data', (data) => { reply += data; });
+    socket.once('close', () => { clearTimeout(timer); resolve(reply.trim() === 'owned'); });
+    socket.once('error', () => {});
+  });
+  if (owned) {
     const deadline = performance.now() + 30000;
     while (performance.now() < deadline) {
       try { process.kill(entry.pid, 0); } catch (error) {
-        if (error.code === 'ESRCH') { entry.stopped = true; return; }
+        if (error.code === 'ESRCH') return { ...entry, stopped: true };
       }
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    entry.stopped = false;
+    return { ...entry, stopped: false };
+  }
+  try {
+    process.kill(entry.pid, 0);
+    return { ...entry, stopped: false };
+  } catch (error) {
+    return error.code === 'EPERM' ? { owner: file, pid: '?', stopped: false } : null;
+  }
+}
+
+// The registered processes that still run once the suite has ended, each ended where that is safe.
+export async function collectLeaks(dir) {
+  const found = await Promise.all(fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map(async (file) => {
+    let entry;
+    try { entry = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')); } catch { return null; }
+    return typeof entry.startTime === 'string' ? recordedLeak(entry) : endpointLeak(entry, file);
   }));
-  return entries.flatMap((file, i) => {
-    if (results[i]) return [results[i]];
-    try {
-      const entry = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
-      process.kill(entry.pid, 0);
-      return [{ ...entry, stopped: false }];
-    } catch (error) {
-      if (error.code === 'EPERM') return [{ owner: file, pid: '?', stopped: false }];
-      return [];
-    }
-  });
+  return found.filter(Boolean);
 }

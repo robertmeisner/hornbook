@@ -165,7 +165,7 @@ function applyLines(result) {
   return lines.join('\n');
 }
 
-const stage = (dir, commands) => { for (const command of commands) execFileSync('/bin/sh', ['-c', command], { cwd: dir, stdio: 'pipe' }); };
+const stage = (dir, commands) => { for (const command of commands) execFileSync('/bin/sh', ['-c', command], { cwd: dir, stdio: 'pipe', windowsHide: true }); };
 
 test('apply names the setup files to stage, with removals and the ignored release payload', async () => {
   const dir = stagingFixture('staging-paths');

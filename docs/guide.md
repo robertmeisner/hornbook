@@ -570,6 +570,25 @@ Run-check JSON is one object on stdout; progress and diagnostics remain on stder
 
 **Starting an unfinished run again.** A managed `harness-task --task` rerun reads the latest prior run for the same task and task branch. When that run ended unfinished — the implementation did not finish, a limit was reached, the run was stopped, or it stopped on a `coordinator:` item that has since been answered — and its provider, model and task version match this rerun, and the harness supports continuing its session, the rerun continues that run's implement session instead of re-reading the work. Only the latest prior run is ever considered. Otherwise the rerun starts fresh, and its `run-record.json` gains a `recovery` object whose `code` says why: `no-prior-run`, `prior-completed`, `prior-paused`, `prior-active`, `evidence-unavailable`, `branch-unavailable`, `branch-changed`, `task-version-changed`, `provider-changed`, `model-changed`, `binding-unavailable`, `session-unavailable` or `unsupported`; `unsupported` names the pinned Archon, which has no supported way to continue a session across runs, so it is the ordinary outcome today. A `coordinator:` stop that nothing has answered refuses the rerun before Archon starts, before any paid work: record the decision in the task's Implementation Notes or pass it as the rerun's message, then run again. For a resumed run, doctor evidence counts only the records the new run added, reading the source run's own worktree and transcript; when that source cannot be read it reports `boundary unknown` rather than counting copied records.
 
+### Closing an idea
+
+A backlog collects ideas nobody will build: duplicates, suggestions a workflow step filed, proposals the product owner turned down. The PO closes them, one or many in one command:
+
+```bash
+hb task close APP-7 --kind declined --reason "We will not support a second export format." --as human:pat
+hb task close APP-8 APP-9 APP-12 --kind obsolete --reason "The importer they extend was removed." --as human:pat
+hb task close APP-15 --kind duplicate --of APP-3 --reason "APP-3 asks for the same change." --as human:pat
+hb task reopen APP-7 --channel "chat: 'we need it after all'" --as human:pat
+```
+
+- **The status.** A closed task is at the stage `CLOSED`, a stage of its own after DONE and not a flag on another stage. `hb task status` and `hb task show` print it with the kind, the reason, who closed it and the stage it had; the task file's `status` field says `CLOSED`, and a Backlog.md board shows the tasks in a `CLOSED` column (new ledgers list the status in `config.yml`, and an older ledger gets it with its first close). The kind is one of `declined` (the PO turned it down), `duplicate` (with `--of <id>`, the task it repeats), `obsolete` (overtaken by events) or `not-a-fit` (it does not serve the project's goals), and the reason is one sentence.
+- **What leaves.** `hb task list` and `hb task groom` leave closed tasks out, `hb task next` and `hb task next --parallel` never propose one, `hb pump` never grooms or builds one, and `hb brief` counts them on a line of their own (`CLOSED 3`), outside every open stage's count. `hb task list --closed` lists only the closed tasks and `hb task list --all` every task. The task file, its receipts and its history stay in the ledger. An improvement the PO closed is not filed again under the same cause or title.
+- **What a closed task takes.** Nothing until it is reopened: a claim, a READY approval, a groom or a task run is refused with the reopen command, and a receipt recorded for it meanwhile does not count.
+- **Who.** Only the task's PO, or a PO delegate recorded with `hb task delegate`, closes and reopens; anyone else is refused and nothing is written. Several ids share one kind and one reason and are one ledger write; if one of them may not be closed, none is. A task that is claimed or already in implementation is not closed: release its claim or finish it first. A parent is closed through its children, and is itself `CLOSED` when all of them are.
+- **Reopening.** `hb task reopen <id>... --channel "<the PO's words>"` puts each task back at the stage it had, with the approvals and reviews it had.
+
+`hb task ready <id> --decline` stays what it was: the PO's decision on one version of a task, which stays listed for another draft. Closing is how a declined idea leaves the list.
+
 ### Weighing findings
 
 Every blocker and should finding from a Grill, a review or a recheck needs a decision from the coordinator before the task can move on. A workflow can prepare that decision, but only the coordinator makes it:
@@ -685,6 +704,8 @@ A finished integration's worktree on `hb/harness-integrate-<launch>` and its bra
 
 With a fetched `hb/backlog` ref, the plan also reads that commit's receipts, and a missing or unusable `.harness/bin/task.mjs`, an unreadable ledger or a malformed receipt stops `hb clean` before it removes anything: a ref they might name is the only record of a task's state. Before the first removal it verifies that origin's `hb/backlog` still holds the commit the listing was made from (or still has none). On a directly accessible local origin whose refs use Git's files backend it takes the ref lock and holds it until the last deletion, so an update committed before the check stops every removal and one attempted while the lock is held is refused by Git. On a URL origin it re-reads the ref once with `git ls-remote` immediately before the first removal and proceeds only if it has not moved; an update landing after that re-read is not prevented. A local origin whose refs use another backend is refused. Each planned removal that cannot proceed is reported failed and the command exits 1. Without a fetched backlog ref, the earlier conservative behavior stands: task branches are kept with `no backlog` as the reason.
 
+A baseline check works in a checkout of its own in the temporary folder, `hb-groom-baseline-<run-id>-<random>/checkout` for a groom and `hb-baseline-<run-id>-<random>/checkout` for a task run, and removes it when it ends. A run that was cancelled or killed, for example by a restart of the machine, leaves the checkout behind, still registered as a worktree of the project. `hb clean` lists each one as a `baseline-checkout` and `hb clean --yes` removes it with `git worktree remove` when no run can still be using it: the run its folder names has ended in Archon's run list for the project, or, for a folder from an older release that names no run, no groom (for a task run's checkout, no task run) of the project is pending, queued, running or paused. A checkout whose run is still going, whose run Archon does not list, whose commit is on no kept branch, or that holds modified or untracked files is kept with that reason, and a checkout under another name is never listed. A registration whose folder is already gone is removed the same way. The run list is read again immediately before each removal. The emptied folder `hb-...-<random>` itself stays in the temporary folder: `hb clean` deletes no file or folder of its own accord. Before `hb deliver` admits a new run, its admission line, its `admission-required` result and its refusal for a missing `--admission` carry `leftovers`: the number of linked worktrees, of baseline checkouts among them and of local run branches, so a project that limits them sees the count before the run starts.
+
 Origin branches are removed only when origin is the local remote that `hb init --local-remote` made; on any other remote they are kept. A failed run that hb has no blocked verdict for, whose owner record does not prove it idle, or whose abandonment Archon does not confirm keeps its worktree. `hb run --check` of a run whose worktree was removed still works and reports the worktree as gone. `--json` gives the same result as JSON, and `hb clean --yes` refuses to run inside a workflow run.
 
 A selftest or task stopped by a failed check includes `failedChecks` in its run summary and `hb run --check`: the check name, log path and a short detail. The check retains a bounded Node test name only when it matches a literal test declaration in committed source and passes its safety checks; otherwise it reports the exit status without reopening the raw log. Missing or unreadable evidence is reported as unavailable. This does not change the verdict or gate diagnostics.
@@ -739,6 +760,8 @@ hb run --check <run-id> --as claude:me
 - **Recovery.** The run id and the log are kept. If the command that waited is lost, `hb run --wait <run-id> --as <you>` (or `--check` once it has ended) picks the run up. Recovery after a machine shutdown is not promised: then `hb run --check <run-id>` says what Archon records, and `workflow abandon` releases a run Archon still shows as running. A task run that failed keeps its worktree and uncommitted files; when its claim is still active, continue it with `hb run --resume` or `--adopt` instead of starting over, as [Continuing a stopped task run](#continuing-a-stopped-task-run) describes.
 
 Two calls on one run record it once. Each takes the run's record lock, the git ref `refs/hb/record/<run-id>` in the project, which holds a small record of the holder's host, process id and time. The second call waits, prints that it is waiting, and then finds the batch already recorded (`already recorded`), pushing nothing. A lock whose holder on this machine has gone is reclaimed by a call that finds it; a lock held by a live process, by another machine or in an unreadable state is never removed, and its caller refuses after 60 seconds with nothing recorded.
+
+Archon's run list and `hb ui` show each run's message. For a task run or a groom it holds a line beginning `Run input:` that says what the run carries beyond the task itself: `Run input: none`, or `Run input: 2 notes, encoded for the workflow steps: <text>` when you passed a message to `hb run` or the task has repair or rejection notes. The encoded text is those notes, for the workflow's steps; they read them as `run-input.json` in the run's artifacts. A run started by an older release shows the encoded list alone, where `Run input: W10=` means none.
 
 ### Continuing a stopped task run
 
@@ -852,6 +875,31 @@ hb lane drop                       # remove a lane that was not pushed
 - **When the branch moves meanwhile:** an integration that lands while a lane is being built moves the branch, and `land` refuses. Drop the lane and build it again.
 
 A single-task integration saves the same work where it can. `harness-integrate` asks the ledger's range check before it runs the checks, so a candidate that needs a recheck is refused with `range-differs`, naming the candidate, before the suite is spent on it. A retry with `hb run --check` reuses the passed checks its journal holds for the same candidate, release and check commands when each retained output still matches its recorded hash; a failed check, changed check commands, or a missing or altered output, runs the checks again. The reuse trusts the project's own git-ignored journal and retained outputs under `.harness/integration/`, which is the same trust as in the host that wrote them.
+
+### Keeping the places full
+
+A coordinator that starts every build and groom by hand leaves places empty whenever it is busy with something else. `hb pump` fills them:
+
+```bash
+hb pump --as claude:coordinator                       # builds from parallel.max, 2 grooms, 360 cycles of one minute
+hb pump --as claude:coordinator --builds 5 --grooms 2 --cycles 120
+hb pump --as claude:coordinator --once                # one cycle, then it ends
+```
+
+Start it in the background and read its output when you return. Each cycle does this, in this order:
+
+1. **Records what ended.** Every task, groom, adjudication and recheck run of this project that completed or failed in the last 24 hours and has no verdict in `.harness/runs.jsonl` is checked with `hb run --check <run-id> --as <coordinator> --json`, exactly as you would. A cancelled run is left alone. A run that cannot be recorded is named once and not tried again by this pump.
+2. **Starts the adjudication of a groom that passed**, when the task is still in refining and has no later adjudication. A groom with nothing to adjudicate starts nothing.
+3. **Starts builds.** While fewer than N builds run, it takes the READY tasks `hb task next --parallel` proposes for the actor, in that order and within the ledger's `parallel.max`, claims each with `hb task claim` and starts `hb run harness-task` for it. If a build does not start, the task stays claimed, the line says why, and this pump claims no further task.
+4. **Starts grooms.** While fewer than M grooms run, it starts `hb run harness-groom` for the next task in refining, in the ledger's order. It keeps the grooms below the builds while a READY task may still wait for a build place; when `hb task next` finds nothing to claim, or with `--builds 0`, the grooms fill up to M. It skips a task that is paused, closed, waiting for READY approval or an owner's answer, already running, or groomed before: what follows a groom is your decision. An idea that is not yet in refining is not groomed.
+
+It prints one line per action, with the UTC time, for example `build of APP-12 started: run <run-id>` or `recorded APP-9 harness-groom 1a2b3c4d: passed`. Everything only a coordinator may decide is printed once as a line beginning `NEEDS COORDINATOR:` and is never done by the pump: confirming an adjudication by its digest, approving READY, a task waiting for review, integration or acceptance, an integration run that ended (its check finishes the integration, so it is yours), a groom that did not pass, a paused run, and a run shown as running whose process is gone.
+
+The count of running builds and grooms comes from Archon's complete run list for the project, never from process names: a run that names a checkout of another repository as its source is not counted, the project and a run's source may each be the main checkout or a linked worktree, and a run whose owner process on this machine is gone is reported instead of counted. When the list is incomplete or holds a run the pump cannot read, the cycle says so and starts nothing.
+
+The pump acts on a task only when its `--as` actor is that task's coordinator or PO, the rule `hb deliver` applies to its actor. A task with another coordinator and PO is named once in a `NEEDS COORDINATOR:` line and left alone: its ended runs are not recorded, and it is not claimed, groomed or adjudicated by this pump. `hb pump` refuses to start inside a workflow run, as `hb clean --yes` does.
+
+`--builds` defaults to the ledger's `parallel.max` and `--grooms` to 2. The pump ends after its cycle limit and says `pump ended after its limit of ...; start it again or the places will empty`; the runs it started keep going. One pump runs per project: a second one is refused with the process id of the first, and a pump that was killed leaves nothing to clear on Linux and Windows.
 
 ### Claude Code guard
 

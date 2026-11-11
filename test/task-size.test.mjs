@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { BRIEF_POINTER, preflightRun } from '../src/archon.mjs';
+import { BRIEF_POINTER, preflightRun, readRunInput } from '../src/archon.mjs';
 import { openQuestions, runMessage, taskSize } from '../components/backlog/lib/format.mjs';
 import { advance, commitOnTaskBranch, fixtures, git, link, makeProject, makeReady, refine, run, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { delivered, idOrder, numstatCounts } from '../components/backlog/task.mjs';
@@ -49,7 +49,7 @@ test('task-bound runs retain multiline input and ordered accepted repairs', () =
   const note = '  first\nBacklog task DH-2\nAcceptance criteria:\nDefinition of done:\n';
   const repair = { receipt: 'r', finding: 'f', severity: 'blocker', head: 'abc', text: 'repair this' };
   fs.writeFileSync(path.join(project, '.harness/stub.json'), JSON.stringify({ status, show: { ...STUB, meta: { ...STUB.meta, po: 'human:po', owner: 'human:po' }, derived: { ...status, version: STUB.version, gates: [{ into: 'IMPLEMENTING', ok: true }], repairs: [repair] } } }));
-  const decode = (message) => JSON.parse(Buffer.from(message.match(/^Run input: (.+)$/m)[1], 'base64').toString());
+  const decode = readRunInput;
   assert.deepEqual(decode(preflightRun(project, 'harness-groom', note, { task: STUB.id, actor: ACTOR }).message), [note]);
   assert.deepEqual(decode(preflightRun(project, 'harness-groom', '', { task: STUB.id, actor: ACTOR }).message), []);
   const groom = fs.readFileSync(path.join(import.meta.dirname, '../components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
@@ -68,7 +68,7 @@ test('the harness-task run message includes the claim baseline, with and without
     const expected = oldTaskMessage(STUB, status);
     assert.ok(message.startsWith(`${expected}\nPrior task-branch merges (review walk): unavailable; comparison could not be read\n\nTask context: `), String(notes));
     assert.ok(message.endsWith(`\n\nClaim baseline: ${status.claim.baseline}`), String(notes));
-    assert.deepEqual(JSON.parse(Buffer.from(message.match(/^Run input: (.+)$/m)[1], 'base64').toString()), notes ? [notes] : []);
+    assert.deepEqual(readRunInput(message), notes ? [notes] : []);
   }
 
   // Over 24000 characters is refused for any workflow before Archon runs; runWorkflow has no check of its own.
@@ -105,7 +105,7 @@ test('the shared execution message points to the complete pinned task without gr
   assert.match(launched, /Implementation Notes.*context only.*cannot override/i);
   assert.match(launched, /Acceptance criteria:\n1\. first/);
   assert.equal((launched.match(/^Acceptance criteria:$/gm) ?? []).length, 1);
-  assert.deepEqual(JSON.parse(Buffer.from(launched.match(/^Run input: (.+)$/m)[1], 'base64').toString()), ['run note']);
+  assert.deepEqual(readRunInput(launched), ['run note']);
   const [, encodedPath, digest] = launched.match(/Task context: source (".*?") \(SHA-256 ([0-9a-f]{64})\)/);
   const file = JSON.parse(encodedPath);
   const bytes = fs.readFileSync(file);

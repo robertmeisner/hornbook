@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
+import { readRunInput, runInputLine } from '../src/archon.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { skillsComponent } from './skill-fixtures.mjs';
 
@@ -261,12 +262,22 @@ test('provenance captures only unambiguous task criteria', () => {
   const groom = path.join(repo, '.archon/workflows/harness/harness-groom');
   fs.mkdirSync(groom, { recursive: true });
   fs.writeFileSync(path.join(groom, 'harness-groom.yaml'), 'fixture');
+  // The line says in words what it carries (DH-691); the line an older hb wrote, the encoded list alone, is still read.
+  assert.equal(runInputLine([]), 'Run input: none');
+  assert.match(runInputLine(notes), /^Run input: 2 notes, encoded for the workflow steps: [A-Za-z0-9+/=]+$/);
+  assert.match(runInputLine([notes[0]]), /^Run input: 1 note, encoded for the workflow steps: [A-Za-z0-9+/=]+$/);
   for (const input of [[], [notes[0]]]) {
-    const message = `DH-1\nRun input: ${Buffer.from(JSON.stringify(input)).toString('base64')}`;
-    const result = spawnSync(process.execPath, [gate, 'provenance', dir, 'run', 'harness-groom', message], { cwd: repo, encoding: 'utf8', windowsHide: true });
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'run-input.json'))), input);
+    for (const line of [`Run input: ${Buffer.from(JSON.stringify(input)).toString('base64')}`, runInputLine(input)]) {
+      fs.rmSync(path.join(dir, 'run-input.json'), { force: true });
+      const result = spawnSync(process.execPath, [gate, 'provenance', dir, 'run', 'harness-groom', `DH-1\n${line}`], { cwd: repo, encoding: 'utf8', windowsHide: true });
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'run-input.json'))), input, line);
+      assert.deepEqual(readRunInput(`DH-1\n${line}`), input, line);
+    }
   }
+  assert.equal(invoke(`${task}\n${runInputLine(notes)}\n\nClaim baseline: ${'a'.repeat(40)}`).status, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'run-input.json'))), notes);
+  assert.equal(readRunInput('DH-1 code'), null);
   const file = path.join(TEST_TMP, 'source context.json');
   const version = 'abcdef012345' + 'a'.repeat(52);
   const context = { id: 'DH-1', version, ledger: 'b'.repeat(40), derived: { version }, sections: { notes: 'Baseline done.\n' + 'x'.repeat(50000) } };

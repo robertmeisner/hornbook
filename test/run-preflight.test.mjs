@@ -8,7 +8,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkTaskBranch, taskRunLimitCheck, preflightRun, prepareRun, releaseSourceWarnings, runChildEnv, runWorkflow } from '../src/archon.mjs';
+import { checkTaskBranch, taskRunLimitCheck, preflightRun, prepareRun, readRunInput, releaseSourceWarnings, runChildEnv, runWorkflow } from '../src/archon.mjs';
 import { snapshot } from './backlog-helpers.mjs';
 
 // An id no real task uses, because the merge route's temporary folder is named after it. The pid and the random part
@@ -347,7 +347,7 @@ test('the branch check runs only for harness-task worktree runs with --task; the
   const { project } = setup();
   assert.equal(preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true }).base, BRANCH);
   assert.equal(preflightRun(project, 'harness-task', 'go', { actor: ACTOR }).message, 'go');
-  assert.equal(preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR }).message, `${ID}\nRun input: W10=`);
+  assert.equal(preflightRun(project, 'harness-groom', '', { task: ID, actor: ACTOR }).message, `${ID}\nRun input: none`);
   const unclaimed = setup({ claim: null }).project;
   assert.match(refusal(() => preflightRun(unclaimed, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true })), new RegExp(`${ID} must be claimed by ${ACTOR} before a run \\(claim: none\\)`));
 });
@@ -408,7 +408,7 @@ test('prepared task message retains notes and findings through the real provenan
 });
 
 // The run input the prepared message encodes, as the provenance gate writes it for every node of the run.
-const runInput = (message) => JSON.parse(Buffer.from(message.match(/^Run input: (.+)$/m)[1], 'base64').toString());
+const runInput = readRunInput;
 const REJECTION = { receipt: 'receipts/T-1/2026-reject.json', returnTo: 'IMPLEMENTING', reason: 'The export still truncates names' };
 function stubRejection(project, rejection = REJECTION) {
   const file = path.join(project, '.harness/stub.json');
@@ -525,7 +525,8 @@ test('correlation is included in the command line length guard', () => {
   const { project } = setup();
   git(project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
   const baseline = preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR });
-  const note = 'n'.repeat(Math.floor((23980 - baseline.message.length) / 4) * 3);
+  // 60 characters below the limit: 40 for the words the run-input line puts before a note, 20 for the encoding's slack.
+  const note = 'n'.repeat(Math.floor((23940 - baseline.message.length) / 4) * 3);
   assert.ok(preflightRun(project, 'harness-task', note, { task: ID, actor: ACTOR }).message.length <= 24000);
   const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
   process.env.HB_HOME = home; process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;

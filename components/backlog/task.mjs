@@ -13,7 +13,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkout
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt, versionContinues, versionSnapshot } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, ended, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt, versionContinues, versionSnapshot } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
@@ -57,7 +57,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
     const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear'].includes(key)) { opts[key] = true; continue; }
+    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear', 'closed', 'all'].includes(key)) { opts[key] = true; continue; }
     const value = argv[++i];
     if (value === undefined) throw new Error(`${a} needs a value`);
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
@@ -494,6 +494,7 @@ function print(opts, data, text) {
 }
 
 const linkText = (d) => [
+  ...(d.closed ? [`closed as ${d.closed.kind}${d.closed.duplicateOf ? ` of ${d.closed.duplicateOf}` : ''} by ${d.closed.by} at ${d.closed.at}: ${d.closed.reason} (it was ${d.closed.from}; reopen: hb task reopen ${d.id} --channel "<words>" --as <po>)`] : []),
   ...(d.children.length ? [`parent of ${d.children.map((c) => `${c.id} ${c.stage}`).join(', ')}; its stage follows its children`] : []),
   ...(d.parent ? [`child of ${d.parent}`] : []),
 ].map((l) => `${l}\n`).join('');
@@ -560,10 +561,10 @@ function askJev(request, route = 'decide') {
   }
 }
 
-// Open tasks in ordinal order: not done, not paused and not superseded.
+// Open tasks in ordinal order: not done, not closed, not paused and not superseded.
 const openTasks = (model) => byOrdinal(model).filter((t) => {
   const d = model.derived(t.id);
-  return d.stage !== 'DONE' && !['PAUSED', 'SUPERSEDED'].includes(d.condition);
+  return !ended(d.stage) && !['PAUSED', 'SUPERSEDED'].includes(d.condition);
 });
 // --- optimisation log: the rules are in lib/optimisation.mjs; each write is one ledger commit that appends one line ---
 
@@ -729,7 +730,7 @@ function actionableTask(model, d) {
   const gate = d.gates.find((g) => !g.ok);
   const next_action = d.condition === 'PAUSED' ? `The PO, owner or delegated human must resume ${d.id} with hb task resume ${d.id} --channel "<channel>" --as <actor>; inspect hb task history --task ${d.id}.${d.children.length ? ` Follow the status of children ${d.children.map((c) => c.id).join(', ')}.` : ''}`
     : d.children.length ? `Follow the status of children ${d.children.map((c) => c.id).join(', ')} with hb task status <id> --json.`
-      : d.stage === 'DONE' ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.` : null;
+      : ended(d.stage) ? null : gate ? `For the ${gate.into} gate, inspect hb task status ${d.id} and hb task history --task ${d.id}; supply the missing evidence.` : null;
   const references = [...new Map(blockers.flatMap((b) => b.references).map((r) => [r.value, r])).values()];
   return { blockers, next_action, references };
 }
@@ -767,7 +768,7 @@ function briefDecisions(model, ordered) {
   const out = [];
   for (const t of ordered) {
     const d = model.derived(t.id);
-    if (d.stage === 'DONE') continue;
+    if (ended(d.stage)) continue;
     for (const q of openQuestions(t)) if (q.text.startsWith('material: owner:')) out.push({ task: t.id, kind: 'owner-question', text: q.text });
     if (d.stage === 'REFINING') {
       const gate = d.gates.find((g) => g.into === 'READY');
@@ -789,8 +790,10 @@ function receiptsInOrder(model) {
 // The full brief of the backlog: the JSON of acceptance point #1, its text and its short form.
 export function briefOf(model) {
   const ordered = byOrdinal(model);
+  // Closed tasks are counted on their own, so no stage's count holds them.
   const stages = Object.fromEntries(STATUSES.map((s) => [s, 0]));
-  for (const t of ordered) stages[model.derived(t.id).stage] += 1;
+  let closed = 0;
+  for (const t of ordered) { const { stage } = model.derived(t.id); if (stage === CLOSED) closed += 1; else stages[stage] += 1; }
   const claims = ordered.flatMap((t) => {
     const c = pathClaim(model, t.id);
     if (!c) return [];
@@ -811,7 +814,7 @@ export function briefOf(model) {
   const runs = rows.filter(({ r }) => r.run !== undefined)
     .map(({ task, r }) => ({ run: r.run, task: r.task ?? task, type: r.type, verdict: r.verdict ?? null, head: r.head ?? null }));
 
-  const stagesShown = Object.entries(stages).filter(([, n]) => n > 0).map(([s, n]) => `${s} ${n}`);
+  const stagesShown = [...Object.entries(stages).filter(([, n]) => n > 0).map(([s, n]) => `${s} ${n}`), ...(closed ? [`${CLOSED} ${closed}`] : [])];
   const planCount = new Set([...plan.claim, ...plan.parallel, ...plan.refine]).size;
   const planText = `claim ${ids(plan.claim)}; parallel ${ids(plan.parallel)}; refine ${ids(plan.refine)}`;
   const shortLine = (part, entries, count = entries.length) => `${part}: ${count}${count ? ` — ${entries.slice(0, 3).join('; ')}` : ''}`;
@@ -835,7 +838,7 @@ export function briefOf(model) {
     shortLine('claims', claims.map((c) => `${c.task} ${c.actor.id}${c.expired ? ' EXPIRED' : ''}`)),
     shortLine('delegations', delegations.map((d) => `${d.delegate} ${d.scope}`)),
   ].join('\n');
-  return { ledger: model.commit, now: model.now, stages, claims, next, plan, ...(mismatches.length && { mismatches }), decisions, delegations, runs, text, short };
+  return { ledger: model.commit, now: model.now, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), decisions, delegations, runs, text, short };
 }
 
 // --- commands ---
@@ -857,7 +860,7 @@ const RECORD_EXAMPLES = {
   'dependency-override': { dependency: 'DH-1', reason: 'why the override is needed' },
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen'];
 
 // --- refreshing a task branch after a release ---
 
@@ -925,7 +928,7 @@ const commands = {
       write(opts, actor, (model) => (model.commit ? null : {
         message: 'Create the backlog',
         changes: [
-          ['config.yml', `${stringifyYaml({ task_prefix: prefix })}\nstatuses: [${STATUSES.join(', ')}]\ndefault_status: IDEA\nremote_operations: false\ncheck_active_branches: false\n`],
+          ['config.yml', `${stringifyYaml({ task_prefix: prefix })}\nstatuses: [${[...STATUSES, CLOSED].join(', ')}]\ndefault_status: IDEA\nremote_operations: false\ncheck_active_branches: false\n`],
           ['hb.json', `${JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 20000, integration: 'main' }, null, 2)}\n`],
           ['tasks/.keep', ''],
         ],
@@ -1108,8 +1111,9 @@ const commands = {
     const description = text.split('\n').includes(line) ? text : `${text}\n\n${line}`;
     const runs = String(opts.run ?? '').split(',').filter(Boolean);
     const reply = (data) => print(opts, data, data.filed ? `filed ${data.task}` : `not filed (${data.reason}${data.task ? ` ${data.task}` : ''})`);
-    // The check is exact and covers every open task; only Jev's choice is limited to the first 40.
-    const duplicate = (model) => openTasks(model).find((t) => [].concat(t.meta.labels ?? []).includes('improvement')
+    // The check is exact and covers every open task, and every task the PO closed as declined, duplicate or not-a-fit,
+    // so that idea is not filed again; one closed as obsolete may come back. Jev's choice is limited to the first 40 open tasks.
+    const duplicate = (model) => [...openTasks(model), ...byOrdinal(model).filter((t) => model.derived(t.id).closed && model.derived(t.id).closed.kind !== 'obsolete')].find((t) => [].concat(t.meta.labels ?? []).includes('improvement')
       && (t.sections.description.split('\n').includes(line) || t.meta.title === title));
     const model = load(opts);
     const dup = duplicate(model);
@@ -1663,6 +1667,7 @@ const commands = {
           ? `${actor.id} may not decide ${id}; only the PO (${t.meta.po}) or a delegate it recorded may`
           : `${actor.id} may not decide ${id}; the PO field is empty, so set po in the task file and run hb task save ${id}`);
       }
+      if (model.derived(id).stage === CLOSED) throw refuse(`${id} is closed; a PO decision counts only after hb task reopen ${id} --channel "<words>" --as <po>`);
       if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused; a PO decision counts only after the task is resumed`);
       const { chars, budget, over, largest } = sizeOf(t, model.hb);
       if (over && !opts.decline) throw refuse(`${id} run text is ${chars} characters, over the budget of ${budget}; largest sections: ${largest.map((s) => `${s.section} ${s.chars}`).join(', ')}; tighten it or split it`);
@@ -1888,6 +1893,43 @@ const commands = {
     return reply('pushed', { release: { from: branchRelease, to: active }, from: head, to }, `${id} refreshed: merged origin/${integration} into ${branch} (${branchRelease} -> ${active}) and pushed ${head.slice(0, 12)} -> ${to.slice(0, 12)} without force.`);
   },
 
+  // The PO closes one task or several for good, with one kind and one reason, in one ledger write: the tasks leave
+  // list, next and the brief's open counts, and their files and receipts stay. Only a task before implementation with
+  // no claim is closed; work in progress is released or finished first.
+  close(opts) {
+    const ids = [...new Set(opts._)];
+    const actor = makeActor(opts, call.env);
+    if (!ids.length || !CLOSE_KINDS.includes(opts.kind) || !String(opts.reason ?? '').trim()) throw new Error(`usage: close <id>... --kind ${CLOSE_KINDS.join('|')} --reason "<one sentence>" [--of <id>] --as <po>`);
+    if ((opts.kind === 'duplicate') !== (opts.of !== undefined)) throw new Error('--of <id> names the task a duplicate repeats; it goes with --kind duplicate and with no other kind');
+    const res = write(opts, actor, (model, files) => {
+      if (opts.of !== undefined) { task(model, opts.of); if (ids.includes(opts.of)) throw refuse(`${opts.of} cannot be closed as a duplicate of itself`); }
+      for (const id of ids) {
+        const d = poDecides(model, id, actor, 'close');
+        if (d.stage === CLOSED) throw refuse(`${id} is already closed (${d.closed.kind})`);
+        if (d.claim || STAGE[d.stage] >= STAGE.IMPLEMENTING) throw refuse(`${id} is ${d.stage}${d.claim ? `, claimed by ${d.claim.actor.id}` : ''}; only a task before implementation with no claim is closed: release its claim or finish it first`);
+      }
+      const fields = { kind: opts.kind, reason: String(opts.reason).trim(), ...(opts.of !== undefined && { duplicateOf: opts.of }) };
+      // An older ledger's board settings do not list the status yet; they get it with the first close.
+      const config = files.get('config.yml') ?? '';
+      const board = /^statuses: \[.*\]$/m.test(config) && !/^statuses: \[.*\bCLOSED\b.*\]$/m.test(config) ? [['config.yml', config.replace(/^statuses: \[(.*)\]$/m, `statuses: [$1, ${CLOSED}]`)]] : [];
+      return { message: `PO closes ${ids.join(', ')} (${opts.kind})`, changes: [...ids.map((id) => newReceipt('close', id, fields, actor, 'po')), ...board] };
+    });
+    print(opts, { ids, kind: opts.kind, ledger: res.commit }, `closed ${ids.join(', ')} as ${opts.kind}`);
+  },
+
+  // The PO reopens closed tasks: each returns to the stage it had.
+  reopen(opts) {
+    const ids = [...new Set(opts._)];
+    const actor = makeActor(opts, call.env);
+    if (!ids.length || !String(opts.channel ?? '').trim()) throw new Error('usage: reopen <id>... --channel "<the PO\'s words and where they were said>" --as <po>');
+    const res = write(opts, actor, (model) => {
+      for (const id of ids) if (poDecides(model, id, actor, 'reopen').stage !== CLOSED) throw refuse(`${id} is not closed`);
+      return { message: `PO reopens ${ids.join(', ')}`, changes: ids.map((id) => newReceipt('reopen', id, { channel: opts.channel }, actor, 'po')) };
+    });
+    const stages = ids.map((id) => `${id} ${res.after?.derived(id).stage ?? ''}`.trim());
+    print(opts, { ids, ledger: res.commit }, `reopened ${stages.join(', ')}`);
+  },
+
   pause(opts) { control(opts, 'checkpoint', { condition: 'PAUSED', reason: opts.reason }); },
   resume(opts) { control(opts, 'resume', { channel: opts.channel }); },
 
@@ -1950,7 +1992,7 @@ const commands = {
   reject(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
-    if (!STAGE[opts.to]) throw new Error(`--to must be one of ${STATUSES.slice(1).join(', ')}`);
+    if (!STATUSES.slice(1).includes(opts.to)) throw new Error(`--to must be one of ${STATUSES.slice(1).join(', ')}`);
     write(opts, actor, () => ({ message: `Owner rejects ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'reject', returnTo: opts.to, reason: opts.reason, channel: opts.channel }, actor, 'owner')] }));
     commands.status({ ...opts, _: [id], noFetch: true });
   },
@@ -1968,10 +2010,12 @@ const commands = {
     };
     // Without --status: top-level tasks by ordinal, each parent followed by its children. With it: leaf tasks only, flat.
     const tree = (t, depth) => [row(t, depth), ...(model.children.get(t.id) ?? []).flatMap((c) => tree(model.tasks.get(c), depth + 1))];
-    const rows = opts.status ? byOrdinal(model).map((t) => row(t, 0)).filter((r) => !r.children.length && r.stage === opts.status)
-      : byOrdinal(model).filter((t) => !model.parents.has(t.id)).flatMap((t) => tree(t, 0));
+    // Closed tasks leave the list: --closed lists only them, --all lists every task, and --status CLOSED names them too.
+    const shown = (r) => (opts.all || opts.status === CLOSED ? true : opts.closed ? r.stage === CLOSED : r.stage !== CLOSED);
+    const rows = (opts.status ? byOrdinal(model).map((t) => row(t, 0)).filter((r) => !r.children.length && r.stage === opts.status)
+      : byOrdinal(model).filter((t) => !model.parents.has(t.id)).flatMap((t) => tree(t, 0))).filter(shown);
     const line = (r) => `${'  '.repeat(r.depth)}${r.id.padEnd(8)} ${r.stage.padEnd(12)} ${r.claimant ?? ''} ${r.title}${r.children.length ? ` (parent, ${r.done}/${r.children.length} children DONE)` : ''}`;
-    print(opts, { ledger: model.commit, mismatches: byOrdinal(model).filter((t) => { const d = model.derived(t.id); return d.stage !== 'DONE' && d.condition !== 'SUPERSEDED'; }).flatMap((t) => branchMismatches(model, t)), tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
+    print(opts, { ledger: model.commit, mismatches: byOrdinal(model).filter((t) => { const d = model.derived(t.id); return !ended(d.stage) && d.condition !== 'SUPERSEDED'; }).flatMap((t) => branchMismatches(model, t)), tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');
   },
 
   // Read only: the estimate of each finished task and what its last verified range delivered, with its rounds.
@@ -2239,7 +2283,8 @@ const commands = {
     // Checked once, so an invalid budget or parallel setting fails even a ledger with no tasks.
     runBudget(hb);
     parallelSettings(hb);
-    const ids = opts._.length ? opts._ : [...model.tasks.keys()].sort();
+    // A closed task is groomed only when it is named.
+    const ids = opts._.length ? opts._ : [...model.tasks.keys()].sort().filter((id) => model.derived(id).stage !== CLOSED);
     const findings = [];
     for (const id of ids) {
       const t = task(model, id);
@@ -2316,7 +2361,7 @@ const commands = {
       const changes = [];
       parts.forEach(([, id, title, body], i) => {
         const legacyStage = stages[id];
-        if (!legacyStage || STAGE[legacyStage] === undefined) throw new Error(`--stage ${id}=<status> is required`);
+        if (!STATUSES.includes(legacyStage)) throw new Error(`--stage ${id}=<status> is required`);
         const outcome = body.match(/\*\*Outcome:\*\* (.+)/)?.[1] ?? title;
         const meta = { id, title, status: legacyStage, created_date: opts.date ?? new Date().toISOString().slice(0, 10), labels: ['migrated'], dependencies: [], ordinal: i + 1,
           po: opts.po ?? '', owner: opts.owner ?? opts.po ?? '', coordinator: opts.coordinator ?? '', implementer: claims[id]?.implementer ?? '', baseline: '', integration: opts.integration ?? 'main', environment: '', paths: [], permissions: '' };
@@ -2410,6 +2455,19 @@ function migrateManifest(opts) {
     return { message: `Migrate manifest ${opts.manifest}`, check, changes };
   });
   print(opts, { ledger: res.commit, tasks: [...ids.keys()] }, `migrated ${ids.size} task(s)`);
+}
+
+// The derived task, for a close or a reopen: refused for a parent and for anyone but the task's PO or a delegate.
+function poDecides(model, id, actor, verb) {
+  const t = task(model, id);
+  const kids = model.children.get(id);
+  if (kids) throw refuse(`${id} is a parent task; ${verb} its children instead: ${kids.join(', ')}`);
+  if (actor.id !== t.meta.po && !delegated([...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid], 'po', actor, t)) {
+    throw refuse(t.meta.po
+      ? `${actor.id} may not ${verb} ${id}; only the PO (${t.meta.po}) or a delegate it recorded may`
+      : `${actor.id} may not ${verb} ${id}; the PO field is empty, so set po in the task file and run hb task save ${id}`);
+  }
+  return model.derived(id);
 }
 
 function control(opts, type, fields, receiptTask) {
@@ -2567,6 +2625,11 @@ const HELP = `usage: task.mjs <command> [args]
   confirm-recheck <id> --run R --subject task|code --target V|SHA --proposal F --digest D --artifacts DIR
                                        record a confirmed harness-recheck proposal (coordinator)
   ready <id> --channel "<PO words>" [--decline]
+  close <id>... --kind declined|duplicate|obsolete|not-a-fit --reason "<one sentence>" [--of <id>]
+                                       the PO closes tasks for good, in one write: stage CLOSED, out of list, next and
+                                       the brief's open counts; --of names the task a duplicate repeats
+  reopen <id>... --channel "<PO words>"  the PO reopens closed tasks, each back at the stage it had
+  list [--closed | --all]              closed tasks are left out; --closed lists only them, --all every task
   claim <id> | next | heartbeat <id> | release <id> --reason R
   refresh <id> [--no-push]             merge origin's task integration target into a stale task branch after a release;
                                        only the claimant, coordinator or PO pushes it, without force; --no-push keeps the merge

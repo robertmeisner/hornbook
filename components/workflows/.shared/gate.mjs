@@ -259,8 +259,17 @@ function stoppable() {
 
 // Admits one full-tier check to the machine-wide heavy-check limit (DH-636). The wait happens before runCheck, so it is
 // outside the check's own time limit; the holder releases the slot once the supervised tree is confirmed stopped.
+// The run this gate works for: the id Archon gives every node, or the name of the run's artifacts folder.
+const runIdOf = (root) => process.env.WORKFLOW_ID || path.basename(path.resolve(root));
+// The temporary folder of a baseline checkout, <prefix><run id>-<six characters>. The name carries the run id, so hb
+// clean can tell a leftover of an ended run from a checkout in use; an id that is not a plain name is left out.
+function baselineTemp(prefix, root) {
+  const id = runIdOf(root);
+  return fs.mkdtempSync(path.join(os.tmpdir(), /^[A-Za-z0-9._-]+$/.test(id) ? `${prefix}${id}-` : prefix));
+}
+
 async function admitHeavyCheck(root) {
-  const holder = await acquireHeavyCheck({ project: process.cwd(), run: process.env.WORKFLOW_ID || path.basename(path.resolve(root)), env: process.env });
+  const holder = await acquireHeavyCheck({ project: process.cwd(), run: runIdOf(root), env: process.env });
   heavySlot = holder;
   return holder;
 }
@@ -445,7 +454,7 @@ async function groomBaseline(outDir) {
     for (const entry of integration.checks) fs.copyFileSync(entry.logFile, path.join(dir, entry.log));
   } else {
     result = { contract, checks: [], setup: null };
-    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-groom-baseline-'));
+    const temp = baselineTemp('hb-groom-baseline-', root);
     const worktree = path.join(temp, 'checkout');
     let added = false;
     const releaseStop = stoppable();
@@ -528,7 +537,7 @@ async function baselineEvidence(root, tiers, release, seconds, env) {
     if (saved.key === key && saved.complete && (!tiers.baselineSetup || (saved.setup?.exitCode === 0 && fs.existsSync(saved.setup.log))) && saved.checks.length === Object.keys(tiers.full).length && saved.checks.every((x) => fs.existsSync(x.log) && testResults(x.results))) return saved;
   } catch {}
   const record = { key, baseline, complete: false, checks: [], reason: 'baseline unavailable' };
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-baseline-'));
+  const temp = baselineTemp('hb-baseline-', root);
   const worktree = path.join(temp, 'checkout');
   let added = false;
   try {
@@ -836,10 +845,12 @@ function provenance(outDir, runId, workflow, task) {
   if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
   const originalTask = task;
   let snapshot;
-  const input = task.match(/\nRun input: ([A-Za-z0-9+/=]+)(?=\n\nClaim baseline: [^\n]+$|$)/);
+  // The line says in words what it carries ("none", or the number of notes before the encoded list); a run started by
+  // an older hb carries the encoded list alone.
+  const input = task.match(/\nRun input: (?:none|(?:\d+ notes?, encoded for the workflow steps: )?([A-Za-z0-9+/=]+))(?=\n\nClaim baseline: [^\n]+$|$)/);
   if (input && (workflow === 'harness-task' || workflow === 'harness-groom')) {
     try {
-      const notes = JSON.parse(Buffer.from(input[1], 'base64').toString('utf8'));
+      const notes = input[1] === undefined ? [] : JSON.parse(Buffer.from(input[1], 'base64').toString('utf8'));
       if (!Array.isArray(notes) || notes.some((note) => typeof note !== 'string')) throw new Error('invalid run input');
       fs.writeFileSync(path.join(outDir, 'run-input.json'), JSON.stringify(notes, null, 2));
       task = task.slice(0, input.index) + task.slice(input.index + input[0].length);

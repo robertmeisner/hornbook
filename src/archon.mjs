@@ -770,6 +770,16 @@ function taskContent(show) {
 }
 const taskContentDigest = (show) => createHash('sha256').update(JSON.stringify(taskContent(show))).digest('hex');
 
+// The run's extra input (the caller's message, repair notes, rejection notes) as one line of the run message. Archon
+// shows the message in its run list, so the line says in words what it carries; the notes follow encoded, for the
+// provenance gate. An older run's line is the encoded list alone (`W10=` for none), and both forms are read.
+export const runInputLine = (notes) => `Run input: ${notes.length ? `${notes.length} note${notes.length === 1 ? '' : 's'}, encoded for the workflow steps: ${Buffer.from(JSON.stringify(notes)).toString('base64')}` : 'none'}`;
+export function readRunInput(message) {
+  const line = String(message ?? '').match(/^Run input: (?:none|(?:\d+ notes?, encoded for the workflow steps: )?([A-Za-z0-9+/=]+))$/m);
+  if (!line) return null;
+  return line[1] ? JSON.parse(Buffer.from(line[1], 'base64').toString('utf8')) : [];
+}
+
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
 // Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
@@ -789,6 +799,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     const show = taskScript(project, ['show', task, '--json']);
     let selectedDecisions = [];
     const status = show.derived;
+    if (status?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to run. Its PO reopens it with hb task reopen ${task} --channel "<words>" --as <po>`, 'task-closed');
     if (status?.condition === 'PAUSED') throw refused(`${task} is paused; nothing to run`, 'task-paused');
     if (!status?.claim || status.claim.actor.id !== actor) throw refused(`${task} must be claimed by ${actor} before a run (claim: ${status?.claim?.actor.id ?? 'none'})`, 'claim-missing');
     if (status.version !== show.version || !status.gates?.some((g) => g.into === 'IMPLEMENTING' && g.ok)) throw refused(`${task} claim is not authorized for the current task version`, 'claim-version');
@@ -828,14 +839,17 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     if (selectedDecisions.length) show.interpretations = selectedDecisions;
     else delete show.interpretations;
     message += `\n\n${taskContext(project, show)}`;
-    message += `\nRun input: ${Buffer.from(JSON.stringify([originalMessage, repairNotes, rejectionNotes].filter(Boolean))).toString('base64')}`;
+    message += `\n${runInputLine([originalMessage, repairNotes, rejectionNotes].filter(Boolean))}`;
     message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
     base = `hb/task/${task}`;
   } else if (task && workflow === 'harness-groom') {
     // A groom proposal must keep the task's po and owner, so a task without them can never settle: refuse before any model step.
-    const missing = ['po', 'owner'].filter((k) => !taskScript(project, ['show', task, '--json']).meta?.[k]);
+    const show = taskScript(project, ['show', task, '--json']);
+    // A closed task takes no groom until its PO reopens it.
+    if (show.derived?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to groom. Its PO reopens it with hb task reopen ${task} --channel "<words>" --as <po>`, 'task-closed');
+    const missing = ['po', 'owner'].filter((k) => !show.meta?.[k]);
     if (missing.length) throw refused(`${task} has no ${missing.join(' or ')}; a groom proposal must keep them. Set po, owner, coordinator and implementer in the task's front matter under backlog/tasks/, run hb task save ${task} --as <you>, then run again`, 'roles-missing');
-    message = `${task}\nRun input: ${Buffer.from(JSON.stringify([originalMessage].filter(Boolean))).toString('base64')}`;
+    message = `${task}\n${runInputLine([originalMessage].filter(Boolean))}`;
   }
   else if (task && workflow !== ADJUDICATE && workflow !== RECHECK) message = `${task} ${message ?? ''}`.trim();
   // The message is one command-line argument; Windows caps a command line near 32K characters.

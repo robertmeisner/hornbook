@@ -6,6 +6,7 @@ import os from 'node:os';
 import { parseArgs } from 'node:util';
 import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTools, preflightReport, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
+import { pump } from '../src/pump.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE } from '../src/brief.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
@@ -57,6 +58,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
   deliver <task> --as host:name [--admission text]  resume or start delivery
+  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]  keep build and groom places full
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
     starts in the background and prints its run id (--detach is optional)
   run <workflow> --preflight [--task ID --as host:name]
@@ -145,6 +147,7 @@ const HELP = {
   component: 'hb component add|remove|enable|disable|set ...',
   deliver: 'hb deliver <task> --as host:name',
   lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop',
+  pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
   run: 'hb run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name',
   guide: 'hb guide',
   ui: 'hb ui [--port n]',
@@ -173,6 +176,7 @@ try {
       detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
       port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
       preflight: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
     },
   }));
 } catch (err) {
@@ -396,6 +400,20 @@ const commands = {
       : laneLand(project, { actor: opts.as ?? process.env.HB_ACTOR });
     if (opts.json) { const { lines, ...data } = r; show(data); } else for (const line of r.lines) console.log(line);
     if (r.ok === false) process.exitCode = 1;
+  },
+  // Keeps the places full between a coordinator's decisions; it starts runs through hb run and decides nothing itself.
+  async pump() {
+    if (args.length) throw new Error(`usage: ${HELP.pump}`);
+    const count = (flag, least) => {
+      if (opts[flag] === undefined) return undefined;
+      if (!/^\d+$/.test(opts[flag]) || Number(opts[flag]) < least) throw new Error(`--${flag} needs a whole number${least ? ` of at least ${least}` : ''}, not "${opts[flag]}"`);
+      return Number(opts[flag]);
+    };
+    const limits = { builds: count('builds', 0), grooms: count('grooms', 0), cycles: count('cycles', 1), once: opts.once };
+    await recoverRelease(project);
+    const drift = verify(project).filter((p) => /\.harness\/(bin|rules)\//.test(p));
+    if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
+    await pump(project, opts.as ?? process.env.HB_ACTOR, limits);
   },
   async run() {
     const actor = opts.as ?? process.env.HB_ACTOR;

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { ACTIVE, archonJson, deliveryLines, runWorkflow, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
+import { leftovers } from './clean.mjs';
 import { journals, recoverLaunch, REFUSALS } from './integrate.mjs';
 import { readActive } from './project.mjs';
 import { git } from './util.mjs';
@@ -95,7 +96,7 @@ export async function deliver(project, id, actor, {
   task = taskScript, runs = archonJson, launch = runWorkflow, readJournals = journals,
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines,
   admission, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
-  sayLock = (line) => console.error(line), now = () => new Date().toISOString(), beforeTakeover = null,
+  sayLock = (line) => console.error(line), now = () => new Date().toISOString(), beforeTakeover = null, countLeftovers = leftovers,
 } = {}) {
   if (!id || !/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('deliver needs a task id and --as <host>:<name>');
   const common = commonDir(project);
@@ -207,11 +208,14 @@ export async function deliver(project, id, actor, {
       return inventory.filter((r) => [...ACTIVE, 'paused'].includes(r.status))
         .map((r) => ({ id: r.id, workflow: r.workflow_name, status: r.status }));
     };
+    // The worktrees and run branches that ended runs left behind, shown before a new run is admitted: a project may
+    // limit them, and hb clean removes what is safe. A count that cannot be read is left out and blocks nothing.
+    const left = () => { try { const n = countLeftovers(project); return n && { leftovers: n }; } catch { return null; } };
     const admit = (workflow, state) => {
       let activeRuns;
       try { activeRuns = currentActive(); } catch (e) { return stop(e.message, state); }
-      if (typeof admission !== 'string' || !admission.trim()) return stop(`new ${workflow} launch needs --admission with the applicable instruction and coordinator's capacity decision; inspect activeRuns and confirm the instruction before retrying`, state, { activeRuns });
-      const entry = { admission: { task: id, actor, workflow, basis: admission.trim(), activeRuns, at: now() } };
+      if (typeof admission !== 'string' || !admission.trim()) return stop(`new ${workflow} launch needs --admission with the applicable instruction and coordinator's capacity decision; inspect activeRuns and confirm the instruction before retrying`, state, { activeRuns, ...left() });
+      const entry = { admission: { task: id, actor, workflow, basis: admission.trim(), activeRuns, ...left(), at: now() } };
       sayAdmission(entry.admission);
       recordAdmission(project, entry);
       return null;
@@ -297,7 +301,7 @@ export async function deliver(project, id, actor, {
     if (source) {
       let activeRuns;
       try { activeRuns = currentActive(); } catch (e) { return stop(e.message, state, { source }); }
-      return { outcome: 'admission-required', task: id, source, status: state.status, activeRuns,
+      return { outcome: 'admission-required', task: id, source, status: state.status, activeRuns, ...left(),
         nextAction: `Assess the current active runs, applicable instruction and capacity yourself, then continue with hb deliver ${id} --as ${actor} --admission "<instruction and current capacity decision>". Use existing authority; ask the owner only if authority is missing.` };
     }
     let integration = null;

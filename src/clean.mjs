@@ -11,7 +11,15 @@ import { exists, git, run, storeDir } from './util.mjs';
 const CANDIDATE = /^hb\/(?:task\/([^/]+)|[a-z][a-z0-9-]*-\d+)$/;
 // The project's own convention for a commit head; a receipt head of another shape names a branch.
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const KINDS = ['worktree', 'branch', 'origin-branch'];
+const KINDS = ['worktree', 'baseline-checkout', 'branch', 'origin-branch'];
+// A baseline check works in a detached checkout at <temporary folder>/hb-groom-baseline-<run id>-<random>/checkout (a
+// groom) or hb-baseline-<run id>-<random>/checkout (a task run) and removes it when it ends; a run that was cancelled
+// or killed leaves it behind, still registered as a worktree. The value is the workflow that makes each.
+const BASELINES = { 'hb-groom-baseline-': 'harness-groom', 'hb-baseline-': 'harness-task' };
+const baselineOf = (dir) => Object.entries(BASELINES).find(([prefix]) => path.basename(path.dirname(dir)).startsWith(prefix))?.[1] ?? null;
+// Only a checkout under the system temporary folder counts, by its own name or the one its links resolve to.
+const underTemp = (dir) => [os.tmpdir(), (() => { try { return fs.realpathSync(os.tmpdir()); } catch { return os.tmpdir(); } })()].some((tmp) => inside(dir, tmp));
+const isBaseline = (wt) => !wt.branch && !wt.bare && path.basename(wt.path) === 'checkout' && baselineOf(wt.path) !== null && underTemp(wt.path);
 // How a listed worktree will be retired, kept out of the item so its JSON shape stays the same: { mode, run, evidence }.
 const RETIRE = new WeakMap();
 
@@ -91,6 +99,38 @@ function ownerProblem(run) {
     if (!gone(owner.pid)) return `run ${run.id} still has an active owner process (pid ${owner.pid})`;
   }
   return null;
+}
+
+// Why a baseline checkout may still be in use, or null when no run can be using it. Its folder is named
+// <prefix><run id>-<six random characters>: that run must have ended. A folder without a run id (an older release
+// made it) goes only when no run of the workflow that makes such checkouts is going in this project at all. A
+// registration whose folder is gone has nothing left to use.
+function baselineInUse(dir, runs) {
+  if (!exists(dir)) return null;
+  const going = (r) => ['running', 'pending', 'queued', 'paused'].includes(r.status);
+  const name = path.basename(path.dirname(dir));
+  const id = name.slice(Object.keys(BASELINES).find((prefix) => name.startsWith(prefix)).length).match(/^(.+)-[A-Za-z0-9]{6}$/)?.[1] ?? null;
+  if (id) {
+    const made = runs.find((r) => r.id === id);
+    if (!made) return `run ${id} made it, and Archon does not list that run for this project`;
+    return going(made) ? `run ${id} is ${made.status}` : null;
+  }
+  const other = runs.find((r) => r.workflow_name === baselineOf(dir) && going(r));
+  return other ? `it records no run, and ${baselineOf(dir)} run ${other.id} is ${other.status}` : null;
+}
+
+// A checkout with modified or untracked files is kept: hb clean removes nothing by force.
+function dirty(dir) {
+  const st = git(dir, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all');
+  return !st.ok ? `git status failed: ${tail(st)}` : st.stdout.trim() ? 'has uncommitted changes' : null;
+}
+
+// What ended runs have left in this repository: its linked worktrees, the baseline checkouts among them, and its
+// local run branches. hb deliver prints these before it admits a new run.
+export function leftovers(project) {
+  const [, ...others] = worktrees(project);
+  const branches = must(project, ['for-each-ref', '--format=%(refname:strip=2)', 'refs/heads/hb'], 'git for-each-ref failed').split('\n');
+  return { worktrees: others.length, baselineCheckouts: others.filter(isBaseline).length, runBranches: branches.filter((b) => CANDIDATE.test(b) && !b.startsWith('hb/task/')).length };
 }
 
 // A finished integration's own journal in this checkout: null when there is none, { problem } when it cannot prove a
@@ -368,6 +408,19 @@ function completePlan(project, { cwd = process.cwd() } = {}) {
     }
   }
 
+  // Baseline checkouts of runs that ended. The folder name is hb's own and git lists the checkout as this
+  // repository's worktree, so it is hb's; it holds no branch, and its commit must be on a kept branch.
+  for (const wt of others.filter((w) => isBaseline(w) && !byPath.has(key(w.path)))) {
+    const present = exists(wt.path);
+    const reason = (inside(project, wt.path) || inside(cwd, wt.path) ? 'contains the project folder or the current directory' : null)
+      ?? baselineInUse(wt.path, runs) ?? (mergedInto(wt.sha) ? null : `detached HEAD: ${unmerged}`) ?? (present ? dirty(wt.path) : null);
+    const item = { kind: 'baseline-checkout', name: wt.path, reason, path: wt.path, branch: null, sha: wt.sha, bytes: null };
+    if (reason) { keep.push(item); continue; }
+    item.bytes = present ? size(wt.path) : 0;
+    item.reason = `baseline checkout of a run that ended; ${present ? `${mb(item.bytes)} MB` : 'its folder is gone'}`;
+    remove.push(item);
+  }
+
   const holder = new Map(others.filter((w) => w.branch).map((w) => [w.branch, w.path]));
   for (const [name, sha] of [...local].sort()) {
     if (!CANDIDATE.test(name) || removedBranches.has(name) || decidedBranches.has(name)) continue;
@@ -390,10 +443,11 @@ const line = (verb, i) => `${verb} ${i.kind} ${i.name}: ${i.reason}`;
 
 export function formatClean({ remove, keep, removed = [], failed = [] }) {
   const count = (k) => remove.filter((i) => i.kind === k).length;
-  const bytes = remove.reduce((n, i) => n + (i.bytes ?? 0), 0);
+  const sum = (k) => remove.filter((i) => i.kind === k).reduce((n, i) => n + (i.bytes ?? 0), 0);
+  const bytes = sum('worktree');
   return [
     ...order([...remove.map((i) => ({ ...i, verb: 'remove' })), ...keep.map((i) => ({ ...i, verb: 'keep' }))]).map((i) => line(i.verb, i)),
-    `total: remove ${count('worktree')} worktrees (${mb(bytes)} MB), ${count('branch')} branches, ${count('origin-branch')} origin branches; keep ${keep.length} items`,
+    `total: remove ${count('worktree')} worktrees (${mb(bytes)} MB), ${count('branch')} branches, ${count('origin-branch')} origin branches${count('baseline-checkout') ? `, ${count('baseline-checkout')} baseline checkouts (${mb(sum('baseline-checkout'))} MB)` : ''}; keep ${keep.length} items`,
     ...removed.map(removedLine), ...failed.map((i) => line('failed', i)),
   ].join('\n');
 }
@@ -421,6 +475,11 @@ function abandonRun(project, id, dir) {
 // origins change too.
 function changed(project, item) {
   const now = worktrees(project);
+  if (item.kind === 'baseline-checkout') {
+    const wt = now.find((w) => key(w.path) === key(item.path));
+    if (!wt || !isBaseline(wt) || wt.sha !== item.sha) return 'moved or changed checkout since the listing';
+    try { return baselineInUse(item.path, archonRuns(project)) ?? (exists(item.path) ? dirty(item.path) : null); } catch (e) { return e.message; }
+  }
   if (item.kind === 'worktree') {
     const wt = now.find((w) => key(w.path) === key(item.path));
     if (!wt || wt.branch !== item.branch || wt.sha !== item.sha) return 'moved or changed checkout since the listing';
@@ -532,10 +591,11 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock =
           ? (retire?.mode === 'abandon' ? abandonRun(project, retire.run, item.path)
             : retire?.mode === 'integration' || !item.branch ? git(project, 'worktree', 'remove', item.path)
               : run(archonBin(project), ['complete', item.branch], { env: archonEnv(), cwd: project, allowFail: true }))
+          : item.kind === 'baseline-checkout' ? git(project, 'worktree', 'remove', item.path)
           : item.kind === 'branch' ? git(project, 'update-ref', '-d', `refs/heads/${item.name}`, item.sha)
             : git(project, 'push', `--force-with-lease=refs/heads/${item.name}:${item.sha}`, 'origin', `:refs/heads/${item.name}`);
         if (!r.ok) why = tail(r) || `exited ${r.status}`;
-        else if (item.kind === 'worktree' && exists(item.path)) why = 'still present after removal';
+        else if ((item.kind === 'worktree' || item.kind === 'baseline-checkout') && exists(item.path)) why = 'still present after removal';
       }
       if (why) {
         failed.push({ ...item, reason: why });

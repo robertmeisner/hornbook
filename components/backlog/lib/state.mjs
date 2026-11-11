@@ -5,11 +5,17 @@ import { git } from './ledger.mjs';
 import { fastLaneDiff, fastLaneSettings } from './fast-lane.mjs';
 
 export const STAGE = Object.fromEntries(STATUSES.map((s, i) => [s, i]));
+// CLOSED is a terminal stage outside the flow: the PO closes a task with a reason and may reopen it. It ranks after
+// DONE, so every "at this stage or later" comparison reads a closed task as ended; STATUSES stays the flow itself.
+export const CLOSED = 'CLOSED';
+STAGE[CLOSED] = STATUSES.length;
+export const CLOSE_KINDS = ['declined', 'duplicate', 'obsolete', 'not-a-fit'];
+export const ended = (stage) => stage === 'DONE' || stage === CLOSED;
 const TYPE_STAGE = {
   draft: 'REFINING', grill: 'REFINING', 'po-decision': 'READY', claim: 'IMPLEMENTING', heartbeat: 'IMPLEMENTING', run: 'IMPLEMENTING',
   review: 'REVIEW', verify: 'VERIFY', 'owner-decision': 'ACCEPTANCE',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen']);
 export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL]);
 const MATERIAL = new Set(['blocker', 'should']);
 export const DISPOSITIONS = ['accepted', 'rejected', 'deferred'];
@@ -28,6 +34,7 @@ const REQUIRED = {
   migrated: ['legacyStage', 'history'], 'fast-lane': ['taskVersion', 'attestation'], 'fast-lane-diff': ['taskVersion', 'selection', 'base', 'head', 'digest', 'attestation'],
   'path-change': ['from', 'to', 'paths', 'attestation'],
   interpretation: ['taskVersion', 'run', 'question', 'criterion', 'answer'],
+  close: ['kind', 'reason'], reopen: ['channel'],
 };
 
 export function validateReceipt(r) {
@@ -51,8 +58,10 @@ export function validateReceipt(r) {
   if (r.type === 'po-decision' && !['approve', 'decline'].includes(r.outcome)) problems.push('outcome must be approve or decline');
   if (r.type === 'owner-decision' && !['accept', 'reject'].includes(r.outcome)) problems.push('outcome must be accept or reject');
   if (r.type === 'owner-decision' && r.outcome === 'accept' && !r.verify) problems.push('accept must name the verify receipt');
-  if (r.type === 'owner-decision' && r.outcome === 'reject' && !STAGE[r.returnTo]) problems.push('reject needs returnTo');
-  if (r.type === 'migrated' && STAGE[r.legacyStage] === undefined) problems.push('legacyStage must be a status');
+  if (r.type === 'owner-decision' && r.outcome === 'reject' && !STATUSES.slice(1).includes(r.returnTo)) problems.push('reject needs returnTo');
+  if (r.type === 'migrated' && !STATUSES.includes(r.legacyStage)) problems.push('legacyStage must be a status');
+  if (r.type === 'close' && !CLOSE_KINDS.includes(r.kind)) problems.push(`kind must be one of ${CLOSE_KINDS.join(', ')}`);
+  if (r.type === 'close' && r.kind === 'duplicate' && !r.duplicateOf) problems.push('a duplicate names the task it duplicates in duplicateOf');
   for (const f of r.findings ?? []) if (!f.id || !f.severity) problems.push('each finding needs id and severity');
   if (r.advice !== undefined && (!(r.type === 'review' || (r.type === 'recheck' && r.subject === 'code')) || r.policy !== 'defects-only-v1' || !Array.isArray(r.advice) || r.advice.some((f) => !f || typeof f.id !== 'string' || !f.id.trim() || typeof f.text !== 'string' || !f.text.trim()))) problems.push('malformed code review advice');
   if (r.policy !== undefined && (r.policy !== 'defects-only-v1' || !(r.type === 'review' || (r.type === 'recheck' && r.subject === 'code')) || !Array.isArray(r.advice) || (r.findings ?? []).some((f) => f.severity !== 'blocker'))) problems.push('invalid code review policy');
@@ -225,6 +234,7 @@ export function validReceipts(list, task, globals = [], { finished = () => false
   let valid = [];
   let legacy = null;
   let paused = false;
+  let closed = null;
   let rejection = null;
   const ignored = [];
   const meta = task?.meta ?? {};
@@ -234,6 +244,16 @@ export function validReceipts(list, task, globals = [], { finished = () => false
   const skip = (r, reason) => ignored.push({ receipt: r.file, reason });
   for (const r of list) {
     if (validateReceipt(r).length) { skip(r, 'invalid receipt'); continue; }
+    // Only the PO or a delegate closes and reopens a task, paused or not. While it is closed nothing else counts but
+    // a delegation, so a closed task takes no draft, grill, approval, claim or run.
+    if (r.type === 'close' || r.type === 'reopen') {
+      if ((r.type === 'close') === !!closed) { skip(r, closed ? 'the task is already closed' : 'the task is not closed'); continue; }
+      if (!holds('po', r)) { skip(r, `${r.actor.id} is not the PO or a delegate`); continue; }
+      closed = r.type === 'close' ? r : null;
+      valid.push(r);
+      continue;
+    }
+    if (closed && r.type !== 'delegation') { skip(r, 'written while the task was closed'); continue; }
     if (r.type === 'resume') {
       // Only a person may lift a pause: the PO, the owner, or a human delegate of the PO.
       if (r.actor.kind !== 'human' || !(r.actor.id === meta.po || r.actor.id === meta.owner || holds('po', r))) { skip(r, `${r.actor.id} may not resume`); continue; }
@@ -274,7 +294,7 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     if (r.type === 'migrated') legacy = r;
     valid.push(r);
   }
-  return { valid, legacy, ignored, paused, rejection };
+  return { valid, legacy, ignored, paused, rejection, closed };
 }
 
 // A release is finished when the task, derived from the ledger facts recorded before it, is at VERIFY or later.
@@ -528,7 +548,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   if (kids) {
     const children = kids.map((c) => ({ id: c, stage: deriveTask(model, c, { repo, memo, stack, ledgerOnly }).stage }));
     const { ignored, paused, rejection } = countedReceipts(model, id);
-    const stage = children.reduce((s, c) => (STAGE[c.stage] < STAGE[s] ? c.stage : s), 'DONE');
+    // A closed child does not hold its parent back; a parent whose children are all closed is closed.
+    const stage = children.every((c) => c.stage === CLOSED) ? CLOSED : children.reduce((s, c) => (STAGE[c.stage] < STAGE[s] ? c.stage : s), 'DONE');
     const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: task.version, gates: [], claim: null, released: null, superseded: [], ignored,
       batchBaseline: null, reviewedHead: null, inputs: {}, open: { task: [], code: [] }, parent, children, ...(rejection && { rejection }) };
     stack.delete(id);
@@ -538,7 +559,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const ask = () => (model.ask ??= asker(repo));
   const list = model.receipts.get(id) ?? [];
   const globals = model.receipts.get('*') ?? [];
-  const { valid, legacy, ignored, paused, rejection } = countedReceipts(model, id);
+  const { valid, legacy, ignored, paused, rejection, closed } = countedReceipts(model, id);
   const delegations = [...globals, ...valid].filter((r) => r.type === 'delegation');
   const V = task.version;
   const gates = [];
@@ -829,7 +850,10 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       seen.add(version);
     }
   };
-  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }) };
+  // A closed task is at CLOSED, keeps the stage it had for its reopening, and has no open gate while it is closed.
+  const closure = closed && { kind: closed.kind, reason: closed.reason, ...(closed.duplicateOf && { duplicateOf: closed.duplicateOf }), from: stage, by: closed.actor.id, at: closed.at, receipt: closed.file };
+  if (closed) for (const g of gates) Object.assign(g, { ok: false, reasons: [`${id} is closed (${closed.kind}); its PO reopens it with hb task reopen ${id} --channel "<words>" --as <po>`] });
+  const result = { id, stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }) };
   stack.delete(id);
   memo.set(id, result);
   return result;
@@ -852,7 +876,8 @@ export function snapshotFile(task) {
 // --- regression guard ---
 
 // The explicit reopens a write may make for one task, in order of precedence.
-const reopenReason = (id, own, versionChanged) => (own.some((a) => a.type === 'owner-decision' && a.outcome === 'reject' && a.counted) ? 'owner reject'
+const reopenReason = (id, own, versionChanged) => (own.some((a) => a.type === 'reopen' && a.counted) ? 'reopened by the PO'
+  : own.some((a) => a.type === 'owner-decision' && a.outcome === 'reject' && a.counted) ? 'owner reject'
   : own.some((a) => (['adjudication', 'recheck'].includes(a.type) && a.subject === 'code') && a.counted) ? 'code review evidence'
   : own.some((a) => a.type === 'fast-lane' && a.attestation === 'full' && a.counted) ? 'return to full route'
   : own.some((a) => a.type === 'scope-change' && a.counted) ? 'scope-change'

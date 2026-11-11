@@ -66,3 +66,22 @@ test('ledger contention retries three races, stops at its limit, and reports hoo
   assert.equal(locked.attempts, 2);
   assert.equal(git(project, 'rev-parse', `${locked.commit}^`), moved);
 });
+
+test('an atomic write re-reads a task branch that moved before its lease was sent', () => {
+  const { root, remote, project } = fixtures.tasks(1);
+  const other = clone(root, remote, 'branch-contender');
+  const original = git(project, 'rev-parse', 'origin/main');
+  const ref = 'refs/heads/hb/task/DH-88';
+  git(project, 'push', '-q', 'origin', `${original}:${ref}`);
+  const moved = git(other, 'commit-tree', `${original}^{tree}`, '-p', original, '-m', 'branch move');
+  let calls = 0;
+  const result = casWrite(project, (_base, attempt) => {
+    calls++;
+    if (attempt) return null;
+    git(other, 'push', '-q', 'origin', `${moved}:${ref}`);
+    return { message: 'claim', changes: new Map([['notes/claim', 'claim']]), extraRefs: [`${original}:${ref}`], leases: [`${ref}:${original}`] };
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.unchanged, true);
+  assert.equal(git(remote, 'rev-parse', ref), moved);
+});

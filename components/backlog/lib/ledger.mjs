@@ -173,6 +173,27 @@ function isRejection(output, base) {
     && (output.match(/cannot lock ref /g) ?? []).length === 1;
 }
 
+// An atomic claim can also lose its explicitly leased task branch; prepare must read it again.
+function leasedRefMoved(repo, output, plan) {
+  const lines = output.split('\n').filter((line) => line.startsWith('!\t'));
+  const lock = output.match(/cannot lock ref '(refs\/heads\/[^']+)': is at ([0-9a-f]+) but expected ([0-9a-f]+)/);
+  for (const lease of plan.leases ?? []) {
+    const [ref, expected] = lease.split(':');
+    const stale = lines.some((line) => line.includes(`:${ref}\t[rejected] (stale info)`))
+      && lines.some((line) => line.includes(':refs/heads/hb/backlog\t[rejected] (atomic push failed)'))
+      && lines.every((line) => /\[rejected\] \((stale info|atomic push failed)\)$/.test(line));
+    const locked = lock && lock[1] === ref && lock[3] === expected && (output.match(/cannot lock ref /g) ?? []).length === 1
+      && lines.some((line) => line.includes(`:${ref}\t[remote rejected] (atomic transaction failed)`))
+      && lines.some((line) => line.includes(':refs/heads/hb/backlog\t[remote rejected] (atomic transaction failed)'))
+      && lines.every((line) => line.endsWith('[remote rejected] (atomic transaction failed)'));
+    if (!stale && !locked) continue;
+    const remote = git(repo, ['ls-remote', '--refs', 'origin', ref], { allowFail: true });
+    const actual = remote.out.split('\t')[0];
+    if (remote.ok && actual !== expected && (!locked || actual === lock[2])) return true;
+  }
+  return false;
+}
+
 // One git fast-import stores the blobs, the tree on top of base and the commit, and prints their ids; it writes no ref.
 // The commit equals the one read-tree, hash-object, update-index, write-tree and commit-tree built with the hb identity.
 function buildCommit(repo, base, changes, message) {
@@ -228,10 +249,12 @@ export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache } =
       return { commit, attempts: i + 1, result: plan.result, ...(trackingError ? { trackingError } : {}) };
     }
     lastErr = `${res.err}\n${res.out}`;
-    if (!Number.isInteger(res.status) || !isRejection(lastErr, base) || fetchLedger(repo) === base) throw new Error(`push failed: ${lastErr.trim()}`);
+    if (!Number.isInteger(res.status)) throw new Error(`push failed: ${lastErr.trim()}`);
+    const ledgerRace = isRejection(lastErr, base) && fetchLedger(repo) !== base;
+    if (!ledgerRace && !leasedRefMoved(repo, lastErr, plan)) throw new Error(`push failed: ${lastErr.trim()}`);
     if (i + 1 < attempts) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** i);
   }
-  const e = new Error(`contention: ${BRANCH} changed during ${attempts} attempts; try again`);
+  const e = new Error(`contention: refs changed during ${attempts} attempts; try again`);
   e.contention = true;
   throw e;
 }

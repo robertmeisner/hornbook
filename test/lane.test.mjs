@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { advance, git, makeReady, refine, setup, snapshot, stageOf, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { fixture as integrateFixture, hb, useArchon } from './integrate-helpers.mjs';
-import { laneCheck, laneDrop, laneLand, lanePrep, laneStatus } from '../src/lane.mjs';
+import { clearAbortedMerge, laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
 import { targetLock, withLock } from '../src/integrate.mjs';
 
 const COORD = 'claude:coord';
@@ -15,8 +15,8 @@ const BOTH = PARAGRAPH.replace('one long line', 'one very long line').replace('n
 
 // DH-1 and DH-2 at VERIFY for main. Each adds a file of its own; with `file`, each instead changes other words of the
 // one long line of that file.
-function build({ file = null, second = COORD } = {}) {
-  const p = setup(2);
+function build({ file = null, second = COORD, third = false } = {}) {
+  const p = setup(third ? 3 : 2);
   const { project } = p;
   if (second !== COORD) refine(project, 'DH-2', COORD, { coordinator: second });
   const rel = path.join(project, '.harness/releases/test');
@@ -25,7 +25,10 @@ function build({ file = null, second = COORD } = {}) {
   fs.writeFileSync(path.join(rel, 'check.cjs'), `const fs = require('fs');
 fs.appendFileSync(process.env.LANE_CHECK_COUNTER, 'x');
 const both = ${file ? `fs.readFileSync(${JSON.stringify(file)}, 'utf8').includes(${JSON.stringify(BOTH)})` : "fs.existsSync('src/dh-1/DH-1.txt') && fs.existsSync('src/dh-2/DH-2.txt')"};
-process.exit(both && !process.env.FAKE_CHECK_FAIL ? 0 : 3);
+if (process.env.FAKE_CHECK_FAIL) console.log('not ok 1 - ' + process.env.FAKE_CHECK_FAIL);
+// FAKE_CHECK_PASS=first passes only where the second task's file is absent: on the merge of the first task alone.
+const pass = process.env.FAKE_CHECK_PASS === 'first' ? !fs.existsSync('src/dh-2/DH-2.txt') : both || !!process.env.FAKE_CHECK_PASS;
+process.exit(pass && !process.env.FAKE_CHECK_FAIL ? 0 : 3);
 `);
   fs.writeFileSync(path.join(rel, 'archon/harness/.shared/checks.json'), JSON.stringify({ test: `"${process.execPath.replaceAll('\\', '/')}" "${path.join(rel, 'check.cjs').replaceAll('\\', '/')}"` }));
   fs.writeFileSync(path.join(rel, 'archon/harness/.shared/check-limit.json'), JSON.stringify({ seconds: 300 }));
@@ -36,7 +39,7 @@ process.exit(both && !process.env.FAKE_CHECK_FAIL ? 0 : 3);
   git(project, 'commit', '-qm', 'fixture');
   git(project, 'push', '-q', 'origin', 'main');
   const edits = { 'DH-1': ['one long line', 'one very long line'], 'DH-2': ['never touch', 'do not touch'] };
-  for (const [id, actor, coordinator] of [['DH-1', 'codex:w1', COORD], ['DH-2', 'codex:w2', second]]) {
+  for (const [id, actor, coordinator] of [['DH-1', 'codex:w1', COORD], ['DH-2', 'codex:w2', second], ...(third ? [['DH-3', 'codex:w3', COORD]] : [])]) {
     if (coordinator === COORD) makeReady(project, id);
     else {
       // makeReady, with the adjudication by the task's own coordinator.
@@ -47,7 +50,7 @@ process.exit(both && !process.env.FAKE_CHECK_FAIL ? 0 : 3);
       task(project, ['ready', id, '--channel', 'chat: "Publish READY"'], { as: 'human:robert' });
     }
     task(project, ['claim', id], { as: actor });
-    if (file) {
+    if (file && edits[id]) {
       git(project, 'fetch', '-q', 'origin');
       git(project, 'checkout', '-q', '-B', `work-${id}`, `origin/hb/task/${id}`);
       fs.writeFileSync(path.join(project, file), `# Guide\n\n${PARAGRAPH.replace(...edits[id])}\n`);
@@ -162,22 +165,353 @@ test('different words of one long line are merged word by word; the batch lands 
   assert.equal(checksRun(p), 1);
 });
 
-test('a conflict in a code file is never merged word by word: the lane stops there, and continues without the task once its merge is aborted', () => {
+test('a conflict in a code file is never merged word by word: the task is left out with a hand-off for its claimant, and the lane goes on', () => {
   const p = fixture({ file: 'app.mjs' });
   const before = originMain(p);
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.equal(prep.ok, false);
-  assert.deepEqual([prep.added, prep.missing, prep.stopped.task, prep.stopped.files], [['DH-1'], ['DH-2'], 'DH-2', ['app.mjs']]);
-  assert.match(prep.lines.join('\n'), /DH-2: app\.mjs: not a prose file, so it is not merged word by word\nDH-2: the lane stops here: app\.mjs still conflicts/);
-  const { worktree } = laneStatus(p.project);
-  assert.match(fs.readFileSync(path.join(worktree, 'app.mjs'), 'utf8'), /^<<<<<<< /m);
-  for (const refused of [() => laneCheck(p.project), () => laneLand(p.project, { actor: COORD }), () => lanePrep(p.project, [])]) assert.match(message(refused), /DH-2/);
-  git(worktree, 'merge', '--abort');
-  const again = lanePrep(p.project, []);
-  assert.deepEqual([again.ok, again.steps.map((s) => s.task), again.stopped], [true, ['DH-1'], null]);
-  assert.match(again.lines.join('\n'), /DH-2: its merge was aborted; the task is left out of the lane/);
+  assert.deepEqual([prep.added, prep.missing, prep.conflicts.map((c) => [c.task, c.files])], [['DH-1'], ['DH-2'], [['DH-2', ['app.mjs']]]]);
+  const { record } = prep.conflicts[0];
+  assert.match(prep.lines.join('\n'), /DH-2: app\.mjs: not a prose file, so it is not merged word by word\nDH-2: left out: app\.mjs conflicts with the lane/);
+  assert.ok(prep.lines.join('\n').includes(record));
+  // The hand-off holds both sides of the file, the lane commit (and so the task) behind the other side, and the claimant's route.
+  const text = fs.readFileSync(record, 'utf8');
+  assert.match(text, /^[0-9a-f]+ Integrate DH-1 \(/m);
+  assert.match(text, /^\+.*one very long line/m);
+  assert.match(text, /^\+.*do not touch/m);
+  assert.ok(text.includes('merge --no-edit origin/main') && text.includes('push origin HEAD:hb/task/DH-2') && text.includes('hb run harness-recheck --task DH-2 --subject code'), text);
+  // The lane holds DH-1 alone and nothing is left half merged.
+  const status = laneStatus(p.project);
+  assert.deepEqual([status.steps.map((s) => s.task), git(status.worktree, 'status', '--porcelain')], [['DH-1'], '']);
+  assert.ok(status.lines.join('\n').includes(`DH-2: left out, app.mjs conflict; hand-off for its claimant: ${record}`));
   assert.equal(laneDrop(p.project).ok, true);
   untouched(p, before);
+});
+
+test('failed checks name the failing test and the task whose file it names; hb lane split builds the lane again without it, or with its first half', () => {
+  const p = fixture();
+  const before = originMain(p);
+  lanePrep(p.project, ['DH-1', 'DH-2']);
+  process.env.FAKE_CHECK_FAIL = 'src/dh-2/DH-2.txt';
+  let failed;
+  try { failed = laneCheck(p.project); } finally { delete process.env.FAKE_CHECK_FAIL; }
+  assert.deepEqual([failed.ok, failed.suspects], [false, ['DH-2']]);
+  assert.match(failed.lines.join('\n'), /not ok 1 - src\/dh-2\/DH-2\.txt[\s\S]*next: hb lane split DH-2 /);
+  assert.match(laneStatus(p.project).next, /^hb lane split/);
+  assert.match(message(() => laneSplit(p.project, ['DH-3'])), /DH-3 is not on the lane/);
+  const split = laneSplit(p.project, ['DH-2']);
+  assert.deepEqual([split.steps.map((s) => s.task), split.left, laneStatus(p.project).checks], [['DH-1'], ['DH-2'], 'not run on this head']);
+  assert.match(split.lines.join('\n'), /hb lane prep DH-2 once this one has landed/);
+  assert.match(message(() => laneSplit(p.project, [])), /leaves every task/);
+  // With no task named, the first half stays.
+  laneDrop(p.project);
+  lanePrep(p.project, ['DH-2', 'DH-1']);
+  assert.deepEqual(laneSplit(p.project, []).steps.map((s) => s.task), ['DH-2']);
+  laneDrop(p.project);
+  untouched(p, before);
+});
+
+// As if the process had died right after the push: origin holds the lane head, the lane's state does not say so.
+const pushedWithoutRecord = (p) => {
+  process.env.HB_TEST_LANE_FAIL = 'after-push';
+  try { assert.match(message(() => laneLand(p.project, { actor: COORD })), /stopped by HB_TEST_LANE_FAIL/); } finally { delete process.env.HB_TEST_LANE_FAIL; }
+  assert.equal(laneStatus(p.project).pushed, null);
+};
+
+test('a land whose process died between the push and its record continues from origin; a land after the recording only cleans up', () => {
+  const p = fixture();
+  const prep = prepared(p);
+  pushedWithoutRecord(p);
+  assert.equal(originMain(p), prep.head);
+  assert.deepEqual(['DH-1', 'DH-2'].map((id) => receipts(p, id, 'verify')), [[], []]);
+  // A drop would lose the receipts the pushed head is owed.
+  assert.match(message(() => laneDrop(p.project)), /origin's main holds the merge of DH-1 DH-2 without a verify receipt of this lane/);
+  assert.match(message(() => lanePrep(p.project, [])), /origin's main holds lane commits; .*nothing is added/);
+  // The PO of both tasks is not on integration.allow: it records nothing, also once the head is pushed.
+  assert.match(message(() => laneLand(p.project, { actor: 'human:robert' })), /integration\.allow does not name human:robert for main; nothing is recorded/);
+  assert.deepEqual(['DH-1', 'DH-2'].map((id) => receipts(p, id, 'verify')), [[], []]);
+  process.env.HB_TEST_LANE_FAIL = 'cleanup';
+  let first;
+  try { first = laneLand(p.project, { actor: COORD }); } finally { delete process.env.HB_TEST_LANE_FAIL; }
+  assert.deepEqual([first.ok, first.cleaned, first.integrated], [true, false, prep.head]);
+  assert.equal(first.lines.some((l) => l.startsWith('pushed')), false);
+  const again = laneLand(p.project, { actor: COORD });
+  assert.deepEqual([again.ok, again.cleaned], [true, true]);
+  assert.match(again.lines.join('\n'), /was landed and recorded before; only its cleanup was left/);
+  assert.deepEqual(['DH-1', 'DH-2'].map((id) => receipts(p, id, 'verify').length), [1, 1]);
+  assert.equal(laneStatus(p.project).lane, null);
+  assert.equal(originMain(p), prep.head);
+});
+
+test('after its own push the lane records on the pass the push stood on, even once a retained log is gone; without proof of its push it asks for the checks again', () => {
+  const p = fixture();
+  const prep = prepared(p);
+  process.env.HB_TEST_LANE_FAIL = 'before-record';
+  try { assert.match(message(() => laneLand(p.project, { actor: COORD })), /stopped by HB_TEST_LANE_FAIL/); } finally { delete process.env.HB_TEST_LANE_FAIL; }
+  assert.equal(laneStatus(p.project).pushed, prep.head);
+  assert.match(message(() => laneSplit(p.project, [])), /origin's main holds commits of the lane; nothing is split/);
+  const state = path.join(p.project, '.harness/integration/lane/current.json');
+  const lane = JSON.parse(fs.readFileSync(state, 'utf8'));
+  fs.rmSync(path.join(p.project, lane.result.records[0].output));
+  // A failed run of the checks on the pushed head is never the pass that stays the evidence.
+  process.env.FAKE_CHECK_FAIL = '1';
+  try { assert.equal(laneCheck(p.project).ok, false); } finally { delete process.env.FAKE_CHECK_FAIL; }
+  assert.match(message(() => laneLand(p.project, { actor: COORD })), /the checks did not pass on the lane head/);
+  // The same lane without its proof of the push, or with a proof naming another head or another lane, is refused:
+  // nothing says the pass came before this push.
+  for (const pushProof of [null, { ...lane.pushProof, to: prep.steps[0].merge }, { ...lane.pushProof, run: 'lane-other' }]) {
+    fs.writeFileSync(state, JSON.stringify({ ...lane, pushProof }));
+    assert.match(message(() => laneLand(p.project, { actor: COORD })), /retained log no longer matches its record; run hb lane check/);
+  }
+  fs.writeFileSync(state, JSON.stringify(lane));
+  const landed = laneLand(p.project, { actor: COORD });
+  assert.equal(landed.ok, true);
+  assert.match(landed.lines.join('\n'), /the checks are not run again/);
+  assert.deepEqual(['DH-1', 'DH-2'].map((id) => receipts(p, id, 'verify').length), [1, 1]);
+  assert.equal(checksRun(p), 2);
+});
+
+test('after the push, a task that left VERIFY without its receipt is named; the others get theirs, and the lane can end', () => {
+  const p = fixture();
+  const prep = prepared(p);
+  pushedWithoutRecord(p);
+  // The builder of DH-2 pushes more work: DH-2 leaves VERIFY.
+  git(p.project, 'fetch', '-q', 'origin');
+  git(p.project, 'checkout', '-q', '-B', 'more', 'origin/hb/task/DH-2');
+  fs.writeFileSync(path.join(p.project, 'more.txt'), 'more\n');
+  git(p.project, 'add', 'more.txt');
+  git(p.project, 'commit', '-qm', 'more work');
+  git(p.project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-2');
+  git(p.project, 'checkout', '-q', 'main');
+  assert.notEqual(stageOf(p.project, 'DH-2'), 'VERIFY');
+  const part = laneLand(p.project, { actor: COORD });
+  assert.deepEqual([part.ok, part.recorded, part.left.map((l) => l.task)], [false, ['DH-1'], ['DH-2']]);
+  assert.match(part.lines.join('\n'), /DH-2 is at \w+, not VERIFY; main holds its merge without a verify receipt of this lane/);
+  assert.deepEqual([receipts(p, 'DH-1', 'verify').length, receipts(p, 'DH-2', 'verify').length, stageOf(p.project, 'DH-1')], [1, 0, 'ACCEPTANCE']);
+  assert.match(laneStatus(p.project).next, /hb lane drop --give-up <task>/);
+  // A second land records nothing twice and still names DH-2; a plain drop refuses while DH-2 is owed its receipt.
+  assert.deepEqual(laneLand(p.project, { actor: COORD }).recorded, []);
+  assert.equal(receipts(p, 'DH-1', 'verify').length, 1);
+  assert.match(message(() => laneDrop(p.project)), /origin's main holds the merge of DH-2 without a verify receipt of this lane/);
+  assert.match(message(() => laneDrop(p.project, { giveUp: 'DH-1', actor: COORD })), /owes no verify receipt to DH-1; it owes DH-2/);
+  const { lane } = laneStatus(p.project);
+  const gave = laneDrop(p.project, { giveUp: 'DH-2', actor: COORD }).lines.join('\n');
+  assert.ok(gave.includes('hb task record DH-2 verify --file') && gave.includes(`"head":"${prep.steps[1].merge}"`), gave);
+  assert.match(gave, /ends landed in part/);
+  const record = JSON.parse(fs.readFileSync(path.join(p.project, '.harness/integration/lane', lane, 'lane.json'), 'utf8'));
+  assert.deepEqual([record.outcome, record.givenUp.map((g) => [g.task, g.by])], ['landed in part', [['DH-2', COORD]]]);
+  assert.equal(laneStatus(p.project).lane, null);
+  assert.equal(originMain(p), prep.head);
+});
+
+test('a land about to push applies every check again: after origin was reset, the pass of the earlier push no longer counts', () => {
+  const p = fixture();
+  const prep = prepared(p);
+  process.env.HB_TEST_LANE_FAIL = 'before-record';
+  try { assert.match(message(() => laneLand(p.project, { actor: COORD })), /stopped by HB_TEST_LANE_FAIL/); } finally { delete process.env.HB_TEST_LANE_FAIL; }
+  // Someone undoes the batch on origin; then a retained log of the pass goes missing, or a new release is activated.
+  git(p.project, 'push', '-q', '-f', 'origin', `${prep.steps[0].base}:refs/heads/main`);
+  const state = path.join(p.project, '.harness/integration/lane/current.json');
+  const saved = fs.readFileSync(state, 'utf8');
+  const log = path.join(p.project, JSON.parse(saved).result.records[0].output);
+  const kept = fs.readFileSync(log);
+  fs.rmSync(log);
+  assert.match(message(() => laneLand(p.project, { actor: COORD })), /retained log no longer matches its record; run hb lane check/);
+  // Seeing origin without the head, land clears the saved push record, so no later push can reuse the old pass.
+  assert.deepEqual([laneStatus(p.project).pushed, JSON.parse(fs.readFileSync(state, 'utf8')).pushProof], [null, null]);
+  fs.writeFileSync(log, kept);
+  fs.writeFileSync(state, saved);
+  fs.cpSync(path.join(p.project, '.harness/releases/test'), path.join(p.project, '.harness/releases/test2'), { recursive: true });
+  fs.writeFileSync(path.join(p.project, '.harness/active.json'), JSON.stringify({ release: 'test2' }));
+  assert.match(message(() => laneLand(p.project, { actor: COORD })), /the active release changed to test2 since the checks ran on test/);
+  assert.equal(laneStatus(p.project).pushed, null);
+  assert.equal(originMain(p), prep.steps[0].base);
+  assert.deepEqual(['DH-1', 'DH-2'].map((id) => receipts(p, id, 'verify')), [[], []]);
+});
+
+test('a lane once pushed whose head origin no longer holds can be split and dropped; its saved push record is cleared', () => {
+  const p = fixture();
+  const prep = prepared(p);
+  process.env.HB_TEST_LANE_FAIL = 'before-record';
+  try { message(() => laneLand(p.project, { actor: COORD })); } finally { delete process.env.HB_TEST_LANE_FAIL; }
+  // Origin is reset to the base and another integration lands there, without the lane head.
+  git(p.project, 'fetch', '-q', 'origin');
+  git(p.project, 'checkout', '-q', '-B', 'other', prep.steps[0].base);
+  fs.writeFileSync(path.join(p.project, 'other.txt'), 'other\n');
+  git(p.project, 'add', 'other.txt');
+  git(p.project, 'commit', '-qm', 'another integration');
+  git(p.project, 'push', '-q', '-f', 'origin', 'HEAD:refs/heads/main');
+  git(p.project, 'checkout', '-q', 'main');
+  const split = laneSplit(p.project, ['DH-2']);
+  assert.match(split.lines.join('\n'), /does not hold the lane head [0-9a-f]{12}; the lane's saved push record is cleared/);
+  assert.deepEqual([split.steps.map((s) => s.task), laneStatus(p.project).pushed], [['DH-1'], null]);
+  assert.equal(laneDrop(p.project).ok, true);
+  assert.equal(laneStatus(p.project).lane, null);
+});
+
+test('a pushed head whose process died before the proof, under a new release and without its worktree, is checked again and recorded', () => {
+  const p = fixture();
+  const prep = prepared(p);
+  pushedWithoutRecord(p);
+  fs.cpSync(path.join(p.project, '.harness/releases/test'), path.join(p.project, '.harness/releases/test2'), { recursive: true });
+  fs.writeFileSync(path.join(p.project, '.harness/active.json'), JSON.stringify({ release: 'test2' }));
+  const { worktree } = laneStatus(p.project);
+  fs.rmSync(worktree, { recursive: true, force: true });
+  git(p.project, 'worktree', 'prune');
+  assert.match(message(() => laneLand(p.project, { actor: COORD })), /the active release changed to test2.*run hb lane check again/);
+  assert.deepEqual([laneCheck(p.project).ok, checksRun(p)], [true, 2]);
+  assert.deepEqual(laneLand(p.project, { actor: COORD }).stages, { 'DH-1': 'ACCEPTANCE', 'DH-2': 'ACCEPTANCE' });
+  assert.equal(originMain(p), prep.head);
+});
+
+test('every task of a pushed lane without its receipts can be given up, by the task\'s coordinator or PO only; the lane then ends', () => {
+  const p = fixture();
+  const prep = prepared(p);
+  pushedWithoutRecord(p);
+  // A failing check on the pushed head leaves no pass to record on.
+  fs.rmSync(path.join(p.project, JSON.parse(fs.readFileSync(path.join(p.project, '.harness/integration/lane/current.json'), 'utf8')).result.records[0].output));
+  process.env.FAKE_CHECK_FAIL = '1';
+  try { assert.equal(laneCheck(p.project).ok, false); } finally { delete process.env.FAKE_CHECK_FAIL; }
+  assert.match(message(() => laneDrop(p.project)), /give each up with hb lane drop --give-up/);
+  assert.match(message(() => laneDrop(p.project, { giveUp: 'DH-1', actor: 'claude:other' })), /claude:other is not the coordinator .* of DH-1; nothing is given up/);
+  const one = laneDrop(p.project, { giveUp: 'DH-1', actor: COORD });
+  assert.match(one.lines.join('\n'), /hb task record DH-1 verify --file[\s\S]*the lane still owes DH-2 a receipt/);
+  const two = laneDrop(p.project, { giveUp: 'DH-2', actor: 'human:robert' });
+  assert.match(two.lines.join('\n'), /ends landed in part/);
+  assert.deepEqual([laneStatus(p.project).lane, originMain(p), receipts(p, 'DH-1', 'verify'), receipts(p, 'DH-2', 'verify')], [null, prep.head, [], []]);
+});
+
+// The git in use cleans up an aborted merge itself, so the leftovers are made by hand in a repository named as a lane
+// worktree is.
+test('what an aborted merge left untracked is removed, a directory with its files; any other change stops the lane; only a lane worktree is touched', () => {
+  const lane = { id: 'lane-test', worktree: path.join(tmp(), 'hb-lane-test') };
+  const d = lane.worktree;
+  fs.mkdirSync(d);
+  git(d, 'init', '-q');
+  fs.writeFileSync(path.join(d, 'a.txt'), 'a\n');
+  git(d, 'add', 'a.txt');
+  git(d, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-qm', 'a');
+  fs.writeFileSync(path.join(d, 'x~HEAD'), 'left\n');
+  fs.mkdirSync(path.join(d, 'dir/sub'), { recursive: true });
+  fs.writeFileSync(path.join(d, 'dir/sub/f.txt'), 'left\n');
+  assert.match(message(() => clearAbortedMerge({ ...lane, id: 'lane-other' }, 'DH-9')), /is not the root of the worktree of lane lane-other; nothing is removed/);
+  assert.match(message(() => clearAbortedMerge({ id: 'lane-test', worktree: path.join(d, 'dir') }, 'DH-9')), /not the root of the worktree/);
+  assert.equal(fs.existsSync(path.join(d, 'x~HEAD')), true);
+  assert.deepEqual(clearAbortedMerge(lane, 'DH-9').sort(), ['dir/', 'x~HEAD']);
+  assert.equal(git(d, 'status', '--porcelain'), '');
+  fs.writeFileSync(path.join(d, 'a.txt'), 'changed\n');
+  assert.match(message(() => clearAbortedMerge(lane, 'DH-9')), /DH-9: after its conflicting merge was aborted, the lane worktree .* still differs: .*a\.txt/);
+});
+
+test('what the lane owes is read from origin, never from what an earlier landing noted, and a push clears those notes', () => {
+  const p = fixture();
+  prepared(p);
+  const state = path.join(p.project, '.harness/integration/lane/current.json');
+  const noted = (extra) => fs.writeFileSync(state, JSON.stringify({ ...JSON.parse(fs.readFileSync(state, 'utf8')), ...extra }));
+  // Notes of an earlier landing whose commits origin no longer holds: one task left unrecorded, one given up.
+  noted({ partial: { at: 'x', left: [{ task: 'DH-1', why: 'noted earlier' }] }, givenUp: [{ task: 'DH-2', by: COORD, at: 'x', why: 'noted earlier' }] });
+  process.env.HB_TEST_LANE_FAIL = 'before-record';
+  try { assert.match(message(() => laneLand(p.project, { actor: COORD })), /stopped by HB_TEST_LANE_FAIL/); } finally { delete process.env.HB_TEST_LANE_FAIL; }
+  const pushed = JSON.parse(fs.readFileSync(state, 'utf8'));
+  assert.deepEqual([pushed.partial, pushed.givenUp], [null, []]);
+  // Origin holds both merges now, so both are owed; a stale note naming only DH-1 changes nothing.
+  noted({ partial: { at: 'x', left: [{ task: 'DH-1', why: 'noted earlier' }] } });
+  assert.match(laneDrop(p.project, { giveUp: 'DH-1', actor: COORD }).lines.join('\n'), /the lane still owes DH-2 a receipt/);
+  assert.match(message(() => laneDrop(p.project)), /origin's main holds the merge of DH-2 without a verify receipt of this lane/);
+  assert.match(message(() => laneDrop(p.project, { giveUp: 'DH-1', actor: COORD })), /owes no verify receipt to DH-1; it owes DH-2/);
+  assert.notEqual(laneStatus(p.project).lane, null);
+});
+
+// The lane head H was pushed and its process died before recording; origin is then reset to the merge of DH-1.
+const prefixOnOrigin = (p, prep) => {
+  pushedWithoutRecord(p);
+  git(p.project, 'push', '-q', '-f', 'origin', `${prep.steps[0].merge}:refs/heads/main`);
+};
+
+test('origin reset to the first step of a pushed lane: that step is owed its receipt, is recorded after a check on it, and the rest is no longer owed', () => {
+  const p = fixture();
+  const prep = prepared(p);
+  prefixOnOrigin(p, prep);
+  assert.match(message(() => laneDrop(p.project)), /origin's main holds the merge of DH-1 without a verify receipt of this lane/);
+  assert.match(message(() => lanePrep(p.project, [])), /nothing is added/);
+  // The refusal keeps the line that says DH-2 is no longer owed.
+  assert.match(message(() => laneLand(p.project, { actor: COORD })), /DH-2 is not on it and no longer owed by this lane\nthe checks have not run on [0-9a-f]{12}, the last lane commit origin's main holds; run hb lane check/);
+  // The check passes only on a tree without DH-2's file, so a pass proves it ran on the merge of DH-1.
+  process.env.FAKE_CHECK_PASS = 'first';
+  let checked;
+  try { checked = laneCheck(p.project); } finally { delete process.env.FAKE_CHECK_PASS; }
+  assert.deepEqual([checked.ok, checked.head], [true, prep.steps[0].merge]);
+  assert.match(checked.lines.join('\n'), /holds the lane only up to the merge of DH-1 .*; DH-2 is not on it and no longer owed by this lane/);
+  assert.match(laneStatus(p.project).next, /^hb lane land --as/);
+  const landed = laneLand(p.project, { actor: COORD });
+  assert.deepEqual([landed.tasks, landed.integrated, landed.stages], [['DH-1'], prep.steps[0].merge, { 'DH-1': 'ACCEPTANCE' }]);
+  const [v] = receipts(p, 'DH-1', 'verify');
+  assert.deepEqual([v.integrated, v.range, v.batch], [prep.steps[0].merge, { base: prep.steps[0].base, head: prep.steps[0].merge }, ['DH-1']]);
+  assert.deepEqual([receipts(p, 'DH-2', 'verify'), stageOf(p.project, 'DH-2'), originMain(p)], [[], 'VERIFY', prep.steps[0].merge]);
+  assert.equal(laneStatus(p.project).lane, null);
+});
+
+test('origin reset to the first step of a pushed lane, plus a new commit: that step can be given up, and only that step', () => {
+  const p = fixture();
+  const prep = prepared(p);
+  prefixOnOrigin(p, prep);
+  git(p.project, 'fetch', '-q', 'origin');
+  git(p.project, 'checkout', '-q', '-B', 'later', 'origin/main');
+  fs.writeFileSync(path.join(p.project, 'later.txt'), 'later\n');
+  git(p.project, 'add', 'later.txt');
+  git(p.project, 'commit', '-qm', 'a later integration');
+  git(p.project, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  git(p.project, 'checkout', '-q', 'main');
+  assert.match(message(() => laneDrop(p.project)), /holds the merge of DH-1 without a verify receipt/);
+  assert.match(message(() => laneDrop(p.project, { giveUp: 'DH-2', actor: COORD })), /owes no verify receipt to DH-2; it owes DH-1/);
+  const gave = laneDrop(p.project, { giveUp: 'DH-1', actor: COORD }).lines.join('\n');
+  assert.ok(gave.includes('hb task record DH-1 verify --file') && gave.includes(`"head":"${prep.steps[0].merge}"`), gave);
+  assert.match(gave, /ends landed in part/);
+  assert.equal(laneStatus(p.project).lane, null);
+});
+
+test('a changed active release asks for the checks again before a push, even with the same check commands', () => {
+  const p = fixture();
+  const before = originMain(p);
+  prepared(p);
+  fs.cpSync(path.join(p.project, '.harness/releases/test'), path.join(p.project, '.harness/releases/test2'), { recursive: true });
+  fs.writeFileSync(path.join(p.project, '.harness/active.json'), JSON.stringify({ release: 'test2' }));
+  assert.match(message(() => laneLand(p.project, { actor: COORD })), /the active release changed to test2 since the checks ran on test/);
+  untouched(p, before);
+});
+
+test('a task after a conflicting one still joins the lane and lands; the conflicting task stays at VERIFY with its hand-off', () => {
+  const p = fixture({ file: 'app.mjs', third: true });
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2', 'DH-3']);
+  assert.deepEqual([prep.steps.map((s) => s.task), prep.missing, prep.conflicts.map((c) => c.task)], [['DH-1', 'DH-3'], ['DH-2'], ['DH-2']]);
+  process.env.FAKE_CHECK_PASS = '1';
+  try { assert.equal(laneCheck(p.project).ok, true); } finally { delete process.env.FAKE_CHECK_PASS; }
+  const landed = laneLand(p.project, { actor: COORD });
+  assert.deepEqual([landed.tasks, landed.stages], [['DH-1', 'DH-3'], { 'DH-1': 'ACCEPTANCE', 'DH-3': 'ACCEPTANCE' }]);
+  assert.equal(originMain(p), prep.head);
+  assert.deepEqual([receipts(p, 'DH-2', 'verify'), stageOf(p.project, 'DH-2')], [[], 'VERIFY']);
+});
+
+test('a lane whose head origin holds, or whose origin cannot be read, is not dropped; nor is a pushed lane split', () => {
+  const p = fixture();
+  const prep = prepared(p);
+  pushedWithoutRecord(p);
+  // Origin moved on past the lane head.
+  git(p.project, 'fetch', '-q', 'origin');
+  git(p.project, 'checkout', '-q', '-B', 'after', 'origin/main');
+  fs.writeFileSync(path.join(p.project, 'later.txt'), 'later\n');
+  git(p.project, 'add', 'later.txt');
+  git(p.project, 'commit', '-qm', 'a later integration');
+  git(p.project, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  git(p.project, 'checkout', '-q', 'main');
+  assert.match(message(() => laneDrop(p.project)), /origin's main holds the merge of DH-1 DH-2 without a verify receipt/);
+  const url = git(p.project, 'remote', 'get-url', 'origin');
+  git(p.project, 'remote', 'set-url', 'origin', path.join(p.root, 'no-such-remote'));
+  try { assert.match(message(() => laneDrop(p.project)), /origin's main cannot be read/); } finally { git(p.project, 'remote', 'set-url', 'origin', url); }
+  assert.match(message(() => laneSplit(p.project, ['DH-2'])), /origin's main holds commits of the lane; nothing is split/);
+  // land records the receipts; the branch moving on does not lose the lane's head.
+  assert.equal(laneLand(p.project, { actor: COORD }).integrated, prep.head);
+  assert.deepEqual(['DH-1', 'DH-2'].map((id) => receipts(p, id, 'verify').length), [1, 1]);
 });
 
 test('origin\'s integration branch moves between check and land: the landing is refused and nothing is written', () => {

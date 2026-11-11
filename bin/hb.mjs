@@ -10,7 +10,7 @@ import { pump } from '../src/pump.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE } from '../src/brief.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
-import { laneCheck, laneDrop, laneLand, lanePrep, laneStatus } from '../src/lane.mjs';
+import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
@@ -96,6 +96,13 @@ const USAGE = `hb <command> [--project dir] [--help]
     checks once on the batch head, land pushes it and records one verify receipt
     per task. Only the coordinator or PO of every task may land; no task is accepted
     and no recheck is recorded: a reviewer records the recheck of a changed merge
+  lane split [<task>...]
+    rebuild a lane that was not pushed without the named tasks, or with the
+    first half of its tasks; a task whose merge conflicts is left out by prep
+    with a hand-off file for its claimant
+  lane drop --give-up <task> --as host:name
+    give up the verify receipt a lane landed in part owes a task; prints what the
+    ledger then needs for it. The lane ends once no receipt is owed
   runs report [--days <n>] [--end <date>] [--json]
     report past runs by UTC day and workflow
   guide                                 print the hb-guide skill for the active release
@@ -148,7 +155,7 @@ const HELP = {
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
   deliver: 'hb deliver <task> --as host:name',
-  lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop',
+  lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...]',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name',
   guide: 'hb guide',
@@ -179,6 +186,7 @@ try {
       port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
       preflight: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
       builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
+      'give-up': { type: 'string' },
     },
   }));
 } catch (err) {
@@ -408,14 +416,14 @@ const commands = {
   // A batch of reviewed tasks: merged in order, checked once, landed together (src/lane.mjs).
   async lane() {
     const [sub, ...tasks] = args;
-    if (!['prep', 'check', 'land', 'status', 'drop'].includes(sub) || (sub !== 'prep' && tasks.length)) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
+    if (!['prep', 'check', 'land', 'status', 'drop', 'split'].includes(sub) || (!['prep', 'split'].includes(sub) && tasks.length) || (opts['give-up'] !== undefined && sub !== 'drop')) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
     if (sub !== 'status') {
       await recoverRelease(project);
       const drift = verify(project).filter((p) => /\.harness\/(bin|rules)\//.test(p));
       if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
     }
-    const r = sub === 'prep' ? lanePrep(project, tasks) : sub === 'check' ? laneCheck(project) : sub === 'status' ? laneStatus(project) : sub === 'drop' ? laneDrop(project)
-      : laneLand(project, { actor: opts.as ?? process.env.HB_ACTOR });
+    const r = sub === 'prep' ? lanePrep(project, tasks) : sub === 'check' ? laneCheck(project) : sub === 'status' ? laneStatus(project) : sub === 'drop' ? laneDrop(project, { giveUp: opts['give-up'] ?? null, actor: opts.as ?? process.env.HB_ACTOR })
+      : sub === 'split' ? laneSplit(project, tasks) : laneLand(project, { actor: opts.as ?? process.env.HB_ACTOR });
     if (opts.json) { const { lines, ...data } = r; show(data); } else for (const line of r.lines) console.log(line);
     if (r.ok === false) process.exitCode = 1;
   },

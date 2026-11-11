@@ -2320,7 +2320,8 @@ const HELP = `usage: task.mjs <command> [args]
   init [--prefix DH] [--adopt]         create or adopt the ledger and the backlog/ checkout
   new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?}
   new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
-                                       add a task, its roles set by those flags or left empty; commit your edit of backlog/tasks/<file>
+                                       add a task, its roles set by flags or project defaults; commit your edit of backlog/tasks/<file>
+  role-default <role> <value> | <role> --clear  set or clear a default as a human
   lesson <text> [--task ID] [--source-task ID] add a dated line to a task's Implementation Notes (version and stage stay),
                                        or, without --task, create an IDEA labelled improvement
   improvement --title T --body FILE --cause C [--run IDS] [--source-task ID] [--judge]

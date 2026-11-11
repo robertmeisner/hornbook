@@ -1,7 +1,5 @@
 # Hornbook guide
 
-Set a project default for new task roles with `hb task role-default po human:ann --as human:ann` (roles: `po`, `owner`, `coordinator`, `implementer`); remove one with `hb task role-default po --clear --as human:ann`. Explicit `hb task new` role flags override defaults; unset roles remain empty.
-
 Applies to builder 0.8.0.
 
 The Hornbook builder repository keeps its [logo](assets/logo.png), [hero](assets/hero.png), [social preview](assets/social-preview.png) and [image prompts](assets/prompts.md) under `docs/assets/`. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
@@ -169,6 +167,8 @@ Two one-time steps happen in the tools themselves:
 A teammate who clones the project runs `hb sync`, which sets up their machine to match.
 
 ## Everyday use
+
+Set a project default for new task roles with `hb task role-default po human:ann --as human:ann` (roles: `po`, `owner`, `coordinator`, `implementer`); remove one with `hb task role-default po --clear --as human:ann`. Explicit `hb task new` role flags override defaults; unset roles remain empty.
 
 If a task file cannot be parsed, backlog reads and claims fail with its ledger-relative path and, when available, the offending line. `hb doctor` reports the same problem. Repair the named file in `backlog/tasks/`, save it with `hb task save <id> --as <actor>`, and retry; `hb task verify --json` also lists the diagnostic among its problems.
 

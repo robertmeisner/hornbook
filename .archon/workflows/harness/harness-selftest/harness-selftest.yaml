@@ -1,11 +1,11 @@
 name: harness-selftest
 description: Proves the harness gates without any model. A message containing FAIL fails the required check; a message containing REJECT fails the verdict gate. Either must block every later stage.
-provider: codex
+provider: claude
 nodes:
   - id: provenance # hb:gate
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.103 1b5905f455134663133fc25681b5e302089671ccb24c16a3dff5d00604cdc885
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.104 06e0d39bff2c2a64aee4d795ea600f48abca264447abba368ba04fb5091e41fe
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-selftest selftest
 
   - id: required-check # hb:gate
@@ -43,4 +43,4 @@ nodes:
     depends_on: [verdict-gate]
     bash: |
       set -euo pipefail
-      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.103 1b5905f455134663133fc25681b5e302089671ccb24c16a3dff5d00604cdc885
+      node .archon/workflows/harness/.shared/gate.mjs verify hornbook-0.12.104 06e0d39bff2c2a64aee4d795ea600f48abca264447abba368ba04fb5091e41fe

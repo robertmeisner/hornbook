@@ -26,6 +26,33 @@ export function suiteArgs({ cores, active, timeoutMs = TEST_TIMEOUT_MS }) {
   return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), 'test/**/*.test.mjs'];
 }
 
+// A model step of a workflow run does not run the whole suite itself: its prompt says so, and the workflow's gate runs
+// the suite once after the step, in a shared full-check slot (DH-700). Such a run is recognised narrowly: Claude Code's and
+// Archon's node markers, a working folder inside an Archon run worktree, and no gate or host-check supervisor among the
+// ancestor commands. A gate, hb, a person and CI run as before; HB_ALLOW_FULL_SUITE=1 runs it anyway.
+export function agentOwnRun({ env, cwd, ancestors }) {
+  if (!env.CLAUDECODE || !env.ARCHON_NODE_EXECUTION || env.HB_ALLOW_FULL_SUITE) return false;
+  if (!/[\\/]\.archon[\\/]workspaces[\\/].*[\\/]worktrees[\\/]/.test(cwd)) return false;
+  return ancestors !== null && !ancestors.some((c) => /gate\.mjs|heavy-check-run\.mjs/.test(c));
+}
+
+// The commands of this process's ancestors, nearest first. null when they cannot all be read, and then nothing is refused.
+// shortcut: reads /proc, so only Linux can refuse; give other systems their own reader when workflow steps run there.
+export function ancestorCommands(start = process.ppid, max = 32) {
+  const out = [];
+  let pid = start;
+  try {
+    for (let i = 0; pid > 1; i++) {
+      if (i === max) return null;
+      out.push(fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ').trim());
+      pid = Number(fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').pop().split(' ')[1]);
+      if (!Number.isInteger(pid)) return null;
+    }
+  } catch { return null; }
+  // A chain that stops at pid 0 has an ancestor this process cannot see (another PID namespace): unknown, not complete.
+  return pid === 0 ? null : out;
+}
+
 // A suite killed by a signal, or one that cannot start, fails the run.
 export const exitCodeOf = (result) => (result.error || result.status === null ? 1 : result.status);
 
@@ -89,6 +116,10 @@ function realHome() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (agentOwnRun({ env: process.env, cwd: process.cwd(), ancestors: ancestorCommands() })) {
+    console.error('npm test did not run: this is a model step of a workflow run. The workflow gate runs the whole suite once after your step, in a shared full-check slot, and names each failing test to you.\nRun only the test files of your change, one at a time, for example: node --test test/<file>.test.mjs');
+    process.exit(2);
+  }
   const cores = os.availableParallelism();
   const dir = path.join(testRoot(process.env, os.homedir()), 'running-suites');
   // This run's entry: its own reservation until the test process is started, then that process's entry.

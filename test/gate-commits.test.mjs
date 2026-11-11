@@ -313,3 +313,21 @@ test('the empty branch keeps its own message even with an integration branch set
   assert.equal(res.status, 1);
   assert.match(res.stderr, new RegExp(`no commits on this branch since the run started at ${short(r.base)}`));
 });
+
+test('a prior integration merge and task work pass a complete rerun; a new merge fails', () => {
+  const r = mkRepo();
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'merge', '-q', '--no-ff', '-m', 'integrate', INTEGRATION_REF);
+  const start = r.git('rev-parse', 'HEAD');
+  const folder = rerunFolder(start, r.base, COMPLETE);
+  const prior = r.gate(folder);
+  assert.equal(prior.status, 0, prior.stderr);
+  assert.match(prior.stdout, /1 commit\(s\) of its own/);
+  r.git('checkout', '-q', '-b', 'new-side');
+  r.write('side-new.txt', 'side\n');
+  r.commit('side');
+  r.git('checkout', '-q', 'task');
+  r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'merge', '-q', '--no-ff', '-m', 'during run', 'new-side');
+  const during = r.gate(folder);
+  assert.equal(during.status, 1);
+  assert.match(during.stderr, /merge commit/);
+});

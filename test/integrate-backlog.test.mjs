@@ -33,11 +33,12 @@ test('integration-check passes an unchanged patch and names what a differing one
 
   const diff = merge(p, { extra: true });
   const missing = check(p, diff.base, diff.head);
-  assert.deepEqual([missing.ok, missing.samePatch, missing.problems], [false, false, ['the integrated change differs from the reviewed one and has no recheck']]);
+  assert.deepEqual([missing.ok, missing.samePatch], [false, false]);
+  assert.match(missing.problems.join(), new RegExp(`differs.*${diff.head}.*hb task record DH-1 recheck --file`));
   const t = tmp();
   // A recheck by an implementer does not cover it.
   task(p.project, ['record', ID, 'recheck', '--file', writeJsonFile(t, 'i.json', { subject: 'code', head: diff.head, findings: [] })], { as: 'codex:w1' });
-  assert.deepEqual(check(p, diff.base, diff.head).problems, ['the integrated change differs from the reviewed one and has no recheck']);
+  assert.match(check(p, diff.base, diff.head).problems.join(), /differs from the reviewed one/);
   // A non-implementer's recheck covers it once its material findings are adjudicated.
   task(p.project, ['record', ID, 'recheck', '--file', writeJsonFile(t, 'r.json', { subject: 'code', head: diff.head, findings: [{ id: 'F1', severity: 'should', text: 'extra file' }] })], { as: 'claude:reviewer' });
   const open = check(p, diff.base, diff.head);
@@ -83,6 +84,36 @@ test('integration-check passes an unchanged patch and names what a differing one
   assert.deepEqual(check(p, diff.head, same.head).problems.slice(0, 1), ['the compared range base is not an ancestor of its head']);
   assert.equal(task(p.project, ['status', ID, '--json']).stage, 'ACCEPTANCE');
   assert.match(task(p.project, ['integration-check', ID, '--base', 'main', '--head', diff.head], { fail: true }), /--base must be a full commit id/);
+});
+
+test('target release merges preserve the reviewed patch as the target advances', () => {
+  const p = fixtures.at('VERIFY');
+  fs.writeFileSync(path.join(p.project, 'release.txt'), 'release\n');
+  git(p.project, 'add', 'release.txt');
+  git(p.project, 'commit', '-qm', 'release');
+  git(p.project, 'push', '-q', 'origin', 'HEAD:main');
+  git(p.project, 'fetch', '-q', 'origin');
+  const wt = path.join(tmp(), 'task');
+  git(p.project, 'worktree', 'add', '-q', '--detach', wt, 'origin/hb/task/DH-1');
+  git(wt, 'merge', '-q', '--no-ff', '--no-edit', 'origin/main');
+  const reviewed = git(wt, 'rev-parse', 'HEAD');
+  git(wt, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+  git(p.project, 'fetch', '-q', 'origin');
+  task(p.project, ['record', ID, 'recheck', '--file', writeJsonFile(tmp(), 'branch.json', { subject: 'code', head: reviewed, findings: [] })], { as: 'claude:reviewer' });
+  const first = merge(p);
+  assert.deepEqual([check(p, first.base, first.head).ok, check(p, first.base, first.head).samePatch], [true, true]);
+  fs.writeFileSync(path.join(p.project, 'release2.txt'), 'release two\n');
+  git(p.project, 'add', 'release2.txt');
+  git(p.project, 'commit', '-qm', 'release two');
+  git(p.project, 'push', '-q', 'origin', 'HEAD:main');
+  const second = merge(p);
+  const result = check(p, second.base, second.head);
+  assert.deepEqual([result.ok, result.samePatch, result.problems], [true, true, []]);
+  const extra = merge(p, { extra: true });
+  const differing = check(p, extra.base, extra.head);
+  assert.deepEqual([differing.ok, differing.samePatch], [false, false]);
+  assert.ok(differing.problems.join().includes(extra.head));
+  assert.match(differing.problems.join(), /hb task record DH-1 recheck --file/);
 });
 
 test('integration-check refuses a task that has not passed VERIFY', () => {
@@ -161,13 +192,14 @@ test('integration-check blocks by name when the integrated patch cannot be compu
 
 test('rangeReasons: an uncomputable patch blocks on each side and on both, and is never read as a matching or differing patch', async () => {
   const { rangeReasons } = await import('../components/backlog/lib/state.mjs');
-  const ctx = (patches) => ({
-    ask: () => ({ isAncestor: () => true, patchId: (a, b) => (patches[`${a}..${b}`] === undefined ? 'x' : patches[`${a}..${b}`]) }),
+  const ctx = (patches, base = null) => ({
+    id: 'DH-1', ask: () => ({ isAncestor: () => true, mergeBase: () => base, patchId: (a, b) => (patches[`${a}..${b}`] === undefined ? 'x' : patches[`${a}..${b}`]) }),
     batchBaseline: 'B', reviewedHead: 'R', codeRechecks: [], implementers: new Set(), codeAdjudications: [],
   });
   const range = { base: 'T', head: 'C' };
+  assert.deepEqual(rangeReasons(ctx({ 'M..R': 'p', 'T..C': 'p' }, 'M'), { reviewedHead: 'R', range }), { reasons: [], open: [], samePatch: true });
   const reviewedFails = rangeReasons(ctx({ 'B..R': null }), { reviewedHead: 'R', range });
-  assert.ok(reviewedFails.reasons.some((x) => /cannot compute the patch of the reviewed range/.test(x)));
+  assert.ok(reviewedFails.reasons.some((x) => /cannot compute the patch of the reviewed range B\.\.R/.test(x)));
   assert.equal(reviewedFails.samePatch, false);
   const integratedFails = rangeReasons(ctx({ 'T..C': null }), { reviewedHead: 'R', range });
   assert.ok(integratedFails.reasons.some((x) => /cannot compute the patch of the integrated range/.test(x)));

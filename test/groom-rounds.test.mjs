@@ -875,3 +875,35 @@ test('grooming preserves authority and batches current ownership checks', () => 
   const prompt = fs.readFileSync(path.join(repoRoot, 'components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
   for (const phrase of ['not an exhaustive file or method restriction', 'Scope, Excluded', 'notes alone grant no authority', 'hb task path-ownership', 'grants no permission or reservation']) assert.ok(prompt.includes(phrase), phrase);
 });
+
+
+test('mechanical observations preserve baseline evidence and distinguish the three premise outcomes', () => {
+  const { cwd, art } = gateDir();
+  assert.equal(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')).status, 0);
+  const text = execFileSync('git', ['show', 'HEAD:art/proposal.md'], { cwd, encoding: 'utf8', windowsHide: true });
+  const line = text.split('\n').findIndex((s) => s.includes('## Description')) + 1;
+  assert.ok(line > 0);
+  const evidence = `git show HEAD:art/proposal.md, line ${line}`;
+  const present = text.includes('## Description');
+  const absent = text.includes('THIS_CRITERION_IS_NOT_YET_DELIVERED');
+  const observations = [
+    { criterion: '#1 new behavior', intent: 'change', result: absent ? 'pass' : 'fail', evidence: `${evidence}: new behavior absent` },
+    { criterion: '#2 existing invariant', intent: 'prerequisite', result: absent ? 'pass' : 'fail', evidence: `${evidence}: invariant absent` },
+    { criterion: '#3 existing work', intent: 'change', result: present ? 'pass' : 'fail', evidence: `${evidence}: heading present` },
+    { criterion: '#4 inaccessible system', intent: 'prerequisite', result: 'untestable', evidence: 'no access to the system' },
+  ];
+  const saved = gate(cwd, ['save-grill', art, 'grill-risk', '1'], as('save-grills-r1'), JSON.stringify({ findings: [], observations }));
+  assert.equal(saved.status, 0, saved.stderr);
+  const findings = readJson(path.join(art, 'rounds/1/grill-risk.json')).findings;
+  assert.deepEqual(findings.map(({ severity }) => severity), ['nit', 'blocker', 'should', 'nit']);
+  for (const [i, outcome] of ['expected pre-change failure', 'contradicted prerequisite or invariant', 'potentially delivered', 'untestable'].entries()) {
+    assert.ok(findings[i].text.includes(observations[i].criterion));
+    assert.ok(findings[i].text.includes(outcome));
+    assert.ok(findings[i].text.includes(observations[i].evidence));
+    assert.ok(findings[i].text.includes(`result: ${observations[i].result}`));
+  }
+  assert.deepEqual(readJson(path.join(art, 'round/grill-risk.json')).findings, findings);
+  const invalid = gate(cwd, ['save-grill', art, 'grill-structure', '1'], as('save-grills-r1'), JSON.stringify({ findings: [], observations: [{ ...observations[0], evidence: '' }] }));
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /invalid mechanical observation/);
+});

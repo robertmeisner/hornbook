@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { ACTIVE, archonJson, deliveryLines, runWorkflow, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
@@ -12,23 +13,101 @@ const receiptAt = (project, ledger, file) => {
   return JSON.parse(res.stdout);
 };
 
+// True only when this process cannot check the holder. A valid pid is live on success or EPERM and gone on ESRCH;
+// any other answer stays a refusal, so an unknown holder is never removed.
+const liveness = (pid) => {
+  try { process.kill(pid, 0); return 'live'; } catch (e) {
+    if (e.code === 'ESRCH') return 'dead';
+    return e.code === 'EPERM' ? 'live' : 'unknown';
+  }
+};
+
+// The lock names its holder: host, process id, process start time and task. Only a lock written by this format, on this
+// machine, whose process is gone, is taken over. A taker first claims a marker beside the lock, so only one process may
+// rename a given stale holder, and it re-reads the lock under that claim to rename only the holder it inspected. A rename
+// that finds no file goes back to the normal create, so two processes never both take over.
+function acquireDeliveryLock(lock, id, actor, body, beforeTakeover = null) {
+  const manual = (why) => ({
+    outcome: 'blocked', task: id,
+    reason: `${why}; if no delivery is running, remove ${lock} by hand (rm "${lock}") and run hb deliver ${id} --as ${actor} again`,
+    nextAction: `if no delivery is running, remove ${lock} by hand (rm "${lock}"), then run hb deliver ${id} --as ${actor}`,
+  });
+  let pending = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try { fs.writeFileSync(lock, body, { flag: 'wx' }); return { tookOver: pending }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    pending = null;
+    let raw;
+    try { raw = fs.readFileSync(lock, 'utf8'); } catch (e) {
+      if (e.code === 'ENOENT') continue;
+      return { blocked: manual(`the delivery lock ${lock} is unreadable`) };
+    }
+    if (/^\s*pid\s+\d+\s*$/.test(raw)) return { blocked: manual(`the delivery lock ${lock} records no host name (the older format), so this process cannot check its holder`) };
+    let held;
+    try { held = JSON.parse(raw); } catch { return { blocked: manual(`the delivery lock ${lock} is unreadable`) }; }
+    if (held?.host !== os.hostname()) return { blocked: manual(held?.host
+      ? `the delivery lock ${lock} belongs to host ${held.host} (process ${held.pid ?? 'unknown'}, task ${held.task ?? 'unknown'}), which this process cannot check`
+      : `the delivery lock ${lock} records no host name (the older format), so this process cannot check its holder`) };
+    if (!Number.isInteger(held.pid) || held.pid <= 0) return { blocked: manual(`the delivery lock ${lock} records no readable process id`) };
+    const state = liveness(held.pid);
+    if (state === 'live') return { blocked: {
+      outcome: 'blocked', task: id,
+      reason: `delivery lock held by process ${held.pid} on ${held.host} for task ${held.task ?? 'unknown'}; inspect it with hb task status ${held.task ?? id} --json`,
+      nextAction: `wait for that delivery to finish; if process ${held.pid} is stuck, end it yourself, then run hb deliver ${id} --as ${actor} again`,
+    } };
+    if (state === 'unknown') return { blocked: manual(`cannot determine whether delivery process ${held.pid} on ${held.host} still exists`) };
+    // The holder is gone, but another delivery may finish its own takeover before this process renames it. The claim lets
+    // only one taker rename this holder, and the re-read below guards the bytes that are actually renamed.
+    beforeTakeover?.();
+    const claim = `${lock}.${held.pid}.takeover`;
+    try { fs.writeFileSync(claim, JSON.stringify({ pid: process.pid, task: id }), { flag: 'wx' }); } catch (e) {
+      if (e.code !== 'EEXIST') return { blocked: manual(`a takeover claim for the stale delivery lock ${lock} could not be created (${e.code ?? e.message})`) };
+      let claimant = null;
+      try { claimant = JSON.parse(fs.readFileSync(claim, 'utf8')); } catch { /* an unreadable claim is named by its path */ }
+      return { blocked: {
+        outcome: 'blocked', task: id,
+        reason: `another delivery${claimant?.pid ? ` (process ${claimant.pid})` : ''} is taking over the stale delivery lock ${lock} for task ${held.task ?? 'unknown'}; wait for it to finish, then run hb deliver ${id} --as ${actor} again`,
+        nextAction: `wait for that delivery, then run hb deliver ${id} --as ${actor}; if its process is gone, remove ${claim} and ${lock} by hand (rm "${claim}"; rm "${lock}"), then run hb deliver ${id} --as ${actor} again`,
+      } };
+    }
+    try {
+      let now = null;
+      try { now = fs.readFileSync(lock, 'utf8'); } catch (e) {
+        if (e.code !== 'ENOENT') return { blocked: manual(`the delivery lock ${lock} is unreadable`) };
+      }
+      if (now !== raw) continue;
+      const stale = `${lock}.${process.pid}.stale`;
+      try { fs.renameSync(lock, stale); } catch (e) {
+        if (e.code === 'ENOENT') continue;
+        return { blocked: manual(`the stale delivery lock ${lock} from process ${held.pid} could not be taken over (${e.code ?? e.message})`) };
+      }
+      try { fs.rmSync(stale, { force: true }); } catch { /* a leftover stale file blocks nothing */ }
+      pending = held;
+    } finally {
+      try { fs.rmSync(claim, { force: true }); } catch { /* a leftover claim blocks only later takeovers, which say so */ }
+    }
+  }
+  return { blocked: manual(`the delivery lock ${lock} kept changing while it was being acquired`) };
+}
+
 // One task through the real workflows: implement and review, integrate and verify, then either resume a known attempt of
 // this delivery or start the next one. It never repeats an unrecorded attempt, guesses an identity, or decides acceptance.
 export async function deliver(project, id, actor, {
   task = taskScript, runs = archonJson, launch = runWorkflow, readJournals = journals,
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines,
-  admission, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`), now = () => new Date().toISOString(),
+  admission, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
+  sayLock = (line) => console.error(line), now = () => new Date().toISOString(), beforeTakeover = null,
 } = {}) {
   if (!id || !/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('deliver needs a task id and --as <host>:<name>');
   const common = commonDir(project);
   if (!common) throw new Error('cannot identify the project Git common directory; nothing launched');
   const lock = path.join(common, 'hb', 'delivery.lock');
   fs.mkdirSync(path.dirname(lock), { recursive: true });
-  try {
-    fs.writeFileSync(lock, `pid ${process.pid}\n`, { flag: 'wx' });
-  } catch (e) {
-    if (e.code === 'EEXIST') return { outcome: 'blocked', task: id, reason: `delivery already running or its lock needs inspection: ${lock}` };
-    throw e;
+  const lockBody = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task: id });
+  const acquired = acquireDeliveryLock(lock, id, actor, lockBody, beforeTakeover);
+  if (acquired.blocked) return acquired.blocked;
+  if (acquired.tookOver) {
+    const prior = acquired.tookOver;
+    sayLock(`hb: took over the delivery lock from process ${prior.pid} on host ${prior.host} for task ${prior.task ?? 'unknown'} (started ${prior.started ?? 'unknown'}); continuing delivery`);
   }
   try {
     const read = () => {
@@ -37,7 +116,12 @@ export async function deliver(project, id, actor, {
       if (show.ledger !== status.ledger || show.version !== status.version) throw new Error(`${id} changed while reading it; inspect its status`);
       return { show, status };
     };
-    const stop = (reason, state, extra = {}) => ({ outcome: 'blocked', task: id, reason, status: state.status, ...extra });
+    // Every stop names a command, so the CLI's last line is actionable for a person and for a script.
+    const stop = (reason, state, extra = {}) => ({
+      outcome: 'blocked', task: id, reason, status: state.status,
+      nextAction: `run hb task status ${id} --json, fix what it reports, then run hb deliver ${id} --as ${actor} again`,
+      ...extra,
+    });
     const listing = () => {
       for (let limit = 1000; limit <= 100000; limit *= 10) {
         const res = runs(project, ['workflow', 'runs', '--limit', String(limit)]);
@@ -88,6 +172,15 @@ export async function deliver(project, id, actor, {
       if (candidates.length > 1) return { ambiguous: candidates };
       return candidates.length ? { run: candidates[0] } : null;
     };
+    // An attempt delivery cannot attribute is never followed by a new run: the existing evidence decides the recovery.
+    const attemptRefusal = (attempt) => {
+      if (attempt?.unknown) return stop(`unresolved source attempt ${attempt.unknown.join(', ')}; inspect .harness/runs.jsonl, .harness/last-run-*.log and hb ui for the actual run. If an actual run ID is found, run hb run --check <actual-run-id> --as ${actor}; mismatched or missing evidence remains blocked. If no run ID can be established, keep the task paused and ask the coordinator to inspect the original host and Archon records before any retry`, state, { runs: attempt.unknown });
+      if (attempt?.ambiguous) return stop(`more than one source run could belong to ${id}: ${attempt.ambiguous.join(', ')}; finish each with hb run --check <run-id> --as ${actor}, then run hb deliver ${id} again`, state, { runs: attempt.ambiguous });
+      return null;
+    };
+    const integrationRefusal = (open) => (open.length
+      ? stop(`unfinished integration: ${open.map(({ j }) => j.run ?? j.launch).join(', ')}; inspect its journal and use the existing recovery commands`, state)
+      : null);
 
     const currentActive = () => {
       const inventory = listing();
@@ -111,17 +204,46 @@ export async function deliver(project, id, actor, {
     if (state.status.children?.length) return stop('parent task: deliver its children separately', state);
     if (state.status.claim?.actor?.id !== actor) return stop('actor does not hold the task claim', state);
     if (actor === 'pool:agents' || ![state.show.meta.coordinator, state.show.meta.po].includes(actor)) return stop('actor is not the task coordinator or PO', state);
+    if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject ${state.status.open.code?.length ? 'code' : 'task'} --as ${actor}`, state);
+    // A claimed REVIEW task with no independent review has one safe next step: review the committed batch through the
+    // workflow. Existing recovery evidence keeps precedence, and delivery itself launches nothing.
+    if (state.status.stage === 'REVIEW') {
+      // The derived VERIFY reason names the missing batch review; any other REVIEW reason keeps its own refusal.
+      const lacksBatchReview = (state.status.gates?.find((g) => g.into === 'VERIFY')?.reasons ?? [])
+        .some((r) => r.startsWith('no review covering the batch'));
+      if (!lacksBatchReview) return stop('task needs a different action before delivery', state);
+      let early, attempt;
+      try {
+        early = openIntegrations();
+        attempt = sourceAttempt();
+      } catch (e) {
+        return stop(`cannot establish the review recovery for ${id}: ${e.message}; inspect .harness/runs.jsonl, .harness/integration/ and hb ui before another run`, state);
+      }
+      const unfinished = integrationRefusal(early);
+      if (unfinished) return unfinished;
+      const refused = attemptRefusal(attempt);
+      if (refused) return refused;
+      if (attempt) {
+        const source = await resumeRun(attempt.run, 'source run');
+        state = read();
+        if (source.verdict === 'running') return stop(`source run ${source.run} is still ${source.status}; finish it with hb run --wait ${source.run} --as ${actor}, then run hb deliver ${id} --as ${actor} again`, state, { source });
+        if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome)) return stop(`source run ${source.run} is recorded; run hb deliver ${id} --as ${actor} again to continue`, state, { source });
+        return stop(`resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}; read its evidence, fix the cause, then run hb deliver ${id} again`, state, { source });
+      }
+      const command = `hb run harness-task --task ${id} --as ${actor}`;
+      return stop(`the batch from ${state.status.batchBaseline ?? 'its baseline'} has no independent review; run ${command} to review the committed work through the workflow`, state, { nextAction: command });
+    }
     if (!['IMPLEMENTING', 'VERIFY', 'ACCEPTANCE'].includes(state.status.stage)) return stop('task needs a different action before delivery', state);
-    if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop('material findings need coordinator adjudication', state);
     // An integration journal belongs to the batch the reviewed head came from; until it is finished or refused for good,
     // no source run starts beside it.
     const early = state.status.stage === 'IMPLEMENTING' ? openIntegrations() : [];
-    if (early.length) return stop(`unfinished integration: ${early.map(({ j }) => j.run ?? j.launch).join(', ')}; inspect its journal and use the existing recovery commands`, state);
+    const unfinished = integrationRefusal(early);
+    if (unfinished) return unfinished;
     let source = null;
     if (state.status.stage === 'IMPLEMENTING') {
       const attempt = sourceAttempt();
-      if (attempt?.unknown) return stop(`unresolved source attempt ${attempt.unknown.join(', ')}; inspect .harness/runs.jsonl, .harness/last-run-*.log and hb ui for the actual run. If an actual run ID is found, run hb run --check <actual-run-id> --as ${actor}; mismatched or missing evidence remains blocked. If no run ID can be established, keep the task paused and ask the coordinator to inspect the original host and Archon records before any retry`, state, { runs: attempt.unknown });
-      if (attempt?.ambiguous) return stop(`more than one source run could belong to ${id}: ${attempt.ambiguous.join(', ')}; finish each with hb run --check <run-id> --as ${actor}, then run hb deliver ${id} again`, state, { runs: attempt.ambiguous });
+      const refused = attemptRefusal(attempt);
+      if (refused) return refused;
       if (attempt) source = await resumeRun(attempt.run, 'source run');
       else {
         const denied = admit('harness-task', state);
@@ -129,18 +251,27 @@ export async function deliver(project, id, actor, {
         source = await launch(project, 'harness-task', '', { task: id, actor });
       }
       state = read();
+      if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject code --as ${actor}`, state, { source });
       if (source.verdict !== 'passed' || !['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) || state.status.stage !== 'VERIFY') {
         const why = source.verdict === 'running'
           ? `source run ${source.run} is still ${source.status}; finish it with hb run --wait ${source.run} --as ${actor}`
           : attempt
             ? `resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}; read its evidence, fix the cause, then run hb deliver ${id} again`
             : 'source run did not produce a reviewed task ready for integration';
-        return stop(why, state, { source });
+        const recovery = state.status.fastLane?.selected && source.verdict !== 'running' && source.verdict !== 'passed'
+          ? `; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for repair, independent re-review and fresh checks` : '';
+        return stop(why + recovery, state, { source });
       }
     }
     if (state.status.condition === 'PAUSED') return stop('task is paused', state, { source });
     if (state.status.claim?.actor?.id !== actor || ![state.show.meta.coordinator, state.show.meta.po].includes(actor)) return stop('claim or integration authority changed', state, { source });
     if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop('material findings need coordinator adjudication', state, { source });
+    if (state.status.stage === 'VERIFY' && state.status.fastLane && !state.status.fastLane.eligible) {
+      const reason = state.status.fastLane.reason ?? 'diff attestation missing or stale';
+      if (reason === 'diff attestation missing or stale') return { outcome: 'attestation-required', task: id, source, status: state.status, reason,
+        nextAction: `Inspect the diff and follow the attestation instructions from hb task fast-lane-diff ${id}; then run hb deliver ${id} --as ${actor} again. If ineligible or uncertain, use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for the full route.` };
+      return stop(`${reason}; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for the full route`, state, { source });
+    }
     if (source) {
       let activeRuns;
       try { activeRuns = currentActive(); } catch (e) { return stop(e.message, state, { source }); }
@@ -225,6 +356,11 @@ export async function deliver(project, id, actor, {
     const result = packet();
     return { outcome: 'acceptance-required', task: id, source, integration, status: state.status, taskDetails: state.show, packet: result, nextAction: result.nextAction };
   } finally {
-    fs.unlinkSync(lock);
+    // Release only the lock this process wrote; a lock another delivery installed meanwhile is left alone.
+    try {
+      if (fs.readFileSync(lock, 'utf8') === lockBody) fs.unlinkSync(lock);
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
   }
 }

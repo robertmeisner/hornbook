@@ -30,6 +30,7 @@ Environment tested: Windows 11, Node 24, Claude Code 2.1.312, Codex CLI 0.165.0,
 | Pin integrity | Enforced | Tamper check on rebuild and update; release tree hash on activate | Lock and release tests |
 | Tamper resistance against an agent in a run | Guided | Tamper-evident only: agents have full access; the host check is the verdict | Design decision |
 | User files never overwritten | Enforced | Ledger ownership, preflight collision refusal | `install preserves user content`, `a collision refuses` tests |
+| A component that supplies a workflow skill cannot be disabled | Enforced | `setComponent` refuses `enabled: false` for a component whose skill is in the release's `archon.workflowSkills`, before writing, naming the component and skill and printing the route; a collision on a project's own workflow skill prints the same route | `test/dh-509-workflow-skill-component.test.mjs` |
 | Retry limits | Enforced | Archon `max_iterations: 5`; one fix pass | Runs `b00ec8b6`, `7c1dedf6` stopped at the limit |
 | Implementer must produce work | Enforced | `gate.mjs commits` in the loop condition, before every review round, and in verify and final gate | Run `7c1dedf6`; `test/check-reuse.test.mjs` |
 | Builds never merge other branches | Enforced | `gate.mjs commits` reads `HB_INTEGRATION_BRANCH`, which `hb run` takes from the task's `integration` field, and refuses a merge, a rebase or fast-forward pull from `origin/<integration>`, a cherry-pick of one of its commits, and a run with no integration branch | `test/gate-commits.test.mjs` |

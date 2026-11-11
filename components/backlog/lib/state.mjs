@@ -204,10 +204,12 @@ export const delegated = (delegations, role, actor, task) => delegations.some((r
 // Receipts that count, in ledger order. Invalid, unauthorised and paused-period receipts are ignored and reported.
 // `globals` holds ledger-wide receipts such as delegations with scope "*". `finished(release)` says whether a release
 // ended finished work; such a release only ends the claim and keeps everything recorded before it.
+// `rejection` is the latest authorized rejection no later acceptance has cleared: its receipt, return stage and reason.
 export function validReceipts(list, task, globals = [], { finished = () => false } = {}) {
   let valid = [];
   let legacy = null;
   let paused = false;
+  let rejection = null;
   const ignored = [];
   const meta = task?.meta ?? {};
   const delegations = () => [...globals, ...valid].filter((r) => r.type === 'delegation');
@@ -230,7 +232,14 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     }
     if (r.type === 'owner-decision' && r.outcome === 'reject') {
       if (!holds('owner', r)) { skip(r, `${r.actor.id} is not the owner or a delegate`); continue; }
+      // A rejection outlives the later scope changes and releases that empty `valid`, until an acceptance clears it.
+      rejection = { receipt: r.file, returnTo: r.returnTo, reason: r.reason || null };
       valid = invalidate(valid, r.returnTo); drop(r.returnTo);
+    } else if (r.type === 'owner-decision' && r.outcome === 'accept') {
+      // Only an owner's or delegate's acceptance of the verify counting at that moment clears it; a stale or
+      // unauthorized acceptance leaves the rejection standing.
+      const verify = valid.filter((x) => x.type === 'verify').at(-1);
+      if (rejection && r.verify === verify?.file && holds('owner', r)) rejection = null;
     } else if (r.type === 'scope-change') {
       if (!holds('po', r)) { skip(r, `${r.actor.id} is not the PO or a delegate`); continue; }
       valid = invalidate(valid, 'READY', { regrill: r.regrill }); drop('READY');
@@ -246,7 +255,7 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     if (r.type === 'migrated') legacy = r;
     valid.push(r);
   }
-  return { valid, legacy, ignored, paused };
+  return { valid, legacy, ignored, paused, rejection };
 }
 
 // A release is finished when the task, derived from the ledger facts recorded before it, is at VERIFY or later.
@@ -416,10 +425,10 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A parent's stage is its earliest child's; its own dependencies and receipts do not move it.
   if (kids) {
     const children = kids.map((c) => ({ id: c, stage: deriveTask(model, c, { repo, memo, stack, ledgerOnly }).stage }));
-    const { ignored, paused } = countedReceipts(model, id);
+    const { ignored, paused, rejection } = countedReceipts(model, id);
     const stage = children.reduce((s, c) => (STAGE[c.stage] < STAGE[s] ? c.stage : s), 'DONE');
     const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: task.version, gates: [], claim: null, released: null, superseded: [], ignored,
-      batchBaseline: null, reviewedHead: null, inputs: {}, open: { task: [], code: [] }, parent, children };
+      batchBaseline: null, reviewedHead: null, inputs: {}, open: { task: [], code: [] }, parent, children, ...(rejection && { rejection }) };
     stack.delete(id);
     memo.set(id, result);
     return result;
@@ -427,7 +436,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const ask = () => (model.ask ??= asker(repo));
   const list = model.receipts.get(id) ?? [];
   const globals = model.receipts.get('*') ?? [];
-  const { valid, legacy, ignored, paused } = countedReceipts(model, id);
+  const { valid, legacy, ignored, paused, rejection } = countedReceipts(model, id);
   const delegations = [...globals, ...valid].filter((r) => r.type === 'delegation');
   const V = task.version;
   const legacyAt = (stage) => legacy && STAGE[legacy.legacyStage] >= STAGE[stage] && (!legacy.taskVersion || legacy.taskVersion === V);
@@ -680,7 +689,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const attestation = last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.base === batchBaseline && r.head === reviewedHead && r.digest === diff.digest && r.attestation === 'eligible'));
     fastLane = { selected: true, eligible: !!attestation && !diff.reason && reviewedHead === taskHead, reason: diff.reason ?? (!attestation ? 'diff attestation missing or stale' : reviewedHead !== taskHead ? 'revision changed after review' : null), ...(!diff.reason && { digest: diff.digest }) };
   }
-  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim), released: released && summarizeClaim(released), superseded, ignored, batchBaseline, reviewedHead, inputs, open, repairs, parent, children: [], ...(probe && { probe: probeResult }) };
+  const result = { id, stage, condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim), released: released && summarizeClaim(released), superseded, ignored, batchBaseline, reviewedHead, inputs, open, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }) };
   stack.delete(id);
   memo.set(id, result);
   return result;

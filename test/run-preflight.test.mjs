@@ -407,6 +407,54 @@ test('prepared task message retains notes and findings through the real provenan
   assert.ok(prep.message.length <= 24000);
 });
 
+// The run input the prepared message encodes, as the provenance gate writes it for every node of the run.
+const runInput = (message) => JSON.parse(Buffer.from(message.match(/^Run input: (.+)$/m)[1], 'base64').toString());
+const REJECTION = { receipt: 'receipts/T-1/2026-reject.json', returnTo: 'IMPLEMENTING', reason: 'The export still truncates names' };
+function stubRejection(project, rejection = REJECTION) {
+  const file = path.join(project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(file, 'utf8'));
+  stub.show.derived.rejection = rejection;
+  fs.writeFileSync(file, JSON.stringify(stub));
+}
+
+test('a rejection is a run-input item on its own and keeps its place beside the caller and repair notes', () => {
+  const { project } = setup();
+  const opts = { task: ID, actor: ACTOR, noWorktree: true };
+  assert.deepEqual(runInput(preflightRun(project, 'harness-task', '', opts).message), []);
+  stubRejection(project);
+  const only = runInput(preflightRun(project, 'harness-task', '', opts).message);
+  assert.equal(only.length, 1);
+  assert.ok(only[0].includes(REJECTION.receipt), only[0]);
+  assert.match(only[0], /return stage IMPLEMENTING/);
+  assert.match(only[0], /The export still truncates names/);
+  const file = path.join(project, '.harness/stub.json');
+  const stub = JSON.parse(fs.readFileSync(file, 'utf8'));
+  stub.show.derived.repairs = [{ receipt: 'review.json', finding: 'F1', severity: 'blocker', head: 'a'.repeat(40), text: 'Repair this finding' }];
+  fs.writeFileSync(file, JSON.stringify(stub));
+  const notes = runInput(preflightRun(project, 'harness-task', 'caller note', opts).message);
+  assert.equal(notes[0], 'caller note');
+  assert.match(notes[1], /Repair this finding/);
+  assert.equal(notes[2], only[0]);
+});
+
+test('a reason over 500 characters is truncated in the run input and the note names the receipt with the full text', () => {
+  const { project } = setup();
+  stubRejection(project, { ...REJECTION, reason: `${'x'.repeat(500)}TAIL` });
+  const [note] = runInput(preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true }).message);
+  assert.ok(note.includes('x'.repeat(500)), note.length);
+  assert.equal(note.includes('TAIL'), false);
+  assert.match(note, /truncated at 500 characters/);
+  assert.ok(note.includes(REJECTION.receipt));
+});
+
+test('a rejection whose receipt recorded no reason says so in the run input', () => {
+  const { project } = setup();
+  stubRejection(project, { ...REJECTION, reason: null });
+  const [note] = runInput(preflightRun(project, 'harness-task', '', { task: ID, actor: ACTOR, noWorktree: true }).message);
+  assert.match(note, /no reason was recorded/);
+  assert.ok(note.includes(REJECTION.receipt));
+});
+
 // Runs fn with the stand-in Archon in place and every console.error line captured, as a launcher reads prepareRun's
 // warnings off stderr. The caller restores in a finally, so a refusal still lets its lines be read.
 function captureErrors() {

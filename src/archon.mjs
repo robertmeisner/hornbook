@@ -1833,7 +1833,14 @@ const sameBytes = (a, b) => exists(a) && exists(b) && fs.readFileSync(a).equals(
 // evidence; the caller applies a proposal only when the list is empty and nothing else is wrong.
 export function limitOutcome(nodes, artifacts, { run, status, cycle, limit, expected }) {
   const byId = new Map(nodes.map((n) => [n.nodeId, n]));
-  const output = (id) => String(byId.get(id)?.outputPreview ?? '');
+  // Archon 0.14 gives a failed exec node no outputPreview: its last output line is the tail of the node's error,
+  // "Bash node '<id>' failed [exit <n>]: <line>". Read without it, the limit message was never found and a groom that
+  // used every round lost its final proposal.
+  const output = (id) => {
+    const n = byId.get(id);
+    // An empty preview counts as none, so a failed node that carries only an error is still read.
+    return String(n?.outputPreview || String(n?.error ?? '').replace(/^Bash node '[\w-]+' failed \[exit \d+\]: /, ''));
+  };
   const message = output(cycle).match(new RegExp(`^${cycle} reached its limit of ([1-9]\\d*) rounds without settling$`, 'm'));
   if (byId.get(cycle)?.state !== 'failed' || !message) return null;
   const problems = [];

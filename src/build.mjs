@@ -633,6 +633,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
   skills['hb-guide'] = { surfaces: agents, reuse: false };
 
   copyFile(path.join(builderRoot, 'docs/model-guidance.json'), path.join(tmp, 'model-guidance.json'));
+  if (manifest.taskRunLimit !== undefined) writeJson(path.join(tmp, 'task-run-limit.json'), manifest.taskRunLimit);
 
   const content = treeHash(tmp, walk(tmp).filter((f) => !f.startsWith(GUIDE_DIR)));
   writeJson(path.join(tmp, LOCK), lock);

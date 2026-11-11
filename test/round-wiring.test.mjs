@@ -4,12 +4,14 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
+import { endRecordedPid } from './started-pid.mjs';
 import { expandRounds } from '../src/build.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
-import { endTree } from '../components/workflows/.shared/process-tree.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
+const HELPER = pathToFileURL(path.join(repoRoot, 'test/started-pid.mjs')).href;
 const GATE = path.join(repoRoot, 'components/workflows/.shared/gate.mjs');
 const page = (n) => String(n).padStart(2, '0');
 const tmp = (p) => fs.mkdtempSync(path.join(TEST_TMP, p));
@@ -110,19 +112,24 @@ function taskScenario(scenario) {
   const shared = path.join(cwd, '.archon/workflows/harness/.shared');
   writeJson(path.join(shared, 'identity.json'), { release: 'r1' });
   const childPid = path.join(art, 'child.pid');
-  if (scenario.infrastructure) scenario.cleanup?.(async () => {
-    if (!fs.existsSync(childPid)) return;
-    const pid = Number(fs.readFileSync(childPid, 'utf8'));
-    let line;
-    try {
-      line = process.platform === 'win32'
-        ? spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: 'utf8', windowsHide: true }).stdout
-        : fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8');
-    } catch { return; }
-    // The unique fixture path is in its argv; never signal a reused or unconfirmed pid.
-    if (line?.includes(childPid)) await endTree(pid, { graceMs: 0 });
-  });
-  const command = scenario.infrastructure ? `"${process.execPath}" -e "require('fs').writeFileSync(process.argv[1], String(process.pid)); require('fs').writeFileSync(process.argv[2], ''); setInterval(() => {}, 60000)" "${childPid}" "${path.join(art, 'test.ready')}"` : `node -e "process.exit(require('fs').readFileSync('f','utf8').trim().split('\\n').length <= ${scenario.failUntil ?? 0} ? 1 : 0)"`;
+  const fixture = path.join(art, 'check-fixture.mjs');
+  if (scenario.infrastructure) {
+    // The check writes its own pid and start time before it starts its work, so a cleanup after a gate failure can end it
+    // with endRecordedPid (DH-174).
+    fs.writeFileSync(fixture, [
+      "import fs from 'node:fs';",
+      `import { startTimeOf } from ${JSON.stringify(HELPER)};`,
+      'fs.writeFileSync(process.argv[2], JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) }));',
+      "fs.writeFileSync(process.argv[3], '');",
+      'setInterval(() => {}, 60000);',
+    ].join('\n'));
+    scenario.cleanup?.(async () => {
+      let record;
+      try { record = JSON.parse(fs.readFileSync(childPid, 'utf8')); } catch { return; }
+      await endRecordedPid(record.pid, record.startTime, { graceMs: 0 });
+    });
+  }
+  const command = scenario.infrastructure ? `"${process.execPath}" "${fixture}" "${childPid}" "${path.join(art, 'test.ready')}"` : `node -e "process.exit(require('fs').readFileSync('f','utf8').trim().split('\\n').length <= ${scenario.failUntil ?? 0} ? 1 : 0)"`;
   writeJson(path.join(shared, 'checks.json'), { test: command });
   if (scenario.infrastructure) writeJson(path.join(shared, 'check-limit.json'), { seconds: 0.1 });
   const forge = (n) => {
@@ -393,8 +400,8 @@ test('failed checks exhaust the review limit and a timeout blocks the next revie
   const timed = taskScenario({ reviews: { 1: 'changes' }, infrastructure: true, cleanup: (fn) => t.after(fn),
     after: (id, { art }) => {
       if (id !== 'fix-check-r1') return;
-      const pid = Number(fs.readFileSync(path.join(art, 'child.pid'), 'utf8'));
-      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'the timed-out fixture must be gone before the gate returns');
+      const record = JSON.parse(fs.readFileSync(path.join(art, 'child.pid'), 'utf8'));
+      assert.throws(() => process.kill(record.pid, 0), { code: 'ESRCH' }, 'the timed-out fixture must be gone before the gate returns');
       fs.rmSync(path.join(art, 'child.pid'));
     },
   });

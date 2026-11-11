@@ -84,10 +84,16 @@ function implementGuidance(project) {
   const parsed = parseNodes(workflow);
   const node = parsed.nodes.find((n) => n.id === 'implement');
   if (!node) throw new Error('implement node missing');
-  const rootValue = (key) => workflow.match(new RegExp(`^${key}:\\s*([^\\s#]+)`, 'm'))?.[1];
+  const scalar = (line) => {
+    if (line === undefined) return undefined;
+    const match = line.match(/:\s*(?:"([A-Za-z0-9._-]+)"|'([A-Za-z0-9._-]+)'|([A-Za-z0-9._-]+))\s*(?:#.*)?$/);
+    if (!match) throw new Error('implement configuration unreadable');
+    return match[1] ?? match[2] ?? match[3];
+  };
+  const rootValue = (key) => scalar(parsed.lines.find((line) => line.startsWith(`${key}:`)));
   const ownValue = (key) => {
     const entry = node.keys.find((k) => k.name === key && !k.claudeOnly);
-    return entry && parsed.lines[entry.line].match(/:\s*([^\s#]+)/)?.[1];
+    return scalar(entry && parsed.lines[entry.line]);
   };
   const mapped = release.archon?.models?.['harness-task']?.implement;
   const pick = Object.fromEntries(['provider', 'model', 'effort'].map((key) => [key, mapped ? mapped[key] : ownValue(key) ?? rootValue(key)]));

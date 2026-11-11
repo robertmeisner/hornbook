@@ -952,6 +952,12 @@ test('implement guidance reads active release overrides and survives missing or 
   fs.copyFileSync(path.resolve('docs/model-guidance.json'), path.join(dir, 'model-guidance.json'));
   const read = () => brief(project, { fetch: false, now: NOW, archon: emptyArchon });
   assert.equal(read().implementGuidance.guidance.model, 'gpt-6.1-terra');
+  for (const quote of ['"', "'"]) {
+    fs.writeFileSync(workflow, `provider: ${quote}codex${quote} # provider\nmodel: other\neffort: low\nnodes:\n  - id: implement\n    model: ${quote}gpt-6.1-terra${quote} # model\n    effort: ${quote}high${quote}\n    prompt: hi\n`);
+    const result = read();
+    assert.equal(result.implementGuidance.guidance.model, 'gpt-6.1-terra');
+    assert.match(briefText(result), /codex\/gpt-6\.1-terra high/);
+  }
   fs.writeFileSync(release, JSON.stringify({ archon: { models: { 'harness-task': { implement: { provider: 'codex', model: 'gpt-6.1-terra', effort: 'medium' } } } } }));
   assert.equal(read().implementGuidance.guidance.effort, 'medium');
   fs.writeFileSync(release, JSON.stringify({ archon: { models: { 'harness-task': { implement: { provider: 'codex', model: 'unknown', effort: 'high' } } } } }));

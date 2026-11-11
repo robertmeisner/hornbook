@@ -195,13 +195,14 @@ describe('timed calls end their process', () => {
   });
 
   test('on Linux, a timed callJev ends the descendants of its launcher at the timeout', { skip: WINDOWS && 'Linux only: the descendants of a timed call are Excluded on Windows' }, async (t) => {
-    const env = { ...process.env, HB_JEV_LAUNCHER: DESCENDANT_LAUNCHER, PIDFILE: pidFile('descendant-7'), HB_TEST_READY_FILE: pidFile('descendant-7') };
+    const file = pidFile('descendant-7');
+    t.after(() => endRecorded(file));
+    const env = { ...process.env, HB_JEV_LAUNCHER: DESCENDANT_LAUNCHER, PIDFILE: file, HB_TEST_READY_FILE: file };
     const request = path.join(root, 'request-7.json');
     fs.writeFileSync(request, '{}');
     const res = callJev('decide', request, env, { timeout: 2000 });
     assert.equal(res.cause, 'Jev did not answer within 2000 ms');
-    const descendant = await recordOf(pidFile('descendant-7'));
-    t.after(() => endRecordedPid(descendant.pid, descendant.startTime));
+    const descendant = await recordOf(file);
     await gone(descendant.pid);
   });
 

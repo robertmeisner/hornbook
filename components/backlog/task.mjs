@@ -3,7 +3,7 @@
 // Run it as a program, or call runSync() or run() to run one command in the calling process.
 import { documents } from './lib/documents.mjs';
 import { fastLaneSettings, fastLaneDiff } from './lib/fast-lane.mjs';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -55,7 +55,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
     const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full'].includes(key)) { opts[key] = true; continue; }
+    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush'].includes(key)) { opts[key] = true; continue; }
     const value = argv[++i];
     if (value === undefined) throw new Error(`${a} needs a value`);
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
@@ -827,6 +827,48 @@ const RECORD_EXAMPLES = {
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
 const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change'];
 
+// --- refreshing a task branch after a release ---
+
+// The release a commit's .harness/ledger.json names; null when the ref or file is missing or says none.
+function releaseAt(ref, cwd = call.project) {
+  const shown = git(cwd, ['show', `${ref}:.harness/ledger.json`], { allowFail: true });
+  if (!shown.ok) return null;
+  try {
+    const release = JSON.parse(shown.out).release;
+    return typeof release === 'string' && release ? release : null;
+  } catch { return null; }
+}
+
+// The release this checkout activated; null when .harness/active.json is missing or says none.
+function activeRelease() {
+  try {
+    const release = JSON.parse(fs.readFileSync(path.join(call.project, '.harness/active.json'), 'utf8')).release;
+    return typeof release === 'string' && release ? release : null;
+  } catch { return null; }
+}
+
+// Fetches origin's branch into its remote-tracking ref: { ref }, { missing } or { error }.
+function fetchBranch(branch) {
+  const listed = git(call.project, ['ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`], { allowFail: true });
+  if (listed.status === 2) return { missing: true };
+  if (!listed.ok) return { error: fetchFailure(branch, listed.err || `git exited ${listed.status}`) };
+  const ref = `refs/remotes/origin/${branch}`;
+  const res = lockRetry(() => git(call.project, ['fetch', '-q', 'origin', `+refs/heads/${branch}:${ref}`], { allowFail: true }));
+  if (!res.ok) return { error: fetchFailure(branch, res.err || `git exited ${res.status}`) };
+  staleRefs(call.project);
+  return { ref };
+}
+
+// The commands that redo a conflicted merge by hand, phrased as the preflight advice is.
+const refreshRoute = (id, integration, dir) => [
+  'git fetch origin',
+  `git worktree add --detach "${dir}" origin/hb/task/${id}`,
+  `git -C "${dir}" merge --no-edit origin/${integration}`,
+  'resolve the conflicting files, git add them and git commit --no-edit',
+  `git -C "${dir}" push origin HEAD:refs/heads/hb/task/${id}`,
+  `git worktree remove --force "${dir}"`,
+].join('\n');
+
 const commands = {
   docs(opts) {
     if (opts._.join(' ') !== 'refresh') throw new Error('usage: docs refresh [--commit <ref>] --as <actor>');
@@ -1470,6 +1512,89 @@ const commands = {
     const stage = res.after.derived(id).stage;
     print(opts, { id, ledger: res.commit, finished, stage }, finished ? `released ${id}; it stays ${stage} and its finished work is kept`
       : `released ${id}; it needs a new PO decision (ready) before it can be claimed again`);
+  },
+
+  // Brings a stale task branch up to origin's task-specific integration target after a release: a merge in a temporary
+  // worktree, pushed without force by the claimant, coordinator or PO. --no-push keeps the merge and prints the push.
+  refresh(opts) {
+    const id = opts._[0];
+    if (!id) throw new Error('usage: refresh <id> [--no-push] --as <actor>');
+    if (opts.dryRun) throw new Error('refresh writes no ledger; use --no-push to merge without pushing');
+    if (opts.ref) throw new Error('refresh reads the current backlog and the active release; --ref is not allowed');
+    const actor = makeActor(opts, call.env);
+    const model = load(opts);
+    const t = task(model, id);
+    const d = model.derived(id);
+    const integration = t.meta.integration || 'main';
+    const branch = `hb/task/${id}`;
+    const reply = (outcome, data, text) => print(opts, { id, stage: d.stage, integration, outcome, ...data }, text);
+
+    // A parent has no branch of its own, and a task at VERIFY or later is integrated already: neither is refreshed.
+    if (d.children.length) return reply('ineligible', { children: d.children.map((c) => c.id) }, `${id} is a parent task and has no branch of its own; nothing was merged. Refresh a child task instead.`);
+    if (STAGE[d.stage] >= STAGE.VERIFY) return reply('integrates', {}, `${id} is ${d.stage}; it integrates as it is, so nothing was merged. A merge would send it back to REVIEW, so its branch is refreshed only at IMPLEMENTING or REVIEW.`);
+    if (!['IMPLEMENTING', 'REVIEW'].includes(d.stage)) return reply('ineligible', {}, `${id} is ${d.stage}; a task branch is refreshed only at IMPLEMENTING or REVIEW, so nothing was merged.`);
+
+    const active = activeRelease();
+    if (!active) throw new Error('cannot read the active release from .harness/active.json; nothing was merged. Run hb doctor, activate a release, then run this command again.');
+
+    const remote = fetchBranch(branch);
+    if (remote.missing) throw new Error(`origin has no ${branch}; nothing was merged. Claim ${id} with hb task claim ${id} --as ${actor.id}, then run this command again.`);
+    if (remote.error) throw new Error(`${remote.error}; nothing was merged.`);
+    const head = git(call.project, ['rev-parse', remote.ref]).out;
+    const branchRelease = releaseAt(remote.ref);
+    if (!branchRelease) throw new Error(`${branch} has no readable .harness/ledger.json naming a release; nothing was merged. Restore the harness files on the branch, or claim ${id} again.`);
+    if (branchRelease === active) return reply('no-op', { release: active, head }, `${id} needs no refresh: ${branch} already names the active harness ${active}; nothing was merged or pushed.`);
+
+    // Who may push this branch: its claimant, its coordinator or its PO, and no one else.
+    const allowed = [d.claim?.actor.id, t.meta.coordinator, t.meta.po].filter(Boolean);
+    const mayPush = allowed.includes(actor.id);
+    const who = allowed.length ? `only ${allowed.join(', ')} may` : 'no claimant, coordinator or PO is recorded, so no one may';
+    if (!opts.noPush && !mayPush) throw refuse(`${actor.id} may not push ${branch}: ${who}. Run hb task refresh ${id} --no-push to inspect the merge without pushing it; nothing was merged.`);
+
+    const target = fetchBranch(integration);
+    if (target.missing) throw new Error(`origin has no ${integration}; nothing was merged. Push that branch or correct ${id}'s integration field, then run this command again.`);
+    if (target.error) throw new Error(`${target.error}; nothing was merged.`);
+    const targetRelease = releaseAt(target.ref);
+    if (targetRelease !== active) {
+      throw refuse(`${branch} names harness ${branchRelease}, and the active release is ${active}, but origin/${integration} names ${targetRelease ?? 'no harness release'}, so merging it would not bring the branch up to date; nothing was merged. Push the activation of ${active} to ${integration}, then run hb task refresh ${id} again.`);
+    }
+    // Merging would change nothing here, but the branch's ledger would stay stale: report it rather than push a no-op.
+    if (git(call.project, ['merge-base', '--is-ancestor', target.ref, remote.ref], { allowFail: true }).ok) {
+      throw new Error(`${branch} already contains origin/${integration}, but its ledger names ${branchRelease} rather than the active ${active}; nothing was merged or pushed. Move the branch to the active release, or claim ${id} again.`);
+    }
+
+    const dir = path.join(os.tmpdir(), `hb-refresh-${id}-${process.pid}-${randomBytes(3).toString('hex')}`);
+    const added = git(call.project, ['worktree', 'add', '-q', '--detach', dir, remote.ref], { allowFail: true });
+    if (!added.ok) throw new Error(`cannot create a temporary worktree at ${dir}: ${added.err || `git exited ${added.status}`}; nothing was merged or pushed.`);
+    const drop = () => {
+      const res = git(call.project, ['worktree', 'remove', '--force', dir], { allowFail: true });
+      if (!res.ok) out('stderr', `note: could not remove the temporary worktree ${dir}: ${res.err || `git exited ${res.status}`}\n`);
+    };
+    const merged = git(dir, ['merge', '--no-edit', target.ref], { allowFail: true });
+    if (!merged.ok) {
+      const files = git(dir, ['diff', '--name-only', '--diff-filter=U'], { allowFail: true }).out.split('\n').filter(Boolean);
+      drop();
+      if (files.length) throw new Error(`merging origin/${integration} into ${branch} conflicts in ${files.join(', ')}; nothing was pushed and ${branch} is unchanged. Resolve it by hand:\n${refreshRoute(id, integration, dir)}`);
+      throw new Error(`merging origin/${integration} into ${branch} failed: ${merged.err || `git exited ${merged.status}`}; nothing was pushed and ${branch} is unchanged.`);
+    }
+    const to = git(dir, ['rev-parse', 'HEAD']).out;
+    const mergedRelease = releaseAt('HEAD', dir);
+    if (mergedRelease !== active) {
+      throw new Error(`merged origin/${integration} into ${branch} in ${dir}, but the result names harness ${mergedRelease ?? 'none'} rather than the active ${active}; nothing was pushed. Inspect ${dir}, or claim ${id} again.`);
+    }
+    const pushCommand = `git -C "${dir}" push origin HEAD:refs/heads/${branch}`;
+    const pushNote = mayPush ? '' : `\nOnly the claimant, coordinator or PO may push it (${allowed.join(', ') || 'none recorded'}); ${actor.id} may not.`;
+    const removeCommand = `git worktree remove --force "${dir}"`;
+    if (opts.noPush) return reply('no-push', { release: { from: branchRelease, to: active }, from: head, to, worktree: dir }, `${id} refreshed in ${dir}: merged origin/${integration} into ${branch} (${branchRelease} -> ${active}); nothing was pushed.${pushNote}\nInspect it with: git -C "${dir}" log --oneline -3\nPush it with: ${pushCommand}\nRemove it with: ${removeCommand}`);
+    const pushed = lockRetry(() => git(dir, ['push', 'origin', `HEAD:refs/heads/${branch}`], { allowFail: true }));
+    if (!pushed.ok) {
+      throw new Error(`pushed nothing: git could not push ${to.slice(0, 12)} to ${branch}: ${pushed.err || `git exited ${pushed.status}`}; origin/${branch} is unchanged and the merged result is kept at ${dir}. Fix the cause, then push it with: ${pushCommand}\nThen remove it with: ${removeCommand}. Rerunning hb task refresh ${id} instead merges again from the branch's unchanged head.`);
+    }
+    // The branch moved: update the local copy so a later read in this checkout sees the new head.
+    const updated = fetchBranch(branch);
+    if (!updated.ref) out('stderr', `note: pushed ${branch}, but its local copy could not be updated: ${updated.error ?? 'the branch is missing from origin'}\n`);
+    drop();
+    return reply('pushed', { release: { from: branchRelease, to: active }, from: head, to }, `${id} refreshed: merged origin/${integration} into ${branch} (${branchRelease} -> ${active}) and pushed ${head.slice(0, 12)} -> ${to.slice(0, 12)} without force.`);
   },
 
   pause(opts) { control(opts, 'checkpoint', { condition: 'PAUSED', reason: opts.reason }); },
@@ -2135,6 +2260,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        record a confirmed harness-adjudicate proposal (coordinator)
   ready <id> --channel "<PO words>" [--decline]
   claim <id> | next | heartbeat <id> | release <id> --reason R
+  refresh <id> [--no-push]             merge origin's task integration target into a stale task branch after a release;
+                                       only the claimant, coordinator or PO pushes it, without force; --no-push keeps the merge
   next --parallel <n>                  propose up to n tasks to run at once (read only, needs no actor)
   fast-lane <id> --attest observable | --full
                                        coordinator or PO selects the lane after inspecting criteria, or returns to the full route

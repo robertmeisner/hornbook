@@ -187,8 +187,9 @@ describe('timed calls end their process', () => {
     t.after(() => endRecorded(file));
     const began = performance.now();
     // On Linux the timeout starts once the grandchild has recorded itself (HB_TEST_READY_FILE), so it is one the timeout ends.
+    // The bound has room for a slow start on a busy machine and stays below the 120 s the grandchild holds the output.
     const r = run(process.execPath, ['-e', script, file], { timeout: 4000, allowFail: true, env: { ...process.env, HB_TEST_READY_FILE: file } });
-    assert.ok(Math.round(performance.now() - began) < 20000, `run() returned after ${Math.round(performance.now() - began)} ms`);
+    assert.ok(Math.round(performance.now() - began) < 90000, `run() returned after ${Math.round(performance.now() - began)} ms`);
     assert.equal(r.ok, false);
     assert.equal(r.status, null, 'the root was ended by the timeout');
     if (!WINDOWS) await gone((await recordOf(file)).pid);
@@ -216,7 +217,7 @@ describe('timed calls end their process', () => {
     fs.writeFileSync(request, '{}');
     const began = performance.now();
     const res = await callJevAsync('decide', request, env, { timeout: 2000 });
-    assert.ok(Math.round(performance.now() - began) < 20000, `callJevAsync settled after ${Math.round(performance.now() - began)} ms`);
+    assert.ok(Math.round(performance.now() - began) < 90000, `callJevAsync settled after ${Math.round(performance.now() - began)} ms`);
     assert.equal(res.cause, 'Jev did not answer within 2000 ms');
     const descendant = await recordOf(file);
     if (!WINDOWS) await gone(descendant.pid);

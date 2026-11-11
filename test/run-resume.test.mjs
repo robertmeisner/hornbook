@@ -64,7 +64,7 @@ Object.assign(process.env, env);
 after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
 
 const journalFile = path.join(p, '.harness/runs.jsonl');
-const FAST = { confirmMs: 15000, pollMs: 20, heartbeatMs: 1000, spendMs: 3000, readMs: 5000 };
+const FAST = { confirmMs: 60000, pollMs: 20, heartbeatMs: 1000, spendMs: 3000, readMs: 30000 };
 const flag = (...names) => { for (const n of names) fs.writeFileSync(path.join(STATE, n), ''); };
 const unflag = () => { for (const n of fs.readdirSync(STATE)) if (!['state.json', 'argv.jsonl'].includes(n)) fs.rmSync(path.join(STATE, n)); };
 const state = () => JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
@@ -118,7 +118,7 @@ function sourceRun({ status = 'failed', proofOver = {}, omitProof = [], provenan
 }
 
 const recover = (mode, run, { actor = 'codex:w1', timing = FAST } = {}) => recoverRun(p, { mode, runId: run, actor, timing });
-const within = async (check, what, ms = 20000) => {
+const within = async (check, what, ms = 60000) => {
   const end = Date.now() + ms;
   while (!check()) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 20)); }
 };
@@ -139,7 +139,7 @@ describe('continuing a stopped task run', () => {
     const r = sourceRun();
     const before = uncommitted(r.wt);
     const res = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--resume', r.run, '--as', 'codex:w1', '--project', p], {
-      encoding: 'utf8', env: { ...process.env, HB_ACTOR: '' }, windowsHide: true, timeout: 30000,
+      encoding: 'utf8', env: { ...process.env, HB_ACTOR: '' }, windowsHide: true, timeout: 120000,
     });
     assert.equal(res.status, 0, res.stderr);
     const started = JSON.parse(res.stdout);

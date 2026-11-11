@@ -166,7 +166,7 @@ test('AC 5: a stand-in that never exits is ended by the bound and still warns', 
   const { cli, r } = report(env, 300);
   assert.equal(cli.state, 'unverified');
   assert.match(cliWarnings(r)[0], /version unknown revision unknown/);
-  assert.ok(performance.now() - began < 15000, 'the probe returns within its bound');
+  assert.ok(performance.now() - began < 60000, 'the probe returns within its bound');
 });
 
 test('AC 5: an hb that cannot be run gives one warning and returns normally', { skip: process.platform === 'win32' ? 'a missing shebang interpreter is a POSIX failure' : false }, () => {

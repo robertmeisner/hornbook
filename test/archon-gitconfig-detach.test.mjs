@@ -19,7 +19,7 @@ const project = path.join(root, 'project');
 const STATE = path.join(root, 'state');
 const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
 // Short timings for the supervisor: it polls every 50 ms and writes every 100 ms.
-const FAST = { confirmMs: 20000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 5000 };
+const FAST = { confirmMs: 60000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 30000 };
 
 fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.copyFileSync(process.execPath, bin);
@@ -74,7 +74,7 @@ test('a detached run gives the harness to its run child only; the supervisor and
   const result = await launchDetached(project, 'w', 'x', { noWorktree: true, timing: FAST });
   const alive = () => { try { process.kill(result.supervisorPid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
   const settled = async () => {
-    const deadline = performance.now() + 10000;
+    const deadline = performance.now() + 60000;
     while (alive() && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
     assert.ok(!alive(), 'the owned supervisor must exit before fixture teardown');
   };

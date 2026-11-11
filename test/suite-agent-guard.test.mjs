@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { agentOwnRun, ancestorCommands } from './run-suite.mjs';
+import { agentOwnRun, ancestorCommands, MAX_NAMED, REFUSAL } from './run-suite.mjs';
 
 const agent = { CLAUDECODE: '1', ARCHON_NODE_EXECUTION: '1' };
 const worktree = '/home/u/.archon/workspaces/o/r/worktrees/hb/harness-task-1';
@@ -11,6 +11,21 @@ const own = ['npm test', '/bin/bash -c npm test', 'claude'];
 test('an agent\'s own run inside a run worktree, with no gate above it, is refused', () => {
   assert.equal(agentOwnRun({ env: agent, cwd: worktree, ancestors: own }), true);
   assert.equal(agentOwnRun({ env: agent, cwd: 'C:\\Users\\u\\.archon\\workspaces\\o\\r\\worktrees\\hb\\run', ancestors: own }), true);
+});
+
+test('a run that names its test files is not refused, and the refusal names that form (DH-364)', () => {
+  assert.equal(agentOwnRun({ env: agent, cwd: worktree, ancestors: own, files: ['test/a.test.mjs'] }), false);
+  assert.equal(agentOwnRun({ env: agent, cwd: worktree, ancestors: own, files: [] }), true);
+  assert.ok(REFUSAL.includes('npm test -- test/<file>.test.mjs'));
+});
+
+test('an agent\'s own run that names more than 12 files is refused like the whole suite; under a gate it runs', () => {
+  const names = (n) => Array.from({ length: n }, (_, i) => `test/f${i}.test.mjs`);
+  assert.equal(MAX_NAMED, 12);
+  assert.equal(agentOwnRun({ env: agent, cwd: worktree, ancestors: own, files: names(12) }), false);
+  assert.equal(agentOwnRun({ env: agent, cwd: worktree, ancestors: own, files: names(13) }), true);
+  assert.equal(agentOwnRun({ env: agent, cwd: worktree, ancestors: ['node /w/.archon/workflows/harness/.shared/gate.mjs check-supervisor "npm test"'], files: names(13) }), false);
+  assert.equal(agentOwnRun({ env: {}, cwd: '/home/u/project', ancestors: own, files: names(13) }), false);
 });
 
 test('a gate, a host check, another folder, a missing marker, the override and unreadable ancestors all run', () => {

@@ -184,8 +184,9 @@ function stopMessage({ signal, id, status }, bin, log) {
 }
 
 // A status read is bounded by this, as the wait loop needs (a read that hangs fails and is retried).
-export const STATUS_READ_MS = 10000;
-// Every Archon call here is bounded: killed at the timeout, which fails the call. 120 s by default; status reads pass 10 s.
+export const STATUS_READ_MS = 60000;
+// Every Archon call here is bounded: killed at the timeout, which fails the call. 120 s by default; status reads pass 60 s,
+// because a read that takes 10 s is healthy on a busy machine (DH-695).
 export const archonJson = (project, args, timeout = 120000) => JSON.parse(run(archonBin(project), [...args, '--json'], { env: archonEnv(), cwd: project, timeout, killSignal: 'SIGKILL' }).stdout);
 
 // The release a run started on, from its provenance.json, and the surface ledger at the run's baseline commit. A run on
@@ -1031,7 +1032,7 @@ export function taskRunLimitCheck(config, list) {
   return diagnostic && `hb: warning: ${diagnostic}`;
 }
 
-export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, queryTimeout = 60000 } = {}) {
+export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, queryTimeout = 180000 } = {}) {
   if (subject !== undefined && workflow !== ADJUDICATE && workflow !== RECHECK) throw new Error(`--subject is only for ${ADJUDICATE} or ${RECHECK}`);
   if (head !== undefined && workflow !== RECHECK) throw new Error(`--head is only for ${RECHECK}`);
   if (workflow === RECHECK) {
@@ -1129,7 +1130,7 @@ export function settleFailedLaunch(project, launch, workflow, error) {
   } catch { /* preserve the original error */ }
 }
 
-export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, signals = process, queryTimeout = 60000, pollMs = 15000, lock } = {}) {
+export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, signals = process, queryTimeout = 180000, pollMs = 15000, lock } = {}) {
   const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, queryTimeout });
   if (prep.noWork) return prep.noWork;
   const { bin, plain, env, gitConfig, limits, dayBefore, where, before, ledgerBefore, launch } = prep;
@@ -1814,7 +1815,7 @@ const progressLine = (runId, status, sup) => {
 
 // Waits until a run pauses or ends, printing progress, then records it as --check does. Cancels nothing: an interrupt only
 // ends the waiting, and a later wait or check reads the run again. Each Archon read is bounded by readMs.
-export async function waitRun(project, runId, actor, { signals = process, readMs = 10000, sleepMs = 15000, lock, say = (m) => console.error(m) } = {}) {
+export async function waitRun(project, runId, actor, { signals = process, readMs = 30000, sleepMs = 15000, lock, say = (m) => console.error(m) } = {}) {
   const bin = archonBin(project);
   const plain = archonEnv();
   let stop = null;

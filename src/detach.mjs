@@ -15,7 +15,9 @@ import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 
 const HERE = fileURLToPath(import.meta.url);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const CONFIRM_MS = 60000;
+// How long a launch may take to be confirmed. It only guesses how fast Archon names a run: on a busy machine Archon's own
+// store has waited over 40 seconds, so the limit is generous; a supervisor that exits ends the wait at once (DH-695).
+const CONFIRM_MS = 300000;
 const endpoint = (token) => process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : process.platform === 'linux' ? `\0hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
 const proof = (token, challenge, status) => createHmac('sha256', token).update(`${challenge}:${status}`).digest('hex');
 
@@ -32,7 +34,7 @@ export async function cancelDetached(project, run) {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(endpoint(token));
     let response = '';
-    const timer = setTimeout(() => socket.destroy(new Error('supervisor acknowledgement timed out')), 45000);
+    const timer = setTimeout(() => socket.destroy(new Error('supervisor acknowledgement timed out')), 120000);
     socket.on('connect', () => socket.write(JSON.stringify({ run, challenge }) + '\n'));
     socket.on('data', (data) => { response += data; if (response.length > 4096) socket.destroy(new Error('invalid supervisor acknowledgement')); });
     socket.on('error', (err) => { clearTimeout(timer); reject(new Error(`cannot confirm supervisor cancellation: ${err.message}`)); });
@@ -48,7 +50,7 @@ export async function cancelDetached(project, run) {
   });
 }
 // The timing of the supervisor and the confirmation; the tests shorten them.
-const TIMING = { confirmMs: CONFIRM_MS, pollMs: 250, heartbeatMs: 30000, spendMs: 15000, readMs: 10000 };
+const TIMING = { confirmMs: CONFIRM_MS, pollMs: 250, heartbeatMs: 30000, spendMs: 15000, readMs: 60000 };
 
 // Whether a status read names the task the launch asked for: the message begins with the task id, or with "Backlog task".
 function namesTask(detail, task) {
@@ -99,13 +101,13 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     line = launchLine(project, (r) => r.launch === launch);
     if (line) break;
     if (exit) return fail('Archon exited before naming a run');
-    if (performance.now() >= deadline) return fail('no confirmation within 60 seconds');
+    if (performance.now() >= deadline) return fail('no confirmation within 5 minutes');
     await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
   }
   for (;;) {
     const remaining = deadline - performance.now();
     const timeout = Math.floor(Math.min(timing.readMs, remaining));
-    if (timeout < 1) return fail(`no confirmation within 60 seconds: run ${line.run} was named but its status was not read in time`, line.run);
+    if (timeout < 1) return fail(`no confirmation within 5 minutes: run ${line.run} was named but its status was not read in time`, line.run);
     const detail = archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], timeout, prep.plain);
     if (detail) {
       if (detail.workflow_name !== workflow) return fail(`the run named is a different workflow (${detail.workflow_name}, not ${workflow})`, line.run);
@@ -202,7 +204,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
       }
       const ended = gone();
       if (ended) return fail(`the adoption was not confirmed: Archon exited (${ended})`);
-      if (performance.now() >= deadline) return fail('no adopted run was confirmed within 60 seconds');
+      if (performance.now() >= deadline) return fail('no adopted run was confirmed within 5 minutes');
       await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
     }
   }
@@ -220,7 +222,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     }
     const ended = gone();
     if (ended) return fail(`the resume of run ${prep.runId} was not accepted: Archon exited (${ended})`);
-    if (performance.now() >= deadline) return fail(`run ${prep.runId} did not report a resumed state within 60 seconds; it may still be starting`);
+    if (performance.now() >= deadline) return fail(`run ${prep.runId} did not report a resumed state within 5 minutes; it may still be starting`);
     await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
   }
 }

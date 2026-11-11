@@ -18,7 +18,8 @@ const LIMIT = 2;
 const LIMIT_TEXT = `timed out after ${LIMIT} s`;
 // This progress bound covers check startup, the 1 s supervisor grace and the 500 ms output drain. LIMIT governs check
 // execution, not that full lifecycle; an excessive drain must still fail even while the detached grandchild is alive.
-const LEAK_PROGRESS_MS = 5000;
+// The grandchild holds the output for 120 s, so 30 s leaves a slow start on a busy machine its room and still fails a wait for it.
+const LEAK_PROGRESS_MS = 30000;
 // A gate run fails in time when it returns before any process the checks leave holds for 120 s. The bound has room for
 // eight checks that start slowly under the suite's own load, since each limit starts only once its check is ready.
 const GATE_MS = 90000;

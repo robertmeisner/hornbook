@@ -74,7 +74,7 @@ const calls = (sub) => {
 };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 // Waits for an event; the time limit only turns a missing event into a failure.
-const within = (promise, what, ms = 30000) => {
+const within = (promise, what, ms = 60000) => {
   let timer;
   const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out waiting for ${what}`)), ms); });
   return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
@@ -83,7 +83,7 @@ const within = (promise, what, ms = 30000) => {
 const first = (list, emitter, ok, what) => new Promise((resolve, reject) => {
   const cleanup = () => { clearTimeout(timer); emitter.off('new', check); };
   const check = () => { const x = list.find(ok); if (x) { cleanup(); resolve(x); } };
-  const timer = setTimeout(() => { cleanup(); reject(new Error(`timed out waiting for ${what}`)); }, 30000);
+  const timer = setTimeout(() => { cleanup(); reject(new Error(`timed out waiting for ${what}`)); }, 60000);
   emitter.on('new', check);
   check();
 });
@@ -147,7 +147,7 @@ function start(t, queryTimeout = 30000) {
     await outcome;
   };
   t.after(cleanup);
-  const ownedPeer = (role, ms = 30000) => new Promise((resolve, reject) => {
+  const ownedPeer = (role, ms = 60000) => new Promise((resolve, reject) => {
     let finished = false;
     const close = () => { finished = true; clearTimeout(timer); arrived.off('new', check); runEvents.off('settled', ended); };
     const check = () => {
@@ -429,7 +429,7 @@ test('owned asynchronous gate check ends after foreground cancellation', { skip:
   const fixture = ownedGate(t);
   const s = start(t);
   await s.peer('run');
-  const wait = async (check, what) => { const deadline = performance.now() + 10000; while (!check()) { if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`); await new Promise(r => setTimeout(r, 20)); } };
+  const wait = async (check, what) => { const deadline = performance.now() + 60000; while (!check()) { if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`); await new Promise(r => setTimeout(r, 20)); } };
   await wait(fixture.identity, 'check identity');
   const id = fixture.identity();
   assert.ok(fixture.stillOwned(id));
@@ -468,7 +468,7 @@ test('a normal launch returns while the run continues and cancellation by ID sto
   assert.ok(alive(run.pid), 'the run survives its launcher');
   assert.equal(calls('cancel').length, 0);
   const grandchild = await peer('grandchild');
-  const cancelled = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--cancel', UUID, '--project', p], { env: process.env, windowsHide: true, timeout: 30000 });
+  const cancelled = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--cancel', UUID, '--project', p], { env: process.env, windowsHide: true, timeout: 120000 });
   assert.equal(cancelled.status, 0, String(cancelled.stderr));
   assert.equal(JSON.parse(cancelled.stdout).status, 'cancelled');
   await within(run.closed, 'the cancelled run to end');
@@ -482,7 +482,7 @@ test('a normal launch returns while the run continues and cancellation by ID sto
 test('cancellation refuses a stale supervisor identity without signalling its reused PID', () => {
   const journal = path.join(p, '.harness/runs.jsonl');
   fs.writeFileSync(journal, JSON.stringify({ launch: 'old', run: UUID, host: os.hostname(), token: 'a'.repeat(24), log: 'old' }) + '\n');
-  const cancelled = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--cancel', UUID, '--project', p], { env: process.env, windowsHide: true, timeout: 10000 });
+  const cancelled = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--cancel', UUID, '--project', p], { env: process.env, windowsHide: true, timeout: 120000 });
   assert.notEqual(cancelled.status, 0);
   assert.match(String(cancelled.stderr), /cannot confirm supervisor cancellation/);
   assert.equal(calls('cancel').length, 0);

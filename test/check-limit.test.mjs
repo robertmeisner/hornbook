@@ -150,7 +150,7 @@ function startGate(repo, out, env, step = null) {
 
 function stop(child) { try { child.kill('SIGKILL'); } catch { /* already gone */ } }
 
-async function waitFor(check, label, ms = 15000) {
+async function waitFor(check, label, ms = 60000) {
   const deadline = Date.now() + ms;
   for (;;) {
     const value = check();

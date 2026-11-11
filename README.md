@@ -19,6 +19,8 @@ Building a candidate or editing a component never changes the active harness. On
 
 New here? Start with the [guide](docs/guide.md). Design: [docs/decision-record.md](docs/decision-record.md). What works and what is blocked: [docs/capabilities.md](docs/capabilities.md). Working on this repository's tests: [docs/testing.md](docs/testing.md). Its `npm test` runs only the files named `*.test.mjs` under `test/`; helpers and fixtures may live there too, and each test may run for at most 40 minutes. Its `npm test` fails on detected leaked test processes, naming the responsible file; [process cleanup and guard limits](docs/testing.md#leaked-test-processes) describes the coverage. It also shares the cores among the test runs going at once: each run prints a `# hb-test-concurrency` record line with its cap and the number of runs going, and the gate records that line as `testConcurrency` in `checks.json`. [docs/testing.md](docs/testing.md#several-builds-at-once) explains the rule.
 
+To run some of this repository's test files only: `npm test -- test/<file>.test.mjs`. The whole suite runs its quick scans of the source first and stops when one fails. The time limits of the tests and of the product allow for a busy machine; [docs/testing.md](docs/testing.md#time-limits-on-a-busy-machine) gives the rules.
+
 Task grooming warns when a task exceeds 5 acceptance criteria or 10 mechanical checks; `hb task ready` warns by default. Ledger `hb.json` can set `maxTaskCriteria` and `maxTaskChecks` to positive integers or `null`, and `taskSizeEnforcement` to `warn` or `refuse`. Checks split Scope and Acceptance Criteria at newlines, semicolons, and sentence punctuation followed by whitespace or line end.
 
 ## Fast lane for small changes

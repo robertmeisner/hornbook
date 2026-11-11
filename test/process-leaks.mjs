@@ -60,7 +60,7 @@ if (!isMainThread && workerData?.leakGuard) {
         });
         await endTree(child, { graceMs: 0 });
         let timer;
-        await Promise.race([exited, new Promise((resolve) => { timer = setTimeout(resolve, 3000); })]);
+        await Promise.race([exited, new Promise((resolve) => { timer = setTimeout(resolve, 30000); })]);
         clearTimeout(timer);
       }));
       throw new Error('leaked child process from ' + process.env.HB_TEST_PROCESS_OWNER + ' (pid ' + leaked.map((c) => c.pid).join(', ') + ')');
@@ -92,7 +92,7 @@ export async function collectLeaks(dir) {
     return await new Promise((resolve) => {
       let reply = '';
       const socket = net.connect({ host: '127.0.0.1', port: entry.port });
-      const timer = setTimeout(() => { socket.destroy(); resolve(null); }, 1000);
+      const timer = setTimeout(() => { socket.destroy(); resolve(null); }, 10000);
       socket.setEncoding('utf8');
       socket.once('connect', () => socket.write(entry.nonce + '\n'));
       socket.on('data', (data) => { reply += data; });
@@ -102,7 +102,7 @@ export async function collectLeaks(dir) {
   }));
   await Promise.all(results.map(async (entry) => {
     if (!entry) return;
-    const deadline = performance.now() + 3000;
+    const deadline = performance.now() + 30000;
     while (performance.now() < deadline) {
       try { process.kill(entry.pid, 0); } catch (error) {
         if (error.code === 'ESRCH') { entry.stopped = true; return; }

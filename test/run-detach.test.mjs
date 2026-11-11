@@ -32,7 +32,7 @@ const HELPER = pathToFileURL(path.join(import.meta.dirname, 'started-pid.mjs')).
 // A started grandchild records its own pid and start time in the file it is given, and says hello with the same record.
 const HELLO_GRANDCHILD = `import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => { const record = { pid: process.pid, startTime: startTimeOf(process.pid) }; require('fs').writeFileSync(process.argv[1], JSON.stringify(record)); require('net').connect(${JSON.stringify(PIPE)}).write(JSON.stringify({ role: 'grandchild', ...record }) + '\\n'); }); setTimeout(() => process.exit(), 120000);`;
 // Short timings: the supervisor writes every 100 ms and the confirmation polls every 50 ms.
-const FAST = { confirmMs: 20000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 5000 };
+const FAST = { confirmMs: 60000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 30000 };
 
 fs.mkdirSync(path.dirname(bin), { recursive: true });
 fs.copyFileSync(process.execPath, bin);
@@ -185,7 +185,7 @@ ${fs.readFileSync(log, 'utf8')}`);
   test('a launch that is not confirmed within the deadline fails with one reason and cancels nothing', async () => {
     flag('print.none');
     const r = await launch('harness-selftest', { timing: { ...FAST, confirmMs: 1500 } });
-    assert.match(r.error, /^no confirmation within 60 seconds; the run may have started; log: /);
+    assert.match(r.error, /^no confirmation within 5 minutes; the run may have started; log: /);
     // The stand-in is started by the supervisor after the deadline in this test, so its run is awaited first.
     const { pid } = await peer('run');
     assert.equal(calls('run').length, 1);
@@ -314,7 +314,8 @@ test('the spend stop of a detached run leaves neither its stand-in Archon nor a 
 test('a spend read that a descendant keeps open ends at its timeout, so a later read still enforces the limit', async (t) => {
   t.after(cleanup);
   flag('spend.over', 'spend.hang', 'spend.grandchild');
-  const r = await launch();
+  // The hung read ends at readMs, so this case keeps it short.
+  const r = await launch('harness-selftest', { timing: { ...FAST, readMs: 5000 } });
   assert.ok(r.started, JSON.stringify(r));
   // The grandchild comes from the first read, which hangs; once its pid is known, the later reads answer.
   await recordOf('spend-grandchild.pid');
@@ -370,7 +371,7 @@ describe('branch names and supervision', () => {
 test('fractional remaining confirmation keeps the named supervised run', async (t) => {
   t.after(cleanup);
   // readMs exceeds the full confirmation budget: the first read has a fractional remainder below readMs.
-  const r = await launch('harness-selftest', { timing: { ...FAST, confirmMs: 15000, readMs: 20000 } });
+  const r = await launch('harness-selftest', { timing: { ...FAST, readMs: FAST.confirmMs + 30000 } });
   assert.equal(r.started?.run, UUID, JSON.stringify(r));
   const line = runsLines().find((item) => item.run === UUID);
   assert.equal(line.workflow, 'harness-selftest');

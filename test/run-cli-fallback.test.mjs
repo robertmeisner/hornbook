@@ -72,7 +72,7 @@ process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
 // An inherited value must never reach a node: the launch replaces it with this installation's entry point.
 const elsewhere = path.join(root, 'elsewhere', 'hb.mjs');
 process.env.HB_CLI = elsewhere;
-const FAST = { confirmMs: 20000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 5000 };
+const FAST = { confirmMs: 60000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 30000 };
 
 const reset = () => { fs.rmSync(STATE, { recursive: true, force: true }); fs.mkdirSync(STATE); };
 const recorded = () => fs.readFileSync(path.join(STATE, 'env.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
@@ -122,7 +122,7 @@ test('a detached run gives its node the same absolute CLI entry point', async (t
   const result = await detach.launchDetached(project, 'probe', 'x', { noWorktree: true, timing: FAST });
   const alive = () => { try { process.kill(result.supervisorPid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
   const settled = async () => {
-    const deadline = performance.now() + 10000;
+    const deadline = performance.now() + 60000;
     while (alive() && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
     assert.ok(!alive(), 'the owned supervisor must exit before fixture teardown');
   };

@@ -430,7 +430,7 @@ test('a run stopped by a signal files nothing', async (t) => {
     const signals = new EventEmitter();
     const running = runWorkflow(s.p, 'harness-check', 'check the release', { noWorktree: true, signals, queryTimeout: 20000 });
     // Wait until Archon names the run; stopping before that would not exercise the cancel path.
-    const until = performance.now() + 20000;
+    const until = performance.now() + 60000;
     while (performance.now() < until && !said.some((line) => line.includes(`hb: run ${RUN} started`))) await new Promise((r) => setTimeout(r, 25));
     assert.ok(said.some((line) => line.includes(`hb: run ${RUN} started`)), said.join('\n'));
     signals.emit('SIGINT');

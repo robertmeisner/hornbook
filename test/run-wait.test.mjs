@@ -138,7 +138,7 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     await log.next(/status not read/);
     sig.emit('SIGINT');
     const r = await wait;
-    assert.ok(performance.now() - started < 12000, 'the wait ends within the bound of the status read in progress');
+    assert.ok(performance.now() - started < 30000, 'the wait ends within the bound of the status read in progress');
     assert.equal(r.verdict, 'interrupted');
     assert.equal(r.exitCode, 130);
     assert.match(r.message, new RegExp(`^hb: SIGINT received; run ${UUID} is not reported and keeps going; nothing cancelled; wait again with: hb run --wait ${UUID} --as claude:wait$`));

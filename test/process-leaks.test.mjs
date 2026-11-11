@@ -24,8 +24,8 @@ function fixture(mode) {
     `import { startTimeOf } from ${JSON.stringify(HELPER)};`,
     "fs.writeFileSync(process.argv[2], JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) }));",
     ['busy', 'shellbusy'].includes(mode)
-      ? 'const end = performance.now() + 10000; while (performance.now() < end) {}'
-      : 'setInterval(() => {}, 1000); setTimeout(() => process.exit(0), 10000)',
+      ? 'const end = performance.now() + 60000; while (performance.now() < end) {}'
+      : 'setInterval(() => {}, 1000); setTimeout(() => process.exit(0), 60000)',
   ].join('\n'));
   fs.writeFileSync(path.join(dir, 'launcher.cjs'),
     "const path = require('path'); const cp = require('child_process'); cp.spawn(process.execPath, [path.join(process.cwd(), 'child.mjs'), path.join(process.cwd(), 'ready')], { detached: true, stdio: 'ignore', windowsHide: true }).unref();");
@@ -39,14 +39,14 @@ function fixture(mode) {
     "  t=$(ps -o lstart= -p $$ | sed 's/^ *//;s/ *$//')",
     'fi',
     `  printf '{"pid":%s,"startTime":"%s"}' "$$" "$t" > "$1"`,
-    'sleep 10',
+    'sleep 60',
     'exit 0',
     '',
   ].join('\n'));
   fs.writeFileSync(path.join(dir, 'owned.ps1'), [
     '$t = (Get-Process -Id $PID -ErrorAction Stop).StartTime.ToFileTimeUtc()',
     `[IO.File]::WriteAllText($args[0], '{"pid":' + $PID + ',"startTime":"' + $t + '"}')`,
-    'Start-Sleep -Seconds 10',
+    'Start-Sleep -Seconds 60',
     '',
   ].join('\n'));
   const body = mode === 'clean' ? '' : `
@@ -66,7 +66,7 @@ function fixture(mode) {
     c.unref();
   }
   await new Promise((resolve, reject) => {
-    const end = performance.now() + 10000;
+    const end = performance.now() + 60000;
     const poll = () => fs.existsSync(ready) ? resolve() : performance.now() > end ? reject(Error('child not ready')) : setImmediate(poll);
     poll();
   });`;
@@ -89,7 +89,7 @@ for (const mode of ['clean', 'direct', 'shell', 'busy', 'shellbusy', 'nonnode'])
     let run;
     let endedAtReturn = false;
     try {
-      run = spawnSync(process.execPath, [wrapper], { cwd: dir, env, encoding: 'utf8', windowsHide: true, timeout: 30000 });
+      run = spawnSync(process.execPath, [wrapper], { cwd: dir, env, encoding: 'utf8', windowsHide: true, timeout: 120000 });
       const record = mode !== 'clean' ? recordOf(path.join(dir, 'ready')) : null;
       if (record) {
         try { process.kill(record.pid, 0); } catch (error) { endedAtReturn = error.code === 'ESRCH'; }

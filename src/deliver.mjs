@@ -88,6 +88,15 @@ export async function deliver(project, id, actor, {
       if (candidates.length > 1) return { ambiguous: candidates };
       return candidates.length ? { run: candidates[0] } : null;
     };
+    // An attempt delivery cannot attribute is never followed by a new run: the existing evidence decides the recovery.
+    const attemptRefusal = (attempt) => {
+      if (attempt?.unknown) return stop(`unresolved source attempt ${attempt.unknown.join(', ')}; inspect .harness/runs.jsonl, .harness/last-run-*.log and hb ui for the actual run. If an actual run ID is found, run hb run --check <actual-run-id> --as ${actor}; mismatched or missing evidence remains blocked. If no run ID can be established, keep the task paused and ask the coordinator to inspect the original host and Archon records before any retry`, state, { runs: attempt.unknown });
+      if (attempt?.ambiguous) return stop(`more than one source run could belong to ${id}: ${attempt.ambiguous.join(', ')}; finish each with hb run --check <run-id> --as ${actor}, then run hb deliver ${id} again`, state, { runs: attempt.ambiguous });
+      return null;
+    };
+    const integrationRefusal = (open) => (open.length
+      ? stop(`unfinished integration: ${open.map(({ j }) => j.run ?? j.launch).join(', ')}; inspect its journal and use the existing recovery commands`, state)
+      : null);
 
     const currentActive = () => {
       const inventory = listing();
@@ -112,16 +121,45 @@ export async function deliver(project, id, actor, {
     if (state.status.claim?.actor?.id !== actor) return stop('actor does not hold the task claim', state);
     if (actor === 'pool:agents' || ![state.show.meta.coordinator, state.show.meta.po].includes(actor)) return stop('actor is not the task coordinator or PO', state);
     if ((state.status.open?.task?.length ?? 0) || (state.status.open?.code?.length ?? 0)) return stop(`findings need coordinator adjudication; run hb run harness-adjudicate --task ${id} --subject ${state.status.open.code?.length ? 'code' : 'task'} --as ${actor}`, state);
+    // A claimed REVIEW task with no independent review has one safe next step: review the committed batch through the
+    // workflow. Existing recovery evidence keeps precedence, and delivery itself launches nothing.
+    if (state.status.stage === 'REVIEW') {
+      // The derived VERIFY reason names the missing batch review; any other REVIEW reason keeps its own refusal.
+      const lacksBatchReview = (state.status.gates?.find((g) => g.into === 'VERIFY')?.reasons ?? [])
+        .some((r) => r.startsWith('no review covering the batch'));
+      if (!lacksBatchReview) return stop('task needs a different action before delivery', state);
+      let early, attempt;
+      try {
+        early = openIntegrations();
+        attempt = sourceAttempt();
+      } catch (e) {
+        return stop(`cannot establish the review recovery for ${id}: ${e.message}; inspect .harness/runs.jsonl, .harness/integration/ and hb ui before another run`, state);
+      }
+      const unfinished = integrationRefusal(early);
+      if (unfinished) return unfinished;
+      const refused = attemptRefusal(attempt);
+      if (refused) return refused;
+      if (attempt) {
+        const source = await resumeRun(attempt.run, 'source run');
+        state = read();
+        if (source.verdict === 'running') return stop(`source run ${source.run} is still ${source.status}; finish it with hb run --wait ${source.run} --as ${actor}, then run hb deliver ${id} --as ${actor} again`, state, { source });
+        if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome)) return stop(`source run ${source.run} is recorded; run hb deliver ${id} --as ${actor} again to continue`, state, { source });
+        return stop(`resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}; read its evidence, fix the cause, then run hb deliver ${id} again`, state, { source });
+      }
+      const command = `hb run harness-task --task ${id} --as ${actor}`;
+      return stop(`the batch from ${state.status.batchBaseline ?? 'its baseline'} has no independent review; run ${command} to review the committed work through the workflow`, state, { nextAction: command });
+    }
     if (!['IMPLEMENTING', 'VERIFY', 'ACCEPTANCE'].includes(state.status.stage)) return stop('task needs a different action before delivery', state);
     // An integration journal belongs to the batch the reviewed head came from; until it is finished or refused for good,
     // no source run starts beside it.
     const early = state.status.stage === 'IMPLEMENTING' ? openIntegrations() : [];
-    if (early.length) return stop(`unfinished integration: ${early.map(({ j }) => j.run ?? j.launch).join(', ')}; inspect its journal and use the existing recovery commands`, state);
+    const unfinished = integrationRefusal(early);
+    if (unfinished) return unfinished;
     let source = null;
     if (state.status.stage === 'IMPLEMENTING') {
       const attempt = sourceAttempt();
-      if (attempt?.unknown) return stop(`unresolved source attempt ${attempt.unknown.join(', ')}; inspect .harness/runs.jsonl, .harness/last-run-*.log and hb ui for the actual run. If an actual run ID is found, run hb run --check <actual-run-id> --as ${actor}; mismatched or missing evidence remains blocked. If no run ID can be established, keep the task paused and ask the coordinator to inspect the original host and Archon records before any retry`, state, { runs: attempt.unknown });
-      if (attempt?.ambiguous) return stop(`more than one source run could belong to ${id}: ${attempt.ambiguous.join(', ')}; finish each with hb run --check <run-id> --as ${actor}, then run hb deliver ${id} again`, state, { runs: attempt.ambiguous });
+      const refused = attemptRefusal(attempt);
+      if (refused) return refused;
       if (attempt) source = await resumeRun(attempt.run, 'source run');
       else {
         const denied = admit('harness-task', state);

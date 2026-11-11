@@ -867,7 +867,7 @@ describe("hb clean locks origin's backlog from the snapshot to the last deletion
     const r = hb(f, ['--yes']);
     fs.rmSync(lock);
     assert.equal(r.status, 1, r.stderr);
-    assert.match(r.stdout, /^failed branch hb\/harness-task-1001: cannot lock origin's hb\/backlog ref: another process holds it$/m);
+    assert.match(r.stdout, /^failed branch hb\/harness-task-1001: cannot lock origin's hb\/backlog ref: another process holds it; if no hb clean, hb run --check or ledger write is running and \S+backlog\.lock stays, a stopped one left it: delete that file$/m);
     assert.match(r.stdout, /^failed origin-branch hb\/harness-task-1001: /m);
     assert.ok(branchNames(f.project).has('hb/harness-task-1001'));
     assert.ok(branchNames(f.remote).has('hb/harness-task-1001'));

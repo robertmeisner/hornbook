@@ -15,7 +15,7 @@ export function decisionOf(model, id) {
   const t = model.tasks.get(id);
   if (!t || model.derived(id).stage !== 'DONE') return null;
   const { valid } = countedReceipts(model, id);
-  const verify = valid.filter((r) => r.type === 'verify').at(-1);
+  const verify = valid.filter((r) => r.type === 'verify' || r.type === 'direct').at(-1);
   const delegations = [...(model.receipts.get('*') ?? []), ...valid].filter((r) => r.type === 'delegation');
   return valid.filter((r) => r.type === 'owner-decision' && r.outcome === 'accept' && r.verify === verify?.file
     && (r.actor.id === t.meta.owner || delegated(delegations, 'owner', r.actor, t)) && binds(model, t, r)).at(-1) ?? null;
@@ -59,10 +59,17 @@ export function recordOf(model, decision) {
     .map((r) => fields({ receipt: r.file, type: r.type, by: r.actor.id, at: r.at, base: r.base, head: r.head }));
   return [
     `accepted by: ${decision.actor.id} (${via})`,
-    `decision: ${fields({ receipt: decision.file, at: decision.at, channel: decision.channel, scope: decision.scope, residuals: decision.residuals })}`,
+    `decision: ${fields({ receipt: decision.file, at: decision.at, channel: decision.channel, scope: decision.scope, residuals: decision.residuals, note: decision.note })}`,
     `version: ${decision.taskVersion ?? 'none recorded'}`,
-    `verify: ${fields({ receipt: verify.file, integrated: verify.integrated, integration: verify.integration, range: `${verify.range.base}..${verify.range.head}`, reviewedHead: verify.reviewedHead })}`,
-    ...list('checks', verify.checks.map(fields)),
+    // A task delivered outside the workflows says so, with who recorded it under which authority and its evidence.
+    ...(verify.type === 'direct' ? [
+      `direct: ${fields({ receipt: verify.file, route: 'delivered outside the workflows', range: `${verify.range.base}..${verify.range.head}`, integration: verify.integration, by: verify.actor.id, channel: verify.channel })}`,
+      `review: ${fields({ receipt: verify.review.receipt, reviewer: verify.review.reviewer })}`,
+      ...list(`checks on ${verify.checksCommit}`, verify.checks.map(fields)),
+    ] : [
+      `verify: ${fields({ receipt: verify.file, integrated: verify.integrated, integration: verify.integration, range: `${verify.range.base}..${verify.range.head}`, reviewedHead: verify.reviewedHead })}`,
+      ...list('checks', verify.checks.map(fields)),
+    ]),
     ...list('reviews', reviews),
   ].map((l) => l.replace(/\s*\n\s*/g, ' ')).join('\n');
 }

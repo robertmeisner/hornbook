@@ -136,15 +136,16 @@ const runMapOf = (listing) => Object.fromEntries(listing.map((r) => [r.id, {
 }]));
 
 // The .harness/runs.jsonl entries that count as a check of their run: a verdict, and not a paused one, with a time.
+// Map run -> the last such verdict.
 function checkedRuns(project) {
   const file = path.join(project, '.harness/runs.jsonl');
-  const done = new Set();
+  const done = new Map();
   if (!exists(file)) return done;
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     if (!line.trim()) continue;
     try {
       const r = JSON.parse(line);
-      if (r?.run && typeof r.verdict === 'string' && r.verdict !== 'paused' && r.at != null) done.add(r.run);
+      if (r?.run && typeof r.verdict === 'string' && r.verdict !== 'paused' && r.at != null) done.set(r.run, r.verdict);
     } catch { /* a blank or partial line */ }
   }
   return done;
@@ -314,13 +315,13 @@ function goalsOf(project, tasks) {
 
 // --- the default Archon client ---
 
-function defaultArchon(project) {
+function defaultArchon(project, limit = 100) {
   const cache = { runRows: null, details: new Map() };
   const call = (args) => run(archonBin(project), args, { env: archonEnv(), cwd: project, timeout: 60000, killSignal: 'SIGKILL' });
   return {
     runs() {
       if (cache.runRows) return cache.runRows;
-      const data = JSON.parse(call(['workflow', 'runs', '--json', '--verbose', '--limit', '100']).stdout);
+      const data = JSON.parse(call(['workflow', 'runs', '--json', '--verbose', '--limit', String(limit)]).stdout);
       cache.runRows = data;
       return data;
     },
@@ -369,6 +370,60 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     rules: part(() => rulesOf(project, backlog)),
     goals: part(() => goalsOf(project, tasks)),
   };
+}
+
+// --- what just finished ---
+
+const ASSESSED = ['harness-adjudicate', 'harness-recheck'];
+
+// hb runs recent: this project's ended runs, newest end first, so a long build that just ended is on top. Each row has
+// its end time, task and title, workflow, verdict, duration and the next step the coordinator owes, if one is owed.
+// Read only: it writes no brief snapshot. A part that cannot be read leaves its column empty and says why.
+export function recentRuns(project, { limit = 20, now = new Date().toISOString(), archon } = {}) {
+  const listing = runList(archon ?? defaultArchon(project, 1000));
+  const backlog = part(() => backlogOf(project, { fetch: true, now }));
+  const tasks = part(() => new Map(taskJson(project, ['list', '--all', '--json', '--no-fetch']).tasks.map((t) => [t.id, t])));
+  const unavailable = [backlog, tasks].filter((p) => p.unavailable).map((p) => `backlog: ${p.unavailable}`).slice(0, 1);
+  const verdicts = checkedRuns(project);
+  // A run the ledger names has its receipts; an assessment is confirmed only that way, as its inspection writes a verdict too.
+  const named = new Set(backlog.unavailable ? [] : (backlog.runs ?? []).map((r) => r.run));
+  const busy = new Set(listing.filter((r) => !TERMINAL.has(r.status)).map(taskOf).filter(Boolean));
+  const ended = listing.filter((r) => TERMINAL.has(r.status) && Number.isFinite(Date.parse(r.completed_at)))
+    .sort((a, b) => Date.parse(b.completed_at) - Date.parse(a.completed_at));
+  const newest = new Map();
+  for (const r of ended) if (taskOf(r) && r.status !== 'cancelled' && !newest.has(taskOf(r))) newest.set(taskOf(r), r.id);
+  const owed = (r, task) => {
+    if (r.status === 'cancelled') return null;
+    const assessment = ASSESSED.includes(r.workflow_name);
+    const confirm = `adjudicate: hb run --check ${r.id} --as <coordinator> prints the proposal and its digest; --digest <sha256> confirms it`;
+    if (!verdicts.has(r.id) && !named.has(r.id)) {
+      return r.workflow_name === 'harness-integrate' ? `finish: hb run --check ${r.id} --as <coordinator>`
+        : assessment && r.status === 'completed' ? confirm : `record: hb run --check ${r.id} --as <you>`;
+    }
+    // A task's own next step goes with its newest ended run only, and with none while another run of it is going.
+    if (!task || newest.get(task) !== r.id || busy.has(task)) return null;
+    if (assessment && verdicts.get(r.id) === 'passed' && !named.has(r.id)) return confirm;
+    const decision = backlog.decisions?.find((d) => d.task === task);
+    if (decision) return decision.kind === 'po-approval' ? `approve: hb task ready ${task} --channel "<approval>" --as <po>` : decision.kind === 'acceptance' ? `accept: ${decision.text}` : `answer: ${decision.text}`;
+    const next = backlog.next?.find((n) => n.id === task);
+    if (next) return next.action;
+    if (r.workflow_name === 'harness-groom' && verdicts.get(r.id) === 'passed' && tasks.get?.(task)?.stage === 'REFINING') return `adjudicate: hb run harness-adjudicate --task ${task} --subject task --as <coordinator>`;
+    return null;
+  };
+  const rows = ended.slice(0, limit).map((r) => {
+    const task = taskOf(r);
+    const verdict = verdicts.get(r.id) ?? (named.has(r.id) ? 'recorded' : r.status === 'cancelled' ? 'cancelled' : `${r.status}, not recorded`);
+    return { run: r.id, ended: new Date(r.completed_at).toISOString(), task, title: tasks.get?.(task)?.title ?? null, workflow: r.workflow_name ?? null,
+      verdict, duration: elapsed(r.started_at, r.completed_at), next: owed(r, task) };
+  });
+  return { rows, ...(unavailable.length && { unavailable }) };
+}
+
+export function recentText({ rows, unavailable = [] }) {
+  const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+  return [...unavailable.map((u) => `unavailable: ${u}`), 'Ended (UTC) | Task | Title | Workflow | Verdict | Duration | Next',
+    ...rows.map((r) => [r.ended.slice(0, 16).replace('T', ' '), r.task ?? '-', cut(r.title ?? '-', 60), r.workflow ?? '-', r.verdict, r.duration ?? '-', r.next ?? '-'].join(' | ')),
+    ...(rows.length ? [] : ['no ended runs'])].join('\n');
 }
 
 // --- text ---

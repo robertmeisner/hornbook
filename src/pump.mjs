@@ -1,7 +1,9 @@
 // hb pump: keeps a project's build and groom places full between a coordinator's decisions. Each cycle it records the
 // runs that ended, starts the adjudication of a groom that passed, starts builds of READY tasks and grooms of tasks in
 // refining, and prints one line per action. What only a coordinator may decide (confirming an adjudication, approving
-// READY, integrating, accepting) is never done here: each is printed once as a line beginning NEEDS COORDINATOR.
+// READY, integrating, accepting) is never done here: each is printed once as a line beginning NEEDS COORDINATOR. The one
+// exception is opt-in: under the ledger setting pumpConfirm, the task's PO confirms an adjudication that rejects every
+// finding and records READY.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -142,6 +144,35 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     need(`${n.stage}:${n.id}:${build?.id ?? ''}`, `${n.id} is ${n.stage}${build ? ` and its last build ${build.id.slice(0, 8)} ended ${recorded.get(build.id) ?? build.status}` : ''}: ${n.action}`);
   }
 
+  // Under the ledger setting pumpConfirm, an adjudication that accepts and defers no finding needs no judgement: when
+  // this pump's actor is the task's PO or a PO delegate the PO recorded, it confirms the proposal by its digest and
+  // records READY on the version the adjudication weighed. True when done; otherwise why not, or false when the setting
+  // is off or this adjudication was tried before. Both writes refuse on their own if the task version moved.
+  const confirmed = async (id, run) => {
+    if (brief.pumpConfirm !== true) return false;
+    if (memo.tried.has(`confirmed:${run.id}`)) return true;
+    if (!once(`confirm:${run.id}`)) return false;
+    let roles;
+    try { roles = io.roles(id); } catch (e) { return `its roles could not be read: ${e.message}`; }
+    const delegate = (brief.delegations ?? []).some((d) => d.role === 'po' && d.delegate === actor && (d.scope === '*' || d.scope === id) && d.actor === roles?.po && String(d.actor).startsWith('human:'));
+    if (roles?.po !== actor && !delegate) return `${actor} is neither the PO of ${id} (${roles?.po || 'none'}) nor a PO delegate it recorded`;
+    let out;
+    try { out = await io.check(run.id); } catch (e) { return `it could not be read: ${e.message}`; }
+    let proposal;
+    try { proposal = JSON.parse(out?.proposal?.text); } catch { return 'it has no readable proposal'; }
+    const findings = Array.isArray(proposal?.findings) ? proposal.findings : [];
+    if (out.verdict !== 'passed' || proposal.subject !== 'task' || !findings.length) return 'it has no passed proposal on task findings';
+    const kept = findings.filter((f) => f?.disposition !== 'rejected');
+    if (kept.length) return `it ${[...new Set(kept.map((f) => f?.disposition))].join(' and ')} ${kept.length} of ${findings.length} findings, which needs judgement`;
+    if (proposal.taskVersion !== roles.version) return `${id} changed since the adjudication weighed it`;
+    try { await io.confirm(run.id, out.proposal.digest); } catch (e) { return `its confirmation was refused: ${e.message}`; }
+    const channel = `confirmed by hb pump under the ledger setting pumpConfirm: adjudication run ${run.id} rejects all ${findings.length} findings and accepts or defers none (proposal sha256 ${out.proposal.digest}); READY recorded by ${actor} as the PO of ${id} or a PO delegate it recorded`;
+    try { io.ready(id, proposal.taskVersion, channel); } catch (e) { return `the adjudication is confirmed, but READY was refused: ${e.message}`; }
+    say(`confirmed adjudication ${run.id.slice(0, 8)} of ${id} (${findings.length} findings rejected, none accepted or deferred) and recorded READY under pumpConfirm`);
+    memo.tried.add(`confirmed:${run.id}`);
+    return true;
+  };
+
   // (b) A groom that passed is followed by its adjudication; an adjudication that ended waits for the coordinator.
   const refining = io.refining().filter((t) => !t.condition && !waits.has(t.id));
   const groomed = new Set();
@@ -152,8 +183,10 @@ export async function pumpCycle({ actor, builds, grooms, io, say, memo = { said:
     if (busy(t.id) || !recorded.has(groom.id)) continue;
     const adjudication = last('harness-adjudicate', t.id);
     if (recorded.get(groom.id) !== 'passed') need(`groom:${groom.id}`, `the groom of ${t.id} did not pass (run ${groom.id}); read it with hb run --check ${groom.id} --as ${actor}, fix the cause, then start it again with hb run harness-groom --task ${t.id} --as ${actor}`);
-    else if (adjudication && adjudication.started >= groom.started) need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY`);
-    else if (once(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication')) await started('adjudication', 'harness-adjudicate', t.id);
+    else if (adjudication && adjudication.started >= groom.started) {
+      const why = await confirmed(t.id, adjudication);
+      if (why !== true) need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`);
+    } else if (once(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication')) await started('adjudication', 'harness-adjudicate', t.id);
   }
 
   // (c) Builds first: claim and start the READY tasks hb task next proposes while a build place is free. With no
@@ -210,21 +243,24 @@ export function pumpLock(project) {
   });
 }
 
+// Every run of this project as projectRuns reads it, from Archon's whole list; throws when the list is not whole.
+export function listRuns(project) {
+  for (let limit = 1000; limit <= 100000; limit *= 10) {
+    const res = archonJson(project, ['workflow', 'runs', '--limit', String(limit)]);
+    if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length) break;
+    if (res.runs.length === res.total) return projectRuns(res.runs, project);
+    if (res.runs.length < limit) break;
+  }
+  throw new Error("Archon's run list for this project is incomplete");
+}
+
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
 // here is the same code, on the same host snapshot, as hb run --check.
 function projectIo(project, actor) {
   const hb = (args, timeout) => run(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout });
   const reason = (r) => (r.stderr.trim().split('\n').filter((l) => l.startsWith('hb: ')).pop() ?? (r.stderr.trim().split('\n').pop() || `exited ${r.status}`)).replace(/^hb: /, '');
   return {
-    runs() {
-      for (let limit = 1000; limit <= 100000; limit *= 10) {
-        const res = archonJson(project, ['workflow', 'runs', '--limit', String(limit)]);
-        if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length) break;
-        if (res.runs.length === res.total) return projectRuns(res.runs, project);
-        if (res.runs.length < limit) break;
-      }
-      throw new Error("Archon's run list for this project is incomplete");
-    },
+    runs: () => listRuns(project),
     recorded() {
       const out = new Map();
       let text = '';
@@ -255,7 +291,16 @@ function projectIo(project, actor) {
         }
       }
     },
-    roles: (id) => taskScript(project, ['show', id, '--no-fetch', '--json']).meta,
+    roles: (id) => { const t = taskScript(project, ['show', id, '--no-fetch', '--json']); return { ...t.meta, version: t.version }; },
+    // Confirms an adjudication by the digest of the proposal just read, through hb run --check as a coordinator would.
+    confirm(id, digest) {
+      const r = hb(['run', '--check', id, '--as', actor, '--digest', digest, '--json'], 30 * 60000);
+      let out;
+      try { out = JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
+      if (!r.ok || !out?.recorded?.receipt) throw new Error(String(out?.problems?.[0] ?? reason(r)));
+      return out;
+    },
+    ready: (id, version, channel) => taskScript(project, ['ready', id, '--channel', channel, '--expect-version', version, '--as', actor, '--json']),
     // The brief is the cycle's first read of the ledger and fetches it; the list then reads the same snapshot.
     brief: () => taskScript(project, ['brief', '--json']),
     refining: () => taskScript(project, ['list', '--status', 'REFINING', '--no-fetch', '--json']).tasks,

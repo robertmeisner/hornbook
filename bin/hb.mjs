@@ -6,8 +6,8 @@ import os from 'node:os';
 import { parseArgs } from 'node:util';
 import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTools, preflightReport, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
-import { pump } from '../src/pump.mjs';
-import { brief, briefText, noHarnessProject, NO_HARNESS_LINE } from '../src/brief.mjs';
+import { listRuns, pump } from '../src/pump.mjs';
+import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, recentRuns, recentText } from '../src/brief.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
@@ -15,7 +15,7 @@ import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
-import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
+import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { agentAuth, doctor, nextSteps, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -127,7 +127,19 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   const drift = verify(projectDir).filter((p) => /\.harness\/(bin|rules)\//.test(p));
   if (drift.length) { console.error(`hb: the task script differs from the active release:\n  ${drift.join('\n  ')}`); process.exit(1); }
   // HB_PROJECT pins the script to the project whose release was just verified.
-  const res = spawnSync(process.execPath, [script, ...process.argv.slice(taskAt + 1)], { stdio: 'inherit', cwd: projectDir, env: { ...process.env, HB_PROJECT: projectDir }, windowsHide: true });
+  const env = { ...process.env, HB_PROJECT: projectDir };
+  // hb task direct refuses a task in a run that has not ended, which only Archon knows. The list goes to the verified
+  // script in this process, as an option no environment variable can set.
+  if (process.argv[taskAt + 1] === 'direct' && !process.argv.includes('--help')) {
+    let live;
+    try { live = [...new Set(listRuns(projectDir).filter((r) => !['completed', 'failed', 'cancelled'].includes(r.status)).map((r) => r.task).filter(Boolean))]; }
+    catch (e) { console.error(`hb: cannot read this project's runs from Archon (${e.message}); nothing recorded`); process.exit(1); }
+    const { run: runTask } = await import(pathToFileURL(script).href);
+    const res = await runTask(process.argv.slice(taskAt + 1), { project: projectDir, env, cwd: process.cwd(), live, stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s) });
+    await new Promise((resolve) => process.stdout.write('', () => process.stderr.write('', resolve)));
+    process.exit(res.status);
+  }
+  const res = spawnSync(process.execPath, [script, ...process.argv.slice(taskAt + 1)], { stdio: 'inherit', cwd: projectDir, env, windowsHide: true });
   process.exit(res.status ?? 1);
 }
 
@@ -135,7 +147,7 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
 // when the command would refuse to run without arguments.
 const HELP = {
   host: 'hb host import [--path source] [--check run-id]',
-  runs: 'hb runs report [--days <n>] [--end <date>] [--json]',
+  runs: 'hb runs report [--days <n>] [--end <date>] [--json] | hb runs recent [--limit <n>] [--json]',
   init: 'hb init [--local-remote]',
   apply: 'hb apply',
   build: 'hb build [--bump patch|minor|major]',
@@ -187,6 +199,7 @@ try {
       preflight: { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' },
       builds: { type: 'string' }, grooms: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' },
       'give-up': { type: 'string' },
+      limit: { type: 'string' },
     },
   }));
 } catch (err) {
@@ -294,6 +307,19 @@ async function runHost(snapshot) {
   } finally { for (const [signal, handler] of handlers) process.off(signal, handler); }
 }
 
+// DH-688: a run whose verdict was just recorded gives back its worktree, branch and baseline checkouts, unless something
+// unpushed or uncommitted is in them; one stderr line per item, and the exit code stays the check's.
+function retire(r) {
+  if (!['passed', 'blocked'].includes(r?.verdict) || typeof r.run !== 'string') return;
+  // The check leaves these to hb clean: a blocked task run (for hb run --resume or --adopt), a blocked groom, and a run
+  // whose proposal still waits (an unconfirmed adjudication or recheck, a groom proposal that was not applied). hb clean
+  // --yes applies its own rules to them, and those retire a failed run once hb recorded its blocked verdict.
+  if (r.verdict === 'blocked' && ['harness-task', 'harness-groom'].includes(r.workflow)) return;
+  if (r.proposal || r.recorded?.refused) return;
+  try { for (const line of retireRun(project, r.run, r.workingPath)) console.error(`run ${r.run.slice(0, 8)}: ${line}`); }
+  catch (e) { console.error(`run ${r.run.slice(0, 8)}: its worktree was not retired (${e.message.split('\n')[0]}); hb clean lists it`); }
+}
+
 const commands = {
   host() {
     if (args.length !== 1 || args[0] !== 'import') throw new Error('usage: hb host import [--path source] [--check run-id]');
@@ -301,6 +327,12 @@ const commands = {
     show({ host: importHost(path.resolve(opts.path ?? builderRoot), builder) });
   },
   runs: () => {
+    if (args.length === 1 && args[0] === 'recent') {
+      if (opts.limit !== undefined && !/^[1-9]\d*$/.test(opts.limit)) throw new Error(`--limit needs a positive whole number, not "${opts.limit}"`);
+      const result = recentRuns(project, { limit: Number(opts.limit ?? 20) });
+      if (opts.json) show(result); else console.log(recentText(result));
+      return;
+    }
     if (args.length !== 1 || args[0] !== 'report') throw new Error('usage: hb runs report [--days <n>] [--end <date>] [--json]');
     const result = report(project, { days: opts.days, end: opts.end });
     if (opts.json) show(result); else console.log(formatReport(result));
@@ -534,6 +566,7 @@ const commands = {
         if (c.updated !== undefined) console.error(`cost record updated: ${c.updated} runs`);
         else if (c.error) console.error(`cost record not updated: ${c.error}`);
       }
+      retire(r);
       if (delivery?.outcome === 'refused' || !['passed', 'paused', 'running'].includes(r.verdict)) process.exitCode = r.exitCode ?? 1;
       return;
     }
@@ -584,6 +617,7 @@ const commands = {
     suggestionsTo((line) => console.log(line));
     if (r.recorded?.unchanged) console.error(`already recorded: run ${r.run} was recorded before; this call added nothing`);
     costs();
+    retire(r);
     const delivery = r.recorded?.delivery;
     if (delivery?.outcome === 'refused') {
       console.error(`task branch not delivered: ${delivery.reason}`);

@@ -542,7 +542,8 @@ function lockBacklog(project, { path: origin, ledger }) {
   const lock = `${path.resolve(origin, gitPath)}.lock`;
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   try { fs.writeFileSync(lock, '', { flag: 'wx' }); }
-  catch (e) { throw new Error(`cannot lock origin's hb/backlog ref: ${e.code === 'EEXIST' ? 'another process holds it' : e.message}`); }
+  // A stopped hb clean leaves the lock behind, and every ledger push then fails until it goes (DH-399).
+  catch (e) { throw new Error(`cannot lock origin's hb/backlog ref: ${e.code === 'EEXIST' ? `another process holds it; if no hb clean, hb run --check or ledger write is running and ${lock} stays, a stopped one left it: delete that file` : e.message}`); }
   const release = () => { try { fs.unlinkSync(lock); } catch { /* already gone */ } };
   const now = git(origin, 'rev-parse', '-q', '--verify', 'refs/heads/hb/backlog');
   if (!now.ok && now.status !== 1) { release(); throw new Error(`cannot verify origin's hb/backlog ref: ${tail(now)}`); }
@@ -554,10 +555,28 @@ function lockBacklog(project, { path: origin, ledger }) {
   return release;
 }
 
+// DH-688: once hb has recorded a run's verdict, the run gives back its own worktree with its branch and its baseline
+// checkouts, through the same plan, checks and removal as hb clean --yes; an item with anything unpushed or
+// uncommitted stays, and its line says why. One line per item of this run; none when it left nothing registered.
+export function retireRun(project, runId, workingPath, opts = {}) {
+  if (process.env.HB_READONLY) return [];
+  const linked = worktrees(project).slice(1);
+  const own = (w) => (typeof workingPath === 'string' && key(w.path) === key(workingPath)) || (isBaseline(w) && path.basename(path.dirname(w.path)).includes(runId));
+  const mine = linked.filter(own);
+  if (!mine.length) return [];
+  const branches = new Set(mine.map((w) => w.branch).filter(Boolean));
+  const only = (i) => (i.kind === 'branch' ? branches.has(i.name) : (i.kind === 'worktree' || i.kind === 'baseline-checkout') && mine.some((w) => key(w.path) === key(i.path)));
+  const r = cleanRemove(project, { ...opts, only });
+  return [...r.removed.map((i) => `retired ${i.kind} ${i.name}`), ...r.keep.map((i) => `kept ${i.kind} ${i.name}: ${i.reason}`), ...r.failed.map((i) => `not retired ${i.kind} ${i.name}: ${i.reason}`)];
+}
+
 /** Recomputes the plan, prints it, then removes each removable item; returns { remove, keep, removed, failed }. */
-export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock = () => {}, print = () => {} } = {}) {
+export function cleanRemove(project, { cwd, beforeRemove = () => {}, afterLock = () => {}, print = () => {}, only } = {}) {
   if (process.env.HB_READONLY) throw new Error('hb clean --yes cannot run inside a workflow run (HB_READONLY is set)');
-  const { remove, keep, remote } = completePlan(project, { cwd });
+  const plan = completePlan(project, { cwd });
+  const { remote } = plan;
+  // only: the items one caller may touch (retireRun's one run); every other item is neither listed nor removed.
+  const [remove, keep] = [plan.remove, plan.keep].map((items) => (only ? items.filter(only) : items));
   print(formatClean({ remove, keep }));
   beforeRemove({ remove, keep });
   const removed = [];

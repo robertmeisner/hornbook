@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { applyProject, printApply } from '../src/apply.mjs';
-import { doctor } from '../src/doctor.mjs';
+import { doctor, doctorProbe } from '../src/doctor.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { toolPath } from '../src/tools.mjs';
 
@@ -83,11 +83,12 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   assert.equal(second.noop, true);
   assert.equal(second.restartWarning, null);
   assert.equal(fs.readFileSync(path.join(project, '.harness/local.json'), 'utf8'), local);
-  const manual = doctor(project, { external: { spend: () => ({}), projects: () => [] } }).manual;
-  assert.match(manual[0], /Claude.*trust/);
-  assert.match(manual[1], /Codex.*hooks/);
-  assert.match(manual[2], /codex/);
-  assert.match(manual.at(-1), /Commit/);
+  // Doctor lists by hand only what it cannot check; a sign-in, a trust or the instruction files are next steps or
+  // warnings while unmet. The Claude trust is unknown only when Claude Code's plugin list cannot be read.
+  const external = { spend: () => ({}), projects: () => [] };
+  const manualWith = (plugins) => doctor(project, { external, probe: { ...doctorProbe(project), onPath: () => true, plugins } }).manual;
+  assert.deepEqual(manualWith(() => null), ["cannot be checked from here: a person confirms once that Claude Code's workspace trust prompt was accepted in this folder"]);
+  assert.deepEqual(manualWith(() => [{ id: 'hb-core@skills-dir', enabled: true }]), []);
   assert.equal(fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8'), history);
   const ledger = readJson(path.join(project, '.harness/ledger.json'));
   const owned = Object.keys(ledger.files)[0];

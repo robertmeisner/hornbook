@@ -31,7 +31,7 @@ test('a closed task is at CLOSED with its kind and reason, takes no claim or app
   assert.match(close(project, ['DH-1'], ['--kind', 'obsolete', '--reason', 'Again.'], { as: PO, fail: true }), /DH-1 is already closed \(not-a-fit\)/);
   assert.equal(stageOf(project, 'DH-1'), 'CLOSED');
 
-  assert.equal(task(project, ['reopen', 'DH-1', '--channel', 'chat: "we want it after all"'], { as: PO }), 'reopened DH-1 READY\n');
+  assert.equal(task(project, ['reopen', 'DH-1', '--channel', 'chat: "we want it after all"'], { as: PO }), 'reopened DH-1 READY\nnext: DH-1 is READY for its implementer (pool:agents): hb task claim DH-1 --as <an implementer>\n');
   const reopened = task(project, ['status', 'DH-1', '--json']);
   assert.equal(reopened.stage, 'READY');
   assert.equal(reopened.closed, undefined);
@@ -110,7 +110,11 @@ test('several tasks close and reopen in one ledger write, with one reason', () =
   assert.equal(task(project, ['list']), 'no tasks\n');
   assert.match(git(project, 'show', 'origin/hb/backlog:config.yml'), /^statuses: \[.*DONE, CLOSED\]$/m);
 
-  assert.equal(task(project, ['reopen', 'DH-1', 'DH-3', '--channel', 'chat: "two of them come back"'], { as: PO }), 'reopened DH-1 REFINING, DH-3 REFINING\n');
+  // A reopen of several tasks ends with each one's next step, the lines next-step prints for the same actor.
+  const reopened = task(project, ['reopen', 'DH-1', 'DH-3', '--channel', 'chat: "two of them come back"'], { as: PO });
+  const steps = task(project, ['next-step', 'DH-1', 'DH-3'], { as: PO });
+  assert.equal(reopened, `reopened DH-1 REFINING, DH-3 REFINING\n${steps}`);
+  for (const id of ['DH-1', 'DH-3']) assert.match(steps, new RegExp(`^next: .*\\b${id}\\b`, 'm'), id);
   assert.equal(ledgerCommits(project), before + 2);
   assert.deepEqual(['DH-1', 'DH-2', 'DH-3'].map((id) => stageOf(project, id)), ['REFINING', 'CLOSED', 'REFINING']);
 });

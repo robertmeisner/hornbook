@@ -234,7 +234,7 @@ describe('parent commands', () => {
     assert.match(read(project, ['show', 'DH-3']), /\nDH-3 READY\nchild of DH-1\n/);
 
     assert.match(task(project, ['claim', 'DH-1'], { as: 'codex:w1', fail: true }), /DH-1 is a parent task; claim one of its children: DH-2, DH-3/);
-    assert.equal(task(project, ['next'], { as: 'codex:w1' }).trim(), 'codex:w1 claimed DH-3');
+    assert.equal(task(project, ['next'], { as: 'codex:w1' }).split('\n')[0], 'codex:w1 claimed DH-3');
     // DH-1's claim from before its split no longer counts.
     assert.deepEqual(read(project, ['who', '--json']).claims.map((x) => x.task).sort(), ['DH-12', 'DH-3', 'DH-8']);
   });

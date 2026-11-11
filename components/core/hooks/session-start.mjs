@@ -15,7 +15,7 @@ function summary() {
   const res = spawnSync(process.execPath, [script, 'brief', '--no-fetch', '--short'], { cwd: project, encoding: 'utf8', timeout: 8000, windowsHide: true });
   if (res.status === 0) {
     const lines = String(res.stdout ?? '').replace(/\r?\n$/, '').split('\n').slice(0, 25);
-    return [...lines, 'Backlog summary only; run hb brief for runs, releases and changes.'].join('\n');
+    return [...lines, 'Backlog summary only; run hb brief for runs, releases and changes, and hb start --as <host>:<name> for your role and your next command.'].join('\n');
   }
   const reason = String(res.stderr ?? '').split('\n').find((line) => line.trim())?.trim() ?? res.error?.message ?? 'the script failed';
   return `hb brief: summary unavailable (${reason}); run hb brief`;

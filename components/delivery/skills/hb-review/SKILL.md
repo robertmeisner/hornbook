@@ -1,0 +1,60 @@
+---
+name: hb-review
+description: Review a change you did not build in a project that uses the Hornbook backlog. Covers what an independent reviewer is asked (defects only), the questions to ask for each kind of change, and how to record the review. Load it when you are asked to review, grill or recheck a task or its code, and before you record a review receipt.
+---
+
+# Reviewing a change you did not build
+
+A review counts only when its reviewer did not build the change: a review by the task's implementer is recorded but does not count, and `hb task status <id>` then says `review by an implementer`. Use your own `--as` name, such as `claude:reviewer-1`, never the builder's.
+
+## What you are asked
+
+- **Defects only.** Something that is wrong, breaks, loses or leaks data, lets the wrong thing through or stops the right thing. Not style, not a design you would prefer, not work the task did not ask for.
+- **Each finding** has an id, a severity and a text: `blocker` (must not land), `should` (a real defect the coordinator weighs) or `nit` (cosmetic; usually leave it out). The text names the file and line and the evidence: the input or the order of steps that shows the defect.
+- **The task's own change only.** Read `git diff origin/<integration>...origin/hb/task/<id>`, and `git show --remerge-diff <merge>` for each merge the task branch made since the batch baseline that `hb task status <id>` prints. What the integration branch already had is not yours to raise.
+
+## The questions, by kind of change
+
+In 21 independent reviews of this harness's own changes, 17 found a real defect, and the questions that found them were specific to the kind of change. Ask every question of each kind the change touches.
+
+- **Code that pushes, writes or records evidence**
+  - [ ] Is every path that writes checked for authority before it writes?
+  - [ ] What does a second run of the same command do after a crash between two of its steps?
+  - [ ] Can what was checked change between the check and its use?
+- **Gates and stop conditions**
+  - [ ] What else satisfies the condition by accident: any note, a retried step, a stale file?
+  - [ ] What happens when the evidence cannot be read?
+- **Rules that drop, expire or settle something**
+  - [ ] In which order of events does it disappear by silence, with nobody deciding?
+- **Limits and guards**
+  - [ ] What is refused that must proceed?
+  - [ ] What proceeds that must be refused?
+- **Anything published** (a push, an issue, a message, a page)
+  - [ ] Every place the private text can reach: files, history, commit messages, the ledger, logs.
+- **Tests**
+  - [ ] Would this test fail if the rule it covers were removed? The hb-testing skill has the rest.
+
+## Recording it
+
+```sh
+hb task record --example review --out review.json     # the file's shape
+hb task record <id> review --file review.json --as <you>
+```
+
+## Worked example
+
+APP-3 adds a retry to `hb deliver`. Its status names the batch baseline `4f1c...`; the head of `origin/hb/task/APP-3` is `9a7e...`. The change writes a journal line and then pushes. Asking the first kind's second question, you find that a crash after the push and before the journal line makes the next run push again. `review.json`:
+
+```json
+{ "base": "4f1c...", "head": "9a7e...", "findings": [
+  { "id": "F1", "severity": "blocker", "text": "src/deliver.mjs:212 pushes before the journal records the attempt; a crash between them makes a rerun push a second time. Record first, push second, and test a rerun after the push." } ] }
+```
+
+`hb task record APP-3 review --file review.json --as claude:reviewer-1` prints `recorded review for APP-3` and the next step: the coordinator weighs the finding.
+
+## Refusals and gates you will meet
+
+- **`review by an implementer`** in `hb task status`: you built it or share its name. Another reviewer records it.
+- **`no review covering the batch from <baseline>`**: your `base` is not the batch baseline the status prints, or the head moved. Review the current head from that baseline.
+- **`invalid review receipt: ...`**: the file lacks `base`, `head` or `findings`; compare it with `hb task record --example review`.
+- **A recheck** of a repaired task version or code head (or of a lane merge whose patch differs) is recorded by a reviewer who did not build it, in either of two ways: `hb run harness-recheck --task <id> --subject task|code [--head <sha>] --as <you>`, or `hb task record <id> recheck --file recheck.json --as <you>` (`hb task record --example recheck` prints the file; a code recheck names `"subject": "code"` and the `head`).

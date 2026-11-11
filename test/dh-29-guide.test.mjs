@@ -294,12 +294,14 @@ test('AC5: the map gives the task prefix location, how to read it, and the four 
   }
 });
 
-test('AC6: every top-level command in bin/hb.mjs usage is in the map, and the map follows the release', async () => {
+test('AC6: the map sends the reader to hb help instead of copying the usage text, and the map follows the release', async () => {
+  // The guide stops growing with the product: hb help <command> prints each command's usage and an example
+  // (test/next-step.test.mjs checks that for every command).
   const usage = fs.readFileSync(hbBin, 'utf8').match(/const USAGE = `([\s\S]*?)`;/)[1];
-  const commands = [...usage.matchAll(/^ {2}([a-z]+)\b/gm)].map((m) => m[1]);
-  assert.ok(commands.includes('guide'));
   const first = skillOf(base.release);
-  for (const c of commands) assert.match(first, new RegExp(`^ {2}${c}\\b`, 'm'), `hb ${c} in the map`);
+  const commands = first.split('### Commands')[1];
+  assert.ok(commands.includes('`hb help <command>`') && commands.includes('`hb task help`'), commands);
+  assert.equal(first.includes(usage.split('\n').find((l) => l.startsWith('  upgrade '))), false, 'no usage line is copied');
   const second = skillOf(await buildRelease(guideProject({
     checks: { lint: 'npm run lint' },
     extra: { 'read-guard': { kind: 'plugin', source: { type: 'local', path: components('read-guard') }, enabled: false } },

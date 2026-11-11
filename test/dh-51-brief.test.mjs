@@ -25,7 +25,7 @@ const LATER = new Date(Date.parse(NOW) + 5 * 60000).toISOString();
 const KEYS = ['ledger', 'now', 'stages', 'closed', 'claims', 'next', 'plan', 'decisions', 'delegations', 'runs', 'text', 'short'];
 const PART_KEYS = ['release', 'runs', 'staleBranches', 'backlog', 'changed', 'implementGuidance', 'spend', 'rules', 'goals'];
 const POINTER = 'task: hb brief shows the current claims, runs and next steps';
-const CAP = 'Backlog summary only; run hb brief for runs, releases and changes.';
+const CAP = 'Backlog summary only; run hb brief for runs, releases and changes, and hb start --as <host>:<name> for your role and your next command.';
 
 const briefJson = (project, { now = NOW, fetch = false } = {}) => task(project, ['brief', '--json', ...(fetch ? [] : ['--no-fetch']), '--now', now]);
 const archon = (rows) => ({ runs: () => (Array.isArray(rows) ? { runs: rows } : rows), get: () => ({}) });
@@ -292,7 +292,7 @@ describe('hb brief: the whole project', () => {
     assert.equal(result.backlog.text, briefJson(project).text);
     assert.deepEqual(result.changed, { first: true });
     assert.deepEqual(result.spend, { unavailable: 'no docs/costs.md' });
-    assert.deepEqual(result.rules, { agents: false, claude: false, policyAppend: 0, delegations: 0, where: 'hb task history' });
+    assert.deepEqual(result.rules, { agents: false, claude: false, policyAppend: 0, delegations: 0, where: 'hb task history', pointerMissing: [{ file: 'AGENTS.md', committed: false }] });
     const text = briefText(result);
     const heads = ['release', 'implement guidance', 'runs in progress', 'runs to record', 'task branches on another release', 'backlog', 'changed', 'spend', 'rules'];
     const positions = heads.map((h) => text.split('\n').indexOf(h));

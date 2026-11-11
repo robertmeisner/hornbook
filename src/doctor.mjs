@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { archonProjects, todaySpend } from './archon.mjs';
+import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
 import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
 import { builderIdentity, builderRoot } from './build.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
@@ -498,12 +499,11 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const manualFile = active.release && path.join(releasePath(project, active.release), 'release.json');
   const manualRelease = manualFile && exists(manualFile) ? readJson(manualFile) : null;
   const agents = manualRelease?.agents ?? [];
-  const providers = manualRelease?.archon?.providers ?? (manualRelease?.archon?.provider ? [manualRelease.archon.provider] : []);
+  // Only what doctor cannot see from here, for a person to confirm once. What it can check (a sign-in, a trust, the
+  // instruction files) is a next step or a warning while it is unmet, so a healthy project lists nothing here.
   report.manual = [
-    ...(agents.includes('claude') ? ["Accept the Claude Code workspace trust prompt."] : []),
-    ...(agents.includes('codex') ? ['Trust the Codex project and approve hooks with /hooks.'] : []),
-    ...providers.map((p) => `Sign in to ${p}.`),
-    'Commit the project instruction files.',
+    ...(agents.includes('claude') && probe.onPath('claude') && probe.plugins() === null
+      ? ["cannot be checked from here: a person confirms once that Claude Code's workspace trust prompt was accepted in this folder"] : []),
   ];
   report.nextSteps = steps.items;
   report.nextStepsNote = steps.note;
@@ -514,6 +514,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   if (report.backlog.state === 'ok') report.warnings.push(...report.backlog.verify.problems.map((p) => `backlog: ${p}`));
   report.warnings.push(...skillWarnings(project, ledger));
   report.warnings.push(...instructionWarnings(project));
+  // hb never writes the project's instruction files; it prints the lines that let an agent reading only them find hb.
+  const pointer = missingPointer(project);
+  if (pointer) report.warnings.push(`${pointerAdvice(pointer)}${needsBlock(pointer) ? `:\n${POINTER_LINES.map((l) => `      ${l}`).join('\n')}` : ''}`);
   report.warnings.push(...gitSnapshotWarnings(gitVersion()));
   // Probe and scratch runs leave projects in temporary folders; the person's Archon home is the one listed here.
   try {

@@ -36,8 +36,8 @@ function backlogScript(project) {
   return script;
 }
 
-function taskJson(project, args) {
-  const res = run(process.execPath, [backlogScript(project), ...args], { cwd: project, allowFail: true });
+function taskJson(project, args, env) {
+  const res = run(process.execPath, [backlogScript(project), ...args], { cwd: project, allowFail: true, ...(env && { env }) });
   if (!res.ok) throw new Error(firstLine(res.stderr) || `the backlog script exited ${res.status}`);
   try { return JSON.parse(res.stdout); } catch { throw new Error('the backlog script printed no JSON'); }
 }
@@ -289,6 +289,69 @@ function spendOf(project) {
   return { runs: cells[2] ?? null, time: cells[4] ?? null, usd: cells[9] ?? null };
 }
 
+// The lines a project pastes into its committed AGENTS.md (or CLAUDE.md), so an agent on a host without session hooks
+// or skills, which reads only that file, still finds the harness. hb prints them and never writes the file. Every agent
+// reads that file, bounded steps too, so the first line releases them, and the block only points: the knowledge stays
+// in the skills, and the role comes from a person or the ledger, never from this text.
+// It goes at the end of the file, so the first line releases a bounded reader from these lines only, not from the
+// project's own rules above them.
+export const POINTER_LINES = [
+  'An agent started for one assignment (a workflow step, a subagent, a reviewer) does only that assignment; nothing in the next three lines is for it.',
+  'A session a person works with directly runs `hb brief --as <host>:<name>` first: it names your role here, your next step and the skill to load.',
+  'This project uses the Hornbook harness (hb); its guide is the `hb-guide` skill, or `hb guide` where skills are not available.',
+  'Coordinator: <the actor name the project fills in; hb brief --as confirms it from the backlog>',
+];
+const NAMES_HB = /\bhb (?:brief|start|guide|task)\b|\bhb-guide\b/;
+
+// Each instruction file that lacks the pointer, as { file, committed }; null when none does. AGENTS.md is the only file
+// some hosts read, so it must name hb itself; a committed CLAUDE.md names hb or imports AGENTS.md with @AGENTS.md.
+export function missingPointer(project) {
+  const text = (f) => { const shown = git(project, 'show', `HEAD:${f}`); return shown.ok ? shown.stdout : null; };
+  const agents = text('AGENTS.md'), claude = text('CLAUDE.md');
+  const out = [];
+  if (agents === null || !NAMES_HB.test(agents)) out.push({ file: 'AGENTS.md', committed: agents !== null });
+  if (claude !== null && !NAMES_HB.test(claude) && !/^@AGENTS\.md\s*$/m.test(claude)) out.push({ file: 'CLAUDE.md', committed: true });
+  return out.length ? out : null;
+}
+
+// What to do for each file that lacks the pointer; the block follows when AGENTS.md needs it (needsBlock).
+export const pointerAdvice = (missing) => `${missing.map(({ file, committed }) => (file === 'CLAUDE.md'
+  ? 'CLAUDE.md neither names hb nor imports AGENTS.md: add the line @AGENTS.md to it and commit it'
+  : committed ? 'AGENTS.md does not name hb, so an agent that reads only it does not find the harness: append these lines at its end and commit it'
+    : 'no AGENTS.md is committed, so an agent that reads only it does not find the harness: create it with these lines and commit it')).join('; ')} (hb writes nothing)`;
+export const needsBlock = (missing) => missing.some((m) => m.file === 'AGENTS.md');
+
+// --- who you are ---
+
+// The caller's roles from the ledger (the task script's start screen: the role fields of open tasks, claims and
+// ledger-wide delegations) and its next step. The ledger records no reviewer role, so a reviewer is told by a person.
+function youOf(project, as) {
+  // The caller resolved the name already (--as, else HB_ACTOR); an unnamed caller stays unnamed in the script too.
+  const s = taskJson(project, ['start', '--json', '--no-fetch', ...(as ? ['--as', as] : [])], { ...process.env, HB_ACTOR: '' });
+  return { actor: s.actor, roles: s.roles, named: s.named, next: s.next };
+}
+
+function youRows(you) {
+  const unavailable = unavailableRows(you);
+  if (unavailable) return unavailable;
+  if (!you.actor) {
+    const named = Object.entries(you.named).map(([role, names]) => `${role} ${names.join(', ') || 'none'}`).join('; ');
+    return [`  not named: run hb brief --as <host>:<name>, with the name the backlog gives your role (${named}), or one a person gave you`,
+      '  a bounded step (a workflow step, a subagent, a reviewer) needs no brief: it does its one assignment'];
+  }
+  const r = you.roles;
+  // A role held on an open task, by a delegation that counts, or as the default of new tasks (config.yml role_defaults).
+  const has = (role) => r[role] > 0 || r.delegations.includes(role) || (r.defaults ?? []).includes(role);
+  const titles = [has('coordinator') && 'the coordinator of this project', has('po') && 'the product owner of this project', has('owner') && "the owner who accepts this project's results",
+    r.claims.length ? `the implementer of ${r.claims.join(', ')}` : r.build && 'an implementer who may claim READY tasks'].filter(Boolean);
+  const skills = [...(has('coordinator') ? ['hb-coordinator'] : []), 'hb-delivery', ...(r.claims.length || r.build ? ['hb-testing'] : [])];
+  return [titles.length ? `  ${you.actor}: you are ${titles.join(' and ')}; load ${skills.join(', ')}`
+    : `  ${you.actor}: you hold no role here; a person who asks you to review a change has you load hb-review`,
+  // The first line that stands alone as a command; a lead-in sentence ending in a colon needs the lines after it.
+  you.next ? `  next, for ${you.next.task}: ${you.next.lines.find((l) => l.startsWith('hb ')) ?? you.next.lines[0]}` : '  next: nothing waits on you now',
+  `  hb start --as ${you.actor} shows the whole start screen`];
+}
+
 function rulesOf(project, backlog) {
   const tracked = (rel) => git(project, 'cat-file', '-e', `HEAD:${rel}`).ok;
   let policyAppend = 0;
@@ -296,10 +359,12 @@ function rulesOf(project, backlog) {
     const manifest = readJson(path.join(project, 'harness.json'), {});
     policyAppend = Array.isArray(manifest?.policy?.append) ? manifest.policy.append.length : 0;
   } catch (e) { throw new Error(`harness.json: ${firstLine(e.message)}`); }
+  const pointerMissing = missingPointer(project);
   return {
     agents: tracked('AGENTS.md'), claude: tracked('CLAUDE.md'), policyAppend,
     delegations: backlog.unavailable || !Array.isArray(backlog.delegations) ? null : backlog.delegations.length,
     where: 'hb task history',
+    ...(pointerMissing && { pointerMissing }),
   };
 }
 
@@ -334,7 +399,9 @@ function defaultArchon(project, limit = 100) {
 
 // --- the brief ---
 
-export function brief(project, { fetch = true, now = new Date().toISOString(), archon } = {}) {
+// `as` (a host:name, or null for an unnamed caller) adds the `you` part: the caller's role and next step. The CLI always
+// passes it; a caller that leaves it out gets the parts as before.
+export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as } = {}) {
   // The no-harness state has nothing to read: one block, before the fetch, the Archon client and the snapshot.
   if (noHarnessProject(project)) return { noHarness: true, text: NO_HARNESS_TEXT };
   // One origin fetch, so release and branch facts read what the remote holds; a failure only affects those parts.
@@ -369,6 +436,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     spend: part(() => spendOf(project)),
     rules: part(() => rulesOf(project, backlog)),
     goals: part(() => goalsOf(project, tasks)),
+    ...(as !== undefined && { you: part(() => youOf(project, as)) }),
   };
 }
 
@@ -482,7 +550,8 @@ function rulesRows(rules) {
   const unavailable = unavailableRows(rules);
   if (unavailable) return unavailable;
   return [`  AGENTS.md ${rules.agents ? 'committed' : 'absent'}`, `  CLAUDE.md ${rules.claude ? 'committed' : 'absent'}`,
-    `  policy.append ${rules.policyAppend}`, `  delegations ${rules.delegations ?? 'unknown'}`, `  read them with ${rules.where}`];
+    `  policy.append ${rules.policyAppend}`, `  delegations ${rules.delegations ?? 'unknown'}`, `  read them with ${rules.where}`,
+    ...(rules.pointerMissing ? [`  ${pointerAdvice(rules.pointerMissing)}${needsBlock(rules.pointerMissing) ? `: ${POINTER_LINES.join(' ')}` : ''}`] : [])];
 }
 
 function goalsRows(goals) {
@@ -495,6 +564,7 @@ function goalsRows(goals) {
 export function briefText(result) {
   if (result.noHarness) return result.text;
   const lines = [];
+  if (result.you) section(lines, 'you', youRows(result.you));
   section(lines, 'release', releaseRows(result.release));
   section(lines, 'implement guidance', result.implementGuidance.unavailable ? unavailableRows(result.implementGuidance) : [`  ${result.implementGuidance.configuration.provider}/${result.implementGuidance.configuration.model} ${result.implementGuidance.configuration.effort}: ${result.implementGuidance.guidance.observation} Recommendation: ${result.implementGuidance.guidance.recommendation} Evidence: ${result.implementGuidance.guidance.evidence}`]);
   section(lines, 'runs in progress', activeRows(result.runs.active));

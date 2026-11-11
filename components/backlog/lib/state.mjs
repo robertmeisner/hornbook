@@ -220,7 +220,7 @@ export function makeActor(opts, env = process.env) {
   return { kind, id, host, model: opts.model || env.HB_MODEL || 'unknown', session };
 }
 
-const matchesResponsibility = (actor, field) => {
+export const matchesResponsibility = (actor, field) => {
   if (!field) return false;
   if (field === 'pool:any') return true;
   if (field === 'pool:agents') return actor.kind !== 'human';

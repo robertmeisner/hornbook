@@ -28,7 +28,8 @@ export function readGuideSources(root = builderRoot) {
   return out;
 }
 
-// The text between `const USAGE = \`` and the closing backtick in bin/hb.mjs, so the map lists the commands exactly as hb prints them.
+// The text between `const USAGE = \`` and the closing backtick in bin/hb.mjs: the commands exactly as hb prints them.
+// The guide no longer copies it; the test that checks every command the guide names exists reads it.
 export function usageBlock(binSource) {
   const m = binSource.match(/const USAGE = `([\s\S]*?)`;/);
   if (!m) throw new Error('bin/hb.mjs has no USAGE text to list the commands from');
@@ -47,7 +48,7 @@ const code = (s) => `\`${s}\``;
 
 // The generated part of the skill: built only from the facts passed in, so a changed release changes the map.
 function renderMap(facts) {
-  const { id, lockFingerprint, builder, components, gates, descriptions, checks, usage } = facts;
+  const { id, lockFingerprint, builder, components, gates, descriptions, checks } = facts;
   const out = [
     `- Release: ${code(id)}.`,
     `- Lock fingerprint: ${code(lockFingerprint)}.`,
@@ -84,11 +85,8 @@ function renderMap(facts) {
     '',
     '### Commands',
     '',
-    'Every top-level `hb` command, as this release prints its usage:',
-    '',
-    '```text',
-    usage,
-    '```',
+    // The usage text is not copied: the guide would grow with every command, and `hb help` prints the release's own.
+    '`hb` with no arguments lists every command. `hb help <command>` prints one command\'s usage and an example, `hb help task <command>` one backlog command\'s, and `hb task help` every backlog command.',
   );
   return out.join('\n');
 }

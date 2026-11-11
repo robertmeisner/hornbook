@@ -7,7 +7,7 @@ import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceK
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
 import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
-import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide, usageBlock } from './guide.mjs';
+import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
 export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -628,7 +628,7 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
   const guideDocs = guideSources ?? readGuideSources();
   const guide = renderGuide({
     id, lockFingerprint: lock.fingerprint, builder: { version: builder.version }, components, gates, descriptions,
-    checks: manifest.checkTiers?.full ?? manifest.checks ?? {}, usage: usageBlock(fs.readFileSync(path.join(builderRoot, 'bin/hb.mjs'), 'utf8')),
+    checks: manifest.checkTiers?.full ?? manifest.checks ?? {},
   }, guideDocs);
   writeFile(path.join(tmp, GUIDE_DIR, 'SKILL.md'), guide.skill);
   if (guideSources) writeFile(path.join(tmp, GUIDE_DIR, 'guide.md'), guide.guide);

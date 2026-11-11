@@ -206,7 +206,7 @@ export function printApply(result) {
     if (result.backlog) console.log(`Backlog: ${result.backlog.ledger}`);
   }
   if (result.restartWarning) console.log(result.restartWarning);
-  console.log('Manual steps:');
+  if (result.manual?.length) console.log('Manual steps:');
   for (const step of result.manual ?? []) console.log(`  ${step}`);
   printSetup(result.setup);
 }

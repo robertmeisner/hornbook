@@ -13,7 +13,8 @@ import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkout
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, deriveTask, directGaps, ended, guardInput, makeActor, ownerWide, rejectsAll, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, deriveTask, directGaps, ended, guardInput, makeActor, matchesResponsibility, ownerWide, rejectsAll, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot } from './lib/state.mjs';
+import { nextStep } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
@@ -856,6 +857,139 @@ export function briefOf(model) {
     ...(model.hb.pumpConfirm === true && { pumpConfirm: true }), ...(direct.length && { direct }) };
 }
 
+// --- the next step, for the actor who asks (lib/next-step.mjs holds the table) ---
+
+// The facts nextStep reads for one task and one actor; a null actor holds no role.
+function stepView(model, id, actor) {
+  const t = task(model, id);
+  const d = model.derived(id);
+  const valid = countedReceipts(model, id).valid;
+  const all = [...(model.receipts.get('*') ?? []), ...valid];
+  // A role by the task's own field, or by a delegation that counts (made by the role's human holder, as delegated() checks).
+  const via = new Set(actor ? ['po', 'owner', 'coordinator'].filter((role) => t.meta[role] !== actor.id && delegated(all, role, actor, t)) : []);
+  const roles = new Set(actor ? ['po', 'owner', 'coordinator'].filter((role) => t.meta[role] === actor.id || via.has(role)) : []);
+  if (actor && d.claim?.actor.id === actor.id) roles.add('claimant');
+  if (actor && matchesResponsibility(actor, t.meta.implementer)) roles.add('implementer');
+  // hb deliver, hb lane land and harness-integrate accept only the task's own coordinator and po fields.
+  const lead = !!actor && [t.meta.coordinator, t.meta.po].includes(actor.id);
+  // A resume counts only from a person: the PO, the owner or a human delegate of the PO (state.mjs).
+  const canResume = !!actor && actor.kind === 'human' && (t.meta.po === actor.id || t.meta.owner === actor.id || delegated(all, 'po', actor, t));
+  const gate = (into) => d.gates.find((g) => g.into === into);
+  const verify = valid.filter((r) => r.type === 'verify').at(-1);
+  const integration = t.meta.integration || 'main';
+  // The other VERIFY tasks one lane can land with this one: same target, and the actor is coordinator or PO of each, as hb lane land requires.
+  const peers = d.stage === 'VERIFY' && lead
+    ? openTasks(model).filter((o) => o.id !== id && !model.children.has(o.id) && (o.meta.integration || 'main') === integration
+      && [o.meta.coordinator, o.meta.po].includes(actor.id) && model.derived(o.id).stage === 'VERIFY').map((o) => o.id) : [];
+  let nextReady = null;
+  if (d.stage === 'DONE') try { nextReady = proposeSet(model, null, 1, parallelSettings(model.hb)).tasks[0]?.id ?? null; } catch { /* the proposal is advice only */ }
+  return {
+    id, stage: d.stage, paused: d.condition === 'PAUSED', children: model.children.get(id) ?? [], actor: actor?.id ?? null, roles, via, lead, canResume,
+    po: t.meta.po, owner: t.meta.owner, coordinator: t.meta.coordinator, implementer: t.meta.implementer, claimant: d.claim?.actor.id ?? null,
+    waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, openCode: d.open.code.length > 0,
+    onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
+    goalFit: hasGoalFit(t), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, integration, version: d.version,
+    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, peers, nextReady,
+  };
+}
+
+// The next step for the actor that ran a write, as `next:` lines at the end of its text. --json and --out stay exactly
+// as they were, for scripts; working the step out never fails the write that already happened.
+function printNext(opts, ids, actor, model) {
+  if (opts.json || opts.out) return;
+  let lines;
+  try {
+    const m = model ?? load({ ...opts, noFetch: true });
+    lines = ids.flatMap((id) => nextStep(stepView(m, id, actor)).lines);
+  } catch { lines = ids.map((id) => `hb task status ${id} names what ${id} needs`); }
+  for (const line of lines) out('stdout', `next: ${line}\n`);
+}
+
+// --- start: the one screen that starts work ---
+
+// The project's name, active release and goals, from the files a project keeps; a missing part reads as null or empty.
+function projectFacts() {
+  const read = (rel) => { try { return fs.readFileSync(path.join(call.project, rel), 'utf8'); } catch { return null; } };
+  let name = path.basename(call.project);
+  try { name = JSON.parse(read('harness.json') ?? '{}').name || name; } catch { /* an unreadable manifest names no project */ }
+  const lines = (read('docs/goals.md') ?? '').split('\n').map((l) => l.replace(/\*\*|`/g, '').trim()).filter(Boolean);
+  const sentence = (l) => l.split(/(?<=\.)\s/)[0].replace(/\.$/, '');
+  const goal = lines.find((l) => !l.startsWith('#') && !/^\d+\.\s/.test(l));
+  return { name, release: harness().release, goal: goal ? sentence(goal).replace(/^the goal:\s*/i, '') : null, goals: lines.filter((l) => /^\d+\.\s/.test(l)).map((l) => sentence(l.replace(/^\d+\.\s*/, ''))) };
+}
+
+// What no agent does, condensed from the shipped policy; the policy itself stays the rule.
+const NEVER = [
+  'write receipts, .harness/ or the generated hb-* skills by hand, or commit to backlog/ with git (a task file under backlog/tasks/ is edited, then saved with hb task save <id>)',
+  'work around a refusal: it names the missing step; supply it and run the command again',
+  "review, approve or accept your own work, or invent a reviewer, an approval or the owner's words",
+  "start paid heavy runs, raise limits, publish or send data to a new service without the owner's words",
+  'stop, delete or rewrite what you did not start: processes, runs, worktrees, branches',
+];
+// The stages in the order a session acts on them: finishing work comes before starting more.
+const START_ORDER = ['ACCEPTANCE', 'VERIFY', 'REVIEW', 'IMPLEMENTING', 'READY', 'REFINING', 'IDEA'];
+
+function startOf(model, actor) {
+  const open = openTasks(model).filter((t) => !model.children.has(t.id));
+  const views = open.map((t) => stepView(model, t.id, actor));
+  // The roles new tasks get (config.yml role_defaults) name the project's coordinator even before any task is open.
+  let defaults = {};
+  try { defaults = roleDefaults(model.files); } catch { /* an invalid setting names nobody */ }
+  const named = Object.fromEntries(['coordinator', 'po', 'owner', 'implementer'].map((role) => [role, [...new Set([...open.map((t) => t.meta[role]), defaults[role]].filter(Boolean))]]));
+  const base = { project: projectFacts(), ledger: model.commit, actor: actor?.id ?? null, named, never: NEVER };
+  if (!actor) return { ...base, roles: null, next: null, also: [], load: ['hb-delivery (the stages and gates)'] };
+  const settings = parallelSettings(model.hb);
+  const holders = pathHolders(model);
+  const rank = new Map(proposalOrder(model).map((p, i) => [p.task.id, i]));
+  // A READY task is yours only when a claim would pass now; another claim's paths can hold it.
+  const claimable = (v) => {
+    if (v.stage !== 'READY') return true;
+    try { claimChecks(model, model.tasks.get(v.id), actor, holders, settings.exclusive); return true; } catch (e) { if (e.refusal) return false; throw e; }
+  };
+  const mine = views.map((v) => ({ v, step: nextStep(v) })).filter(({ v, step }) => step.mine && claimable(v))
+    .sort((a, b) => START_ORDER.indexOf(a.v.stage) - START_ORDER.indexOf(b.v.stage) || (rank.get(a.v.id) ?? 1e9) - (rank.get(b.v.id) ?? 1e9));
+  const count = (role) => views.filter((v) => v.roles.has(role)).length;
+  const roles = {
+    coordinator: count('coordinator'), po: count('po'), owner: count('owner'), claims: views.filter((v) => v.roles.has('claimant')).map((v) => v.id),
+    build: views.filter((v) => v.stage === 'READY' && v.roles.has('implementer') && claimable(v)).length,
+    // Only delegations that count on an open task: made by the role's human holder (delegated()).
+    delegations: [...new Set(views.flatMap((v) => [...v.via]))],
+    defaults: ['coordinator', 'po', 'owner'].filter((role) => defaults[role] === actor.id),
+  };
+  const [first] = mine;
+  const also = mine.slice(1).filter(({ v }) => !first.v.peers.includes(v.id)).map(({ v }) => ({ task: v.id, stage: v.stage }));
+  const load = ['hb-delivery (the stages and gates)', ...(roles.coordinator || roles.defaults.includes('coordinator') ? ['hb-coordinator (your duties)', 'hb-batch (several tasks at once)'] : []),
+    ...(roles.claims.length || roles.build ? ['hb-testing (tests)'] : []), 'hb-review (when you review a change you did not build)'];
+  return { ...base, roles, next: first ? { task: first.v.id, stage: first.v.stage, lines: first.step.lines } : null, also, load };
+}
+
+const whoText = (r) => [
+  r.coordinator && `coordinator of ${r.coordinator} open task(s)`, r.po && `PO of ${r.po}`, r.owner && `owner of ${r.owner}`,
+  r.delegations.length && `a recorded delegate as ${r.delegations.join(', ')}`, r.defaults?.length && `the default ${r.defaults.join(', ')} of new tasks`,
+  r.claims.length && `holds the claim on ${r.claims.join(', ')}`,
+  r.build && `may claim ${r.build} READY task(s)`,
+].filter(Boolean).join('; ') || 'no open task names you and you hold no claim';
+
+function startText(s) {
+  const lines = [`hb start: ${s.project.name}, release ${s.project.release}`,
+    `goal: ${s.project.goal ?? 'none written yet; the coordinator writes it at the head of docs/goals.md'}`,
+    ...(s.project.goals.length ? [`goals: ${s.project.goals.join('; ')}`] : [])];
+  if (!s.actor) {
+    lines.push('you: not named yet. Every command that writes names you with --as <host>:<name>; take the name the ledger gives your role:',
+      ...Object.entries(s.named).map(([role, names]) => `  ${role}: ${names.join(', ') || 'none'}`),
+      '  a builder the ledger does not name picks a new name, such as codex:worker-1, for tasks open to pool:agents',
+      'next:', '  hb start --as <host>:<name>');
+  } else {
+    lines.push(`you: ${s.actor}: ${whoText(s.roles)}`);
+    if (s.next) lines.push(`next, for ${s.next.task} at ${s.next.stage}:`, ...s.next.lines.map((l) => `  ${l}`));
+    else lines.push('next: nothing waits on you now', `  hb brief shows every task and run; hb task new "<title>" --as ${s.actor} adds work`);
+    if (s.also.length) lines.push(`also yours: ${s.also.slice(0, 8).map((a) => `${a.task} ${a.stage}`).join(', ')}${s.also.length > 8 ? `, and ${s.also.length - 8} more` : ''}`);
+  }
+  lines.push('never:', ...s.never.map((l) => `  - ${l}`), `load: ${s.load.join('; ')}`,
+    'more: hb brief (runs, releases, every task); hb task status <id> (what a task still needs); hb help <command>');
+  return lines.join('\n');
+}
+
 // --- commands ---
 
 // The twelve types `record` writes, in the order record --example lists them, with one payload each: every field
@@ -1011,6 +1145,7 @@ const commands = {
       return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
     });
     print(opts, { id: res.result, ledger: res.commit }, `created ${res.result}`);
+    printNext(opts, [res.result], actor, res.after);
   },
 
   // A settled groom run's last-round split drafts become child tasks in one ledger write.
@@ -1207,6 +1342,7 @@ const commands = {
       return { message: `Goal fit for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: Goal fit (coordinator): ${verdict}, ${reason}`)]] };
     });
     print(opts, { id, verdict, version: res.result, ledger: res.commit }, `goal fit noted on ${id}`);
+    printNext(opts, [id], actor, res.after);
   },
 
   save(opts) {
@@ -1291,6 +1427,7 @@ const commands = {
       return { message: `${type} ${id}`, changes: [newReceipt(type, id, attestCoverage(model, id, data, actor, [], type), actor, opts.role ?? fields.role ?? 'reviewer')] };
     });
     print(opts, { id, type, ledger: res.commit }, `recorded ${type} for ${id}`);
+    printNext(opts, [id], actor, res.after);
   },
 
   // Writes several receipts in one commit, skipping receipts that already exist for the same run and node.
@@ -1762,6 +1899,7 @@ const commands = {
     if (goalFitMissing) out('stderr', `warning: ${id} has no goal-fit line; its coordinator records one with: ${goalFitHow(id)}\n`);
     if (observations.length) out('stderr', `note: ${id}: ${observationLines(observations).join('\n')}\n`);
     commands.status({ ...opts, _: [id], noFetch: true, ledgerCommit: res.commit });
+    printNext(opts, [id], actor, res.after);
   },
 
   claim(opts) {
@@ -1779,6 +1917,7 @@ const commands = {
     restartNote(`hb/task/${id}`, restart);
     sharedNotes(id, shared);
     print(opts, { id, ledger: res.commit, branch: `hb/task/${id}`, ...(mismatches.length && { mismatches }) }, `${actor.id} claimed ${id} on hb/task/${id}`);
+    printNext(opts, [id], actor, res.after);
   },
 
   next(opts) {
@@ -1805,6 +1944,7 @@ const commands = {
     restartNote(`hb/task/${res.result}`, restart);
     sharedNotes(res.result, shared);
     print(opts, { id: res.result, ledger: res.commit, ...(mismatches.length && { mismatches }) }, `${actor.id} claimed ${res.result}`);
+    printNext(opts, [res.result], actor, res.after);
   },
 
   // Read only: the current state of the backlog and the next step of every task, for a new session.
@@ -1812,6 +1952,23 @@ const commands = {
     const result = briefOf(load(opts));
     if (opts.json) print(opts, result, result.text);
     else out('stdout', `${opts.short ? result.short : result.text}\n`);
+  },
+
+  // Read only: one screen that starts work: the project and its goal, the caller's roles, the one next command and
+  // what never to do. The command comes from the same table every write prints its next step from.
+  start(opts) {
+    const actor = opts.as || call.env.HB_ACTOR ? makeActor(opts, call.env) : null;
+    const data = startOf(load(opts), actor);
+    print(opts, data, () => startText(data));
+  },
+
+  // Read only: the next step of each named task for the actor who asks, worded as every write prints it.
+  'next-step'(opts) {
+    if (!opts._.length) throw new Error('usage: next-step <id>... [--as <host>:<name>]');
+    const actor = opts.as || call.env.HB_ACTOR ? makeActor(opts, call.env) : null;
+    const model = load(opts);
+    const steps = opts._.map((id) => ({ id, ...nextStep(stepView(model, id, actor)) }));
+    print(opts, { ledger: model.commit, steps }, () => steps.flatMap((s) => s.lines.map((l) => `next: ${l}`)).join('\n'));
   },
 
   // Backlog-wide settings in the ledger's hb.json. Only a person may change them (parallel.max governs spend), except
@@ -1903,6 +2060,7 @@ const commands = {
     const stage = res.after.derived(id).stage;
     print(opts, { id, ledger: res.commit, finished, stage }, finished ? `released ${id}; it stays ${stage} and its finished work is kept`
       : `released ${id}; it needs a new PO decision (ready) before it can be claimed again`);
+    printNext(opts, [id], actor, res.after);
   },
 
   // Brings a stale task branch up to origin's task-specific integration target after a release: a merge in a temporary
@@ -2023,6 +2181,7 @@ const commands = {
     });
     const stages = ids.map((id) => `${id} ${res.after?.derived(id).stage ?? ''}`.trim());
     print(opts, { ids, ledger: res.commit }, `reopened ${stages.join(', ')}`);
+    printNext(opts, ids, actor, res.after);
   },
 
   // Tasks delivered outside the workflows, on the owner's explicit instruction or in an emergency repair; never a way
@@ -2166,6 +2325,7 @@ const commands = {
     });
     if (same) out('stderr', `note: ${same}\n`);
     commands.status({ ...opts, _: [id], noFetch: true });
+    printNext(opts, [id], actor);
   },
 
   // Sets every task's ticks and Final Summary record from its owner decision, in one ledger commit. It writes no receipt,
@@ -2196,6 +2356,7 @@ const commands = {
     if (!STATUSES.slice(1).includes(opts.to)) throw new Error(`--to must be one of ${STATUSES.slice(1).join(', ')}`);
     write(opts, actor, () => ({ message: `Owner rejects ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'reject', returnTo: opts.to, reason: opts.reason, channel: opts.channel }, actor, 'owner')] }));
     commands.status({ ...opts, _: [id], noFetch: true });
+    printNext(opts, [id], actor);
   },
 
   'scope-change'(opts) { control(opts, 'scope-change', { reason: opts.reason, regrill: !!opts.regrill, channel: opts.channel }); },
@@ -2815,6 +2976,10 @@ const HELP = `usage: task.mjs <command> [args]
   list | show <id> | status <id>       read; add --json for deterministic output, --now <iso>, --ref <ref>
   brief [--json] [--short] [--no-fetch] [--now ISO]
                                        read only: current state and the next step of every task
+  start [--as ACTOR] [--json] [--no-fetch]
+                                       read only: one screen that starts work: the goal, your roles, your next command
+  next-step <id>... [--as ACTOR] [--json]  read only: each task's next step for the actor, as every write prints it
+  help [<command>]                     this text, or one command's lines and an example
   path-ownership <id> <path...> [--json]  current advisory path ownership; a file, a folder such as src/ or ./src, or '.' for the root; no reservation or authority
   paths <id> <path...> [--json]        replace only the paths of a groomed, READY or claimed task (coordinator or PO);
                                        one path-change receipt lets its grills, rechecks, READY approvals and claim keep counting
@@ -2878,6 +3043,45 @@ Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.
                                        the optimisation log; list shows the entries highest weight first
   --dry-run   on any write: print the files, receipts, refs and stage changes it would make; write nothing`;
 
+// One example for each backlog command a session uses most; help <command> prints it under the command's lines.
+const EXAMPLES = {
+  start: 'hb task start --as claude:coordinator',
+  'next-step': 'hb task next-step APP-3 --as codex:worker-1',
+  new: 'hb task new "Rate-limit the export endpoint" --as claude:coordinator',
+  save: 'hb task save APP-3 --as claude:coordinator',
+  'goal-fit': 'hb task goal-fit APP-3 yes "G1: it removes a wait every build has" --as claude:coordinator',
+  list: 'hb task list --json',
+  show: 'hb task show APP-3',
+  status: 'hb task status APP-3',
+  brief: 'hb task brief --short',
+  ready: 'hb task ready APP-3 --channel "chat 2026-11-11: approved as written" --as human:pat',
+  claim: 'hb task claim APP-3 --as codex:worker-1',
+  next: 'hb task next --parallel 3',
+  release: 'hb task release APP-3 --reason "blocked on APP-2" --as codex:worker-1',
+  record: 'hb task record APP-3 review --file review.json --as claude:reviewer-1 (hb task record --example review prints the file)',
+  accept: 'hb task accept APP-3 --expect-version <version> --expect-verify <receipt> --channel "chat: accepted" --as human:pat (hb task next-step APP-3 prints the real values)',
+  reject: 'hb task reject APP-3 --to IMPLEMENTING --reason "the export still times out" --channel "chat: rejected" --as human:pat',
+  close: 'hb task close APP-7 --kind duplicate --of APP-3 --reason "Same change as APP-3." --as human:pat',
+  reopen: 'hb task reopen APP-7 --channel "chat: we want it after all" --as human:pat',
+  lesson: 'hb task lesson "the groom run timed out on a 30k task" --task APP-3 --as claude:coordinator',
+  'path-ownership': 'hb task path-ownership APP-3 src/export.mjs --json',
+};
+
+// The usage lines of one command (its line and the indented lines under it) with its example; null when HELP has none.
+function helpOf(sub) {
+  if (!/^[a-z][a-z-]*$/.test(sub ?? '')) return null;
+  const lines = HELP.split('\n');
+  const own = new RegExp(`(?:^ {2}|\\| )${sub}(?: |$)`);
+  const picked = lines.flatMap((line, i) => {
+    if (!/^ {2}\S/.test(line) || !own.test(line)) return [];
+    const more = [];
+    for (let j = i + 1; j < lines.length && /^ {3,}\S/.test(lines[j]); j++) more.push(lines[j]);
+    return [line, ...more];
+  });
+  if (!picked.length) return null;
+  return ['usage: hb task <command>', ...picked, ...(EXAMPLES[sub] ? [`example: ${EXAMPLES[sub]}`] : []), 'Every write needs --as <host:name> (or HB_ACTOR).'].join('\n');
+}
+
 // --- calls ---
 
 // Starts a call: options give the project, the environment, the working directory and optional writers.
@@ -2893,9 +3097,16 @@ function prepare(args, sync) {
   if (!call.project) throw new Error('the project is missing: pass options.project');
   const opts = parseArgs(args);
   // Help is a flag, so it prints the usage in place of a command; an option value equal to --help stays a value.
-  if (opts.help) { out('stdout', `${HELP}\n`); return null; }
+  if (opts.help) { out('stdout', `${helpOf(opts._[0]) ?? HELP}\n`); return null; }
   for (const k of ['file', 'out', 'proposal', 'artifacts']) if (typeof opts[k] === 'string') opts[k] = path.resolve(call.cwd, opts[k]);
   const cmd = call.cmd = opts._.shift();
+  // help is asked for, not a mistake: it exits 0; help <command> prints that command alone.
+  if (cmd === 'help') {
+    const one = opts._[0] === undefined ? HELP : helpOf(opts._[0]);
+    if (!one) { out('stderr', `task: no backlog command ${opts._[0]}; every command follows\n`); call.status = 1; }
+    out('stdout', `${one ?? HELP}\n`);
+    return null;
+  }
   if (!cmd || !commands[cmd]) { out('stdout', `${HELP}\n`); call.status = cmd ? 1 : 0; return null; }
   if (sync && cmd === 'groom') throw new Error('groom loads project rule modules, so it runs only through run(), not runSync()');
   fetchWindow(call.env);

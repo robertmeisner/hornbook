@@ -1,5 +1,16 @@
 # Hornbook
 
+## Start here
+
+For an agent given only this repository's name. Run the steps in order; each says what a good result looks like. A step marked *person* is not yours: say its sentence to the person and wait.
+
+1. **Check the machine.** `node --version` prints v22 or later and `git --version` prints a version (on Windows, run everything in Git Bash). If either is missing (*person*): "Please install Node 22 or later and Git; I cannot install software on this machine."
+2. **Get hb.** `git clone <this repository's URL> hornbook`, then `npm install -g ./hornbook`. Good: `hb --version` prints `hb <version> revision <commit>`.
+3. **A project with no harness yet** (in its folder, `hb brief` prints `no harness yet`): run `hb init` (add `--local-remote` only when `git remote` prints nothing), check the `checks` it wrote into `harness.json`, then `hb apply`. Good: `hb apply` exits 0 and prints `Activated <release>.` Then run `hb doctor`: unless `AGENTS.md` already names hb, a `warn` line about it is followed by four lines to paste. Append them at the end of `AGENTS.md` (create the file if there is none; hb never writes it); its `Coordinator:` line is the project's to fill in, so leave the placeholder unless a person gave you the name. Then `git add -A`, `git commit -m "Add Hornbook"` and `git push`.
+4. **A project that already has one** (it holds `.harness/active.json`): clone it and run `hb sync` in its folder. Good: it exits 0 and lists the tools it installed.
+5. **Verify.** `hb doctor`. Good: it exits 0, prints `drift none`, and shows no `warn` line and no next step marked `agent:`; do each `agent:` step yourself and run it again. A step marked `you:` is the *person*'s; pass on its line, for example "Please run `codex login` in this project's terminal; the harness runs its AI steps on Codex and I cannot sign in for you." or "Please open Claude Code in this folder once and accept its workspace trust prompt, so the project's harness plugins load." Spending money (a paid model, a higher spend limit) is always the *person*'s choice.
+6. **Every session.** `hb brief --as <host>:<name>`, with the name a person gave you or the backlog gives your role: good, its `you` part says which role you hold (for example "you are the coordinator of this project"), your next step and the skill to load. `hb start --as <host>:<name>` shows the same on one screen. Load the `hb-guide` skill if your host has skills; otherwise read `hb guide`. An agent started for one bounded assignment (a workflow step, a subagent, a reviewer) skips this step.
+
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s harness-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
@@ -149,6 +160,8 @@ Start a session with `hb brief`. In a project with a harness it is a read-only s
 hb brief
 hb brief --json
 ```
+
+`hb start --as <host>:<name>` is the one screen that starts work: the project's goal, your roles from the ledger, your exact next command, what never to do and the skills to load; without `--as` it lists the names the ledger gives each role. Every `hb task` command that changes a task ends its text with `next:` lines for the actor that ran it (`--json` is unchanged), and `hb help <command>` prints any command's usage with an example. The skills `hb-batch` (several tasks at once) and `hb-review` (an independent review: defects only, with a checklist per kind of change) ship beside `hb-delivery`, and the generated `hb-guide` routes to each by situation. When the committed `AGENTS.md` does not name hb, `hb doctor` and `hb brief` print the lines to paste into it, safe for every agent that reads it; hb never writes that file. `hb brief --as <host>:<name>` opens with your role from the ledger, your next step and the skill to load.
 
 `hb report [--since <ISO time>] [--json] [--now <ISO time>]` prints the status panel: the running, needing-you and ready counts on the first line, then Needs you, Done, Running, Next and Numbers. `--since` sets the window (24 hours before `--now` by default) and `--now` the moment it reports; both are ISO 8601 times. `--json` gives the same data without Markdown. An unreadable part appears as an `unavailable` item instead of failing the command. Spend is provider-native: Anthropic's own reported dollars, Codex as tokens, and DeepSeek's balance with its change since the previous report when `DEEPSEEK_API_KEY` is set (one read-only request, the snapshot kept at `<git common dir>/hb/report-balance.json`). A report to a person uses this command through the `hb-report` skill, in the panel shape rather than free chat.
 

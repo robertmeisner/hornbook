@@ -359,7 +359,7 @@ function holds(project, lane, s) {
 
 // The end of a landing. The lane is marked recorded before this runs, so a cleanup that fails is only reported and
 // nothing asks for another land: hb lane drop removes what is left.
-function landed(project, lane, lines) {
+function landed(project, lane, lines, actor) {
   const steps = lane.steps.slice(0, lane.landedSteps ?? lane.steps.length), ids = steps.map((s) => s.task), T = steps.at(-1).merge;
   let cleaned = true;
   try { close(project, lane, 'landed'); } catch (e) {
@@ -370,6 +370,11 @@ function landed(project, lane, lines) {
   try { stages = Object.fromEntries(ids.map((id) => [id, taskScript(project, ['status', id, '--json']).stage])); } catch { /* the landing stands; the stages are only shown */ }
   lines.push(`landed ${ids.join(' ')} at ${T} on ${lane.integration}${stages ? `: ${ids.map((id) => `${id} ${stages[id]}`).join(', ')}` : ''}`,
     'one verify receipt per task is recorded; the lane accepts no task, acceptance stays with each task\'s owner');
+  // Each task's next step as every write words it: its owner's acceptance command, with the real version and receipt.
+  // A release whose task script predates next-step prints none; the landing stands either way.
+  try {
+    for (const s of taskScript(project, ['next-step', ...ids, '--no-fetch', '--as', actor, '--json']).steps) lines.push(...s.lines.map((l) => `next: ${l}`));
+  } catch { /* the next steps are advice only */ }
   return { ok: true, lane: lane.id, integration: lane.integration, integrated: T, tasks: ids, stages, cleaned, lines };
 }
 
@@ -401,7 +406,7 @@ export function laneLand(project, { actor }) {
         return show;
       });
       let shows = read();
-      if (lane.recorded) return landed(project, lane, [`lane ${lane.id} was landed and recorded before; only its cleanup was left`]);
+      if (lane.recorded) return landed(project, lane, [`lane ${lane.id} was landed and recorded before; only its cleanup was left`], actor);
       // Only the steps being landed are read: a later merge origin does not hold may have been pruned.
       steps.forEach((s, i) => {
         if (s.base !== (i ? steps[i - 1].merge : lane.base) || out(project, 'rev-list', '--parents', '-n', '1', s.merge) !== `${s.merge} ${s.base} ${s.reviewedHead}`) {
@@ -506,7 +511,7 @@ export function laneLand(project, { actor }) {
       lane.landedSteps = steps.length;
       lane.recorded = now();
       save(project, lane);
-      return landed(project, lane, lines);
+      return landed(project, lane, lines, actor);
     }));
   });
 }

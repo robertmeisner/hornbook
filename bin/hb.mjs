@@ -4,10 +4,10 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
-import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTools, preflightReport, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTools, preflightReport, taskScript, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
-import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, recentRuns, recentText } from '../src/brief.mjs';
+import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, recentRuns, recentText } from '../src/brief.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
@@ -96,8 +96,11 @@ const USAGE = `hb <command> [--project dir] [--help]
   guide                                 print the hb-guide skill for the active release
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
-  brief [--json] [--no-fetch] [--now <iso>]
-    the current state and next steps; read only
+  brief [--json] [--no-fetch] [--now <iso>] [--as host:name]
+    the current state and next steps, and with --as your role here; read only
+  start [--as host:name] [--json] [--no-fetch]
+    one screen that starts work: the project's goal, your roles and your next command; read only
+  help [<command> | task <command>]     one command's usage and an example
   version, --version`;
 
 // hb task forwards to the project's pinned script, after checking it against the installed release.
@@ -154,14 +157,52 @@ const HELP = {
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
-  deliver: 'hb deliver <task> --as host:name',
+  deliver: 'hb deliver <task> --as host:name [--admission text]',
   lane: 'hb lane prep <task>... | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...]',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K]',
-  run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name',
+  run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256] | hb run --cancel <run-id>',
   guide: 'hb guide',
   ui: 'hb ui [--port n]',
-  brief: 'hb brief [--json] [--no-fetch] [--now <iso>]',
+  brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
   version: 'hb version',
+  start: 'hb start [--as host:name] [--json] [--no-fetch]',
+  help: 'hb help [<command> | task <command>]',
+  task: 'hb task <command> [args] --as host:name; hb task help lists every backlog command',
+};
+
+// One example per command, printed under its usage by `hb help <command>` and `hb <command> --help`.
+const EXAMPLE = {
+  host: 'hb host import',
+  runs: 'hb runs report --days 7',
+  init: 'hb init --local-remote',
+  apply: 'hb apply',
+  build: 'hb build --bump patch',
+  upgrade: 'hb upgrade --bump patch',
+  update: 'hb update',
+  diff: 'hb diff .harness/releases/<release-a> .harness/releases/<release-b>',
+  validate: 'hb validate .harness/build/<release-id>',
+  install: 'hb install .harness/build/<release-id>',
+  activate: 'hb activate <release-id>',
+  rollback: 'hb rollback',
+  uninstall: 'hb uninstall',
+  doctor: 'hb doctor',
+  outdated: 'hb outdated',
+  report: 'hb report --since 2026-11-10',
+  clean: 'hb clean (lists; --yes removes)',
+  tools: 'hb tools',
+  sync: 'hb sync',
+  component: 'hb component add my-flows workflows --local components/my-flows',
+  deliver: 'hb deliver APP-3 --as claude:coordinator --admission "<the instruction you follow and your capacity decision>"',
+  lane: 'hb lane prep APP-3 APP-4, then hb lane check, then hb lane land --as claude:coordinator',
+  pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1',
+  run: 'hb run harness-task --task APP-3 --as codex:worker-1, then hb run --wait <the run id it printed> --as codex:worker-1',
+  guide: 'hb guide',
+  ui: 'hb ui --port 3090',
+  brief: 'hb brief --as claude:coordinator',
+  version: 'hb --version',
+  start: 'hb start --as claude:coordinator',
+  help: 'hb help deliver',
+  task: 'hb task status APP-3 (hb help task claim shows one backlog command)',
 };
 
 // parseArgs throws on a malformed command line. That is a usage error: one line on stderr, no stack trace.
@@ -614,6 +655,10 @@ const commands = {
     for (const w of r.ledgerWrites ?? []) console.log(`ledger written during the run: ${w}`);
     if (r.verdict === 'paused') console.log(`paused: open the run in hb ui, then run hb run --check ${r.run} --as <you>`);
     else if (r.verdict !== 'passed') process.exitCode = 1;
+    // The recorded task's next step for this actor, as every write words it; on stderr, so stdout keeps the run's JSON.
+    if (r.recorded?.task && actor) {
+      try { for (const s of taskScript(project, ['next-step', r.recorded.task, '--no-fetch', '--as', actor, '--json']).steps) for (const l of s.lines) console.error(`next: ${l}`); } catch { /* advice only */ }
+    }
   },
   // Prints the agent guide the active release carries. The text is the release's copy, not the builder's.
   async guide() {
@@ -630,19 +675,48 @@ const commands = {
   // Read only: the state a new session needs. Every part either answers or says why it could not.
   brief() {
     const now = isoTime('--now', opts.now);
-    const result = brief(project, { fetch: !opts['no-fetch'], ...(now && { now }) });
+    const result = brief(project, { fetch: !opts['no-fetch'], ...(now && { now }), as: opts.as ?? (process.env.HB_ACTOR || null) });
     if (opts.json) show(result);
     else console.log(briefText(result));
+  },
+  // Read only: the one screen that starts work, printed by the release's own task script (hb task start).
+  start() {
+    if (noHarnessProject(project)) return console.log(NO_HARNESS_TEXT);
+    const script = path.join(project, '.harness/bin/task.mjs');
+    if (!exists(script)) throw new Error('this project has no backlog component; add it to harness.json and activate');
+    const res = spawnSync(process.execPath, [script, 'start', ...(opts.as ? ['--as', opts.as] : []), ...(opts['no-fetch'] ? ['--no-fetch'] : []), ...(opts.json ? ['--json'] : [])],
+      { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, windowsHide: true });
+    if (res.status !== 0 && String(res.stdout).startsWith('usage: task.mjs')) throw new Error('the active release has no start screen; build and activate a release with this builder (hb upgrade --bump patch)');
+    process.stdout.write(res.stdout ?? '');
+    process.stderr.write(res.stderr ?? '');
+    process.exitCode = res.status ?? 1;
   },
   version: () => show({ builder: builderIdentity(), activeHarness: readActive(project).release }),
 };
 
 // `hb --version` prints one line before any command dispatch; `hb version` keeps its JSON. A help request comes first.
-const handler = opts.help ? undefined : opts.version ? () => console.log(versionLine(builderIdentity())) : commands[cmd];
-if (opts.help) {
-  if (!cmd) { console.log(USAGE); process.exitCode = 0; }
-  else if (HELP[cmd]) { console.log(`usage: ${HELP[cmd]}`); process.exitCode = 0; }
-  else { console.error(`hb: unknown command '${cmd}'; run: hb --help`); process.exitCode = 2; }
+// `hb help <command>` asks the same as `hb <command> --help`; `hb help task <command>` asks the task script.
+const asked = opts.help || cmd === 'help';
+const helpFor = cmd === 'help' ? args[0] : cmd;
+const handler = asked ? undefined : opts.version ? () => console.log(versionLine(builderIdentity())) : commands[cmd];
+if (asked) {
+  const script = path.join(project, '.harness/bin/task.mjs');
+  if (!helpFor) { console.log(USAGE); process.exitCode = 0; }
+  else if (helpFor === 'task' && cmd === 'help' && args[1] && exists(script)) {
+    process.exitCode = spawnSync(process.execPath, [script, 'help', args[1]], { stdio: 'inherit', cwd: project, env: { ...process.env, HB_PROJECT: project }, windowsHide: true }).status ?? 1;
+  } else if (HELP[helpFor]) {
+    // The command's own lines of USAGE follow: each form, what it does and who may run it (harness-integrate, --close ...).
+    const lines = USAGE.split('\n');
+    const own = lines.flatMap((l, i) => {
+      if (!new RegExp(`^ {2}${helpFor}\\b`).test(l)) return [];
+      const more = [];
+      for (let j = i + 1; j < lines.length && /^ {4}\S/.test(lines[j]); j++) more.push(lines[j]);
+      return [l, ...more];
+    });
+    console.log([`usage: ${HELP[helpFor]}`, ...own, `example: ${EXAMPLE[helpFor]}`].join('\n'));
+    process.exitCode = 0;
+  }
+  else { console.error(`hb: unknown command '${helpFor}'; run: hb --help`); process.exitCode = 2; }
 } else if (!handler) {
   console.log(USAGE);
   process.exitCode = cmd ? 2 : 0;

@@ -15,6 +15,51 @@ const sha256 = (d) => createHash('sha256').update(d).digest('hex');
 const hashFile = (f) => sha256(fs.readFileSync(f).toString('latin1').replace(/\r\n/g, '\n'));
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 const die = (msg) => { console.error(`GATE FAILED: ${msg}`); process.exit(1); };
+// hb hands a long run message through a file: the last line of the short message names the file and its sha256. null when
+// no line starts with the label (the message itself is the run message); undefined when the pointer does not parse.
+const RUN_MESSAGE_LABEL = 'Run message:';
+const RUN_MESSAGE_POINTER = /^Run message: sha256 ([0-9a-f]{64}) at (.+)$/;
+function messagePointer(message) {
+  const lines = String(message ?? '').trimEnd().split('\n');
+  const named = lines.filter((line) => line.startsWith(RUN_MESSAGE_LABEL));
+  if (!named.length) return null;
+  const match = lines.at(-1).match(RUN_MESSAGE_POINTER);
+  return named.length === 1 && match ? { sha256: match[1], file: match[2] } : undefined;
+}
+
+// The full run message the pointer names, checked against its sha256. Without a pointer the message is the run message.
+function fullMessage(message) {
+  const text = String(message ?? '');
+  const pointer = messagePointer(text);
+  if (pointer === null) return text;
+  if (pointer === undefined) die('run message pointer does not parse');
+  let bytes;
+  try { bytes = fs.readFileSync(pointer.file); } catch { die(`run message file ${pointer.file} is missing`); }
+  const actual = sha256(bytes);
+  if (actual !== pointer.sha256) die(`run message file ${pointer.file} changed: sha256 ${actual}, expected ${pointer.sha256}`);
+  return bytes.toString('utf8');
+}
+
+// Publishes the run message for the node prompts: message.md holds the full message, and a pointer is checked first.
+function runMessage(outDir, message) {
+  if (!outDir) die('usage: run-message <run artifacts folder> <message>');
+  const text = String(message ?? '').trimEnd();
+  const pointer = messagePointer(text);
+  if (pointer === undefined) die('run message pointer does not parse');
+  if (pointer === null) {
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'message.md'), text, 'utf8');
+    console.log(`run message ${text.length} characters`);
+    return;
+  }
+  let bytes;
+  try { bytes = fs.readFileSync(pointer.file); } catch { die(`run message file ${pointer.file} is missing`); }
+  const actual = sha256(bytes);
+  if (actual !== pointer.sha256) die(`run message file ${pointer.file} changed: sha256 ${actual}, expected ${pointer.sha256}`);
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(outDir, 'message.md'), bytes);
+  console.log(`run message sha256 ${actual}, ${bytes.toString('utf8').length} characters`);
+}
 const on = (s) => typeof s === 'number' && s > 0;
 
 function walk(dir, prefix = '') {
@@ -127,7 +172,7 @@ async function superviseCheck(command) {
   let child = null;
   let started = false;
   let finishing = false;
-  const finish = (code) => {
+  const finish = (code, spawnError) => {
     if (finishing) return;
     finishing = true;
     const stop = () => {
@@ -135,7 +180,7 @@ async function superviseCheck(command) {
       setTimeout(() => { try { process.kill(-process.pid, 'SIGKILL'); } catch { process.exit(1); } }, 1000);
     };
     if (process.connected) {
-      try { process.send({ status: code ?? 1 }, stop); } catch { stop(); }
+      try { process.send({ status: code ?? 1, ...(spawnError && { spawnError }) }, stop); } catch { stop(); }
     } else stop();
   };
   const begin = () => {
@@ -144,7 +189,8 @@ async function superviseCheck(command) {
     child = spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], {
       shell: !Array.isArray(command), stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
     });
-    child.on('error', () => finish(1));
+    // A check that could not be started is reported as such, not as a check that ran and exited 1.
+    child.on('error', (e) => finish(1, typeof e.code === 'string' ? e.code : 'error'));
     child.on('exit', (code) => finish(code));
   };
   process.on('disconnect', () => finish(1));
@@ -203,7 +249,7 @@ function runCheck(name, command, env, seconds, options = {}) {
       if (capped) stderr += `\nhb: ${capped} passed ${OUTPUT_CAP} bytes; the check was ended\n`;
       if (timedOut) stderr += `\nhb: timed out after ${seconds} s; the check's process tree was ended\n`;
       if (error) stderr += `\n${error.message}\n`;
-      resolve({ status: timedOut || capped || error ? null : status, timedOut, stdout: Buffer.concat(parts.stdout).toString('utf8'), stderr });
+      resolve({ status: timedOut || capped || error ? null : status, timedOut, stdout: Buffer.concat(parts.stdout).toString('utf8'), stderr, ...(error && { spawnError: typeof error.code === 'string' ? error.code : 'error' }) });
     };
     // A check that has exited on its own is not ended; the exit event that follows the tree's end settles the result.
     const limit = async () => {
@@ -218,9 +264,14 @@ function runCheck(name, command, env, seconds, options = {}) {
     cancelReady = whenReady(readyFile, () => { if (ended) return; deadline = performance.now() + seconds * 1000; arm(); });
     child.on('error', (e) => settle(null, e));
     let supervisorStatus = null;
+    let supervisorError;
     let supervisorRecorded = false;
     if (process.platform === 'linux') child.on('message', (message) => {
-      if (Number.isInteger(message?.status)) { supervisorStatus = message.status; return; }
+      if (Number.isInteger(message?.status)) {
+        supervisorStatus = message.status;
+        if (typeof message.spawnError === 'string') supervisorError = Object.assign(new Error(`the check could not be started: ${message.spawnError}`), { code: message.spawnError });
+        return;
+      }
       if (message?.ready !== true || supervisorRecorded || ended) return;
       supervisorRecorded = true;
       // The slot names the supervisor before the check starts, so a killed gate leaves a tree that can be found.
@@ -229,7 +280,7 @@ function runCheck(name, command, env, seconds, options = {}) {
       if (stopped) return;
       try { child.send({ start: true }); } catch { /* the supervisor is gone; its exit settles the result */ }
     });
-    child.on('exit', (code) => settle(process.platform === 'linux' ? supervisorStatus : code));
+    child.on('exit', (code) => settle(process.platform === 'linux' ? supervisorStatus : code, supervisorError));
   });
 }
 
@@ -316,9 +367,11 @@ const executionOf = (seconds) => ({ node: process.version, platform: process.pla
 
 // A saved result may be reused only for the exact candidate and execution contract it ran under (DH-55): a complete
 // passing list in the configured order, the same clean HEAD and tree, key, release and runtime, with readable logs.
+// A recorded command is compared by value: an argv array read back from JSON is never the same object (DH-357).
+const sameCommand = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function reusable(entries, list, { key, head, tree, execution, root }) {
   return Array.isArray(entries) && list.length > 0 && entries.length === list.length
-    && entries.every((r, i) => r && r.name === list[i][0] && r.command === list[i][1]
+    && entries.every((r, i) => r && r.name === list[i][0] && sameCommand(r.command, list[i][1])
       && r.exitCode === 0 && !r.timedOut && r.head === head && r.tree === tree && r.key === key
       && JSON.stringify(r.execution) === JSON.stringify(execution)
       && typeof r.log === 'string' && path.resolve(r.log).startsWith(`${path.resolve(root)}${path.sep}`) && logEvidence(r.log)
@@ -608,13 +661,54 @@ async function classify(root, tiers, baseline, results, seconds, env) {
         else if (item.baseline === 'passed') item.classification = 'regression';
       }
     } else item.reason = '20 isolated rerun limit reached';
-    item.guidance = { baseline: 'Investigate the pre-existing failure.', 'suite-only': 'Investigate suite ordering or shared state.', regression: 'Investigate the change affecting this test.', unknown: 'Inspect logs and restore missing or ambiguous evidence.' }[item.classification];
+    // Each label says whose failure it is (DH-148), so a builder does not repair a failure its change did not cause.
+    item.guidance = {
+      baseline: 'Failed at the claim baseline too: this change did not cause it. Do not repair it unless the task covers it; when it keeps the checks failing, report it as a coordinator: item that names the test.',
+      'suite-only': 'Passed at the claim baseline and passes when run alone: load-sensitive, or dependent on test order or shared state. Repair it only when this change added that state or load; otherwise leave the code as it is and report again, which runs the checks again.',
+      regression: 'Passed at the claim baseline and fails when run alone: caused by this change. Repair it first.',
+      unknown: 'Inspect logs and restore missing or ambiguous evidence.',
+    }[item.classification];
     evidence.push(item);
   }
   const output = { baseline: { reason: baseline.reason, checks: baseline.checks }, evidence, limitReached: failures.length > 20 };
   fs.writeFileSync(path.join(dir, 'results.json'), JSON.stringify(output, null, 2));
   console.log(`failure classifications: ${path.join(dir, 'results.json')}${output.limitReached ? ' (20 rerun limit reached)' : ''}`);
+  const LABELS = { regression: 'caused by this change', baseline: 'failed before this change', 'suite-only': 'passes alone: load-sensitive or shared state', unknown: 'cause not established' };
+  for (const [label, meaning] of Object.entries(LABELS)) {
+    const ids = evidence.filter((x) => x.classification === label).map((x) => x.id ?? x.check);
+    if (ids.length) console.log(`${ids.length} ${label} (${meaning}): ${ids.slice(0, 5).map(oneLine).join(', ')}${ids.length > 5 ? ` and ${ids.length - 5} more` : ''}`);
+  }
 }
+
+// Text taken from check output is repeated only when it is short, plain and names no secret: check output may hold
+// secrets the gate cannot recognise.
+const plain = (s, env) => !!s && s.length <= 160 && /^[\p{L}\p{N} _.,:()'"/-]+$/u.test(s) &&
+  !/token|secret|password|credential|bearer|api.?key|authorization/i.test(s) &&
+  !Object.entries(env).some(([k, v]) => typeof v === 'string' && v.length && (v.length >= 4 || /secret|token|pass|credential|key|auth|cookie/i.test(k)) && s.includes(v));
+
+// A check that could not start says nothing about the change (DH-689): starting its process failed (the cause names
+// the error code, such as ENOENT or ENOSPC), the project's own check says so with an output line
+// "hb-cannot-start: <reason>", or the shell could not find or run a command of it (exit code 126 or 127, or 9009 on
+// Windows) and this same command has not yet exited 0 in this run. A command that passed earlier in the run and is
+// missing now was broken by the change, so that is an ordinary failure. No other text of the output is read: a suite
+// may print anything. Returns { cause, declared } or null.
+// shortcut: a change that removes a command before the check ever passed in the run reads the same; the implement step
+// therefore hands the first such result back to the implementer once (see implementComplete).
+function cannotStart(res, text, env, passedBefore) {
+  if (res.status === 0 || res.timedOut) return null;
+  const own = /^hb-cannot-start:(.*)$/m.exec(text);
+  if (own) return { declared: true, cause: `the project's check says so: ${plain(own[1].trim(), env) ? own[1].trim() : 'read its log for the reason'}` };
+  if (res.spawnError) return { declared: false, cause: `the check process did not start (${res.spawnError})` };
+  if (!passedBefore && (res.status === 126 || res.status === 127 || (process.platform === 'win32' && res.status === 9009))) return { declared: false, cause: `a command of the check is missing or cannot be run (exit code ${res.status})` };
+  return null;
+}
+// The check commands that have exited 0 in this run, kept in the run's artifacts.
+const PASSED_FILE = 'checks-passed.json';
+const passedCommands = (root) => { try { const list = readJson(path.join(root, PASSED_FILE)); return Array.isArray(list) ? list : []; } catch { return []; } };
+const BLOCKED_FILE = 'checks-blocked.json';
+// The last checks step that could not start, as that step recorded it in the run's artifacts; null when there is none.
+const blockedChecks = (root) => { try { const b = readJson(path.join(root, BLOCKED_FILE)); return typeof b?.cause === 'string' ? b : null; } catch { return null; } };
+const blockedText = (b) => `checks cannot start (${b.check}): ${b.cause}`;
 
 // A result is reusable only for the same committed tree, checks and release, on a clean worktree, after a pass.
 // Only retain a literal test name already present in tracked source; arbitrary check output may contain unknown secrets.
@@ -622,9 +716,7 @@ function failureDetail(text, env) {
   const section = /(?:^|\n)[^\r\n]*failing tests:\s*\r?\n/i.exec(text);
   const match = section && /^\s*[✖×]\s+([^\r\n]+)/m.exec(text.slice(section.index + section[0].length));
   const candidate = match?.[1]?.trim().replace(/\s+\([\d.]+m?s\)$/, '');
-  if (!candidate || candidate.length > 160 || !/^[\p{L}\p{N} _.,:()'"/-]+$/u.test(candidate) ||
-      /token|secret|password|credential|bearer|api.?key|authorization/i.test(candidate) ||
-      Object.entries(env).some(([k, v]) => typeof v === 'string' && v.length && (v.length >= 4 || /secret|token|pass|credential|key|auth|cookie/i.test(k)) && candidate.includes(v))) return null;
+  if (!plain(candidate, env)) return null;
   const patterns = ['test', 'it'].flatMap((fn) => [`${fn}('${candidate}'`, `${fn}("${candidate}"`, `${fn}(\`${candidate}\``]);
   const found = spawnHidden('git', ['grep', '-F', '-q', ...patterns.flatMap((p) => ['-e', p]), 'HEAD', '--', '*.js', '*.mjs', '*.cjs', '*.ts'], { encoding: 'utf8' });
   return found.status === 0 ? `failing test: ${candidate}` : null;
@@ -647,6 +739,13 @@ async function checks(outDir, step = null, flag) {
   let prev = null;
   try { prev = readJson(file); } catch {}
   const root = step === 'post-fix' ? path.resolve(outDir, '../..') : outDir;
+  // Checks that could not start stop the run at that step (DH-689). Another step of the same commit runs nothing again
+  // and names the same cause; the step that recorded it may try again, as a resumed run does.
+  const earlier = blockedChecks(root);
+  if (earlier && earlier.step !== step && earlier.head === head && earlier.tree === tree) die(`${blockedText(earlier)}; recorded at the ${earlier.step ?? 'checks'} step for this commit, so no check was run again. Fix the cause, then continue the run or start it again`);
+  fs.rmSync(path.join(root, BLOCKED_FILE), { force: true });
+  let blockedBy = null;
+  const passed = new Set(passedCommands(root));
   // The budget and limit are read before reuse: a reused result must have run under the same limit (DH-55).
   let budget = {};
   try { budget = readJson(`${SHARED}/test-budget.json`); } catch {}
@@ -708,7 +807,12 @@ async function checks(outDir, step = null, flag) {
     const slowFiles = on(budget.fileSeconds) ? Object.entries(fileMs).filter(([, ms]) => ms > budget.fileSeconds * 1000).sort((a, b) => b[1] - a[1]).map(([file, ms]) => ({ file, ms })) : [];
     let detail = null;
     try { if (res.status !== 0) detail = failureDetail(text, env); } catch { /* reporting must not affect the check */ }
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, execution, durationMs, ...(heavy && { loadAverage: load }), ...(detail && { failureDetail: detail }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
+    let stop = null;
+    try {
+      stop = cannotStart(res, text, env, passed.has(command));
+      if (res.status === 0 && !passed.has(command)) { passed.add(command); writeJson(path.join(root, PASSED_FILE), [...passed]); }
+    } catch { /* reporting must not affect the check */ }
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, execution, durationMs, ...(heavy && { loadAverage: load }), ...(detail && { failureDetail: detail }), ...(stop && { cannotStart: stop.cause }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
     if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
@@ -721,10 +825,16 @@ async function checks(outDir, step = null, flag) {
     console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${command})`);
     slow(r);
     if (res.status !== 0) console.log(text.replace(/^# hb-test-file .*\r?\n?/gm, '').slice(-2000));
+    // The remaining checks would meet the same cause, and a rerun to classify the failure would too.
+    if (stop) { blockedBy = { step, check: name, ...stop, head, tree, log }; break; }
   }
-  if (tiers && step !== 'implement' && results.some((r) => r.exitCode !== 0)) await classify(root, tiers, baseline, results, seconds, env);
+  if (tiers && step !== 'implement' && !blockedBy && results.some((r) => r.exitCode !== 0)) await classify(root, tiers, baseline, results, seconds, env);
   stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));
+  if (blockedBy) {
+    writeJson(path.join(root, BLOCKED_FILE), blockedBy);
+    die(`${blockedText(blockedBy)}. This is not a result about the change: fix the cause, then continue the run or start it again`);
+  }
   if (step !== 'implement' && step !== 'post-fix' && results.some((r) => r.exitCode !== 0)) {
     try { writeJson(path.join(root, 'failure-source.json'), { step: step ?? 'required-check', file: 'checks.json' }); } catch { /* reporting must not affect the check */ }
   }
@@ -759,7 +869,7 @@ const blocked = (outDir) => diagnostic(outDir).blocked === true;
 function batchBaseline(outDir) {
   if (diagnostic(outDir).ok !== true && diagnostic(outDir).completeReport !== true) return null;
   let task;
-  try { task = readJson(path.join(outDir, 'provenance.json')).task; } catch { return null; }
+  try { task = fullMessage(readJson(path.join(outDir, 'provenance.json')).task); } catch { return null; }
   const m = typeof task === 'string' && task.match(/^Batch baseline: ([0-9a-f]{40})$/m);
   return m && spawnHidden('git', ['merge-base', '--is-ancestor', m[1], 'HEAD'], { encoding: 'utf8' }).status === 0 ? m[1] : null;
 }
@@ -776,7 +886,10 @@ function commits(outDir) {
   const ancestor = spawnHidden('git', ['merge-base', '--is-ancestor', start, 'HEAD'], { encoding: 'utf8' });
   if (ancestor.status === 1) die(`the run's start commit ${short} is no longer on this branch: the branch was reset or rewritten during the run. Keep the run's commits on top of that commit. ${DURING}`);
   if (ancestor.status !== 0) die(`cannot compare this branch with ${short}: ${ancestor.stderr.trim()}`);
-  const res = git('--count', `${start}..HEAD`);
+  // A checkpoint the host made from a stopped run's uncommitted edits is unfinished work and is the host's commit, not
+  // the run's: it is never counted, here or below (DH-656), so a run whose only commit is a checkpoint has no commit.
+  const NOT_CHECKPOINT = ['--invert-grep', '--grep=^hb checkpoint:'];
+  const res = git('--count', ...NOT_CHECKPOINT, `${start}..HEAD`);
   if (res.status !== 0) die(`cannot compare with ${short}: ${res.stderr.trim()}`);
   const count = res.stdout.trim();
   const batch = Number(count) === 0 && batchBaseline(outDir);
@@ -795,7 +908,7 @@ function commits(outDir) {
   const sha = (c) => c.slice(0, 7);
   if (batch) {
     // The run added nothing; the branch's own (non-merge) commits since the batch baseline are the work it reported.
-    const own = list('--no-merges', 'HEAD', '--not', batch, ref).length;
+    const own = list('--no-merges', ...NOT_CHECKPOINT, 'HEAD', '--not', batch, ref).length;
     if (!own) die(`no commits on this branch since the run started at ${short}, and none of its own since the batch baseline ${sha(batch)}`);
     return console.log(`no commit since the run started at ${short}; the implementer reported the work complete and the branch holds ${own} commit(s) of its own since the batch baseline ${sha(batch)}`);
   }
@@ -845,6 +958,8 @@ function provenance(outDir, runId, workflow, task) {
   if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
   const originalTask = task;
   let snapshot;
+  // With a file route the message here is the short pointer; the checks below read the full message it names.
+  task = fullMessage(task);
   // The line says in words what it carries ("none", or the number of notes before the encoded list); a run started by
   // an older hb carries the encoded list alone.
   const input = task.match(/\nRun input: (?:none|(?:\d+ notes?, encoded for the workflow steps: )?([A-Za-z0-9+/=]+))(?=\n\nClaim baseline: [^\n]+$|$)/);
@@ -888,12 +1003,57 @@ function provenance(outDir, runId, workflow, task) {
 }
 
 const git = (...a) => spawnHidden('git', a, { encoding: 'utf8' });
+// A git status that fails prints nothing, which must not read as a clean worktree (DH-358).
+const notClean = () => { const st = git('status', '--porcelain'); return st.status !== 0 || Boolean((st.stdout ?? '').trim()); };
 const stdin = () => fs.readFileSync(0, 'utf8');
 const writeJson = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`); };
 const MATERIAL = new Set(['blocker', 'should']);
 // SIZE, SPLIT, GROWTH and SPLIT-FIXED are the gate's own findings; one a model writes with these ids is dropped.
 const GATE_FINDINGS = new Set(['SIZE', 'SPLIT', 'GROWTH', 'SPLIT-FIXED']);
 const notGate = (findings) => (findings ?? []).filter((f) => !GATE_FINDINGS.has(f.id));
+const GRILLS = ['grill-structure', 'grill-risk'];
+// A saved finding needs an id and a severity the gate knows: an unknown severity would count as no finding at all.
+function checkFindings(findings, who) {
+  if (findings !== undefined && !Array.isArray(findings)) die(`${who}: findings is not a list`);
+  const bad = (findings ?? []).find((f) => !f || typeof f.id !== 'string' || !f.id.trim() || !['blocker', 'should', 'nit'].includes(f.severity));
+  if (bad) die(`${who}: finding ${JSON.stringify(bad?.id ?? null)} has severity ${JSON.stringify(bad?.severity ?? null)}; each finding needs an id and a severity of blocker, should or nit`);
+}
+// A contradicted prerequisite or invariant becomes a blocker finding whose id comes from the criterion it checks, not
+// from the round, so the same contradiction is the same finding in every round and run and can be named.
+// The hash covers the criterion's number and its text, so "#2" and "#3" written alone stay two findings.
+const observationId = (prefix, criterion) => {
+  const [, number = '', text] = /^\s*(?:#(\d+))?\s*([^]*)$/.exec(criterion);
+  return `${prefix}OBS-${sha256(`${number}:${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()}`).slice(0, 8)}`;
+};
+
+// The open list of round n (DH-684): every finding of earlier reviews that the ledger still asks a reviewer to recheck
+// (carried.json) and every blocker and should finding of this run's earlier rounds, each with the full reference a
+// reviewer names it by and the draft its citations point into. Every round shows all of them, also those found resolved
+// in an earlier draft, because only a check of the current draft settles a finding.
+function openList(outDir, n, run) {
+  let carried = [];
+  try { carried = readJson(path.join(outDir, 'carried.json')).findings ?? []; } catch { /* nothing carried */ }
+  const own = [];
+  for (let k = 1; k < n; k++) {
+    for (const g of GRILLS) {
+      let saved;
+      try { saved = readJson(path.join(outDir, 'rounds', String(k), `${g}.json`)); } catch { continue; }
+      for (const f of saved.findings ?? []) {
+        if (MATERIAL.has(f.severity)) own.push({ ref: `run:${run}:${g}-r${k}#${f.id}`, id: f.id, severity: f.severity, text: f.text ?? '', version: saved.version, draft: `rounds/${k}/proposal.md` });
+      }
+    }
+  }
+  return [...carried.filter((f) => typeof f?.ref === 'string' && MATERIAL.has(f.severity)), ...own];
+}
+// The list check-proposal saved for round n; an earlier saved round without one shows nothing.
+const shownList = (outDir, n) => { try { return readJson(path.join(outDir, 'rounds', String(n), 'open.json')).findings ?? []; } catch { return []; } };
+// The listed findings that no reviewer of round n named as resolved without reporting their id again: they stay open,
+// so the round cannot settle and the next draft repairs them.
+function stillOpen(outDir, n) {
+  const saved = GRILLS.map((g) => { try { return readJson(path.join(outDir, 'rounds', String(n), `${g}.json`)); } catch { return null; } }).filter(Boolean);
+  const named = (e) => saved.some((g) => (g.rechecked ?? []).includes(e.ref) && !(g.findings ?? []).some((f) => f.id === e.id));
+  return shownList(outDir, n).filter((e) => MATERIAL.has(e.severity) && !named(e));
+}
 // Raw bytes, no line-ending conversion: the host compares this with the hash it computes from the same file.
 const hash32 = (f) => sha256(fs.readFileSync(f)).slice(0, 32);
 
@@ -960,7 +1120,7 @@ function checkTaskContext(outDir) {
   if (!fs.existsSync(file)) return;
   let provenance;
   try { provenance = readJson(file); } catch (e) { die(`cannot check task context provenance: ${e.message}`); }
-  const lines = typeof provenance.task === 'string' ? provenance.task.split('\n').filter((line) => line.startsWith('Task context:')) : [];
+  const lines = fullMessage(provenance.task).split('\n').filter((line) => line.startsWith('Task context:'));
   if (!lines.length) return;
   const match = lines.length === 1 && lines[0].match(/^Task context: source (".*") \(SHA-256 ([0-9a-f]{64})\)\./);
   if (!match) die('invalid task context reference in provenance');
@@ -972,7 +1132,7 @@ function checkTaskContext(outDir) {
 
 function fastLaneContext(outDir) {
   const provenance = path.join(outDir, 'provenance.json');
-  const pinned = fs.existsSync(provenance) && String(readJson(provenance).task ?? '').split('\n').some((line) => line.startsWith('Task context:'));
+  const pinned = fs.existsSync(provenance) && fullMessage(readJson(provenance).task).split('\n').some((line) => line.startsWith('Task context:'));
   const context = pinned ? readJson(path.join(outDir, 'task-context.json')) : null;
   return context?.derived?.fastLane?.selected ? context : null;
 }
@@ -1011,6 +1171,43 @@ function saveReview(outDir, raw, contract = 'legacy') {
   if (bad) die(`round: the review output ${bad}`);
   writeJson(file(n), review);
   console.log(`review ${n}: ${review.verdict}, ${review.findings.length} finding(s)`);
+  // The ledger is context for the next review and fix, never a gate: a ledger that cannot be written stops nothing.
+  try {
+    for (const e of findingsLedger(outDir, n)) console.log(`finding ${oneLine(e.id)} is open again in round ${n}: round ${e.closed} closed it as ${e.was}. A finding that comes back needs the commit that broke it again, or a coordinator decision; see findings-ledger.json`);
+  } catch (e) { console.log(`findings ledger not written: ${e.message}`); }
+}
+
+// The findings ledger (DH-298): every finding of every saved round with its state now, derived again at each save from
+// the saved reviews and the fixes' declined files, so the next review and fix read one list and a finding that was
+// closed cannot come back unnoticed. A finding keeps the id its review gave it; one that an open finding's next review
+// no longer raises is closed, as declined when the fix before that review declined it with a reason, else as resolved.
+// Returns the findings that round n raised again after an earlier round had closed them.
+function findingsLedger(outDir, n) {
+  const ledger = new Map();
+  const back = [];
+  for (let k = 1; k <= n; k++) {
+    const findings = readJson(roundFile(outDir, 'reviews', k)).findings;
+    const raised = new Set(findings.map((f) => f.id));
+    let reasons = new Map();
+    try { reasons = new Map(readJson(roundFile(outDir, 'declined', k - 1)).map((d) => [d.id, d.reason])); } catch { /* the fix before this round declined nothing */ }
+    for (const e of ledger.values()) {
+      if (e.status !== 'open' || raised.has(e.id)) continue;
+      Object.assign(e, { status: reasons.has(e.id) ? 'declined' : 'resolved', closed: k, ...(reasons.has(e.id) && { reason: reasons.get(e.id) }) });
+    }
+    for (const f of findings) {
+      const e = ledger.get(f.id);
+      if (!e) { ledger.set(f.id, { id: f.id, severity: f.severity, text: f.text, status: 'open', rounds: [k] }); continue; }
+      if (e.status !== 'open') {
+        if (k === n) back.push({ id: e.id, closed: e.closed, was: e.status });
+        Object.assign(e, { status: 'open', reopened: k });
+        delete e.closed;
+      }
+      e.rounds.push(k);
+      e.text = f.text;
+    }
+  }
+  writeJson(path.join(outDir, 'findings-ledger.json'), { round: n, findings: [...ledger.values()] });
+  return back;
 }
 
 // Fails when this round's fix left HEAD where the review saw it; the findings and the summary stay in stderr's tail.
@@ -1070,7 +1267,7 @@ function postFixEvidence(outDir, n) {
   const list = Object.entries(config);
   const key = release && fix.tree ? sha256(JSON.stringify([fix.tree, checkKeyConfig(tierConfig(), 'post-fix', config), release])).slice(0, 32) : null;
   if (!key || !list.length || !Array.isArray(entries) || entries.length !== list.length ||
-      entries.some((r, i) => !r || r.name !== list[i][0] || r.command !== list[i][1] ||
+      entries.some((r, i) => !r || r.name !== list[i][0] || !sameCommand(r.command, list[i][1]) ||
         r.head !== fix.head || r.tree !== fix.tree || r.key !== key || !Number.isInteger(r.exitCode) ||
         !checkLogPath(dir, r.name, r.log) || !logEvidence(r.log))) {
     return { error: `post-fix ${n}: invalid check evidence` };
@@ -1104,21 +1301,23 @@ async function postFixChecks(outDir, raw) {
   const fix = readJson(roundFile(outDir, 'fixes', n));
   const now = git('rev-parse', 'HEAD').stdout.trim();
   const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
-  if (fix.head !== now || fix.tree !== tree || git('status', '--porcelain').stdout.trim()) die(`post-fix ${n}: fix tree is not clean and current`);
+  if (fix.head !== now || fix.tree !== tree || notClean()) die(`post-fix ${n}: fix tree is not clean and current`);
   const dir = path.join(outDir, 'post-fix', String(n));
   fs.mkdirSync(dir, { recursive: true });
   await checks(dir, 'post-fix');
   postFix(outDir, n);
 }
 
-function fixRoute(outDir, raw) {
+async function fixRoute(outDir, raw) {
   checkTaskContext(outDir);
   const n = Number(raw);
   const review = readJson(roundFile(outDir, 'reviews', n));
   const previous = n > 1 ? postFix(outDir, n - 1) : null;
   const context = fastLaneContext(outDir);
   if (context && (review.verdict === 'changes' || previous === false || review.head !== git('rev-parse', 'HEAD').stdout.trim())) die(`fast lane stopped by review, check failure or changed revision; use hb task fast-lane ${context.id} --full --as <coordinator-or-po>, then hb deliver ${context.id} for full route repair, re-review and fresh checks`);
-  console.log(review.verdict === 'changes' || previous === false ? 'fix' : 'skip');
+  const route = review.verdict === 'changes' || previous === false ? 'fix' : 'skip';
+  if (route === 'fix') await taskNotes(outDir);
+  console.log(route);
 }
 
 // Every round's evidence must agree, and a fix must have moved HEAD; an unreadable or malformed file fails closed.
@@ -1190,7 +1389,7 @@ function approved(outDir) {
     }
     if (previous !== true) process.exit(1);
     const fix = readJson(roundFile(outDir, 'fixes', r.n - 1));
-    if (fix.head !== now || fix.tree !== r.tree || git('status', '--porcelain').stdout.trim()) process.exit(1);
+    if (fix.head !== now || fix.tree !== r.tree || notClean()) process.exit(1);
   }
   console.log(`review ${r.n} approved ${now}`);
 }
@@ -1211,7 +1410,56 @@ async function loadTask(outDir, args) {
   if (res.status !== 0) die(`cannot load ${id}: ${res.stderr.trim()}`);
   fs.writeFileSync(path.join(outDir, 'task.json'), res.stdout);
   const task = JSON.parse(res.stdout);
+  // A proposal must keep the task's po and owner, so a task without them can never settle: stop before any model step.
+  const missing = ['po', 'owner'].filter((k) => !task.meta?.[k]);
+  if (missing.length) die(`${id} has no ${missing.join(' or ')}; a groom proposal must keep them. Set po, owner, coordinator and implementer in the task's front matter, save it with hb task save ${id}, then run again`);
   console.log(`${id} version ${task.version.slice(0, 12)} at ledger ${task.ledger.slice(0, 12)}`);
+  carryOpenFindings(outDir, task);
+}
+
+// A groom run starts from the task's earlier reviews (DH-526, DH-529, DH-684). carried.json lists every finding that no
+// adjudication decided (`derived.toRecheck`), each with its full reference; every round's reviewers recheck them. A
+// finding cites the draft it was raised against, so when this machine still holds the groom run it came from, in a
+// folder of that run's name beside this one, that round's draft is copied to previous/<run>/<round>/ and the finding
+// points there. The findings open now (`derived.open.task`) are this run's first synthesis, for the round-1 drafter. A
+// copy that fails is skipped with one line: the drafts are a help, and loading the task never depends on them.
+function carryOpenFindings(outDir, task) {
+  // A load that runs again keeps nothing an earlier load carried.
+  for (const f of ['carried.json', 'synthesis.json']) fs.rmSync(path.join(outDir, f), { force: true });
+  const recheck = task.derived?.toRecheck ?? [];
+  if (!recheck.length) return;
+  const copies = new Map();
+  const draftOf = (f) => {
+    const k = /^.+-r([1-9]\d*)$/.exec(f.node ?? '')?.[1];
+    if (typeof f.run !== 'string' || !/^[A-Za-z0-9-]+$/.test(f.run) || !k) return null;
+    const key = `${f.run}/${k}`;
+    if (copies.has(key)) return copies.get(key);
+    const from = path.join(path.dirname(path.resolve(outDir)), f.run, 'rounds', k);
+    const to = path.join(outDir, 'previous', f.run, k);
+    let draft = null;
+    try {
+      if (fs.existsSync(path.join(from, 'proposal.md')) && path.resolve(from) !== path.resolve(outDir, 'rounds', k)) {
+        fs.mkdirSync(to, { recursive: true });
+        fs.copyFileSync(path.join(from, 'proposal.md'), path.join(to, 'proposal.md'));
+        if (fs.existsSync(path.join(from, 'split'))) fs.cpSync(path.join(from, 'split'), path.join(to, 'split'), { recursive: true });
+        draft = `previous/${f.run}/${k}/proposal.md`;
+      }
+    } catch (e) {
+      fs.rmSync(to, { recursive: true, force: true });
+      console.error(`the draft of run ${f.run} round ${k} was not copied to previous/: ${e.message}`);
+    }
+    copies.set(key, draft);
+    return draft;
+  };
+  const findings = recheck.map((f) => ({ ref: f.ref, id: f.finding, severity: f.severity, text: f.text ?? '', version: f.taskVersion, draft: draftOf(f) }));
+  const drafts = 'An entry\'s `draft` is the draft it was raised against, copied to this folder, or null when this machine no longer holds it; the task text in task.json is then the nearest text.';
+  // Round 0 is no round of this run, so neither file ever settles one.
+  writeJson(path.join(outDir, 'carried.json'), { round: 0, version: task.version, carried: true, note: `These are the task's findings from earlier reviews that no adjudication decided, each with its full reference in \`ref\`. ${drafts}`, findings });
+  const open = new Set((task.derived?.open?.task ?? []).map((f) => `${f.receipt}#${f.finding}`));
+  const now = findings.filter((f) => open.has(f.ref));
+  if (now.length) writeJson(path.join(outDir, 'synthesis.json'), { round: 0, version: task.version, carried: true, note: `These are the task's open findings from earlier reviews. ${drafts}`, findings: now });
+  const copied = new Set(findings.map((f) => f.draft).filter(Boolean)).size;
+  console.log(`carried ${findings.length} finding(s) from earlier reviews, ${now.length} open now${copied ? `, and ${copied} earlier draft(s)` : ''}`);
 }
 
 // A claimed or already implemented task is fixed: grooming tightens it and never splits it, because a split would
@@ -1262,15 +1510,15 @@ function budgetOf(outDir) {
   return budget;
 }
 
-// The run-text size and size class of round n's proposal and of each of its split drafts.
+// The run-text size, size class and count of separate checks of round n's proposal and of each of its split drafts.
 async function roundSizes(outDir, n) {
   const maxRunChars = budgetOf(outDir);
-  const { parseTask, taskVersion, taskSize } = await format();
+  const { parseTask, taskVersion, taskSize, taskCheckFinding } = await format();
   const dir = path.join(outDir, 'rounds', String(n));
   const files = [['proposal.md', 'proposal'], ...draftNames(path.join(dir, 'split')).map((f) => [`split/${f}`, `split ${parseInt(f, 10)}`])];
   return files.map(([name, label]) => {
     const p = parseTask(fs.readFileSync(path.join(dir, name), 'utf8'));
-    return { name, label, size: taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, meta: p.meta, sections: p.sections, paths: p.meta.paths, integration: p.meta.integration }, { maxRunChars }) };
+    return { name, label, checks: taskCheckFinding(p).checks, size: taskSize({ id: p.meta.id, version: taskVersion(p), title: p.meta.title, meta: p.meta, sections: p.sections, paths: p.meta.paths, integration: p.meta.integration }, { maxRunChars }) };
   });
 }
 
@@ -1313,35 +1561,82 @@ async function proposal(outDir, raw) {
   if (drafts.length) fs.renameSync(split, path.join(dir, 'split'));
   else fs.rmSync(split, { recursive: true, force: true });
   fs.rmSync(path.join(outDir, 'round'), { recursive: true, force: true });
-  writeJson(path.join(outDir, 'round/round.json'), { n, version: taskVersion(parsed) });
-  writeJson(path.join(dir, 'round.json'), { n, version: taskVersion(parsed) });
+  // The sizes are those of this round's drafted text; task.json's size is the task before the draft. Reviewers read them
+  // here. A measurement that fails must not lose the round: it is saved without sizes and one line says why.
+  let measured = null, unmeasured = '';
+  try { measured = await roundSizes(outDir, n); } catch (e) { unmeasured = e.message; }
+  const sizes = measured?.map(({ name, checks, size }) => ({ file: name, chars: size.chars, budget: size.budget, class: size.class, criteria: size.criteria, steps: size.steps, paths: size.paths, checks }));
+  writeJson(path.join(outDir, 'round/round.json'), { n, version: taskVersion(parsed), ...(sizes && { sizes }) });
+  writeJson(path.join(dir, 'round.json'), { n, version: taskVersion(parsed), ...(sizes && { sizes }) });
+  // What this round's reviewers recheck and may name as resolved (DH-684).
+  const open = { round: n, findings: openList(outDir, n, process.env.WORKFLOW_ID) };
+  writeJson(path.join(outDir, 'round/open.json'), open);
+  writeJson(path.join(dir, 'open.json'), open);
   // The host reads the first two lines from Archon's 200-character output preview; the size lines may be cut off.
   console.log(`round ${n}: proposal version ${taskVersion(parsed)} sha256 ${hash32(path.join(dir, 'proposal.md'))}`);
   if (drafts.length) console.log(`round ${n}: split ${drafts.length} sha256 ${splitHash(path.join(dir, 'split'), drafts)}`);
-  for (const { label, size } of await roundSizes(outDir, n)) console.log(`round ${n}: ${label} size ${size.chars} of ${size.budget} characters, class ${size.class}`);
+  if (!measured) return console.log(`round ${n}: sizes not measured: ${oneLine(unmeasured)}`);
+  for (const { label, size } of measured) console.log(`round ${n}: ${label} size ${size.chars} of ${size.budget} characters, class ${size.class}`);
 }
 
 function saveGrill(outDir, node, raw) {
   const round = currentRound(outDir, roundCall('save-grills', raw));
   const out = JSON.parse(stdin());
+  checkFindings(out.findings, node);
   const observations = out.observations ?? [];
   if (!Array.isArray(observations) || observations.some((o) => !o || !['change', 'prerequisite'].includes(o.intent) || !['pass', 'fail', 'untestable'].includes(o.result) || ![o.criterion, o.evidence].every((x) => typeof x === 'string' && x.trim()))) die('invalid mechanical observation');
-  const findings = observations.map((o, i) => {
-    const outcome = o.result === 'untestable' ? 'untestable' : o.intent === 'change' ? (o.result === 'pass' ? 'potentially delivered' : 'expected pre-change failure') : (o.result === 'fail' ? 'contradicted prerequisite or invariant' : 'prerequisite satisfied');
-    const severity = outcome === 'contradicted prerequisite or invariant' ? 'blocker' : outcome === 'potentially delivered' ? 'should' : 'nit';
-    return { id: `${node === 'grill-structure' ? 'S' : 'R'}OBS${round.n}-${i + 1}`, severity, text: `${o.criterion}: ${outcome}; ${o.evidence}; result: ${o.result}` };
-  });
-  const data = { node, round: round.n, version: round.version, findings: [...notGate(out.findings), ...findings] };
+  const shown = shownList(outDir, round.n);
+  // Observations are saved beside the findings. Only a contradicted prerequisite or invariant is an open defect, so
+  // only that one is also a blocker finding. A contradiction still observed is reported again under its id every round,
+  // so the round cannot settle while it holds, whoever names the earlier one; its observer cannot name that one at all.
+  const contradicted = new Map(observations.filter((o) => o.intent === 'prerequisite' && o.result === 'fail').map((o) => {
+    const id = observationId(node === 'grill-structure' ? 'S' : 'R', o.criterion);
+    return [id, { id, severity: 'blocker', text: `${o.criterion}: contradicted prerequisite or invariant; ${o.evidence}; result: ${o.result}` }];
+  }));
+  const findings = [...contradicted.values()];
+  // The references of listed findings this reviewer checked against this draft and found resolved. A reviewer names
+  // only what the gate showed it, so any other entry is left out; silence about a listed finding settles nothing.
+  const given = out.rechecked ?? [];
+  if (!Array.isArray(given) || given.some((ref) => typeof ref !== 'string' || !ref.trim())) die('invalid rechecked list');
+  const rechecked = [...new Set(given)].filter((ref) => shown.some((e) => e.ref === ref && !contradicted.has(e.id)));
+  if (rechecked.length < new Set(given).size) console.error(`${node} round ${round.n}: ${new Set(given).size - rechecked.length} rechecked reference(s) left out: not listed in round/open.json, or still observed as contradicted`);
+  const data = { node, round: round.n, version: round.version, findings: [...notGate(out.findings), ...findings], observations, rechecked };
   const saved = path.join(outDir, 'rounds', String(round.n), `${node}.json`);
   writeJson(path.join(outDir, 'round', `${node}.json`), data);
   writeJson(saved, data);
   console.log(`${node} round ${round.n} sha256 ${hash32(saved)}`);
 }
 
+// A round whose two reviewers left no blocker or should finding, whose drafts fit and whose listed earlier findings were
+// all named as resolved has nothing to merge and settles: its synthesis is the reviewers' own nits, and the synthesize
+// model step is skipped. Any other round goes to the model, because the next round's synthesis continues that session.
+// Returns the quiet round's findings, or null.
+async function quietRound(outDir, n) {
+  const files = GRILLS.map((g) => path.join(outDir, 'round', `${g}.json`));
+  if (!files.every((f) => fs.existsSync(f))) return null;
+  const findings = files.flatMap((f) => readJson(f).findings);
+  const over = (await roundSizes(outDir, n)).some((x) => x.size.over);
+  const split = splitState(readJson(path.join(outDir, 'task.json'))).fixed && draftNames(path.join(outDir, 'rounds', String(n), 'split')).length;
+  return over || split || stillOpen(outDir, n).length || findings.some((f) => MATERIAL.has(f.severity)) ? null : findings;
+}
+
+// The route the synthesize step's when: line reads, as this step's whole output: quiet or merge.
+async function synthesisRoute(outDir, raw) {
+  const round = currentRound(outDir, roundCall('synthesis-route', raw));
+  console.log((await quietRound(outDir, round.n)) ? 'quiet' : 'merge');
+}
+
 async function saveSynthesis(outDir, raw) {
   const round = currentRound(outDir, roundCall('save-synthesis', raw));
-  const out = JSON.parse(stdin());
-  const data = { round: round.n, version: round.version, findings: notGate(out.findings) };
+  // The model's merge when the synthesize step ran. When it was skipped its output is empty, and the round's own save
+  // node records the quiet round's findings instead; an empty output of any other round is a missing synthesis.
+  const input = stdin();
+  const quiet = input.trim() ? null : await quietRound(outDir, round.n);
+  if (!input.trim() && !quiet) die(`round ${round.n}: the synthesize step left no output, and the round is not a quiet one`);
+  const out = quiet ? { findings: quiet } : JSON.parse(input);
+  checkFindings(out.findings, 'synthesize');
+  // Only the gate marks a finding as a listed earlier one, with its ref.
+  const data = { round: round.n, version: round.version, findings: notGate(out.findings).map(({ ref, ...f }) => f) };
   const task = readJson(path.join(outDir, 'task.json'));
   const state = splitState(task);
   const sizes = await roundSizes(outDir, round.n);
@@ -1367,6 +1662,9 @@ async function saveSynthesis(outDir, raw) {
   if (2 * proposal.chars > 3 * base) {
     data.findings.push({ id: 'GROWTH', severity: 'nit', text: `proposal.md is ${proposal.chars} characters, ${(proposal.chars / base).toFixed(1)} times ${from} of ${base} characters; the grooming grew the task` });
   }
+  // Listed earlier findings that no reviewer of this round named as resolved stay open: the next draft repairs them
+  // and the round does not settle. Each keeps its reference; the host records them on their own receipts only.
+  data.findings.push(...stillOpen(outDir, round.n).map(({ id, severity, text, ref, draft }) => ({ id, severity, text, ref, ...(draft && { draft }) })));
   writeJson(path.join(outDir, 'synthesis.json'), data);
   writeJson(path.join(outDir, 'rounds', String(round.n), 'synthesis.json'), data);
   const material = data.findings.filter((f) => MATERIAL.has(f.severity)).length;
@@ -1381,8 +1679,9 @@ async function settled(outDir) {
   if (!fs.existsSync(file) || !fs.existsSync(path.join(outDir, 'round/round.json'))) process.exit(1);
   const s = readJson(file);
   const round = readJson(path.join(outDir, 'round/round.json'));
-  const grills = ['grill-structure', 'grill-risk'].map((n) => readJson(path.join(outDir, 'round', `${n}.json`)));
-  const material = [s, ...grills].flatMap((x) => x.findings).filter((f) => MATERIAL.has(f.severity) && !GATE_FINDINGS.has(f.id));
+  const grills = GRILLS.map((n) => readJson(path.join(outDir, 'round', `${n}.json`)));
+  // A listed earlier finding (it has a ref) is open whatever its id; the gate's own size findings are decided below.
+  const material = [s, ...grills].flatMap((x) => x.findings).filter((f) => MATERIAL.has(f.severity) && (f.ref || !GATE_FINDINGS.has(f.id)));
   if (s.round !== round.n || material.length) process.exit(1);
   if ((await roundSizes(outDir, round.n)).some((x) => x.size.over)) process.exit(1);
   if (splitState(readJson(path.join(outDir, 'task.json'))).fixed && draftNames(path.join(outDir, 'rounds', String(round.n), 'split')).length) process.exit(1);
@@ -1413,6 +1712,24 @@ async function loadFindings(outDir, args) {
     fs.mkdirSync(path.dirname(path.join(outDir, 'evidence', receipt)), { recursive: true });
     fs.writeFileSync(path.join(outDir, 'evidence', receipt), blob.stdout);
   }
+  // The child drafts of a split are not on the ledger: the groom run keeps them in its own artifacts, beside this run's.
+  // A finding of that run may cite them, so the drafts of each source receipt's round are copied when they are still
+  // there. They are unverified context, so a missing or unreadable folder is not an error.
+  let drafts = 0;
+  for (const receipt of new Set(selection.findings.map((f) => f.receipt))) {
+    try {
+      const { run, round } = readJson(path.join(outDir, 'evidence', receipt));
+      if (typeof run !== 'string' || !/^[A-Za-z0-9-]+$/.test(run) || !Number.isInteger(round) || round < 1) continue;
+      const from = path.join(path.dirname(path.resolve(outDir)), run, 'rounds', String(round), 'split');
+      for (const f of draftNames(from).filter((x) => /^[1-9]\d*\.md$/.test(x))) {
+        const to = path.join(outDir, 'evidence', 'split', run, String(round), f);
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.copyFileSync(path.join(from, f), to);
+        drafts++;
+      }
+    } catch { /* no drafts to show */ }
+  }
+  if (drafts) console.log(`${drafts} split draft file(s) copied to evidence/split/`);
   // Code findings are judged at the head they describe. An unavailable head is not fatal here: the Jev step
   // verifies it before any absence claim and routes the whole run to the agent with a cause.
   writeJson(path.join(outDir, 'selection.json'), selection);
@@ -1438,6 +1755,17 @@ async function checkAdjudication(outDir, bytes) {
   return digest;
 }
 
+// A task file is named after its title, and a proposer that rebuilds the name from the title gets a character wrong
+// (an apostrophe in the title written as a hyphen). A reference that names no existing file, but a file with this
+// task's id in the task file's folder, can only mean the task file, so it is read as that file.
+function taskFileReference(ref, file, outDir) {
+  const m = typeof ref === 'string' && ref.match(/^(evidence\/|[0-9a-f]{7,64}:)([^:]+)(:\d+)?$/);
+  const id = `${path.posix.basename(file).split(' - ')[0]} - `.toLowerCase();
+  if (!m || m[2] === file || path.posix.dirname(m[2]) !== path.posix.dirname(file) || !path.posix.basename(m[2]).toLowerCase().startsWith(id)) return ref;
+  const exists = m[1] === 'evidence/' ? fs.existsSync(path.join(outDir, 'evidence', m[2])) : git('cat-file', '-e', `${m[1]}${m[2]}`).status === 0;
+  return exists ? ref : `${m[1]}${file}${m[3] ?? ''}`;
+}
+
 // Turns the proposer's output into proposal.json; nothing is written unless every check passes.
 async function saveAdjudication(outDir) {
   const { buildProposal } = await adjudicate();
@@ -1445,6 +1773,12 @@ async function saveAdjudication(outDir) {
   fs.rmSync(file, { force: true });
   let output;
   try { output = JSON.parse(stdin()); } catch (e) { die(`the proposer output is not JSON: ${e.message}`); }
+  // Without a readable copy of the task there is no task file name to compare with, and references stay as written.
+  let taskFile;
+  try { taskFile = readJson(path.join(outDir, 'evidence', 'task.json')).file; } catch { /* checked as written */ }
+  for (const f of typeof taskFile === 'string' && Array.isArray(output?.findings) ? output.findings : []) {
+    if (Array.isArray(f?.evidence)) f.evidence = f.evidence.map((ref) => taskFileReference(ref, taskFile, outDir));
+  }
   const bytes = buildProposal(readJson(path.join(outDir, 'selection.json')), output, readJson(path.join(outDir, 'provenance.json')).run);
   const digest = await checkAdjudication(outDir, bytes);
   fs.writeFileSync(file, bytes);
@@ -1658,7 +1992,7 @@ const IDENTITY = { GIT_AUTHOR_NAME: 'hb-integrate', GIT_AUTHOR_EMAIL: 'hb-integr
 function integrateMerge(message) {
   const { task, target, reviewed, suffix } = integrateArgs(message);
   if (gitOut('rev-parse', 'HEAD') !== target) die(`HEAD is not the pinned target ${target}`);
-  if (git('status', '--porcelain').stdout.trim()) die('the worktree is not clean');
+  if (notClean()) die('the worktree is not clean');
   if (git('merge-base', '--is-ancestor', reviewed, target).status === 0) die(`the target already contains ${reviewed}`);
   const subject = `Integrate ${task} (${reviewed.slice(0, 12)})${suffix ? ` ${suffix}` : ''}`;
   const res = spawnSync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-edit', '--no-verify', '-m', subject, reviewed],
@@ -1679,7 +2013,7 @@ function integrateCandidate(message) {
   const merged = gitOut('merge-tree', '--write-tree', target, reviewed)?.split('\n')[0];
   const tree = gitOut('rev-parse', 'HEAD^{tree}');
   if (!merged || merged !== tree) die(`HEAD tree ${tree} is not the merge tree ${merged ?? '(conflict)'} of ${target} and ${reviewed}`);
-  if (git('status', '--porcelain').stdout.trim()) die('the worktree is not clean');
+  if (notClean()) die('the worktree is not clean');
   console.log(`candidate ${head} tree ${tree}`);
 }
 
@@ -1689,19 +2023,126 @@ async function jevAdjudicate(outDir) {
   try { await jevStep(outDir); } finally { release(); }
 }
 
+// The task's Implementation Notes and Open Questions as the ledger holds them now, written to task-notes.md before the
+// next implement try or fix (DH-125): a diagnosis or an answer recorded while the run goes reaches the step that needs
+// it. Context only and never a gate: when the ledger cannot be read the file says so, so older notes never pass as
+// current, and the task pinned at the start of the run stays binding. A run without a claimed task writes nothing.
+// Returns the task as the ledger holds it, { unreadable: <cause> } when it could not be read, or null for a run without
+// a claimed task.
+async function taskNotes(outDir) {
+  let pinned;
+  try { pinned = readJson(path.join(outDir, 'provenance.json')).criteriaSnapshot; } catch { /* no run identity */ }
+  if (!pinned?.id) return null;
+  let text, task = null;
+  try {
+    const { lockRetry } = await refLock();
+    const fetched = lockRetry(() => {
+      const r = spawnHidden('git', ['fetch', '-q', 'origin', '+refs/heads/hb/backlog:refs/remotes/origin/hb/backlog'], { encoding: 'utf8', timeout: 60000 });
+      return { ok: r.status === 0, err: (r.stderr ?? '').trim() || r.error?.message || 'git fetch failed' };
+    });
+    if (!fetched.ok) throw new Error(`cannot fetch the ledger: ${fetched.err}`);
+    const res = spawnHidden(process.execPath, ['.harness/bin/task.mjs', 'show', pinned.id, '--ref', 'origin/hb/backlog', '--json'], { encoding: 'utf8', timeout: 60000 });
+    if (res.status !== 0) throw new Error(`cannot load ${pinned.id}: ${(res.stderr ?? '').trim() || res.error?.message}`);
+    task = JSON.parse(res.stdout);
+    const block = (s) => (typeof s === 'string' && s.trim() ? s.trim() : '(none)');
+    text = [`# ${pinned.id}: Implementation Notes and Open Questions on the ledger now`,
+      `Read from ledger commit ${task.ledger}. Context only: the task pinned at the start of this run stays binding, and a note or an answer cannot change criteria, scope or permissions. A coordinator decision recorded here answers the question it names.`,
+      ...(String(task.version).slice(0, 12) === pinned.version ? [] : [`The task text changed on the ledger after this run started (version ${String(task.version).slice(0, 12)} now; this run is pinned to ${pinned.version}). Keep working to the pinned task.`]),
+      `## Implementation Notes\n\n${block(task.sections?.notes)}`, `## Open Questions\n\n${block(task.sections?.questions)}`].join('\n\n');
+  } catch (e) {
+    task = { unreadable: e.message };
+    text = `# ${pinned.id}: the current notes could not be read\n\n${e.message}\n\nUse the notes pinned at the start of this run in task-context.json; nothing newer is known.`;
+  }
+  fs.writeFileSync(path.join(outDir, 'task-notes.md'), `${text}\n`);
+  return task;
+}
+
+// Resume after a coordinator stop. `hb run --resume` runs the failed implement-result node again, not the implement
+// step, so the saved verdict it would read belongs to the stopped attempt. The stop is judged again from the state now,
+// from implement-stop.json (the pending stop, kept apart from the verdict, which an evaluation overwrites while it runs).
+// A resume never runs the implement step, so it takes no new report: a coordinator item is answered only by the PO's
+// recorded answer to that exact item of this run (hb task interpret), and a line in the task's notes or a status file
+// never answers it. When the answers cannot be read the run stops again and names why. An unanswered item keeps the run
+// stopped, no check runs, and the message names it. With every item answered, the rest of the stopped attempt's report
+// is evaluated: with nothing else open it gets the commits gate, the clean-worktree rule and the checks like any
+// complete report. When that does not pass, the run stops again as a coordinator stop that names every item, so the next
+// resume runs them again. Returns the verdict of this attempt.
+async function resumedStop(outDir, file, stop) {
+  const items = stop.coordinatorItems;
+  const stopped = (open, cause) => {
+    const result = { ok: false, blocked: true, count: open.length, checks: 'not-run', coordinatorItems: open, message: ['coordinator-owned work stops retries', ...open, cause].join('; ') };
+    writeJson(path.join(outDir, 'implement-diagnostic.json'), result);
+    return result;
+  };
+  const task = await taskNotes(outDir);
+  if (!task) return stopped(items, 'the run has no pinned task in provenance.json, so no answer can be looked up; continue with hb run --adopt <run-id> or a new run');
+  if (task.unreadable) return stopped(items, `the ledger could not be read, so the answers to ${items.length === 1 ? 'this item are' : 'these items are'} not known: ${task.unreadable}; the run stops again and can be resumed once the ledger can be read`);
+  if (task.interpretations !== undefined && !Array.isArray(task.interpretations)) return stopped(items, 'the ledger\'s interpretations of this task are not a list, so the answers are not known; the run stops again');
+  // Archon's own run id first: provenance.json is a file a step can write.
+  let run = process.env.WORKFLOW_ID || null;
+  if (!run) try { run = readJson(path.join(outDir, 'provenance.json')).run || null; } catch { /* no run identity */ }
+  if (!run) return stopped(items, 'the run identity could not be read (no WORKFLOW_ID and no run in provenance.json), so no answer can be matched to this run; the run stops again');
+  // The ledger lists an interpretation only when its actor is the task's PO or the PO's recorded delegate: hb task
+  // interpret refuses anyone else, and the ledger skips such a receipt when it counts receipts. hb task interpret
+  // stores the question exactly as given and accepts only a string equal to an item of the stop.
+  const decisions = task.interpretations ?? [];
+  const answered = (item) => decisions.some((d) => d && d.question === item && d.run === run && typeof d.answer === 'string' && d.answer.trim());
+  const open = items.filter((item) => !answered(item));
+  if (open.length) return stopped(open, `no answer to ${open.length === 1 ? 'this item' : 'these items'} of run ${run} is recorded, so the resumed run stops again: the PO answers each item with hb task interpret <id> --run ${run} --question '<item>' (a line in the task's notes does not answer it), then resume again`);
+  const rest = stop.remaining.filter((x) => !/^coordinator:/i.test(x));
+  writeJson(file, { complete: rest.every((x) => /^verify:/i.test(x)), remaining: rest });
+  const again = spawnHidden(process.execPath, [process.argv[1], 'implement-complete', outDir], { encoding: 'utf8' });
+  console.log(`resumed after a coordinator stop: the stop was judged again from the current state\n${`${again.stdout ?? ''}${again.stderr ?? ''}`.trim()}`);
+  const result = diagnostic(outDir);
+  if (result.ok || result.blocked) return result;
+  const still = { ...result, blocked: true, coordinatorItems: items,
+    message: ['coordinator-owned work stops retries', ...items, `the resumed run did not pass, so the stop is still open: ${result.message ?? 'status was not evaluated'}`, 'hb run --resume does not run the implement step again: when work is left for it, continue with hb run --adopt <run-id> or a new run'].join('; ') };
+  writeJson(path.join(outDir, 'implement-diagnostic.json'), still);
+  return still;
+}
+
 async function implementComplete(outDir, final = false, maxTries = '5') {
   checkTaskContext(outDir);
   const file = path.join(outDir, 'implement-status.json');
+  const previous = path.join(outDir, 'implement-status.previous.json');
   const saved = path.join(outDir, 'implement-diagnostic.json');
+  // A coordinator stop still waiting for its answer. It is kept apart from the verdict, which an evaluation overwrites
+  // while it runs, so an evaluation cut short (cancel, reboot, node timeout) never loses it. Only a resumed judgement that
+  // found every item answered and passed removes it, or the next implement try, which only a new run starts.
+  const stopFile = path.join(outDir, 'implement-stop.json');
+  const resumed = /^[1-9][0-9]*$/.test(process.env.HB_RESUME_ATTEMPT ?? '');
   if (final) {
-    const result = diagnostic(outDir);
-    if (!result.ok) die(result.blocked ? result.message : `implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`);
+    let result = diagnostic(outDir);
+    let stop = null;
+    try { stop = readJson(stopFile); } catch { /* no coordinator stop is pending */ }
+    if (!Array.isArray(stop?.coordinatorItems) || !Array.isArray(stop.remaining)) stop = null;
+    // A resume is known only from hb run --resume, which hands the run its attempt number (src/detach.mjs). The stop is
+    // judged again once per attempt: a node that Archon retries, or a later node of the same attempt, reads that verdict.
+    const attempt = process.env.HB_RESUME_ATTEMPT;
+    const judged = path.join(outDir, 'implement-resume-judged.json');
+    if (stop && resumed) {
+      let last = null;
+      try { last = readJson(judged).attempt; } catch { /* no resumed attempt has judged this stop yet */ }
+      if (last !== attempt) {
+        result = await resumedStop(outDir, file, stop);
+        writeJson(judged, { attempt });
+        if (result.ok) fs.rmSync(stopFile, { force: true });
+      }
+    }
+    // An evaluation cut short leaves an interim verdict; the pending stop is what the run waits on.
+    if (stop && !result.ok && !result.blocked && fs.existsSync(stopFile)) result = { ...result, blocked: true, message: stop.message };
+    if (!result.ok) die(result.blocked || result.cannotStart ? result.message : `implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`);
     return;
   }
   writeJson(saved, { ok: false, message: 'implement report is being evaluated', checks: 'not-run' });
   let status, error;
   try { status = readJson(file); } catch { error = 'missing or invalid implement-status.json'; }
-  finally { fs.rmSync(file, { force: true }); }
+  // The consumed report stays readable as the last try's report (DH-279); a try that wrote none leaves no older one,
+  // and the stop check never takes it for a fresh report, so every try still needs one.
+  finally {
+    fs.rmSync(previous, { recursive: true, force: true });
+    try { fs.renameSync(file, previous); } catch { fs.rmSync(file, { force: true }); }
+  }
   if (!error && (!status || typeof status.complete !== 'boolean' || !Array.isArray(status.remaining)
       || !status.remaining.every((x) => typeof x === 'string' && /^\s*(run|coordinator|verify):\s*\S/i.test(x))
       || (status.complete && status.remaining.some((x) => !/^\s*verify:/i.test(x)))
@@ -1712,13 +2153,18 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   // The configured checks run only for a ready candidate: a valid complete report on a clean worktree whose commits the
   // commit gate accepts (DH-55 AC1-AC2). Every other state records that the checks did not run and starts no suite.
   let checksState = 'not-run';
+  // Checks that could not start end the tries (DH-689): at once when the project's own check says so, and otherwise
+  // when the same cause comes back, because the first time the implementer's own change may have caused it.
+  let cannot = null;
   if (!decisions.length && !error && status.complete) {
     writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running', checks: 'not-run' });
     const result = spawnHidden(process.execPath, [process.argv[1], 'commits', outDir], { encoding: 'utf8' });
     if (result.status !== 0) items.push(`run: commits gate: ${`${result.stdout ?? ''}${result.stderr ?? ''}`.trim() || 'process failed'}`);
-    else if (git('status', '--porcelain').stdout.trim()) items.push('run: the worktree is not clean: commit the remaining changes, then report complete again');
+    else if (notClean()) items.push('run: the worktree is not clean: commit the remaining changes, then report complete again');
     else {
       fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
+      const before = blockedChecks(outDir);
+      fs.rmSync(path.join(outDir, BLOCKED_FILE), { force: true });
       const quick = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'implement'], { encoding: 'utf8' });
       if (quick.status !== 0) {
         checksState = 'failed';
@@ -1731,14 +2177,19 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
           items.push(`run: full checks failed; read classification/results.json and checks.json: ${`${full.stdout ?? ''}${full.stderr ?? ''}`.trim()}`);
         } else checksState = 'passed';
       } else checksState = 'passed';
+      const now = blockedChecks(outDir);
+      if (now && (now.declared || before?.cause === now.cause)) cannot = now;
+      else if (now) items.push(`run: ${blockedText(now)}. If your change caused this, for example by renaming or removing a script the check calls, repair it. Then report complete again: the same result a second time stops the run and names this cause, which is the right end when your change did not cause it`);
     }
   }
   const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x))];
   const fastFailure = checksState === 'failed' ? fastLaneContext(outDir) : null;
   const rule = decisions.length ? 'coordinator-owned work stops retries' : fastFailure ? `fast lane check failed; use hb task fast-lane ${fastFailure.id} --full --as <coordinator-or-po>, then hb deliver ${fastFailure.id} for full route repair, independent review and fresh checks` : '';
-  const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
+  // Not a coordinator stop: nothing in the task has to change before the next run, so `blocked` stays false.
+  const stop = cannot && !rule ? `${blockedText(cannot)}; this is not a result about the change, so no further try, review or check is spent on it. Fix the cause, then start the run again` : '';
+  const message = [rule || stop, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length && !rule;
-  const result = { ok, blocked: !!rule, message, count: items.length, checks: checksState, ...(decisions.length ? { coordinatorItems: decisions } : {}) };
+  const result = { ok, blocked: !!rule, ...(stop && { cannotStart: cannot.cause }), message, count: items.length, checks: checksState, ...(decisions.length ? { coordinatorItems: decisions } : {}) };
   writeJson(saved, result);
   const run = process.env.WORKFLOW_ID;
   let evaluation;
@@ -1760,8 +2211,15 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     evaluation = randomUUID();
     fs.appendFileSync(sequence, `${JSON.stringify({ run, n, id: evaluation, valid: !error, status, result })}\n`);
   }
-  if (rule) return console.log(message);
+  // An implement try (only a new run starts one) replaces any earlier stop with its own. Inside a resume the only
+  // evaluation is of the stopped report's rest, which the resumed judgement wrote; it never changes the stop.
+  if (!resumed) {
+    if (decisions.length) writeJson(stopFile, { coordinatorItems: decisions, remaining: reported, message });
+    else fs.rmSync(stopFile, { force: true });
+  }
+  if (rule || stop) return console.log(message);
   if (!ok) {
+    await taskNotes(outDir);
     if (evaluation && !error && !status.complete) {
       console.error(`GATE FAILED: ${message}\nimplement-evaluation: ${evaluation}`);
       process.exit(1);
@@ -1784,6 +2242,7 @@ else if (cmd === 'groom-baseline-report') {
 }
 else if (cmd === 'commits') commits(...args);
 else if (cmd === 'provenance') provenance(...args);
+else if (cmd === 'run-message') runMessage(...args);
 else if (cmd === 'untouched') untouched(...args);
 else if (cmd === 'integrate-merge') integrateMerge(args.join(' '));
 else if (cmd === 'integrate-candidate') integrateCandidate(args.join(' '));
@@ -1791,13 +2250,14 @@ else if (cmd === 'head') head(...args);
 else if (cmd === 'save-review') saveReview(...args);
 else if (cmd === 'fixed') fixed(...args);
 else if (cmd === 'post-fix') await postFixChecks(...args);
-else if (cmd === 'fix-route') fixRoute(...args);
+else if (cmd === 'fix-route') await fixRoute(...args);
 else if (cmd === 'rounds-ok') roundsOk(...args);
 else if (cmd === 'approved') approved(...args);
 else if (cmd === 'load-task') await loadTask(args[0], args.slice(1).join(' '));
 else if (cmd === 'split-state') splitStateCommand(...args);
 else if (cmd === 'proposal') await proposal(...args);
 else if (cmd === 'save-grill') saveGrill(...args);
+else if (cmd === 'synthesis-route') await synthesisRoute(...args);
 else if (cmd === 'save-synthesis') await saveSynthesis(...args);
 else if (cmd === 'settled') await settled(...args);
 else if (cmd === 'load-findings') await loadFindings(args[0], args.slice(1).join(' '));

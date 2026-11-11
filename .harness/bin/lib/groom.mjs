@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { NORMATIVE_SECTIONS, SECTIONS, openQuestions, taskSize, taskCheckFinding } from './format.mjs';
+import { NORMATIVE_SECTIONS, RUN_TEXT_WARN, SECTIONS, openQuestions, taskSize, taskCheckFinding } from './format.mjs';
 import { CLOSED, STAGE, activeClaim, countedReceipts, ended, lastActivity, versionContinues } from './state.mjs';
 
 const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']);
@@ -62,6 +62,13 @@ export const BUILTIN = [
   { id: 'over-budget', check: (t, b, hb) => {
     const { chars, budget, over } = taskSize({ ...t, title: t.meta.title }, hb);
     return over && b.derived(t.id).stage !== 'DONE' ? [`run text is ${chars} characters, over the budget of ${budget}; split or tighten it before its next run`] : [];
+  } },
+  // A task past the tightening threshold but still inside the configured budget fits: grooming advises tightening it and
+  // never refuses; only the hard budget does that.
+  { id: 'long-run-text', check: (t, b, hb) => {
+    const { chars, budget, over } = taskSize({ ...t, title: t.meta.title }, hb);
+    return chars > RUN_TEXT_WARN && !over && b.derived(t.id).stage !== 'DONE'
+      ? [`run text is ${chars} characters, over the ${RUN_TEXT_WARN}-character tightening threshold; tighten it before it grows past the budget of ${budget}`] : [];
   } },
   { id: 'overlap', leafOnly: true, check: (t, b, c) => {
     const mine = pathClaim(b, t.id);
@@ -124,7 +131,8 @@ export const BUILTIN = [
     const kids = b.children.get(t.id);
     if (!kids) return [];
     if (!t.sections.acceptance.length) return ['no acceptance criteria: list each promise as a criterion naming the child that delivers it'];
-    return t.sections.acceptance.flatMap((c, i) => ((c.text.match(/\b[A-Z][A-Z0-9]*-\d+\b/g) ?? []).some((x) => kids.includes(x)) ? [] : [`criterion #${i + 1} names no child: ${c.text.slice(0, 80)}`]));
+    // An id may carry dotted parts, as the child of a split does (APP-18.1); it is read whole, so APP-18.1 never counts as APP-18.
+    return t.sections.acceptance.flatMap((c, i) => ((c.text.match(/\b[A-Z][A-Z0-9]*-\d+(?:\.\d+)*\b/g) ?? []).some((x) => kids.includes(x)) ? [] : [`criterion #${i + 1} names no child: ${c.text.slice(0, 80)}`]));
   } },
 ];
 
@@ -143,11 +151,19 @@ export const PARALLEL_DEFAULTS = { max: 3, exclusive: ['package.json', 'package-
 export function parallelSettings(hb = {}) {
   const p = hb.parallel === undefined ? {} : hb.parallel;
   if (p === null || typeof p !== 'object' || Array.isArray(p)) throw new Error('hb.json parallel must be an object with max and exclusive');
-  const { max = PARALLEL_DEFAULTS.max, exclusive = PARALLEL_DEFAULTS.exclusive } = p;
+  const { max = PARALLEL_DEFAULTS.max, exclusive = PARALLEL_DEFAULTS.exclusive, additive = [] } = p;
   if (!Number.isInteger(max) || max < 1) throw new Error(`hb.json parallel.max must be a positive integer, not ${JSON.stringify(max)}`);
   if (!Array.isArray(exclusive) || exclusive.some((x) => typeof x !== 'string')) throw new Error(`hb.json parallel.exclusive must be an array of strings, not ${JSON.stringify(exclusive)}`);
-  return { max, exclusive };
+  // An additive entry is one exact file, or a folder written with a trailing `/`. A `*`, `?` or bracket is refused, so an
+  // entry never widens to the folder that holds it. An absolute path or a `..` segment is not below the repository root.
+  const bad = Array.isArray(additive) ? additive.find((x) => typeof x !== 'string' || /[*?\[\]]/.test(x) || /^([\\/]|[A-Za-z]:)|(^|[\\/])\.\.([\\/]|$)/.test(x) || !entry(x).key || !(x.endsWith('/') || entry(x).file)) : additive;
+  if (bad !== undefined) throw new Error(`hb.json parallel.additive must be an array of exact file paths, or folder paths ending in /, below the repository root, with no * ? [ or ]; not ${JSON.stringify(bad)}`);
+  return { max, exclusive: withAdditive([...exclusive], additive) };
 }
+
+// The additive shared files (DH-657) travel with the exclusive list as a property that is not listed among its items, so
+// every overlap check that is handed the exclusive list applies both lists and no caller passes a second one.
+export const withAdditive = (exclusive, additive) => Object.defineProperty(exclusive, 'additive', { value: additive });
 
 // One paths entry, on the string alone. key: the normalised path, '' for the repository root; an entry with `*` stands
 // for the folder holding its first `*`. file: the entry names one file (no `*`, no trailing `/`, and a `.` after the
@@ -164,14 +180,20 @@ function entry(raw) {
 
 // Graded overlap of two path lists. The root, a folder, a folder prefix, or the same file on the exclusive list blocks;
 // the same file elsewhere is shared, because integration lands the tasks one at a time and merges it.
+// An overlap that lies wholly inside an additive entry of hb.json parallel.additive (a file many tasks add lines to, or
+// a folder of such files) is shared too, whatever shape the two entries have; the exclusive list wins over it.
 // Returns { blocking: [[x, y]...], shared: [x...] } with the entries as `a` writes them.
 export function pathOverlap(a = [], b = [], exclusive = PARALLEL_DEFAULTS.exclusive) {
   const only = new Set(exclusive.map((x) => entry(x).key));
+  const additive = (exclusive.additive ?? []).map((x) => entry(x).key);
   const blocking = [], shared = [];
   for (const x of a) for (const y of b) {
     const [p, q] = [entry(x), entry(y)];
     if (p.key && q.key && p.key !== q.key && !p.key.startsWith(`${q.key}/`) && !q.key.startsWith(`${p.key}/`)) continue;
+    // Two overlapping entries overlap in the narrower one: the longer key.
+    const common = p.key.length >= q.key.length ? p.key : q.key;
     if (p.key && p.key === q.key && p.file && q.file && !only.has(p.key)) shared.push(x);
+    else if (!only.has(common) && additive.some((k) => common === k || common.startsWith(`${k}/`))) shared.push(x);
     else blocking.push([x, y]);
   }
   return { blocking, shared };
@@ -188,12 +210,24 @@ export const pathHolders = (model) => byOrdinal(model).flatMap((t) => {
   return c ? [{ id: t.id, paths: c.paths ?? [], by: `claimed by ${c.actor.id}` }] : [];
 });
 
+// A split parent names the tasks it is to be delivered as in its front matter field `expected_children` (DH-269). While
+// that list is not empty the task is a container, also before its first child exists: it is not approved READY and not
+// claimed. Returns the listed ids, or null for a task that declares none.
+export function expectedChildren(t) {
+  const v = t.meta?.expected_children;
+  if (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length)) return null;
+  return (Array.isArray(v) ? v : [v]).map(String);
+}
+const splitParent = (id, expected, verb) => `${id} is a split parent that expects the children ${expected.join(', ')}; ${verb} those instead (each child names ${id} in parent_task_id), or empty expected_children when the task is delivered whole`;
+
 // The claim rules that need no git, shared by claim, next and next --parallel; the first that fails throws a refusal.
 // A null actor is an agent from the pool. Returns the files shared with holders: [{ path, with }].
 export function claimChecks(model, t, actor, holders, exclusive) {
   const id = t.id;
   const kids = model.children.get(id);
   if (kids) throw refuse(`${id} is a parent task; claim one of its children: ${kids.join(', ')}`);
+  const expected = expectedChildren(t);
+  if (expected) throw refuse(splitParent(id, expected, 'create and claim'));
   const d = model.derived(id);
   if (d.stage === CLOSED) throw refuse(`${id} is closed (${d.closed?.kind ?? 'its children are closed'}); its PO reopens it with hb task reopen ${id} --channel "<words>" --as <po>`);
   if (!d.claim && STAGE[d.stage] >= STAGE.VERIFY) throw refuse(`${id} is ${d.stage}; finished work needs no claim`);
@@ -273,10 +307,112 @@ export function proposalOrder(model) {
 // The proposal of next --parallel: up to n unclaimed READY tasks, in proposalOrder, that pass every claim rule and do not
 // block each other, capped by max minus the tasks in flight. Every candidate runs through all checks; one that passes
 // after the proposal is full is skipped with "no free slot".
-export function proposeSet(model, actor, n, { max, exclusive }) {
+// How long a claim with no run in progress keeps its build place. Six hours is longer than a build and than a session of
+// work by hand, so only a claim that has really gone quiet gives its place up; its lease, branch and paths are not
+// touched. The quiet time counts from the latest of: the claimant's last ledger receipt on the task (a heartbeat receipt
+// too), the last heartbeat of the supervisor of the task's latest launch, and the end of the task's last recorded run.
+export const IDLE_CLAIM_MS = 6 * 3600000;
+
+// The time of the last heartbeat a supervisor wrote into its launch log, in ms, or null.
+function lastHeartbeat(launch) {
+  if (!/^[a-f0-9]{24}$/.test(String(launch?.token))) return null;
+  try {
+    const fd = fs.openSync(launch.log, 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      const buf = Buffer.alloc(Math.min(size, 262144));
+      fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+      const last = [...buf.toString('utf8').matchAll(new RegExp(`^heartbeat ${launch.token} (\\S+)$`, 'gm'))].at(-1);
+      const at = Date.parse(last?.[1]);
+      return Number.isFinite(at) ? at : null;
+    } finally { fs.closeSync(fd); }
+  } catch { return null; }
+}
+
+// What hb's own run records in <project>/.harness/runs.jsonl say about the runs of tasks: the task a launch was given
+// (never a run's message text) and the lines that end a run. null means not known, and the caller then counts every
+// claim: there are no records here, or a run in progress has no recorded task. Otherwise { running, lastSeen }.
+// running: the tasks with a run that has no recorded end, whatever its age; a supervisor that died or a foreground run
+// that was stopped holds until hb run --check records the run. A managed launch counts from the line hb writes before
+// Archon starts, in the foreground too, so a run counts before Archon names it. lastSeen(task): the latest time, in ms,
+// the records show for the task (the end of its last recorded run, or any later line), or the last heartbeat of its
+// latest supervised launch; null when there is none.
+export function runningTasks(project) {
+  let text;
+  try { text = fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8'); } catch { return null; }
+  const runs = new Map();
+  const intents = new Map();
+  text.split('\n').forEach((line, index) => {
+    let row;
+    try { row = JSON.parse(line); } catch { return; }
+    if (!row || typeof row !== 'object') return;
+    const task = row.deliveryLaunch?.task ?? row.task;
+    const intent = row.deliveryLaunch && typeof task === 'string' && task ? `${task}\n${row.deliveryLaunch.branch}` : null;
+    if (typeof row.run !== 'string') {
+      if (intent) intents.set(intent, task);
+      return;
+    }
+    if (intent) intents.delete(intent);
+    const st = runs.get(row.run) ?? { task: null, launch: null, index: -1, at: null, started: false, ended: false };
+    runs.set(row.run, st);
+    if (typeof task === 'string' && task) st.task = task;
+    const at = Date.parse(row.at);
+    if (Number.isFinite(at) && !(at <= st.at)) st.at = at;
+    // A supervisor's launch line (a continuation writes a new one) starts or restarts the run; a foreground run has
+    // its delivery line, or the line naming its task.
+    if (row.token && row.log) Object.assign(st, { launch: row, index, started: true, ended: false });
+    else if (row.deliveryLaunch || row.task) st.started = true;
+    if (row.recovery === 'resume' || row.recovery === 'adopt') {
+      if (row.state === 'starting') Object.assign(st, { started: true, ended: false });
+      // A failed continuation started nothing; an adopted source is continued by another run.
+      else if (row.state === 'failed' || (row.state === 'started' && row.continuedBy)) st.ended = true;
+    }
+    // A recorded verdict ends the run, and so does a spend stop. A pause does not: the run waits to be resumed.
+    if ((typeof row.verdict === 'string' && !['running', 'paused'].includes(row.verdict)) || typeof row.stopped === 'string') st.ended = true;
+  });
+  const running = new Set(intents.values());
+  const seen = new Map();
+  for (const st of runs.values()) {
+    if (st.task) {
+      const s = seen.get(st.task) ?? { at: null, launch: null, index: -1 };
+      if (st.at !== null && !(st.at <= s.at)) s.at = st.at;
+      if (st.launch && st.index > s.index) Object.assign(s, { launch: st.launch, index: st.index });
+      seen.set(st.task, s);
+    }
+    if (!st.started || st.ended) continue;
+    if (!st.task) return null;
+    running.add(st.task);
+  }
+  const lastSeen = (task) => {
+    const s = seen.get(task);
+    const times = [s?.at, lastHeartbeat(s?.launch)].filter((t) => t !== null && t !== undefined);
+    return times.length ? Math.max(...times) : null;
+  };
+  return { running: [...running], lastSeen };
+}
+
+// Who holds a build place (DH-383). A claim is ownership; a place is taken by work in progress. An expired lease keeps
+// its paths but holds no place. `records` is runningTasks' answer: when it is null every unexpired claim holds a
+// place, as before. A claim with no run still holds its place until it has been quiet for IDLE_CLAIM_MS; such a claim
+// is listed in `noRun` either way, with `holds` false once the place is free. The claim's paths are held throughout:
+// claim, next and next --parallel all read them from pathHolders, so next offers nothing claim refuses.
+export function buildPlaces(model, records) {
+  const inFlight = [], noRun = [];
+  for (const c of pathHolders(model)) {
+    const lease = model.lease?.(c.id);
+    if (lease?.expired) continue;
+    if (!lease || !records || records.running.includes(c.id)) { inFlight.push(c.id); continue; }
+    const quietMs = Date.parse(model.now) - Math.max(Date.parse(lease.lastActivity), records.lastSeen(c.id) ?? -Infinity);
+    const holds = !(quietMs > IDLE_CLAIM_MS);
+    if (holds) inFlight.push(c.id);
+    noRun.push({ id: c.id, actor: lease.actor, quietMinutes: Math.max(0, Math.round(quietMs / 60000)), holds });
+  }
+  return { inFlight, noRun };
+}
+
+export function proposeSet(model, actor, n, { max, exclusive, running }) {
   const claims = pathHolders(model);
-  // An expired lease keeps its paths but holds no slot, so a stopped claimant cannot fill the cap.
-  const inFlight = claims.map((c) => c.id).filter((id) => !model.lease?.(id)?.expired);
+  const { inFlight, noRun } = buildPlaces(model, running);
   const free = Math.max(0, max - inFlight.length);
   const limit = Math.min(n, free);
   const tasks = [], skipped = [];
@@ -295,7 +431,7 @@ export function proposeSet(model, actor, n, { max, exclusive }) {
   }
   const reason = tasks.length ? null : free === 0 ? `parallel.max ${max} reached; in flight: ${inFlight.join(', ') || 'none'}` : 'no task qualifies';
   // With nothing proposed, every unfinished task says why it was passed over; a proposal keeps its own skipped list.
-  return { max, inFlight, free, reason, tasks, skipped: tasks.length ? skipped : passedOver(model, actor, exclusive, { capped: true }) };
+  return { max, inFlight, ...(noRun.length && { noRun }), free, reason, tasks, skipped: tasks.length ? skipped : passedOver(model, actor, exclusive, { capped: true }) };
 }
 
 // A refusal names its task: claim and the reason lines print it with the id first; skipped in a proposal keeps its own text.

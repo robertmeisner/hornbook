@@ -15,9 +15,37 @@ let callEnv = process.env;
 export const setGitEnv = (env = process.env) => { callEnv = env; };
 export const gitEnv = () => callEnv;
 
+// One policy for every git start in this file (DH-17). A start the computer refused for lack of resources (EAGAIN or
+// ENOMEM, as on a busy machine) is tried again up to four times, 25, 50, 100 and 200 ms apart; when it is still refused
+// the call throws, so a caller never reads a start that did not happen as a git answer such as "not an ancestor". A
+// process that started is never run again, whatever its exit. Any other start error throws too, with its code, unless
+// the caller asked for failures back (allowFail), which keeps what such a caller gets today.
+const RETRY_MS = [25, 50, 100, 200];
+const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+const spawnHidden = (command, args, options) => spawnSync(command, args, { ...options, windowsHide: true });
+let starter = { spawn: spawnHidden, sleep: pause };
+// Test seam: replace the spawn and the sleep; no argument restores them.
+export const setGitSpawn = (over = {}) => { starter = { spawn: spawnHidden, sleep: pause, ...over }; };
+const notStarted = (res) => res.error?.syscall === 'spawnSync git' && res.status === null && res.signal === null;
+const refused = (res) => notStarted(res) && ['EAGAIN', 'ENOMEM'].includes(res.error.code);
+export function spawnGit(args, options, { allowFail = false } = {}) {
+  let res = starter.spawn('git', args, options);
+  for (const ms of RETRY_MS) {
+    if (!refused(res)) break;
+    starter.sleep(ms);
+    res = starter.spawn('git', args, options);
+  }
+  if (res.error && (refused(res) || !allowFail)) {
+    throw new Error(`git ${args.join(' ')}: Git ${notStarted(res) ? 'could not run' : 'did not complete'} (${res.error.code ?? 'no code'}: ${res.error.message})`);
+  }
+  return res;
+}
+// How a git process that printed nothing ended, so the next such failure can be told apart.
+const silentEnd = (res) => `Git printed nothing; ${res.signal ? `it was ended by signal ${res.signal}` : `exit status ${res.status}`}`;
+
 export function git(cwd, args, { input, env, allowFail = false } = {}) {
-  const res = spawnSync('git', args, { cwd, input, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...callEnv, ...env }, windowsHide: true });
-  if (res.status !== 0 && !allowFail) throw new Error(`git ${args.join(' ')}: ${(res.stderr || res.stdout).trim()}`);
+  const res = spawnGit(args, { cwd, input, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...callEnv, ...env }, windowsHide: true }, { allowFail });
+  if (res.status !== 0 && !allowFail) throw new Error(`git ${args.join(' ')}: ${(res.stderr || res.stdout || '').trim() || silentEnd(res)}`);
   return { ok: res.status === 0, status: res.status, out: (res.stdout ?? '').trim(), err: (res.stderr ?? '').trim() };
 }
 
@@ -132,7 +160,7 @@ export function readLedger(repo, commit, cache) {
   const known = cache?.blobs(commit) ?? new Map();
   const wanted = [...new Set(entries.map(([, blob]) => blob).filter((b) => !known.has(b)))];
   if (wanted.length) {
-    const buf = spawnSync('git', ['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1 << 28, env: callEnv, windowsHide: true }).stdout;
+    const buf = spawnGit(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1 << 28, env: callEnv, windowsHide: true }).stdout;
     let pos = 0;
     for (const blob of wanted) {
       const nl = buf.indexOf(10, pos);
@@ -277,8 +305,8 @@ function pushedSnapshot(base, changes, blobs, commit) {
 // Keeps <project>/backlog/ checked out on the ledger branch, fast-forwarded when clean.
 // -z keeps non-ASCII names unquoted; the output is read untrimmed because each entry starts with its status columns.
 export function dirtyFiles(dir) {
-  const res = spawnSync('git', ['status', '--porcelain', '-z', '-uall'], { cwd: dir, encoding: 'utf8', env: callEnv, windowsHide: true });
-  if (res.status !== 0) throw new Error(`git status in ${dir}: ${res.stderr.trim()}`);
+  const res = spawnGit(['status', '--porcelain', '-z', '-uall'], { cwd: dir, encoding: 'utf8', env: callEnv, windowsHide: true });
+  if (res.status !== 0) throw new Error(`git status in ${dir}: ${res.stderr.trim() || silentEnd(res)}`);
   const entries = res.stdout.split('\0').filter(Boolean);
   const files = [];
   // A rename or copy entry is followed by its source path, which has no status columns.
@@ -344,7 +372,7 @@ function headCopies(repo, dir, paths, cache) {
     const files = new Map(snap.files.map(([p, , c]) => [p, c]));
     return new Map(paths.map((p) => [p, files.get(p) ?? null]));
   }
-  const buf = spawnSync('git', ['cat-file', '--batch'], { cwd: dir, input: paths.map((p) => `${head}:${p}\n`).join(''), maxBuffer: 1 << 28, env: callEnv, windowsHide: true }).stdout;
+  const buf = spawnGit(['cat-file', '--batch'], { cwd: dir, input: paths.map((p) => `${head}:${p}\n`).join(''), maxBuffer: 1 << 28, env: callEnv, windowsHide: true }).stdout;
   const copies = new Map();
   let pos = 0;
   for (const p of paths) {

@@ -1834,13 +1834,11 @@ const commands = {
     const res = write(opts, actor, (model) => {
       if (key === 'maxRunChars') {
         if (model.hb.maxRunChars === value) return null;
-        return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, maxRunChars: value }, null, 2)}
-`]] };
+        return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, maxRunChars: value }, null, 2)}\n`]] };
       }
       if (key === 'integration' || key === 'goalFit') {
         if (model.hb[key] === value) return null;
-        return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, [key]: value }, null, 2)}
-`]] };
+        return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, [key]: value }, null, 2)}\n`]] };
       }
       if (key === 'fastLane') {
         // The coordinator is an agent to whom a person has delegated a role for the whole ledger (scope "*").

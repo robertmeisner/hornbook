@@ -77,7 +77,7 @@ test('a recorded process that is a zombie is not a leak and is not waited for', 
   }
 });
 
-test('without a readable /proc a started process registers an endpoint instead of failing', () => {
+test('without a readable /proc a started process registers an endpoint instead of failing', LINUX, () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'registry-'));
   const script = [
     "import fs from 'node:fs';",

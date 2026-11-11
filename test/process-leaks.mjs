@@ -108,10 +108,12 @@ if (!isMainThread && workerData?.leakGuard) {
 }
 
 // A process registered with its start time: a leak while /proc still shows that time for its pid, and then ended here.
-// A pid that is gone, a zombie or another program's by now is not a leak and is never signalled.
+// A pid that is gone, a zombie or another program's by now is not a leak and is not signalled, except a pid reused in
+// the instant between the start-time read and the signal.
 async function recordedLeak(entry) {
   const now = procStat(entry.pid);
   if (now?.startTime !== entry.startTime || now.zombie) return null;
+  // The start time was read just above; only a pid reused in the instant between that read and this signal is still hit.
   try { process.kill(entry.pid, 'SIGKILL'); } catch { /* it ended between the read and the signal */ }
   // Stopped means the system no longer lists it: a zombie still holds its pid, so the wait goes on until it is reaped.
   const listed = () => procStat(entry.pid)?.startTime === entry.startTime;

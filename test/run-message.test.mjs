@@ -231,7 +231,7 @@ test('#1 the file route gives Archon two lines and the full message from a file,
   const bytes = Buffer.from(call.bytes, 'base64').toString('utf8');
   assert.ok(bytes.includes(marker));
   for (const label of ['Paths (the only files and folders this task may change):', 'Permissions (what this task may do beyond editing its paths and running the project\'s checks):', 'Environment (where the acceptance checks run):', 'Dependencies:']) assert.ok(bytes.includes(label), label);
-  const input = bytes.match(/\nRun input: ([A-Za-z0-9+/=]+)(?=\n\nClaim baseline: )/);
+  const input = bytes.match(/\nRun input: (?:\d+ notes?, encoded for the workflow steps: )?([A-Za-z0-9+/=]+)(?=\n\nClaim baseline: )/);
   assert.ok(input, 'the full message carries the run input');
   assert.deepEqual(JSON.parse(Buffer.from(input[1], 'base64').toString('utf8')), ['original words']);
   assert.equal(fs.existsSync(pointer[2]), false, 'the folder is removed when the run ends');
@@ -646,7 +646,7 @@ test('#7 --message-file reads UTF-8, strips only a BOM and trailing line breaks,
   const text = 'from the file\r\nwith its own line breaks';
   const pre = preflightRun(taskProject, 'harness-task', text, { task: 'DH-59', actor: ACTOR, noWorktree: true });
   assert.match(pre.message, /^Backlog task DH-59 /);
-  const input = pre.message.match(/\nRun input: ([A-Za-z0-9+/=]+)(?=\n\nClaim baseline: )/);
+  const input = pre.message.match(/\nRun input: (?:\d+ notes?, encoded for the workflow steps: )?([A-Za-z0-9+/=]+)(?=\n\nClaim baseline: )/);
   assert.ok(input);
   assert.deepEqual(JSON.parse(Buffer.from(input[1], 'base64').toString('utf8')), [text]);
 });

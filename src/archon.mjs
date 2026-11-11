@@ -10,6 +10,7 @@ import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { capStop, dayRefusal, daySpend, overLimit, releaseLimits, runSpend } from './limits.mjs';
 import { accounting, checkRunList, renderCosts } from './costs.mjs';
+import { readRuns } from './evidence.mjs';
 import { DEEPSEEK, deepseekRelease } from './models.mjs';
 import { ledgerProblems, readActive, readLedger, readRelease, releaseJev, releasePath, surfaceFiles, verifyReused } from './project.mjs';
 import { afterRun, failedRetrospective, improvementConfig, recordRefusal, recordSteps, underRecordLock } from './retrospect.mjs';
@@ -460,6 +461,8 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
   // its creation time is not evidence about this run and never blocks it. hb doctor names leftovers by folder instead.
   const tokens = accounting(detail);
   const modelSource = release?.archon?.modelSource;
+  // The delivery launch the run started with carries the rerun recovery decision, so the record keeps it with the run.
+  const deliveredLaunch = workflow === 'harness-task' ? deliveryLaunchOf(project, runId) : null;
   const record = {
     run: runId, workflow, status: detail.status,
     verdict: stopped || start.length ? 'blocked' : detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
@@ -469,6 +472,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
     outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
     ...(bindings && { bindings }),
     steps: stepRecords(detail.nodes ?? [], release?.sessions?.[workflow] ?? {}),
+    ...(deliveredLaunch?.recovery && { recovery: deliveredLaunch.recovery }),
     ...(modelSource && { modelSource }),
     baseline: detail.checkout_baseline?.commit ?? null, workingPath: wt,
     provenance,
@@ -502,6 +506,17 @@ export function writeDeliveryLine(project, line) {
     fs.writeSync(fd, `${size && last[0] !== 10 ? '\n' : ''}${JSON.stringify(line)}\n`);
     fs.fsyncSync(fd);
   } finally { fs.closeSync(fd); }
+}
+
+// The delivery launch a managed run started with, from .harness/runs.jsonl: the last line that names it.
+export function deliveryLaunchOf(project, runId) {
+  const file = RUNS(project);
+  if (!exists(file)) return null;
+  let found = null;
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    try { const row = JSON.parse(line); if (row.run === runId && row.workflow === 'harness-task' && row.deliveryLaunch) found = row.deliveryLaunch; } catch { /* a partial journal line */ }
+  }
+  return found;
 }
 
 // The last stop reason .harness/runs.jsonl holds for a run, so hb run --check decides as hb run did.
@@ -683,6 +698,15 @@ function rejectionNote({ receipt, returnTo, reason }) {
   return `The owner rejected the finished work (receipt ${receipt}, return stage ${returnTo}). Reason: ${text}`;
 }
 
+// The task's own content: what a recorded decision or note changes. The ledger commit and the derived claim and gate
+// state move without one — every run receipt advances the ledger, and an earlier commit moves the gates — so a stop
+// answer is judged on this alone, never on the whole pinned `hb task show`.
+function taskContent(show) {
+  const { id, version, file, meta, sections, raw } = show ?? {};
+  return { id, version, file, meta, sections, raw };
+}
+const taskContentDigest = (show) => createHash('sha256').update(JSON.stringify(taskContent(show))).digest('hex');
+
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
 // Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
@@ -695,7 +719,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     throw new Error('a run started without --task cannot begin "Backlog task": hb sets that prefix for a --task run, whose task is the one it delivers; start it with --task <ID> --as <host>:<name>, or reword the message');
   }
   let base = git(project, 'branch', '--show-current').stdout.trim();
-  let integration, sourceFacts;
+  let integration, sourceFacts, recovery;
   const warnings = [];
   const originalMessage = message ?? '';
   if (task && workflow === 'harness-task') {
@@ -714,6 +738,21 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     else {
       const checked = checkTaskBranch(project, task, { integration, actor });
       if (!branch) warnings.push(...releaseSourceWarnings(project, checked.ref, checked.release));
+    }
+    // A managed rerun continues the implement session of the latest unfinished run for this task and task branch, or
+    // starts fresh for a recorded reason. An unanswered coordinator stop refuses the rerun before any Archon process.
+    if (!noWorktree && !branch) {
+      const release = activeRelease(project);
+      const binding = release.archon?.models?.[workflow]?.implement ?? { provider: release.archon?.provider ?? null, model: release.archon?.model ?? null };
+      const runs = readRuns(RUNS(project));
+      recovery = resumeDecision({
+        task, version: show.version, branch: `hb/task/${task}`, provider: binding.provider, model: binding.model,
+        runInput: originalMessage, contextDigest: taskContentDigest(show),
+        lines: runs.lines, malformed: runs.malformed, mechanism: crossRunResume(release),
+      });
+      if (recovery.action === 'blocked') {
+        throw refused(`${task}'s latest run (${recovery.source.run}) stopped on a coordinator item: ${recovery.reason} Nothing has answered it since. Record the decision in the task's Implementation Notes (hb task save ${task} --as ${actor}) or pass it as this run's message, then start the rerun again; nothing launched.`, 'stop-unanswered');
+      }
     }
     const outstanding = (status.repairs ?? []).filter((r) => !r.repair);
     const repairNotes = outstanding.length ? `Accepted code findings needing repair:\n${outstanding.map((r) => `${r.receipt}#${r.finding} (${r.severity}, head ${r.head}): ${r.text}`).join('\n')}` : '';
@@ -736,7 +775,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   // The message is one command-line argument; Windows caps a command line near 32K characters.
   const length = (message ?? '').length;
   if (length > 24000) throw refused(`the run message is ${length} characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it`, 'message-too-long');
-  return { message, base, integration, sourceFacts, warnings };
+  return { message, base, integration, sourceFacts, warnings, ...(recovery && { recovery }) };
 }
 
 // The line every preflight refusal ends with: where a session reads the state that explains the refusal.
@@ -789,6 +828,9 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
     throw err;
   }
   try {
+  // The recovery decision promises only what a supported mechanism can do; claiming one without launch wiring would
+  // record a resume that never happened.
+  if (pre.recovery?.action === 'resume') throw new Error('this release reports a cross-run implement resume mechanism, but this hb has no launch wiring for it; nothing launched');
   const plain = archonEnv();
   // A release that binds no model to harness-integrate runs it with the plain Archon environment.
   const env = launch && !Object.keys(activeRelease(project).archon?.models?.[INTEGRATE] ?? {}).length ? plain : runEnv(activeRelease(project), plain);
@@ -808,7 +850,8 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]
     : noWorktree ? ['--no-worktree'] : ['--branch', branch ?? (workflow === 'harness-task' && task ? `${branchName(workflow)}${randomBytes(8).readBigUInt64BE()}` : branchName(workflow)), '--base', pre.base];
   const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
-  let deliveryLaunch = workflow === 'harness-task' && task && !branch && !noWorktree ? { task, branch: where[1] } : null;
+  let deliveryLaunch = workflow === 'harness-task' && task && !branch && !noWorktree
+    ? { task, branch: where[1], taskBranch: pre.base, ...(pre.recovery && { recovery: pre.recovery }) } : null;
   // Keep Run input followed by Claim baseline as the terminal suffix parsed by the provenance gate.
   const launchMessage = deliveryLaunch ? pre.message.replace('\nRun input:', `\nHost launch branch: ${deliveryLaunch.branch}\nRun input:`) : pre.message;
   if (launchMessage.length > 24000) throw refused(`the run message is ${launchMessage.length} characters, over the 24000-character command-line limit`, 'message-too-long');
@@ -1091,28 +1134,156 @@ export function launchLine(project, match) {
   return found;
 }
 
-// Every delivery launch line .harness/runs.jsonl holds for a task, oldest first: the run ids and branches a resumed
-// delivery may recognise without another launch. A run recorded twice is one attempt, so a stop that writes the line
-// again cannot make a single attempt look ambiguous.
-export function deliveryLines(project, task) {
-  const file = RUNS(project);
-  const lines = exists(file) ? fs.readFileSync(file, 'utf8').split('\n') : [];
+// Every delivery launch line of a runs.jsonl for a task, oldest first: the run ids and branches a resumed delivery may
+// recognise without another launch. A run recorded twice is one attempt, so a stop that writes the line again cannot
+// make a single attempt look ambiguous.
+export function deliveryLinesOf(lines, task) {
   const found = [];
   const seen = new Set();
   const intents = new Map();
-  for (const l of lines) {
-    try {
-      const r = JSON.parse(l);
-      if (r.workflow !== 'harness-task' || r.deliveryLaunch?.task !== task) continue;
-      const branch = r.deliveryLaunch.branch;
-      if (!r.run) intents.set(branch, r);
-      else {
-        intents.delete(branch);
-        if (!seen.has(r.run)) { seen.add(r.run); found.push(r); }
-      }
-    } catch { /* a blank or partial line */ }
+  for (const r of lines) {
+    if (!r || r.workflow !== 'harness-task' || r.deliveryLaunch?.task !== task) continue;
+    const branch = r.deliveryLaunch.branch;
+    if (!r.run) intents.set(branch, r);
+    else {
+      intents.delete(branch);
+      if (!seen.has(r.run)) { seen.add(r.run); found.push(r); }
+    }
   }
   return [...found, ...intents.values()];
+}
+
+export function deliveryLines(project, task) {
+  const file = RUNS(project);
+  const lines = exists(file) ? fs.readFileSync(file, 'utf8').split('\n').flatMap((l) => {
+    try { return [JSON.parse(l)]; } catch { return []; }
+  }) : [];
+  return deliveryLinesOf(lines, task);
+}
+
+// The mechanism a managed rerun would use to continue a prior implement session inside a new Archon run. The pinned
+// Archon 0.14.0 has none: a CLI run starts without a conversation scope, so persist_session saves nothing for a later
+// run, persistence is dropped on loop nodes, and context.resume reaches only completed nodes of the same run. A release
+// that gains a supported mechanism sets supported and must also wire its launch, or preflight refuses to claim a resume
+// it cannot make. The reason is recorded on the rerun, so an operator sees why it started fresh.
+export function crossRunResume(release) {
+  return {
+    supported: false,
+    reason: `Archon ${release?.tools?.archon?.version ?? 'unknown'} cannot continue a prior run's implement session in a new run: a CLI run has no persist_session scope, loop nodes keep no cross-run session, and context.resume stays inside one run`,
+  };
+}
+
+// What a managed harness-task rerun knows about continuing the implement session of the latest prior run for the same
+// task and task branch, from local evidence only. Only the latest prior run is ever considered: when it completed, is
+// still live, or its evidence is missing or incompatible, the rerun starts fresh rather than searching an older run.
+// A coordinator stop that nothing has answered since blocks the rerun outright. The decision is recorded on the rerun:
+//   { action: 'resume', code: 'resume', source }                  the session can be continued by the supplied mechanism
+//   { action: 'fresh', code, reason, source }                     the rerun starts fresh for the stated reason
+//   { action: 'blocked', code: 'stop-unanswered', reason, source }  starting the rerun would retry an unanswered stop
+export function resumeDecision({
+  task, version, branch, provider, model, runInput = '', contextDigest = null,
+  lines = [], malformed = 0,
+  readRecord = (artifacts) => (artifacts ? readJson(path.join(artifacts, 'run-record.json'), null) : null),
+  readDiagnostic = (artifacts) => (artifacts ? readJson(path.join(artifacts, 'implement-diagnostic.json'), null) : null),
+  readContext = (artifacts) => {
+    try { return taskContentDigest(JSON.parse(fs.readFileSync(path.join(artifacts, 'task-context.json'), 'utf8'))); } catch { return null; }
+  },
+  mechanism = { supported: false, reason: 'no supported cross-run resume mechanism' },
+} = {}) {
+  const fresh = (code, reason, source = null) => ({ action: 'fresh', code, reason, source });
+  // A malformed line could be the latest prior run, so nothing is selected from an inventory that cannot be trusted.
+  if (malformed) return fresh('evidence-unavailable', `runs.jsonl has ${malformed} unreadable line(s), so the latest prior run cannot be told`);
+  // A delivery launch line attributes a managed task run to this task, even before its record is written.
+  const delivered = new Map();
+  let pending = null;
+  for (const launch of deliveryLinesOf(lines, task)) {
+    if (launch.run) delivered.set(launch.run, launch.deliveryLaunch);
+    else pending = launch.deliveryLaunch;
+  }
+  // A launch with no run id is the latest attempted run for this task. Its run cannot be established, and an older run
+  // must never stand in for it, so no session is offered while the intent is unresolved.
+  if (pending) return fresh('evidence-unavailable', 'a managed launch for this task is recorded without a run id, so its run cannot be established; start no older session');
+  // Every line of each run: a run is attributed by any of them, read from the one that names its artifacts (a delivery
+  // line recovered after the fact has none) and ordered by the latest time recorded for it.
+  const current = new Map();
+  lines.forEach((line, index) => {
+    if (!line || typeof line.run !== 'string' || !line.run || line.workflow !== 'harness-task') return;
+    const entry = current.get(line.run) ?? { lines: [], index };
+    entry.lines.push({ line, index });
+    entry.index = index;
+    current.set(line.run, entry);
+  });
+  const named = (record) => {
+    const id = record?.provenance?.criteriaSnapshot?.id;
+    if (typeof id === 'string' && id) return id;
+    const m = String(record?.provenance?.task ?? '').match(/^Backlog task (\S+) /);
+    return m?.[1] ?? null;
+  };
+  const candidates = [];
+  for (const [run, entry] of current) {
+    const source = entry.lines.filter(({ line }) => line.artifacts).at(-1)?.line ?? null;
+    const record = readRecord(source?.artifacts ?? null);
+    const id = named(record);
+    const managed = delivered.has(run);
+    if (id !== task && !managed) continue;
+    // A record that names another task, names another run, or cannot be read is kept as the latest candidate with no
+    // usable evidence: it was still launched for this task, so no older run may be searched in its place.
+    const usable = id === task && record?.run === run ? record : null;
+    const times = entry.lines.map(({ line }) => Date.parse(line.at)).filter((t) => Number.isFinite(t));
+    const fallback = Date.parse(usable?.completedAt ?? '');
+    const at = times.length ? times.at(-1) : fallback;
+    candidates.push({ run, index: entry.index, record: usable, delivery: delivered.get(run) ?? null, at: Number.isFinite(at) ? at : null });
+  }
+  if (!candidates.length) return fresh('no-prior-run', 'no prior run for this task is recorded');
+  // An unorderable run could be the latest, so no run is selected when the times cannot be told apart.
+  if (candidates.some((c) => c.at === null)) return fresh('evidence-unavailable', 'a recorded run for this task has no readable time, so the latest prior run cannot be told');
+  candidates.sort((a, b) => b.at - a.at || b.index - a.index);
+  const chosen = candidates[0];
+  const base = { run: chosen.run };
+  if (!chosen.record) return fresh('evidence-unavailable', 'the latest prior run for this task has no usable run record; no older run is searched', base);
+  const record = chosen.record;
+  // A spend limit or a stop leaves a completed workflow unfinished: hb recorded the stop on the run.
+  const halted = !!(record.stopped || record.status === 'cancelled');
+  if (record.status === 'completed' && !halted) return fresh('prior-completed', 'the latest prior run completed', base);
+  // A paused or live run is not a source: its own resume and the existing admission gates decide what happens to it.
+  if (record.status === 'paused') return fresh('prior-paused', 'the latest prior run is paused; resume that run instead of starting a new one', base);
+  if (ACTIVE.includes(record.status)) return fresh('prior-active', `the latest prior run is still ${record.status}; the existing admission gates decide what happens to it`, base);
+  if (!['completed', 'failed', 'cancelled'].includes(record.status)) return fresh('evidence-unavailable', `the latest prior run's outcome is ${record.status ?? 'unrecorded'}, so it cannot be called unfinished`, base);
+  // An unanswered coordinator stop blocks before any compatibility judgement: starting fresh would still retry the same
+  // item. The stop is answered by the task's own content changing (a recorded decision or note) or by this rerun's own
+  // message; the ledger and derived state move on their own, so they never answer it.
+  const diagnostic = readDiagnostic(record.artifacts ?? null);
+  if (diagnostic?.blocked === true) {
+    const stop = typeof diagnostic.message === 'string' && diagnostic.message.trim() ? diagnostic.message.trim() : 'coordinator-owned work stops retries';
+    const pinned = contextDigest ? readContext(record.artifacts ?? null) : null;
+    if (String(runInput ?? '').trim() === '' && !(pinned && pinned !== contextDigest)) {
+      return { action: 'blocked', code: 'stop-unanswered', reason: stop, source: { run: chosen.run } };
+    }
+  }
+  // A managed run is cut from the task branch hb sets, so a launch line proves the branch; a newer explicit-branch or
+  // --no-worktree run leaves no launch line and cannot stand for the task branch.
+  if (!chosen.delivery) return fresh('branch-unavailable', 'the latest prior run was not a managed launch on the task branch; no older run is searched', base);
+  if (chosen.delivery.taskBranch && chosen.delivery.taskBranch !== branch) return fresh('branch-changed', `the latest prior run was cut from ${chosen.delivery.taskBranch}, not ${branch}`, base);
+  const priorVersion = record.provenance?.criteriaSnapshot?.version;
+  if (typeof priorVersion !== 'string' || priorVersion.length < 12) return fresh('evidence-unavailable', 'the latest prior run did not record the task version it read', base);
+  if (!String(version ?? '').startsWith(priorVersion)) return fresh('task-version-changed', `the task version is ${String(version ?? '').slice(0, 12) || 'unrecorded'}, but the latest prior run read ${priorVersion}`, base);
+  const binding = record.bindings?.implement ?? null;
+  const priorProvider = binding?.provider ?? record.steps?.implement?.provider ?? null;
+  const priorModel = binding?.requestedModel ?? record.provenance?.requestedModel ?? null;
+  if (!priorProvider || !priorModel) return fresh('binding-unavailable', 'the latest prior run did not record the provider and model of its implement step', base);
+  if (priorProvider !== provider) return fresh('provider-changed', `the implement step now runs on ${provider}, but the latest prior run ran on ${priorProvider}`, base);
+  if (priorModel !== model) return fresh('model-changed', `the implement step now runs ${model}, but the latest prior run ran ${priorModel}`, base);
+  const sessionIds = (record.steps?.implement?.sessionIds ?? []).filter((id) => typeof id === 'string' && id);
+  if (!sessionIds.length) return fresh('session-unavailable', 'the latest prior run recorded no implement session', base);
+  const kind = diagnostic?.blocked === true ? 'coordinator-stop' : halted ? 'stopped' : 'incomplete';
+  const source = {
+    run: chosen.run, sessionId: sessionIds.at(-1), sessionIds,
+    workingPath: typeof record.workingPath === 'string' && record.workingPath ? record.workingPath : null,
+    branch: chosen.delivery.taskBranch ?? branch, provider: priorProvider, model: priorModel, taskVersion: priorVersion,
+    ended: record.status, stopped: record.stopped ?? null, kind,
+  };
+  if (!mechanism?.supported) return fresh('unsupported', mechanism?.reason ?? 'the pinned Archon has no supported cross-run resume', source);
+  return { action: 'resume', code: 'resume', reason: `continue the implement session of run ${chosen.run}`, source };
 }
 
 // Recover an interrupted source launch only from a single durable intent and independent

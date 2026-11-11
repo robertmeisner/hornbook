@@ -64,6 +64,7 @@ const REFUSAL_REPRO = {
   'actor-missing': 'Start a --task run without --as and without HB_ACTOR. hb refuses the run before any paid work.',
   'claim-missing': 'Start a --task run of a task that has no claim, or whose claim another actor holds. hb refuses the run before any paid work.',
   'message-too-long': 'Start a run whose message is longer than 24000 characters, for example with a 24001-character message argument. hb refuses the run before any paid work.',
+  'stop-unanswered': 'Let a managed harness-task run stop on a coordinator: item, then start the same task again without answering it in the task notes or in the rerun message. hb refuses the rerun before any paid work.',
 };
 
 // [{ detector, cause, title, summary, detail, repro }] for one finished run. Every free-text value passes oneLine first,

@@ -124,6 +124,7 @@ export async function deliver(project, id, actor, {
     // A claimed REVIEW task with no independent review has one safe next step: review the committed batch through the
     // workflow. Existing recovery evidence keeps precedence, and delivery itself launches nothing.
     if (state.status.stage === 'REVIEW') {
+      // The derived VERIFY reason names the missing batch review; any other REVIEW reason keeps its own refusal.
       const lacksBatchReview = (state.status.gates?.find((g) => g.into === 'VERIFY')?.reasons ?? [])
         .some((r) => r.startsWith('no review covering the batch'));
       if (!lacksBatchReview) return stop('task needs a different action before delivery', state);

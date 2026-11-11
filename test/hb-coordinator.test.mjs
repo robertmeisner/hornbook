@@ -46,7 +46,8 @@ test('the skill names each duty with its reason and the tools for it', () => {
   assert.match(skill, /^---\nname: hb-coordinator\ndescription: "Required: load this skill whenever you act as coordinator in a project that uses the Hornbook harness \(hb\), and read it again after every hb update\. [^\n"]*"\n---\n/, 'front matter with a one-line quoted description that opens with the required sentence');
   assert.match(skill, /A workflow step with one assignment does not act on it\./);
   const duties = skill.split('\n').filter((l) => l.startsWith('- **'));
-  assert.equal(duties.length, 10);
+  assert.equal(duties.length, 11);
+  assert.ok(skill.includes('`hb projects` lists every project this hb has run in'));
   // The coordinator leads the person through the process visually, from the command that supplies the data.
   for (const phrase of ['show the person its steps once', "with the host's visualization tool where the host has one (a diagram), otherwise as a table, never as a paragraph",
     '`hb report --flow`', "Keep the host's task list current", 'what waits on the person comes first']) assert.ok(skill.includes(phrase), phrase);

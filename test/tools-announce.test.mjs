@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { installTools } from '../src/archon.mjs';
 import { sha256, writeFile, writeJson } from '../src/util.mjs';
+import { builderIdentity } from '../src/build.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
@@ -29,7 +30,8 @@ function world() {
       ponytail: tool('ponytail', 'someone/ponytail', 'v1.2.3', '1.2.3'),
     },
   };
-  writeJson(path.join(project, '.harness/active.json'), { release: RELEASE });
+  // Built by this hb, as hb apply records it, so hb's release check stays silent.
+  writeJson(path.join(project, '.harness/active.json'), { release: RELEASE, builder: builderIdentity() });
   writeJson(path.join(project, `.harness/releases/${RELEASE}/release.json`), release);
   const zeta = path.join(home, '.dev-harness/tools/zeta/0.1.0/zeta');
   fs.mkdirSync(path.dirname(zeta), { recursive: true });

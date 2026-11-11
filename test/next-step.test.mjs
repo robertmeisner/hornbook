@@ -283,7 +283,8 @@ console.log(a.includes('--json') ? JSON.stringify(s) : 'hb start: an older scree
   assert.deepEqual(you.slice(at + 1, at + 3), ['  codex:w1: you are an implementer who may claim READY tasks; load (required for your role): hb-guide', `  ${OLDER_RELEASE}`]);
   const res = spawnSync(process.execPath, [HB, 'start', '--as', 'codex:w1', '--project', project], { encoding: 'utf8', windowsHide: true });
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, new RegExp(`\\nhb start: an older screen\\n${OLDER_RELEASE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n$`));
+  // The role card follows (hb start --as); the line comes right after the older screen.
+  assert.match(res.stdout, new RegExp(`\\nhb start: an older screen\\n${OLDER_RELEASE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n`));
 });
 
 test('hb report --flow gives each stage, its count, the tasks that moved since, and what waits on a person', () => {

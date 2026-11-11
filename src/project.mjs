@@ -4,6 +4,11 @@ import { guardActivation } from './activation.mjs';
 import { GUIDE_DIR } from './guide.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { HARNESS_GITIGNORE, copyTree, exists, git, hashFile, pruneEmptyDirs, readJson, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
+import { builderIdentity, builderRoot, compareHb, hbId } from './identity.mjs';
+
+// The hb that activates: version, code fingerprint, commit and source; null when it cannot be told (a copy without
+// package.json).
+const activatingHb = () => { try { const { version, fingerprint, revision, source } = builderIdentity(); return { version, fingerprint, revision, source }; } catch { return null; } };
 
 const stateDir = (p) => path.join(p, '.harness');
 const releasesDir = (p) => path.join(stateDir(p), 'releases');
@@ -375,6 +380,13 @@ export function activate(project, id, { force = false, action = 'activate', igno
   const found = readRelease(project, id);
   if (found.missing) throw new Error(`release ${id} is not installed in ${project}`);
   if (found.mismatch) throw new Error('release content hash mismatch');
+  // An hb older than the one that built the release would record itself as its activator and so pass the release check
+  // with skills, workflows and a task script it does not know: refused, with the way to the newer hb.
+  const by = activatingHb();
+  if (by && compareHb(by, found.release.builder) === 'older') {
+    const how = exists(path.join(builderRoot, '.git')) ? `git -C ${builderRoot} pull, then npm install -g ${builderRoot}` : `install the newer hornbook where this one comes from (${builderRoot})`;
+    throw new Error(`release ${id} was built by hb ${hbId(found.release.builder)}, which is newer than this hb ${hbId(by)}; nothing was written. Update hb itself first (${how}; hb --version checks it), then run this again`);
+  }
   const unreadRuns = guardActivation(project, { ignoreUnreadableRuns });
   const { release, dir } = found;
   const ledger = readLedger(project);
@@ -421,7 +433,9 @@ export function activate(project, id, { force = false, action = 'activate', igno
 
   writeJson(ledgerFile(project), { release: id, files: owned, preexisting, reused });
   const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}), ...(unreadRuns && { unreadableRuns: unreadRuns }) }];
-  writeJson(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, previous: active.release === id ? active.previous ?? null : active.release, history });
+  // activatedBy: the hb that made this release active. A rollback activates an older release on purpose; the release
+  // gate takes the hb that did it as current, so the project's own recovery step does not lock the project.
+  writeJson(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, ...(by && { activatedBy: by }), previous: active.release === id ? active.previous ?? null : active.release, history });
   fs.rmSync(pendingFile(project));
   return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)),
     forced: kept ? { kept: path.relative(project, kept).replaceAll('\\', '/'), ...forced } : null };

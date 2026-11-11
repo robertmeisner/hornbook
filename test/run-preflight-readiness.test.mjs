@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { preflightReport, workflowSteps } from '../src/archon.mjs';
-import { buildRelease, estimateFromCosts } from '../src/build.mjs';
+import { buildRelease, builderIdentity, estimateFromCosts } from '../src/build.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -64,7 +64,8 @@ function world({ yaml = MAPPED, estimate = ESTIMATE, tools = {}, agents = ['code
   const home = path.join(root, 'home');
   const release = { id: RELEASE, agents, skills: {}, components: {}, tools, ...(estimate === undefined ? {} : { estimate }) };
   writeJson(path.join(project, `.harness/releases/${RELEASE}/release.json`), release);
-  writeJson(path.join(project, '.harness/active.json'), { release: RELEASE });
+  // Built by this hb, as hb apply records it, so hb's release check stays silent.
+  writeJson(path.join(project, '.harness/active.json'), { release: RELEASE, builder: builderIdentity() });
   writeFile(path.join(project, '.archon/workflows/harness/demo/demo.yaml'), yaml);
   if (taskStub) writeFile(path.join(project, '.harness/bin/task.mjs'), TASK_STUB);
   return { root, project, home, release };

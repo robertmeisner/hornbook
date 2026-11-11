@@ -1,0 +1,547 @@
+// The two gates every hb command passes in a project (src/session.mjs): gate 1, the project's release against the hb
+// that runs; gate 2, an agent session that has not run hb start on this hb and release. hb changes lists what a release
+// changed for agents, from the install ledger; hb projects lists the projects this hb ran in; doctor states the versions.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { compareHb, compareVersions, hbId, projectsList, releaseChanges, thisHb, touchProject, versionsOf } from '../src/changes.mjs';
+import { unknownWhy } from '../src/identity.mjs';
+import { activate } from '../src/project.mjs';
+import { agentSession, clearSession, markOriented, orientation, readsOnly, releaseGate, workflowStep } from '../src/session.mjs';
+import { hashFile, sha256, walk } from '../src/util.mjs';
+import { fixtures } from './backlog-helpers.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const HB = path.join(ROOT, 'bin/hb.mjs');
+const HOOK = path.join(ROOT, 'components/core/hooks/session-start.mjs');
+const tmp = (name) => fs.mkdtempSync(path.join(TEST_TMP, `hb-orient-${name}-`));
+const gitIn = (cwd) => (...args) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
+
+// A process tree under a fake /proc: each entry [pid, ppid, argv, start time, name] (start time is stat field 22; the
+// name, stat's second field, defaults to the program's base name).
+function fakeProc(chain) {
+  const root = tmp('proc');
+  for (const [pid, ppid, argv, start, name = path.basename(argv[0])] of chain) {
+    fs.mkdirSync(path.join(root, String(pid)));
+    fs.writeFileSync(path.join(root, String(pid), 'cmdline'), `${argv.join('\0')}\0`);
+    fs.writeFileSync(path.join(root, String(pid), 'stat'), `${pid} (${name}) ${['S', String(ppid), ...Array(17).fill('0'), String(start)].join(' ')} 0 0\n`);
+  }
+  return root;
+}
+// WSL 2 with systemd, as measured: a Windows program's `wsl -d <distro> -- bash -l script` runs the script's bash
+// under Relay(<its pid>) (cmdline /init), under SessionLeader (/init), under init-systemd (pid 2), under systemd (pid 1).
+const WSL = [[100, 50, ['/init'], 5, 'Relay(300)'], [50, 2, ['/init'], 4, 'SessionLeader'], [2, 1, ['/init'], 2, 'init-systemd(Ub']];
+// The seams count only under the test runner, which sets NODE_TEST_CONTEXT for every process it starts.
+const seam = (root, extra = {}) => ({ NODE_TEST_CONTEXT: 'child', HB_PROC_ROOT: root, HB_PROC_START: '300', ...extra });
+// An agent (Claude Code) that runs hb through bash: the usual tree of an agent's command.
+const agentTree = () => fakeProc([[300, 200, ['bash', '-c', 'hb x'], 9], [200, 1, ['claude'], 777]]);
+const session = (root, opts = {}) => agentSession({ env: seam(root, opts.env), isTty: () => opts.tty ?? false });
+
+test('the agent is the first program past the shells; a script, a folder or an argument named claude or codex is not', () => {
+  assert.deepEqual(session(agentTree()), { pid: 200, start: '777' });
+  assert.equal(session(fakeProc([[300, 250, ['bash'], 9], [250, 200, ['node', '--test', 'x.test.mjs'], 8], [200, 1, ['claude'], 777]])), null);
+  const npx = fakeProc([[300, 250, ['node', '/usr/lib/node_modules/npm/bin/npx-cli.js', 'hb'], 9], [250, 200, ['bash'], 8], [200, 1, ['codex'], 55]]);
+  assert.deepEqual(session(npx), { pid: 200, start: '55' });
+  assert.deepEqual(session(fakeProc([[300, 200, ['sh'], 9], [200, 1, ['node', '/opt/lib/node_modules/@anthropic-ai/claude-code/cli.js'], 42]])), { pid: 200, start: '42' });
+  // The command text of a shell, a folder named claude and an option value codex: only the program counts.
+  const quoted = fakeProc([[300, 250, ['bash', '-c', "hb task note X 'move reviews to codex now'"], 9], [250, 1, ['node', 'script.mjs'], 8]]);
+  assert.equal(session(quoted), null);
+  assert.equal(session(fakeProc([[300, 250, ['/home/u/claude/bin/tool'], 9], [250, 1, ['claude'], 8]])), null);
+  assert.equal(session(fakeProc([[300, 250, ['node', '/x/bin/hb.mjs', 'run', '--provider', 'codex'], 9], [250, 1, ['codex'], 8]])), null);
+  assert.deepEqual(session(agentTree(), { env: { HB_PROC_START: '404' } }), { unknown: true });
+});
+
+test('an agent behind a relay: the walk passes only shells and ends at the WSL relay or a terminal-less sshd, with no terminal', () => {
+  const relay = fakeProc([[300, 100, ['bash', '-l', 'script.sh'], 9], ...WSL]);
+  assert.deepEqual(session(relay), { pseudo: true });
+  // A command the agent left in the background is adopted by the same relay (its parent is the relay itself).
+  assert.deepEqual(session(relay, { env: { HB_PROC_START: '100' } }), { pseudo: true });
+  // A person at a terminal on the same route is not checked; /init is no relay by its command line, only by its name.
+  assert.equal(session(relay, { tty: true }), null);
+  assert.equal(session(fakeProc([[300, 100, ['bash'], 9], [100, 50, ['/init'], 5, 'init'], [50, 1, ['/init'], 4, 'SessionLeader']])), null);
+  assert.equal(session(fakeProc([[300, 100, ['bash'], 9], [100, 50, ['/init'], 5, 'Relay(300)'], [50, 1, ['/init'], 4, 'init']])), null);
+  assert.deepEqual(session(fakeProc([[300, 120, ['bash'], 9], [120, 1, ['sshd: hb@notty'], 4, 'sshd']])), { pseudo: true });
+  assert.equal(session(fakeProc([[300, 120, ['bash'], 9], [120, 1, ['sshd: hb@pts/0'], 4, 'sshd']])), null);
+  // A script or a test runner: its walk stops at node.
+  assert.equal(session(fakeProc([[300, 250, ['bash'], 9], [250, 100, ['node', 'run.mjs'], 8], ...WSL])), null);
+});
+
+test('no session at the top of the tree or at an unlisted program: a background command, docker exec, a service', () => {
+  // nohup hb ... & whose shell exited: adopted by pid 1 (or 0 under docker exec); or a walk that reaches it.
+  assert.equal(session(fakeProc([[300, 1, ['bash'], 9]])), null);
+  assert.equal(session(fakeProc([[300, 0, ['bash'], 9]])), null);
+  assert.equal(session(fakeProc([[250, 1, ['bash'], 9]]), { env: { HB_PROC_START: '1' } }), null);
+  // On a desktop, a user's systemd adopts orphans (a pid above 1, named systemd): no relay, so no session.
+  assert.equal(session(fakeProc([[300, 1, ['/usr/lib/systemd/systemd', '--user'], 9, 'systemd']])), null);
+});
+
+test('the test seams count only under the test runner', () => {
+  const env = { HB_PROC_ROOT: agentTree(), HB_PROC_START: '300' };
+  assert.deepEqual(agentSession({ env: { ...env, NODE_TEST_CONTEXT: 'child' }, isTty: () => false }), { pid: 200, start: '777' });
+  // Outside it the real tree is walked: this test's parent is node, so no agent.
+  assert.equal(agentSession({ env, isTty: () => false }), null);
+});
+
+test('an unoriented session: a read gets the notice, a write refuses; hb start silences both until hb or the release changes', () => {
+  const env = seam(agentTree(), { HB_HOME: tmp('home') });
+  const s = { pid: 200, start: '777' };
+  const check = (reads, release = 'p-1.0.1', hb = '1.0.0 (aaa)') => orientation({ project: '/p', release, hb, reads, env, session: s });
+  assert.equal(check(true).refuse, undefined);
+  assert.match(check(true).lines[0], /^hb: this agent session does not know this project's harness at p-1\.0\.1 with hb 1\.0\.0 \(aaa\) \(it has not run hb start here\)/);
+  assert.match(check(false).lines[0], /nothing was written\. Run hb start --as <host>:<name> first/);
+  assert.deepEqual(markOriented(s, { project: '/p', hb: '1.0.0 (aaa)', release: 'p-1.0.1', actor: 'claude:coord', env }), { before: null, error: null });
+  assert.deepEqual([check(true).lines, check(false).lines, check(false).refuse], [[], [], undefined]);
+  assert.match(check(false, 'p-1.0.1', '1.1.0 (bbb)').lines[0], /\(hb changed from 1\.0\.0 \(aaa\)\)/);
+  assert.match(check(false, 'p-1.0.2').lines[0], /Run hb start --as claude:coord first/);
+  // No off switch: HB_ORIENTATION means nothing.
+  assert.equal(orientation({ project: '/p', release: 'p-1.0.2', hb: 'x', reads: false, env: { ...env, HB_ORIENTATION: 'off' }, session: s }).refuse, true);
+});
+
+test('an unwritable hb home neither crashes hb start nor leaves writes refused: the notice is said instead', () => {
+  const home = tmp('home-file');
+  fs.writeFileSync(path.join(home, '.dev-harness'), 'a file where the folder should be');
+  const env = seam(agentTree(), { HB_HOME: home });
+  const s = { pid: 200, start: '777' };
+  assert.match(markOriented(s, { project: '/p', hb: 'h', release: 'r', env }).error, /\S/);
+  const write = orientation({ project: '/p', release: 'r', hb: 'h', reads: false, env, session: s });
+  assert.deepEqual([write.state, write.refuse], ['unrecordable', undefined]);
+});
+
+test('marks are kept per project by its git common dir: every worktree shares them', () => {
+  const { project } = fixtures.ready();
+  const wt = path.join(tmp('wt'), 'w');
+  gitIn(project)('worktree', 'add', '-q', '--detach', wt);
+  const env = seam(agentTree(), { HB_HOME: tmp('home') });
+  const s = { pid: 200, start: '777' };
+  markOriented(s, { project, hb: 'h', release: 'r', env });
+  assert.equal(orientation({ project: wt, release: 'r', hb: 'h', reads: false, env, session: s }).state, 'oriented');
+});
+
+test('one session in two worktrees at different releases stays oriented in both; a lost context clears every pair', () => {
+  const { project } = fixtures.ready();
+  const wt = path.join(tmp('wt'), 'w');
+  gitIn(project)('worktree', 'add', '-q', '--detach', wt);
+  const env = seam(agentTree(), { HB_HOME: tmp('home') });
+  const s = { pid: 200, start: '777' };
+  // A subagent shares its parent's session: the coordinator orients on r-2 in the main checkout, the subagent on r-1
+  // in a worktree cut before r-2, and each goes on writing in its own checkout.
+  markOriented(s, { project, hb: 'h', release: 'r-2', actor: 'claude:coord', env });
+  markOriented(s, { project: wt, hb: 'h', release: 'r-1', actor: 'claude:sub', env });
+  const state = (dir, release) => orientation({ project: dir, release, hb: 'h', reads: false, env, session: s }).state;
+  assert.deepEqual([state(project, 'r-2'), state(wt, 'r-1'), state(project, 'r-2')], ['oriented', 'oriented', 'oriented']);
+  assert.equal(state(wt, 'r-3'), 'refused');
+  clearSession(s, env);
+  assert.deepEqual([state(project, 'r-2'), state(wt, 'r-1')], ['refused', 'refused']);
+});
+
+test('a workflow step is exempt only with the value its run sets; the run forms that wait for, check or cancel a run read', () => {
+  const { project, remote } = fixtures.ready();
+  assert.equal(workflowStep(project, { HB_READONLY: remote }), true);
+  assert.equal(workflowStep(project, { HB_READONLY: 'anything' }), false);
+  assert.equal(workflowStep(project, {}), false);
+  assert.deepEqual(orientation({ project, release: 'r', hb: 'h', reads: false, env: { HB_READONLY: remote }, session: { pid: 1, start: '1' } }), { state: 'exempt', lines: [] });
+  assert.equal(orientation({ project, release: 'r', hb: 'h', reads: false, env: { HB_READONLY: '1', HB_HOME: tmp('home') }, session: { pid: 1, start: '1' } }).refuse, true);
+  for (const flag of ['wait', 'check', 'cancel']) assert.equal(readsOnly('run', [], { [flag]: 'run-1' }), true, flag);
+  // A check that confirms a proposal, settles or closes an integration, and resume, adopt and recover write.
+  for (const extra of [{ digest: 'd' }, { reconcile: true }, { close: true }]) assert.equal(readsOnly('run', [], { check: 'run-1', ...extra }), false, Object.keys(extra)[0]);
+  for (const flag of ['resume', 'adopt', 'recover-launch']) assert.equal(readsOnly('run', [], { [flag]: 'run-1' }), false, flag);
+  assert.equal(readsOnly('run', ['harness-task'], {}), false);
+  assert.equal(readsOnly('task', ['new', 'x']), false);
+  assert.equal(readsOnly('pump', []), false);
+});
+
+// The fixture project with a release record and a ledger of the task script, as hb apply leaves them.
+function releasedProject(builder, activatedBy) {
+  const { project, remote } = fixtures.ready();
+  fs.mkdirSync(path.join(project, '.harness/releases/fx-1.0.0'), { recursive: true });
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'fx-1.0.0', ...(builder && { builder }), ...(activatedBy && { activatedBy }) }));
+  const files = Object.fromEntries(walk(path.join(project, '.harness/bin')).map((f) => [`.harness/bin/${f}`, hashFile(path.join(project, '.harness/bin', f))]));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'fx-1.0.0', files, preexisting: {}, reused: {} }));
+  return { project, remote };
+}
+const OLD = { version: '0.0.1', fingerprint: 'a'.repeat(64) };
+// The environment without the hb variables these tests depend on, which a workflow run or a shell may have set.
+const cleanEnv = () => {
+  const env = { ...process.env };
+  for (const name of ['HB_INTEGRATION_BRANCH', 'HB_ACTOR', 'HB_READONLY', 'HB_PASS_OLD_RELEASE', 'HB_PROJECT', 'HB_PROC_ROOT', 'HB_PROC_START']) delete env[name];
+  return env;
+};
+// No agent above the command: gate 2 stays out of these tests.
+const noAgent = () => ({ ...cleanEnv(), ...seam(fakeProc([[300, 250, ['bash'], 9], [250, 1, ['node', 'script.mjs'], 8]])), HB_HOME: tmp('home') });
+const withAgent = () => ({ ...cleanEnv(), ...seam(agentTree()), HB_HOME: tmp('home') });
+const hbIn = (project, env) => (...args) => spawnSync(process.execPath, [HB, ...args, '--project', project], { encoding: 'utf8', env, windowsHide: true, timeout: 60000 });
+const tipOf = (remote) => spawnSync('git', ['rev-parse', 'refs/heads/hb/backlog'], { cwd: remote, encoding: 'utf8', windowsHide: true }).stdout.trim();
+const GATES = /nothing runs until|has not read how the harness works/;
+
+test('a project behind this hb: a ledger command and hb run refuse in three lines, at once, and write nothing; the way out runs', () => {
+  const { project, remote } = releasedProject(OLD);
+  const hb = hbIn(project, noAgent());
+  const before = tipOf(remote);
+  for (const args of [['task', 'new', 'A new task', '--as', 'claude:coord'], ['run', 'harness-task', '--task', 'DH-1', '--as', 'codex:w1']]) {
+    const at = performance.now();
+    const res = hb(...args);
+    const ms = performance.now() - at;
+    assert.equal(res.status, 1, args.join(' '));
+    assert.ok(ms < 3000, `a refusal took ${Math.round(ms)} ms`);
+    const lines = res.stderr.trimEnd().split('\n');
+    assert.equal(lines.length, 3, res.stderr);
+    assert.match(lines[0], /^hb: this project's harness is release fx-1\.0\.0, built by hb 0\.0\.1 \(aaaaaaaaaaaa\); the hb you called is /);
+    assert.match(lines[1], /nothing runs until the project is updated; nothing was written\. The update: hb upgrade --bump patch \(it says itself when a run in progress holds it\)$/);
+    assert.match(lines[2], /^hb: who: hb checks no role for it; by the shipped rules the project's coordinator \(claude:coord\) runs it\. If that is not you, tell them: ".*"\. Then hb start --as /);
+  }
+  assert.equal(tipOf(remote), before, 'the ledger is unchanged');
+  assert.deepEqual(fs.readdirSync(path.join(project, '.harness')).filter((f) => f.startsWith('last-run')), [], 'no run was launched');
+  for (const args of [['changes'], ['help', 'task'], ['--version'], ['projects'], ['task', 'help'], ['start']]) {
+    const res = hb(...args);
+    assert.doesNotMatch(res.stderr, GATES, args.join(' '));
+  }
+  const doctor = hb('doctor');
+  assert.doesNotMatch(doctor.stderr, GATES);
+  assert.match(doctor.stdout, /\n {2}task script: older \(\d+ file\(s\)\)\n/);
+  assert.match(doctor.stdout, /\n {2}hb compares everything a release takes from it \(its code, components\/, profiles\/ and the guide, .*\); hb tells a newer hb from an older one by the version in package\.json and, at the same version, by git ancestry/);
+});
+
+test('the way out of a project behind, with a run in progress: every command until the first write passes', () => {
+  const { project } = releasedProject(OLD);
+  const hb = hbIn(project, withAgent());
+  assert.match(hb('task', 'new', 'Before', '--as', 'claude:coord').stderr, /nothing runs until the project is updated/);
+  const start = hb('start', '--as', 'claude:coord');
+  assert.equal(start.status, 0, start.stderr);
+  assert.match(start.stdout, /this agent session now knows hb .* at fx-1\.0\.0/);
+  // Following, finishing or cancelling the run that holds the update, and the update itself, pass both gates.
+  // (--wait, --resume, --adopt and --recover-launch take the same route: readsOnly and wayOut are checked above.)
+  for (const args of [['run', '--check', 'run-x', '--as', 'claude:coord'], ['run', '--cancel', 'run-x'], ['upgrade', '--bump', 'patch']]) {
+    assert.doesNotMatch(hb(...args).stderr, GATES, args.join(' '));
+  }
+  // The update lands: a new release by this hb. The session is asked to read it, then the write passes.
+  const me = thisHb();
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'fx-2.0.0', builder: me, activatedBy: me }));
+  const ledger = JSON.parse(fs.readFileSync(path.join(project, '.harness/ledger.json'), 'utf8'));
+  fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ ...ledger, release: 'fx-2.0.0' }));
+  assert.match(hb('task', 'new', 'After', '--as', 'claude:coord').stderr, /has not read how the harness works at fx-2\.0\.0 .*\(the active release changed from fx-1\.0\.0\)/);
+  assert.equal(hb('start', '--as', 'claude:coord').status, 0);
+  const write = hb('task', 'new', 'After', '--as', 'claude:coord');
+  assert.equal(write.status, 0, write.stderr);
+});
+
+test('after a rollback by this hb, the older release counts as current: the command that files the failure works', () => {
+  const { project } = releasedProject(OLD, thisHb());
+  const res = hbIn(project, noAgent())('task', 'new', 'The upgrade failed', '--as', 'claude:coord');
+  assert.equal(res.status, 0, res.stderr);
+  assert.doesNotMatch(res.stderr, GATES);
+});
+
+test('a real hb repository at one version: a later commit is newer, an earlier one older', () => {
+  const repo = tmp('hbrepo');
+  const git = gitIn(repo);
+  git('init', '-q', '-b', 'main');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'a');
+  const a = git('rev-parse', 'HEAD');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'b');
+  const b = git('rev-parse', 'HEAD');
+  const at = (revision, fingerprint) => ({ version: '0.8.0', fingerprint, revision });
+  assert.equal(compareHb(at(b, 'y'), at(a, 'x'), repo), 'newer');
+  assert.equal(compareHb(at(a, 'x'), at(b, 'y'), repo), 'older');
+  // Without a commit (an install without git, a dirty build) the same version is undecided, never refused.
+  assert.equal(compareHb(at(null, 'y'), at(a, 'x'), repo), 'unknown');
+  assert.equal(compareVersions('0.10.0', '0.9.9') > 0, true);
+});
+
+test('a workflow step passes with the value its run sets, and only with it', () => {
+  const { project, remote } = releasedProject(OLD);
+  const env = noAgent();
+  const step = hbIn(project, { ...env, HB_READONLY: remote })('task', 'list');
+  assert.equal(step.status, 0, step.stderr);
+  assert.equal(step.stderr, '');
+  assert.match(hbIn(project, { ...env, HB_READONLY: 'anything' })('task', 'list').stderr, /nothing runs until/);
+});
+
+test("HB_PASS_OLD_RELEASE: exactly 1, a person's at a terminal, recorded or refused; never for an agent, a command without a terminal or one that starts a run", () => {
+  const { project } = releasedProject(OLD);
+  const env = noAgent();
+  const refused = (extra, args, why) => { const r = hbIn(project, { ...env, ...extra })(...args); assert.equal(r.status, 1); assert.match(r.stderr, why); };
+  // No agent session is found here, but the command has no terminal either (as an agent behind an unlisted wrapper).
+  refused({ HB_PASS_OLD_RELEASE: '1' }, ['task', 'list'], /^hb: HB_PASS_OLD_RELEASE is a person's override and needs a terminal; this command has none/);
+  assert.equal(fs.existsSync(path.join(project, '.git/hb-overrides.jsonl')), false, 'nothing recorded');
+  refused({ HB_PASS_OLD_RELEASE: '0' }, ['task', 'list'], /HB_PASS_OLD_RELEASE takes exactly 1/);
+  refused({ HB_PASS_OLD_RELEASE: '1' }, ['run', 'harness-task', '--task', 'DH-1', '--as', 'codex:w1'], /cannot be used with a command that starts a run/);
+  refused({ ...withAgent(), HB_PASS_OLD_RELEASE: '1' }, ['task', 'list'], /a person's override; this command comes from an agent session/);
+  // A person at a terminal: passed, printed and recorded in the clone; refused when the record cannot be written.
+  const gate = () => releaseGate({ project, active: { release: 'fx-1.0.0', builder: OLD }, cmd: 'task', args: ['list'], me: thisHb(), env: { HB_PASS_OLD_RELEASE: '1' }, terminal: () => true });
+  const passed = gate();
+  assert.equal(passed.state, 'passed');
+  const file = passed.lines[0].match(/recorded in (\S+hb-overrides\.jsonl):/)[1];
+  assert.deepEqual(fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l).command), ['task list']);
+  fs.rmSync(file);
+  fs.mkdirSync(file);
+  assert.match(gate().lines[0], /used only when it can be recorded/);
+});
+
+test('an unknown builder gives a notice only; an older hb against a newer release refuses with its own message', () => {
+  const unknown = hbIn(releasedProject(null).project, noAgent())('task', 'list');
+  assert.equal(unknown.status, 0, unknown.stderr);
+  assert.match(unknown.stderr, /does not record which hb built it, so hb cannot tell whether it is older than this hb .*; nothing is refused/);
+  const ahead = hbIn(releasedProject({ version: '99.0.0', fingerprint: 'c'.repeat(64) }).project, noAgent())('task', 'list');
+  assert.equal(ahead.status, 1);
+  assert.match(ahead.stderr, /this hb is older than the hb that built the release, .*nothing runs until hb itself is updated; nothing was written\. The update: .*npm install -g /);
+});
+
+// A project whose main worktree integrates on develop, while origin's default branch is main and old; a worktree is
+// cut from the commit of the first release. develop's release is built by `builder`.
+function longLivedBranch(builder) {
+  const { project } = releasedProject(OLD);
+  const git = gitIn(project);
+  git('add', '-f', '.harness/active.json', '.harness/ledger.json');
+  git('commit', '-qm', 'release fx-1.0.0');
+  const old = git('rev-parse', 'HEAD');
+  git('checkout', '-q', '-b', 'develop');
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'fx-2.0.0', builder }));
+  git('commit', '-qam', 'release fx-2.0.0 on develop');
+  const wt = path.join(tmp('wt'), 'w');
+  git('worktree', 'add', '-q', '-b', 'topic', wt, old);
+  return { project, wt };
+}
+
+test("the integration branch is the main worktree's: a worktree behind it is told to merge it when this hb made its release", () => {
+  const { wt } = longLivedBranch(thisHb());
+  const res = hbIn(wt, noAgent())('task', 'list');
+  assert.equal(res.status, 1);
+  const lines = res.stderr.trimEnd().split('\n');
+  assert.equal(lines.length, 3, res.stderr);
+  assert.match(lines[0], /^hb: this checkout is at release fx-1\.0\.0, .*; the project is at release fx-2\.0\.0 on develop$/);
+  assert.match(lines[1], /Bring it up to date: git merge develop \(do not build or activate a release here/);
+  assert.doesNotMatch(res.stderr, /hb upgrade|origin\/main/);
+});
+
+test('when the long-lived branch is behind this hb too, the worktree is told where the upgrade runs, not to merge', () => {
+  const { project, wt } = longLivedBranch({ version: '0.0.2', fingerprint: 'd'.repeat(64) });
+  const behind = hbIn(wt, noAgent())('task', 'list').stderr;
+  assert.match(behind, /The update: hb upgrade --bump patch, in the project's main checkout on develop, not in this worktree/);
+  assert.doesNotMatch(behind, /git merge|origin\/main/);
+  // The main checkout itself is behind as well: the upgrade runs there, with no worktree clause and no merge.
+  const main = hbIn(project, noAgent())('task', 'list').stderr;
+  assert.match(main, /The update: hb upgrade --bump patch \(it says/);
+  assert.doesNotMatch(main, /git merge|not in this worktree/);
+});
+
+test('through the CLI: a write refuses with nothing written, hb start orients the session, the hook of a summarised context clears it', () => {
+  const { project } = releasedProject(thisHb(), thisHb());
+  // The role skill the project has installed is read from the project, not from .harness/releases/.
+  fs.rmSync(path.join(project, '.harness/releases'), { recursive: true, force: true });
+  fs.mkdirSync(path.join(project, '.agents/skills/hb-coordinator'), { recursive: true });
+  fs.writeFileSync(path.join(project, '.agents/skills/hb-coordinator/SKILL.md'), '---\nname: hb-coordinator\n---\n# Coordinating\n\nDuty one of the coordinator.\n');
+  const env = withAgent();
+  const hb = hbIn(project, env);
+  const refused = hb('pump', '--as', 'claude:coord', '--once');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /^hb: this agent session has not read how the harness works at fx-1\.0\.0 .*nothing was written/m);
+  const read = hb('task', 'list');
+  assert.equal(read.status, 0, read.stderr);
+  assert.match(read.stderr, /does not know this project's harness at fx-1\.0\.0/);
+  const start = hb('start', '--as', 'claude:coord');
+  assert.equal(start.status, 0, start.stderr);
+  assert.match(start.stdout, /\n--- hb-coordinator \(\.agents\/skills\/hb-coordinator\/SKILL\.md\)\nDuty one of the coordinator\.\n/);
+  assert.match(start.stdout, /this agent session now knows hb .* at fx-1\.0\.0; after an hb update or a lost context, run hb start --as claude:coord again/);
+  assert.doesNotMatch(hb('task', 'list').stderr, /does not know/);
+  // The plain session-start hook reads no stdin and clears nothing; the compact|clear hook (--forget) clears the mark.
+  const plain = spawnSync(process.execPath, [HOOK], { encoding: 'utf8', env: { ...env, CLAUDE_PROJECT_DIR: tmp('none') }, windowsHide: true, timeout: 10000 });
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.doesNotMatch(hb('task', 'list').stderr, /does not know/);
+  const forget = spawnSync(process.execPath, [HOOK, '--forget'], { encoding: 'utf8', env, windowsHide: true, timeout: 10000 });
+  assert.deepEqual([forget.status, forget.stdout], [0, '']);
+  assert.match(hb('pump', '--as', 'claude:coord', '--once').stderr, /has not read how the harness works at fx-1\.0\.0 .*\(it has not run hb start here\)/);
+});
+
+test('an agent behind the WSL relay is kept per project: one hb start, then its background commands under the relay write too', () => {
+  const { project } = releasedProject(thisHb(), thisHb());
+  const env = { ...cleanEnv(), ...seam(fakeProc([[300, 100, ['bash', '-l', 'script.sh'], 9], ...WSL])), HB_HOME: tmp('home') };
+  const hb = hbIn(project, env);
+  assert.match(hb('task', 'new', 'X', '--as', 'claude:coord').stderr, /has not read how the harness works/);
+  const start = hb('start', '--as', 'claude:coord');
+  assert.match(start.stdout, /a lost context is not seen, so run it again yourself/);
+  assert.equal(hb('task', 'new', 'X', '--as', 'claude:coord').status, 0);
+  // ( hb ... & ) or nohup hb ... &: the shell is gone and the relay adopted the command.
+  const orphan = hbIn(project, { ...env, HB_PROC_START: '100' })('task', 'new', 'Y', '--as', 'claude:coord');
+  assert.equal(orphan.status, 0, orphan.stderr);
+  assert.doesNotMatch(orphan.stderr, GATES);
+});
+
+test('an agent inside WSL: its hb start also marks the relay session, so its background command the relay adopts writes', () => {
+  const { project } = releasedProject(thisHb(), thisHb());
+  // Claude Code started from a WSL terminal: its command's bash, claude, the terminal's shell, then the relay.
+  const tree = fakeProc([[300, 200, ['bash', '-c', 'hb x'], 9], [200, 150, ['claude'], 777], [150, 100, ['-bash'], 7, 'bash'], ...WSL.map(([pid, ppid, argv, start, name]) => [pid, ppid, argv, start, pid === 100 ? 'Relay(150)' : name])]);
+  const env = { ...cleanEnv(), ...seam(tree), HB_HOME: tmp('home') };
+  assert.equal(session(tree).pid, 200);
+  assert.equal(hbIn(project, env)('start', '--as', 'claude:coord').status, 0);
+  // nohup hb deliver ... &: the shell exited and the relay adopted hb.
+  const orphan = hbIn(project, { ...env, HB_PROC_START: '100' })('task', 'new', 'Background', '--as', 'claude:coord');
+  assert.equal(orphan.status, 0, orphan.stderr);
+  assert.doesNotMatch(orphan.stderr, GATES);
+});
+
+test('after a rollback to a release the session marked before, it is asked again: it learnt newer rules since', () => {
+  const { project } = releasedProject(thisHb(), thisHb());
+  const hb = hbIn(project, withAgent());
+  const me = thisHb();
+  const ledger = JSON.parse(fs.readFileSync(path.join(project, '.harness/ledger.json'), 'utf8'));
+  const history = [{ release: 'fx-1.0.0', action: 'activate', at: '2026-01-01T00:00:00.000Z' }];
+  const activateNow = (release) => {
+    history.push({ release, action: 'activate', at: new Date().toISOString() });
+    fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release, builder: me, activatedBy: me, history }));
+    fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ ...ledger, release }));
+  };
+  fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'fx-1.0.0', builder: me, activatedBy: me, history }));
+  assert.equal(hb('start', '--as', 'claude:coord').status, 0);
+  activateNow('fx-2.0.0');
+  assert.equal(hb('start', '--as', 'claude:coord').status, 0);
+  assert.equal(hb('task', 'new', 'On two', '--as', 'claude:coord').status, 0);
+  activateNow('fx-1.0.0');
+  const write = hb('task', 'new', 'Back on one', '--as', 'claude:coord');
+  assert.equal(write.status, 1);
+  assert.match(write.stderr, /\(fx-1\.0\.0 was made active again, by a rollback or an activation, after this session's hb start on it\); nothing was written/);
+  assert.equal(hb('start', '--as', 'claude:coord').status, 0);
+  assert.equal(hb('task', 'new', 'Back on one', '--as', 'claude:coord').status, 0);
+});
+
+test('a background agent command orphaned to the top of the tree after a foreground hb start passes: no session, no question', () => {
+  const { project } = releasedProject(thisHb(), thisHb());
+  const env = withAgent();
+  assert.equal(hbIn(project, env)('start', '--as', 'claude:coord').status, 0);
+  // nohup hb deliver ... &: its shell exited before hb looked, so hb's parent is pid 1 (or a user's systemd).
+  for (const tree of [[[300, 1, ['bash'], 9]], [[300, 1, ['/usr/lib/systemd/systemd', '--user'], 9, 'systemd']]]) {
+    const res = hbIn(project, { ...env, HB_PROC_ROOT: fakeProc(tree) })('task', 'new', 'Background', '--as', 'claude:coord');
+    assert.equal(res.status, 0, res.stderr);
+    assert.doesNotMatch(res.stderr, GATES);
+  }
+});
+
+test('hb start --json marks the session and keeps stdout JSON; a failed start says the session was NOT marked', () => {
+  const { project } = releasedProject(thisHb(), thisHb());
+  const env = withAgent();
+  const hb = hbIn(project, env);
+  const start = hb('start', '--as', 'claude:coord', '--json');
+  assert.equal(start.status, 0, start.stderr);
+  JSON.parse(start.stdout);
+  assert.match(start.stderr, /this agent session now knows hb .* at fx-1\.0\.0/);
+  assert.equal(hb('task', 'new', 'X', '--as', 'claude:coord').status, 0);
+  // A start screen that exits non-zero: the task script fails here, and nothing is marked for a new session.
+  const other = { ...env, HB_PROC_ROOT: fakeProc([[300, 200, ['bash'], 9], [200, 1, ['claude'], 778]]) };
+  fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), "process.stderr.write('offline\\n'); process.exit(3);\n");
+  const failed = hbIn(project, other)('start', '--as', 'claude:coord', '--no-fetch');
+  assert.equal(failed.status, 3);
+  assert.match(failed.stderr, /^hb: this session was NOT marked as knowing release fx-1\.0\.0: the start screen failed \(exit 3, above\); run hb start --as claude:coord again$/m);
+});
+
+test('hb changes reads the install ledger and its history: each surface, the full guide, the rules and the policy text', () => {
+  const project = tmp('changes');
+  const git = gitIn(project);
+  git('init', '-q', '-b', 'main');
+  const install = (release, previous, files) => {
+    for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(project, rel)), { recursive: true }); fs.writeFileSync(path.join(project, rel), text); }
+    for (const rel of walk(project).filter((f) => /^\.(claude|agents)\//.test(f) && !(f in files))) fs.rmSync(path.join(project, rel));
+    fs.mkdirSync(path.join(project, '.harness'), { recursive: true });
+    fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release, files: Object.fromEntries(Object.keys(files).map((rel) => [rel, hashFile(path.join(project, rel))])), preexisting: {}, reused: {} }));
+    fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release, previous }));
+  };
+  const plugin = { '.claude/skills/hb-core/.claude-plugin/plugin.json': '{}', '.claude/skills/hb-delivery/.claude-plugin/plugin.json': '{}' };
+  install('p-1', null, { ...plugin, '.claude/skills/hb-core/policy.md': '# Policy\n\nIntro.\n\n- Guide: read it\n- Gone: old rule\n',
+    '.claude/skills/hb-delivery/skills/hb-po/SKILL.md': 'po v1', '.agents/skills/hb-po/SKILL.md': 'po v1', '.agents/skills/hb-old/SKILL.md': 'old',
+    '.claude/skills/hb-guide/SKILL.md': '- Release: p-1\nguide', '.claude/skills/hb-guide/guide.md': 'full guide v1' });
+  git('add', '-A');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'p-1');
+  install('p-2', 'p-1', { ...plugin, '.claude/skills/hb-core/policy.md': '# Policy\n\nIntro, changed.\n\n- Guide: read it again\n- New: a new rule\n',
+    '.claude/skills/hb-delivery/skills/hb-po/SKILL.md': 'po v1', '.agents/skills/hb-po/SKILL.md': 'po v2', '.agents/skills/hb-new/SKILL.md': 'new',
+    '.claude/skills/hb-guide/SKILL.md': '- Release: p-2\nguide', '.claude/skills/hb-guide/guide.md': 'full guide v2' });
+  const c = releaseChanges(project);
+  assert.equal(c.previousMissing, false);
+  assert.deepEqual([c.rules.changed.map((r) => r.text), c.rules.added.map((r) => r.name), c.rules.removed.map((r) => r.name), c.policyText], [['- Guide: read it again'], ['New'], ['Gone'], '.claude/skills/hb-core/policy.md']);
+  // The Codex copy changed while the Claude copy did not; the guide changed while hb-guide's header alone moved.
+  assert.deepEqual(c.skills.changed.map((s) => s.path), ['.agents/skills/hb-po/SKILL.md', '.claude/skills/hb-guide/SKILL.md']);
+  assert.deepEqual([c.skills.added.map((s) => s.name), c.skills.removed.map((s) => s.name)], [['hb-new'], ['hb-old']]);
+  assert.equal(fs.existsSync(path.join(project, '.harness/releases')), false);
+  const unknown = releaseChanges(project, { since: 'p-0' });
+  assert.equal(unknown.previousMissing, true);
+});
+
+test('hb projects lists every project with behind or current; the list is updated, and an unwritable list fails no command', () => {
+  const home = tmp('home');
+  const me = { version: '2.0.0', fingerprint: 'f'.repeat(64) };
+  const mk = (name) => { const dir = tmp(name); fs.mkdirSync(path.join(dir, '.harness')); fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: `${name}-1` })); return dir; };
+  const [a, b] = [mk('a'), mk('b')];
+  assert.equal(touchProject(a, { env: { HB_HOME: home }, me }), null);
+  assert.equal(touchProject(b, { env: { HB_HOME: home }, me: { version: '1.0.0', fingerprint: 'e'.repeat(64) } }), null);
+  assert.deepEqual(projectsList({ env: { HB_HOME: home }, me }).map((p) => [p.release, p.state]).sort(), [['a-1', 'current'], ['b-1', 'behind']]);
+  touchProject(b, { env: { HB_HOME: home }, me });
+  assert.deepEqual(projectsList({ env: { HB_HOME: home }, me }).map((p) => p.state), ['current', 'current']);
+  const blocked = tmp('blocked');
+  fs.writeFileSync(path.join(blocked, '.dev-harness'), 'a file where the folder should be');
+  assert.match(touchProject(a, { env: { HB_HOME: blocked }, me }), /^cannot record this project in /);
+});
+
+test('doctor states the versions, what holds when they differ, and what the comparison cannot tell', () => {
+  const dir = tmp('versions');
+  fs.mkdirSync(path.join(dir, '.harness'));
+  fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: 'p-1.0.0', builder: { version: '0.0.1', fingerprint: 'a'.repeat(64) } }));
+  const v = versionsOf(dir, { version: '0.8.0', fingerprint: 'b'.repeat(64) });
+  assert.deepEqual([v.release, v.built, v.differs, v.order], ['p-1.0.0', '0.0.1 (aaaaaaaaaaaa)', true, 'newer']);
+  assert.match(v.note, /refuses every command but the way out until the project is updated: its coordinator runs hb upgrade --bump patch/);
+  assert.match(v.limit, /an hb installed without git, or a release built from uncommitted hb files, has no commit/);
+  assert.equal(versionsOf(dir, { version: '0.0.1', fingerprint: 'a'.repeat(64) }).differs, false);
+});
+
+test('the source fingerprint: an hb change only in components/ is an update; a file git ignores is not; unknown says why', () => {
+  // A copy of this hb as a git checkout of its own, whose identity a child process computes.
+  const copy = tmp('hbcopy');
+  for (const p of ['bin', 'src', 'components', 'profiles', 'model-sets', 'package.json', 'docs/guide.md', 'docs/agent-guide.md', 'docs/model-guidance.json']) fs.cpSync(path.join(ROOT, p), path.join(copy, p), { recursive: true });
+  const git = gitIn(copy);
+  const commit = (m) => { git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', m); };
+  git('init', '-q', '-b', 'main');
+  commit('a');
+  const home = tmp('home');
+  const script = `import { builderIdentity } from ${JSON.stringify(pathToFileURL(path.join(copy, 'src/identity.mjs')).href)}; process.stdout.write(JSON.stringify(builderIdentity()))`;
+  const identity = () => JSON.parse(spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', env: { ...cleanEnv(), HB_HOME: home }, windowsHide: true }).stdout);
+  const a = identity();
+  assert.match(a.source, /^git:/);
+  // An editor's swap file, which git does not track (and no .gitignore names), changes the code fingerprint but not
+  // the source: the same hb.
+  fs.writeFileSync(path.join(copy, 'src/.identity.mjs.swp'), 'swap');
+  fs.writeFileSync(path.join(copy, 'components/policy/.policy.md.swp'), 'swap');
+  const swap = identity();
+  assert.notEqual(swap.fingerprint, a.fingerprint);
+  assert.equal(compareHb(swap, a, copy), 'same');
+  fs.rmSync(path.join(copy, 'src/.identity.mjs.swp'));
+  fs.rmSync(path.join(copy, 'components/policy/.policy.md.swp'));
+  // Only a policy rule changes, the code does not: uncommitted it is not the same hb, committed it is newer.
+  fs.appendFileSync(path.join(copy, 'components/policy/policy.md'), '\n- Re-read: an agent re-reads the rules after an update.\n');
+  const dirty = identity();
+  assert.deepEqual([dirty.fingerprint, dirty.revision], [a.fingerprint, a.revision]);
+  assert.match(dirty.source, /^files:/);
+  assert.equal(compareHb(dirty, a, copy), 'unknown');
+  assert.notEqual(hbId(dirty), hbId(a), 'a session oriented on the old hb is asked again');
+  assert.match(unknownWhy(dirty, a, copy), /this hb ran from files git has not committed \(or without git\), so there is no commit to compare/);
+  commit('b');
+  const b = identity();
+  assert.equal(b.fingerprint, a.fingerprint);
+  assert.deepEqual([compareHb(b, a, copy), compareHb(a, b, copy)], ['newer', 'older']);
+  // The other reasons for unknown: a commit this repository lacks, and commits on unrelated branches.
+  const at = (revision, source) => ({ version: a.version, revision, source });
+  assert.match(unknownWhy(at(b.revision, 'git:1'), at('f'.repeat(40), 'git:2'), copy), /does not have commit ffffffffffff that built the release \(a shallow clone, or a commit made in another clone\)/);
+  git('checkout', '-q', '--orphan', 'other');
+  commit('c');
+  const c = git('rev-parse', 'HEAD');
+  assert.equal(compareHb(at(c, 'git:3'), at(a.revision, 'git:1'), copy), 'unknown');
+  assert.match(unknownWhy(at(c, 'git:3'), at(a.revision, 'git:1'), copy), /neither of which contains the other here \(different branches/);
+});
+
+test('an hb older than the hb that built a release cannot make it active: refused with nothing written, and how to update hb', () => {
+  const project = tmp('activate');
+  const dir = path.join(project, '.harness/releases/x-2.0.0');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify({ id: 'x-2.0.0', content: sha256(''), builder: { version: '99.0.0', fingerprint: 'c'.repeat(64) } }));
+  assert.throws(() => activate(project, 'x-2.0.0'), /^Error: release x-2\.0\.0 was built by hb 99\.0\.0 \(cccccccccccc\), which is newer than this hb .*; nothing was written\. Update hb itself first \(.*; hb --version checks it\), then run this again$/);
+  assert.equal(fs.existsSync(path.join(project, '.harness/active.json')), false);
+});

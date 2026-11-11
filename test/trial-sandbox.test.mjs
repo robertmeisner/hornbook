@@ -28,8 +28,10 @@ async function externalCandidate(inputs, { checks } = {}) {
   execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', path.resolve('.'), source], { stdio: 'pipe', windowsHide: true });
   execFileSync('git', ['sparse-checkout', 'set', 'src', 'bin', 'profiles', 'docs', 'components/backlog'], { cwd: source, stdio: 'pipe', windowsHide: true });
   execFileSync('git', ['checkout', '--quiet'], { cwd: source, stdio: 'pipe', windowsHide: true });
-  // A dirty builder has no revision in its identity; reproduce the running source in the clone.
+  // A dirty builder has no revision in its identity; reproduce the running source in the clone: its identity covers
+  // bin as well as src, so an uncommitted change to either is copied.
   await fs.cp(path.resolve('src'), path.join(source, 'src'), { recursive: true });
+  await fs.cp(path.resolve('bin'), path.join(source, 'bin'), { recursive: true });
   await offlineProject(source, { checks });
   await fs.rm(path.join(source, 'workflow-models.yaml'), { force: true });
   const script = "import { buildRelease } from './src/build.mjs'; await buildRelease(process.cwd())";

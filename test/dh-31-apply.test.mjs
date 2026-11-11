@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { applyNext, applyProject, printApply } from '../src/apply.mjs';
+import { builderIdentity } from '../src/build.mjs';
 import { doctor, doctorProbe } from '../src/doctor.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { toolPath } from '../src/tools.mjs';
@@ -62,6 +63,8 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   } }), /later provider failed/);
   assert.deepEqual(readJson(path.join(project, '.harness/providers.json')).registered, ['codex']);
   const first = await applyProject(project, options);
+  // The activation records the hb that made it, so a rollback by this hb is not refused as behind (src/session.mjs).
+  assert.equal(readJson(path.join(project, '.harness/active.json')).activatedBy.fingerprint, builderIdentity().fingerprint);
   assert.deepEqual(readJson(path.join(project, '.harness/providers.json')).registered, ['codex', 'claude']);
   assert.equal(fs.readFileSync(path.join(project, '.agents/skills/sample/SKILL.md'), 'utf8'), skill);
   assert.deepEqual(readJson(path.join(project, '.harness/ledger.json')).reused, {});

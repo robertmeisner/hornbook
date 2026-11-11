@@ -8,6 +8,8 @@ import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTo
 import { deliver } from '../src/deliver.mjs';
 import { listRuns, pump } from '../src/pump.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE, NO_HARNESS_TEXT, OLDER_RELEASE, POINTER_LINES, recentRuns, recentText } from '../src/brief.mjs';
+import { changesText, hbId, projectsList, projectsText, releaseChanges, thisHb, touchProject } from '../src/changes.mjs';
+import { activatedAt, agentSession, lastMark, markOriented, orientation, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneSplit, laneStatus } from '../src/lane.mjs';
@@ -117,8 +119,37 @@ const USAGE = `hb <command> [--project dir] [--help]
   start [--as host:name] [--json] [--no-fetch]
     one screen that starts work: the project's goal, your roles and your next command; read only
   help [<command> | task <command>]     one command's usage and an example
-  doctor --pointer                     print only the lines that point an AGENTS.md at hb, to append to it
+  changes [--since <release>] [--json]  the policy rules and skills the active release changed for agents
+  projects [--json]                     the projects this hb has run in: active release, last hb used, behind or current
+  doctor --pointer                    print only the lines that point an AGENTS.md at hb, to append to it
   version, --version`;
+
+// Every command in a project passes two gates (src/session.mjs). Gate 1: a project whose release an older or newer hb
+// built refuses every command but the way out, with nothing written. Gate 2: an agent session that has not run
+// hb start on this hb and release gets the notice on a reading command and a refusal on a writing one. It also records
+// the project in the hb home's list of projects (hb projects).
+function orientationGate(projectDir, name, rest, flags) {
+  let active;
+  try { active = readActive(projectDir); } catch { return; }
+  if (!active?.release) return;
+  const me = thisHb();
+  const listError = touchProject(projectDir, { me });
+  if (listError) console.error(`hb: ${listError}; the command goes on`);
+  const session = agentSession();
+  const gate = releaseGate({
+    project: projectDir, active, cmd: name, args: rest, opts: flags, me, as: flags.as,
+    origin: () => hbOrigin(projectDir),
+    agent: () => !!session && !session.unknown,
+  });
+  for (const line of gate.lines) console.error(line);
+  if (gate.refuse) process.exit(1);
+  // The way out of gate 1 passes gate 2 too (there the hb run forms that wait for, check or cancel a run count as reads),
+  // or an agent could neither update the project nor orient.
+  if (name !== 'run' && wayOut(name, rest, flags)) return;
+  const check = orientation({ project: projectDir, release: active.release, activated: activatedAt(active), hb: hbId(me), reads: readsOnly(name, rest, flags), session });
+  for (const line of check.lines) console.error(line);
+  if (check.refuse) process.exit(1);
+}
 
 // hb task forwards to the project's pinned script, after checking it against the installed release.
 const taskAt = process.argv.indexOf('task');
@@ -132,6 +163,9 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
     if (noHarnessProject(projectDir)) { console.error(NO_HARNESS_LINE); process.exit(1); }
     console.error('hb: this project has no backlog component; add it to harness.json and activate'); process.exit(1);
   }
+  // The gates first: a project behind this hb is told so before any other check of its files.
+  const asAt = process.argv.indexOf('--as');
+  orientationGate(projectDir, 'task', process.argv.slice(taskAt + 1), { help: process.argv.includes('--help'), as: asAt > 0 ? process.argv[asAt + 1] : undefined });
   const drift = verify(projectDir).filter((p) => /\.harness\/(bin|rules)\//.test(p));
   if (drift.length) { console.error(`hb: the task script differs from the active release:\n  ${drift.join('\n  ')}`); process.exit(1); }
   // HB_PROJECT pins the script to the project whose release was just verified.
@@ -182,6 +216,8 @@ const HELP = {
   ui: 'hb ui [--port n]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>] [--as host:name]',
   version: 'hb version',
+  changes: 'hb changes [--since <release>] [--json]',
+  projects: 'hb projects [--json]',
   start: 'hb start [--as host:name] [--json] [--no-fetch]',
   help: 'hb help [<command> | task <command>]',
   task: 'hb task <command> [args] --as host:name; hb task help lists every backlog command',
@@ -217,6 +253,8 @@ const EXAMPLE = {
   ui: 'hb ui --port 3090',
   brief: 'hb brief --as claude:coordinator',
   version: 'hb --version',
+  changes: 'hb changes --since hornbook-0.12.110',
+  projects: 'hb projects',
   start: 'hb start --as claude:coordinator',
   help: 'hb help deliver',
   task: 'hb task status APP-3 (hb help task claim shows one backlog command)',
@@ -272,6 +310,50 @@ function readMessageFile() {
 const show = (o) => console.log(JSON.stringify(o, null, 2));
 const toStderr = (line) => console.error(line);
 const unreadOk = opts['ignore-unreadable-runs'] === true;
+
+// hb start --as <actor>: the role card (the essential rules of every role the actor holds, from the role skills the
+// project has installed), what changed since this agent session last ran hb start here, and the mark that this session
+// now knows this hb and release. Printing it puts the rules into the agent's context; the skills hold the depth.
+// write: stdout, or stderr under --json, where stdout holds the start screen's JSON.
+function roleCard(script, write) {
+  const active = readActive(project);
+  const start = spawnSync(process.execPath, [script, 'start', '--as', opts.as, '--no-fetch', '--json'], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, windowsHide: true });
+  let required = ['hb-guide'];
+  try { required = JSON.parse(start.stdout).required ?? required; } catch { /* the screen above names them */ }
+  const lines = ['role card: the rules of your roles in this release (read them; the skills named hold the detail)'];
+  for (const skill of required.filter((s) => s !== 'hb-guide')) {
+    // The copies the project really has, on either surface; .harness/releases/ is absent in worktrees and fresh clones.
+    const rel = [`.claude/skills/hb-delivery/skills/${skill}/SKILL.md`, `.agents/skills/${skill}/SKILL.md`, `.claude/skills/${skill}/SKILL.md`].find((r) => exists(path.join(project, r)));
+    if (!rel) { lines.push(`--- ${skill}: this project's release ${active.release} does not have it yet; the coordinator gets it with hb upgrade --bump patch`); continue; }
+    const body = fs.readFileSync(path.join(project, rel), 'utf8').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').split('\n## Where the detail lives')[0];
+    lines.push(`--- ${skill} (${rel})`, ...body.split('\n').filter((l) => l.trim() && !l.startsWith('# ')).slice(0, 25));
+  }
+  const me = hbId(thisHb());
+  const session = agentSession();
+  if (session && !session.unknown) {
+    const before = lastMark(readSession(session, project), project);
+    if (before && before.release !== active.release) {
+      try { lines.push(`what changed since ${before.release}, which this session knew:`, ...changesText(releaseChanges(project, { since: before.release })).split('\n').slice(0, 30)); }
+      catch (e) { lines.push(`what changed since ${before.release} cannot be listed (${e.message.split('\n')[0]}); run hb changes`); }
+    }
+    const marked = markOriented(session, { project, hb: me, release: active.release, actor: opts.as });
+    // An agent inside WSL leaves a command in the background (nohup hb ... &); its shell exits and the relay adopts it,
+    // so that command finds the project's relay session, not this one: mark that too (relay callers share it).
+    if (!session.pseudo) markOriented({ pseudo: true }, { project, hb: me, release: active.release, actor: opts.as });
+    lines.push(marked.error
+      ? `hb cannot record that this agent session knows hb ${me} at ${active.release} (${marked.error}); commands that write print the notice instead of refusing`
+      : `this agent session now knows hb ${me} at ${active.release}; after an hb update or a lost context, run hb start --as ${opts.as} again${session.pseudo ? ' (an agent reaching hb through a relay is kept per project: a lost context is not seen, so run it again yourself)' : ''}`);
+  } else lines.push('no agent session found for this command, so nothing was marked (hb asks hb start only of a session it finds; an agent runs it from its own session)');
+  write(lines.join('\n'));
+}
+
+// After an activation: what the release changed for agents (hb changes prints it again).
+function afterActivation(write) {
+  try { for (const line of changesText(releaseChanges(project)).split('\n')) write(line); }
+  catch (e) { write(`hb: what this release changed cannot be listed (${e.message.split('\n')[0]}); run hb changes`); }
+}
+
+if (cmd && !opts.version && !noHarnessProject(project)) orientationGate(project, cmd, args, opts);
 
 // The written parts must be the parsed ones, so a rolled-over date (Feb 30) is refused.
 const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/;
@@ -399,6 +481,7 @@ const commands = {
     const result = await applyProject(project, { force: opts.force, actor: opts.as, ignoreUnreadableRuns: unreadOk });
     const write = opts.json ? toStderr : (line) => console.log(line);
     if (opts.json) { show(result); printNextSteps(result.nextSteps, result.nextStepsNote, toStderr); } else printApply(result);
+    if (!result.noop) afterActivation(write);
     for (const line of applyNext(result)) write(line);
   },
   async build() {
@@ -412,6 +495,7 @@ const commands = {
     if (opts.json) show(r);
     else console.log(formatUpgrade(r));
     if (r.activated === false && r.failed?.length) process.exitCode = 1;
+    else if (r.activated) afterActivation(opts.json ? toStderr : (line) => console.log(line));
   },
   async update() {
     show(await updateReport(project, { only: args }));
@@ -431,9 +515,10 @@ const commands = {
     show(r);
     if (!r.ok) process.exitCode = 1;
   },
-  install: () => show(install(project, path.resolve(args[0]), { activateNow: !opts['no-activate'], force: opts.force, ignoreUnreadableRuns: unreadOk })),
-  activate: () => show(activate(project, args[0], { force: opts.force, ignoreUnreadableRuns: unreadOk })),
-  rollback: () => show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })),
+  // Each activation says, on stderr after its JSON, what the release changed for agents.
+  install: () => { show(install(project, path.resolve(args[0]), { activateNow: !opts['no-activate'], force: opts.force, ignoreUnreadableRuns: unreadOk })); if (!opts['no-activate']) afterActivation(toStderr); },
+  activate: () => { show(activate(project, args[0], { force: opts.force, ignoreUnreadableRuns: unreadOk })); afterActivation(toStderr); },
+  rollback: () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); afterActivation(toStderr); },
   uninstall: () => show(uninstall(project)),
   async doctor() {
     // Read only: the lines to append to AGENTS.md, and nothing else, so they can be redirected into the file.
@@ -479,6 +564,16 @@ const commands = {
     const tools = await installTools(project);
     show({ tools, ...syncLocal(project), backlog: adoptBacklog(project) });
     toStderr('next: hb doctor');
+  },
+  // What the active release changed for agents against the release before it (or --since).
+  changes() {
+    const c = releaseChanges(project, { since: opts.since });
+    if (opts.json) show(c); else console.log(changesText(c));
+  },
+  // Every project this hb has run in, its active release and whether the hb it last used is this one.
+  projects() {
+    const rows = projectsList();
+    if (opts.json) show({ projects: rows }); else console.log(projectsText(rows));
   },
   component() {
     const [sub, id, ...rest] = args;
@@ -723,6 +818,9 @@ const commands = {
     if (!opts.json && res.status === 0 && !fs.readFileSync(script, 'utf8').includes('missingSkills')) console.log(OLDER_RELEASE);
     process.stderr.write(res.stderr ?? '');
     process.exitCode = res.status ?? 1;
+    if (!opts.as) return;
+    if (res.status === 0) roleCard(script, opts.json ? toStderr : (text) => console.log(text));
+    else toStderr(`hb: this session was NOT marked as knowing release ${readActive(project).release}: the start screen failed (exit ${res.status ?? 'none'}, above)${opts['no-fetch'] ? '' : '; offline, add --no-fetch'}; run hb start --as ${opts.as} again`);
   },
   version: () => show({ builder: builderIdentity(), activeHarness: readActive(project).release }),
 };

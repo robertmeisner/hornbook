@@ -10,16 +10,10 @@ import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
 
-export const builderRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
+import { builderIdentity, builderRoot } from './identity.mjs';
+export { builderIdentity, builderRoot };
 export const builderVersion = () => readJson(path.join(builderRoot, 'package.json')).version;
-
-export function builderIdentity() {
-  const files = walk(builderRoot).filter((f) => /^(bin|src)\/|^package\.json$/.test(f));
-  const hostFiles = walk(builderRoot).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
-  const head = git(builderRoot, 'rev-parse', 'HEAD');
-  const clean = head.ok && git(builderRoot, 'status', '--porcelain', '--', 'bin', 'src', 'package.json', 'components/backlog/lib').stdout.trim() === '';
-  return { version: builderVersion(), fingerprint: treeHash(builderRoot, files), hostFingerprint: treeHash(builderRoot, hostFiles), revision: clean ? head.stdout.trim() : null };
-}
 
 // `hb --version`'s one line: the revision is unknown when builderIdentity has none (dirty identity files or no HEAD).
 export const versionLine = (identity) => `hb ${identity.version} revision ${identity.revision ?? 'unknown'}`;

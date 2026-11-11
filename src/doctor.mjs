@@ -5,6 +5,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { archonProjects, todaySpend } from './archon.mjs';
 import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
+import { partsOf, versionsOf } from './changes.mjs';
+
+// What is shared and what the project pins, said where the versions are shown.
+export const SPLIT = 'hb itself (bin/hb.mjs and src/: init, apply, doctor, run, brief, start, help) is one program, shared on the machine or kept per project; the parts below (skills, workflows, policy, hooks, the task script that runs every hb task command, the lock) were installed into this project by its active release and are pinned by it, so a newer hb can meet an older release. While they are older than this hb, hb refuses every command but apply, upgrade, install, activate, rollback, build, sync, doctor, changes, help, start, --version, projects and the hb run forms that wait for, check, resume or cancel a run:';
 import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
 import { builderIdentity, builderRoot } from './build.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
@@ -507,7 +511,12 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   report.preexisting = Object.keys(readJson(path.join(project, '.harness/ledger.json'), {}).preexisting ?? {});
   // Where the running hb comes from, and whether it is the kind the project chose.
   report.hb = hbOrigin(project);
-  if (report.hb.warning) report.warnings.push(report.hb.warning);  report.claimReleases = claimReleases(project, report.backlog, active.release);
+  if (report.hb.warning) report.warnings.push(report.hb.warning);
+  // This hb, the hb that built the active release, and the release, with what holds when they differ.
+  try { report.versions = versionsOf(project); } catch { report.versions = null; }
+  // Each part the release installed into the project, current or older than this hb, so "up to date" is not a guess.
+  try { report.parts = partsOf(project, { drift: report.drift ?? [] }); } catch { report.parts = []; }
+  report.claimReleases = claimReleases(project, report.backlog, active.release);
   const steps = nextSteps(project, { probe, env });
   const manualFile = active.release && path.join(releasePath(project, active.release), 'release.json');
   const manualRelease = manualFile && exists(manualFile) ? readJson(manualFile) : null;
@@ -654,6 +663,12 @@ export function printDoctor(r) {
     console.log('Manual steps:');
     for (const step of r.manual) console.log(`  ${step}`);
   }
+  if (r.versions) {
+    console.log(`versions: this hb ${r.versions.hb}; the active release ${r.versions.release} was built by hb ${r.versions.built}${r.versions.activatedBy ? ` and activated by hb ${r.versions.activatedBy}` : ''}${r.versions.differs ? `; they differ: ${r.versions.note}` : '; the same'}`);
+    console.log(`  ${r.versions.limit}`);
+    console.log(`  ${SPLIT}`);
+    for (const p of r.parts ?? []) console.log(`  ${p.part}: ${p.state} (${p.files} file(s))`);
+  }
   for (const line of doctorNext(r)) console.log(`next: ${line}`);
 }
 
@@ -685,6 +700,9 @@ export function doctorNext(r) {
     else if (w.startsWith('harness.json changed since')) out.push('hb build --bump patch, then hb apply');
     else if (w.startsWith('this project keeps its own hb')) out.push('npx hb doctor');
   }
+  if (r.versions?.order === 'newer') out.push("hb upgrade --bump patch (the project's coordinator, in its main checkout), then hb changes and hb start --as <host>:<name>");
+  else if (r.versions?.order === 'older') out.push('update hb itself to the hb that built this release (any hb command here prints how), then hb doctor again');
+  else if (r.versions?.differs) out.push('hb changes, then hb start --as <host>:<name>');
   // One command per kind of drift, each one that works for that kind (hb apply --force replaces edited or missing
   // harness files; it never takes over a file the harness does not own).
   const drifted = (kind) => (r.drift ?? []).filter((d) => d.startsWith(`${kind}: `)).map((d) => d.slice(kind.length + 2));

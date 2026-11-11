@@ -13,7 +13,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { COMMAND_LINE_LIMIT, RUN_MESSAGE_LIMIT, buildBatch, checkRunMessage, messagePointer, preflightRun, prepareMessage, prepareRecovery, prepareRun, recordedFullMessage, recoverSourceIntent, removeMessageFile, restoreMessageFile, runMessageRoute, runWorkflow, verifyRun } from '../src/archon.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { runMessage as taskRunMessage } from '../components/backlog/lib/format.mjs';
-import { buildRelease } from '../src/build.mjs';
+import { buildRelease, builderIdentity } from '../src/build.mjs';
 import { install } from '../src/project.mjs';
 import { skillsComponent, FIXTURE_SKILLS } from './skill-fixtures.mjs';
 
@@ -157,7 +157,8 @@ function project(name, { workflow = [], task = false } = {}) {
   sh(dir, 'config', 'user.email', 't@t');
   sh(dir, 'config', 'user.name', 't');
   fs.mkdirSync(path.join(dir, '.harness/releases/test'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: 'test' }));
+  // Built by this hb, as hb apply records it, so hb's release check stays silent.
+  fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: 'test', builder: builderIdentity() }));
   fs.writeFileSync(path.join(dir, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));
   fs.writeFileSync(path.join(dir, '.harness/releases/test/release.json'), JSON.stringify({
     id: 'test', improvement: { retrospective: 'off' },
@@ -659,7 +660,7 @@ test('#8 the provenance gate keeps the short pointer in provenance.task and stil
   fs.copyFileSync(path.join(built.dir, 'archon/harness/harness-task/harness-task.yaml'), path.join(p, '.archon/workflows/harness/harness-task/harness-task.yaml'));
   const identity = path.join(p, '.archon/workflows/harness/.shared/identity.json');
   fs.writeFileSync(identity, JSON.stringify({ release: 'rel-test', lockFingerprint: 'lf-test', provider: 'codex', model: 'm', effort: 'low' }));
-  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'rel-test', lockFingerprint: 'lf-test' }));
+  fs.writeFileSync(path.join(p, '.harness/active.json'), JSON.stringify({ release: 'rel-test', lockFingerprint: 'lf-test', builder: builderIdentity() }));
   sh(p, 'add', '-A');
   sh(p, 'commit', '-qm', 'provenance fixture');
   const full = `Backlog task DH-59 (version ${VERSION.slice(0, 12)}): Test task

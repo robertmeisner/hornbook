@@ -2,6 +2,7 @@
 // hb task: backlog management on the hb/backlog ledger branch. Zero dependencies; shipped inside the pinned release.
 // Run it as a program, or call runSync() or run() to run one command in the calling process.
 import { documents } from './lib/documents.mjs';
+import { fastLaneSettings, fastLaneDiff } from './lib/fast-lane.mjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -54,7 +55,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
     const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help'].includes(key)) { opts[key] = true; continue; }
+    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full'].includes(key)) { opts[key] = true; continue; }
     const value = argv[++i];
     if (value === undefined) throw new Error(`${a} needs a value`);
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
@@ -822,7 +823,7 @@ const RECORD_EXAMPLES = {
   'dependency-override': { dependency: 'DH-1', reason: 'why the override is needed' },
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff'];
 
 const commands = {
   docs(opts) {
@@ -1263,6 +1264,63 @@ const commands = {
     print(opts, { id, run, receipt, ledger: res.commit, unchanged: !!res.unchanged }, existing ? `run ${run} was already recorded in ${existing}` : `recorded ${receipt}`);
   },
 
+  'fast-lane'(opts) {
+    const id = opts._[0];
+    const actor = makeActor(opts, call.env);
+    let selectedStage;
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      const settings = fastLaneSettings(model.hb);
+      if (!settings.enabled && !opts.full) throw refuse(settings.reason);
+      const valid = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
+      if (![t.meta.coordinator, t.meta.po].includes(actor.id) && !delegated(valid, 'coordinator', actor, t) && !delegated(valid, 'po', actor, t)) throw refuse('only the coordinator or PO may select the fast lane');
+      const status = model.derived(id);
+      selectedStage = status.stage;
+      if (status.condition === 'PAUSED') throw refuse(`${id} is paused`);
+      if (status.claim?.actor.id === actor.id) throw refuse('the implementer cannot select the fast lane');
+      if (STAGE[status.stage] >= STAGE.ACCEPTANCE) throw refuse('owner acceptance authority must decide work at ACCEPTANCE or later');
+      if (!opts.full && (status.claim || status.released)) throw refuse('select the fast lane before the task is claimed or implemented');
+      if (opts.full) return { message: `Select full route for ${id}`, changes: [newReceipt('fast-lane', id, { taskVersion: t.version, attestation: 'full' }, actor, 'coordinator')] };
+      if (opts.attest !== 'observable') throw refuse('use --attest observable after inspecting every criterion');
+      const criteria = t.sections.acceptance;
+      if (!t.sections.description.trim() || !t.sections.scope.trim()) throw refuse('description and scope are required');
+      if (criteria.length < 1 || criteria.length > 3 || criteria.some((c) => !c.text.trim())) throw refuse('one to three nonempty acceptance criteria are required');
+      const block = t.body.match(/<!-- AC:BEGIN -->([\s\S]*?)<!-- AC:END -->/)?.[1] ?? '';
+      const lines = block.split('\n').filter((line) => /^- \[([ xX])\]/.test(line));
+      if (lines.length !== criteria.length || lines.some((line, i) => !new RegExp(`^- \\[([ xX])\\] #${i + 1} \\S`).test(line))) throw refuse('acceptance criteria must be numbered consecutively');
+      return { message: `Select fast lane for ${id}`, changes: [newReceipt('fast-lane', id, { taskVersion: t.version, attestation: opts.attest }, actor, 'coordinator')] };
+    });
+    print(opts, { id, ledger: res.commit }, opts.full ? `Full route selected for ${id}; run hb run harness-groom --task ${id}, then hb deliver ${id} --as <coordinator>.` : STAGE[selectedStage] >= STAGE.IMPLEMENTING ? `Fast lane selected for ${id}; continue with hb deliver ${id} --as <coordinator>.` : `Fast lane selected for ${id}; after inspecting the task, the PO can run hb task ready ${id} --channel "<approval>" --as <po>.`);
+  },
+
+  'fast-lane-diff'(opts) {
+    const id = opts._[0];
+    const inspect = (model) => {
+      const t = task(model, id);
+      const valid = countedReceipts(model, id).valid;
+      const selection = valid.filter((r) => r.type === 'fast-lane' && r.taskVersion === t.version).at(-1);
+      if (!selection || selection.attestation !== 'observable') throw refuse('no authorized fast lane selection for this task version');
+      const d = model.derived(id);
+      if (d.stage !== 'VERIFY' || !d.reviewedHead || d.reviewedHead !== d.inputs.taskBranch) throw refuse('the current task head needs independent review before diff attestation');
+      const result = fastLaneDiff(call.project, d.batchBaseline, d.reviewedHead, fastLaneSettings(model.hb));
+      if (result.reason) throw refuse(`${result.reason}; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} for the full route`);
+      return { t, valid, selection, d, result };
+    };
+    if (opts.attest === undefined && opts.digest === undefined) {
+      const { d, result } = inspect(load(opts));
+      return print(opts, { ...result, base: d.batchBaseline, head: d.reviewedHead }, (x) => `Inspect git diff ${x.base} ${x.head}; digest ${x.digest}. Attest only if every change is UI, documentation or tests and none affects schema, authentication, contracts or safety. After inspection, use hb task fast-lane-diff ${id} --attest eligible --digest ${x.digest} --as <coordinator-or-po>`);
+    }
+    const actor = makeActor(opts, call.env);
+    const res = write(opts, actor, (model) => {
+      const { t, valid, selection, d, result } = inspect(model);
+      const roles = [...(model.receipts.get('*') ?? []), ...valid];
+      if (![t.meta.coordinator, t.meta.po].includes(actor.id) && !delegated(roles, 'coordinator', actor, t) && !delegated(roles, 'po', actor, t)) throw refuse('only the coordinator or PO may attest the diff');
+      if (opts.attest !== 'eligible' || opts.digest !== result.digest) throw refuse('attestation must be eligible and match the inspected diff digest');
+      return { message: `Attest fast lane diff for ${id}`, changes: [newReceipt('fast-lane-diff', id, { taskVersion: t.version, selection: selection.file, base: d.batchBaseline, head: d.reviewedHead, digest: result.digest, attestation: 'eligible' }, actor, 'coordinator')] };
+    });
+    print(opts, { id, ledger: res.commit }, `Diff attested for ${id}; continue with hb deliver ${id} --as <coordinator>.`);
+  },
+
   ready(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
@@ -1357,6 +1415,12 @@ const commands = {
       if (key === 'integration') {
         if (model.hb.integration === value) return null;
         return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, integration: value }, null, 2)}\n`]] };
+      }
+      if (key === 'fastLane') {
+        const settings = fastLaneSettings({ fastLane: value });
+        if (!settings.enabled && settings.reason !== 'fast lane is disabled') throw new Error(settings.reason);
+        if (JSON.stringify(model.hb.fastLane) === JSON.stringify(value)) return null;
+        return { message: `Set ${key}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, fastLane: value }, null, 2)}\n`]] };
       }
       const current = model.hb.parallel && typeof model.hb.parallel === 'object' && !Array.isArray(model.hb.parallel) ? model.hb.parallel : {};
       const next = { ...model.hb, parallel: { ...current, [sub]: value } };
@@ -1845,7 +1909,7 @@ function control(opts, type, fields, receiptTask) {
   print(opts, { id, type }, `recorded ${type} for ${id}`);
 }
 
-const SETTINGS = ['parallel.max', 'parallel.exclusive', 'integration'];
+const SETTINGS = ['parallel.max', 'parallel.exclusive', 'integration', 'fastLane'];
 
 // One stderr note per other task a successful claim shares exact files with.
 function sharedNotes(id, shared) {
@@ -1985,7 +2049,11 @@ const HELP = `usage: task.mjs <command> [args]
   ready <id> --channel "<PO words>" [--decline]
   claim <id> | next | heartbeat <id> | release <id> --reason R
   next --parallel <n>                  propose up to n tasks to run at once (read only, needs no actor)
-  set parallel.max|parallel.exclusive|integration <value>
+  fast-lane <id> --attest observable | --full
+                                       coordinator or PO selects the lane after inspecting criteria, or returns to the full route
+  fast-lane-diff <id> [--attest eligible --digest SHA256]
+                                       inspect the reviewed diff, then attest its eligible contents and exact digest
+  set parallel.max|parallel.exclusive|integration|fastLane <value>
                                        backlog-wide settings including integration in the ledger's hb.json (a person only)
   accept <id> --channel C [--expect-version V --expect-verify FILE [--expect-integrated SHA]]
                                        accept; the bound form refuses if the task, verify or integrated result moved

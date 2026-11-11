@@ -106,7 +106,7 @@ test('built harness-groom and harness-task pass each gate call its round number,
   const read = (w) => fs.readFileSync(path.join(built.dir, `archon/harness/${w}/${w}.yaml`), 'utf8');
   const groom = read('harness-groom');
   const task = read('harness-task');
-  const node = (yaml, id) => yaml.match(new RegExp(`^  - id: ${id}\\n[^]*?(?=^  - id: |^  # )`, 'm'))?.[0] ?? '';
+  const node = (yaml, id) => yaml.match(new RegExp(`^  - id: ${id}(?: #.*)?\\n[^]*?(?=^  - id: |^  # )`, 'm'))?.[0] ?? '';
   for (const r of [1, 2, 3]) {
     assert.match(node(groom, `check-proposal-r${r}`), new RegExp(`gate\\.mjs proposal "\\$ARTIFACTS_DIR" ${r} 2>"\\$ARTIFACTS_DIR/proposal-refusal.txt"`));
     assert.match(node(groom, `save-grills-r${r}`), new RegExp(`save-grill "\\$ARTIFACTS_DIR" grill-structure ${r}\\n[^]*save-grill "\\$ARTIFACTS_DIR" grill-risk ${r}\\n`));
@@ -114,6 +114,7 @@ test('built harness-groom and harness-task pass each gate call its round number,
     assert.match(node(task, `fix-check-r${r}`), new RegExp(`gate\\.mjs fixed "\\$ARTIFACTS_DIR" ${r}\\n[^]*gate\\.mjs post-fix "\\$ARTIFACTS_DIR" ${r}\\n`));
     assert.match(node(task, `save-review-r${r}`), new RegExp(`gate\\.mjs save-review "\\$ARTIFACTS_DIR" ${r} defects-only-v1 >&2\\n[^]*gate\\.mjs fix-route "\\$ARTIFACTS_DIR" ${r}\\n`));
   }
+  assert.match(node(groom, 'split-state'), /gate\.mjs split-state "\$ARTIFACTS_DIR"\n/);
   assert.match(node(groom, 'draft-r1'), /Do not run the scripts in \.archon\/workflows\/harness\/\.shared\//);
   // Sessions: drafts and re-reviews continue their previous round, fixes continue the implementer, judges stay fresh.
   const context = (yaml, id) => node(yaml, id).match(/^    context: (.*)$/m)?.[1];
@@ -249,7 +250,7 @@ ${deps}    hb_rounds:
     trigger_rule: all_done
     bash: echo done
 `;
-  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
+  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}(?: #.*)?\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
   const several = expandRounds(loop('    depends_on: [a, b]\n'), 'w.yaml');
   for (const root of ['left', 'right']) {
     assert.equal(deps(several, `${root}-r1`), 'a, b');
@@ -305,7 +306,7 @@ nodes:
 
 test('hb_rounds: the real task and groom workflows chain later rounds to the loop dependency', () => {
   const expand = (w) => expandRounds(fs.readFileSync(path.join(components('workflows'), w, `${w}.yaml`), 'utf8').replace(/\r\n/g, '\n'), `${w}.yaml`);
-  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
+  const deps = (out, id) => out.match(new RegExp(`^  - id: ${id}(?: #.*)?\\n    depends_on: \\[(.*)\\]`, 'm'))?.[1];
   const task = expand('harness-task');
   assert.equal(deps(task, 'review-head-r1'), 'verify');
   assert.equal(deps(task, 'review-head-r2'), 'review-cycle-check-r1, fix-check-r1, verify');
@@ -325,10 +326,11 @@ test('hb_rounds: the real task and groom workflows chain later rounds to the loo
   assert.match(block('final-gate'), /commits "\$ARTIFACTS_DIR"\n[^]*rounds-ok "\$ARTIFACTS_DIR"\n[^]*checks "\$ARTIFACTS_DIR" final-gate/);
   assert.deepEqual(checkGateRules('harness-task.yaml', task), ['provenance', 'verify', 'final-gate']);
   const groom = expand('harness-groom');
-  assert.equal(deps(groom, 'draft-r1'), 'baseline-check');
-  assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, baseline-check');
-  assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, baseline-check');
-  assert.deepEqual(checkGateRules('harness-groom.yaml', groom), ['provenance', 'baseline-check', 'integrity', 'final-gate']);
+  assert.equal(deps(groom, 'split-state'), 'baseline-check');
+  assert.equal(deps(groom, 'draft-r1'), 'split-state');
+  assert.equal(deps(groom, 'draft-r2'), 'refine-cycle-check-r1, split-state');
+  assert.equal(deps(groom, 'draft-r3'), 'refine-cycle-check-r2, split-state');
+  assert.deepEqual(checkGateRules('harness-groom.yaml', groom), ['provenance', 'baseline-check', 'split-state', 'integrity', 'final-gate']);
   // Session keys change no depends_on or when line.
   const graph = (text) => text.split('\n').filter((l) => /^(  - id: |    depends_on: |    when: )/.test(l));
   for (const w of ['harness-groom', 'harness-task']) {

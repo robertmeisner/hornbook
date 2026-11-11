@@ -642,6 +642,39 @@ test('a proposal under 6,000 characters that is XL only by its 16 paths gets cla
   assert.deepEqual(r.findings, [{ id: 'SPLIT', severity: 'nit', text: `proposal.md is XL: ${chars} characters, 1 criteria, 1 plan steps, 16 paths; consider splitting` }]);
 });
 
+test('a fixed task never gets a SPLIT nit, gets SPLIT-FIXED for its split drafts, and does not settle', () => {
+  const claimed = (j) => ({ ...j, derived: { ...j.derived, claim: { actor: { id: 'claude:test' }, branch: 'hb/task/DH-33', baseline: '3d7b9995a3a12d54051de01bfb0b6ba121c6f760' } } });
+  const paths = Array.from({ length: 16 }, (_, i) => `${i ? 'src' : 'test'}/file-${i}.mjs`);
+  // XL by its 16 paths and under the budget: the same proposal gets the SPLIT nit for an open task.
+  const fixed = roundFrom(proposalOf(SMALL, paths), { task: claimed });
+  assert.deepEqual(fixed.findings, []);
+  assert.equal(gate(fixed.cwd, ['settled', 'art']).status, 0);
+
+  // A fixed task's split drafts are a blocker that refuses settlement, even with no other finding.
+  const { cwd, art } = gateDir();
+  writeDrafts(art, { '1.md': draft(art, 1, 10) });
+  fs.writeFileSync(path.join(art, 'proposal.md'), proposalOf(SMALL, paths));
+  writeJson(path.join(art, 'task.json'), claimed(readJson(path.join(art, 'task.json'))));
+  assert.equal(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')).status, 0);
+  const none = JSON.stringify({ findings: [] });
+  for (const g of ['grill-structure', 'grill-risk']) assert.equal(gate(cwd, ['save-grill', 'art', g, '1'], as('save-grills-r1'), none).status, 0);
+  assert.equal(gate(cwd, ['save-synthesis', 'art', '1'], as('save-synthesis-r1'), none).status, 0);
+  const findings = readJson(path.join(art, 'synthesis.json')).findings;
+  assert.deepEqual(findings.map((f) => f.id), ['SPLIT-FIXED']);
+  assert.match(findings[0].text, /No children may be created from those drafts/);
+  assert.match(findings[0].text, /Excluded/);
+  assert.match(findings[0].text, /material:/);
+  assert.equal(gate(cwd, ['settled', 'art']).status, 1, 'a fixed task with split drafts does not settle');
+
+  // The fixed task's SIZE blocker names the tighten and Excluded route, never a split.
+  const over = roundFrom(proposalOf(padTo(20001)), { task: claimed });
+  const size = over.findings.find((f) => f.id === 'SIZE');
+  assert.match(size.text, /move text that does not fit to Excluded/);
+  assert.doesNotMatch(size.text, /or split the task/);
+  assert.ok(!over.findings.some((f) => f.id === 'SPLIT'));
+  assert.equal(gate(over.cwd, ['settled', 'art']).status, 1);
+});
+
 test('GROWTH compares a complete task with its own size, and exactly 1.5 times gives no GROWTH', () => {
   const k = Math.ceil(measure(BASE.sections) / 3) + 100;
   const task = (chars) => (j) => ({ ...j, sections: BASE.sections, size: { budget: 20000, chars } });

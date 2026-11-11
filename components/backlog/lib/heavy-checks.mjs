@@ -244,15 +244,21 @@ function holderFor({ slot, file, meta, waitedMs, waitLimitMs, log }) {
     get pid() { return own.pid; },
     get start() { return own.start; },
     // Records the supervisor's identity before the supervisor starts the check, so a killed gate leaves a slot whose
-    // check tree can still be found and confirmed stopped.
+    // check tree can still be found and confirmed stopped. A check never runs under a slot that does not name its
+    // supervisor: when the record cannot be written, this run's slot is removed and the check runs without one.
     supervise(identity) {
       if (!file) return true;
-      if (!Number.isInteger(identity?.pid) || identity.pid <= 0) { log(`no check supervisor identity to record in slot ${slot}`); return false; }
+      const drop = (why) => {
+        if (stillMine()) { try { fs.rmSync(file, { force: true }); } catch {} }
+        log(`${why}; the check runs without a slot`);
+        return false;
+      };
+      if (!Number.isInteger(identity?.pid) || identity.pid <= 0) return drop(`no check supervisor identity to record in slot ${slot}`);
       const current = stillMine();
       if (!current) { log(`slot ${slot} is no longer held by this run; its check runs without a slot`); return false; }
       own = { ...current, supervisor: { pid: identity.pid, start: identity.start } };
       try { writeAtomic(file, own); return true; }
-      catch (e) { log(`cannot record the check supervisor in slot ${slot}: ${e.message}`); return false; }
+      catch (e) { return drop(`cannot record the check supervisor in slot ${slot}: ${e.message}`); }
     },
     releaseSync() { return release(h, stillMine, (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }); },
     async release() { return release(h, stillMine, (ms) => new Promise((resolve) => setTimeout(resolve, ms))); },

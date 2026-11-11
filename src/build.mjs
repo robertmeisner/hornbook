@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LOCK, checkLimitSeconds, loadManifest, readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { componentContent, diffLocks, lockFingerprint, resolveComponent, sourceKey } from './resolve.mjs';
 import { LIMITS_FILE, resolveLimits } from './limits.mjs';
-import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels } from './models.mjs';
+import { MODELS_FILE, applyModels, parseNodes, readModelSet, readModels, resolveModels, writeEffortHints } from './models.mjs';
 import { JEV_MARKER, SETTINGS_FILE } from './project.mjs';
 import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide, usageBlock } from './guide.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, walk, writeFile, writeJson } from './util.mjs';
@@ -475,6 +475,9 @@ function renderWorkflows(manifest, releaseDir, tokens, mapping, agents, stepUsd)
       const fb = sessionFallback(source, models[name(f)]);
       source = applyModels(fb.text, models[name(f)], provider);
       if (fb.fallbacks.length) sessionFallbacks[name(f)] = fb.fallbacks;
+    } else {
+      // Without a mapping a step's hb_effort hint is its effort; with one, resolveModels weighs it against the mapping.
+      source = writeEffortHints(source, name(f));
     }
     let text = expandRounds(source, f);
     text = text

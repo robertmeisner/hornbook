@@ -13,7 +13,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, casWrite, checkLastSeen, checkout
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
 import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
-import { CLOSED, CLOSE_KINDS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, deriveTask, directGaps, ended, guardInput, makeActor, ownerWide, rejectsAll, snapshotFile, stageGuard, validateReceipt, versionContinues, versionSnapshot } from './lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, STAGE, activeClaim, approves, asker, buildModel, countedReceipts, delegated, deriveTask, directGaps, ended, guardInput, makeActor, ownerWide, rejectsAll, snapshotFile, stageGuard, taskObservations, validateReceipt, versionContinues, versionSnapshot } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
@@ -485,6 +485,10 @@ function applyNote(raw, note) {
 }
 
 // --- output ---
+
+// The observations as a count line and one line each; nothing when there are none.
+const observationLines = (list) => (list.length ? [`${list.length} observation(s) recorded beside the findings (information, never blocking):`,
+  ...list.map((o) => `observation ${o.receipt} ${o.criterion}: ${o.outcome}; ${o.evidence}`)] : []);
 
 // --out writes the bytes itself, because shells re-encode redirects (PowerShell 5.1 writes UTF-16).
 function print(opts, data, text) {
@@ -1293,6 +1297,8 @@ const commands = {
   'record-batch'(opts) {
     const batch = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
     const actor = makeActor(opts, call.env);
+    // Set by the write below when it applies a groomed proposal to a claimed task; the write may run more than once.
+    let groomedWhileClaimed = null;
     const res = write(opts, actor, (model) => {
       const changes = [];
       // A receipt belongs to one attempt of a run: legacy receipts without an attempt are attempt zero.
@@ -1333,6 +1339,7 @@ const commands = {
       if (conflicts.length) throw new Error(`${conflicts.join('; ')}; nothing recorded`);
       const earlier = [];
       const batchTime = Date.now();
+      groomedWhileClaimed = null;
       // Each round's proposal is kept as a version snapshot, so every recorded version can be read back.
       for (const content of batch.snapshots ?? []) {
         const parsed = parseTask(content.replace(/\r\n/g, '\n'));
@@ -1351,13 +1358,24 @@ const commands = {
             if (text !== t.raw) changes.push([t.file, text]);
           }
         } else if (t.version === batch.proposal.expectVersion) {
+          // A groomed proposal changes the version of a task someone holds a claim on only when hb admitted the run with
+          // --claimed from the task's coordinator or PO (the run message names who); otherwise the whole batch is refused.
+          // It is never silent: one dated line in Implementation Notes names the claimant, who passed --claimed, both
+          // versions and the run.
+          const claimant = model.derived(t.id).claim?.actor.id;
+          const by = batch.proposal.claimedBy;
+          if (claimant && !(by && [t.meta.coordinator, t.meta.po].includes(by))) {
+            throw new Error(`${t.id} is claimed by ${claimant}, and run ${batch.proposal.run ?? 'unknown'} was not started with --claimed by its coordinator (${t.meta.coordinator || 'none'}) or PO (${t.meta.po || 'none'})${by ? `; ${by} passed it` : ''}; proposal refused, nothing recorded. Release the claim and record the run again, or groom the task again with --claimed`);
+          }
+          if (claimant) groomedWhileClaimed = `${t.id} was groomed while claimed by ${claimant}, on --claimed from ${by}: task version ${t.version.slice(0, 12)} to ${final.slice(0, 12)}, run ${batch.proposal.run ?? 'unknown'}`;
+          const noted = (text) => (claimant ? appendNote(text, `- ${new Date(batchTime).toISOString().slice(0, 10)}: ${groomedWhileClaimed}`) : text);
           if (batch.note) {
             const applied = applyProposal(t.raw, content);
             if (taskVersion(parseTask(applied)) !== final) throw new Error(`${t.id}: applying the proposal would not reproduce version ${final}; proposal refused`);
-            const text = applyNote(applyQuestions(applied, content), batch.note);
+            const text = noted(applyNote(applyQuestions(applied, content), batch.note));
             if (text !== t.raw) changes.push([t.file, text]);
           } else {
-            changes.push([t.file, content]);
+            changes.push([t.file, noted(content)]);
           }
         } else {
           throw new Error(`${t.id} changed since the run loaded it; proposal refused`);
@@ -1385,7 +1403,7 @@ const commands = {
       }
       return changes.length ? { message: batch.message ?? 'Record run', changes } : null;
     });
-    print(opts, { ledger: res.commit, unchanged: !!res.unchanged }, res.unchanged ? 'already recorded' : 'recorded');
+    print(opts, { ledger: res.commit, unchanged: !!res.unchanged, ...(groomedWhileClaimed && { groomedWhileClaimed }) }, `${res.unchanged ? 'already recorded' : 'recorded'}${groomedWhileClaimed ? `\n${groomedWhileClaimed}` : ''}`);
   },
 
   // The open material findings an adjudication must weigh, read from the same model as the gates.
@@ -1396,8 +1414,10 @@ const commands = {
     const subject = selectSubject(d.stage, opts.subject);
     const findings = d.open[subject].map(({ deferred, ...f }) => f);
     const advice = subject === 'code' ? countedReceipts(model, t.id).valid.flatMap((r) => (r.advice ?? []).map((f) => ({ receipt: r.file, id: f.id, text: f.text }))) : [];
-    print(opts, { id: t.id, stage: d.stage, condition: d.condition, subject, taskVersion: t.version, ledger: model.commit, findings, advice },
-      (x) => [...x.findings.map((e) => e.severity.padEnd(8) + ' ' + e.receipt + '#' + e.finding + ' ' + e.text), ...x.advice.map((e) => 'advice   ' + e.receipt + '#' + e.id + ' ' + e.text)].join('\n') || 'no open material ' + subject + ' findings');
+    // Observations are listed with the task findings as information: they are not findings and need no disposition.
+    const observations = subject === 'task' ? taskObservations(model, t.id) : [];
+    print(opts, { id: t.id, stage: d.stage, condition: d.condition, subject, taskVersion: t.version, ledger: model.commit, findings, advice, observations },
+      (x) => [[...x.findings.map((e) => e.severity.padEnd(8) + ' ' + e.receipt + '#' + e.finding + ' ' + e.text), ...x.advice.map((e) => 'advice   ' + e.receipt + '#' + e.id + ' ' + e.text)].join('\n') || 'no open material ' + subject + ' findings', ...observationLines(x.observations)].join('\n'));
   },
 
   // Asks Jev for a second opinion on the open findings or on acceptance. It advises and writes nothing.
@@ -1699,8 +1719,10 @@ const commands = {
     const actor = makeActor(opts, call.env);
     if (!opts.channel) throw new Error('ready needs --channel with the PO\'s words and where they were said');
     let sizeWarning, goalFitMissing;
+    let observations = [];
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
+      if (!opts.decline) observations = taskObservations(model, id);
       // A refused decision writes nothing. The order: a parent, the actor, a paused task, then the run-text budget.
       const kids = model.children.get(id);
       if (kids) throw refuse(`${id} is a parent task; decide one of its children instead: ${kids.join(', ')}`);
@@ -1725,15 +1747,19 @@ const commands = {
       // An approval without the coordinator's goal-fit line is warned about, or refused when hb.json says goalFit "required".
       goalFitMissing = !opts.decline && !hasGoalFit(t);
       if (goalFitMissing && model.hb.goalFit === 'required') throw refuse(`${id} has no goal-fit line; its coordinator records one with: ${goalFitHow(id)}`);
-      // An approval must leave the task READY; the check reads the gate on the model the write would produce.
+      // An approval must leave the task READY; the check reads the gate on the model the write would produce. That gate
+      // no longer lists findings recorded before this approval, so the open findings are read before it is written.
+      const listed = model.derived(id).open.task;
       const check = opts.decline ? undefined : (after) => {
         const gate = after.derived(id).gates.find((g) => g.into === 'READY');
         if (!gate.ok) throw refuse(`${id} is not READY: ${gate.reasons.join('; ')}`);
+        if (listed.length) throw refuse(`${id} is not READY: unadjudicated material findings: ${listed.map((e) => `${e.receipt}#${e.finding}${e.deferred ? ' (deferred)' : ''}`).join(', ')}`);
       };
       return { message: `PO decision on ${id}`, check, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel: opts.channel }, actor, 'po')] };
     });
     if (sizeWarning) out('stderr', `warning: ${id} ${sizeWarning}\n`);
     if (goalFitMissing) out('stderr', `warning: ${id} has no goal-fit line; its coordinator records one with: ${goalFitHow(id)}\n`);
+    if (observations.length) out('stderr', `note: ${id}: ${observationLines(observations).join('\n')}\n`);
     commands.status({ ...opts, _: [id], noFetch: true, ledgerCommit: res.commit });
   },
 

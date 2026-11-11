@@ -281,6 +281,16 @@ export function groomBaselineEvidence(nodes, artifacts, state = 'completed') {
   } catch { return null; }
 }
 
+// The gate's record of checks that could not start for a cause outside the change (DH-689), as one problem line; null
+// when the run has none.
+export function checksBlockedProblem(artifacts) {
+  let stop = null;
+  try { stop = readJson(path.join(artifacts, 'checks-blocked.json'), null); } catch { /* unreadable record */ }
+  if (!stop || typeof stop.cause !== 'string' || !stop.cause.trim()) return null;
+  const line = (s, limit) => String(s ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, limit);
+  return `checks cannot start at ${line(stop.step ?? 'the checks step', 40)} (check ${line(stop.check, 100)}): ${line(stop.cause, 300)}`;
+}
+
 // Check output is captured by the gate, while its original environment is available. Never reopen raw logs here.
 export function failedCheckDetails(workflow, nodes, artifacts) {
   if (!['harness-selftest', 'harness-task'].includes(workflow)) return [];
@@ -378,6 +388,8 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
     let diagnostic = null;
     try { diagnostic = readJson(path.join(artifacts, 'implement-diagnostic.json'), null); } catch { /* no or unreadable diagnostic */ }
     if (diagnostic?.blocked === true && typeof diagnostic.message === 'string' && diagnostic.message.trim()) problems.push(`review not started: ${diagnostic.message}`);
+    const stoppedChecks = checksBlockedProblem(artifacts);
+    if (stoppedChecks) problems.push(stoppedChecks);
   }
   const baselineEvidence = workflow === 'harness-groom' && required.includes('baseline-check') ? groomBaselineEvidence(detail.nodes ?? [], artifacts) : null;
   if (workflow === 'harness-groom' && required.includes('baseline-check') && states['baseline-check'] === 'completed' && !baselineEvidence) problems.push('groom baseline evidence does not match the completed node output');
@@ -888,7 +900,7 @@ export function checkRunMessage(workflow, route, message) {
 // Every check a new run needs before any Archon process starts. Returns the run message, the base branch, the task's
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
 // Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
-function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch } = {}) {
+function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed } = {}) {
   if (task && workflow !== ADJUDICATE && workflow !== RECHECK && !/^[a-z]+:\S+$/.test(actor ?? '')) {
     throw refused('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor', 'actor-missing');
   }
@@ -949,12 +961,26 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     base = `hb/task/${task}`;
   } else if (task && workflow === 'harness-groom') {
     // A groom proposal must keep the task's po and owner, so a task without them can never settle: refuse before any model step.
-    const show = taskScript(project, ['show', task, '--json']);
+    const shown = taskScript(project, ['show', task, '--json']);
     // A closed task takes no groom until its PO reopens it.
-    if (show.derived?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to groom. Its PO reopens it with hb task reopen ${task} --channel "<words>" --as <po>`, 'task-closed');
-    const missing = ['po', 'owner'].filter((k) => !show.meta?.[k]);
+    if (shown.derived?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to groom. Its PO reopens it with hb task reopen ${task} --channel "<words>" --as <po>`, 'task-closed');
+    const missing = ['po', 'owner'].filter((k) => !shown.meta?.[k]);
     if (missing.length) throw refused(`${task} has no ${missing.join(' or ')}; a groom proposal must keep them. Set po, owner, coordinator and implementer in the task's front matter under backlog/tasks/, run hb task save ${task} --as <you>, then run again`, 'roles-missing');
-    message = `${task}\n${runInputLine([originalMessage].filter(Boolean))}`;
+    // A groom changes the task version a claim was made for, so a claimed task is groomed only on the explicit word of
+    // its coordinator or PO; the result is then applied and noted on the task. Refused here, before any model step.
+    const claimant = shown.derived?.claim?.actor?.id;
+    if (claimant && !claimed) throw refused(`${task} is claimed by ${claimant}, and a groom changes the task version that claim was made for. Release the claim first (hb task release ${task} --reason "<why>" --as <coordinator>), or have the task's coordinator or PO groom it as it is with --claimed: the result is applied and noted on the task`, 'task-claimed');
+    if (claimant && ![shown.meta?.coordinator, shown.meta?.po].filter(Boolean).includes(actor)) throw refused(`--claimed is for ${task}'s coordinator (${shown.meta?.coordinator || 'none'}) or PO (${shown.meta?.po || 'none'}); ${actor} is neither, and ${task} is claimed by ${claimant}`, 'claimed-authority');
+    // The admission travels in the run message, which hb alone writes for a --task run; recording checks it again.
+    message = `${task}${claimant ? `\n${CLAIMED_LINE} ${actor}` : ''}\n${runInputLine([originalMessage].filter(Boolean))}`;
+  } else if (workflow === 'harness-groom') {
+    // A groom whose message names a task records on that task, so its claim is checked here as well. Only hb writes
+    // the line that admits a groom of a claimed task, and only for a --task run.
+    if (new RegExp(`^${CLAIMED_LINE}`, 'm').test(message ?? '')) throw refused(`a run started without --task cannot carry a "${CLAIMED_LINE}" line; hb writes it for a --task run with --claimed`, 'claimed-line');
+    const named = batchTask(workflow, message);
+    let claimant;
+    try { claimant = named ? taskScript(project, ['show', named, '--json']).derived?.claim?.actor?.id : undefined; } catch { /* an unknown task fails at load */ }
+    if (claimant) throw refused(`${named} is claimed by ${claimant}, and a groom changes the task version that claim was made for. Release the claim first (hb task release ${named} --reason "<why>" --as <coordinator>), or have the task's coordinator or PO groom it as it is with --task ${named} --as <them> --claimed`, 'task-claimed');
   }
   else if (task && workflow !== ADJUDICATE && workflow !== RECHECK) message = `${task} ${message ?? ''}`.trim();
   checkRunMessage(workflow, runMessageRoute(project, workflow), message);
@@ -1046,7 +1072,7 @@ function estimateText(estimate, { workflow, sizeClass, deepseek }) {
 
 // `hb run --preflight`: read what the run would need, print it, and stop before any Archon process, run record or
 // model call. Launch refusals are reported as unmet requirements. Returns { ok, lines }; the caller prints and exits.
-export function preflightReport(project, workflow, { task, actor, subject, branch, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
+export function preflightReport(project, workflow, { task, actor, subject, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
   const release = activeRelease(project);
   const steps = workflowSteps(project, workflow);
   const authState = auth(env) ?? {};
@@ -1077,7 +1103,7 @@ export function preflightReport(project, workflow, { task, actor, subject, branc
       launchIntegrate(project, { task, actor, noWorktree, preflight: true, listRuns: () => ({ runs: [] }) });
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     } else {
-      preflightRun(project, workflow, message, { noWorktree, task, actor, branch });
+      preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed });
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     }
   } catch (err) {
@@ -1134,7 +1160,7 @@ export function taskRunLimitCheck(config, list) {
   return diagnostic && `hb: warning: ${diagnostic}`;
 }
 
-export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, queryTimeout = 180000 } = {}) {
+export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000 } = {}) {
   if (subject !== undefined && workflow !== ADJUDICATE && workflow !== RECHECK) throw new Error(`--subject is only for ${ADJUDICATE} or ${RECHECK}`);
   if (head !== undefined && workflow !== RECHECK) throw new Error(`--head is only for ${RECHECK}`);
   if (workflow === RECHECK) {
@@ -1162,7 +1188,7 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
     precheck(personalFiles(process.env));
     launch = workflow === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
-    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch });
+    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed });
   } catch (err) {
     const r = recordRefusal(project, err, { workflow, task, runTask: filer(project) });
     if (r.line) console.error(r.line);
@@ -1241,8 +1267,8 @@ export function settleFailedLaunch(project, launch, workflow, error) {
   } catch { /* preserve the original error */ }
 }
 
-export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, signals = process, queryTimeout = 180000, pollMs = 15000, lock } = {}) {
-  const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, queryTimeout });
+export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, signals = process, queryTimeout = 180000, pollMs = 15000, lock } = {}) {
+  const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout });
   if (prep.noWork) return prep.noWork;
   const { bin, plain, env, gitConfig, limits, dayBefore, where, before, ledgerBefore, launch } = prep;
   message = prep.message;
@@ -2417,6 +2443,8 @@ export function groomIdentity(record, artifacts, id) {
 
 // One batch of receipts from a finished run's artifacts. Pure, so it can be tested without Archon.
 // PO decisions are never taken from a run: Archon cannot tell who approved, and adjudication comes first.
+// The run-message line by which hb admitted a groom of a claimed task, followed by the actor who passed --claimed.
+const CLAIMED_LINE = 'Claimed groom:';
 const batchTask = (workflow, message) => workflow === 'harness-task'
   ? String(message ?? '').match(/^Backlog task (\S+)(?:\s|$)/)?.[1] ?? null
   : workflow === 'harness-groom' ? String(message ?? '').trim().match(/^([A-Za-z][A-Za-z0-9]*-\d+)(?:\s|$)/)?.[1] ?? null : null;
@@ -2459,7 +2487,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
     for (const reviewer of GRILLS) {
       const g = readJson(path.join(dir, `${reviewer}.json`), null);
       if (!g) continue;
-      const common = { ...base, node: `${reviewer}-r${n}`, actor: nodeActor(record, `${reviewer}-r${n}`), role: 'reviewer', taskVersion: g.version, findings: g.findings, round: Number(n) };
+      const common = { ...base, node: `${reviewer}-r${n}`, actor: nodeActor(record, `${reviewer}-r${n}`), role: 'reviewer', taskVersion: g.version, findings: g.findings, ...(g.observations !== undefined && { observations: g.observations }), ...(g.rechecked !== undefined && { rechecked: g.rechecked }), round: Number(n) };
       batch.receipts.push(!reviewed.has(reviewer) ? { ...common, type: 'grill' } : { ...common, type: 'recheck', subject: 'task' });
       reviewed.add(reviewer);
     }
@@ -2479,11 +2507,12 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
     batch.proposal = { task: id, expectVersion: task.version, content, run: record.run };
     if (exhausted) {
       // The final synthesis's findings join the receipts so every material one, SIZE included, is adjudicated at READY;
+      // the earlier findings it repeats with their `ref` stay open on their own receipts, so they are not copied;
       // the one-line note keeps the task's own content and where the findings are.
       const last = rounds[rounds.length - 1];
       const synthesis = readJson(path.join(artifacts, 'rounds', last, 'synthesis.json'), null);
       if (synthesis && Array.isArray(synthesis.findings)) batch.receipts.push({ ...base, type: 'recheck', subject: 'task', node: `save-synthesis-r${last}`,
-        actor: nodeActor(record, `save-synthesis-r${last}`), role: 'reviewer', taskVersion: synthesis.version, findings: synthesis.findings, round: Number(last) });
+        actor: nodeActor(record, `save-synthesis-r${last}`), role: 'reviewer', taskVersion: synthesis.version, findings: synthesis.findings.filter((f) => !f?.ref), round: Number(last) });
       const version = taskVersion(parseTask(content));
       batch.note = { run: record.run, text: `${record.run}: the task is unsettled: the grooming reached its round limit of ${record.limit ?? last} rounds; final version ${version.slice(0, 12)}; findings and history: hb task history` };
     }
@@ -2593,6 +2622,9 @@ function recordRun(project, record, actor, trustedId, message) {
   const { batch, refusal } = buildBatch(record, { actor, artifacts: record.artifacts, status, head, tree, delivery, id });
   if (refusal) return { task: id, refused: refusal, ...(checkpoint && { checkpoint }) };
   if (!batch) return { skipped: `${record.workflow} records no backlog receipts` };
+  // Who hb admitted to groom a claimed task, from the run's own message; the task script checks it against the claim.
+  const claimedBy = String(message ?? '').match(new RegExp(`^${CLAIMED_LINE} (\\S+)$`, 'm'))?.[1];
+  if (batch.proposal && claimedBy) batch.proposal.claimedBy = claimedBy;
   const deferred = [];
   if (delivery) batch.receipts = batch.receipts.filter((receipt) => {
     if (receipt.type === 'run') return true;
@@ -2625,7 +2657,7 @@ function recordRun(project, record, actor, trustedId, message) {
   const file = path.join(record.artifacts, 'receipts-batch.json');
   writeJsonAtomic(file, batch);
   const written = taskScript(project, ['record-batch', '--file', file, '--as', actor, '--json']);
-  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged, ...(checkpoint && { checkpoint }) };
+  return { task: id, receipts: batch.receipts.length, proposalApplied: !!batch.proposal, status: taskScript(project, ['status', id, '--json']).stage, delivery, deferred, unchanged: !!written.unchanged, ...(checkpoint && { checkpoint }), ...(written.groomedWhileClaimed && { groomedWhileClaimed: written.groomedWhileClaimed }) };
 }
 
 const COSTS_BEGIN = /^<!-- hb:costs:begin -->\r?\n/m;

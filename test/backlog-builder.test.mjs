@@ -127,7 +127,7 @@ test('built harness-groom and harness-task pass each gate call its round number,
   assert.equal([...groom.matchAll(/^    context:/gm)].length, Object.keys(groomContexts).length, 'no other groom node declares a context');
   // The built reviewer and synthesis prompts carry the continuation and recheck wording.
   assert.match(node(groom, 'grill-structure-r2'), /a later round continues its own previous round/);
-  assert.match(node(groom, 'grill-risk-r2'), /recheck each blocker and should finding you reported earlier against the new draft/);
+  assert.match(node(groom, 'grill-risk-r2'), /In every round, read \$ARTIFACTS_DIR\/round\/open\.json\./);
   assert.match(node(groom, 'synthesize-r2'), /Merge only this round's two files/);
   assert.deepEqual(contexts(task, ['implement', 'review-r1', 'review-r2', 'review-r3', 'fix-r1', 'fix-r2', 'fix-r3']), {
     implement: undefined, 'review-r1': 'fresh', 'review-r2': '{ resume: review-r1 }', 'review-r3': '{ resume: review-r2 }',
@@ -405,7 +405,7 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
   for (const n of [1, 2]) {
     writeJson(path.join(art, `rounds/${n}/round.json`), { n, version: v(n) });
     writeFile(path.join(art, `rounds/${n}/proposal.md`), task.replace('title: x', `title: round ${n}`));
-    for (const g of ['grill-structure', 'grill-risk']) writeJson(path.join(art, `rounds/${n}/${g}.json`), { node: g, round: n, version: v(n), findings: n === 1 ? [{ id: 'S1', severity: 'should', text: 't' }] : [] });
+    for (const g of ['grill-structure', 'grill-risk']) writeJson(path.join(art, `rounds/${n}/${g}.json`), { node: g, round: n, version: v(n), findings: n === 1 ? [{ id: 'S1', severity: 'should', text: 't' }] : [], observations: [{ criterion: `#${n} it works`, intent: 'change', result: 'fail', evidence: `${g} ran the check` }], rechecked: n === 2 ? ['run:run1:grill-structure-r1#S1'] : [] });
     for (const id of ['draft', 'check-proposal', 'grill-structure', 'grill-risk', 'save-grills']) nodes[`${id}-r${n}`] = 'completed';
     outputs[`check-proposal-r${n}`] = `round ${n}: proposal version ${v(n)} sha256 ${hash32(path.join(art, `rounds/${n}/proposal.md`))}`;
     outputs[`save-grills-r${n}`] = ['grill-structure', 'grill-risk'].map((g) => `${g} round ${n} sha256 ${hash32(path.join(art, `rounds/${n}/${g}.json`))}`).join('\n');
@@ -419,6 +419,13 @@ test('run recording: groom rounds become drafts, a Grill and rechecks; review fi
     `draft:draft-r1:${v(1)}`, `grill:grill-structure-r1:${v(1)}`, `grill:grill-risk-r1:${v(1)}`,
     `draft:draft-r2:${v(2)}`, `recheck:grill-structure-r2:${v(2)}`, `recheck:grill-risk-r2:${v(2)}`]);
   assert.ok(batch.receipts.every((r) => r.actor.id === `archon:run1:${r.node}`));
+  // Each Grill and recheck receipt carries its round's observations beside an unchanged findings list.
+  for (const r of batch.receipts.filter((x) => x.type !== 'draft')) {
+    assert.deepEqual(r.observations, [{ criterion: `#${r.round} it works`, intent: 'change', result: 'fail', evidence: `${r.node.replace(/-r\d$/, '')} ran the check` }]);
+    assert.deepEqual(r.findings, r.round === 1 ? [{ id: 'S1', severity: 'should', text: 't' }] : []);
+    assert.deepEqual(r.rechecked, r.round === 2 ? ['run:run1:grill-structure-r1#S1'] : [], 'the references a reviewer named as resolved');
+  }
+  assert.ok(batch.receipts.filter((r) => r.type === 'draft').every((r) => r.observations === undefined));
   assert.ok(!batch.receipts.some((r) => r.type === 'po-decision'), 'a run never records a PO decision');
   assert.equal(batch.snapshots.length, 2);
   assert.equal(batch.proposal.expectVersion, v(0));

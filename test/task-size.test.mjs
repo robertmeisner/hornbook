@@ -50,8 +50,10 @@ test('task-bound runs retain multiline input and ordered accepted repairs', () =
   const repair = { receipt: 'r', finding: 'f', severity: 'blocker', head: 'abc', text: 'repair this' };
   fs.writeFileSync(path.join(project, '.harness/stub.json'), JSON.stringify({ status, show: { ...STUB, meta: { ...STUB.meta, po: 'human:po', owner: 'human:po' }, derived: { ...status, version: STUB.version, gates: [{ into: 'IMPLEMENTING', ok: true }], repairs: [repair] } } }));
   const decode = readRunInput;
-  assert.deepEqual(decode(preflightRun(project, 'harness-groom', note, { task: STUB.id, actor: ACTOR }).message), [note]);
-  assert.deepEqual(decode(preflightRun(project, 'harness-groom', '', { task: STUB.id, actor: ACTOR }).message), []);
+  // The stub task is claimed, so its groom is the PO's explicit one.
+  const po = { task: STUB.id, actor: 'human:po', claimed: true };
+  assert.deepEqual(decode(preflightRun(project, 'harness-groom', note, po).message), [note]);
+  assert.deepEqual(decode(preflightRun(project, 'harness-groom', '', po).message), []);
   const groom = fs.readFileSync(path.join(import.meta.dirname, '../components/workflows/harness-groom/harness-groom.yaml'), 'utf8');
   assert.match(groom, /run note asking to publish when Permissions forbids publication requires a material: question/);
   assert.match(groom, /run note disagreeing only with an old Implementation Note does not require one/);
@@ -571,8 +573,20 @@ test('sizes counts only the latest receipt of a retried run', () => {
 test('mechanical task checks and configurable limits', async () => {
   const { taskCheckFinding } = await import('../components/backlog/lib/format.mjs');
   const t = { sections: { scope: '- First; second. Third\n* src/a.mjs 1.5 e.g. next', acceptance: [{ text: 'One! Two?' }, { text: '' }] } };
-  assert.equal(taskCheckFinding(t, {}).checks, 7);
-  assert.match(taskCheckFinding(t, { maxTaskChecks: 6 }).message, /2 criteria, 7 checks.*split/);
+  // Scope lines are not checks: only the two pieces of the first criterion count.
+  assert.equal(taskCheckFinding(t, {}).checks, 2);
+  assert.match(taskCheckFinding(t, { maxTaskChecks: 1 }).message, /2 criteria, 2 checks.*split/);
+  // Quoted interface text and code spans are one piece each, whatever punctuation they hold.
+  const quoted = (text) => taskCheckFinding({ sections: { scope: 'One. Two. Three.', acceptance: [{ text }] } }, {}).checks;
+  assert.equal(quoted('The page shows the heading "What do you want to watch? Films; series. Anything!" above the list.'), 1);
+  assert.equal(quoted('`hb task ready` prints `3 criteria, 4 checks; consider splitting`. It exits 0.'), 2);
+  assert.equal(quoted('The label reads “Save? Yes.” and the button is disabled; the form keeps its text.'), 2);
+  // An unpaired quote changes nothing, and inch marks in two sentences never pair into a quoted span.
+  assert.equal(quoted('It prints 5" wide. It wraps.'), 2);
+  assert.equal(quoted('It is 5" wide. It is 6" tall.'), 2);
+  // A span is at most 120 characters and stays on its line; longer or broken text is counted as plain text.
+  assert.equal(quoted(`The page shows "${'word. '.repeat(25)}end" there.`), 26);
+  assert.equal(quoted('It prints "one. two\nthree. four" twice.'), 4);
   assert.equal(taskCheckFinding(t, { maxTaskChecks: null, maxTaskCriteria: null }).message, null);
   assert.equal(taskCheckFinding({ sections: { scope: '', acceptance: [] } }, {}).checks, 0);
   for (const key of ['maxTaskCriteria', 'maxTaskChecks']) for (const value of [0, -1, 1.5, '5']) assert.throws(() => taskCheckFinding(t, { [key]: value }), /positive integer or null/);
@@ -583,6 +597,10 @@ test('mechanical task checks and configurable limits', async () => {
 
 test('check limit finding reaches groom, READY and finished sizes', () => {
   const p = fixtures.tasks(1);
+  // The fixture's one criterion holds one check; a second piece puts it over a limit of one.
+  const file = taskPath(p.project, 'DH-1');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('#1 It works', '#1 It works; it stays fast'));
+  task(p.project, ['save', 'DH-1'], { as: 'claude:coord' });
   editHb(p, { maxTaskChecks: 1, taskSizeEnforcement: 'refuse' });
   const finding = task(p.project, ['groom', '--json']).findings.find((f) => f.rule === 'task-checks');
   assert.match(finding.message, /1 criteria, \d+ checks.*split/);

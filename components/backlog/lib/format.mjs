@@ -355,7 +355,15 @@ export function taskSize(task, hb = {}) {
   return { chars, budget, over: chars > budget, largest, criteria, steps, paths, class: SIZE_CLASSES.find(fits)?.name ?? 'XL' };
 }
 
-// Mechanical checklist limits apply independently of the size class and run budget.
+// Quoted interface text and code spans count as one piece of a check, whatever punctuation they hold. A span opens
+// after a space or bracket and closes before one, stays on its line and holds at most 120 characters; anything else is
+// counted as unquoted text, so an inch mark (5" wide. It is 6" tall.) never pairs with one in a later sentence.
+// shortcut: single quotes are not read as quotes because an apostrophe looks the same; add them if tasks quote that way.
+const QUOTED = /(?<![\p{L}\p{N}])"[^"\n]{0,120}"(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])`[^`\n]{0,120}`(?![\p{L}\p{N}])|“[^”\n]{0,120}”/gu;
+
+// Mechanical checklist limits apply independently of the size class and run budget. A check is one piece of an
+// acceptance criterion, cut at line ends, semicolons and sentence ends outside quoted text. Scope lines are not checks:
+// they restate what the criteria already check.
 export function taskCheckFinding(task, hb = {}) {
   const limit = (key, fallback) => {
     const value = hb[key] === undefined ? fallback : hb[key];
@@ -373,7 +381,7 @@ export function taskCheckFinding(task, hb = {}) {
     if (match) entries.push(match[2]);
     else if (entries.length) entries[entries.length - 1] += `\n${line}`;
   }
-  const checks = [task.sections.scope, ...entries].flatMap((entry) => entry.split(/\r?\n/))
+  const checks = entries.flatMap((entry) => entry.replace(QUOTED, 'quoted').split(/\r?\n/))
     .flatMap((line) => line.replace(/^\s*(?:(?:[-+*]|\d+[.)])\s+)(?:\[[ xX]\]\s*)?/, '').split(/;|[.!?]+(?=\s|$)/))
     .filter((fragment) => fragment.trim()).length;
   const message = (criteriaLimit !== null && criteria > criteriaLimit) || (checksLimit !== null && checks > checksLimit)

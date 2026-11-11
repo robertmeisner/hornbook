@@ -131,7 +131,8 @@ export const BUILTIN = [
     const kids = b.children.get(t.id);
     if (!kids) return [];
     if (!t.sections.acceptance.length) return ['no acceptance criteria: list each promise as a criterion naming the child that delivers it'];
-    return t.sections.acceptance.flatMap((c, i) => ((c.text.match(/\b[A-Z][A-Z0-9]*-\d+\b/g) ?? []).some((x) => kids.includes(x)) ? [] : [`criterion #${i + 1} names no child: ${c.text.slice(0, 80)}`]));
+    // An id may carry dotted parts, as the child of a split does (APP-18.1); it is read whole, so APP-18.1 never counts as APP-18.
+    return t.sections.acceptance.flatMap((c, i) => ((c.text.match(/\b[A-Z][A-Z0-9]*-\d+(?:\.\d+)*\b/g) ?? []).some((x) => kids.includes(x)) ? [] : [`criterion #${i + 1} names no child: ${c.text.slice(0, 80)}`]));
   } },
 ];
 

@@ -194,7 +194,7 @@ test('the mix set maps half of the AI nodes to Codex', () => {
   const opus = { provider: 'claude', model: 'opus', effort: manifest.archon.effort };
   assert.deepEqual(models, {
     'harness-adjudicate': { propose: sol('high') },
-    'harness-groom': { draft: opus, 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: opus },
+    'harness-groom': { draft: opus, 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: { ...opus, effort: 'medium' } },
     'harness-integrate': {},
     'harness-recheck': { review: sol('high') },
     'harness-selftest': {},

@@ -25,7 +25,7 @@ const sol = (effort) => ({ ...SOL, effort });
 // The mix set resolved against this repository's workflows; test/models.test.mjs checks the same object.
 const MIX = {
   'harness-adjudicate': { propose: sol('high') },
-  'harness-groom': { draft: repo(OPUS), 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: repo(OPUS) },
+  'harness-groom': { draft: repo(OPUS), 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: { ...OPUS, effort: 'medium' } },
   'harness-integrate': {},
   'harness-recheck': { review: sol('high') },
   'harness-selftest': {},
@@ -78,7 +78,8 @@ test("each set resolves against this repository's workflows; mix gives the mix s
   const resolve = (mapping) => resolveModels(mapping, workflows, manifest.archon, manifest.agents);
   assert.deepEqual(resolve(readModelSet('mix')), MIX);
   const all = (pick, models) => {
-    for (const [w, nodes] of Object.entries(models)) for (const [n, got] of Object.entries(nodes)) assert.deepEqual(got, pick, `${w}.${n}`);
+    // The groom synthesis hints its own effort (hb_effort: medium), which stands in for the repository's.
+    for (const [w, nodes] of Object.entries(models)) for (const [n, got] of Object.entries(nodes)) assert.deepEqual(got, `${w}.${n}` === 'harness-groom.synthesize' ? { ...pick, effort: 'medium' } : pick, `${w}.${n}`);
   };
   const claude = resolve(readModelSet('claude-only'));
   all(repo(OPUS), claude);

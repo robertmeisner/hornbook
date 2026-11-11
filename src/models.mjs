@@ -111,6 +111,27 @@ function select({ entries, label }, workflow, step, used) {
   return entries.find((e) => e.key === 'default');
 }
 
+// `hb_effort: <level>` on an AI node is the workflow's own default effort for a step whose work is light, such as
+// merging two small files. It stands in for archon.effort only: an effort the mapping gives still wins.
+function effortHint(lines, node, name) {
+  const key = node.keys.find((k) => k.name === 'hb_effort');
+  if (!key) return null;
+  const value = lines[key.line].slice(lines[key.line].indexOf(':') + 1).trim();
+  if (!EFFORTS.includes(value)) throw new Error(`${name} has hb_effort ${value}; use one of ${EFFORTS.join(', ')}`);
+  return value;
+}
+
+// Without a mapping a step's hint is its own effort: each checked hint line becomes the node's effort: line.
+export function writeEffortHints(text, workflow) {
+  const { lines, nodes } = parseNodes(text);
+  for (const node of nodes) {
+    if (effortHint(lines, node, `${workflow}: node ${node.id}`) === null) continue;
+    const at = node.keys.find((k) => k.name === 'hb_effort').line;
+    lines[at] = lines[at].replace('hb_effort:', 'effort:');
+  }
+  return lines.join('\n');
+}
+
 // workflows: { name: source text }. Returns { workflow: { logical node id: { provider, model, effort } } }.
 export function resolveModels(mapping, workflows, archon, agents) {
   const { entries, label } = mapping;
@@ -125,12 +146,13 @@ export function resolveModels(mapping, workflows, archon, agents) {
   const off = [];
   for (const [workflow, text] of Object.entries(workflows)) {
     models[workflow] = {};
-    for (const node of parseNodes(text).nodes.filter((n) => n.ai)) {
+    const { lines, nodes } = parseNodes(text);
+    for (const node of nodes.filter((n) => n.ai)) {
       const name = `${workflow}: node ${node.id}`;
       const own = node.keys.find((k) => ['provider', 'model', 'effort'].includes(k.name));
       if (own) throw new Error(`${name} declares ${own.name}: on line ${own.line + 1}; set it in ${MODELS_FILE} instead`);
       const e = select(mapping, workflow, node.id, used);
-      const pick = { provider: e.provider, model: e.model, effort: e.effort ?? archon.effort };
+      const pick = { provider: e.provider, model: e.model, effort: e.effort ?? effortHint(lines, node, name) ?? archon.effort };
       const kept = node.keys.find((k) => !k.claudeOnly && CLAUDE_ONLY_KEYS.includes(k.name));
       if (pick.provider === 'codex' && kept) throw new Error(`${name} keeps ${kept.name}: on line ${kept.line + 1}, which Codex cannot load; ${at(e)} maps it to codex. Mark the line #hb-claude or map the node to claude`);
       if (node.loop && pick.effort !== archon.effort) throw new Error(`${name} is a loop node and Archon ignores node effort there; ${at(e)} asks for effort ${pick.effort} but harness.json archon.effort is ${archon.effort}`);
@@ -151,6 +173,8 @@ export function applyModels(text, models, provider) {
   const out = [];
   lines.forEach((l, i) => {
     const node = owner[i];
+    // The hint is already in the node's pick, which is written below as its effort line.
+    if (node?.keys.some((k) => k.name === 'hb_effort' && k.line === i)) return;
     const pick = node?.ai ? models[node.id] : null;
     const p = pick?.provider ?? provider;
     const claude = l.match(/^(\s*)#hb-claude (.*)$/);

@@ -85,6 +85,14 @@ test('gate proposal saves the round it is given, prints its full version and has
   assert.ok(m, res.stdout);
   assert.equal(m[1], round.version);
   assert.equal(m[2], hash32(path.join(art, 'rounds/1/proposal.md')));
+  // The round holds the size, class and check count of the drafted text; task.json here has no class at all.
+  assert.deepEqual(readJson(path.join(art, 'round/round.json')), round);
+  assert.equal(round.sizes.length, 1);
+  const [own] = round.sizes;
+  assert.deepEqual(Object.keys(own), ['file', 'chars', 'budget', 'class', 'criteria', 'steps', 'paths', 'checks']);
+  assert.equal(own.file, 'proposal.md');
+  assert.ok(res.stdout.includes(`round 1: proposal size ${own.chars} of ${own.budget} characters, class ${own.class}`), res.stdout);
+  assert.ok(own.criteria > 0 && own.checks >= own.criteria, JSON.stringify(own));
 
   const before = snapshot(path.join(art, 'rounds/1'));
   refused(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')), /GATE FAILED: round: round 1 is already saved/);
@@ -118,6 +126,20 @@ test('a refused first proposal permits repair and uses the first saved proposal 
   const next = gate(cwd, ['save-synthesis', 'art', '3'], as('save-synthesis-r3'), '{"findings":[]}');
   assert.equal(next.status, 0, next.stderr);
   assert.match(readJson(path.join(art, 'synthesis.json')).findings.find((f) => f.id === 'GROWTH').text, /first saved proposal of 10000 characters/);
+});
+
+test('a size measurement that fails still saves the round, without sizes, and one line says why', () => {
+  const { cwd, art } = gateDir();
+  // The gate's copy of the task format measures nothing: its size function throws.
+  const lib = path.join(cwd, '.harness/bin/lib');
+  fs.renameSync(path.join(lib, 'format.mjs'), path.join(lib, 'format-real.mjs'));
+  fs.writeFileSync(path.join(lib, 'format.mjs'), "export * from './format-real.mjs';\nexport function taskSize() { throw new Error('size table unreadable'); }\n");
+  const res = gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1'));
+  assert.equal(res.status, 0, res.stderr);
+  const round = readJson(path.join(art, 'rounds/1/round.json'));
+  assert.deepEqual(Object.keys(round), ['n', 'version']);
+  assert.deepEqual(readJson(path.join(art, 'round/round.json')), round);
+  assert.match(res.stdout, /^round 1: proposal version [0-9a-f]{64} sha256 [0-9a-f]{32}\nround 1: sizes not measured: size table unreadable\n$/);
 });
 
 test('gate save-grill and save-synthesis print what they saved and refuse a wrong node or round', () => {
@@ -658,6 +680,8 @@ test('a fixed task never gets a SPLIT nit, gets SPLIT-FIXED for its split drafts
   assert.equal(gate(cwd, ['proposal', 'art', '1'], as('check-proposal-r1')).status, 0);
   const none = JSON.stringify({ findings: [] });
   for (const g of ['grill-structure', 'grill-risk']) assert.equal(gate(cwd, ['save-grill', 'art', g, '1'], as('save-grills-r1'), none).status, 0);
+  // With no reviewer finding the round is still no quiet one: its split drafts go to the model and to SPLIT-FIXED.
+  assert.equal(gate(cwd, ['synthesis-route', 'art', '1'], as('synthesis-route-r1')).stdout, 'merge\n');
   assert.equal(gate(cwd, ['save-synthesis', 'art', '1'], as('save-synthesis-r1'), none).status, 0);
   const findings = readJson(path.join(art, 'synthesis.json')).findings;
   assert.deepEqual(findings.map((f) => f.id), ['SPLIT-FIXED']);
@@ -738,8 +762,8 @@ test('the harness-groom drafter and synthesis prompts state the size budget and 
   for (const prompt of [structurePrompt, riskPrompt]) {
     for (const s of [
       'In round 1 you start fresh; a later round continues its own previous round.',
-      'recheck each blocker and should finding you reported earlier against the new draft',
-      'report only the unresolved ones with their original ids and severities',
+      'read $ARTIFACTS_DIR/proposal.md and $ARTIFACTS_DIR/round/open.json',
+      'Do not report an earlier finding again',
       'add a new finding only if it is a blocker',
     ]) assert.ok(prompt.includes(s), s);
   }
@@ -943,15 +967,23 @@ test('mechanical observations preserve baseline evidence and distinguish the thr
   ];
   const saved = gate(cwd, ['save-grill', art, 'grill-risk', '1'], as('save-grills-r1'), JSON.stringify({ findings: [], observations }));
   assert.equal(saved.status, 0, saved.stderr);
-  const findings = readJson(path.join(art, 'rounds/1/grill-risk.json')).findings;
-  assert.deepEqual(findings.map(({ severity }) => severity), ['nit', 'blocker', 'should', 'nit']);
-  for (const [i, outcome] of ['expected pre-change failure', 'contradicted prerequisite or invariant', 'potentially delivered', 'untestable'].entries()) {
-    assert.ok(findings[i].text.includes(observations[i].criterion));
-    assert.ok(findings[i].text.includes(outcome));
-    assert.ok(findings[i].text.includes(observations[i].evidence));
-    assert.ok(findings[i].text.includes(`result: ${observations[i].result}`));
-  }
-  assert.deepEqual(readJson(path.join(art, 'round/grill-risk.json')).findings, findings);
+  // The observations are saved in their own field; only the contradicted invariant is also a blocker finding, whose id
+  // comes from the criterion it checks.
+  const round = readJson(path.join(art, 'rounds/1/grill-risk.json'));
+  assert.deepEqual(round.observations, observations);
+  assert.deepEqual(round.findings.map(({ id, severity }) => [id, severity]), [[`ROBS-${createHash('sha256').update('2:existing invariant').digest('hex').slice(0, 8)}`, 'blocker']]);
+  for (const part of [observations[1].criterion, 'contradicted prerequisite or invariant', observations[1].evidence, 'result: fail']) assert.ok(round.findings[0].text.includes(part), part);
+  assert.deepEqual(readJson(path.join(art, 'round/grill-risk.json')), round);
+  assert.deepEqual(round.rechecked, []);
+  // A reviewer that sends no observations saves an empty list beside its own findings, and a rechecked entry the
+  // round did not list is left out: round 1 of a fresh task lists nothing.
+  const none = gate(cwd, ['save-grill', art, 'grill-structure', '1'], as('save-grills-r1'), JSON.stringify({ findings: [{ id: 'S1', severity: 'should', text: 'tighten' }], observations: null, rechecked: ['S0'] }));
+  assert.equal(none.status, 0, none.stderr);
+  const plain = readJson(path.join(art, 'rounds/1/grill-structure.json'));
+  assert.deepEqual([plain.findings, plain.observations, plain.rechecked], [[{ id: 'S1', severity: 'should', text: 'tighten' }], [], []]);
+  const badIds = gate(cwd, ['save-grill', art, 'grill-structure', '1'], as('save-grills-r1'), JSON.stringify({ findings: [], observations: [], rechecked: ['S1', ''] }));
+  assert.notEqual(badIds.status, 0);
+  assert.match(badIds.stderr, /invalid rechecked list/);
   const invalid = gate(cwd, ['save-grill', art, 'grill-structure', '1'], as('save-grills-r1'), JSON.stringify({ findings: [], observations: [{ ...observations[0], evidence: '' }] }));
   assert.notEqual(invalid.status, 0);
   assert.match(invalid.stderr, /invalid mechanical observation/);

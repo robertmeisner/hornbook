@@ -55,14 +55,18 @@ function whenTrue(when, output) {
 }
 
 // Archon's rules, applied in the expanded order: a dependency that failed or was skipped skips the node unless it is
-// all_done; a false when skips it; a continuation whose source did not complete fails; a run node takes its outcome
+// all_done, or none_failed_min_one_success with no failed and at least one completed dependency (observed with Archon
+// 0.14.0: a dependency skipped by its when does not stop such a node); a false when skips it; a continuation whose source did not complete fails; a run node takes its outcome
 // from run(), which also sees the states so far.
 function simulate(graph, run, after = () => {}) {
   const state = new Map();
   const output = new Map();
   const log = new Map();
   for (const [id, node] of graph) {
-    if (node.rule !== 'all_done' && node.deps.some((d) => state.get(d) !== 'completed')) { state.set(id, 'skipped'); continue; }
+    const blocked = node.rule === 'none_failed_min_one_success'
+      ? node.deps.some((d) => state.get(d) === 'failed') || !node.deps.some((d) => state.get(d) === 'completed')
+      : node.rule !== 'all_done' && node.deps.some((d) => state.get(d) !== 'completed');
+    if (blocked) { state.set(id, 'skipped'); continue; }
     if (node.when && !whenTrue(node.when, output)) { state.set(id, 'skipped'); continue; }
     const resumed = node.body.match(/^    context: \{ resume: ([\w-]+) \}$/m)?.[1];
     if (resumed && state.get(resumed) !== 'completed') { state.set(id, 'failed'); output.set(id, ''); continue; }
@@ -209,6 +213,8 @@ function groomScenario(settledRounds) {
         ? { state: 'completed', output: 'refine-cycle settled' }
         : { state: 'failed', output: 'refine-cycle reached its limit of 3 rounds without settling' };
     }
+    // A round with material findings: the route sends its synthesis to the model step.
+    if (/^synthesis-route-r\d+$/.test(id)) return { state: 'completed', output: 'merge' };
     return { state: 'completed' };
   });
 }
@@ -431,6 +437,23 @@ test('harness-groom settles in round 2 without a round 3, or fails at its limit 
   assert.ok(!parseNodes(GROOM).has('draft-r4'), 'no round past the limit exists');
 });
 
+test('a quiet round skips only the synthesis model step: the round\'s own save node still runs', () => {
+  const graph = parseNodes(GROOM);
+  assert.deepEqual(graph.get('save-synthesis-r1').deps, ['synthesis-route-r1', 'synthesize-r1']);
+  assert.equal(graph.get('save-synthesis-r1').rule, 'none_failed_min_one_success');
+  const { state, output } = simulate(graph, (id) => {
+    if (/^synthesis-route-r\d+$/.test(id)) return { state: 'completed', output: 'quiet' };
+    if (/^refine-cycle-check-r\d+$/.test(id)) return { state: 'completed', output: 'settled' };
+    return { state: 'completed', output: id === 'refine-cycle' ? 'refine-cycle settled' : '' };
+  });
+  assert.equal(state.get('synthesize-r1'), 'skipped');
+  assert.equal(state.get('save-synthesis-r1'), 'completed');
+  assert.equal(output.get('refine-cycle-check-r1'), 'settled');
+  // A round that never started has no completed dependency, so its save node stays skipped.
+  for (const id of ['synthesis-route-r2', 'synthesize-r2', 'save-synthesis-r2', 'save-synthesis-r3']) assert.equal(state.get(id), 'skipped', id);
+  assert.equal(state.get('final-gate'), 'completed');
+});
+
 test('a refused proposal ends the run at the next round\'s reviewer continuation', () => {
   const graph = parseNodes(GROOM);
   assert.match(graph.get('check-proposal-r1').body, /proposal-refusal\.txt/);
@@ -447,6 +470,7 @@ test('a refused proposal ends the run at the next round\'s reviewer continuation
       return { state: settled ? 'completed' : 'failed', output: settled ? 'refine-cycle settled' : 'refine-cycle reached its limit of 3 rounds without settling' };
     }
     if (id === 'final-gate') return { state: saved(3) ? 'completed' : 'failed' };
+    if (/^synthesis-route-r\d+$/.test(id)) return { state: 'completed', output: 'merge' };
     return { state: 'completed' };
   });
   // The refused round saved no reviewers' session, so the next round's reviewer continuations fail.

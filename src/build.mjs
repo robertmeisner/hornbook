@@ -695,6 +695,10 @@ export async function recoverRelease(project) {
     const staging = fs.mkdtempSync(path.join(path.dirname(dest), '.rebuild-'));
     try {
       fs.cpSync(result.dir, staging, { recursive: true });
+      // Recovery cannot establish the original release's cost evidence.
+      const metadata = readJson(path.join(staging, 'release.json'));
+      delete metadata.estimate;
+      writeJson(path.join(staging, 'release.json'), metadata);
       fs.renameSync(staging, dest);
     } finally { fs.rmSync(staging, { recursive: true, force: true }); }
     return true;

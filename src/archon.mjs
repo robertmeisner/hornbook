@@ -848,7 +848,7 @@ function stepNeed(step, authState, env) {
 }
 
 function estimateText(estimate, { workflow, sizeClass, deepseek }) {
-  if (!estimate) return ['estimate: no estimate is available for this release; it was built before estimates were shipped'];
+  if (!estimate) return ['estimate: no estimate is available for this release; original evidence is unavailable'];
   const lines = [];
   const source = estimate.source ?? 'docs/costs.md';
   const workflowMean = estimate.workflows?.[workflow];
@@ -871,7 +871,7 @@ function estimateText(estimate, { workflow, sizeClass, deepseek }) {
 
 // `hb run --preflight`: read what the run would need, print it, and stop before any Archon process, run record or
 // model call. Launch refusals are reported as unmet requirements. Returns { ok, lines }; the caller prints and exits.
-export function preflightReport(project, workflow, { task, actor, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
+export function preflightReport(project, workflow, { task, actor, subject, branch, message = '', noWorktree = false, env = process.env, auth = () => ({}) } = {}) {
   const release = activeRelease(project);
   const steps = workflowSteps(project, workflow);
   const authState = auth(env) ?? {};
@@ -891,8 +891,20 @@ export function preflightReport(project, workflow, { task, actor, message = '', 
     : 'worktree: the run uses its own git worktree; the current checkout is left unchanged');
   let launchOk = true;
   try {
-    preflightRun(project, workflow, message, { noWorktree, task, actor });
-    lines.push('launch checks: all pass');
+    if (subject !== undefined && workflow !== ADJUDICATE) throw new Error(`--subject is only for ${ADJUDICATE}`);
+    if (workflow === ADJUDICATE && !task) throw new Error(`${ADJUDICATE} needs --task`);
+    if (workflow === ADJUDICATE) {
+      const sel = taskScript(project, ['findings', task, ...(subject !== undefined ? ['--subject', subject] : []), '--json']);
+      if (sel.condition === 'PAUSED') throw new Error(`${task} is paused; nothing to adjudicate`);
+    }
+    precheck(personalFiles(env));
+    if (workflow === INTEGRATE) {
+      launchIntegrate(project, { task, actor, noWorktree, preflight: true, listRuns: () => ({ runs: [] }) });
+      lines.push('launch checks: Archon run-state checks unknown without an Archon process');
+    } else {
+      preflightRun(project, workflow, message, { noWorktree, task, actor, branch });
+      lines.push('launch checks: Archon run-state checks unknown without an Archon process');
+    }
   } catch (err) {
     launchOk = false;
     lines.push(`unmet: ${err.message}`);

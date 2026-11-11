@@ -91,7 +91,7 @@ test('AC 9: a mapped release names every AI step provider and the sign-in or key
   assert.ok(ready.lines.includes('step plan: claude/claude-sonnet-5-5; Claude login present'));
   assert.ok(ready.lines.includes('step write: codex/gpt-5-codex; Codex login present'));
   assert.ok(ready.lines.includes('step check: claude/deepseek-flash; DEEPSEEK_API_KEY present'));
-  assert.ok(ready.lines.includes('launch checks: all pass'));
+  assert.ok(ready.lines.includes('launch checks: Archon run-state checks unknown without an Archon process'));
 
   const absent = preflightReport(w.project, 'demo', { env: {}, auth: () => ({ claude: false, codex: false }) });
   assert.equal(absent.ok, false);
@@ -143,7 +143,7 @@ test('AC 10: a DeepSeek release prints no USD figure, and a release without evid
   assert.equal(report.lines.some((line) => line.includes('$')), false);
 
   const old = world({ yaml: NO_AI, estimate: null });
-  assert.ok(preflightReport(old.project, 'demo', {}).lines.includes('estimate: no estimate is available for this release; it was built before estimates were shipped'));
+  assert.ok(preflightReport(old.project, 'demo', {}).lines.includes('estimate: no estimate is available for this release; original evidence is unavailable'));
   const empty = world({ yaml: NO_AI, estimate: { label: 'estimate', source: 'docs/costs.md', workflows: {}, classes: {} } });
   assert.ok(preflightReport(empty.project, 'demo', {}).lines.includes('estimate: no estimate is available for workflow demo'));
 });
@@ -239,7 +239,7 @@ test('AC 9: the command exits 0 when the needed key is present and non-zero when
   const present = cli(w, ['demo', '--preflight'], { DEEPSEEK_API_KEY: 'test-key' });
   assert.equal(present.status, 0, present.stderr);
   assert.ok(lines(present).includes('step think: claude/deepseek-flash; DEEPSEEK_API_KEY present'));
-  assert.ok(lines(present).includes('launch checks: all pass'));
+  assert.ok(lines(present).includes('launch checks: Archon run-state checks unknown without an Archon process'));
   assert.equal(present.stderr, '');
 });
 
@@ -259,4 +259,15 @@ test('a preflight without a workflow, or for one the release does not ship, is r
   const unknown = cli(w, ['nope', '--preflight']);
   assert.equal(unknown.status, 1);
   assert.match(unknown.stderr, /^hb: the active release has no workflow nope/);
+});
+
+test('preflight reports the subject restriction and integration admission', () => {
+  const w = world({ yaml: NO_AI });
+  const subject = preflightReport(w.project, 'demo', { subject: 'code', env: {} });
+  assert.equal(subject.ok, false);
+  assert.ok(subject.lines.some((line) => line.includes('--subject is only for')));
+  writeFile(path.join(w.project, '.archon/workflows/harness/harness-integrate/harness-integrate.yaml'), NO_AI);
+  const integration = preflightReport(w.project, 'harness-integrate', { env: {} });
+  assert.equal(integration.ok, false);
+  assert.ok(integration.lines.some((line) => line.includes('needs --task')));
 });

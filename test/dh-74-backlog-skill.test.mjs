@@ -121,7 +121,7 @@ test('AC2: the backlog reference follows the parser, the configured target and t
   for (const text of [
     'APP-1', 'human:pat', 'claude:coord', 'delegations', 'configured target', 'rather than assuming `main`',
     'do not assume a universal mandatory procedure', 'not an exhaustive file or method restriction',
-    'hb task path-ownership', 'BOM', 'status` line is a copy', 'parent_task_id', '20,000', 'maxRunChars',
+    'hb task path-ownership', 'BOM', 'status` line is a copy', 'parent_task_id', '40,000', 'maxRunChars',
     '--decline', 'hb task groom', 'hb run harness-groom', 'milestone', 'priority', 'dependencies',
   ]) assert.ok(backlog.includes(text), `backlog.md explains ${text}`);
   for (const file of NEW_REFERENCES) assert.doesNotMatch(read(file), /\bDH-\d+\b/, `${file} carries no repository task ids`);

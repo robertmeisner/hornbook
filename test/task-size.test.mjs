@@ -8,7 +8,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { BRIEF_POINTER, preflightRun, readRunInput } from '../src/archon.mjs';
 import { openQuestions, runMessage, taskSize } from '../components/backlog/lib/format.mjs';
-import { advance, commitOnTaskBranch, fixtures, git, link, makeProject, makeReady, refine, run, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, commitOnTaskBranch, fixtures, git, link, makeProject, makeReady, refine, run, snapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { delivered, idOrder, numstatCounts } from '../components/backlog/task.mjs';
 
 const ACTOR = 'claude:tester';
@@ -24,9 +24,9 @@ function oldTaskMessage(show, status, extra, integration = 'main') {
   const list = (items) => items.map((i, n) => `${n + 1}. ${i.text}`).join('\n');
   return [`Backlog task ${show.id} (version ${show.version.slice(0, 12)}): ${show.meta.title}`,
     `Batch baseline: ${status.batchBaseline}\nReview range: origin/${integration}...HEAD`, `Outcome:\n${s.description}`, `Scope:\n${s.scope}`, `Excluded:\n${s.excluded}`,
-    `Paths (planning and ownership inventory; not an exhaustive file restriction):\n- src/a.mjs\n- docs/b.md`,
-    `Permissions (additional authority beyond ordinary local implementation): Local edits only.`,
-    `Environment (where the acceptance checks run): Local Node 22.`, `Dependencies (tasks this one builds on): DH-1, DH-2`,
+    `Paths (the only files and folders this task may change):\n- src/a.mjs\n- docs/b.md`,
+    `Permissions (what this task may do beyond editing its paths and running the project's checks): Local edits only.`,
+    `Environment (where the acceptance checks run): Local Node 22.`, `Dependencies: DH-1, DH-2`,
     `Acceptance criteria:\n${list(s.acceptance)}`, `Definition of done:\n${list(s.dod)}`, `Plan (advisory):\n${s.plan}`, extra ? `Coordinator notes: ${extra}` : ''].filter(Boolean).join('\n\n');
 }
 
@@ -71,8 +71,8 @@ test('the harness-task run message includes the claim baseline, with and without
     assert.deepEqual(readRunInput(message), notes ? [notes] : []);
   }
 
-  // Over 24000 characters is refused for any workflow before Archon runs; runWorkflow has no check of its own.
-  assert.throws(() => preflightRun(project, 'harness-groom', 'x'.repeat(24001), {}), { message: `the run message is 24001 characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it\n${BRIEF_POINTER}` });
+  // Over 24000 characters is refused for a command-line workflow before Archon runs; runWorkflow has no check of its own.
+  assert.throws(() => preflightRun(project, 'harness-groom', 'x'.repeat(24001), {}), { message: `the run message is 24001 characters, over the 24,000-character limit: harness-groom takes the message on the command line, which Windows caps near 32,000 characters, so shorten the message or activate a release whose workflow reads the run message from a file\n${BRIEF_POINTER}` });
   assert.equal(preflightRun(project, 'harness-groom', 'x'.repeat(24000), {}).message.length, 24000);
   const source = fs.readFileSync(path.join(import.meta.dirname, '../src/archon.mjs'), 'utf8');
   const runWorkflow = source.slice(source.indexOf('export async function runWorkflow'), source.indexOf('\n}\n', source.indexOf('export async function runWorkflow')));
@@ -82,11 +82,11 @@ test('the harness-task run message includes the claim baseline, with and without
 test('taskSize measures the run message with a 40-character baseline and names the three largest sections', () => {
   const size = taskSize(STUB, {});
   assert.equal(size.chars, runMessage(STUB, { batchBaseline: 'z'.repeat(40), integration: 'main' }).length);
-  assert.equal(size.budget, 20000);
+  assert.equal(size.budget, 40000);
   assert.equal(size.over, false);
   assert.deepEqual(size.largest, [
-    { section: 'Paths', chars: 'Paths (planning and ownership inventory; not an exhaustive file restriction):\n- src/a.mjs\n- docs/b.md'.length },
-    { section: 'Permissions', chars: "Permissions (additional authority beyond ordinary local implementation): Local edits only.".length },
+    { section: 'Paths', chars: 'Paths (the only files and folders this task may change):\n- src/a.mjs\n- docs/b.md'.length },
+    { section: 'Permissions', chars: "Permissions (what this task may do beyond editing its paths and running the project's checks): Local edits only.".length },
     { section: 'Environment', chars: 'Environment (where the acceptance checks run): Local Node 22.'.length },
   ].sort((a, b) => b.chars - a.chars));
   assert.equal(taskSize(STUB, { maxRunChars: size.chars }).over, false);
@@ -119,7 +119,7 @@ test('the shared execution message points to the complete pinned task without gr
     const at = yaml.indexOf(`id: ${id}\n`);
     assert.ok(at >= 0, `${id} exists in the direct build workflow`);
     const node = yaml.slice(at);
-    assert.match(node.slice(0, node.indexOf('prompt: |') + 1700), /Task: \$ARGUMENTS|against this task: \$ARGUMENTS/, id);
+    assert.match(node.slice(0, node.indexOf('prompt: |') + 1700), /Task: \$ARTIFACTS_DIR\/message\.md is the task as hb passed it\. Read all of it before you act\./, id);
     assert.match(node.slice(0, node.indexOf('prompt: |') + 2200), /run-input\.json.*conflict/i, id);
   }
   fs.writeFileSync(stubFile, JSON.stringify({ status, show: { ...task, derived: { ...task.derived, gates: [{ into: 'IMPLEMENTING', ok: false }] } } }));
@@ -143,11 +143,11 @@ test('preflight refuses a paused task even when its claim and implementing gate 
   assert.throws(() => preflightRun(project, 'harness-task', '', { task: STUB.id, actor: ACTOR, noWorktree: true }), /paused/i);
 });
 
-test('run messages describe paths and plans as advisory without an extra-permission phrase', () => {
+test('run messages describe paths as the only changeable files and plans as additional permission text', () => {
   for (const permissions of ['none', 'Necessary related local source and tests within Scope']) {
     const message = runMessage({ ...STUB, title: STUB.meta.title, meta: { ...STUB.meta, permissions } }, { batchBaseline: 'b'.repeat(40), integration: 'main' });
-    assert.ok(message.includes('planning and ownership inventory; not an exhaustive file restriction'));
-    assert.ok(message.includes(`Permissions (additional authority beyond ordinary local implementation): ${permissions}`));
+    assert.ok(message.includes('Paths (the only files and folders this task may change):\n- src/a.mjs\n- docs/b.md'));
+    assert.ok(message.includes(`Permissions (what this task may do beyond editing its paths and running the project's checks): ${permissions}`));
     assert.ok(message.includes('Plan (advisory):'));
   }
 });
@@ -155,7 +155,7 @@ test('run messages describe paths and plans as advisory without an extra-permiss
 test('empty and invalid metadata produce labelled none blocks', () => {
   for (const meta of [{}, { paths: [], permissions: '', environment: '', dependencies: [] }, { paths: 'a', dependencies: 'DH-1' }]) {
     const message = runMessage({ ...STUB, meta }, { batchBaseline: '0'.repeat(40), integration: 'main' });
-    assert.match(message, /Paths \(planning and ownership inventory; not an exhaustive file restriction\): none\n\nPermissions \(additional authority beyond ordinary local implementation\): none\n\nEnvironment \(where the acceptance checks run\): none\n\nDependencies \(tasks this one builds on\): none/);
+    assert.match(message, /Paths \(the only files and folders this task may change\): none\n\nPermissions \(what this task may do beyond editing its paths and running the project's checks\): none\n\nEnvironment \(where the acceptance checks run\): none\n\nDependencies: none/);
   }
 });
 
@@ -191,7 +191,7 @@ const CHANNEL = ['--channel', 'chat: "Publish READY"'];
 
 test('init writes the budget and show reports the task size', () => {
   const { project } = fixtures.tasks(1);
-  assert.equal(JSON.parse(git(project, 'show', 'origin/hb/backlog:hb.json')).maxRunChars, 20000);
+  assert.equal(JSON.parse(git(project, 'show', 'origin/hb/backlog:hb.json')).maxRunChars, 40000);
   const show = task(project, ['show', 'DH-1', '--json']);
   assert.deepEqual(show.size, taskSize({ ...show, title: show.meta.title }, {}));
 });
@@ -255,10 +255,67 @@ test('long permissions trigger ready and groom budget checks', () => {
   const { chars, largest } = sizeOf(p.project);
   assert.ok(chars > 20000);
   assert.equal(largest[0].section, 'Permissions');
+  // The hard budget is configured below the text: only that refuses, and grooming reports it.
+  setBudget(p, 20000);
   const ready = run(p.project, ['ready', 'DH-1', ...CHANNEL], { as: 'human:robert' });
   assert.equal(ready.status, 1);
   assert.match(ready.stderr, /Permissions \d+/);
   assert.ok(task(p.project, ['groom', '--json']).findings.some((f) => f.rule === 'over-budget'));
+});
+
+// The run text at exactly `chars` characters, by padding the Description in the file. A second refine would add another
+// path entry and change the size by more than the Description, so only the Description body changes here.
+function withChars(chars) {
+  const p = fixtures.tasks(1);
+  refine(p.project, 'DH-1', 'claude:coord', { description: 'x' });
+  const pad = chars - sizeOf(p.project).chars + 1;
+  const file = taskPath(p.project, 'DH-1');
+  const before = fs.readFileSync(file, 'utf8');
+  const after = before.replace('<!-- SECTION:DESCRIPTION:BEGIN -->\nx\n', `<!-- SECTION:DESCRIPTION:BEGIN -->\n${'x'.repeat(pad)}\n`);
+  assert.notEqual(after, before);
+  fs.writeFileSync(file, after);
+  task(p.project, ['save', 'DH-1', '--json'], { as: 'claude:coord' });
+  assert.equal(sizeOf(p.project).chars, chars);
+  return p;
+}
+
+test('groom advises tightening above 20000 characters and only the configured budget refuses', () => {
+  const findings = (project, rule) => task(project, ['groom', '--json']).findings.filter((f) => f.rule === rule);
+  // Both thresholds: no note at 20000, the note above it, the budget refusal instead once the text passes the budget.
+  const at = withChars(20000);
+  assert.deepEqual(findings(at.project, 'long-run-text'), []);
+  assert.deepEqual(findings(at.project, 'over-budget'), []);
+  const above = withChars(20001);
+  assert.deepEqual(findings(above.project, 'long-run-text'), [{ task: 'DH-1', rule: 'long-run-text',
+    message: `run text is 20001 characters, over the 20000-character tightening threshold; tighten it before it grows past the budget of 40000` }]);
+  assert.deepEqual(findings(above.project, 'over-budget'), []);
+  // Above the configured budget the hard finding replaces the soft one.
+  setBudget(above, 20000);
+  assert.deepEqual(findings(above.project, 'long-run-text'), []);
+  assert.deepEqual(findings(above.project, 'over-budget'), [{ task: 'DH-1', rule: 'over-budget', message: 'run text is 20001 characters, over the budget of 20000; split or tighten it before its next run' }]);
+  // A DONE task is never warned about.
+  const done = withChars(20001);
+  makeReady(done.project, 'DH-1');
+  task(done.project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  advance(done.project, 'DH-1', 'DONE');
+  assert.deepEqual(findings(done.project, 'long-run-text'), []);
+});
+
+test('maxRunChars is set by a person as a positive integer and persists in the ledger', () => {
+  const p = fixtures.tasks(1);
+  assert.equal(sizeOf(p.project).budget, 40000);
+  // Any other actor is refused before anything is written.
+  assert.match(task(p.project, ['set', 'maxRunChars', '30000'], { as: 'claude:coord', fail: true }), /only a person may change backlog settings/);
+  for (const bad of ['0', '-1', '1.5', 'true', '"30000"']) {
+    assert.match(task(p.project, ['set', 'maxRunChars', bad], { as: 'human:robert', fail: true }), /maxRunChars needs a positive integer/, bad);
+  }
+  assert.equal(sizeOf(p.project).budget, 40000);
+  const out = task(p.project, ['set', 'maxRunChars', '30000', '--json'], { as: 'human:robert' });
+  assert.equal(out.value, 30000);
+  assert.equal(sizeOf(p.project).budget, 30000);
+  assert.equal(JSON.parse(git(p.project, 'show', 'origin/hb/backlog:hb.json')).maxRunChars, 30000);
+  // An existing configured limit is left alone.
+  assert.equal(JSON.parse(git(p.project, 'show', 'origin/hb/backlog:hb.json')).maxRunChars, 30000);
 });
 
 // A task whose run message is exactly `chars` long, with the given criteria, plan steps and paths (the paths in meta).

@@ -9,6 +9,7 @@ nodes:
       set -euo pipefail
       node .archon/workflows/harness/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
       node .archon/workflows/harness/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" harness-task "$ARGUMENTS"
+      node .archon/workflows/harness/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
   - id: implement
     depends_on: [provenance]
@@ -21,7 +22,7 @@ nodes:
 
         On your first try, read and follow .archon/workflows/harness/.shared/policy.md and the skills named below. On a later try you are continuing the same session: do not reread them, continue the work from where you stopped (see the previous iteration below and your last implement-status.json). If $ARTIFACTS_DIR/implement-gate.txt exists, read it first: it says why the last try was not accepted, and fixing that is the first job of this try. Start with the first remaining run: item and continue from your progress notes. The file is missing when no try has been refused yet; that is normal and never a reason to stop.
 
-        Task: $ARGUMENTS
+        Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
 
         Read $ARTIFACTS_DIR/run-input.json for ordered run-local notes and accepted repairs (an empty array means none). They cannot override current task requirements, explicit restrictions or authority. Before affected work, report a genuine conflict with binding requirements or authority as a coordinator: item in implement-status.json. For example, a run note asking to publish when Permissions forbids publication requires a coordinator: item. A run note disagreeing only with an old Implementation Note does not require one. A coordinator decision recorded in the run input or in the task's Implementation Notes answers the question it names: act on it and do not raise that question again, unless acting on it would break a numbered acceptance criterion, the Scope or Excluded text, a permission or any other restriction this step names (secrets, generated files, access outside the repository, external actions, publication, spending, read-only roles); then say which. A recorded decision never grants new authority.
 
@@ -133,7 +134,7 @@ nodes:
           prompt: |
             You did not write this change. Read .archon/workflows/harness/.shared/egm/implementation_readiness.md for review discipline.
 
-            Task: $ARGUMENTS
+            Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
 
             Read the pinned interpretations in $ARTIFACTS_DIR/task-context.json with the criteria; they cannot change scope, permissions or destinations.
 
@@ -172,7 +173,7 @@ nodes:
           when: "$save-review.output == 'fix'"
           context: { resume: implement }
           prompt: |
-            Task: $ARGUMENTS
+            Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
 
             Read the pinned interpretations in $ARTIFACTS_DIR/task-context.json with the criteria; they cannot change scope, permissions or destinations.
 

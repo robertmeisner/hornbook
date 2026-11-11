@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, RUN_ID, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, lastAttemptOf, launchLine, prepareRecovery, prepareRun, withRecordLock } from './archon.mjs';
+import { ACTIVE, RUN_ID, appendRunsLine, archonEnv, archonTry, cancelRun, checkSpend, lastAttemptOf, launchLine, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, restoreMessageFile, runMessageRoute, withRecordLock } from './archon.mjs';
 import { settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 
@@ -77,14 +77,31 @@ export async function launchDetached(project, workflow, message, opts = {}) {
   const spec = {
     launch, token, host: os.hostname(), project, bin: prep.bin, workflow, args: [...prep.where, prep.message],
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, log, timing,
+    // The supervisor owns the run message folder once it starts; it removes the folder when Archon exits.
+    ...(prep.messageFile && { messageDir: prep.messageFile.dir }),
   };
-  const fd = fs.openSync(log, 'a');
-  // The supervisor's own queries keep the person's GIT_CONFIG_GLOBAL; only its run child gets the harness (runEnvOf).
-  const child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env: { ...prep.env, HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig }, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
-  fs.closeSync(fd);
+  let child;
+  try {
+    const fd = fs.openSync(log, 'a');
+    try {
+      // The supervisor's own queries keep the person's GIT_CONFIG_GLOBAL; only its run child gets the harness (runEnvOf).
+      child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env: { ...prep.env, HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig }, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
+    } finally { fs.closeSync(fd); }
+  } catch (e) {
+    removeMessageFile(prep.messageFile?.dir);
+    throw e;
+  }
   let exit = null;
-  child.on('exit', (code, signal) => { exit = { code, signal }; });
-  child.on('error', (e) => { exit = { error: e.message }; });
+  // Until the supervisor writes its pid line it has not taken the message folder; a supervisor that never started, or
+  // exited before that line, leaves the folder to this launcher.
+  const removeUnownedMessage = () => {
+    if (!prep.messageFile) return;
+    let owned = false;
+    try { owned = fs.readFileSync(log, 'utf8').includes(`supervisor-pid ${child.pid}`); } catch { /* no log yet */ }
+    if (!owned) removeMessageFile(prep.messageFile.dir);
+  };
+  child.on('exit', (code, signal) => { exit = { code, signal }; removeUnownedMessage(); });
+  child.on('error', (e) => { exit = { error: e.message }; removeUnownedMessage(); });
   child.stdin.on('error', () => {});
   child.stdin.end(JSON.stringify(spec));
   // The pipe must not keep this command alive once the run is confirmed.
@@ -158,21 +175,47 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
   const token = randomBytes(12).toString('hex');
   const log = path.join(project, '.harness', `last-run-${launch}.log`);
   const continuation = { mode: prep.mode, attempt, actor: prep.actor, originalActor: prep.originalActor, ...(adopt && { sourceRun: prep.runId }) };
+  // A file-route continuation needs its message file while the new Archon process goes: --adopt gets a fresh pointer to
+  // the rebuilt full message, --resume reads the pointer the source run recorded. The supervisor removes the folder when
+  // Archon exits; a start that never takes ownership leaves the folder to this launcher.
+  const fileRoute = runMessageRoute(project, 'harness-task') === 'file';
+  let messageFile = null;
+  let argvMessage = prep.message;
+  try {
+    if (fileRoute) {
+      if (adopt) { messageFile = prepareMessage(prep.messageText); argvMessage = messageFile.text; }
+      else messageFile = restoreMessageFile(prep.message, prep.messageText);
+    }
+  } catch (error) { removeMessageFile(messageFile?.dir); throw error; }
   const spec = {
     launch, token, host: os.hostname(), project, bin: prep.bin, workflow: 'harness-task',
     // --resume works the same run id, so the supervisor learns it up front; --adopt names a new run and the supervisor
     // reads its id from Archon's output.
-    argv: adopt ? ['workflow', 'run', 'harness-task', prep.message, '--adopt', prep.runId] : ['workflow', 'resume', prep.runId],
+    argv: adopt ? ['workflow', 'run', 'harness-task', argvMessage, '--adopt', prep.runId] : ['workflow', 'resume', prep.runId],
     expectedRun: adopt ? null : prep.runId,
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore,
     deliveryLaunch: adopt ? prep.adoptProof : null, continuation, log, timing,
+    ...(messageFile && { messageDir: messageFile.dir }),
   };
-  const fd = fs.openSync(log, 'a');
-  const child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env: { ...prep.env, HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig }, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
-  fs.closeSync(fd);
+  let child;
+  try {
+    const fd = fs.openSync(log, 'a');
+    try {
+      child = spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env: { ...prep.env, HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig }, detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
+    } finally { fs.closeSync(fd); }
+  } catch (e) {
+    removeMessageFile(messageFile?.dir);
+    throw e;
+  }
   let exit = null;
-  child.on('exit', (code, signal) => { exit = { code, signal }; });
-  child.on('error', (e) => { exit = { error: e.message }; });
+  const removeUnownedMessage = () => {
+    if (!messageFile) return;
+    let owned = false;
+    try { owned = fs.readFileSync(log, 'utf8').includes(`supervisor-pid ${child.pid}`); } catch { /* no log yet */ }
+    if (!owned) removeMessageFile(messageFile.dir);
+  };
+  child.on('exit', (code, signal) => { exit = { code, signal }; removeUnownedMessage(); });
+  child.on('error', (e) => { exit = { error: e.message }; removeUnownedMessage(); });
   child.stdin.on('error', () => {});
   child.stdin.end(JSON.stringify(spec));
   child.stdin.unref();
@@ -194,7 +237,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
         const detail = archonTry(prep.bin, project, ['workflow', 'get', line.run, '--json'], remaining(timing.readMs), prep.plain);
         if (detail) {
           if (detail.workflow_name !== 'harness-task') return fail(`the adopted run named ${detail.workflow_name}, not harness-task`, line.run);
-          if (String(detail.user_message ?? '') !== prep.message) return fail('the adopted run does not carry the original run message', line.run);
+          if (String(detail.user_message ?? '') !== argvMessage) return fail('the adopted run does not carry the original run message', line.run);
           if (detail.working_path !== prep.workingPath) return fail(`the adopted run works at ${detail.working_path ?? 'no path'}, not the original worktree ${prep.workingPath}`, line.run);
           const at = new Date().toISOString();
           appendRunsLine(project, { ...row, state: 'started', continuedBy: line.run, at });
@@ -266,7 +309,10 @@ const readStdin = () => new Promise((resolve, reject) => {
 // exits when Archon exits. Its log is the only place the wait reads from; nothing here writes a verdict.
 export async function supervise() {
   const spec = JSON.parse(await readStdin());
-  const { project, bin, token, launch, workflow, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, timing } = spec;
+  const { project, bin, token, launch, workflow, args, argv, expectedRun, continuation, log, limits, dayBefore, ledgerBefore, deliveryLaunch, messageDir, timing } = spec;
+  // The detached launcher created the run message folder and hands it to this supervisor, which removes it after Archon
+  // has exited, on every exit path the supervisor itself takes.
+  if (messageDir) process.on('exit', () => removeMessageFile(messageDir));
   const out = (text) => fs.writeSync(1, text);
   const env = runEnvOf(process.env);
   delete process.env.HB_RUN_GIT_CONFIG_GLOBAL;

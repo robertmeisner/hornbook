@@ -530,7 +530,7 @@ test('correlation is included in the command line length guard', () => {
   assert.ok(preflightRun(project, 'harness-task', note, { task: ID, actor: ACTOR }).message.length <= 24000);
   const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
   process.env.HB_HOME = home; process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
-  try { assert.throws(() => prepareRun(project, 'harness-task', note, { task: ID, actor: ACTOR }), /24000-character/); }
+  try { assert.throws(() => prepareRun(project, 'harness-task', note, { task: ID, actor: ACTOR }), /24,000-character/); }
   finally { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 });
 

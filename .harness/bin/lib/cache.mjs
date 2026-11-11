@@ -42,7 +42,7 @@ const validSnapshot = (s, commit) => !!s && s.commit === commit && Array.isArray
   && s.files.every((f) => Array.isArray(f) && f.length === 3 && typeof f[0] === 'string' && isId(f[1]) && typeof f[2] === 'string')
   && s.order.every((o) => Array.isArray(o) && o.length === 3 && typeof o[0] === 'string' && Number.isInteger(o[1]) && isId(o[2]));
 
-const ANSWER = { a: (v) => typeof v === 'boolean', c: (v) => Number.isInteger(v) && v >= 0, p: (v) => v === 'empty' || isId(v) };
+const ANSWER = { m: (v) => v === null || isId(v), a: (v) => typeof v === 'boolean', c: (v) => Number.isInteger(v) && v >= 0, p: (v) => v === 'empty' || isId(v) };
 const validAnswer = (k, v) => ANSWER[k.split(':')[0]]?.(v) ?? false;
 
 // Without a common dir the cache keeps everything in memory for this command only.

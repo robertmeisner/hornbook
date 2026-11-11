@@ -3,6 +3,7 @@
 This is the one policy for this harness. Project instruction files (AGENTS.md, CLAUDE.md) take precedence over it.
 
 - Guide: before starting work in a project, load the `hb-guide` skill (Claude Code and Codex install it as `hb-guide`). If skill discovery omits it, read the installed `SKILL.md` for the surface you run on, relative to the project root: Claude Code `.claude/skills/hb-guide/SKILL.md`, or Codex `.agents/skills/hb-guide/SKILL.md`. Only your own surface's path applies, and a project that does not configure that surface need not have it. A workflow node that cannot find its guide stops its assignment and reports the missing guide to its coordinator, without starting a workflow or silently skipping it. It gives this installation's release, components, workflows, checks, `hb` commands, roles and the recovery steps for a refused gate, a blocked run or a stale branch. Loading it starts no workflow, and a workflow node still performs only its own assignment.
+- Use hb: Work goes through hb and the installed workflows. A step is done by hand only in an emergency, when the harness cannot do it: a named refusal the task itself must fix, a missing workflow, or a provider or tool outage. Before hand work, record the block with `hb task lesson <text> --task <id>`.
 - Lean code: Ponytail is the single source of the lean-code rules. Write the least code that fully solves the task, and keep validation and error handling.
 - Questions to people: assume the person has no context. Before the question, explain in about three plain sentences what is being done, why it needs their decision, and what each answer would change. Then ask one clear question, with a recommendation when you have one.
 - Evidence: a claim of success carries the command that was run and its result. Estimates are labelled as estimates.
@@ -23,7 +24,7 @@ This is the one policy for this harness. Project instruction files (AGENTS.md, C
 - Project rules: a rule or decision that binds future work goes into the repository or the backlog ledger (the project's instruction file such as AGENTS.md, docs, task notes or a delegation receipt), so every agent, machine and workflow sees it. Private agent memory holds only personal working notes and pointers to those records.
 - Language: write task text, findings, receipts, commit messages, code comments and documents in the language of the task and repository you work in, even when your memories or instructions from other work name another language. In a conversation, answer a person in the language they write in.
 - Boundaries: `.claude/skills/hb-*`, harness-managed skills, `.archon/workflows/harness`, `.harness/` and `harness.lock.json` are generated, and `backlog/` is written only by the task script. A shipped component’s source is changed only in the dev-harness repository through a task, or upstream.
-- Documentation: a change people can see (a command, a behaviour, a default) updates `docs/guide.md` and the README in the same change.
+- Documentation: a change people can see (a command, a behaviour, a default) updates the project's own user and operating documentation, as its own instructions name it, in the same change.
 - Secrets stay out of run records, logs and commits.
 - Reporting: a report to a person uses the hb-report skill and `hb report`, in the status-panel shape, not free chat.
 

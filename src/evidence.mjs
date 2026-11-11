@@ -155,9 +155,10 @@ function readSessions(ids, folder, warnings, label) {
   return problem ? { problem } : { rows, skipped };
 }
 
-// One Claude step. Its boundary is known only when its own records can be told apart: a fresh session's are all its own, and
-// a resumed session's are those left after its source node's records are removed.
-export function stepRead(nodeId, steps, folder) {
+// One Claude step. Its boundary is known only when its own records can be told apart: a fresh session's are all its own, a
+// resumed session's are those left after its source node's records are removed. A cross-run source (a rerun that continued
+// an earlier run's session) is read from that run's own transcript folder, and its copied records are removed the same way.
+export function stepRead(nodeId, steps, folder, sources = {}) {
   const step = steps[nodeId];
   const warnings = [];
   const base = { node: nodeId, provider: step.provider, warnings };
@@ -169,7 +170,18 @@ export function stepRead(nodeId, steps, folder) {
     return unknown('transcript-missing', `no session recorded for a ${step.state} node`);
   }
   let source = null;
-  if (step.origin === 'resumed') {
+  const cross = sources[nodeId] ?? null;
+  if (cross) {
+    // The run record is the authority for a cross-run resume; only its source transcript has to be read.
+    const ids = (cross.sessionIds ?? []).filter((id) => typeof id === 'string' && id);
+    const from = `run ${cross.run ?? 'unknown'}`;
+    if (!ids.length) return unknown('source-unrecorded', `the source session of ${from} is not recorded`);
+    if (!cross.folder) return unknown('source-missing', `the transcript folder of ${from} is unknown`);
+    const src = readSessions(ids, cross.folder, warnings, `source transcript of ${from}`);
+    if (src.problem) return unknown('source-missing', `source transcript of ${from} is ${src.problem}`);
+    if (src.skipped) return unknown('source-incomplete', `source transcript of ${from} has unreadable lines`);
+    source = { uuids: new Set(src.rows.map((r) => r.uuid).filter(Boolean)), toolIds: new Set(src.rows.flatMap(toolIdsOf)) };
+  } else if (step.origin === 'resumed') {
     const from = step.resumeFrom ? steps[step.resumeFrom] : null;
     if (!from?.sessionIds?.length) return unknown('source-unrecorded', 'source node not recorded');
     const src = readSessions(from.sessionIds, folder, warnings, `source transcript of ${step.resumeFrom}`);
@@ -231,7 +243,16 @@ export function workflowEvidence({ workflow, release, lines, malformed, home }) 
   if (record.run !== line.run || record.verdict !== 'passed') return { workflow, run: line.run, problem: 'run record disagrees' };
   if (!record.steps) return { workflow, run: line.run, problem: 'no step records (verified before this change)' };
   const folder = record.workingPath ? transcriptFolder(record.workingPath, home) : null;
-  return { workflow, run: line.run, at: line.at, steps: Object.keys(record.steps).map((n) => stepRead(n, record.steps, folder)) };
+  // A rerun that continued an earlier run's implement session counts only the records this run added, read from the
+  // source run's own transcript folder; a fresh start has no source and keeps the new run's transcript whole.
+  const sources = {};
+  const recovery = record.recovery;
+  if (recovery?.action === 'resume' && recovery.source?.run) {
+    const source = recovery.source;
+    const ids = (source.sessionIds?.length ? source.sessionIds : [source.sessionId]).filter((id) => typeof id === 'string' && id);
+    sources.implement = { run: source.run, sessionIds: ids, folder: source.workingPath ? transcriptFolder(source.workingPath, home) : null };
+  }
+  return { workflow, run: line.run, at: line.at, steps: Object.keys(record.steps).map((n) => stepRead(n, record.steps, folder, sources)) };
 }
 
 // RTK counts as exercised only when a counted step has a rewrite; otherwise the first reason that holds, in this order.

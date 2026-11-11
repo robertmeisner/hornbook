@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { applyProject } from '../src/apply.mjs';
+import { applyProject, printApply } from '../src/apply.mjs';
 import { doctor } from '../src/doctor.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { toolPath } from '../src/tools.mjs';
@@ -125,6 +125,172 @@ test('apply refuses a bare repository even when it has an origin and checks', as
   assert.equal(fs.existsSync(path.join(dir, '.harness')), false);
 });
 
+
+// A project with its own committed history, for the setup-path cases: an unrelated tracked file, an untracked file
+// and skill names that need quoting.
+function stagingFixture(name) {
+  const dir = path.join(TEST_TMP, name);
+  fs.mkdirSync(dir);
+  const origin = path.join(TEST_TMP, `${name}.git`);
+  git(TEST_TMP, 'init', '--bare', '-q', origin);
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'config', 'user.name', 'Test');
+  git(dir, 'config', 'user.email', 'test@example.com');
+  git(dir, 'remote', 'add', 'origin', origin);
+  writeJson(path.join(dir, 'harness.json'), {
+    name: 'staging', version: '1.0.0', agents: ['claude', 'codex'], checks: { test: 'true' },
+    archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: ['x'] },
+    components: {
+      workflows: { kind: 'workflows', source: { type: 'local', path: path.join(root, 'test/fixtures/models/workflows') } },
+      skills: { kind: 'skills', source: { type: 'local', path: 'skills' } },
+      rtk: { kind: 'tool', source, assets: { [platform]: 'rtk' }, bin: rtk.bin },
+      policy: { kind: 'policy', source: { type: 'local', path: path.join(root, 'components/policy') } },
+      backlog: { kind: 'backlog', source: { type: 'local', path: path.join(root, 'components/backlog') } },
+    },
+  });
+  writeFile(path.join(dir, 'workflow-models.yaml'), 'default: claude/opus low\nreview: codex/m low\n');
+  for (const skillName of ['sample', 'spa ce $x', '-dash']) writeFile(path.join(dir, 'skills', skillName, 'SKILL.md'), skill);
+  writeJson(path.join(dir, 'harness.lock.json'), { components: { rtk: { kind: 'tool', source, version: '1.0.0', tag: 'v1.0.0', commit: 'a'.repeat(40), assets: { [platform]: { name: 'rtk', sha256: 'x' } } } } });
+  writeFile(path.join(dir, 'src/app.mjs'), 'export const x = 1;\n');
+  git(dir, 'add', 'harness.json', 'src/app.mjs');
+  git(dir, 'commit', '-qm', 'initial');
+  process.env.HB_HOME = path.join(TEST_TMP, 'home');
+  return dir;
+}
+
+function applyLines(result) {
+  const lines = [];
+  const log = console.log;
+  try { console.log = (line) => lines.push(line); printApply(result); } finally { console.log = log; }
+  return lines.join('\n');
+}
+
+const stage = (dir, commands) => { for (const command of commands) execFileSync('/bin/sh', ['-c', command], { cwd: dir, stdio: 'pipe', windowsHide: true }); };
+
+test('apply names the setup files to stage, with removals and the ignored release payload', async () => {
+  const dir = stagingFixture('staging-paths');
+  const options = { installTools: fakeTools, doctor: fakeDoctor, actor: 'human:test' };
+  writeFile(path.join(dir, 'notes.txt'), 'not setup\n');
+  writeFile(path.join(dir, 'src/app.mjs'), 'export const x = 2;\n');
+
+  const first = await applyProject(dir, options);
+  const id = first.id;
+  assert.equal(first.setup.branch, 'main');
+  assert.equal(first.setup.detached, false);
+  assert.equal(first.setup.release, `.harness/releases/${id}`);
+  for (const rel of ['harness.lock.json', '.harness/.gitignore', '.harness/active.json', '.harness/ledger.json', '.agents/skills/sample/SKILL.md', '.claude/skills/sample/SKILL.md']) {
+    assert.ok(first.setup.paths.includes(rel), rel);
+  }
+  for (const unrelated of ['notes.txt', 'src/app.mjs', '.harness/local.json']) assert.ok(!first.setup.paths.includes(unrelated), unrelated);
+  assert.match(first.setup.commands[0], /^git add -A -- /);
+  assert.match(first.setup.commands[1], /^git add -f -- /);
+  assert.ok(first.setup.commands[0].includes(`':(literal).agents/skills/spa ce $x/SKILL.md'`));
+  assert.ok(first.setup.commands[0].includes(`':(literal).agents/skills/-dash/SKILL.md'`));
+  assert.ok(first.setup.commands[1].endsWith(`':(literal).harness/releases/${id}'`));
+  const firstText = applyLines(first);
+  assert.match(firstText, /Setup files to save \(branch main\):/);
+  assert.ok(!firstText.includes('notes.txt'));
+  assert.ok(!firstText.includes('src/app.mjs'));
+  assert.ok(firstText.includes(`git add -f -- ':(literal).harness/releases/${id}'`));
+
+  // The printed commands stage only the setup paths; spaces, `$`, parentheses and a leading dash survive the shell.
+  if (process.platform !== 'win32') {
+    stage(dir, first.setup.commands);
+    const staged = git(dir, 'diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean);
+    assert.ok(staged.includes('.agents/skills/spa ce $x/SKILL.md'));
+    assert.ok(staged.includes('.agents/skills/-dash/SKILL.md'));
+    assert.ok(staged.includes(`.harness/releases/${id}/release.json`));
+    for (const unrelated of ['notes.txt', 'src/app.mjs', '.harness/local.json']) assert.ok(!staged.includes(unrelated), unrelated);
+    git(dir, 'commit', '-qm', 'setup');
+  } else {
+    git(dir, 'add', '-A'); git(dir, 'add', '-f', path.join('.harness', 'releases', id)); git(dir, 'commit', '-qm', 'setup');
+  }
+
+  const clean = await applyProject(dir, options);
+  assert.equal(clean.noop, true);
+  assert.deepEqual(clean.setup.paths, []);
+  assert.equal(clean.setup.release, null);
+  assert.deepEqual(clean.setup.commands, []);
+  assert.match(applyLines(clean), /Setup files to save \(branch main\): none\./);
+
+  // A new release that drops the sample skill removes it; a no-op apply still names that removal, staged or not.
+  fs.rmSync(path.join(dir, 'skills/sample'), { recursive: true });
+  writeFile(path.join(dir, 'skills/other/SKILL.md'), skill);
+  const manifest = readJson(path.join(dir, 'harness.json'));
+  manifest.version = '1.0.1';
+  writeJson(path.join(dir, 'harness.json'), manifest);
+  const next = await applyProject(dir, options);
+  assert.equal(next.id, 'staging-1.0.1');
+  assert.equal(next.setup.release, '.harness/releases/staging-1.0.1');
+  assert.ok(next.setup.removals.includes('.agents/skills/sample/SKILL.md'));
+  assert.ok(next.setup.removals.includes('.claude/skills/sample/SKILL.md'));
+  assert.ok(next.setup.paths.includes('.agents/skills/other/SKILL.md'));
+  assert.ok(next.setup.paths.includes('harness.json'));
+  const nextText = applyLines(next);
+  assert.match(nextText, /removed \.agents\/skills\/sample\/SKILL\.md/);
+  assert.match(nextText, /git add -f -- ':\(literal\)\.harness\/releases\/staging-1\.0\.1'/);
+
+  git(dir, 'add', '-A', '--', '.agents/skills/sample/SKILL.md', '.claude/skills/sample/SKILL.md');
+  const again = await applyProject(dir, options);
+  assert.equal(again.noop, true);
+  assert.ok(again.setup.paths.includes('.agents/skills/sample/SKILL.md'));
+  assert.ok(again.setup.removals.includes('.agents/skills/sample/SKILL.md'));
+  assert.match(applyLines(again), /removed \.agents\/skills\/sample\/SKILL\.md/);
+
+  if (process.platform !== 'win32') stage(dir, again.setup.commands);
+  else { git(dir, 'add', '-A'); git(dir, 'add', '-f', path.join('.harness', 'releases', 'staging-1.0.1')); }
+  git(dir, 'commit', '-qm', 'staged removal');
+  const after = await applyProject(dir, options);
+  assert.deepEqual(after.setup.paths, []);
+  assert.equal(after.setup.release, null);
+  assert.deepEqual(after.setup.commands, []);
+
+  git(dir, 'checkout', '-q', '--detach');
+  const detached = await applyProject(dir, options);
+  assert.equal(detached.setup.detached, true);
+  assert.equal(detached.setup.branch, null);
+  assert.deepEqual(detached.setup.commands, []);
+  assert.match(applyLines(detached), /Setup files to save \(detached HEAD\): none\./);
+});
+
+test('apply force-adds activation-owned files a project .gitignore hides', async () => {
+  const dir = stagingFixture('staging-ignored');
+  // A non-ASCII name: Git C-quotes it unless every path is read and written NUL-separated.
+  writeFile(path.join(dir, 'skills', 'sämple', 'SKILL.md'), skill);
+  writeFile(path.join(dir, '.gitignore'), '.claude/\n.agents/\n');
+  const options = { installTools: fakeTools, doctor: fakeDoctor, actor: 'human:test' };
+
+  const first = await applyProject(dir, options);
+  for (const rel of ['.claude/skills/sample/SKILL.md', '.agents/skills/sample/SKILL.md', '.claude/skills/sämple/SKILL.md', '.agents/skills/sämple/SKILL.md']) {
+    assert.ok(first.setup.paths.includes(rel), rel);
+    assert.ok(first.setup.ignored.includes(rel), rel);
+    assert.ok(!first.setup.commands[0].includes(`:(literal)${rel}`), rel);
+    assert.ok(first.setup.commands[1].includes(`':(literal)${rel}'`), rel);
+  }
+  assert.ok(first.setup.commands[1].includes(`':(literal).harness/releases/${first.id}'`));
+  assert.match(applyLines(first), /\.claude\/skills\/sample\/SKILL\.md \(ignored; needs -f\)/);
+  assert.match(applyLines(first), /\.claude\/skills\/sämple\/SKILL\.md \(ignored; needs -f\)/);
+
+  // The force-add command stages the hidden harness files, so a clone gets them; a later no-op apply has nothing to save.
+  if (process.platform !== 'win32') {
+    stage(dir, first.setup.commands);
+    const staged = git(dir, 'diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean);
+    assert.ok(staged.includes('.claude/skills/sample/SKILL.md'));
+    assert.ok(staged.includes('.agents/skills/sample/SKILL.md'));
+    assert.ok(staged.includes('.claude/skills/sämple/SKILL.md'));
+    assert.ok(staged.includes('.agents/skills/sämple/SKILL.md'));
+    assert.ok(staged.includes(`.harness/releases/${first.id}/release.json`));
+    git(dir, 'commit', '-qm', 'ignored setup');
+  } else {
+    git(dir, 'add', '-A'); git(dir, 'add', '-f', '.claude', '.agents', path.join('.harness', 'releases', first.id)); git(dir, 'commit', '-qm', 'ignored setup');
+  }
+  const clean = await applyProject(dir, options);
+  assert.equal(clean.noop, true);
+  assert.deepEqual(clean.setup.paths, []);
+  assert.deepEqual(clean.setup.ignored, []);
+  assert.deepEqual(clean.setup.commands, []);
+  assert.match(applyLines(clean), /Setup files to save \(branch main\): none\./);
+});
 
 test('apply adopts an existing ledger and honors explicit home skill reuse', async () => {
   const dir = path.join(TEST_TMP, 'adopter');

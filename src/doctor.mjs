@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { archonProjects, todaySpend } from './archon.mjs';
-import { personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
+import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
 import { builderIdentity, builderRoot } from './build.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
@@ -504,8 +504,10 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     const roots = [os.tmpdir(), process.env.HB_TEST_TMP, path.join(userHome(), '.dev-harness', 'test-tmp'), path.join(os.homedir(), '.dev-harness', 'test-tmp')];
     report.warnings.push(...projectWarnings(projects(), { roots: roots.filter(Boolean), exists }));
   } catch (e) { report.archonProjects = { unavailable: e.message.split('\n')[0].trim() }; }
-  try { report.warnings.push(...gitConfigWarnings(staleSafeDirectories(personalFiles(process.env)))); }
+  try { report.warnings.push(...gitConfigWarnings(staleSafeDirectories(personalFiles(env)))); }
   catch (e) { report.warnings.push(`the Git settings could not be read for Archon worktree entries: ${e.message.split('\n')[0].trim()}`); }
+  try { report.harnessGitConfig = harnessEntries(env); }
+  catch (e) { report.harnessGitConfig = { unavailable: e.message.split('\n')[0].trim() }; }
   if (!active.release) return report;
   if (!exists(path.join(releasePath(project, active.release), 'release.json'))) {
     report.warnings.push(`active release ${active.release} is missing; rebuild required`);
@@ -582,6 +584,10 @@ export function printDoctor(r) {
   console.log(`project ${r.project}\nactive  ${r.active ?? 'none'}  previous ${r.previous ?? 'none'}`);
   console.log(r.spend.unavailable ? `spend unavailable: ${r.spend.unavailable}` : spendLine(r.spend, r.spend));
   if (r.archonProjects) console.log(`archon projects unavailable: ${r.archonProjects.unavailable}`);
+  // A hand-built report may predate this line; doctor's own report always has it.
+  if (r.harnessGitConfig) console.log(r.harnessGitConfig.unavailable
+    ? `harness git config unavailable: ${r.harnessGitConfig.unavailable}`
+    : `harness git config ${r.harnessGitConfig.file} entries ${r.harnessGitConfig.entries} stale ${r.harnessGitConfig.stale}`);
   console.log(r.backlog.state === 'ok' ? `backlog ledger ${r.backlog.ledger} stages ${JSON.stringify(r.backlog.stages)} parents ${r.backlog.parents} claims ${r.backlog.claims.length}` : `backlog ${r.backlog.state}${r.backlog.reason ? `: ${r.backlog.reason}` : ''}`);
   if (r.backlog.state === 'ok') for (const m of r.backlog.mismatches) console.log(`branch mismatch ${m.task} ${m.field}: ${m.actual}; configured ${m.configured}`);
   if (r.backlog.state === 'ok') for (const c of r.backlog.claims) console.log(`claim ${c.task} ${c.actor} expires=${c.expires ?? 'none'} expired=${c.expired}`);

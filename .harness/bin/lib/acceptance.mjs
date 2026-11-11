@@ -2,7 +2,7 @@
 // record in the Final Summary. Both are derived from the receipts and sit outside the task version, so writing them
 // changes no version and drops no approval.
 import { CHECKLIST, SECTIONS, parseTask, taskVersion } from './format.mjs';
-import { countedReceipts, delegated } from './state.mjs';
+import { countedReceipts, delegated, withOwner } from './state.mjs';
 
 const TICKED = ['acceptance', 'dod'];
 const SUMMARY = SECTIONS.summary.marker;
@@ -17,8 +17,10 @@ export function decisionOf(model, id) {
   const { valid } = countedReceipts(model, id);
   const verify = valid.filter((r) => r.type === 'verify' || r.type === 'direct').at(-1);
   const delegations = [...(model.receipts.get('*') ?? []), ...valid].filter((r) => r.type === 'delegation');
+  // Each decision is judged by its own owner (state.mjs, ownerOf): the receipt's, else the field, else the default.
+  const by = (r) => withOwner(model, t, r);
   return valid.filter((r) => r.type === 'owner-decision' && r.outcome === 'accept' && r.verify === verify?.file
-    && (r.actor.id === t.meta.owner || delegated(delegations, 'owner', r.actor, t)) && binds(model, t, r)).at(-1) ?? null;
+    && (r.actor.id === by(r).meta.owner || delegated(delegations, 'owner', r.actor, by(r))) && binds(model, t, r)).at(-1) ?? null;
 }
 
 // A decision names the version it accepted. One that names none binds a leaf only when the task's text at the decision's
@@ -51,8 +53,9 @@ export function recordOf(model, decision) {
   const { valid } = countedReceipts(model, decision.task);
   const verify = valid.find((r) => r.file === decision.verify);
   const delegations = [...(model.receipts.get('*') ?? []), ...valid].filter((r) => r.type === 'delegation');
-  const via = decision.actor.id === t.meta.owner ? 'owner'
-    : `delegate; delegation ${delegations.find((r) => delegated([r], 'owner', decision.actor, t))?.file}`;
+  const judge = withOwner(model, t, decision);
+  const via = decision.actor.id === judge.meta.owner ? 'owner'
+    : `delegate; delegation ${delegations.find((r) => delegated([r], 'owner', decision.actor, judge))?.file}`;
   const fields = (o) => Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join('; ');
   const list = (name, items) => (items.length ? [`${name}:`, ...items] : [`${name}: none`]);
   const reviews = valid.filter((r) => (r.type === 'review' || r.type === 'recheck') && r.order < decision.order)

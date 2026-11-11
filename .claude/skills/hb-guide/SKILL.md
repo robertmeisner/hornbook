@@ -13,16 +13,16 @@ Words: the *ledger* is the `hb/backlog` branch holding every task and its *recei
 
 | Role | Decides | Who may hold it |
 | --- | --- | --- |
-| product owner (po) | decides what is built: approves READY, declines a version, changes scope, closes what will not be done | a person, or an agent the person delegated |
-| owner | accepts or rejects the integrated result | a person, or an actor the owner delegated |
-| coordinator | refines tasks, weighs findings, integrates | an agent or a person the project names |
+| product owner (po) | decides what is built: approves READY, declines a version, changes scope, closes what will not be done | by default the agent that set the harness up; a person can take it back |
+| owner | accepts or rejects the integrated result | a person, an agent a person names, or the owner's delegate |
+| coordinator | refines tasks, weighs findings, integrates | by default the agent that set the harness up; or an agent or a person the project names |
 | implementer | claims and builds | the actors the task names, or pool:agents for any agent |
 
-One actor may hold several roles: often one person is product owner and owner, and one agent coordinates and builds. Whatever the roles, these stay apart: a review or recheck by whoever built the change does not count, a task text is grilled by someone other than its drafter, and a fast-lane diff is attested only by the coordinator or PO after a review by someone who did not build it.
+By default the agent that sets the harness up is the coordinator and the product owner, and a person is the owner. An agent becomes the owner only when a person says so, recorded with their words. One actor may hold several roles: by default one agent coordinates, approves READY and builds, and a person accepts. Whatever the roles, these stay apart: a task text is grilled by someone other than its drafter; a review or recheck by whoever built the change does not count; acceptance is the owner's decision, or a delegate the owner recorded; and a fast-lane diff is attested only by the coordinator or PO after a review by someone who did not build it.
 
-Every write names you with `--as <host>:<name>`, the name the task's `coordinator`, `po`, `owner` or `implementer` field gives your role. Names: a person is human:<name>; an agent is <host>:<name>, its host its own program (claude, codex) and its name given by the person or the project (a pool builder's name by whoever starts it); never pick your own name or role. Roles are the person's to give: the person records them, as themselves and in their own words, with hb task role-default <role> <value> --channel "<their words and where>" --as human:<name>; an agent asks, shows the person these lines, and never writes a person's name into a role or runs a command under a person's name. A recorded delegate acts for the person under its own name, with its delegation, never under the person's. When nobody holds a role, ask the person you work for who the product owner and owner are and whether you coordinate, build or both; `hb start` prints the lines.
+Every write names you with `--as <host>:<name>`, the name the task's `coordinator`, `po`, `owner` or `implementer` field gives your role. Names: a person is human:<name>; an agent is <host>:<name>, its host its own program (claude, codex) and its name given by the person or the project (a pool builder's name by whoever starts it); never pick your own name or role. A person changes any role with one command, as themselves and in their own words: hb task role-default po=<value> coordinator=<value> implementer=<value> --channel "<their words and where>" --as human:<name>; the owner changes hands only by the owner's own command or words, and a person who takes the product owner role back gets every task created after it, while approvals already given stay as they were. An agent never runs a command under a person's name, never invents a person's words and never names an owner the person did not state: it records the roles of the first setup for itself, once the owner a person names, and an agent as owner whenever a person says so, each with that person's words, under its own name. A recorded delegate acts for the person under its own name, with its delegation, never under the person's. While no owner is named, the coordinator asks the person "Under what name do you accept the work?" and records the answer once, with their words, under its own name: `hb task role-default owner=human:<name> --channel "<their words and where>" --as <you>`; `hb start` prints it. Until then everything up to acceptance goes on, and acceptance waits for the owner.
 
-1. **Look.** A coordinating session, or one a person works with directly, starts with `hb brief --as <you>`: the whole state, your role here and your next step; `hb start --as <you>` puts the goal, your roles and your exact next command on one screen. A bounded step (a workflow step, a subagent, a reviewer) runs neither. `hb task next` proposes work; `hb task show <id>` and `hb task status <id>` give the task, its PO, coordinator, implementer and owner, its stage and what the next gate still needs.
+1. **Look.** A coordinating session, or one a person works with directly, starts with `hb brief --as <you>`: the whole state, your role here and your next step; `hb start --as <you>` puts the goal, your roles and your exact next command on one screen. A bounded step (a workflow step, a subagent, a reviewer) runs neither. `hb task next` proposes work; `hb task show <id>` and `hb task status <id>` give the task, its PO, coordinator, implementer and owner, its stage and what the next gate still needs. With no task yet, the first one: write the project's goal at the head of `docs/goals.md`, `hb task new "<title>" --as <you>`, `hb task goal-fit <id> yes "<the goals it serves>" --as <you>`, then the groom (step 2).
 2. **Refine.** `hb run harness-groom --task <id> --as <you>` drafts the task and has independent reviewers grill and recheck it; it prints a run id, and `hb run --wait <run-id> --as <you>` records the result. `hb task status <id>` then names what READY still lacks. Do not simulate a reviewer or start another provider.
 3. **Approve.** The PO or a recorded PO delegate runs `hb task ready <id> --channel "<their words and where they said them>" --as <you>`, under its own name.
 4. **Build and integrate.** The coordinator or PO runs `hb task claim <id> --as <actor>` as an allowed implementer, then `hb deliver <id> --as <same-actor> --admission "<instruction and capacity decision>"`: the instruction you follow and your judgement that the machine has room for one more run. The ID is positional; the actor needs integration authority. Each call starts at most one workflow, on `hb/task/<id>` in its own worktree, and prints the next action. After a stop, rerun it without `--admission` to resume its one recorded attempt; when it answers `admission-required`, rerun it with a fresh `--admission`. Run one delivery at a time. Respect pauses; never retry a coordinator-blocked task unchanged. Any other claimant runs `hb run harness-task --task <id> --as <you>`, then `hb run --wait <run-id> --as <you>`.
@@ -72,8 +72,8 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.112`.
-- Lock fingerprint: `ae257f9f14521b5e01119b0f33948c9abcdf9a9edce4bdfe6ec3f8009f2cdac1`.
+- Release: `hornbook-0.12.113`.
+- Lock fingerprint: `da60000d2bc6a63a2d7125eedf205584f01a6759844b29544aaf4a4c794be085`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -84,13 +84,13 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `egm`: plugin, version 0.1.1, enabled.
 - `ds`: skills, version d4f1ebe72e83, enabled.
 - `shunt`: plugin, version aa252eb21df5, disabled.
-- `core`: plugin, version local-3f2a9de3666b, enabled.
+- `core`: plugin, version local-8bd027758cd7, enabled.
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `shell-guard`: plugin, version local-48ccaefb3070, disabled.
 - `policy`: policy, version local-608b9b4b0007, enabled.
-- `backlog`: backlog, version local-bb0ac2fa1708, enabled.
-- `delivery`: plugin, version local-ae06efd93d05, enabled.
-- `workflows`: workflows, version local-132ffb7873fd, enabled.
+- `backlog`: backlog, version local-d884d0cdc130, enabled.
+- `delivery`: plugin, version local-02f571b40af6, enabled.
+- `workflows`: workflows, version local-dc3fb5739da7, enabled.
 
 ### Workflows
 

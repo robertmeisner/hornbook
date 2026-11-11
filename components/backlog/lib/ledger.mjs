@@ -358,11 +358,19 @@ function headCopies(repo, dir, paths, cache) {
   return copies;
 }
 
+// Refuses a non-empty backlog/ folder that is not the ledger checkout, so an init that would refuse it can
+// check before it fetches or writes anything.
+export function assertCheckoutFree(repo) {
+  const dir = path.join(repo, 'backlog');
+  if (fs.existsSync(path.join(dir, '.git'))) return;
+  if (fs.existsSync(dir) && fs.readdirSync(dir).length) throw new Error(`${dir} exists and is not the ledger checkout`);
+}
+
 export function ensureCheckout(repo) {
   const dir = path.join(repo, 'backlog');
   setExclude(repo, '/backlog/');
   if (fs.existsSync(path.join(dir, '.git'))) return syncCheckout(repo).state;
-  if (fs.existsSync(dir) && fs.readdirSync(dir).length) throw new Error(`${dir} exists and is not the ledger checkout`);
+  assertCheckoutFree(repo);
   if (!git(repo, ['rev-parse', '-q', '--verify', `refs/heads/${BRANCH}`], { allowFail: true }).ok) { git(repo, ['branch', '-q', BRANCH, REMOTE_REF]); staleRefs(repo); }
   git(repo, ['worktree', 'add', '-q', dir, BRANCH]);
   return syncCheckout(repo).state;

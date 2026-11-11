@@ -21,7 +21,64 @@ export function builderIdentity() {
   return { version: builderVersion(), fingerprint: treeHash(builderRoot, files), hostFingerprint: treeHash(builderRoot, hostFiles), revision: clean ? head.stdout.trim() : null };
 }
 
+// `hb --version`'s one line: the revision is unknown when builderIdentity has none (dirty identity files or no HEAD).
+export const versionLine = (identity) => `hb ${identity.version} revision ${identity.revision ?? 'unknown'}`;
+
 export const BASES_FILE = 'bases.json';
+
+// The estimate a release ships, read from the builder's cost record (`docs/costs.md`). A workflow's sample is its
+// completed runs with a measured time: a failed or cancelled run measures a stop, not a run. USD is a mean only when
+// every sampled run reports it, because mixing priced and unpriced providers would invent a figure; otherwise null.
+const secondsText = (text) => {
+  const m = /^(?:(\d+)h )?(\d+)m$/.exec(String(text ?? '').trim());
+  return m ? Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 : null;
+};
+const usdText = (text) => {
+  const m = /^\$(\d+(?:\.\d+)?)$/.exec(String(text ?? '').trim());
+  return m ? Number(m[1]) : null;
+};
+
+export function estimateFromCosts(text) {
+  const sections = new Map();
+  let heading = null;
+  for (const line of String(text).split(/\r?\n/)) {
+    const h = /^## (.+)$/.exec(line);
+    if (h) { heading = h[1].trim(); sections.set(heading, []); continue; }
+    if (heading) sections.get(heading).push(line);
+  }
+  const rows = (name) => {
+    const table = (sections.get(name) ?? []).map((l) => l.trim()).filter((l) => l.startsWith('|'))
+      .map((l) => l.replace(/^\||\|$/g, '').split('|').map((c) => c.trim()));
+    if (!table.length) return [];
+    const header = table[0];
+    return table.slice(2).map((cells) => Object.fromEntries(header.map((h, i) => [h, cells[i] ?? ''])));
+  };
+  const workflows = {};
+  for (const row of rows('Per run')) {
+    if (row.Status !== 'completed' || !row.Workflow) continue;
+    const seconds = secondsText(row.Time);
+    if (seconds === null) continue;
+    const sample = (workflows[row.Workflow] ??= { runs: 0, seconds: 0, usd: 0, priced: true });
+    sample.runs += 1;
+    sample.seconds += seconds;
+    const usd = usdText(row.USD);
+    if (usd === null) sample.priced = false;
+    else sample.usd += usd;
+  }
+  for (const sample of Object.values(workflows)) {
+    sample.seconds = Math.round(sample.seconds / sample.runs);
+    sample.usd = sample.priced ? Math.round((sample.usd / sample.runs) * 100) / 100 : null;
+    delete sample.priced;
+  }
+  const classes = {};
+  for (const row of rows('Size per class')) {
+    const tasks = Number(String(row.Tasks ?? '').replaceAll(',', ''));
+    const seconds = secondsText(row.Time);
+    if (!/^[A-Z]+$/.test(row.Class ?? '') || seconds === null || !Number.isInteger(tasks) || tasks < 1) continue;
+    classes[row.Class] = { tasks, seconds, usd: usdText(row.USD) };
+  }
+  return { label: 'estimate', source: 'docs/costs.md', workflows, classes };
+}
 
 // `hb update <component>` names components only, so it leaves every base at its pin.
 export async function lockProject(dir, { refresh = false, only, write = true, locked = false } = {}) {
@@ -577,10 +634,12 @@ export async function buildRelease(dir, { bump, outDir, recovery = false, legacy
 
   const content = treeHash(tmp, walk(tmp).filter((f) => !f.startsWith(GUIDE_DIR)));
   writeJson(path.join(tmp, LOCK), lock);
+  const costsFile = path.join(builderRoot, 'docs/costs.md');
+  const estimate = estimateFromCosts(exists(costsFile) ? fs.readFileSync(costsFile, 'utf8') : '');
   writeJson(path.join(tmp, 'release.json'), {
     id, name: manifest.name, version: manifest.version, content, lockFingerprint: lock.fingerprint, builder,
     components, plugins, skills, tools, gates, sessions, sessionFallbacks, agents, backlog,
-    improvement: manifest.improvement ?? null, jev,
+    improvement: manifest.improvement ?? null, jev, estimate,
     archon: models ? { ...manifest.archon, models, modelSource, providers: [...new Set([manifest.archon.provider, ...Object.values(models).flatMap((w) => Object.values(w).map((m) => m.provider))])] } : manifest.archon,
   });
   const source = { ...(modelSource && { modelSource }), ...(modelSetIgnored && { modelSetIgnored }) };
@@ -639,6 +698,10 @@ export async function recoverRelease(project) {
     const staging = fs.mkdtempSync(path.join(path.dirname(dest), '.rebuild-'));
     try {
       fs.cpSync(result.dir, staging, { recursive: true });
+      // Recovery cannot establish the original release's cost evidence.
+      const metadata = readJson(path.join(staging, 'release.json'));
+      delete metadata.estimate;
+      writeJson(path.join(staging, 'release.json'), metadata);
       fs.renameSync(staging, dest);
     } finally { fs.rmSync(staging, { recursive: true, force: true }); }
     return true;

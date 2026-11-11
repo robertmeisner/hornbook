@@ -5,12 +5,13 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { archonProjects, todaySpend } from './archon.mjs';
 import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
+import { builderIdentity, builderRoot } from './build.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
 import { spendLine } from './limits.mjs';
 import { loadManifest } from './manifest.mjs';
 import { deepseekRelease, onDeepseek, readModelSet, readModels } from './models.mjs';
-import { JEV_MARKER, readActive, readLedger, readLocal, releasePath, verify } from './project.mjs';
+import { JEV_MARKER, liveSkips, readActive, readLedger, readLocal, releasePath, verify } from './project.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
@@ -64,7 +65,7 @@ function claimReleases(project, backlog, active) {
   return { state: 'ok', guidance: claimGuidance, claims };
 }
 
-function agentAuth(env = process.env) {
+export function agentAuth(env = process.env) {
   const claude = run('claude', ['auth', 'status'], { allowFail: true, env });
   let loggedIn = false;
   try { loggedIn = JSON.parse(claude.stdout).loggedIn; } catch {}
@@ -300,9 +301,39 @@ export function gitSnapshotWarnings(version) {
   return ['Git 2.43 was observed to leave a copied backlog fixture worktree pointing at the original after git worktree repair, so backlog test files that use fixture snapshots fail there; Git 2.56 was observed to pass. No other release was measured, so hb states no minimum Git version for this'];
 }
 
-// The checks the next steps ask for, bound to one project and environment. `home` and `versionOf` are the user's home
-// and the RTK version reader, injected by tests.
-export function doctorProbe(project, env = process.env, { home = userHome(env), versionOf = rtkVersion } = {}) {
+// The command `which`/`where` output names: the first executable line, and on Windows the first .cmd, .bat or .exe line,
+// because npm's hb.cmd shim works where its extensionless shell shim does not.
+export function cliTarget(lines, platform = process.platform) {
+  const found = lines.map((line) => line.trim()).filter(Boolean);
+  if (platform !== 'win32') return found[0] ?? null;
+  return found.find((line) => /\.(cmd|bat|exe)$/i.test(line)) ?? found[0] ?? null;
+}
+
+// How to run the resolved hb's `version` command. On Windows through cmd.exe, so npm's hb.cmd shim works; the quoted
+// absolute path keeps the current directory from shadowing it.
+export function cliInvocation(command, { platform = process.platform, env = process.env } = {}) {
+  if (platform !== 'win32') return { file: command, args: ['version'] };
+  return { file: env.ComSpec ?? 'cmd.exe', args: ['/d', '/s', '/c', `""${command}" version"`], windowsVerbatimArguments: true };
+}
+
+const CLI_TIMEOUT_MS = 5000;
+
+// The hb on PATH, read from its `version` JSON: absent when it cannot be resolved or `which`/`where` cannot be spawned.
+function cliIdentity(env, timeout) {
+  const found = run(process.platform === 'win32' ? 'where' : 'which', ['hb'], { allowFail: true, env });
+  const command = found.ok ? cliTarget(found.stdout.split(/\r?\n/), process.platform) : null;
+  if (!command) return { state: 'absent' };
+  const invocation = cliInvocation(command, { env });
+  const result = run(invocation.file, invocation.args, { allowFail: true, timeout, windowsVerbatimArguments: invocation.windowsVerbatimArguments, env });
+  let builder;
+  try { builder = JSON.parse(result.stdout).builder; } catch { /* unreadable identity */ }
+  if (!result.ok || typeof builder?.version !== 'string' || typeof builder?.fingerprint !== 'string') return { state: 'unverified', command };
+  return { state: builder.fingerprint === builderIdentity().fingerprint ? 'same' : 'different', command, version: builder.version, revision: typeof builder.revision === 'string' ? builder.revision : null, fingerprint: builder.fingerprint };
+}
+
+// The checks the next steps ask for, bound to one project and environment. `home`, `versionOf` and `cliTimeout` are the
+// user's home, the RTK version reader and the bound on the hb on PATH, injected by tests.
+export function doctorProbe(project, env = process.env, { home = userHome(env), versionOf = rtkVersion, cliTimeout = CLI_TIMEOUT_MS } = {}) {
   const once = (fn) => { let done = false; let value; return () => (done ? value : ((done = true), (value = fn()))); };
   const paths = new Map();
   return {
@@ -310,6 +341,7 @@ export function doctorProbe(project, env = process.env, { home = userHome(env), 
       if (!paths.has(cmd)) paths.set(cmd, run(process.platform === 'win32' ? 'where' : 'which', [cmd], { allowFail: true, env }).ok);
       return paths.get(cmd);
     },
+    cli: once(() => cliIdentity(env, cliTimeout)),
     auth: once(() => agentAuth(env)),
     plugins: once(() => claudePlugins(project, env)),
     codexTrusted: once(() => codexTrusted(project, env)),
@@ -322,6 +354,17 @@ export function doctorProbe(project, env = process.env, { home = userHome(env), 
 
 const NOT_INSTALLED_NOTE = 'No provider CLI this release needs is installed. These still work: the backlog commands (hb task ...), hb build, hb install and hb activate, and the project\'s own checks. Every workflow run (hb run) fails. Do the provider and agent steps below to enable runs.';
 const nextStep = (id, what, why, actor, step, check) => ({ id, what, why, actor, step, check });
+
+const identityText = (version, revision) => `version ${version ?? 'unknown'} revision ${revision ?? 'unknown'}`;
+
+// One warning for an hb on PATH that is not the running builder, and the person's step to replace it. Never run by an agent.
+export function cliWarning(cli, running) {
+  return `the hb on PATH (${cli.command}) is ${identityText(cli.version, cli.revision)}; the running builder is ${identityText(running.version, running.revision)}`;
+}
+
+export function cliStep(running) {
+  return nextStep('hb-cli', 'the hb on PATH is not the running builder', 'commands that use the hb on PATH run an older build, even when it reports the same version', 'person', `npm install -g "${builderRoot}"`, `hb --version shows hb ${running.version} revision ${running.revision ?? 'unknown'}`);
+}
 
 // Rules 1-5: the provider CLIs, their sign-ins and the DeepSeek key. Every source, release or manifest, emits these.
 function providerSteps({ providers, deepseek, probe, env }) {
@@ -407,7 +450,11 @@ export function nextSteps(project, { probe, env = process.env, manifestOnly = fa
   probe ??= doctorProbe(project, env);
   const id = readActive(project).release;
   const file = id && !manifestOnly ? path.join(releasePath(project, id), 'release.json') : null;
-  return file && exists(file) ? releaseNextSteps(project, id, readJson(file), probe, env) : manifestNextSteps(project, probe, env);
+  const steps = file && exists(file) ? releaseNextSteps(project, id, readJson(file), probe, env) : manifestNextSteps(project, probe, env);
+  // `hb init` lists only what exists before a release, so the hb on PATH is not its concern.
+  const cli = manifestOnly ? null : probe.cli?.();
+  if (cli?.state === 'different' || cli?.state === 'unverified') steps.items.unshift(cliStep(builderIdentity()));
+  return steps;
 }
 
 export function printNextSteps(items, note = null, write = console.log) {
@@ -444,6 +491,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   ];
   report.nextSteps = steps.items;
   report.nextStepsNote = steps.note;
+  // A warning only: it never changes the drift exit code.
+  const cli = probe.cli?.();
+  if (cli?.state === 'different' || cli?.state === 'unverified') report.warnings.push(cliWarning(cli, builderIdentity()));
   try { report.spend = spend(); } catch (e) { report.spend = { unavailable: e.message.split('\n')[0].trim() }; }
   if (report.backlog.state === 'ok') report.warnings.push(...report.backlog.verify.problems.map((p) => `backlog: ${p}`));
   report.warnings.push(...skillWarnings(project, ledger));
@@ -526,7 +576,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   if (pluginList && !pluginList.some((p) => p.id === 'hb-core@skills-dir')) {
     report.warnings.push('hb-* plugins are not loading: accept the Claude Code workspace trust dialog in this folder');
   }
-  report.warnings.push(...(local.skipped ?? []));
+  // A recorded skip is shown only while its cause is still true: an old receipt must not outlive what it reported.
+  report.warnings.push(...liveSkips(project, release, local));
   return report;
 }
 

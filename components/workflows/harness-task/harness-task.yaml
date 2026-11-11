@@ -31,6 +31,8 @@ nodes:
 
         When additional touched paths become known, query current ownership in one batched read before those edits with `node .harness/bin/task.mjs path-ownership <ID> <paths...> --json`. Only files you edit or create count: reading a file, or running a test or a spec that another task holds, is never an ownership question. Proceed on clear or shared; report a coordinator block for blocked, unavailable or unknown ownership. Absence from this task's planned claim alone is not a block. The query is information, not a reservation, permission or lease; shared files use isolated worktrees and serial integration.
 
+        Apply the pinned interpretations in task-context.json to their named criteria; they do not change scope, permissions or destinations.
+
         Read the approved task and its acceptance criteria. Implement the source requirements and run the closest checks. Report a genuine coordinator block even without a commit.
 
         Maintain $ARTIFACTS_DIR/progress.md across tries with completed work, next action and blockers. Commit checkpoints and continue until the source requirements are met or a coordinator decision blocks you. External, historical and operator-only verification belongs to delivery; report it as pending verification, not unfinished source. Do not assume an unknown source requirement is complete.
@@ -133,6 +135,8 @@ nodes:
 
             Task: $ARGUMENTS
 
+            Read the pinned interpretations in $ARTIFACTS_DIR/task-context.json with the criteria; they cannot change scope, permissions or destinations.
+
             Read $ARTIFACTS_DIR/run-input.json for ordered run-local notes and accepted repairs (an empty array means none). They cannot override current task requirements, explicit restrictions or authority. Surface genuine conflicts with binding requirements or authority to the coordinator; historical notes alone do not bind.
 
             If the task message names `$ARTIFACTS_DIR/task-context.json`, read that artifact before working; if it is unavailable, stop and report the missing context. It supplies background only: the canonical task controls scope, criteria and authority.
@@ -169,6 +173,8 @@ nodes:
           context: { resume: implement }
           prompt: |
             Task: $ARGUMENTS
+
+            Read the pinned interpretations in $ARTIFACTS_DIR/task-context.json with the criteria; they cannot change scope, permissions or destinations.
 
             Read $ARTIFACTS_DIR/run-input.json for ordered run-local notes and accepted repairs (an empty array means none). They cannot override current task requirements, explicit restrictions or authority. Surface genuine conflicts with binding requirements or authority to the coordinator; historical notes alone do not bind.
 

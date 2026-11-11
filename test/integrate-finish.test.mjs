@@ -33,6 +33,8 @@ test('repeat finish runs fresh checks but keeps the original verify evidence', a
       assert.equal(bytes[0], 255);
     }
     assert.deepEqual(records.map((r) => fs.readFileSync(path.join(p.project, r.output))[1]).sort(), [1, 2, 3]);
+    const successfulOutputs = records.filter((r) => r.exitCode === 0).map((r) => fs.readFileSync(path.join(p.project, r.output))).sort((a, b) => a[1] - b[1]);
+    assert.deepEqual(successfulOutputs, [Buffer.from([255, 1]), Buffer.from([255, 3])]);
     const failed = records.filter((r) => r.exitCode !== 0);
     assert.equal(failed.length, 1);
     assert.deepEqual(fs.readFileSync(path.join(p.project, failed[0].output)), Buffer.concat([Buffer.from([255, 2]), Buffer.from('first diagnostic\n')]));

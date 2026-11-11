@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { gone, installTools as installPinnedTools } from './archon.mjs';
 import { buildRelease, releaseId } from './build.mjs';
+import { assertCheckoutFree } from '../components/backlog/lib/ledger.mjs';
 import { doctor as inspect } from './doctor.mjs';
 import { initProject } from './edit.mjs';
 import { readRuns } from './evidence.mjs';
@@ -135,6 +136,11 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
   if (!git(project, 'remote', 'get-url', 'origin').ok) throw new Error('no origin remote; run hb init --local-remote or git remote add origin');
   const manifest = loadManifest(project);
   if (!Object.keys(manifest.checks ?? {}).length) throw new Error('no checks; set checks in harness.json');
+  // The backlog init after activation refuses this folder; refuse it now, before anything is written.
+  if (Object.values(manifest.components ?? {}).some((c) => c.kind === 'backlog' && c.enabled !== false)) {
+    try { assertCheckoutFree(project); }
+    catch (err) { throw new Error(`${err.message}; move it aside (mv backlog <scratch>/backlog-aside), run hb apply again, then hb task migrate to bring its tasks over`); }
+  }
   const modified = verify(project).filter((p) => p.startsWith('modified:'));
   if (modified.length) throw new Error(`apply refused, nothing written:\n  ${modified.join('\n  ')}`);
   const id = releaseId(manifest);

@@ -169,6 +169,8 @@ The ledger integration default is `main` when absent. A person can set it with `
 
 ### The fields of a task
 
+For several new tasks, `hb task new --batch tasks.json --as claude:me --json` reads a nonempty JSON array of objects containing a nonblank string `title` and optional string `description`. It validates every entry before writing one ledger commit and returns `{"ids":[...]}` in input order. Other creation flags cannot accompany `--batch`. Ledger writes retry confirmed races with a finite limit and backoff; hook and permission refusals are reported. An integration retries only a confirmed ledger-only atomic push race, after rechecking its task, gates, authority and target; ambiguous outcomes are held for recovery.
+
 A task's file starts with front matter, the lines between the two `---` lines at its top. `hb task new` sets `id`, `title`, `status` (IDEA), `created_date` and `ordinal`, sets `baseline` and `integration` to the ledger default, and leaves the other fields empty for you to fill in; `--po`, `--owner`, `--coordinator` and `--implementer` set those four roles at creation. Changing `title` or `labels` does not make a new task version. A change to `po`, `owner`, `coordinator`, `implementer`, `dependencies`, `baseline`, `integration`, `environment`, `paths` or `permissions`, or to the text of a normative section (Description, Scope, Excluded, Acceptance Criteria, Definition of Done, Implementation Plan), makes a new one, and a READY task that changes version goes back to REFINING, unless it changes only its paths with `hb task paths` (see below).
 
 - **title:** a short name for the work, as a board shows it. Example: `title: Rate-limit the export endpoint`.

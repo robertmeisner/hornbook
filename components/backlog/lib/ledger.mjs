@@ -164,10 +164,13 @@ export function addedOrder(repo, commit) {
 
 // Only "someone wrote first" is retried: a non-fast-forward, or a remote that lost the race to update the ref.
 // A hook or permission refusal is reported as it is.
-function isRejection(output) {
-  if (/is at [0-9a-f]+ but expected/i.test(output)) return true;
-  if (/\[remote rejected\]/.test(output)) return false;
-  return /\[rejected\][^\n]*(fetch first|non-fast-forward|stale info)|\(stale info\)/i.test(output);
+function isRejection(output, base) {
+  const ledger = output.split('\n').find((line) => line.includes(':refs/heads/hb/backlog\t'));
+  if (/\[rejected\] \((fetch first|non-fast-forward|stale info)\)/i.test(ledger ?? '')) return true;
+  return /\[remote rejected\] \(atomic transaction failed\)/.test(ledger ?? '')
+    && output.includes(`cannot lock ref 'refs/heads/hb/backlog': is at `)
+    && output.includes(` but expected ${base}`)
+    && (output.match(/cannot lock ref /g) ?? []).length === 1;
 }
 
 // One git fast-import stores the blobs, the tree on top of base and the commit, and prints their ids; it writes no ref.
@@ -225,7 +228,8 @@ export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache } =
       return { commit, attempts: i + 1, result: plan.result, ...(trackingError ? { trackingError } : {}) };
     }
     lastErr = `${res.err}\n${res.out}`;
-    if (!isRejection(lastErr)) throw new Error(`push failed: ${lastErr.trim()}`);
+    if (!isRejection(lastErr, base) || fetchLedger(repo) === base) throw new Error(`push failed: ${lastErr.trim()}`);
+    if (i + 1 < attempts) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** i);
   }
   const e = new Error(`contention: ${BRANCH} changed during ${attempts} attempts; try again`);
   e.contention = true;

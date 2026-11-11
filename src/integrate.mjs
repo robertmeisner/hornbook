@@ -476,7 +476,18 @@ function push(project, j, candidate, runId, nonce, fence, ledger) {
   const { proof, flag, out } = pushProofOf(j, candidate, runId, nonce, text);
   if (res.status === 0 && proof) return { proof };
   if (flag === '=') return { ambiguous: out };
-  return { error: text.trim() || `git exited ${res.status}` };
+  const lines = text.split('\n').filter((line) => line.startsWith('!\t')).map((line) => line.split('\t'));
+  const ledgerLine = lines.find((line) => line[1]?.endsWith(':refs/heads/hb/backlog'));
+  const targetLine = lines.find((line) => line[1]?.endsWith(`:${dst}`));
+  const stale = /\[rejected\] \(stale info\)/.test(ledgerLine?.[2] ?? '')
+    && /\[rejected\] \(atomic push failed\)/.test(targetLine?.[2] ?? '');
+  const transaction = ledgerLine?.[2] === '[remote rejected] (atomic transaction failed)'
+    && targetLine?.[2] === '[remote rejected] (atomic transaction failed)'
+    && text.includes(`cannot lock ref 'refs/heads/hb/backlog': is at `)
+    && text.includes(` but expected ${ledger}`)
+    && (text.match(/cannot lock ref /g) ?? []).length === 1;
+  const ledgerRace = res.status !== 0 && lines.length === 2 && (stale || transaction);
+  return { error: text.trim() || `git exited ${res.status}`, ledgerRace };
 }
 
 // This run's own push, from the attempt its intent names; null when no such record shows the update.
@@ -547,7 +558,9 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       window = true;
     }
     if (reconcile && !window) stray('no-reconcile-window', '--reconcile applies only to a target that equals the candidate after a recorded intent without push proof');
-    const show = freshRead(project, ['show', j.task, '--json'], fail);
+    let show;
+    for (let attempt = 0; attempt < 5; attempt++) {
+    show = freshRead(project, ['show', j.task, '--json'], fail);
     // Authority is re-read from the ledger at every finish: the launch actor must still be the task's coordinator or PO.
     if (j.actor === 'pool:agents' || ![show.meta.coordinator, show.meta.po].includes(j.actor)) fail('not-authorized', `${j.actor} is no longer the coordinator or PO of ${j.task}`);
     if ((show.derived.fastLane?.digest ?? null) !== (j.fastLaneDigest ?? null) || (show.derived.fastLane && !show.derived.fastLane.eligible)) fail('fast-lane-ineligible', `fast lane evidence changed or is missing; use hb task fast-lane ${j.task} --full --as <coordinator-or-po> and hb deliver ${j.task} for the full route`);
@@ -571,8 +584,20 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       const pushed = push(project, j, candidate, runId, nonce, prepared.fence, range.ledger);
       crash('after-push');
       if (pushed.ambiguous) fail('ambiguous-update', `the target was already current: ${pushed.ambiguous}`);
-      if (pushed.error) fail(tipNow() === j.target ? 'push-failed' : 'target-moved', `the atomic push failed: ${pushed.error}`);
+      if (pushed.error) {
+        if (tipNow() !== j.target) fail('target-moved', `the atomic push failed: ${pushed.error}`);
+        if (pushed.ledgerRace && attempt < 4) {
+          const latest = freshRead(project, ['show', j.task, '--json'], fail);
+          if (latest.ledger !== range.ledger) {
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** attempt);
+            continue;
+          }
+        }
+        fail('push-failed', `the atomic push failed: ${pushed.error}`);
+      }
       progress('pushed', { pushProof: pushed.proof });
+    }
+    break;
     }
     if (window) {
       // The window closes under the permission the launch read at the pinned target: the tip is the candidate now.

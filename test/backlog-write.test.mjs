@@ -265,3 +265,43 @@ describe('backlog writes', () => {
     assert.ok(afterPush(withCache.res).length <= 1, JSON.stringify(afterPush(withCache.res)));
   });
 });
+
+test('batch creation validates all entries and writes ordered IDs in one commit', () => {
+  const { project, root } = fixtures.tasks(1);
+  const file = path.join(root, 'batch.json');
+  const before = tipOf(project);
+  for (const value of ['{', '[]', '[{"title":"valid"},{"title":" "}]', '[{"title":"x","extra":1}]', '[{"title":"x","description":null}]']) {
+    fs.writeFileSync(file, value);
+    assert.notEqual(run(project, ['new', '--batch', file, '--json'], { as: 'claude:coord' }).status, 0);
+    assert.equal(tipOf(project), before);
+  }
+  fs.writeFileSync(file, JSON.stringify([{ title: 'First', description: 'Details' }, { title: 'Second' }]));
+  const r = ok(counted(project, ['new', '--batch', file, '--json'], { as: 'claude:coord' }));
+  assert.deepEqual(JSON.parse(r.stdout), { ids: ['DH-2', 'DH-3'] });
+  assert.equal(r.cmds.filter((c) => c === 'push').length, 1);
+  assert.equal(git(project, 'rev-parse', `${tipOf(project)}^`), before);
+  assert.equal(task(project, ['show', 'DH-2', '--json']).sections.description, 'Details');
+  assert.equal(task(project, ['show', 'DH-3', '--json']).meta.title, 'Second');
+});
+
+test('ledger contention retries three races, stops at its limit, and reports hook rejection', () => {
+  const { root, remote, project } = fixtures.tasks(1);
+  const other = clone(root, remote, 'contender');
+  const plan = (n) => ({ message: `write ${n}`, changes: new Map([[`notes/${n}`, String(n)]]) });
+  let races = 0;
+  const result = casWrite(project, (_base, i) => {
+    if (i < 3) casWrite(other, () => plan(`race-${races++}`));
+    return plan('winner');
+  });
+  assert.equal(result.attempts, 4);
+  assert.equal(git(project, 'show', `${result.commit}:notes/winner`), 'winner');
+  assert.throws(() => casWrite(project, () => {
+    casWrite(other, () => plan(`race-${races++}`));
+    return plan('exhausted');
+  }), /contention.*5 attempts/);
+  const hook = path.join(remote, 'hooks', 'pre-receive');
+  fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  let tries = 0;
+  assert.throws(() => casWrite(project, () => { tries++; return plan('refused'); }), /push failed/);
+  assert.equal(tries, 1);
+});

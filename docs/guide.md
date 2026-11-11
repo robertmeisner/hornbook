@@ -143,6 +143,9 @@ Using Claude Code or Codex as your editor is optional: the harness installs the 
 
    Doctor lists each component, the backlog and anything that has drifted from the release. A skill the release reuses from your own folder (`~/.agents/skills` or `~/.claude/skills`) drifts when your copy changes or goes missing: doctor then prints `reused skill <folder>: your own copy changed or is missing; run hb apply`, one line for each copy, and a workflow run is blocked with the same line. Run `hb apply`, commit what it writes and run again. It also warns when the project has no committed `AGENTS.md` or `CLAUDE.md`, because workflow worktrees and other machines only see committed files.
 
+   Ledger verification and `hb doctor` recognise existing integration fences with the exact `Integration fence <16 lowercase hex digits>` subject, Hornbook author and committer, one parent and an unchanged tree. This checks commit shape, not provenance; Git identities and subjects can be forged.
+
+
    A skip recorded at activation is reported only while its cause still holds: `RTK tool not installed; Codex hook not added (run hb tools)` clears once RTK is installed and its Codex RTK hook is recorded, and the tracked-file and invalid-hook skips are recomputed from `.codex/config.toml` and `.codex/hooks.json`. RTK stays optional, so a missing RTK warns without blocking anything. `hb tools` followed by `hb apply` records the hook without building a release; `hb sync` does both in one step.
 
    For each Claude step of the latest passed `harness-task` and `harness-groom` run on the active release, doctor prints one line with counts from that step's own transcript records (in `~/.claude/projects` under the OS home, also when `HB_HOME` is set):

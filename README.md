@@ -233,6 +233,8 @@ Agents may list candidates but leave removal of others' worktrees and branches t
 
 ## Backlog
 
+Ledger verification and `hb doctor` recognise existing integration fences with the exact `Integration fence <16 lowercase hex digits>` subject, Hornbook author and committer, one parent and an unchanged tree. This checks commit shape, not provenance; Git identities and subjects can be forged.
+
 Set a project default for new task roles with `hb task role-default po human:ann --as human:ann` (roles: `po`, `owner`, `coordinator`, `implementer`); remove one with `hb task role-default po --clear --as human:ann`. Explicit `hb task new` role flags override defaults; unset roles remain empty.
 
 The backlog lives on its own branch, `hb/backlog`, shared through the project's remote, and is checked out at `backlog/` (excluded from your code branches). Each task is one Markdown file in the Backlog.md format, so you can also view it on a Backlog.md board. Every change is one pushed commit, so several agents can work at once without overwriting each other.

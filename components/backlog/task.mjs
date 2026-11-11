@@ -2066,8 +2066,15 @@ const commands = {
       dates.set(sha, date);
       const script = body.match(/^Hb-Script: (\S+)/m)?.[1];
       const release = body.match(/^Hb-Release: (\S+)/m)?.[1];
-      if (!script) problems.push(`${sha.slice(0, 12)}: not written by the task script`);
-      else if (known.scripts.size && !known.scripts.has(script)) {
+      let fence = false;
+      if (!script && /^Integration fence [0-9a-f]{16}$/.test(body.split('\n')[0])) {
+        const [author, email, committer, committerEmail, parents, tree, subject] = git(call.project, ['show', '-s', '--format=%an%x01%ae%x01%cn%x01%ce%x01%P%x01%T%x01%s', sha]).out.split('\x01');
+        if (/^Integration fence [0-9a-f]{16}$/.test(subject) && author === 'Hornbook' && email === 'hornbook@localhost' && committer === 'Hornbook' && committerEmail === 'hornbook@localhost' && /^[0-9a-f]+$/.test(parents)) {
+          fence = tree === git(call.project, ['rev-parse', `${parents}^{tree}`]).out;
+        }
+      }
+      if (!script && !fence) problems.push(`${sha.slice(0, 12)}: not written by the task script`);
+      else if (script && known.scripts.size && !known.scripts.has(script)) {
         if (newerRelease(release, known.newest)) warnings.push(`${sha.slice(0, 12)}: written by ${release}, newer than this checkout's ${known.newest}`);
         else problems.push(`${sha.slice(0, 12)}: script ${script.slice(0, 12)} is not in any recorded release`);
       }

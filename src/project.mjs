@@ -108,13 +108,13 @@ function applyCodexConfig(project, policy, skipped) {
   const text = exists(file) ? fs.readFileSync(file, 'utf8') : '';
   const body = stripBlock(text);
   if (/^\s*developer_instructions\s*=/m.test(body)) {
-    skipped.push('.codex/config.toml already sets developer_instructions; policy not added');
+    skipped.push(SKIP_DEV_INSTRUCTIONS);
     return null;
   }
   // Root keys must precede any TOML table, so the block goes first.
   const block = `${BLOCK_START}\ndeveloper_instructions = ${JSON.stringify(policy)}\n${BLOCK_END}\n`;
   if (git(project, 'ls-files', '--error-unmatch', '.codex/config.toml').ok) {
-    skipped.push('.codex/config.toml is tracked; policy not added');
+    skipped.push(SKIP_CONFIG_TRACKED);
     return null;
   }
   writeFile(file, block + body);
@@ -131,12 +131,12 @@ function applyCodexHook(project, command, skipped) {
   const file = path.join(project, '.codex/hooks.json');
   const rel = '.codex/hooks.json';
   if (git(project, 'ls-files', '--error-unmatch', rel).ok) {
-    skipped.push(`${rel} is tracked; machine-local RTK hook not added`);
+    skipped.push(SKIP_HOOK_TRACKED);
     return null;
   }
   const existed = exists(file);
   let data;
-  try { data = readJson(file, { hooks: {} }); } catch { skipped.push(`${rel} is invalid JSON; hook not added`); return null; }
+  try { data = readJson(file, { hooks: {} }); } catch { skipped.push(SKIP_HOOK_JSON); return null; }
   data.hooks ??= {};
   data.hooks.PreToolUse ??= [];
   const hook = { matcher: 'Bash', hooks: [{ type: 'command', command }] };
@@ -207,10 +207,35 @@ function hookInvalid(project) {
   } catch { return true; }
 }
 
+// A recorded skip is a receipt, not a fact: it is reported only while its cause is still true. The file skips are
+// recomputed from the current files; the RTK skip holds while RTK is missing or its hook is not recorded. A skip this
+// release does not know (an entry kind it no longer handles) is replayed as recorded.
+const SKIP_DEV_INSTRUCTIONS = '.codex/config.toml already sets developer_instructions; policy not added';
+const SKIP_CONFIG_TRACKED = '.codex/config.toml is tracked; policy not added';
+const SKIP_HOOK_TRACKED = '.codex/hooks.json is tracked; machine-local RTK hook not added';
+const SKIP_HOOK_JSON = '.codex/hooks.json is invalid JSON; hook not added';
+const SKIP_HOOK_SHAPE = '.codex/hooks.json is invalid JSON or has invalid shape; hook not added';
+const RTK_SKIP = 'RTK tool not installed; Codex hook not added (run hb tools)';
+const FILE_SKIPS = new Set([SKIP_DEV_INSTRUCTIONS, SKIP_CONFIG_TRACKED, SKIP_HOOK_TRACKED, SKIP_HOOK_JSON, SKIP_HOOK_SHAPE]);
+
+export function liveSkips(project, release, local = readLocal(project)) {
+  const live = new Set();
+  const config = path.join(project, '.codex/config.toml');
+  if (exists(config) && /^\s*developer_instructions\s*=/m.test(stripBlock(fs.readFileSync(config, 'utf8')))) live.add(SKIP_DEV_INSTRUCTIONS);
+  if (git(project, 'ls-files', '--error-unmatch', '.codex/config.toml').ok) live.add(SKIP_CONFIG_TRACKED);
+  if (git(project, 'ls-files', '--error-unmatch', '.codex/hooks.json').ok) live.add(SKIP_HOOK_TRACKED);
+  if (hookInvalid(project)) { live.add(SKIP_HOOK_JSON); live.add(SKIP_HOOK_SHAPE); }
+  const rtk = release?.tools?.rtk;
+  return (local.skipped ?? []).filter((skip) => {
+    if (skip === RTK_SKIP) return Boolean(rtk) && (!toolInstalled('rtk', rtk) || !local.entries.some((e) => e.kind === 'codex-hook'));
+    return FILE_SKIPS.has(skip) ? live.has(skip) : true;
+  });
+}
+
 function applyLocal(project, release, dir, skipHook = hookInvalid(project)) {
   const recorded = readLocal(project).entries;
   revertEntries(project, recorded, [], skipHook);
-  const skipped = skipHook ? ['.codex/hooks.json is invalid JSON or has invalid shape; hook not added'] : [];
+  const skipped = skipHook ? [SKIP_HOOK_SHAPE] : [];
   // A hook left in an unreadable file stays recorded so a later sync can still remove it.
   const entries = skipHook ? recorded.filter((e) => e.kind === 'codex-hook') : [];
   if (release.agents.includes('codex')) {
@@ -221,7 +246,7 @@ function applyLocal(project, release, dir, skipHook = hookInvalid(project)) {
     if (skipHook) { /* preserve malformed user file */ } else if (rtk && toolInstalled('rtk', rtk)) {
       const hook = applyCodexHook(project, `"${toolPath('rtk', rtk).replaceAll('\\', '/')}" hook codex`, skipped);
       if (hook) entries.push(hook);
-    } else if (rtk) skipped.push('RTK tool not installed; Codex hook not added (run hb tools)');
+    } else if (rtk) skipped.push(RTK_SKIP);
   }
 
   setGitExclude(project, '**/.harness/local.json', true);
@@ -381,7 +406,11 @@ export function install(project, releaseDir, { activateNow = true, force = false
   if (!activateNow) return { id: release.id, activated: false };
   const current = readActive(project).release;
   if (current === release.id && verify(project).length === 0) {
-    if (!readRelease(project, release.id).release) throw new Error('release content hash mismatch');
+    const found = readRelease(project, release.id);
+    if (!found.release) throw new Error('release content hash mismatch');
+    // Re-activating the same release is a no-op for project files, but not for the machine-local entries: a tool
+    // installed since the last activation (hb tools) must get its hook now, and an old skip must stop being reported.
+    applyLocal(project, found.release, found.dir);
     return { id: release.id, activated: true, noop: true };
   }
   return { ...activate(project, release.id, { force }), activated: true };

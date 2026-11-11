@@ -11,7 +11,7 @@ import { launcher } from '../components/backlog/lib/jev.mjs';
 import { spendLine } from './limits.mjs';
 import { loadManifest } from './manifest.mjs';
 import { deepseekRelease, onDeepseek, readModelSet, readModels } from './models.mjs';
-import { JEV_MARKER, readActive, readLedger, readLocal, releasePath, verify } from './project.mjs';
+import { JEV_MARKER, liveSkips, readActive, readLedger, readLocal, releasePath, verify } from './project.mjs';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
@@ -65,7 +65,7 @@ function claimReleases(project, backlog, active) {
   return { state: 'ok', guidance: claimGuidance, claims };
 }
 
-function agentAuth(env = process.env) {
+export function agentAuth(env = process.env) {
   const claude = run('claude', ['auth', 'status'], { allowFail: true, env });
   let loggedIn = false;
   try { loggedIn = JSON.parse(claude.stdout).loggedIn; } catch {}
@@ -576,7 +576,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   if (pluginList && !pluginList.some((p) => p.id === 'hb-core@skills-dir')) {
     report.warnings.push('hb-* plugins are not loading: accept the Claude Code workspace trust dialog in this folder');
   }
-  report.warnings.push(...(local.skipped ?? []));
+  // A recorded skip is shown only while its cause is still true: an old receipt must not outlive what it reported.
+  report.warnings.push(...liveSkips(project, release, local));
   return report;
 }
 

@@ -4,7 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
-import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTools, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTools, preflightReport, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE } from '../src/brief.mjs';
 import { cancelDetached, launchDetached } from '../src/detach.mjs';
@@ -14,7 +14,7 @@ import { report, formatReport } from '../src/runs.mjs';
 import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
 import { addComponent, initProject, setComponent } from '../src/edit.mjs';
 import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
-import { doctor, nextSteps, printDoctor, printNextSteps } from '../src/doctor.mjs';
+import { agentAuth, doctor, nextSteps, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -28,13 +28,13 @@ import { exists } from '../src/util.mjs';
 import { formatUpgrade, updateReport, upgrade } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 
-const USAGE = `hb <command> [--project dir]
+const USAGE = `hb <command> [--project dir] [--help]
 
   init [--local-remote]                 write harness.json for this project
   apply                                 install and configure the complete harness
   build [--bump patch|minor|major]      build a candidate release; activates nothing
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate]
-                                        update pins, build, validate, activate; one step
+    update pins, build, validate, activate; one step
   update [component...]                 re-resolve remote versions and show the diff
   diff <release-a> <release-b> [--json] compare two releases
   validate <release-dir>                check a candidate in a disposable project
@@ -45,10 +45,10 @@ const USAGE = `hb <command> [--project dir]
   doctor [--json]                       report components, drift and blockers
   outdated [--json]                     check pinned components against newest upstream
   report [--since <iso>] [--now <iso>] [--json]
-                                        the status panel: what needs you, what finished, active runs and claims,
-                                        what is ready and the numbers; read only
+    the status panel: what needs you, what finished, active runs and claims,
+    what is ready and the numbers; read only
   clean [--yes] [--json]                list merged run branches and finished run worktrees; --yes removes
-                                        them; task branches and run records and logs are always kept
+    them; task branches and run records and logs are always kept
   tools                                 install pinned tools for the active release
   sync                                  tools plus machine-local entries, for a fresh clone
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
@@ -57,34 +57,36 @@ const USAGE = `hb <command> [--project dir]
   host import [--path source] [--check run-id]  retain the recorded local host
   deliver <task> --as host:name [--admission text]  resume or start delivery
   run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach]
-                                        starts in the background and prints its run id (--detach is optional)
+    starts in the background and prints its run id (--detach is optional)
+  run <workflow> --preflight [--task ID --as host:name]
+    report requirements, estimate and worktree; starts nothing
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
   run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts;
-                                        a run still going is reported as running and nothing is recorded
+    a run still going is reported as running and nothing is recorded
   run harness-adjudicate --task ID [--subject task|code] --as host:name
-                                        propose dispositions for open findings; records nothing
+    propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
-                                        adjudication: print the proposal; with --digest, confirm it
+    adjudication: print the proposal; with --digest, confirm it
   run --recover-launch <launch-id> --as host:name
-                                        bind an interrupted integration launch to its unique matching run
+    bind an interrupted integration launch to its unique matching run
   run harness-integrate --task ID --as host:name
-                                        merge a VERIFY task in a worktree; the host checks it, updates
-                                        the integration branch and records the verify receipt. Only the
-                                        task's coordinator or PO may launch and finish it
+    merge a VERIFY task in a worktree; the host checks it, updates
+    the integration branch and records the verify receipt. Only the
+    task's coordinator or PO may launch and finish it
   run --check <run-id> --as host:name [--reconcile | --close]
-                                        integration: finish or retry; --reconcile settles, once, an update
-                                        this clone pushed but the run cannot prove. The candidate is kept
-                                        at refs/hb/integrate/<run>; --close, by the launch actor, ends a run
-                                        that has not pushed, so the task can be launched again. See
-                                        docs/workflows.md for the recovery
+    integration: finish or retry; --reconcile settles, once, an update
+    this clone pushed but the run cannot prove. The candidate is kept
+    at refs/hb/integrate/<run>; --close, by the launch actor, ends a run
+    that has not pushed, so the task can be launched again. See
+    docs/workflows.md for the recovery
   runs report [--days <n>] [--end <date>] [--json]
-                                        report past runs by UTC day and workflow
+    report past runs by UTC day and workflow
   guide                                 print the hb-guide skill for the active release
   ui [--port n]                         open Archon's Web UI server
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>]
-                                        the current state and next steps; read only
+    the current state and next steps; read only
   version, --version`;
 
 // hb task forwards to the project's pinned script, after checking it against the installed release.
@@ -106,16 +108,64 @@ if (taskAt > 1 && process.argv.slice(2, taskAt).every((a, i, all) => a === '--pr
   process.exit(res.status ?? 1);
 }
 
-const { values: opts, positionals } = parseArgs({
-  allowPositionals: true,
-  options: {
-    version: { type: 'boolean' },
-    days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
-    locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
-    detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
-    port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
-  },
-});
+// Usage lines for `hb <command> --help`. Each names its command, so a help request for a handled command answers even
+// when the command would refuse to run without arguments.
+const HELP = {
+  host: 'hb host import [--path source] [--check run-id]',
+  runs: 'hb runs report [--days <n>] [--end <date>] [--json]',
+  init: 'hb init [--local-remote]',
+  apply: 'hb apply',
+  build: 'hb build [--bump patch|minor|major]',
+  upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate]',
+  update: 'hb update [component...]',
+  diff: 'hb diff <release-a> <release-b> [--json]',
+  validate: 'hb validate <release-dir>',
+  install: 'hb install <release-dir> [--no-activate]',
+  activate: 'hb activate <release-id> [--force]',
+  rollback: 'hb rollback [--to <release-id>] [--force]',
+  uninstall: 'hb uninstall',
+  doctor: 'hb doctor [--json]',
+  outdated: 'hb outdated [--json]',
+  report: 'hb report [--since <iso>] [--now <iso>] [--json]',
+  clean: 'hb clean [--yes] [--json]',
+  tools: 'hb tools',
+  sync: 'hb sync',
+  component: 'hb component add|remove|enable|disable|set ...',
+  deliver: 'hb deliver <task> --as host:name',
+  run: 'hb run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight]',
+  guide: 'hb guide',
+  ui: 'hb ui [--port n]',
+  brief: 'hb brief [--json] [--no-fetch] [--now <iso>]',
+  version: 'hb version',
+};
+
+// parseArgs throws on a malformed command line. That is a usage error: one line on stderr, no stack trace.
+function usageFailure(err) {
+  const text = String(err?.message ?? err);
+  const unknownOption = /Unknown option '([^']+)'/.exec(text);
+  if (unknownOption) return `unknown option '${unknownOption[1]}'`;
+  const unexpected = /Unexpected argument '([^']+)'/.exec(text);
+  if (unexpected) return `unexpected argument '${unexpected[1]}'`;
+  return text.split('\n')[0];
+}
+
+let opts, positionals;
+try {
+  ({ values: opts, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      version: { type: 'boolean' },
+      days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
+      locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
+      detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
+      port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
+      preflight: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    },
+  }));
+} catch (err) {
+  console.error(`hb: ${usageFailure(err)}; run: hb --help`);
+  process.exit(2);
+}
 const [cmd, ...args] = positionals;
 const project = path.resolve(opts.project ?? '.');
 const show = (o) => console.log(JSON.stringify(o, null, 2));
@@ -324,11 +374,12 @@ const commands = {
     const actor = opts.as ?? process.env.HB_ACTOR;
     const given = (k) => opts[k] !== undefined;
     if (opts.cancel !== undefined) {
-      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'close', 'recover-launch'].some(given)) throw new Error('--cancel takes only a run id');
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'close', 'recover-launch', 'preflight'].some(given)) throw new Error('--cancel takes only a run id');
       return show(await cancelDetached(project, opts.cancel));
     }
     // Refusals come before any work: a run is started, checked or waited for, never two of these at once.
-    if (opts.detach && ['check', 'wait', 'digest'].some(given)) throw new Error('--detach starts a new run; it goes with neither --check, --wait nor --digest');
+    if (opts.detach && ['check', 'wait', 'digest', 'preflight'].some(given)) throw new Error('--detach starts a new run; it goes with neither --check, --wait, --digest nor --preflight');
+    if (opts.preflight && ['check', 'wait', 'digest'].some(given)) throw new Error('--preflight reports before a run starts; it goes with none of --check, --wait or --digest');
     if (opts.wait !== undefined) {
       const bad = ['check', 'digest', 'subject', 'task', 'branch', 'no-worktree'].filter(given);
       if (bad.length) throw new Error(`--wait <run-id> does not go with ${bad.map((k) => `--${k}`).join(', ')}`);
@@ -339,8 +390,21 @@ const commands = {
     if (opts.close && !opts.check) throw new Error('--close goes with --check <run-id>');
     if (opts.subject !== undefined && opts.check) throw new Error('--subject goes with a new run; --check takes the subject from the run');
     if (opts['recover-launch'] !== undefined) {
-      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'close'].some(given)) throw new Error('--recover-launch takes only a launch id and --as');
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'close', 'preflight'].some(given)) throw new Error('--recover-launch takes only a launch id and --as');
       return show(recoverLaunch(project, opts['recover-launch'], actor, () => archonJson(project, ['workflow', 'runs', '--limit', '1000'])));
+    }
+    if (opts.preflight) {
+      // Read only: the release's rendered workflows and shipped estimate, the injected sign-in probe and the same
+      // launch checks a real run makes. No Archon process, run record or model call is started here. A release folder
+      // missing from this checkout (a worktree holds tracked files only) is rebuilt locally, as a run would rebuild it.
+      if (!args.length) throw Object.assign(new Error('usage: hb run <workflow> --preflight [--task ID --as host:name]'), { exitCode: 2 });
+      await recoverRelease(project);
+      const report = preflightReport(project, args[0], {
+        task: opts.task, actor, subject: opts.subject, branch: opts.branch, message: args.slice(1).join(' '), noWorktree: opts['no-worktree'], env: process.env, auth: agentAuth,
+      });
+      for (const line of report.lines) console.log(line);
+      if (!report.ok) process.exitCode = 1;
+      return;
     }
     await recoverRelease(project);
     if (opts.wait === undefined && !opts.check) {
@@ -464,15 +528,19 @@ const commands = {
   version: () => show({ builder: builderIdentity(), activeHarness: readActive(project).release }),
 };
 
-// `hb --version` prints one line before any command dispatch; `hb version` keeps its JSON.
-const handler = opts.version ? () => console.log(versionLine(builderIdentity())) : commands[cmd];
-if (!handler) {
+// `hb --version` prints one line before any command dispatch; `hb version` keeps its JSON. A help request comes first.
+const handler = opts.help ? undefined : opts.version ? () => console.log(versionLine(builderIdentity())) : commands[cmd];
+if (opts.help) {
+  if (!cmd) { console.log(USAGE); process.exitCode = 0; }
+  else if (HELP[cmd]) { console.log(`usage: ${HELP[cmd]}`); process.exitCode = 0; }
+  else { console.error(`hb: unknown command '${cmd}'; run: hb --help`); process.exitCode = 2; }
+} else if (!handler) {
   console.log(USAGE);
   process.exitCode = cmd ? 2 : 0;
 } else {
   try {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
-    if (cmd === 'deliver' || (cmd === 'run' && opts.cancel === undefined && opts['recover-launch'] === undefined)) {
+    if (cmd === 'deliver' || (cmd === 'run' && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined)) {
       // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
       // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.
       await recoverRelease(project);
@@ -484,6 +552,6 @@ if (!handler) {
   } catch (err) {
     if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
     console.error(`hb: ${err.message}`);
-    process.exitCode = 1;
+    process.exitCode = err.exitCode ?? 1;
   }
 }

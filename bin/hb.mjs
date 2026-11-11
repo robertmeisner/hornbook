@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { archonJson, checkRun, runArtifacts, proposalRouteLine, serve, installTools, preflightReport, updateCostRecord, waitRun } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { brief, briefText, noHarnessProject, NO_HARNESS_LINE } from '../src/brief.mjs';
-import { cancelDetached, launchDetached } from '../src/detach.mjs';
+import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
@@ -61,9 +61,14 @@ const USAGE = `hb <command> [--project dir] [--help]
   run <workflow> --preflight [--task ID --as host:name]
     report requirements, estimate and worktree; starts nothing
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
+  run --resume <run-id> --as host:name  continue a failed harness-task run in place through
+    Archon's resume, keeping its worktree, uncommitted files, release and claim
+  run --adopt <run-id> --as host:name   adopt an ownerless terminal harness-task run into a new
+    Archon run on the same worktree; the original run stays as it was
   run --wait <run-id> --as host:name    wait until the run pauses or ends, then record its receipts
   run --check <run-id> --as host:name   re-check a paused or finished run and record its receipts;
-    a run still going is reported as running and nothing is recorded
+    a run still going is reported as running and nothing is recorded; an adopted run
+    reports its continuation
   run harness-adjudicate --task ID [--subject task|code] --as host:name
     propose dispositions for open findings; records nothing
   run --check <run-id> --as host:name [--digest sha256]
@@ -132,7 +137,7 @@ const HELP = {
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
   deliver: 'hb deliver <task> --as host:name',
-  run: 'hb run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight]',
+  run: 'hb run <workflow> [message] [--task ID --as host:name] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name',
   guide: 'hb guide',
   ui: 'hb ui [--port n]',
   brief: 'hb brief [--json] [--no-fetch] [--now <iso>]',
@@ -157,7 +162,7 @@ try {
       version: { type: 'boolean' },
       days: { type: 'string' }, end: { type: 'string' }, project: { type: 'string' }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
       locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' },
-      detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
+      detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, 'recover-launch': { type: 'string' }, since: { type: 'string' }, now: { type: 'string' },
       port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' },
       preflight: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
@@ -374,8 +379,23 @@ const commands = {
     const actor = opts.as ?? process.env.HB_ACTOR;
     const given = (k) => opts[k] !== undefined;
     if (opts.cancel !== undefined) {
-      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'close', 'recover-launch', 'preflight'].some(given)) throw new Error('--cancel takes only a run id');
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'close', 'recover-launch', 'preflight', 'resume', 'adopt'].some(given)) throw new Error('--cancel takes only a run id');
       return show(await cancelDetached(project, opts.cancel));
+    }
+    if (opts.resume !== undefined && opts.adopt !== undefined) throw new Error('--resume and --adopt are different recoveries; give one');
+    const recovery = opts.resume !== undefined ? 'resume' : opts.adopt !== undefined ? 'adopt' : null;
+    if (recovery) {
+      const runId = opts[recovery];
+      if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'task', 'branch', 'no-worktree', 'reconcile', 'close', 'recover-launch', 'preflight', recovery === 'resume' ? 'adopt' : 'resume'].some(given)) {
+        throw new Error(`--${recovery} takes only a run id and --as, not a workflow or another run flag`);
+      }
+      if (!actor) throw new Error(`--${recovery} <run-id> needs --as host:name: the active claimant whose run is continued`);
+      // The active release validates the recovery; prepareRecovery refuses when it is not the release the run started on.
+      await recoverRelease(project);
+      const result = await recoverRun(project, { mode: recovery, runId, actor });
+      if (result.error) { console.error(`hb: ${result.error}`); process.exitCode = 1; return; }
+      const { supervisorPid, ...started } = result.started;
+      return show(started);
     }
     // Refusals come before any work: a run is started, checked or waited for, never two of these at once.
     if (opts.detach && ['check', 'wait', 'digest', 'preflight'].some(given)) throw new Error('--detach starts a new run; it goes with neither --check, --wait, --digest nor --preflight');
@@ -540,7 +560,7 @@ if (opts.help) {
 } else {
   try {
     if (opts.admission !== undefined && cmd !== 'deliver') throw new Error('--admission applies only to hb deliver');
-    if (cmd === 'deliver' || (cmd === 'run' && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined)) {
+    if (cmd === 'deliver' || (cmd === 'run' && !opts.preflight && opts.cancel === undefined && opts['recover-launch'] === undefined && opts.resume === undefined && opts.adopt === undefined)) {
       // A missing active release is rebuilt from the recorded manifest and lock before a host is chosen, as the run
       // and deliver handlers did before selecting a host; the rebuild is accepted only at the recorded content hash.
       await recoverRelease(project);

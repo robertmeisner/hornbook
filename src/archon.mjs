@@ -471,8 +471,14 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
   const modelSource = release?.archon?.modelSource;
   // The delivery launch the run started with carries the rerun recovery decision, so the record keeps it with the run.
   const deliveredLaunch = workflow === 'harness-task' ? deliveryLaunchOf(project, runId) : null;
+  // A continuation is identified by its durable attempt; a legacy run has none and is attempt zero.
+  const continuation = workflow === 'harness-task' ? continuationOf(project, runId) : null;
   const record = {
     run: runId, workflow, status: detail.status,
+    ...(continuation && { attempt: continuation.attempt, continuation: {
+      mode: continuation.recovery, actor: continuation.actor ?? null,
+      originalActor: continuation.originalActor ?? null, sourceRun: continuation.sourceRun ?? null,
+    } }),
     verdict: stopped || start.length ? 'blocked' : detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
     ...(outcome && { outcome, limit }),
     artifacts: exists(artifacts) ? artifacts : null,
@@ -498,7 +504,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
     })),
   };
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
-  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, release: started.id, ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
+  appendRunsLine(project, { run: runId, workflow, verdict: record.verdict, release: started.id, ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped });
   return record;
 }
 
@@ -539,6 +545,45 @@ function recordedStop(project, runId) {
   }
   return found;
 }
+
+// Every well-formed journal line, in the order it was written.
+export function journalLines(project) {
+  const file = RUNS(project);
+  if (!exists(file)) return [];
+  return fs.readFileSync(file, 'utf8').split('\n').flatMap((line) => {
+    try { const r = JSON.parse(line); return r && typeof r === 'object' && !Array.isArray(r) ? [r] : []; } catch { return []; }
+  });
+}
+
+export const RECOVERY_MODES = ['resume', 'adopt'];
+const attemptNumber = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
+
+// The highest continuation attempt ever recorded for a run, failed launches included, so an attempt number is never
+// reused. Legacy runs have none and are attempt zero.
+export function lastAttemptOf(project, runId) {
+  let last = 0;
+  for (const row of journalLines(project)) {
+    if (row.run === runId && RECOVERY_MODES.includes(row.recovery)) last = Math.max(last, attemptNumber(row.attempt));
+  }
+  return last;
+}
+
+// The continuation a run is currently in: the highest attempt whose latest journal line is not a failed or merely
+// starting launch. A legacy run has none and reports attempt zero.
+export function continuationOf(project, runId) {
+  const latest = new Map();
+  for (const row of journalLines(project)) {
+    if (row.run !== runId || !RECOVERY_MODES.includes(row.recovery) || !attemptNumber(row.attempt)) continue;
+    latest.set(attemptNumber(row.attempt), row);
+  }
+  for (const attempt of [...latest.keys()].sort((a, b) => b - a)) {
+    const row = latest.get(attempt);
+    if (row.state !== 'failed' && row.state !== 'starting') return row;
+  }
+  return null;
+}
+
+export const attemptOf = (project, runId) => attemptNumber(continuationOf(project, runId)?.attempt);
 
 export const taskScript = (project, args, { exec = run, ...opts } = {}) => {
   const res = exec(process.execPath, [path.join(project, '.harness/bin/task.mjs'), ...args], { cwd: project, allowFail: true, ...opts });
@@ -738,7 +783,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     if (!status?.claim || status.claim.actor.id !== actor) throw refused(`${task} must be claimed by ${actor} before a run (claim: ${status?.claim?.actor.id ?? 'none'})`, 'claim-missing');
     if (status.version !== show.version || !status.gates?.some((g) => g.into === 'IMPLEMENTING' && g.ok)) throw refused(`${task} claim is not authorized for the current task version`, 'claim-version');
     integration = show.meta.integration || 'main';
-    sourceFacts = { version: show.version, claimBaseline: status.claim.baseline ?? null };
+    sourceFacts = { version: show.version, claimBaseline: status.claim.baseline ?? null, claimReceipt: status.claim.receipt ?? null };
     // The run's gate resolves origin/<integration>, so a missing branch is refused here, before any Archon call.
     if (fetchBranch(project, integration).missing) throw new Error(`origin has no ${integration}; push that branch or correct the task's integration field, then run again`);
     // A managed run (no --branch, no --no-worktree) alone records the host launch proof delivery needs and cuts a fresh
@@ -993,7 +1038,8 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
     const resolved = git(project, 'rev-parse', '--verify', `refs/remotes/origin/${pre.base}^{commit}`);
     const baseline = resolved.ok ? resolved.stdout.trim() : null;
     deliveryLaunch = { ...deliveryLaunch, actor, version: pre.sourceFacts?.version ?? null,
-      claimBaseline: pre.sourceFacts?.claimBaseline ?? null, baseline, release: readActive(project).release ?? null,
+      claimBaseline: pre.sourceFacts?.claimBaseline ?? null, claimReceipt: pre.sourceFacts?.claimReceipt ?? null,
+      baseline, release: readActive(project).release ?? null,
       messageHash: createHash('sha256').update(launchMessage).digest('hex') };
   }
   const prep = { message: launchMessage, integration: pre.integration, launch, bin, plain, env: runChildEnv(env, origin, pre.integration), gitConfig,
@@ -1140,6 +1186,158 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   }
 }
 
+// A full run id: the forms hb records, never a prefix that could name a different run between the check and the launch.
+const RUN_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TERMINAL_RUN = ['completed', 'failed', 'cancelled'];
+const recoveryRefused = (message) => new Error(`${message}; nothing launched`);
+
+// Everything a continuation needs, read before anything is written or started. Every refusal names the route that
+// remains. The caller runs this again under the run lock, so a state that moved while it waited is refused there.
+export function prepareRecovery(project, { mode, runId, actor } = {}) {
+  if (!RECOVERY_MODES.includes(mode)) throw new Error(`recovery mode must be resume or adopt, not ${mode}`);
+  if (!RUN_UUID.test(String(runId ?? ''))) throw recoveryRefused(`recovery needs the full run id (8-4-4-4-12 hex digits), not ${JSON.stringify(runId ?? '')}`);
+  if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw recoveryRefused(`recovery records its actor; pass --as <host>:<name> (or set HB_ACTOR), not ${JSON.stringify(actor ?? '')}`);
+  let detail;
+  try { detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS); }
+  catch (e) { throw recoveryRefused(`run ${runId} cannot be read: ${e.message}; check the id with hb runs report or archon workflow runs`); }
+  if (detail.workflow_name !== 'harness-task') {
+    throw recoveryRefused(`run ${runId} is ${detail.workflow_name ?? 'an unknown workflow'}, not harness-task; only a harness-task run can be continued`);
+  }
+  const artifacts = runArtifacts(detail, runId);
+  const provenance = readJson(path.join(artifacts, 'provenance.json'), null);
+  if (!provenance || typeof provenance !== 'object' || Array.isArray(provenance)) {
+    throw recoveryRefused(`run ${runId} has no readable provenance.json at ${artifacts}; its recorded artifacts are needed for recovery`);
+  }
+  const proof = deliveryLaunchOf(project, runId);
+  if (!proof) {
+    throw recoveryRefused(`run ${runId} has no host launch proof in .harness/runs.jsonl; only a managed run started with hb run harness-task --task <ID> --as <actor> can be continued; start over with that command`);
+  }
+  const task = String(detail.user_message ?? '').match(/^Backlog task (\S+)(?:\s|$)/)?.[1] ?? null;
+  if (!task) throw recoveryRefused(`run ${runId} does not carry a Backlog task message; recovery is only for a managed task run`);
+  if (proof.task !== task) throw recoveryRefused(`run ${runId} carries task ${task}, but its host launch proof names ${proof.task ?? 'none'}; the evidence disagrees, so nothing can be continued safely`);
+  if (proof.actor !== actor) {
+    throw recoveryRefused(`run ${runId} was launched as ${proof.actor ?? 'an unnamed actor'}, but --as names ${actor}; recovery must be run by the active claimant and never transfers a claim`);
+  }
+  if (!proof.claimReceipt) {
+    throw recoveryRefused(`run ${runId} was launched before its claim receipt was recorded with the launch proof; the claim cannot be proven unchanged; start over with hb run harness-task --task ${task} --as ${actor}`);
+  }
+  // The task, its claim and the exact version the run loaded must be the same ones the launch recorded.
+  const show = taskScript(project, ['show', task, '--json']);
+  const status = taskScript(project, ['status', task, '--json']);
+  const claim = status.claim;
+  if (!claim) throw recoveryRefused(`${task} is not claimed; recovery does not create or transfer a claim; claim it first with hb task claim ${task} --as ${actor}`);
+  if (claim.actor.id !== actor) throw recoveryRefused(`${task} is claimed by ${claim.actor.id}, not ${actor}; only the active claimant can continue its run, and recovery never transfers a claim`);
+  if (claim.receipt !== proof.claimReceipt) throw recoveryRefused(`${task} is now claimed by receipt ${claim.receipt ?? 'none'}, but run ${runId} launched under ${proof.claimReceipt}; the claim changed, so the run cannot be continued`);
+  if ((claim.baseline ?? null) !== (proof.claimBaseline ?? null)) throw recoveryRefused(`${task}'s claim baseline is ${claim.baseline ?? 'none'}, but run ${runId} launched on ${proof.claimBaseline ?? 'none'}; the claim changed, so the run cannot be continued`);
+  if (status.version !== show.version || !status.gates?.some((g) => g.into === 'IMPLEMENTING' && g.ok)) {
+    throw recoveryRefused(`${task}'s current claim is not authorized for the current task version; recover only a run whose claim still authorizes its implementation`);
+  }
+  if (show.version !== proof.version) {
+    throw recoveryRefused(`${task} is now version ${String(show.version).slice(0, 12)}, but run ${runId} loaded ${String(proof.version ?? 'none').slice(0, 12)}; the task changed after the run started; start over with hb run harness-task --task ${task} --as ${actor}`);
+  }
+  const named = String(provenance.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] ?? null;
+  const mismatch = [
+    ['task', named, task],
+    ['run', provenance.run, runId],
+    ['workflow', provenance.workflow, 'harness-task'],
+    ['branch', provenance.branch, proof.branch],
+    ['baseline', provenance.baseline, proof.baseline],
+    ['claim baseline', provenance.claimBaseline, proof.claimBaseline],
+    ['release', provenance.release, proof.release],
+    ['criteria snapshot', provenance.criteriaSnapshot?.id, task],
+  ].find(([, got, want]) => got !== want);
+  if (mismatch) {
+    throw recoveryRefused(`run ${runId}'s provenance ${mismatch[0]} is ${mismatch[1] ?? 'none'}, but its launch proof records ${mismatch[2] ?? 'none'}; the evidence disagrees, so nothing can be continued safely`);
+  }
+  const snapshotVersion = String(provenance.criteriaSnapshot?.version ?? '');
+  if (!snapshotVersion || !String(proof.version).startsWith(snapshotVersion)) {
+    throw recoveryRefused(`run ${runId}'s provenance names criteria version ${snapshotVersion || 'none'}, which is not the launched version ${String(proof.version ?? 'none').slice(0, 12)}; the evidence disagrees`);
+  }
+  if (detail.checkout_baseline?.commit !== proof.baseline) {
+    throw recoveryRefused(`Archon records run ${runId}'s baseline as ${detail.checkout_baseline?.commit ?? 'none'}, but its launch proof records ${proof.baseline ?? 'none'}; the evidence disagrees`);
+  }
+  // The run continues on the release it started on. A changed active release refuses rather than migrating the run.
+  const active = readActive(project);
+  const current = activeRelease(project);
+  if (active.release !== proof.release || current.id !== proof.release) {
+    throw recoveryRefused(`the active release is ${active.release ?? 'none'}, but run ${runId} started on ${proof.release ?? 'none'}; activate that release (hb activate ${proof.release ?? '<release>'}) or start over with a new run; recovery never migrates a run across releases`);
+  }
+  if (provenance.builder?.fingerprint && active.builder?.fingerprint && provenance.builder.fingerprint !== active.builder.fingerprint) {
+    throw recoveryRefused(`run ${runId} was built by host ${provenance.builder.fingerprint}, but the active release records ${active.builder.fingerprint}; reactivate the release the run started on, or start over`);
+  }
+  if (provenance.lockFingerprint && active.lockFingerprint && provenance.lockFingerprint !== active.lockFingerprint) {
+    throw recoveryRefused(`run ${runId}'s lock fingerprint is ${provenance.lockFingerprint}, but the active release records ${active.lockFingerprint}; the release changed, so the run cannot be continued`);
+  }
+  // A live owner is running the work already; recovery never takes its lane.
+  const owner = detail.metadata?.execution_owner;
+  if (owner?.host === os.hostname() && Number.isInteger(owner.pid) && !gone(owner.pid)) {
+    throw recoveryRefused(`run ${runId} still has a live owner process (pid ${owner.pid}) on this machine; wait for it to end or stop it first`);
+  }
+  if (mode === 'resume') {
+    if (detail.status !== 'failed') {
+      throw recoveryRefused(detail.status === 'paused'
+        ? `run ${runId} is paused, not failed; finish or abandon the pause, then check it, or start over; --resume continues a failed run only`
+        : `run ${runId} is ${detail.status}; --resume continues a failed run only; use --adopt for an ownerless terminal run, or start over`);
+    }
+  } else {
+    if (!TERMINAL_RUN.includes(detail.status)) {
+      throw recoveryRefused(`run ${runId} is still ${detail.status}; --adopt takes only a terminal, ownerless run; respond to or resume it, or abandon it first`);
+    }
+    const prior = readJson(path.join(artifacts, 'run-record.json'), null);
+    if (detail.status === 'completed' && prior?.verdict === 'passed') {
+      throw recoveryRefused(`run ${runId} completed and its recorded verdict passed; there is no stopped work to adopt; start a new run with hb run harness-task --task ${task} --as ${actor}`);
+    }
+    // The supervisor's launch line for an adopted run is written as soon as Archon names it, so it also proves an adoption
+    // whose confirmation was lost with its recovering process.
+    const continuing = continuationOf(project, runId);
+    const launched = journalLines(project).find((r) => r?.run && r.deliveryLaunch?.continuation?.mode === 'adopt' && r.deliveryLaunch.continuation.sourceRun === runId);
+    if (continuing || launched) {
+      const as = continuing?.continuedBy ?? launched?.run;
+      throw recoveryRefused(`run ${runId} was already adopted${as ? ` as run ${as}` : ''}; check that run with: hb run --check ${as ?? '<run>'} --as ${actor}`);
+    }
+  }
+  const stopped = recordedStop(project, runId) ?? capStop(detail.nodes ?? []) ?? readJson(path.join(artifacts, 'run-record.json'), null)?.stopped ?? null;
+  if (stopped) {
+    throw recoveryRefused(`run ${runId} is spend-stopped: ${stopped}; a stopped run cannot be resumed or adopted and its limit record is kept; start over with hb run harness-task --task ${task} --as ${actor} after the limit is raised`);
+  }
+  const workingPath = detail.working_path;
+  if (typeof workingPath !== 'string' || !workingPath || !exists(workingPath)) {
+    throw recoveryRefused(`run ${runId} has no worktree at ${workingPath || 'an unrecorded path'}; recovery uses the existing worktree, and a deleted one is not recoverable; start over with hb run harness-task --task ${task} --as ${actor}`);
+  }
+  const branch = git(workingPath, 'branch', '--show-current').stdout.trim();
+  if (!git(workingPath, 'rev-parse', '--git-dir').ok || branch !== proof.branch) {
+    throw recoveryRefused(`run ${runId}'s worktree at ${workingPath} is on ${branch || 'a detached HEAD'}, not its recorded branch ${proof.branch}; restore the branch or start over`);
+  }
+  const plain = archonEnv();
+  const release = current;
+  const env = runEnv(release, plain);
+  const bin = archonBin(project);
+  const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000']);
+  const limits = releaseLimits(releasePath(project, current.id));
+  const dayBefore = daySpend(listing, (id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
+  const refusal = dayRefusal(dayBefore, limits);
+  if (refusal) throw recoveryRefused(refusal);
+  const origin = git(project, 'remote', 'get-url', 'origin').stdout.trim() || '1';
+  const message = String(detail.user_message ?? '');
+  const adoptProof = mode === 'adopt' ? {
+    task, branch: proof.branch, taskBranch: proof.taskBranch ?? `hb/task/${task}`, actor, originalActor: proof.actor,
+    version: proof.version, claimBaseline: proof.claimBaseline, claimReceipt: proof.claimReceipt,
+    baseline: proof.baseline, release: proof.release, messageHash: createHash('sha256').update(message).digest('hex'),
+    continuation: { mode: 'adopt', sourceRun: runId },
+  } : null;
+  const integration = show.meta?.integration || 'main';
+  return {
+    mode, runId, actor, originalActor: proof.actor, task, message, workingPath, branch,
+    proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env,
+    envForRun: runChildEnv(env, origin, integration), gitConfig: harnessGitConfig(process.env),
+    limits, dayBefore, ledgerBefore: ledgerTip(project),
+    before: {
+      status: detail.status, completedAt: detail.completed_at ?? null, startedAt: detail.started_at ?? null,
+      nodes: (detail.nodes ?? []).map((n) => `${n.nodeId}:${n.state}`).join(','),
+    },
+  };
+}
+
 // The command for a process that is not a child of Archon: cancel, then abandon a run still active. Archon 0.13.2 refuses
 // both for a foreground run whose own process still lives. Returns the status Archon then reports, or null.
 export function cancelRun(bin, project, id, env, timeout) {
@@ -1166,13 +1364,22 @@ export function checkSpend(project, { runId, workflow, detail, limits, dayBefore
 // or unreadable holder is never removed. A caller that waits longer than waitMs refuses, having recorded nothing.
 const recordRef = (runId) => `refs/hb/record/${runId}`;
 const NO_REF = '0'.repeat(40);
+// The locks this process holds, so a check that must re-read status under a lock can call the one recording path without
+// waiting on itself. Each key is the resolved project and the run id.
+const heldRecordLocks = new Set();
+const lockKey = (project, runId) => `${path.resolve(project)}\0${runId}`;
 function holderOf(project, sha) {
   const r = git(project, 'cat-file', '-p', sha);
   try { return r.ok ? JSON.parse(r.stdout) : null; } catch { return null; }
 }
 export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollMs = 250, say = (m) => console.error(m) } = {}) {
+  const key = lockKey(project, runId);
+  if (heldRecordLocks.has(key)) return fn();
   // A folder that is not a git repository has no backlog ledger to record into, so there is no record to lock.
-  if (!git(project, 'rev-parse', '--git-dir').ok) return underRecordLock(runId, fn);
+  if (!git(project, 'rev-parse', '--git-dir').ok) {
+    heldRecordLocks.add(key);
+    try { return await underRecordLock(runId, fn); } finally { heldRecordLocks.delete(key); }
+  }
   const ref = recordRef(runId);
   const mine = run('git', ['hash-object', '-w', '--stdin'], { cwd: project, input: `${JSON.stringify({ host: os.hostname(), pid: process.pid, token: randomBytes(8).toString('hex'), at: new Date().toISOString() })}\n` }).stdout.trim();
   const deadline = Date.now() + waitMs;
@@ -1187,7 +1394,8 @@ export async function withRecordLock(project, runId, fn, { waitMs = 60000, pollM
     if (!said) { say(`hb: waiting for the record lock of run ${runId}, held by ${who}`); said = true; }
     await new Promise((r) => setTimeout(r, pollMs));
   }
-  try { return await underRecordLock(runId, fn); } finally { git(project, 'update-ref', '-d', ref, mine); }
+  heldRecordLocks.add(key);
+  try { return await underRecordLock(runId, fn); } finally { heldRecordLocks.delete(key); git(project, 'update-ref', '-d', ref, mine); }
 }
 
 // Writes the run's step rows under the record lock; the error, if any, is returned for the retrospective to report.
@@ -1239,22 +1447,33 @@ async function settle(project, runId, ms = 60000) {
   }
 }
 
-// Re-checks a settled run; a running run is reported without recording anything.
+// Re-checks a settled run; a running run is reported without recording anything. The status is re-read under the run's
+// record lock, the lock recovery also takes: a check cannot record a run while a continuation is starting, and a
+// continuation cannot start under a check that is recording.
 export async function checkRun(project, runId, actor, { digest, reconcile, close, lock, filingExec } = {}) {
-  const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
-  if (reconcile && detail.workflow_name !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
-  if (close && detail.workflow_name !== INTEGRATE) throw new Error(`--close applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
-  if (close && reconcile) throw new Error('--close and --reconcile are different recoveries; give one');
-  if (digest !== undefined && detail.workflow_name !== ADJUDICATE) {
-    if (detail.workflow_name === INTEGRATE) throw new Refusal('digest-refused', `--digest confirms only ${ADJUDICATE} runs; ${runId} is ${INTEGRATE}; nothing finished`);
-    throw new Error(`--digest confirms only ${ADJUDICATE} runs; ${runId} is ${detail.workflow_name}`);
-  }
-  if (close) return closeIntegrate(project, runId, actor);
-  if (ACTIVE.includes(detail.status)) return { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null };
-  if (detail.workflow_name === INTEGRATE) return finishIntegrate(project, runId, actor, { reconcile });
-  // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
-  const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
-  return verifyAndRecord(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec });
+  return withRecordLock(project, runId, async () => {
+    const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
+    if (reconcile && detail.workflow_name !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
+    if (close && detail.workflow_name !== INTEGRATE) throw new Error(`--close applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
+    if (close && reconcile) throw new Error('--close and --reconcile are different recoveries; give one');
+    if (digest !== undefined && detail.workflow_name !== ADJUDICATE) {
+      if (detail.workflow_name === INTEGRATE) throw new Refusal('digest-refused', `--digest confirms only ${ADJUDICATE} runs; ${runId} is ${INTEGRATE}; nothing finished`);
+      throw new Error(`--digest confirms only ${ADJUDICATE} runs; ${runId} is ${detail.workflow_name}`);
+    }
+    if (close) return closeIntegrate(project, runId, actor);
+    if (ACTIVE.includes(detail.status)) return { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null };
+    // An ownerless source run that a later run adopted is history: its continuation is checked, not recorded again.
+    const continuation = detail.workflow_name === 'harness-task' ? continuationOf(project, runId) : null;
+    if (continuation?.recovery === 'adopt' && continuation.continuedBy) {
+      return { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'continued', continuedBy: continuation.continuedBy,
+        problems: [], recorded: null,
+        message: `hb: run ${runId} was adopted by run ${continuation.continuedBy}; check that run with: hb run --check ${continuation.continuedBy} --as ${actor}` };
+    }
+    if (detail.workflow_name === INTEGRATE) return finishIntegrate(project, runId, actor, { reconcile });
+    // The task to deliver comes from Archon's record of the run message hb built, not from a file inside the run.
+    const trustedId = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
+    return verifyAndRecord(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec });
+  }, lock);
 }
 
 // The launch line hb run --detach wrote for a run (or for a launch), from .harness/runs.jsonl: the last one that matches.
@@ -1975,11 +2194,14 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
   const provenance = record.provenance;
   if (!id) return { id: null, batch: null };
   const batch = { message: `Record ${record.workflow} run ${record.run.slice(0, 8)} for ${id}`, receipts: [], snapshots: [] };
-  const base = { task: id, run: record.run };
+  const attempt = Number.isSafeInteger(record.attempt) && record.attempt > 0 ? record.attempt : 0;
+  const base = { task: id, run: record.run, ...(attempt > 0 && { attempt }) };
   if (record.workflow === 'harness-task') {
     batch.receipts.push({ ...base, type: 'run', node: 'run', actor: actorOf(actor, record.run), role: 'coordinator',
       release: provenance.release, checkout_baseline: record.baseline, head, tree, verdict: record.verdict,
       claimant: status.claim?.actor.id ?? null, implementers: ['implement', 'fix'].map((n) => `archon:${record.run}:${n}`).concat(Object.keys(record.nodes ?? {}).filter((n) => /^fix-r\d+$/.test(n)).map((n) => `archon:${record.run}:${n}`)),
+      ...(attempt > 0 && record.continuation?.originalActor && { originalActor: record.continuation.originalActor }),
+      ...(attempt > 0 && record.continuation?.mode && { recovery: record.continuation.mode }),
       ...(delivery ? { delivery } : {}), tokens: record.tokens,
       ...(readJson(path.join(artifacts, 'task-context.json'), null)?.interpretations?.length ? { interpretations: readJson(path.join(artifacts, 'task-context.json')).interpretations } : {}),
       ...(record.spend && { spend: { usd: record.spend.usd, tokens: record.spend.tokens } }), stopped: record.stopped ?? null });
@@ -2097,12 +2319,13 @@ function recordRun(project, record, actor, trustedId, message) {
       const stored = git(project, 'show', `${history.ledger}:${entry.receipt}`);
       if (!stored.ok) throw new Error(`cannot read recorded run receipt ${entry.receipt}`);
       const candidate = JSON.parse(stored.stdout);
-      if (candidate.run === runReceipt.run && candidate.node === runReceipt.node) { prior = candidate; break; }
+      // A receipt without an attempt is attempt zero, the legacy identity.
+      if (candidate.run === runReceipt.run && (candidate.attempt ?? 0) === (runReceipt.attempt ?? 0) && candidate.node === runReceipt.node) { prior = candidate; break; }
     }
     if (prior) {
       const retry = ['pushed', 'unchanged'].includes(runReceipt.delivery?.outcome)
         && (prior.delivery?.outcome === 'refused' || (!prior.delivery && prior.verdict !== 'passed'));
-      const fields = ['release', 'checkout_baseline', 'head', 'tree', 'verdict', 'claimant', 'implementers', 'stopped'];
+      const fields = ['release', 'checkout_baseline', 'head', 'tree', 'verdict', 'claimant', 'implementers', 'stopped', 'originalActor', 'recovery'];
       const same = fields.every((k) => prior[k] === undefined || runReceipt[k] === undefined
         || canonical(prior[k]) === canonical(runReceipt[k]));
       if (same && !retry) batch.receipts = batch.receipts.filter((r) => r !== runReceipt);

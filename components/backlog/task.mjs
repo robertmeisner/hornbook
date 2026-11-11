@@ -212,11 +212,15 @@ function attestCoverage(model, id, fields, actor, earlier = [], type) {
   if (implementers.has(actor.id)) throw new Error('repair evidence must be independent of the implementer');
   // A finding whose receipt a scope change, reject or release invalidated needs no repair evidence; a review that
   // still cites it (DH-25, DH-260 on 2026-11-08) drops that entry instead of failing the whole batch.
-  const cites = (c) => (r) => r.file === c?.receipt || `run:${r.run}:${r.node}` === c?.receipt;
+  // A reference names a node of one attempt: run:<run>@<attempt>:<node>. The legacy run:<run>:<node> names attempt zero,
+  // so receipts and references written before attempts existed keep resolving exactly as they did.
+  const attemptOf = (r) => (Number.isSafeInteger(r?.attempt) && r.attempt > 0 ? r.attempt : 0);
+  const runRef = (r) => `run:${r.run}${attemptOf(r) ? `@${attemptOf(r)}` : ''}:${r.node}`;
+  const cites = (c) => (r) => r.file === c?.receipt || runRef(r) === c?.receipt;
   const stale = (c) => typeof c?.receipt === 'string' && !sources.some(cites(c)) && (model.receipts.get(id) ?? []).some(cites(c));
   const coverage = fields.coverage.filter((c) => !stale(c)).map((c) => {
     if (!c || typeof c.receipt !== 'string' || typeof c.finding !== 'string' || !['resolved', 'unresolved'].includes(c.result)) throw new Error('malformed coverage');
-    const source = sources.find((r) => r.file === c.receipt || `run:${r.run}:${r.node}` === c.receipt);
+    const source = sources.find((r) => r.file === c.receipt || runRef(r) === c.receipt);
     if (!source || !(source.type === 'review' || (source.type === 'recheck' && source.subject === 'code')) || !(source.findings ?? []).some((f) => f.id === c.finding)) throw new Error(`unknown code finding ${c.receipt}#${c.finding}`);
     const head = fields.head;
     const full = (h) => typeof h === 'string' && /^[0-9a-f]{40,64}$/.test(h) && git(call.project, ['rev-parse', '--verify', `${h}^{commit}`], { allowFail: true }).out === h;
@@ -1102,22 +1106,26 @@ const commands = {
     const actor = makeActor(opts, call.env);
     const res = write(opts, actor, (model) => {
       const changes = [];
-      const matching = (r) => (model.receipts.get(r.task) ?? []).filter((x) => x.type === r.type && x.run && x.run === r.run && x.node === r.node);
+      // A receipt belongs to one attempt of a run: legacy receipts without an attempt are attempt zero.
+      const attemptOf = (r) => (Number.isSafeInteger(r?.attempt) && r.attempt > 0 ? r.attempt : 0);
+      const sameNode = (x, r) => x.task === r.task && x.type === r.type && x.run === r.run && x.node === r.node && attemptOf(x) === attemptOf(r);
+      const matching = (r) => (model.receipts.get(r.task) ?? []).filter((x) => x.type === r.type && x.run && x.run === r.run && x.node === r.node && attemptOf(x) === attemptOf(r));
       const exists = (r) => matching(r).at(-1);
       // Compare all shared evidence fields; generated receipt metadata and attestations are not input evidence.
       // Missing fields stay compatible with older receipts, as the task contract requires.
       const generated = new Set(['at', 'harness', 'actor', 'repairedTaskHeads', 'repairedIntegrationHeads']);
       const retry = (old, r) => r.type === 'run' && ['pushed', 'unchanged'].includes(r.delivery?.outcome)
         && (old?.delivery?.outcome === 'refused' || (old && !old.delivery && old.verdict !== 'passed'));
+      const runRef = (source) => `run:${source.run}${attemptOf(source) ? `@${attemptOf(source)}` : ''}:${source.node}`;
       const value = (key, v, id) => key === 'coverage' && Array.isArray(v)
         ? v.map(({ receipt, finding, result }) => {
           const source = (model.receipts.get(id) ?? []).find((entry) => entry.file === receipt);
-          return { receipt: source?.run && source?.node ? `run:${source.run}:${source.node}` : receipt, finding, result };
+          return { receipt: source?.run && source?.node ? runRef(source) : receipt, finding, result };
         }) : v;
       const conflicts = [];
       const incoming = [];
       for (const r of batch.receipts ?? []) {
-        const recorded = [...matching(r), ...incoming.filter((x) => x.task === r.task && x.type === r.type && x.run === r.run && x.node === r.node)];
+        const recorded = [...matching(r), ...incoming.filter((x) => sameNode(x, r))];
         incoming.push(r);
         for (const x of recorded) {
           const fields = [x.actor?.id !== undefined && r.actor?.id !== undefined && x.actor.id !== r.actor.id && 'actor',
@@ -1178,7 +1186,7 @@ const commands = {
         // A run's receipts are bound to the node that produced them; the run and verify receipts to the recorder.
         const expected = r.type === 'run' || r.type === 'verify' ? actor.id : `archon:${r.run}:${r.node}`;
         if (!r.run || !r.node || r.actor?.id !== expected) throw new Error(`${r.type} receipt for ${r.node ?? '?'} must name actor ${expected}`);
-        const previous = earlier.findLast((x) => x.task === r.task && x.type === r.type && x.run === r.run && x.node === r.node) ?? exists(r);
+        const previous = earlier.findLast((x) => sameNode(x, r)) ?? exists(r);
         if (previous && !retry(previous, r)) continue;
         const { type, task: id, actor: a, role, ...fields } = r;
         if (fields.coverage !== undefined && !(type === 'review' || (type === 'recheck' && fields.subject === 'code'))) throw new Error('coverage requires a code review or recheck');

@@ -448,7 +448,10 @@ export function asker(repo, store = memoryStore()) {
   };
 }
 
-// The first claim since the last release wins; a later claim by another actor is superseded.
+// The first claim since the last release wins; a later claim by another actor is superseded. The holder's own later
+// claim renews it: made after a new task version was approved, it is the claim that counts for that version. The holder
+// stays as first recorded, so the session guard names the same session. The batch baseline stays the first claim's, and
+// `hb task claim` gives a renewing claim the same baseline.
 // A finished release ends the claim but keeps it as `released`, which only the IMPLEMENTING gate reads.
 export function activeClaim(valid, legacy) {
   let claim = null;
@@ -460,6 +463,7 @@ export function activeClaim(valid, legacy) {
     if (r.type !== 'claim') continue;
     if (!claim) { claim = r; released = null; }
     else if (r.actor.id !== claim.actor.id) superseded.push(r.file);
+    else claim = { ...r, actor: claim.actor };
   }
   if (!claim && legacy?.claim && STAGE[legacy.legacyStage] >= STAGE.IMPLEMENTING) {
     const old = { ...legacy.claim, type: 'claim', actor: { id: legacy.claim.implementer }, file: legacy.file, order: legacy.order, at: legacy.at, taskVersion: legacy.taskVersion, legacy: true };

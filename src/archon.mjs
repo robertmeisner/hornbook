@@ -1972,7 +1972,12 @@ const progressLine = (runId, status, sup) => {
 
 // Waits until a run pauses or ends, printing progress, then records it as --check does. Cancels nothing: an interrupt only
 // ends the waiting, and a later wait or check reads the run again. Each Archon read is bounded by readMs.
-export async function waitRun(project, runId, actor, { signals = process, readMs = 30000, sleepMs = 15000, lock, say = (m) => console.error(m) } = {}) {
+// The progress interval of hb run --wait: after a line the wait sleeps what is left of it once the status read before
+// the line is taken off. Steady reads give a line every LINE_MS (or every read, when a read takes longer); a slow read
+// after a fast one stretches that one gap to LINE_MS plus the slow read, about 55 seconds with readMs at 30 seconds.
+export const LINE_MS = 25000;
+export const lineWait = (readTookMs, lineMs = LINE_MS) => Math.max(0, lineMs - readTookMs);
+export async function waitRun(project, runId, actor, { signals = process, readMs = 30000, lineMs = LINE_MS, onPause = () => {}, lock, say = (m) => console.error(m) } = {}) {
   const bin = archonBin(project);
   const plain = archonEnv();
   let stop = null;
@@ -1986,7 +1991,9 @@ export async function waitRun(project, runId, actor, { signals = process, readMs
       message: `hb: ${stop} received; run ${runId} is ${status ?? 'not reported'} and keeps going; nothing cancelled; wait again with: hb run --wait ${runId} --as ${actor}` };
   };
   for (;;) {
+    const started = performance.now();
     const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], readMs, plain);
+    const took = performance.now() - started;
     const status = detail?.status ?? null;
     if (stop) return interrupted(status);
     if (status === 'paused' || (status && !ACTIVE.includes(status))) break;
@@ -1997,7 +2004,9 @@ export async function waitRun(project, runId, actor, { signals = process, readMs
         message: `hb: run ${runId} (${detail.workflow_name}) is marked ${status} but its owner, process ${owner.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${runId}` };
     }
     say(progressLine(runId, status, supervisionOf(project, runId)));
-    await new Promise((resolve) => { const t = setTimeout(resolve, sleepMs); wake = () => { clearTimeout(t); resolve(); }; });
+    const pause = lineWait(took, lineMs);
+    onPause(pause);
+    await new Promise((resolve) => { const t = setTimeout(resolve, pause); wake = () => { clearTimeout(t); resolve(); }; });
     wake = () => {};
     if (stop) return interrupted(status);
   }

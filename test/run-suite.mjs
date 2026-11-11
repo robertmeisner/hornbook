@@ -43,8 +43,11 @@ export const REFUSAL = `npm test did not run: this is a model step of a workflow
 export function argumentProblem(args) {
   const option = args.find((a) => a.startsWith('-'));
   if (option !== undefined) return `npm test takes test files only: ${option} is an option, and none is passed on. Name test files like this: ${FORM}`;
-  const bad = args.filter((f) => /[*?[\]{}]/.test(f) || !f.endsWith('.test.mjs') || !fs.statSync(f, { throwIfNoEntry: false })?.isFile());
-  return bad.length ? `npm test did not run: ${bad.join(', ')}: each argument must be an existing file whose name ends in .test.mjs, not a pattern, a folder or another file. Name test files like this: ${FORM}` : null;
+  // An extended glob can sit in a folder part too, so a path holding any of these characters anywhere is refused.
+  const pattern = (f) => /[*?[\]{}()]/.test(f);
+  const bad = args.filter((f) => pattern(f) || !f.endsWith('.test.mjs') || !fs.statSync(f, { throwIfNoEntry: false })?.isFile());
+  const why = bad.some(pattern) ? ' A path holding * ? [ ] { } ( or ), also in a folder name such as "Program Files (x86)", is taken for a pattern: name the file by a path without them, relative to the repository.' : '';
+  return bad.length ? `npm test did not run: ${bad.join(', ')}: each argument must be an existing file whose name ends in .test.mjs, not a pattern, a folder or another file.${why} Name test files like this: ${FORM}` : null;
 }
 
 // A model step of a workflow run does not run the whole suite itself: its prompt says so, and the workflow's gate runs

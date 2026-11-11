@@ -558,7 +558,7 @@ function goalsRows(goals) {
   const unavailable = unavailableRows(goals);
   if (unavailable) return unavailable;
   return [...(goals.lines ? goals.lines.map((l) => `  ${l}`) : [`  no ${goals.file}; write the project's goals there as a short numbered list`]),
-    `  tasks at REFINING or READY without a goal-fit line: ${goals.missingFit ?? 'unknown'}`];
+    `  tasks at REFINING or READY without a goal-fit record: ${goals.missingFit ?? 'unknown'}`];
 }
 
 export function briefText(result) {

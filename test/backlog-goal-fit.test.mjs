@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { brief, briefText } from '../src/brief.mjs';
-import { fixtures, run, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { fixtures, run, snapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const NOW = '2026-11-11T09:00:00.000Z';
 const CHANNEL = ['--channel', 'chat: "Publish READY"'];
@@ -43,6 +43,20 @@ test('goal-fit refuses another answer, a missing reason and an actor who is not 
   assert.deepEqual(notes(project).filter((l) => l.includes('Goal fit')), []);
 });
 
+test('goal-fit refuses a closed and a paused task, saying what comes first, and writes nothing', () => {
+  const { project } = groomed();
+  task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
+  assert.match(task(project, ['goal-fit', 'DH-1', 'yes', 'a reason'], { as: 'claude:coord', fail: true }), /DH-1 is paused; a goal fit counts only after its PO resumes it with hb task resume DH-1 --channel/);
+  task(project, ['resume', 'DH-1', '--channel', 'chat: go on'], { as: 'human:robert' });
+  task(project, ['close', 'DH-1', '--kind', 'obsolete', '--reason', 'Not needed now.'], { as: 'human:robert' });
+  assert.match(task(project, ['goal-fit', 'DH-1', 'yes', 'a reason'], { as: 'claude:coord', fail: true }), /DH-1 is closed; a goal fit counts only after hb task reopen DH-1 --channel/);
+  task(project, ['reopen', 'DH-1', '--channel', 'chat: we want it'], { as: 'human:robert' });
+  assert.equal(notes(project).some((l) => l.includes('Goal fit')), false);
+  // Open and running again, the command records what ready counts.
+  fit(project);
+  assert.equal(task(project, ['list', '--json']).tasks[0].goalFit, true);
+});
+
 test('goal-fit refuses a DONE task in one line', () => {
   const { project } = fixtures.tasks(0);
   const md = path.join(tmp(), 'b.md');
@@ -55,7 +69,7 @@ test('ready approves a task without the line and warns naming the task and the c
   const { project } = groomed();
   const warned = ready(project);
   assert.equal(warned.status, 0, warned.stderr);
-  assert.equal(warned.stderr, `warning: DH-1 has no goal-fit line; its coordinator records one with: ${HOW}\n`);
+  assert.equal(warned.stderr, `warning: DH-1 has no goal-fit record (a line typed into the notes, or one an older hb wrote, does not count); its coordinator records one with: ${HOW}\n`);
   assert.equal(status(project).stage, 'READY');
 
   const other = groomed().project;
@@ -73,7 +87,7 @@ test('with goalFit required, ready refuses a task without the line and approves 
   task(project, ['set', 'goalFit', 'required'], { as: 'human:robert' });
   const refused = ready(project);
   assert.equal(refused.status, 1);
-  assert.equal(refused.stderr, `task: DH-1 has no goal-fit line; its coordinator records one with: ${HOW}\n`);
+  assert.equal(refused.stderr, `task: DH-1 has no goal-fit record (a line typed into the notes, or one an older hb wrote, does not count); its coordinator records one with: ${HOW}\n`);
   assert.equal(status(project).stage, 'REFINING');
   fit(project);
   assert.equal(ready(project).status, 0);
@@ -83,12 +97,41 @@ test('with goalFit required, ready refuses a task without the line and approves 
   assert.equal(task(project, ['set', 'goalFit', 'warn', '--json'], { as: 'human:robert' }).unchanged, true);
 });
 
+test('with goalFit required only the goal-fit command counts: words saved by hand, a lesson and a hand-recorded receipt do not', () => {
+  const { project } = groomed();
+  task(project, ['set', 'goalFit', 'required'], { as: 'human:robert' });
+  // The words typed into the notes and saved with hb task save, by someone who is not the coordinator: no receipt.
+  const file = taskPath(project, 'DH-1');
+  const line = '- 2026-11-11: Goal fit (coordinator): yes, typed by hand';
+  const text = fs.readFileSync(file, 'utf8').replace(/\r\n?/g, '\n');
+  const end = '<!-- SECTION:NOTES:END -->';
+  fs.writeFileSync(file, text.includes(end) ? text.replace(end, `${line}\n${end}`) : `${text.replace(/\n*$/, '\n')}\n## Implementation Notes\n\n<!-- SECTION:NOTES:BEGIN -->\n${line}\n${end}\n`);
+  task(project, ['save', 'DH-1'], { as: 'codex:w1' });
+  assert.ok(notes(project).includes(line), notes(project).join('\n'));
+  assert.equal(task(project, ['list', '--json']).tasks[0].goalFit, false);
+  assert.equal(ready(project).stderr, `task: DH-1 has no goal-fit record (a line typed into the notes, or one an older hb wrote, does not count); its coordinator records one with: ${HOW}\n`);
+  // hb task lesson refuses the marker, dated or not and in any case, and writes nothing.
+  const before = notes(project);
+  for (const words of ['Goal fit (coordinator): yes, x', '- 2026-11-11: goal fit (coordinator): yes, x']) {
+    assert.match(task(project, ['lesson', words, '--task', 'DH-1'], { as: 'codex:w1', fail: true }), /only its own command records it: hb task goal-fit DH-1 yes\|partly\|no/);
+  }
+  assert.deepEqual(notes(project), before);
+  // The receipt has its own command; hb task record does not write it.
+  assert.match(task(project, ['record', 'DH-1', 'goal-fit', '--file', writeJsonFile(tmp(), 'f.json', { verdict: 'yes', reason: 'x' })], { as: 'claude:coord', fail: true }), /goal-fit has its own command/);
+  assert.equal(status(project).stage, 'REFINING');
+  // The coordinator's command records the receipt, and ready counts it.
+  fit(project);
+  assert.equal(task(project, ['list', '--json']).tasks[0].goalFit, true);
+  assert.equal(ready(project).status, 0);
+  assert.equal(status(project).stage, 'READY');
+});
+
 test('hb brief shows the first lines of docs/goals.md and counts the open tasks without a goal-fit line', () => {
   const { project } = groomed();
   const read = () => brief(project, { fetch: false, now: NOW, archon: emptyArchon });
   const none = read();
   assert.deepEqual(none.goals, { file: 'docs/goals.md', lines: null, missingFit: 1 });
-  assert.ok(briefText(none).endsWith("\ngoals\n  no docs/goals.md; write the project's goals there as a short numbered list\n  tasks at REFINING or READY without a goal-fit line: 1"));
+  assert.ok(briefText(none).endsWith("\ngoals\n  no docs/goals.md; write the project's goals there as a short numbered list\n  tasks at REFINING or READY without a goal-fit record: 1"));
 
   const lines = ['# Goals', ...Array.from({ length: 9 }, (_, i) => `${i + 1}. Goal ${i + 1}`)];
   fs.mkdirSync(path.join(project, 'docs'), { recursive: true });
@@ -96,5 +139,5 @@ test('hb brief shows the first lines of docs/goals.md and counts the open tasks 
   fit(project);
   const shown = read();
   assert.deepEqual(shown.goals, { file: 'docs/goals.md', lines: lines.slice(0, 8), missingFit: 0 });
-  assert.ok(briefText(shown).endsWith(`\ngoals\n${lines.slice(0, 8).map((l) => `  ${l}`).join('\n')}\n  tasks at REFINING or READY without a goal-fit line: 0`));
+  assert.ok(briefText(shown).endsWith(`\ngoals\n${lines.slice(0, 8).map((l) => `  ${l}`).join('\n')}\n  tasks at REFINING or READY without a goal-fit record: 0`));
 });

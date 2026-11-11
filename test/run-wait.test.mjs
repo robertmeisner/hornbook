@@ -12,7 +12,7 @@ import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
-import { checkRun, waitRun, withRecordLock } from '../src/archon.mjs';
+import { checkRun, lineWait, waitRun, withRecordLock } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
@@ -69,7 +69,7 @@ const calls = (sub) => {
 after(installDeadPid());
 const deadPid = () => DEAD_PID;
 const runsLines = () => (fs.existsSync(path.join(p, '.harness/runs.jsonl')) ? fs.readFileSync(path.join(p, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
-const FAST = { readMs: 3000, sleepMs: 50 };
+const FAST = { readMs: 3000, lineMs: 50 };
 const quiet = { say: () => {} };
 
 // Progress lines from waitRun, and a way to wait for one: it resolves when the line is emitted, or at once if it already was.
@@ -127,6 +127,22 @@ describe('hb run --wait reports progress and ends when the run pauses or ends', 
     assert.equal(r.verdict, 'blocked');
     assert.equal(calls('cancel').length, 0, 'a wait cancels nothing');
     assert.equal(RECORD_REFS(), '', 'the record lock is released');
+  });
+
+  test('after a slow status read the wait sleeps only what is left of 25 seconds, and not at all after a read that took longer', async () => {
+    assert.deepEqual([lineWait(20000), lineWait(30000), lineWait(0), lineWait(300, 200)], [5000, 0, 25000, 0]);
+    // The stand-in's read hangs until readMs ends it: each read takes at least 300 ms.
+    flag('get.hang');
+    for (const [lineMs, most] of [[25000, 24700], [200, 0]]) {
+      const sig = new EventEmitter();
+      const paused = new EventEmitter();
+      const pauses = [];
+      const wait = waitRun(p, UUID, 'claude:wait', { signals: sig, readMs: 300, lineMs, ...quiet, onPause: (ms) => { pauses.push(ms); paused.emit('pause'); } });
+      await new Promise((resolve) => paused.once('pause', resolve));
+      sig.emit('SIGINT');
+      assert.equal((await wait).verdict, 'interrupted');
+      assert.ok(pauses[0] <= most && (most === 0 || pauses[0] > 0), `lineMs ${lineMs}: paused ${pauses[0]} ms`);
+    }
   });
 
   test('a hung status read keeps progress going; SIGINT ends the wait within the read bound, cancels nothing and says the run continues', async () => {

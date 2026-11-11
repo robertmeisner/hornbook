@@ -543,10 +543,12 @@ function appendNote(raw, line) {
   return `${before}${before.endsWith('\n') ? '' : '\n'}${line}\n${text.slice(b)}`;
 }
 
-// The coordinator's goal-fit line in a task's Implementation Notes, as `goal-fit` writes it; a line typed by hand may
-// lack the date.
-const hasGoalFit = (t) => /^(?:- \d{4}-\d{2}-\d{2}: )?Goal fit \(coordinator\): /m.test(t.sections.notes ?? '');
+// The coordinator's goal fit counts only as the receipt `goal-fit` records beside its note line. A line typed into the
+// notes by hand (hb task save) does not count, and hb task lesson refuses a line that starts with the marker.
+const GOAL_FIT_LINE = /^(?:- \d{4}-\d{2}-\d{2}: )?Goal fit \(coordinator\):/i;
+const hasGoalFit = (model, id) => countedReceipts(model, id).valid.some((r) => r.type === 'goal-fit');
 const goalFitHow = (id) => `hb task goal-fit ${id} yes|partly|no "<reason>" --as <coordinator>`;
+const goalFitMissingText = (id) => `${id} has no goal-fit record (a line typed into the notes, or one an older hb wrote, does not count); its coordinator records one with: ${goalFitHow(id)}`;
 
 // Test seam, unset in every real run: HB_JEV_HOLD lists the points where a command stops ("lease", before it publishes its
 // lease; "ask", before it calls Jev). At each listed point it says so on stderr and blocks reading its stdin until a newline
@@ -889,7 +891,7 @@ function stepView(model, id, actor) {
     po: t.meta.po, owner: t.meta.owner, coordinator: t.meta.coordinator, implementer: t.meta.implementer, claimant: d.claim?.actor.id ?? null,
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, openCode: d.open.code.length > 0,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
-    goalFit: hasGoalFit(t), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, integration, version: d.version,
+    goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, integration, version: d.version,
     verify: verify?.file ?? null, integrated: verify?.integrated ?? null, peers, nextReady,
   };
 }
@@ -1010,7 +1012,7 @@ const RECORD_EXAMPLES = {
   'dependency-override': { dependency: 'DH-1', reason: 'why the override is needed' },
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'direct'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit'];
 
 // --- refreshing a task branch after a release ---
 
@@ -1330,6 +1332,7 @@ const commands = {
       return print(opts, { id: res.result, created: true, ledger: res.commit }, `created ${res.result}`);
     }
     const id = opts.task;
+    if (GOAL_FIT_LINE.test(text)) throw new Error(`a "Goal fit (coordinator):" line is the coordinator's and only its own command records it: ${goalFitHow(id)}`);
     const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
@@ -1348,11 +1351,17 @@ const commands = {
     const date = (opts.now ?? new Date().toISOString()).slice(0, 10);
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
-      if (model.derived(id).stage === 'DONE') throw refuse(`${id} is DONE; a goal-fit line is for a task not yet delivered`);
+      const d = model.derived(id);
+      if (d.stage === 'DONE') throw refuse(`${id} is DONE; a goal-fit line is for a task not yet delivered`);
+      // A receipt written while the task is closed or paused would not count (validReceipts), so none is written.
+      if (d.stage === CLOSED) throw refuse(`${id} is closed; a goal fit counts only after hb task reopen ${id} --channel "<words>" --as <po>`);
+      if (d.condition === 'PAUSED') throw refuse(`${id} is paused; a goal fit counts only after its PO resumes it with hb task resume ${id} --channel "<words>" --as <po>`);
       // A task that names no coordinator yet, such as a new idea, takes the line from any writer.
       const valid = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
       if (t.meta.coordinator && actor.id !== t.meta.coordinator && !delegated(valid, 'coordinator', actor, t)) throw refuse(`${actor.id} may not assess ${id}; only its coordinator (${t.meta.coordinator}) or a delegate recorded for that role may`);
-      return { message: `Goal fit for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: Goal fit (coordinator): ${verdict}, ${reason}`)]] };
+      // The receipt is what ready and the goalFit field count; the line is what a reader of the task sees.
+      return { message: `Goal fit for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: Goal fit (coordinator): ${verdict}, ${reason}`)],
+        newReceipt('goal-fit', id, { taskVersion: t.version, verdict, reason }, actor, 'coordinator')] };
     });
     print(opts, { id, verdict, version: res.result, ledger: res.commit }, `goal fit noted on ${id}`);
     printNext(opts, [id], actor, res.after);
@@ -1895,8 +1904,8 @@ const commands = {
       if (!opts.decline && finding.message && finding.enforcement === 'refuse') throw refuse(`${id} ${finding.message}`);
       if (!opts.decline) sizeWarning = finding.message;
       // An approval without the coordinator's goal-fit line is warned about, or refused when hb.json says goalFit "required".
-      goalFitMissing = !opts.decline && !hasGoalFit(t);
-      if (goalFitMissing && model.hb.goalFit === 'required') throw refuse(`${id} has no goal-fit line; its coordinator records one with: ${goalFitHow(id)}`);
+      goalFitMissing = !opts.decline && !hasGoalFit(model, id);
+      if (goalFitMissing && model.hb.goalFit === 'required') throw refuse(goalFitMissingText(id));
       // An approval must leave the task READY; the check reads the gate on the model the write would produce. That gate
       // no longer lists findings recorded before this approval, so the open findings are read before it is written.
       const listed = model.derived(id).open.task;
@@ -1909,7 +1918,7 @@ const commands = {
       return { message: `PO decision on ${id}`, check, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel: opts.channel }, actor, 'po')] };
     });
     if (sizeWarning) out('stderr', `warning: ${id} ${sizeWarning}\n`);
-    if (goalFitMissing) out('stderr', `warning: ${id} has no goal-fit line; its coordinator records one with: ${goalFitHow(id)}\n`);
+    if (goalFitMissing) out('stderr', `warning: ${goalFitMissingText(id)}\n`);
     if (observations.length) out('stderr', `note: ${id}: ${observationLines(observations).join('\n')}\n`);
     commands.status({ ...opts, _: [id], noFetch: true, ledgerCommit: res.commit });
     printNext(opts, [id], actor, res.after);
@@ -2381,7 +2390,7 @@ const commands = {
     const row = (t, depth) => {
       const d = model.derived(t.id);
       return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null,
-        parent: d.parent, children: d.children.map((c) => c.id), goalFit: hasGoalFit(t), depth, done: d.children.filter((c) => c.stage === 'DONE').length, ...(d.route && { route: d.route }) };
+        parent: d.parent, children: d.children.map((c) => c.id), goalFit: hasGoalFit(model, t.id), depth, done: d.children.filter((c) => c.stage === 'DONE').length, ...(d.route && { route: d.route }) };
     };
     // Without --status: top-level tasks by ordinal, each parent followed by its children. With it: leaf tasks only, flat.
     const tree = (t, depth) => [row(t, depth), ...(model.children.get(t.id) ?? []).flatMap((c) => tree(model.tasks.get(c), depth + 1))];
@@ -2684,7 +2693,7 @@ const commands = {
     const model = load(opts);
     const commit = model.commit;
     const problems = [...model.errors];
-    const warnings = [];
+    const warnings = [...(model.newer ?? [])];
     if (git(call.project, ['rev-list', '--merges', '--count', commit]).out !== '0') problems.push('ledger has merge commits');
     const changed = git(call.project, ['log', '--format=', '--name-status', '--diff-filter=MDR', commit, '--', 'receipts', 'versions']).out;
     if (changed) problems.push(`receipts or versions were modified or deleted:\n${changed}`);

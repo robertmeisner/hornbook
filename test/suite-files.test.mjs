@@ -9,6 +9,18 @@ import { fileURLToPath } from 'node:url';
 import { argumentProblem, SCANS, suiteArgs } from './run-suite.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
+test('a file literally named like an extended glob is refused as a pattern, also when it exists', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'extglob-'));
+  const file = path.join(dir, '!(none).test.mjs');
+  fs.writeFileSync(file, '');
+  assert.match(argumentProblem([file]) ?? '', /not a pattern, a folder or another file\. A path holding .* is taken for a pattern: name the file by a path without them, relative to the repository\./);
+  // The same characters in a folder part: refused too, with the same reason.
+  const nested = path.join(dir, 'Program Files (x86)', 'a.test.mjs');
+  fs.mkdirSync(path.dirname(nested));
+  fs.writeFileSync(nested, '');
+  assert.match(argumentProblem([nested]) ?? '', /"Program Files \(x86\)", is taken for a pattern/);
+});
+
 const WRAPPER = path.join(path.dirname(fileURLToPath(import.meta.url)), 'run-suite.mjs');
 const body = (ok) => `import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport fs from 'node:fs';\n\ntest('case', () => { fs.appendFileSync('ran.txt', process.argv[1].split(/[\\\\/]/).pop() + '\\n'); assert.equal(1, ${ok ? 1 : 2}); });\n`;
 

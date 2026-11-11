@@ -28,7 +28,7 @@ test('a project whose archon.effort is not high is refused, naming the loop step
 
 test("this repository's own model set resolves with its own archon settings", () => {
   const manifest = loadManifest(REPO);
-  if (!manifest.modelSet) return;
+  assert.ok(manifest.modelSet, 'harness.json names no modelSet, so there is nothing to resolve');
   resolveModels(readModelSet(manifest.modelSet), workflows, manifest.archon, manifest.agents);
 });
 

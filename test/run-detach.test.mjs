@@ -275,12 +275,12 @@ function ownedGate(t) {
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   const identityFile = path.join(STATE, 'check-identity.json');
   const script = path.join(STATE, 'check.cjs');
-  fs.writeFileSync(script, `const fs = require('fs'); const stat = fs.readFileSync('/proc/' + process.pid + '/stat', 'utf8'); fs.writeFileSync(${JSON.stringify(identityFile)}, JSON.stringify({ pid: process.pid, start: stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] })); setTimeout(() => {}, 120000);`);
+  fs.writeFileSync(script, `const fs = require('fs'); const stat = fs.readFileSync('/proc/' + process.pid + '/stat', 'utf8'); fs.writeFileSync(${JSON.stringify(identityFile)}, JSON.stringify({ pid: process.pid, startTime: stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] })); setTimeout(() => {}, 120000);`);
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify({ test: `"${process.execPath}" "${script}"` }));
   fs.writeFileSync(path.join(STATE, 'gate.fixture'), JSON.stringify({ gate: path.join(ROOT, 'components/workflows/.shared/gate.mjs'), repo, out }));
   const identity = () => { try { return JSON.parse(fs.readFileSync(identityFile)); } catch { return null; } };
-  const stillOwned = (id) => { try { const stat = fs.readFileSync(`/proc/${id.pid}/stat`, 'utf8'); const f = stat.slice(stat.lastIndexOf(')') + 2).split(' '); return f[0] !== 'Z' && f[19] === id.start; } catch { return false; } };
-  t.after(() => { const id = identity(); if (id && stillOwned(id)) try { process.kill(id.pid, 'SIGKILL'); } catch {} });
+  const stillOwned = (id) => { try { const stat = fs.readFileSync(`/proc/${id.pid}/stat`, 'utf8'); const f = stat.slice(stat.lastIndexOf(')') + 2).split(' '); return f[0] !== 'Z' && f[19] === id.startTime; } catch { return false; } };
+  t.after(async () => { const id = identity(); if (id) await endRecordedPid(id.pid, id.startTime, { graceMs: 0 }); });
   return { identity, stillOwned };
 }
 
@@ -289,7 +289,6 @@ test('owned asynchronous gate check ends after detached spend stop', { skip: pro
   t.after(cleanup);
   flag('spend.over');
   const r = await launch('harness-selftest', { timing: { ...FAST, spendMs: 3000 } });
-  started.push(r.supervisorPid);
   assert.ok(r.started, JSON.stringify(r));
   const id = await until(fixture.identity, 'check identity', 10000);
   assert.ok(fixture.stillOwned(id));
@@ -369,7 +368,6 @@ test('fractional remaining confirmation keeps the named supervised run', async (
   t.after(cleanup);
   // readMs exceeds the full confirmation budget: the first read has a fractional remainder below readMs.
   const r = await launch('harness-selftest', { timing: { ...FAST, confirmMs: 15000, readMs: 20000 } });
-  started.push(r.supervisorPid);
   assert.equal(r.started?.run, UUID, JSON.stringify(r));
   const line = runsLines().find((item) => item.run === UUID);
   assert.equal(line.workflow, 'harness-selftest');
@@ -392,8 +390,7 @@ for (const remaining of [0.5, 0]) {
       return runsLines().some((line) => line.run === UUID) ? start + FAST.confirmMs - remaining : start;
     });
     const r = await launch();
-    started.push(r.supervisorPid);
-    assert.match(r.error, new RegExp(`run ${UUID} was named but its status was not read in time`));
+      assert.match(r.error, new RegExp(`run ${UUID} was named but its status was not read in time`));
     assert.match(r.error, new RegExp(`hb run --wait ${UUID} --as claude:test`));
     assert.match(r.error, /log: .*last-run-/);
     assert.equal(launcherGets().length, 0);
@@ -405,14 +402,7 @@ for (const remaining of [0.5, 0]) {
 
 test('expired confirmation preserves the actual task delivery launch proof', async (t) => {
   const { project } = setup();
-  t.after(async () => {
-    const dir = path.join(project, '.harness');
-    for (const name of fs.readdirSync(dir).filter((f) => f.startsWith('last-run-'))) {
-      const pid = fs.readFileSync(path.join(dir, name), 'utf8').match(/supervisor-pid (\d+)/)?.[1];
-      if (pid) await endTree(Number(pid));
-    }
-    await cleanup();
-  });
+  t.after(cleanup);
   fs.cpSync(path.join(p, '.harness/releases/test'), path.join(project, '.harness/releases/test'), { recursive: true });
   fs.copyFileSync(path.join(p, '.harness/active.json'), path.join(project, '.harness/active.json'));
   fs.writeFileSync(path.join(project, '.harness/ledger.json'), JSON.stringify({ release: 'test', files: {}, preexisting: {}, reused: {} }));

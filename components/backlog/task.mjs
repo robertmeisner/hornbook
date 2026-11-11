@@ -12,6 +12,7 @@ import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, ca
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
+import { GRILLS, childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt, versionContinues, versionSnapshot } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
@@ -990,6 +991,107 @@ const commands = {
       return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
     });
     print(opts, { id: res.result, ledger: res.commit }, `created ${res.result}`);
+  },
+
+  // A settled groom run's last-round split drafts become child tasks in one ledger write.
+  split(opts) {
+    const id = opts._[0];
+    const run = typeof opts.run === 'string' ? opts.run : '';
+    if (!id || !run) throw new Error('usage: split <parent> --run <exact run id> --as <po-or-coordinator> [--dry-run]');
+    const actor = makeActor(opts, call.env);
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      // The same authority as hb task ready and hb task paths: the parent's PO, coordinator or a recorded delegate.
+      const roles = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
+      if (actor.id !== t.meta.coordinator && !delegated(roles, 'coordinator', actor, t) && actor.id !== t.meta.po && !delegated(roles, 'po', actor, t)) {
+        throw refuse(`${actor.id} may not split ${id}; only the PO (${t.meta.po || 'unset'}), the coordinator (${t.meta.coordinator || 'unset'}) or a delegate they recorded may`);
+      }
+      const kids = model.children.get(id);
+      if (kids) throw refuse(`${id} already has children (${kids.join(', ')}); its drafts were turned into tasks already`);
+      // The run must be the exact harness-groom run .harness/runs.jsonl recorded, with its artifacts and no problems.
+      let line = null;
+      try {
+        const lines = fs.readFileSync(path.join(call.project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
+        line = lines.filter((r) => r.run === run && r.workflow === 'harness-groom' && r.artifacts).at(-1);
+      } catch { /* reported below */ }
+      if (!line) throw refuse(`cannot find harness-groom run ${run} in .harness/runs.jsonl; nothing written`);
+      const artifacts = line.artifacts;
+      let record;
+      try { record = JSON.parse(fs.readFileSync(path.join(artifacts, 'run-record.json'), 'utf8')); } catch (e) { throw refuse(`cannot read the artifacts of run ${run}: ${e.message}; nothing written`); }
+      if (record.run !== run || record.workflow !== 'harness-groom') throw refuse(`run ${run} is not a harness-groom run; nothing written`);
+      if (record.status !== 'completed' || record.verdict !== 'passed') throw refuse(`run ${run} is ${record.status} with verdict ${record.verdict}; only a completed, passed run can create children`);
+      if ((record.problems ?? []).length) throw refuse(`run ${run} recorded problems: ${record.problems.join('; ')}; nothing written`);
+      let taskRecord;
+      try { taskRecord = JSON.parse(fs.readFileSync(path.join(artifacts, 'task.json'), 'utf8')); } catch { throw refuse(`run ${run} has no readable task.json; nothing written`); }
+      if (taskRecord.id !== id) throw refuse(`run ${run} groomed ${taskRecord.id ?? 'no task'}, not ${id}; nothing written`);
+      // Only the last saved round's drafts count: a later round holds drafts only if its drafter wrote them again.
+      const roundsDir = path.join(artifacts, 'rounds');
+      const rounds = fs.existsSync(roundsDir)
+        ? fs.readdirSync(roundsDir).filter((n) => /^[1-9]\d*$/.test(n) && fs.existsSync(path.join(roundsDir, n, 'round.json'))).map(Number).sort((a, b) => a - b)
+        : [];
+      if (!rounds.length) throw refuse(`run ${run} has no saved round; nothing written`);
+      const n = rounds.at(-1);
+      const dir = path.join(roundsDir, String(n));
+      let round;
+      try { round = JSON.parse(fs.readFileSync(path.join(dir, 'round.json'), 'utf8')); } catch { throw refuse(`round ${n} has no readable round.json; nothing written`); }
+      if (round.n !== n || !/^[0-9a-f]{64}$/.test(round.version ?? '')) throw refuse(`round ${n}'s round.json is not the gate's record; nothing written`);
+      const splitDir = path.join(dir, 'split');
+      const names = draftNames(splitDir);
+      if (!names.length) throw refuse(`run ${run}'s last round (${n}) holds no split drafts; nothing written`);
+      for (const [i, name] of names.entries()) {
+        if (name !== `${i + 1}.md` || !fs.statSync(path.join(splitDir, name)).isFile()) {
+          throw refuse(`round ${n} holds split/${name}; drafts are files named 1.md, 2.md, ... without gaps; nothing written`);
+        }
+      }
+      // The evidence the host recorded must still describe these bytes: the proposal, the split and both grills.
+      const evidence = roundEvidence(record, n);
+      if (!evidence.version || !evidence.proposal || evidence.count === null || !evidence.split) {
+        throw refuse(`run-record.json holds no proposal and split evidence for round ${n}; nothing written`);
+      }
+      if (evidence.version !== round.version) {
+        throw refuse(`run-record.json records round ${n} at version ${evidence.version.slice(0, 12)}, but round.json says ${round.version.slice(0, 12)}; nothing written`);
+      }
+      let proposal;
+      try { proposal = fs.readFileSync(path.join(dir, 'proposal.md')); } catch { throw refuse(`round ${n} has no readable proposal.md; nothing written`); }
+      if (hash32(proposal) !== evidence.proposal) throw refuse(`round ${n}'s proposal changed since the run recorded it; nothing written`);
+      if (evidence.count !== names.length || evidence.split !== splitHash(splitDir, names)) {
+        throw refuse(`round ${n}'s split drafts changed since the run recorded them; nothing written`);
+      }
+      const grills = {};
+      for (const reviewer of GRILLS) {
+        let raw, saved;
+        try { raw = fs.readFileSync(path.join(dir, `${reviewer}.json`)); saved = JSON.parse(raw); } catch { throw refuse(`round ${n} has no readable ${reviewer}.json; nothing written`); }
+        if (evidence.grills[reviewer] !== hash32(raw)) throw refuse(`round ${n}'s ${reviewer} evidence changed since the run recorded it; nothing written`);
+        if (!Array.isArray(saved.findings)) throw refuse(`round ${n}'s ${reviewer}.json holds no findings list; nothing written`);
+        grills[reviewer] = saved.findings;
+      }
+      // The run is recorded with hb run --check only when the parent already holds the last round's proposal.
+      if (t.version !== round.version) {
+        throw refuse(`${id} is at version ${t.version.slice(0, 12)}, but run ${run}'s last round settled at ${round.version.slice(0, 12)}; record the run with hb run --check and do not change the task before splitting; nothing written`);
+      }
+      // The real ids and ordinals come from the fresh ledger inside the write, so a retry never reuses either.
+      const drafts = names.map((name, i) => {
+        const raw = fs.readFileSync(path.join(splitDir, name), 'utf8');
+        let parsed;
+        try { parsed = parseTask(raw); } catch (e) { throw refuse(`round ${n}'s split/${name} is not a task file: ${e.message}; nothing written`); }
+        if (parsed.meta.id !== `${id}.${i + 1}`) throw refuse(`round ${n}'s split/${name} has id ${parsed.meta.id ?? 'none'}, expected ${id}.${i + 1}; nothing written`);
+        return raw;
+      });
+      const prefix = model.config.task_prefix ?? 'TASK';
+      const numbers = [...model.tasks.keys()].map((key) => Number(key.split('-').pop())).filter(Number.isFinite);
+      const first = Math.max(0, ...numbers) + 1;
+      const ordinals = [...model.tasks.values()].map((x) => x.meta.ordinal).filter(Number.isFinite);
+      const firstOrdinal = Math.max(0, ...ordinals) + 1;
+      const ids = names.map((_, i) => `${prefix}-${first + i}`);
+      const children = drafts.map((raw, i) => ({ id: ids[i], ...childTask(raw, { id: ids[i], parent: id, ordinal: firstOrdinal + i, ids }) }));
+      const changes = [[t.file, rewritePlaceholders(t.raw, id, ids)]];
+      for (const child of children) {
+        changes.push([`tasks/${child.file}`, child.text]);
+        for (const r of childReceipts(record, n, child.version, grills)) changes.push(newReceipt(r.type, child.id, r.fields, r.actor, r.role));
+      }
+      return { message: `Split ${id} from run ${run.slice(0, 8)} into ${ids.join(', ')}`, result: ids, changes };
+    });
+    print(opts, { id, run, children: res.result, ledger: res.commit }, `created ${res.result.join(', ')} as children of ${id}; each is REFINING with the run's draft and both grills; the PO decides READY`);
   },
 
   // An improvement idea filed by the retrospective, at most one open per cause or title.
@@ -2430,6 +2532,8 @@ const HELP = `usage: task.mjs <command> [args]
   new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?}
   new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
                                        add a task, its roles set by flags or project defaults; commit your edit of backlog/tasks/<file>
+  split <parent> --run RUN --as <po-or-coordinator>
+                                       create the child tasks of a settled groom run's last-round split drafts in one write
   role-default <role> <value> | <role> --clear  set or clear a default as a human
   lesson <text> [--task ID] [--source-task ID] add a dated line to a task's Implementation Notes (version and stage stay),
                                        or, without --task, create an IDEA labelled improvement

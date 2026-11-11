@@ -1,5 +1,6 @@
 // harness-integrate end to end against a stand-in Archon, a real backlog and a local bare origin (fixture evidence only).
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -12,15 +13,31 @@ test('repeat finish runs fresh checks but keeps the original verify evidence', a
   const st = useArchon(p);
   const counter = path.join(st.state, 'output-count');
   const preload = path.join(st.state, 'count-check.cjs');
-  fs.writeFileSync(preload, `if (process.argv[1]?.endsWith('check.cjs')) { const fs = require('node:fs'); const f = ${JSON.stringify(counter)}; const n = fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) + 1 : 1; fs.writeFileSync(f, String(n)); process.stdout.write(String(n)); }`);
+  fs.writeFileSync(preload, `if (process.argv[1]?.endsWith('check.cjs')) { const fs = require('node:fs'); const f = ${JSON.stringify(counter)}; const n = fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) + 1 : 1; fs.writeFileSync(f, String(n)); process.stdout.write(Buffer.from([255, n])); if (process.env.FAKE_CHECK_FAIL) process.stderr.write('first diagnostic\\n'); }`);
   const options = process.env.NODE_OPTIONS;
   process.env.NODE_OPTIONS += ` --require="${preload}"`;
   try {
     const first = await integrate(p);
     const original = verifies(p)[0];
+    process.env.FAKE_CHECK_FAIL = '1';
+    assert.equal(await refusal(check(p, first.run)), 'check-failed');
+    delete process.env.FAKE_CHECK_FAIL;
     await check(p, first.run);
+    const folder = path.join(p.project, '.harness/integration/host-checks', first.run);
+    const records = fs.readdirSync(folder).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(folder, f))));
+    assert.equal(records.length, 3);
+    for (const record of records) {
+      const bytes = fs.readFileSync(path.join(p.project, record.output));
+      assert.equal(record.candidate, journal(p, first.run).candidate);
+      assert.equal(record.outputSha256, createHash('sha256').update(bytes).digest('hex'));
+      assert.equal(bytes[0], 255);
+    }
+    assert.deepEqual(records.map((r) => fs.readFileSync(path.join(p.project, r.output))[1]).sort(), [1, 2, 3]);
+    const failed = records.filter((r) => r.exitCode !== 0);
+    assert.equal(failed.length, 1);
+    assert.deepEqual(fs.readFileSync(path.join(p.project, failed[0].output)), Buffer.concat([Buffer.from([255, 2]), Buffer.from('first diagnostic\n')]));
     const fresh = journal(p, first.run).hostChecks;
-    assert.equal(fs.readFileSync(counter, 'utf8'), '2');
+    assert.equal(fs.readFileSync(counter, 'utf8'), '3');
     assert.notEqual(original.checks[0].outputSha256, fresh[0].outputSha256);
     assert.deepEqual(fresh.map(({ name, command, exitCode }) => ({ name, command, exitCode })), original.checks.map(({ name, command, exitCode }) => ({ name, command, exitCode })));
     assert.deepEqual(verifies(p), [original]);

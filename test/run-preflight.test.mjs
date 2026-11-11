@@ -208,6 +208,56 @@ test('matching releases pass with the task message, the task branch as base and 
   assert.match(named.message, /\nReview range: origin\/release\.\.\.HEAD\n/);
 });
 
+test('an unanswered coordinator stop refuses the managed rerun before Archon starts; an answer records the coordinator-stop recovery', () => {
+  const fx = setup();
+  git(fx.project, 'push', '-q', '-f', 'origin', `main:refs/heads/${BRANCH}`);
+  // The active release binds implement to claude/opus, as the prior run's record says it ran.
+  fs.writeFileSync(path.join(fx.project, '.harness/releases/rel-B/release.json'), JSON.stringify({
+    id: 'rel-B', archon: { provider: 'claude', model: 'opus' },
+    tools: { archon: { version: 'test', bin: { [platform]: path.basename(process.execPath) } } },
+  }));
+  const artifacts = path.join(fx.root, 'artifacts', 'prior');
+  const version = 'f'.repeat(64);
+  fs.mkdirSync(artifacts, { recursive: true });
+  fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({
+    run: 'prior-run', workflow: 'harness-task', status: 'failed', verdict: 'blocked', artifacts,
+    workingPath: path.join(fx.root, 'wt'),
+    provenance: { criteriaSnapshot: { id: ID, version: version.slice(0, 12) }, task: `Backlog task ${ID} (version ${version}): x`, requestedModel: 'opus' },
+    bindings: { implement: { provider: 'claude', requestedModel: 'opus' } },
+    steps: { implement: { provider: 'claude', state: 'failed', sessionIds: ['prior-s'], origin: 'fresh', resumeFrom: null } },
+    stopped: null,
+  }));
+  fs.writeFileSync(path.join(artifacts, 'implement-diagnostic.json'), JSON.stringify({ ok: false, blocked: true, message: 'coordinator-owned work stops retries; choose the storage shape', count: 1, checks: [] }));
+  // The task context the prior run pinned is byte-identical to this project's, so nothing has answered the stop.
+  const show = JSON.parse(fs.readFileSync(path.join(fx.project, '.harness/stub.json'), 'utf8')).show;
+  fs.writeFileSync(path.join(artifacts, 'task-context.json'), JSON.stringify(show));
+  // The delivery launch line hb writes at launch comes before the verdict line it appends when the run is recorded.
+  fs.writeFileSync(path.join(fx.project, '.harness/runs.jsonl'), [
+    { run: 'prior-run', workflow: 'harness-task', deliveryLaunch: { task: ID, branch: 'hb/harness-task-9', taskBranch: BRANCH } },
+    { run: 'prior-run', workflow: 'harness-task', at: '2026-11-06T10:05:00Z', artifacts, verdict: 'blocked' },
+  ].map((l) => JSON.stringify(l)).join('\n') + '\n');
+  const refused = refusal(() => preflightRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR }));
+  assert.match(refused, /coordinator-owned work stops retries; choose the storage shape/);
+  assert.match(refused, new RegExp(`hb task save ${ID}`));
+  // An answer in the run message lets the rerun start, and its launch records the source and the reason it starts fresh
+  // on the pinned Archon (no cross-run resume mechanism).
+  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS };
+  process.env.HB_HOME = home; process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
+  let prep;
+  try { prep = prepareRun(fx.project, 'harness-task', 'use the flat storage shape', { task: ID, actor: ACTOR }); } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+  assert.equal(prep.deliveryLaunch.taskBranch, BRANCH);
+  assert.equal(prep.deliveryLaunch.recovery.action, 'fresh');
+  assert.equal(prep.deliveryLaunch.recovery.code, 'unsupported');
+  assert.equal(prep.deliveryLaunch.recovery.source.run, 'prior-run');
+  assert.equal(prep.deliveryLaunch.recovery.source.kind, 'coordinator-stop');
+  assert.equal(prep.deliveryLaunch.recovery.source.sessionId, 'prior-s');
+  const intent = fs.readFileSync(path.join(fx.project, '.harness/runs.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((l) => !l.run && l.deliveryLaunch?.task === ID);
+  assert.deepEqual(intent.deliveryLaunch.recovery, prep.deliveryLaunch.recovery);
+  assert.equal(intent.deliveryLaunch.taskBranch, BRANCH);
+});
+
 test('a --no-worktree run refreshes origin/<integration> before Archon starts', () => {
   const fx = setup();
   const before = git(fx.project, 'rev-parse', 'refs/remotes/origin/main');

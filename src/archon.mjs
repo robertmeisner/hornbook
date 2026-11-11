@@ -1137,12 +1137,15 @@ export function resumeDecision({
   // A launch with no run id is the latest attempted run for this task. Its run cannot be established, and an older run
   // must never stand in for it, so no session is offered while the intent is unresolved.
   if (pending) return fresh('evidence-unavailable', 'a managed launch for this task is recorded without a run id, so its run cannot be established; start no older session');
-  // The current line of each run is its last one, as hb doctor reads a verdict.
+  // Every line of each run: a run is attributed by any of them, read from the one that names its artifacts (a delivery
+  // line recovered after the fact has none) and ordered by the latest time recorded for it.
   const current = new Map();
   lines.forEach((line, index) => {
     if (!line || typeof line.run !== 'string' || !line.run || line.workflow !== 'harness-task') return;
-    const prev = current.get(line.run);
-    if (!prev || index >= prev.index) current.set(line.run, { line, index });
+    const entry = current.get(line.run) ?? { lines: [], index };
+    entry.lines.push({ line, index });
+    entry.index = index;
+    current.set(line.run, entry);
   });
   const named = (record) => {
     const id = record?.provenance?.criteriaSnapshot?.id;
@@ -1151,21 +1154,21 @@ export function resumeDecision({
     return m?.[1] ?? null;
   };
   const candidates = [];
-  for (const [run, { line, index }] of current) {
-    const record = readRecord(line.artifacts ?? null);
+  for (const [run, entry] of current) {
+    const source = entry.lines.filter(({ line }) => line.artifacts).at(-1)?.line ?? null;
+    const record = readRecord(source?.artifacts ?? null);
     const id = named(record);
     const managed = delivered.has(run);
     if (id !== task && !managed) continue;
     // A record that names another task, names another run, or cannot be read is kept as the latest candidate with no
     // usable evidence: it was still launched for this task, so no older run may be searched in its place.
     const usable = id === task && record?.run === run ? record : null;
-    candidates.push({ run, line, index, record: usable, delivery: delivered.get(run) ?? null });
+    const times = entry.lines.map(({ line }) => Date.parse(line.at)).filter((t) => Number.isFinite(t));
+    const fallback = Date.parse(usable?.completedAt ?? '');
+    const at = times.length ? times.at(-1) : fallback;
+    candidates.push({ run, index: entry.index, record: usable, delivery: delivered.get(run) ?? null, at: Number.isFinite(at) ? at : null });
   }
   if (!candidates.length) return fresh('no-prior-run', 'no prior run for this task is recorded');
-  for (const c of candidates) {
-    const at = Date.parse(c.line.at ?? c.record?.completedAt ?? '');
-    c.at = Number.isFinite(at) ? at : null;
-  }
   // An unorderable run could be the latest, so no run is selected when the times cannot be told apart.
   if (candidates.some((c) => c.at === null)) return fresh('evidence-unavailable', 'a recorded run for this task has no readable time, so the latest prior run cannot be told');
   candidates.sort((a, b) => b.at - a.at || b.index - a.index);
@@ -1180,6 +1183,17 @@ export function resumeDecision({
   if (record.status === 'paused') return fresh('prior-paused', 'the latest prior run is paused; resume that run instead of starting a new one', base);
   if (ACTIVE.includes(record.status)) return fresh('prior-active', `the latest prior run is still ${record.status}; the existing admission gates decide what happens to it`, base);
   if (!['completed', 'failed', 'cancelled'].includes(record.status)) return fresh('evidence-unavailable', `the latest prior run's outcome is ${record.status ?? 'unrecorded'}, so it cannot be called unfinished`, base);
+  // An unanswered coordinator stop blocks before any compatibility judgement: starting fresh would still retry the same
+  // item. The stop is answered by the task's pinned context changing (a recorded decision or note) or by this rerun's own
+  // message; nothing else shows the coordinator answered it.
+  const diagnostic = readDiagnostic(record.artifacts ?? null);
+  if (diagnostic?.blocked === true) {
+    const stop = typeof diagnostic.message === 'string' && diagnostic.message.trim() ? diagnostic.message.trim() : 'coordinator-owned work stops retries';
+    const pinned = contextDigest ? readContext(record.artifacts ?? null) : null;
+    if (String(runInput ?? '').trim() === '' && !(pinned && pinned !== contextDigest)) {
+      return { action: 'blocked', code: 'stop-unanswered', reason: stop, source: { run: chosen.run } };
+    }
+  }
   // A managed run is cut from the task branch hb sets, so a launch line proves the branch; a newer explicit-branch or
   // --no-worktree run leaves no launch line and cannot stand for the task branch.
   if (!chosen.delivery) return fresh('branch-unavailable', 'the latest prior run was not a managed launch on the task branch; no older run is searched', base);
@@ -1195,18 +1209,7 @@ export function resumeDecision({
   if (priorModel !== model) return fresh('model-changed', `the implement step now runs ${model}, but the latest prior run ran ${priorModel}`, base);
   const sessionIds = (record.steps?.implement?.sessionIds ?? []).filter((id) => typeof id === 'string' && id);
   if (!sessionIds.length) return fresh('session-unavailable', 'the latest prior run recorded no implement session', base);
-  let kind;
-  const diagnostic = readDiagnostic(record.artifacts ?? null);
-  if (diagnostic?.blocked === true) {
-    // The stop is answered by the task's pinned context changing (a recorded decision or note) or by this rerun's own
-    // message; nothing else shows the coordinator answered it.
-    const stop = typeof diagnostic.message === 'string' && diagnostic.message.trim() ? diagnostic.message.trim() : 'coordinator-owned work stops retries';
-    const pinned = contextDigest ? readContext(record.artifacts ?? null) : null;
-    const answered = String(runInput ?? '').trim() !== '' || !!(pinned && pinned !== contextDigest);
-    if (!answered) return { action: 'blocked', code: 'stop-unanswered', reason: stop, source: { run: chosen.run, sessionId: sessionIds.at(-1) } };
-    kind = 'coordinator-stop';
-  } else if (record.stopped || record.status === 'cancelled') kind = 'stopped';
-  else kind = 'incomplete';
+  const kind = diagnostic?.blocked === true ? 'coordinator-stop' : halted ? 'stopped' : 'incomplete';
   const source = {
     run: chosen.run, sessionId: sessionIds.at(-1), sessionIds,
     workingPath: typeof record.workingPath === 'string' && record.workingPath ? record.workingPath : null,

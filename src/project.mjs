@@ -229,6 +229,17 @@ const SKIP_HOOK_SHAPE = '.codex/hooks.json is invalid JSON or has invalid shape;
 const RTK_SKIP = 'RTK tool not installed; Codex hook not added (run hb tools)';
 const FILE_SKIPS = new Set([SKIP_DEV_INSTRUCTIONS, SKIP_CONFIG_TRACKED, SKIP_HOOK_TRACKED, SKIP_HOOK_JSON, SKIP_HOOK_SHAPE]);
 
+// One plain action per skip above; a skip recorded by another release has none and is printed alone.
+const SKIP_ADVICE = new Map([
+  [SKIP_DEV_INSTRUCTIONS, 'Add the hb policy to your developer_instructions yourself, or leave it as it is.'],
+  [SKIP_CONFIG_TRACKED, 'Untrack .codex/config.toml and run hb sync, or add the hb policy to it yourself.'],
+  [SKIP_HOOK_TRACKED, 'Untrack .codex/hooks.json and run hb sync, or add the RTK hook to it yourself.'],
+  [SKIP_HOOK_JSON, 'Repair .codex/hooks.json, then run hb sync.'],
+  [SKIP_HOOK_SHAPE, 'Repair .codex/hooks.json, then run hb sync.'],
+  [RTK_SKIP, 'Run hb tools, then hb sync.'],
+]);
+export const skipAdvice = (skip) => SKIP_ADVICE.get(skip);
+
 export function liveSkips(project, release, local = readLocal(project)) {
   const live = new Set();
   const config = path.join(project, '.codex/config.toml');

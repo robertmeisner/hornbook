@@ -314,3 +314,48 @@ test('apply adopts an existing ledger and honors explicit home skill reuse', asy
   assert.equal(fs.existsSync(path.join(dir, '.agents/skills/sample/SKILL.md')), false);
   assert.ok(readJson(path.join(dir, '.harness/ledger.json')).reused['codex:sample']);
 });
+
+test('apply prints each machine-local entry it skipped, with its action, for a real first apply', async () => {
+  const dir = stagingFixture('staging-skips');
+  writeFile(path.join(dir, '.codex/config.toml'), 'model = "x"\n');
+  git(dir, 'add', '.codex/config.toml');
+  git(dir, 'commit', '-qm', 'own codex config');
+  // Not fakeTools: it asserts the recorded skips hold only the RTK one, which a tracked config breaks.
+  const tools = async (p, { onProvider }) => { const bin = toolPath('rtk', rtk); writeFile(bin, 'fake tool'); onProvider('codex'); return { rtk: bin }; };
+  const first = await applyProject(dir, { installTools: tools, doctor: fakeDoctor, actor: 'human:test' });
+  assert.ok(first.local.skipped.includes('.codex/config.toml is tracked; policy not added'));
+  const text = applyLines(first);
+  assert.match(text, /Skipped machine-local entries:\n {2}\.codex\/config\.toml is tracked; policy not added\n {4}Untrack \.codex\/config\.toml and run hb sync/);
+  assert.ok(text.indexOf('Skipped machine-local') < text.indexOf('Setup files to save'));
+});
+
+test('apply prints the skipped entries of a result that changed nothing, one action per skip the code records', () => {
+  const skipped = [
+    '.codex/config.toml already sets developer_instructions; policy not added',
+    '.codex/config.toml is tracked; policy not added',
+    '.codex/hooks.json is tracked; machine-local RTK hook not added',
+    '.codex/hooks.json is invalid JSON; hook not added',
+    '.codex/hooks.json is invalid JSON or has invalid shape; hook not added',
+    'RTK tool not installed; Codex hook not added (run hb tools)',
+    'a skip a later release records',
+  ];
+  const lines = applyLines({ noop: true, local: { skipped }, setup: { branch: 'main', paths: [], commands: [] } }).split('\n');
+  const at = lines.indexOf('Skipped machine-local entries:');
+  assert.ok(at > 0);
+  const entries = lines.slice(at + 1, lines.indexOf('Setup files to save (branch main): none.'));
+  // Each known skip is followed by an indented action; an unknown one is printed alone.
+  assert.equal(entries.length, 2 * (skipped.length - 1) + 1);
+  skipped.forEach((skip, i) => {
+    const line = entries.indexOf(`  ${skip}`);
+    assert.ok(line >= 0, skip);
+    if (i < skipped.length - 1) assert.match(entries[line + 1], /^ {4}\S/);
+  });
+  assert.match(entries.at(-1), /a skip a later release records$/);
+});
+
+test('apply prints no skipped section when there are no skips or no local field', () => {
+  for (const local of [undefined, { skipped: [] }]) {
+    const text = applyLines({ noop: true, local, setup: { branch: 'main', paths: [], commands: [] } });
+    assert.ok(!text.includes('Skipped'), text);
+  }
+});

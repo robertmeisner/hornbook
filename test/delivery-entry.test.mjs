@@ -1124,3 +1124,19 @@ test('other REVIEW blocks and separately claimed work keep their refusal', async
   assert.match(authorityResult.reason, /actor is not the task coordinator or PO/);
   assert.deepEqual(authority.calls, []);
 });
+
+test('acceptance packet uses the reviewed run interpretations, not a later decision', async () => {
+  const review = 'receipts/DH-1/review.json', run = 'receipts/DH-1/run.json', later = 'receipts/DH-1/later.json';
+  const pinned = [{ question: 'coordinator: Which?', criterion: 1, answer: 'A' }];
+  const f = fixture({
+    stage: 'ACCEPTANCE',
+    history: [{ type: 'verify', receipt: VERIFY }, { type: 'review', receipt: review }, { type: 'run', receipt: run }, { type: 'interpretation', receipt: later }],
+    receipts: {
+      [review]: { type: 'review', run: 'source', head: 'r'.repeat(40), findings: [] },
+      [run]: { type: 'run', run: 'source', interpretations: pinned },
+      [later]: { type: 'interpretation', answer: 'B' },
+    },
+  });
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.deepEqual(result.packet.interpretations, pinned);
+});

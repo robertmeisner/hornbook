@@ -372,7 +372,10 @@ test('a gate killed abruptly leaves a slot that is reclaimed only after its chec
     await waitFor(() => fs.existsSync(marker) && /^started \d+$/m.test(fs.readFileSync(marker, 'utf8')), 'the check to start');
     await waitFor(() => { try { return JSON.parse(fs.readFileSync(lockFile, 'utf8')).supervisor?.pid > 0; } catch { return false; } }, 'the supervisor to be recorded');
     const gb = startGate(b.repo, b.out, heavyEnv(home, 'run-b'));
+    let waiting = '';
+    gb.child.stderr.on('data', (chunk) => { waiting += chunk; });
     try {
+      await waitFor(() => waiting.includes('heavy checks: waiting for a slot'), 'the second gate to wait');
       ga.child.kill('SIGKILL');
       const ra = await ga.done;
       assert.equal(ra.signal, 'SIGKILL');

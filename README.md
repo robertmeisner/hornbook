@@ -26,7 +26,12 @@ A blocker, failed check, changed revision, excessive or unreadable diff, or unce
 
 ## Requirements
 
-Node 22+, Git and Git Bash on Windows. The programs Hornbook starts run without a command window on Windows. Agent CLIs are optional per surface: Claude Code, Codex. Archon and RTK are pinned downloads handled by `hb apply`.
+Node 22+, Git and Git Bash on Windows. The programs Hornbook starts run without a command window on Windows.
+
+- **Using either agent CLI as an editor is optional.** The harness installs the same skills and policy into Claude Code and Codex, so either may be your editor.
+- **Running workflows needs the provider the active mapping names.** The shipped default runs its AI steps on Codex, so it needs Codex installed and signed in. A DeepSeek mapping, such as `deepseek-only`, needs `DEEPSEEK_API_KEY` in your environment instead of a Codex login.
+- **`hb validate` needs Claude Code**, which checks a candidate release.
+- Archon and RTK are pinned downloads handled by `hb apply`, `hb sync` or `hb tools`.
 
 Install `hb` once on a machine:
 
@@ -35,6 +40,8 @@ npm install -g <path-to-dev-harness>
 ```
 
 Or call it directly as `node <path>/bin/hb.mjs`.
+
+`hb --help` lists every command, and `hb <command> --help` prints that command's usage without starting anything. A command line hb cannot read, such as an unknown option, exits 2 with one `hb: ...; run: hb --help` line on stderr; any other usage error exits 1 with one `hb: ...` line. Neither prints a Node stack trace.
 
 ## Add it to a project
 
@@ -164,7 +171,11 @@ hb doctor
 hb validate .harness/build/my-project-0.2.1
 ```
 
-`hb sync`, not `hb tools`, because it also writes the machine-local entries such as the Codex RTK hook. The full order, with the release-notes step and the run check, is in [Keeping the harness up to date](docs/guide.md#keeping-the-harness-up-to-date).
+`hb sync` does both steps: it installs the pinned tools and writes the machine-local entries, such as the Codex RTK hook. `hb tools` alone only installs the tools, so follow it with `hb apply` to record the hook once RTK is installed. The full order, with the release-notes step and the run check, is in [Keeping the harness up to date](docs/guide.md#keeping-the-harness-up-to-date).
+
+`hb tools` prints one stderr line per missing tool before fetching its first byte: its name, pinned version, asset filename, source URL, expected size (or `size unknown`) and destination folder. A tool already installed prints nothing, and the JSON result stays on stdout, so redirecting stdout alone gives valid JSON.
+
+`hb doctor` reports a skip recorded at activation, such as `RTK tool not installed; Codex hook not added (run hb tools)`, only while its cause still holds: the tracked-file and invalid-hook skips are recomputed from the project files, and the RTK skip clears once RTK is installed and its Codex hook recorded. `hb tools` followed by `hb apply` records the hook without building a release, and `hb sync` does both in one step.
 
 Run `hb outdated` explicitly to check current outside component pins. It makes no automatic changes, and `HB_NO_UPDATE_CHECK` suppresses remote lookups. The weekly tracked update route is in [Keeping the harness up to date](docs/guide.md#keeping-the-harness-up-to-date).
 
@@ -261,6 +272,8 @@ Edit a task's file in `backlog/tasks/`, then `save` it. State is derived from re
 
 An accepted code blocker or should remains open for repair. An independent review or recheck must explicitly mark each source receipt and finding resolved on a newer descendant head; the recorder checks Git ancestry. An empty recheck does not establish that any finding was repaired. Later unresolved integration coverage blocks acceptance even if branch coverage resolved the finding. The task can return to REVIEW without owner rejection, and verification and owner acceptance must follow the repair evidence. Older receipts can be supplemented by a new recheck. See [Weighing findings](docs/guide.md#weighing-findings).
 
+The PO or a recorded PO delegate can answer a stopped run without changing the approved task version: `hb task interpret <id> --run <run-id> --question "coordinator: <exact item>" --criterion <number> --answer "<interpretation>" --widen-scope no --as <po>`. Every coordinator item in the latest stop needs a decision for a message-free retry. The answer interprets that criterion only; it cannot grant authority or add destinations. Mark an answer that widens scope with `--widen-scope yes` to receive the scope-change route instead. A second answer to the same item also requires scope-change. The selected decisions are pinned for the run, review and acceptance evidence.
+
 Releasing a claim on finished work keeps the work. If the task was at VERIFY, ACCEPTANCE or DONE by the receipts recorded before the release, it keeps its stage and every review, verify and acceptance; only the claim ends. Releasing unfinished work returns the task to the pool, and it needs a new PO decision before it is claimed again. That new claim restarts a stale task branch: when origin's `hb/task/<ID>` has no commits of its own (none outside `origin/<integration>`), it is moved to the current integration head, which becomes the claim baseline, and a `note:` on stderr names both heads; a branch with commits of its own is left where it is and keeps the first claim's baseline. No write may quietly move a task back: a write that would is refused, naming the task and both stages, unless it records new code review evidence, is an owner `reject`, a `scope-change`, a new task version, or a release of unfinished work, or the task depends on a reopened task (`dependency reopened`), is a parent whose children changed (`children changed`, subject to the accepted-parent link protection below) or is a parent of a reopened child (`child reopened`). Those print a note on stderr instead. Add `--dry-run` to any write to see the files, receipts, refs and stage changes it would make, without writing to the backlog or pushing anything; with `--json` it prints `{ dryRun, command, ledger, unchanged, files, receipts, refs, stages }`, described in [docs/guide.md](docs/guide.md). After each write, `backlog/` moves to the ledger tip and keeps your other unsaved edits. If an unsaved file also changed on the ledger, the checkout stays put and a note names the file. To update it, copy your edit of the file aside, run `git -C backlog checkout -- <file>` and `git -C backlog merge --ff-only refs/remotes/origin/hb/backlog`, then reapply the edit and save.
 
 `hb task refresh <id> --as <actor>` brings a stale task branch up to date after a harness release, instead of repeating the merge by hand. It compares the release named on the fetched `hb/task/<id>` with the release this checkout activated and with origin's task-specific integration target (the task's `integration` field, `main` when empty). At IMPLEMENTING or REVIEW it refuses, naming the branch, active and target releases, when the target does not carry the active release; otherwise it merges the target into the branch in a temporary worktree and pushes without force. Only the actor holding the branch's active claim, its coordinator or its PO may push it; `--no-push` keeps the merged worktree and prints the push and remove commands, changing nothing on origin. A conflict changes no branch and names the conflicting files and the commands that redo the merge by hand. A task at VERIFY or later is unchanged: it integrates as it is, and a merge would send it back to REVIEW. Ineligible stages, a parent task and missing or unreadable release data are reported without a merge. The caller's checkout, working tree, worktrees and the ledger tip are not touched; only `origin/hb/task/<id>` moves.
@@ -298,6 +311,7 @@ The ledger's integration default is `main` when absent; set it with `hb task set
 hb run harness-groom --task APP-1 --as claude:me
 hb run --check <run-id> --as claude:me
 hb run harness-task --task APP-1 --as codex:worker-1
+hb run harness-task --preflight --task APP-1 --as codex:worker-1
 hb run harness-adjudicate --task APP-1 [--subject task|code] --as claude:me
 hb run --check <run-id> --as claude:me --digest <sha256>
 hb run harness-integrate --task APP-1 --as claude:me
@@ -306,6 +320,8 @@ hb run --recover-launch <launch-id> --as claude:me
 hb run harness-selftest "check the gates"
 hb ui
 ```
+
+`hb run <workflow> --preflight [--task <id>]` reports before anything starts: each AI step's provider and model with whether the sign-in or key it needs is present (a Claude login, a Codex login, or `DEEPSEEK_API_KEY`), the shipped wall-time estimate for the workflow and for the task's size class, labelled as an estimate with its sample and source `docs/costs.md`, and whether the run uses its own git worktree or `--no-worktree`. A release built before estimates prints `no estimate is available` instead of a number, and a DeepSeek release prints no USD figure. It runs the same launch checks as a real run, prints each unmet requirement as `unmet: ...`, and exits 0 only when every check passes and every sign-in or key is present. It starts no Archon process, writes no run record and makes no model call; see [checking a run's requirements](docs/guide.md#checking-a-runs-requirements-before-starting-it).
 
 A run that takes longer than the command that starts it, such as a `harness-task` run, starts in the background: `hb run harness-task --task APP-1 --as codex:worker-1` confirms that Archon has named the run, prints its JSON summary with `run`, `log` and a `wait` command, and exits while the run goes on. Later, `hb run --wait <run-id> --as <you>` prints a progress line at least every 25 seconds until the run pauses or ends, then records its receipts as `--check` does; a pause or a stop ends the wait and records nothing for a pause. `hb run --check <run-id> --as <you>` on a run still going prints verdict `running` and records nothing. Interrupting a wait cancels nothing. A run is recorded only when a wait or a check reads its completed outcome. If a launch cannot be confirmed, it exits nonzero with its log and recovery information; it is never retried automatically. `--detach` remains supported. `--detach` goes with neither `--check`, `--wait` nor `--digest`; `--wait` goes with none of `--check`, `--digest`, `--subject`, `--task`, `--branch` or `--no-worktree`. The guide's [Starting a run in the background](docs/guide.md#starting-a-run-in-the-background-and-waiting-for-it) section explains the failure cases.
 

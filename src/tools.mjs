@@ -10,14 +10,28 @@ export function toolPath(name, tool, env = process.env) {
 
 export const toolInstalled = (name, tool, env = process.env) => Boolean(tool.bin[platform()]) && exists(toolPath(name, tool, env));
 
-// Downloads go to a shared versioned store; PATH and global tools are left alone.
-export async function installTool(name, tool) {
+// What a download needs on this machine: the pinned asset, its release URL and the store folder it unpacks into.
+// The folder is the one installTool writes to, so an announcement names the real destination.
+export function toolDownload(name, tool) {
   const asset = tool.assets[platform()];
   if (!asset) throw new Error(`${name} has no pinned asset for ${platform()}`);
+  return { asset, url: `https://github.com/${tool.repo}/releases/download/${tool.tag}/${asset.name}`, dir: path.join(storeDir(), 'tools', name, tool.version) };
+}
+
+// The expected size is asked of the source with HEAD. A failed or size-less answer is unknown, never a guess.
+export async function toolSize(url) {
+  try {
+    const res = await fetch(url, { method: 'HEAD' });
+    const length = res.ok ? Number(res.headers?.get?.('content-length')) : NaN;
+    return Number.isInteger(length) && length > 0 ? length : null;
+  } catch { return null; }
+}
+
+// Downloads go to a shared versioned store; PATH and global tools are left alone.
+export async function installTool(name, tool) {
+  const { asset, url, dir } = toolDownload(name, tool);
   if (toolInstalled(name, tool)) return toolPath(name, tool);
-  const dir = path.join(storeDir(), 'tools', name, tool.version);
   fs.mkdirSync(dir, { recursive: true });
-  const url = `https://github.com/${tool.repo}/releases/download/${tool.tag}/${asset.name}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
   const bytes = Buffer.from(await res.arrayBuffer());

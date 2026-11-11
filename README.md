@@ -1,5 +1,7 @@
 # Hornbook
 
+Set a project default for new task roles with `hb task role-default po human:ann --as human:ann` (roles: `po`, `owner`, `coordinator`, `implementer`); remove one with `hb task role-default po --clear --as human:ann`. Explicit `hb task new` role flags override defaults; unset roles remain empty.
+
 <img src="docs/assets/logo.png" alt="Hornbook hb monogram inspired by a handled hornbook" width="96">
 
 ![Hornbook delivery flow: groom, build, review, integrate, verify, accept](docs/assets/hero.png)

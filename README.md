@@ -81,7 +81,7 @@ Or call it directly as `node <path>/bin/hb.mjs`.
 ```bash
 cd your-project
 hb init --local-remote
-hb apply
+hb apply --as <host>:<name>
 git add -A
 git commit -m "Add Hornbook"
 git push

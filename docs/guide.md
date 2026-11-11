@@ -124,7 +124,7 @@ Using Claude Code or Codex as your editor is optional: the harness installs the 
 
    ```bash
    hb init --local-remote
-   hb apply
+   hb apply --as <host>:<name>
    ```
 
    - `hb init --local-remote` is only needed if the repository has no git remote; it creates a local one.
@@ -203,7 +203,7 @@ Run these in `<project>`, in this order:
 
 ```bash
 hb init
-hb apply
+hb apply --as <host>:<name>
 hb tools
 hb sync
 ```

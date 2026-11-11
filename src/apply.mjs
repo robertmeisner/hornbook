@@ -144,7 +144,17 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
   // before any write: before hb init's harness.json here, else after the manifest's own checks below.
   const unnamed = (actor ?? process.env.HB_ACTOR) == null;
   const noName = () => new Error("apply refused, nothing written: this apply creates the project's backlog ledger, and its first commit needs your name: give --as <host>:<name> (an agent its own name, such as claude:coordinator; a person at a terminal human:<their name>), or set HB_ACTOR");
-  if (unnamed && !exists(path.join(project, 'harness.json')) && createsLedger(project)) throw noName();
+  // DH-704: a backlog/ folder that is not the ledger checkout is refused before anything is written.
+  const foreignBacklog = () => {
+    try { assertCheckoutFree(project); }
+    catch (err) { throw new Error(`${err.message}; move it aside (mv backlog <scratch>/backlog-aside), run hb apply again, then hb task migrate to bring its tasks over`); }
+  };
+  // Without harness.json both refusals come before hb init writes one (it extends hb:default, which has a backlog), the
+  // folder first, as below.
+  if (!exists(path.join(project, 'harness.json'))) {
+    foreignBacklog();
+    if (unnamed && createsLedger(project)) throw noName();
+  }
   if (!exists(path.join(project, 'harness.json'))) initProject(project, {});
   const workTree = git(project, 'rev-parse', '--is-inside-work-tree');
   if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
@@ -152,10 +162,7 @@ export async function applyProject(project, { force, actor, ignoreUnreadableRuns
   const manifest = loadManifest(project);
   if (!Object.keys(manifest.checks ?? {}).length) throw new Error('no checks; set checks in harness.json');
   // The backlog init after activation refuses this folder; refuse it now, before anything is written.
-  if (Object.values(manifest.components ?? {}).some((c) => c.kind === 'backlog' && c.enabled !== false)) {
-    try { assertCheckoutFree(project); }
-    catch (err) { throw new Error(`${err.message}; move it aside (mv backlog <scratch>/backlog-aside), run hb apply again, then hb task migrate to bring its tasks over`); }
-  }
+  if (Object.values(manifest.components ?? {}).some((c) => c.kind === 'backlog' && c.enabled !== false)) foreignBacklog();
   if (unnamed && createsLedger(project)) throw noName();
   // --force replaces harness files edited after activation (docs/guide.md, "drift modified"); without it apply refuses.
   const modified = verify(project).filter((p) => p.startsWith('modified:'));

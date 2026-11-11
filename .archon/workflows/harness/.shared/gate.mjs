@@ -278,6 +278,118 @@ function reusable(entries, list, { key, head, tree, execution, root }) {
       && (r.testResults === undefined || testResults(r.testResults) !== null));
 }
 
+// Groom evidence is scoped to this project's canonical run directory and bound by the completed node output.
+async function groomBaseline(outDir) {
+  const root = path.resolve(outDir), runs = path.dirname(root);
+  const provenance = readJson(path.join(root, 'provenance.json'));
+  const task = readJson(path.join(root, 'task.json'));
+  const ref = task.meta?.baseline;
+  if (typeof ref !== 'string' || !ref.trim()) die('groom baseline is missing');
+  let resolved = git('rev-parse', '--verify', `refs/remotes/origin/${ref}^{commit}`);
+  if (resolved.status !== 0) resolved = git('rev-parse', '--verify', `${ref}^{commit}`);
+  if (resolved.status !== 0) die(`groom baseline ${ref} is unavailable`);
+  const baseline = resolved.stdout.trim();
+  const tiers = tierConfig(), config = selectedChecks(tiers, 'full');
+  const budget = fs.existsSync(`${SHARED}/test-budget.json`) ? readJson(`${SHARED}/test-budget.json`) : {};
+  const seconds = checkLimit(budget);
+  const contract = { project: fs.realpathSync(runs), checks: config, tiers, execution: executionOf(seconds), release: provenance.release, baseline };
+  const dir = path.join(root, 'groom-baseline');
+  fs.mkdirSync(dir, { recursive: true });
+  const hash = (f) => sha256(fs.readFileSync(f));
+  const manifestFile = path.join(dir, 'results.json');
+  const readEvidence = (candidate, requirePass) => {
+    try {
+      const runDir = path.join(runs, candidate);
+      if (path.basename(candidate) !== candidate || fs.realpathSync(runDir) !== path.resolve(runDir)) return null;
+      const record = readJson(path.join(runDir, 'run-record.json'));
+      const file = path.join(runDir, 'groom-baseline/results.json');
+      const result = readJson(file);
+      if (record.run !== candidate || record.workflow !== 'harness-groom' || record.status !== 'completed' || record.verdict !== 'passed' || record.artifacts !== runDir || record.nodes?.['baseline-check'] !== 'completed' || record.baselineEvidence !== hash(file) || record.outputs?.['baseline-check']?.split(/\r?\n/)[0] !== `baseline evidence ${hash(file)}` || JSON.stringify(result.contract) !== JSON.stringify(contract)) return null;
+      if (!Array.isArray(result.checks) || result.checks.length !== Object.keys(config).length || result.checks.some((x, i) => x.name !== Object.keys(config)[i] || typeof x.log !== 'string' || !/^[a-f0-9]{16}\.log$/.test(x.log) || hash(path.join(runDir, 'groom-baseline', x.log)) !== x.sha256 || x.exitCode === null || x.timedOut || (requirePass && x.exitCode !== 0))) return null;
+      if (result.setup && (result.setup.exitCode !== 0 || hash(path.join(runDir, 'groom-baseline/setup.log')) !== result.setup.sha256)) return null;
+      if (!!tiers?.baselineSetup !== !!result.setup) return null;
+      return { result, runDir };
+    } catch { return null; }
+  };
+  let reused;
+  for (const candidate of fs.readdirSync(runs)) {
+    if (candidate === path.basename(root)) continue;
+    const evidence = readEvidence(candidate, true);
+    if (evidence) { reused = { ...evidence, candidate }; break; }
+  }
+  let result;
+  if (reused) {
+    result = { ...reused.result, reusedFrom: reused.candidate };
+    for (const entry of result.checks) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline', entry.log), path.join(dir, entry.log));
+    if (result.setup) fs.copyFileSync(path.join(reused.runDir, 'groom-baseline/setup.log'), path.join(dir, 'setup.log'));
+  } else {
+    result = { contract, checks: [], setup: null };
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-groom-baseline-'));
+    const worktree = path.join(temp, 'checkout');
+    let added = false;
+    const releaseStop = stoppable();
+    try {
+      if (!provenance.release || !/^[a-f0-9]{40,64}$/.test(baseline)) throw new Error('baseline or release unavailable');
+      if (git('worktree', 'add', '--detach', worktree, baseline).status !== 0) throw new Error('cannot create baseline worktree');
+      added = true; baselineWorktree = { worktree, temp };
+      if (tiers?.baselineSetup) {
+        const setup = await runCheck('groom-setup', tiers.baselineSetup, process.env, seconds, { cwd: worktree });
+        const file = path.join(dir, 'setup.log'); fs.writeFileSync(file, `${setup.stdout}${setup.stderr}`);
+        result.setup = { exitCode: setup.status, timedOut: setup.timedOut, sha256: hash(file) };
+        if (setup.status !== 0 || setup.timedOut) throw new Error('baseline setup unavailable');
+      }
+      for (const [name, command] of Object.entries(config)) {
+        const dirty = spawnHidden('git', ['status', '--porcelain'], { cwd: worktree, encoding: 'utf8' });
+        if (dirty.status !== 0 || dirty.stdout.trim()) throw new Error('baseline checkout is not clean before check');
+        const log = `${sha256(name).slice(0, 16)}.log`;
+        const executable = Array.isArray(command) ? command[0] : null;
+        const extensions = process.platform === 'win32' ? ['', ...(process.env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';')] : [''];
+        const executableFile = (f) => extensions.some((ext) => { try { fs.accessSync(`${f}${ext}`, fs.constants.X_OK); return fs.statSync(`${f}${ext}`).isFile(); } catch { return false; } });
+        const available = !executable || (executable.includes('/') || executable.includes('\\')
+          ? executableFile(path.resolve(worktree, executable))
+          : (process.env.PATH ?? '').split(path.delimiter).some((p) => executableFile(path.resolve(worktree, p, executable))));
+        const check = available ? await runCheck(`groom-${log}`, command, process.env, seconds, { cwd: worktree }) : { status: null, timedOut: false, stdout: '', stderr: `cannot start ${executable}` };
+        if (check.status === 126 || check.status === 127) check.status = null;
+        fs.writeFileSync(path.join(dir, log), `${check.stdout}${check.stderr}`);
+        result.checks.push({ name, exitCode: check.status, timedOut: check.timedOut, log, sha256: hash(path.join(dir, log)) });
+      }
+    } catch (e) { result.error = e.message; }
+    finally {
+      if (added) {
+        if (git('worktree', 'remove', '--force', worktree).status !== 0) result.error = 'cannot remove baseline worktree';
+        else baselineWorktree = null;
+      }
+      if (!fs.existsSync(worktree)) fs.rmSync(temp, { recursive: true, force: true });
+      releaseStop();
+    }
+  }
+  // A repair note names a previous failed manifest and its exact digest for this task and check.
+  const notes = readJson(path.join(root, 'run-input.json'));
+  const repairs = notes.filter((x) => x.startsWith('baseline-repair '));
+  let repair = null;
+  if (repairs.length === 1) {
+    try {
+      const r = JSON.parse(repairs[0].slice('baseline-repair '.length));
+      const previous = path.join(runs, r.run, 'groom-baseline/results.json');
+      const old = readJson(previous);
+      const previousRecord = readJson(path.join(runs, r.run, 'run-record.json'));
+      if (previousRecord.run === r.run && previousRecord.workflow === 'harness-groom' && previousRecord.artifacts === path.join(runs, r.run) && previousRecord.nodes?.['baseline-check'] === 'failed' && previousRecord.outputs?.['baseline-check']?.includes(`baseline evidence ${r.sha256}`) && path.basename(r.run) === r.run && r.task === task.id && r.sha256 === hash(previous) && JSON.stringify(old.contract) === JSON.stringify(contract) && old.checks?.some((x) => /^[a-f0-9]{16}\.log$/.test(x.log) && x.name === r.check && x.exitCode !== 0 && x.exitCode !== null && !x.timedOut && hash(path.join(runs, r.run, 'groom-baseline', x.log)) === x.sha256)) repair = r.check;
+    } catch { /* invalid repair is not authority */ }
+  }
+  result.repair = repair;
+  fs.writeFileSync(manifestFile, `${JSON.stringify(result, null, 2)}\n`);
+  const digest = hash(manifestFile);
+  console.log(`baseline evidence ${digest}`);
+  const unavailable = result.error || result.checks.length !== Object.keys(config).length || result.checks.some((x) => x.exitCode === null || x.timedOut);
+  const failures = result.checks.filter((x) => x.exitCode !== 0);
+  if (unavailable || failures.some((x) => x.name !== repair) || (repairs.length && (!repair || failures.length !== 1))) {
+    const evidence = failures.map((x) => `${x.name} at ${baseline}: ${path.join(dir, x.log)}`).join('; ');
+    die(`groom baseline blocked: ${result.error || evidence || 'check unavailable'}; evidence ${manifestFile}`);
+  }
+  if (failures.length) console.error(`baseline repair: FAIL ${failures[0].name} at ${baseline}; evidence ${path.join(dir, failures[0].log)}`);
+  if (!result.checks.length) console.error(`baseline ${baseline}: no configured checks`);
+}
+
 async function baselineEvidence(root, tiers, release, seconds, env) {
   const dir = path.resolve(root, 'baseline');
   fs.mkdirSync(dir, { recursive: true });
@@ -365,6 +477,19 @@ async function classify(root, tiers, baseline, results, seconds, env) {
 }
 
 // A result is reusable only for the same committed tree, checks and release, on a clean worktree, after a pass.
+// Only retain a literal test name already present in tracked source; arbitrary check output may contain unknown secrets.
+function failureDetail(text, env) {
+  const section = /(?:^|\n)[^\r\n]*failing tests:\s*\r?\n/i.exec(text);
+  const match = section && /^\s*[✖×]\s+([^\r\n]+)/m.exec(text.slice(section.index + section[0].length));
+  const candidate = match?.[1]?.trim().replace(/\s+\([\d.]+m?s\)$/, '');
+  if (!candidate || candidate.length > 160 || !/^[\p{L}\p{N} _.,:()'"/-]+$/u.test(candidate) ||
+      /token|secret|password|credential|bearer|api.?key|authorization/i.test(candidate) ||
+      Object.entries(env).some(([k, v]) => typeof v === 'string' && v.length && (v.length >= 4 || /secret|token|pass|credential|key|auth|cookie/i.test(k)) && candidate.includes(v))) return null;
+  const patterns = ['test', 'it'].flatMap((fn) => [`${fn}('${candidate}'`, `${fn}("${candidate}"`, `${fn}(\`${candidate}\``]);
+  const found = spawnHidden('git', ['grep', '-F', '-q', ...patterns.flatMap((p) => ['-e', p]), 'HEAD', '--', '*.js', '*.mjs', '*.cjs', '*.ts'], { encoding: 'utf8' });
+  return found.status === 0 ? `failing test: ${candidate}` : null;
+}
+
 async function checks(outDir, step = null, flag) {
   if (step?.startsWith('--')) die('usage: checks <outDir> [<step>] [--reuse]');
   if (step === 'implement' && blocked(outDir)) return console.log('checks passed through: implement needs a coordinator decision');
@@ -436,7 +561,9 @@ async function checks(outDir, step = null, flag) {
     if (timed) for (const m of text.matchAll(/^# hb-test-file (\d+) (.+)$/gm)) fileMs[m[2]] = Number(m[1]);
     const slowCheck = on(budget.suiteSeconds) && durationMs > budget.suiteSeconds * 1000;
     const slowFiles = on(budget.fileSeconds) ? Object.entries(fileMs).filter(([, ms]) => ms > budget.fileSeconds * 1000).sort((a, b) => b[1] - a[1]).map(([file, ms]) => ({ file, ms })) : [];
-    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, execution, durationMs, ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
+    let detail = null;
+    try { if (res.status !== 0) detail = failureDetail(text, env); } catch { /* reporting must not affect the check */ }
+    const r = { name, command, exitCode: res.status, log, head, tree, key, step, reused: false, execution, durationMs, ...(detail && { failureDetail: detail }), ...(Object.keys(fileMs).length && { fileMs }), slowCheck, slowFiles, testConcurrency: testConcurrencyOf(text) };
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     if (slowCheck || slowFiles.length) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null };
     if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
@@ -453,6 +580,9 @@ async function checks(outDir, step = null, flag) {
   if (tiers && step !== 'implement' && results.some((r) => r.exitCode !== 0)) await classify(root, tiers, baseline, results, seconds, env);
   stopHandlers();
   fs.writeFileSync(file, JSON.stringify(results, null, 2));
+  if (step !== 'implement' && step !== 'post-fix' && results.some((r) => r.exitCode !== 0)) {
+    try { writeJson(path.join(root, 'failure-source.json'), { step: step ?? 'required-check', file: 'checks.json' }); } catch { /* reporting must not affect the check */ }
+  }
   if (!list.length) die('set checks in harness.json');
   if (results.some((r) => !Number.isInteger(r.exitCode)) || (step !== 'post-fix' && results.some((r) => r.exitCode !== 0))) process.exit(1);
 }
@@ -692,6 +822,14 @@ function checkTaskContext(outDir) {
   } catch (e) { die(`cannot check task context artifact: ${e.message}`); }
 }
 
+
+function fastLaneContext(outDir) {
+  const provenance = path.join(outDir, 'provenance.json');
+  const pinned = fs.existsSync(provenance) && String(readJson(provenance).task ?? '').split('\n').some((line) => line.startsWith('Task context:'));
+  const context = pinned ? readJson(path.join(outDir, 'task-context.json')) : null;
+  return context?.derived?.fastLane?.selected ? context : null;
+}
+
 function head(outDir, raw) {
   checkTaskContext(outDir);
   const n = roundCall('review-head', raw);
@@ -831,6 +969,8 @@ function fixRoute(outDir, raw) {
   const n = Number(raw);
   const review = readJson(roundFile(outDir, 'reviews', n));
   const previous = n > 1 ? postFix(outDir, n - 1) : null;
+  const context = fastLaneContext(outDir);
+  if (context && (review.verdict === 'changes' || previous === false || review.head !== git('rev-parse', 'HEAD').stdout.trim())) die(`fast lane stopped by review, check failure or changed revision; use hb task fast-lane ${context.id} --full --as <coordinator-or-po>, then hb deliver ${context.id} for full route repair, re-review and fresh checks`);
   console.log(review.verdict === 'changes' || previous === false ? 'fix' : 'skip');
 }
 
@@ -889,9 +1029,19 @@ function approved(outDir) {
   if (!last) process.exit(1);
   const r = readJson(path.join(dir, last));
   const now = git('rev-parse', 'HEAD').stdout.trim();
-  if (r.verdict !== 'approve' || r.head !== now) process.exit(1);
+  if (r.verdict !== 'approve' || r.head !== now) {
+    try {
+      const latest = postFixEvidence(outDir, r.n);
+      if (latest?.fix?.head === now && latest.entries.some((entry) => entry.exitCode !== 0)) writeJson(path.join(outDir, 'failure-source.json'), { step: 'post-fix', file: `post-fix/${r.n}/checks.json` });
+    } catch { /* reporting must not affect the gate */ }
+    process.exit(1);
+  }
   if (r.n > 1) {
-    if (postFix(outDir, r.n - 1) !== true) process.exit(1);
+    const previous = postFix(outDir, r.n - 1);
+    if (previous === false) {
+      try { writeJson(path.join(outDir, 'failure-source.json'), { step: 'post-fix', file: `post-fix/${r.n - 1}/checks.json` }); } catch { /* reporting must not affect the gate */ }
+    }
+    if (previous !== true) process.exit(1);
     const fix = readJson(roundFile(outDir, 'fixes', r.n - 1));
     if (fix.head !== now || fix.tree !== r.tree || git('status', '--porcelain').stdout.trim()) process.exit(1);
   }
@@ -992,7 +1142,14 @@ async function proposal(outDir, raw) {
 function saveGrill(outDir, node, raw) {
   const round = currentRound(outDir, roundCall('save-grills', raw));
   const out = JSON.parse(stdin());
-  const data = { node, round: round.n, version: round.version, findings: notGate(out.findings) };
+  const observations = out.observations ?? [];
+  if (!Array.isArray(observations) || observations.some((o) => !o || !['change', 'prerequisite'].includes(o.intent) || !['pass', 'fail', 'untestable'].includes(o.result) || ![o.criterion, o.evidence].every((x) => typeof x === 'string' && x.trim()))) die('invalid mechanical observation');
+  const findings = observations.map((o, i) => {
+    const outcome = o.result === 'untestable' ? 'untestable' : o.intent === 'change' ? (o.result === 'pass' ? 'potentially delivered' : 'expected pre-change failure') : (o.result === 'fail' ? 'contradicted prerequisite or invariant' : 'prerequisite satisfied');
+    const severity = outcome === 'contradicted prerequisite or invariant' ? 'blocker' : outcome === 'potentially delivered' ? 'should' : 'nit';
+    return { id: `${node === 'grill-structure' ? 'S' : 'R'}OBS${round.n}-${i + 1}`, severity, text: `${o.criterion}: ${outcome}; ${o.evidence}; result: ${o.result}` };
+  });
+  const data = { node, round: round.n, version: round.version, findings: [...notGate(out.findings), ...findings] };
   const saved = path.join(outDir, 'rounds', String(round.n), `${node}.json`);
   writeJson(path.join(outDir, 'round', `${node}.json`), data);
   writeJson(saved, data);
@@ -1303,7 +1460,8 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     }
   }
   const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x))];
-  const rule = decisions.length ? 'coordinator-owned work stops retries' : '';
+  const fastFailure = checksState === 'failed' ? fastLaneContext(outDir) : null;
+  const rule = decisions.length ? 'coordinator-owned work stops retries' : fastFailure ? `fast lane check failed; use hb task fast-lane ${fastFailure.id} --full --as <coordinator-or-po>, then hb deliver ${fastFailure.id} for full route repair, independent review and fresh checks` : '';
   const message = [rule, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length && !rule;
   writeJson(saved, { ok, blocked: !!rule, message, count: items.length, checks: checksState });
@@ -1316,6 +1474,13 @@ if (cmd === 'check-supervisor') await superviseCheck(JSON.parse(args[0]));
 else if (cmd === 'implement-complete') await implementComplete(...args);
 else if (cmd === 'verify') verify(...args);
 else if (cmd === 'checks') await checks(...args);
+else if (cmd === 'groom-baseline') await groomBaseline(...args);
+else if (cmd === 'groom-baseline-report') {
+  const file = path.resolve(args[0], 'groom-baseline/results.json');
+  const result = readJson(file);
+  for (const check of result.checks.filter((x) => x.exitCode !== 0)) console.log(`FAIL ${check.name} at ${result.contract.baseline}: ${path.join(path.dirname(file), check.log)}`);
+  if (!result.checks.length) console.log(`baseline ${result.contract.baseline}: no configured checks`);
+}
 else if (cmd === 'commits') commits(...args);
 else if (cmd === 'provenance') provenance(...args);
 else if (cmd === 'untouched') untouched(...args);

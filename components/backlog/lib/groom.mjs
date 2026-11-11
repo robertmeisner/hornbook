@@ -200,13 +200,15 @@ export function claimChecks(model, t, actor, holders, exclusive) {
   const current = d.claim;
   if (current && current.actor.id !== actor?.id) throw refuse(`${id} is claimed by ${current.actor.id} since ${current.at}`);
   if (current && current.actor.session && current.actor.session !== actor.session && actor.session !== 'unknown') throw refuse(`${actor.id} already holds ${id} from session ${current.actor.session}`);
-  const shared = [];
+  const shared = [], blocked = [];
   for (const h of holders) {
     if (h.id === id) continue;
     const o = pathOverlap(t.meta.paths ?? [], h.paths, exclusive);
-    if (o.blocking.length) throw refuse(`${id} paths overlap ${h.id}, ${h.by}: ${o.blocking.map(([own, held]) => `${own} (${id}) and ${held} (${h.id})`).join('; ')}`);
+    if (o.blocking.length) blocked.push(`${h.id}, ${h.by}: ${o.blocking.map(([own, held]) => `${own} (${id}) and ${held} (${h.id})`).join('; ')}`);
     for (const p of o.shared) shared.push({ path: p, with: h.id });
   }
+  // Every overlapping holder is named at once, so releasing one does not just uncover the next refusal.
+  if (blocked.length) throw refuse(`${id} paths overlap ${blocked.join('; also ')}`);
   const who = actor?.id ?? 'a pool agent';
   if (!current && !['pool:any', 'pool:agents'].includes(t.meta.implementer) && !(actor && t.meta.implementer.split(',').map((s) => s.trim()).includes(actor.id))) throw refuse(`${who} does not match implementer ${t.meta.implementer}`);
   if (!current && t.meta.implementer === 'pool:agents' && actor?.kind === 'human') throw refuse('this task is for agents');

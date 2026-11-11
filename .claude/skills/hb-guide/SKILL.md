@@ -13,8 +13,8 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.102`.
-- Lock fingerprint: `125b91c2389810d210f71fb4ac4dadb555f9705ebf668efdb4453d8990829dc0`.
+- Release: `hornbook-0.12.104`.
+- Lock fingerprint: `7fef33d9dadd8e2c2f8153cfc3ab28dfe258b9ac2c527146bbdcd0cb2c30c64d`.
 - Builder version: `0.8.0`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
@@ -28,16 +28,16 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `core`: plugin, version local-002a1814a78a, enabled.
 - `read-guard`: plugin, version local-672e9871c072, enabled.
 - `policy`: policy, version local-9cd60bca6d5a, enabled.
-- `backlog`: backlog, version local-f0f8e702f757, enabled.
-- `delivery`: plugin, version local-2b09a970614b, enabled.
-- `workflows`: workflows, version local-0237e2918721, enabled.
+- `backlog`: backlog, version local-a381c9920cb4, enabled.
+- `delivery`: plugin, version local-7a844978532c, enabled.
+- `workflows`: workflows, version local-d0d48379d699, enabled.
 
 ### Workflows
 
-- `harness-adjudicate`: Propose dispositions for one task's open blocker and should findings. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
+- `harness-adjudicate`: Propose dispositions for one task's open findings selected for adjudication. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
   Gates: `provenance`, `final-gate`. Run: `hb run harness-adjudicate`.
-- `harness-groom`: Draft and review a task in bounded rounds; adjudicate, then PO uses hb task ready. Message is the task ID, e.g. "DH-3".
-  Gates: `provenance`, `integrity`, `final-gate`. Run: `hb run harness-groom`.
+- `harness-groom`: Draft and review in rounds; adjudicate, then PO decides READY. Message is the task ID, e.g. "DH-3".
+  Gates: `provenance`, `baseline-check`, `integrity`, `final-gate`. Run: `hb run harness-groom`.
 - `harness-integrate`: Merges a reviewed task branch into the pinned integration target in an isolated worktree, without any model. The run only prepares and gates the candidate; hb run checks it again on the host, updates the target and records the verify receipt.
   Gates: `provenance`, `candidate`, `final-gate`. Run: `hb run harness-integrate`.
 - `harness-selftest`: Proves the harness gates without any model. A message containing FAIL fails the required check; a message containing REJECT fails the verdict gate. Either must block every later stage.

@@ -261,7 +261,7 @@ The actor check from [Checks before a run starts](#checks-before-a-run-starts). 
 ```mermaid
 flowchart TD
   provenance["provenance<br/>gate"] --> load["load"]
-  load --> cycle
+  load --> baseline["baseline-check<br/>gate"] --> cycle
   subgraph cycle ["refine-cycle: up to 3 rounds"]
     draft["draft<br/>model"] --> checkp["check-proposal"]
     checkp --> gs["grill-structure<br/>model"]
@@ -282,6 +282,7 @@ flowchart TD
 |---|---|---|
 | `provenance` | gate | Checks that the harness files in the worktree match the release this workflow was built from. Writes `provenance.json` with the release, the starting commit and the model. |
 | `load` | script | Fetches the ledger, or reuses a fetch made in the last 30 seconds, and saves the task, as it is there, to `task.json`. Fails if the task cannot be loaded. |
+| `baseline-check` | gate | Checks the task baseline in isolation, retains check evidence, and blocks model rounds on failures or unavailable checks except the named repair route described in the guide. |
 | `refine-cycle` | rounds | Repeats the nodes below up to 3 times, until a round leaves no blocker or should finding. Fails with the limit message if no round settles. |
 | `draft` | model | The drafter. `draft-r1` starts fresh and reads the task, the documents and the code. Each later round continues the previous round's drafter session, so it reads only `task.json`, `synthesis.json` and the files the findings point to. It writes the complete task to `proposal.md`. From round 2 it repairs the previous round's findings. It is told the size budget (`size.budget` in `task.json`). A task that cannot fit becomes a short parent in `proposal.md` and complete children in `split/<k>.md`, written again in every round that still splits. It also proposes a split when either criteria or plan steps exceed 10 (L or XL by that measure), regardless of characters or paths, unless Implementation Notes record a coordinator decision to keep it whole. It records known files, tests and fixtures as a planning inventory, not an exhaustive file or method fence; substantive checks and required documentation remain part of the outcome. |
 | `check-proposal` | script | Checks that `proposal.md` is a valid task file with the same id, PO and owner, and that it reads back whole with the task script's own parser: no unknown, misspelled, repeated, unpaired or reversed section marker, only checklist lines in Acceptance Criteria and Definition of Done, no text outside the sections other than their `## <Title>` headings, and no empty Description, Scope, Excluded, Acceptance Criteria, Definition of Done or Implementation Plan. Otherwise it fails with `GATE FAILED: proposal.md refused: <problems>`, each problem naming its section, and writes nothing. It also checks that each split draft is named `1.md`, `2.md`, ... without gaps and is a task file with id `<task id>.<k>` and the same PO and owner. Saves the round's copy to `rounds/<n>/` and moves the drafts to `rounds/<n>/split/`. Prints the proposal's version and hash, then `round <n>: split <m> sha256 <h>` when there are drafts, then the size of the proposal and of each draft as `round <n>: proposal size <chars> of <budget> characters` and `round <n>: split <k> size <chars> of <budget> characters`. |

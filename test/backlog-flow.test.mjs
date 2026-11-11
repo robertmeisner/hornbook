@@ -99,7 +99,7 @@ describe('backlog flow', () => {
     assert.equal(task(project, ['verify', '--json']).ok, true);
     assert.equal(doctor(project).backlog.verify.ok, true);
     const env = { ...process.env, GIT_AUTHOR_NAME: 'Hornbook', GIT_AUTHOR_EMAIL: 'hornbook@localhost', GIT_COMMITTER_NAME: 'Hornbook', GIT_COMMITTER_EMAIL: 'hornbook@localhost' };
-    const make = (args, extra = {}) => execFileSync('git', ['commit-tree', ...args], { cwd: project, encoding: 'utf8', env: { ...env, ...extra } }).trim();
+    const make = (args, extra = {}) => execFileSync('git', ['commit-tree', ...args], { cwd: project, encoding: 'utf8', env: { ...env, ...extra }, windowsHide: true }).trim();
     const subject = 'Integration fence 0123456789abcdef';
     const otherTree = git(project, 'rev-parse', 'HEAD^{tree}');
     const cases = [

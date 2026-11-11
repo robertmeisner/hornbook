@@ -227,6 +227,9 @@ Agents may list candidates but leave removal of others' worktrees and branches t
 
 ## Backlog
 
+Ledger verification and `hb doctor` recognise existing integration fences with the exact `Integration fence <16 lowercase hex digits>` subject, Hornbook author and committer, one parent and an unchanged tree. This checks commit shape, not provenance; Git identities and subjects can be forged.
+
+
 The backlog lives on its own branch, `hb/backlog`, shared through the project's remote, and is checked out at `backlog/` (excluded from your code branches). Each task is one Markdown file in the Backlog.md format, so you can also view it on a Backlog.md board. Every change is one pushed commit, so several agents can work at once without overwriting each other.
 
 To view the backlog in a browser, serve Backlog.md 1.55.3 from a disposable copy of the ledger's `tasks/` and `config.yml`; the `hb-delivery` skill's board reference has the Linux and Windows Git Bash steps: `git fetch` and `git archive origin/hb/backlog tasks config.yml` into a temporary folder, then `npx -y -p backlog.md@1.55.3 backlog browser --port 6420 --no-open` and open <http://127.0.0.1:6420>. Nothing is installed in the project or globally. The board is for viewing, search (`backlog search --plain`) and export (`backlog board export`); it shows a snapshot, so replace the copy to refresh it, read a task's stage with `hb task status`, and read Scope, Excluded, Open Questions and the roles with `hb task show`. Task edits always go through `hb task save`; the board never writes the ledger. Stop the server with Ctrl+C.

@@ -35,3 +35,17 @@ test('a ledger race that changes the task stops before a second integration push
   assert.equal(originMain(p), before);
   assert.equal(verifies(p).length, 0);
 });
+
+test('repeated ledger races stop after the finite integration retry limit', async () => {
+  const p = fixture();
+  useArchon(p);
+  const other = otherClone(p);
+  const marker = path.join(p.root, 'race-attempts');
+  const hook = path.join(p.project, '.git/hooks/pre-push');
+  fs.writeFileSync(hook, `#!/bin/sh\necho attempt >> '${marker}'\ngit -C '${other}' fetch -q origin refs/heads/hb/backlog:refs/remotes/origin/hb/backlog\nbase=$(git -C '${other}' rev-parse refs/remotes/origin/hb/backlog)\nnext=$(git -C '${other}' commit-tree "$base^{tree}" -p "$base" -m contention)\ngit -C '${other}' push -q origin "$next:refs/heads/hb/backlog"\n`, { mode: 0o755 });
+  const before = originMain(p);
+  assert.equal(await refusal(integrate(p)), 'push-failed');
+  assert.equal(fs.readFileSync(marker, 'utf8').trim().split('\n').length, 5);
+  assert.equal(originMain(p), before);
+  assert.equal(verifies(p).length, 0);
+});

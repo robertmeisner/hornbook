@@ -22,7 +22,8 @@ export function startTimeOf(pid) {
     try {
       // The comm field may hold spaces and parentheses, so the fields after it start at the last ')'.
       const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-      return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] ?? null;
+      const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      return fields[0] === 'Z' || fields[0] === 'X' ? null : fields[19] ?? null;
     } catch { return null; }
   }
   const r = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', windowsHide: true });

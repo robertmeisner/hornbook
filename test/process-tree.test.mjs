@@ -119,6 +119,23 @@ describe('endTree', () => {
 });
 
 describe('startTimeOf', () => {
+  test('an unreaped Linux zombie has no start time and cannot be stopped', { skip: process.platform !== 'linux' }, async (t) => {
+    const file = pidFile('zombie');
+    const script = `import os, sys
+pid = os.fork()
+if pid == 0:
+ s = open('/proc/self/stat').read().rsplit(')', 1)[1].split()
+ open(sys.argv[1], 'w').write(str(os.getpid()) + ' ' + s[19])
+ os._exit(0)
+sys.stdin.read()
+os.waitpid(pid, 0)`;
+    const parent = spawn('python3', ['-c', script, file], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+    t.after(async () => { parent.stdin.end(); await exited(parent); });
+    const [pid, recorded] = (await until(() => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } }, 'zombie record')).split(' ');
+    await until(() => { try { return fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].startsWith('Z '); } catch { return false; } }, 'zombie state');
+    assert.equal(startTimeOf(Number(pid)), null);
+    assert.equal(await endRecordedPid(Number(pid), recorded), false);
+  });
   test('the same live process reads the same time twice, and a number that is not running has none', () => {
     assert.equal(typeof startTimeOf(process.pid), 'string');
     assert.equal(startTimeOf(process.pid), startTimeOf(process.pid));

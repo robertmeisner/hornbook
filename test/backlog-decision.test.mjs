@@ -50,6 +50,10 @@ test('retry requires every exact decision for the latest stopped version', () =>
   assert.notEqual(result.action, 'blocked');
   assert.deepEqual(selected.map((d) => d.question), [question, second]);
   assert.equal(resumeDecision({ ...options, decisions: [decision(question), { ...decision(second), taskVersion: 'b'.repeat(64) }] }).action, 'blocked');
+  const punctuated = 'coordinator: Explain this; coordinator: is part of the same question';
+  const structured = { ...options, readDiagnostic: () => ({ blocked: true, message: `coordinator-owned work stops retries; ${punctuated}`, coordinatorItems: [punctuated] }) };
+  assert.notEqual(resumeDecision({ ...structured, decisions: [decision(punctuated)] }).action, 'blocked');
+  assert.equal(resumeDecision({ ...structured, decisions: [decision('coordinator: Explain this'), decision('coordinator: is part of the same question')] }).action, 'blocked');
 });
 
 test('run evidence keeps the interpretations pinned in its task context', () => {

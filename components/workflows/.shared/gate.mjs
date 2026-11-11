@@ -1104,7 +1104,14 @@ async function proposal(outDir, raw) {
 function saveGrill(outDir, node, raw) {
   const round = currentRound(outDir, roundCall('save-grills', raw));
   const out = JSON.parse(stdin());
-  const data = { node, round: round.n, version: round.version, findings: notGate(out.findings) };
+  const observations = out.observations ?? [];
+  if (!Array.isArray(observations) || observations.some((o) => !o || !['change', 'prerequisite'].includes(o.intent) || !['pass', 'fail', 'untestable'].includes(o.result) || ![o.criterion, o.evidence].every((x) => typeof x === 'string' && x.trim()))) die('invalid mechanical observation');
+  const findings = observations.map((o, i) => {
+    const outcome = o.result === 'untestable' ? 'untestable' : o.intent === 'change' ? (o.result === 'pass' ? 'potentially delivered' : 'expected pre-change failure') : (o.result === 'fail' ? 'contradicted prerequisite or invariant' : 'prerequisite satisfied');
+    const severity = outcome === 'contradicted prerequisite or invariant' ? 'blocker' : outcome === 'potentially delivered' ? 'should' : 'nit';
+    return { id: `${node === 'grill-structure' ? 'S' : 'R'}OBS${round.n}-${i + 1}`, severity, text: `${o.criterion}: ${outcome}; ${o.evidence}; result: ${o.result}` };
+  });
+  const data = { node, round: round.n, version: round.version, findings: [...notGate(out.findings), ...findings] };
   const saved = path.join(outDir, 'rounds', String(round.n), `${node}.json`);
   writeJson(path.join(outDir, 'round', `${node}.json`), data);
   writeJson(saved, data);

@@ -356,6 +356,18 @@ describe('a bound owner decision', () => {
     assert.ok(ticked(onLedger(p, 'DH-1')));
   });
 
+  test('accepts a unique integrated commit and retries by receipt without another decision', () => {
+    const p = fixtures.at('ACCEPTANCE');
+    const expected = expectedOf(p);
+    task(p.project, acceptArgs('DH-1', { ...expected, verify: expected.integrated }), { as: ROBERT });
+    const decision = lastOf(p.project, 'DH-1', 'owner-decision');
+    const stored = JSON.parse(fs.readFileSync(path.join(p.project, 'backlog', decision.receipt), 'utf8'));
+    assert.equal(stored.verify, expected.verify);
+    const tip = ledgerTip(p.remote);
+    task(p.project, acceptArgs('DH-1', expected), { as: ROBERT });
+    assert.equal(ledgerTip(p.remote), tip);
+  });
+
   test('accepts when the acting actor is a current owner delegate, and an identical retry writes nothing twice', () => {
     const p = leafVerify();
     task(p.project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'human:deputy', '--channel', 'chat: away'], { as: ROBERT });
@@ -395,17 +407,18 @@ describe('a bound owner decision', () => {
       integrated: next.integrated, integration: next.integration, range: next.range, reviewedHead: next.reviewedHead, checks: [{ name: 'ci', exitCode: 0 }],
     })], { as: CO });
     refusal(p, acceptArgs('DH-1', expected), /the verify to accept is .*not the expected/);
+    refusal(p, acceptArgs('DH-1', { ...expected, verify: expected.integrated }), /the verify to accept is .*not the expected/);
   });
 
   test('a concurrent ledger advance during the accept retries its write and refuses on the new verify', () => {
-    const p = leafVerify();
+    const p = fixtures.at('ACCEPTANCE');
     const expected = expectedOf(p);
     const other = second(p, 'other');
     task(other.project, ['list', '--json']);
     const next = verifyFields(p, 'DH-1');
     const file = writeJsonFile(tmp(), 'v-race.json', { ...next, checks: [{ name: 'test', exitCode: 0 }, { name: 'ci', exitCode: 0 }] });
     armRace(other, p, ['record', 'DH-1', 'verify', '--file', file, '--as', CO]);
-    const res = run(p.project, acceptArgs('DH-1', expected), { as: ROBERT });
+    const res = run(p.project, acceptArgs('DH-1', { ...expected, verify: expected.integrated }), { as: ROBERT });
     assert.equal(res.status, 1, res.stderr);
     assert.match(res.stderr, /the verify to accept is .*not the expected/);
     // The competing verify is the last one, and no decision for it was written.

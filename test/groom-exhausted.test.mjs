@@ -121,6 +121,20 @@ test('a run that used every round and kept every round\'s evidence reports the l
   const stillRunning = copyOf();
   Object.assign(node(stillRunning.nodes, CYCLE), { state: 'running' });
   assert.equal(outcomeOf(stillRunning), null);
+  // Archon 0.14 records a failed exec node with an error and no output preview; the limit is read from that error.
+  const archon14 = copyOf();
+  for (const [id, line] of [[CYCLE, `${CYCLE} reached its limit of 2 rounds without settling`], ['final-gate', 'no diagnostic output']]) {
+    const n = node(archon14.nodes, id);
+    delete n.outputPreview;
+    n.error = `Bash node '${id}' failed [exit 1]: ${line}`;
+  }
+  assert.deepEqual(outcomeOf(archon14), { limit: 2, problems: [] });
+  // A cycle that failed for another reason is still not a limit run.
+  const otherFailure = copyOf();
+  const failed = node(otherFailure.nodes, CYCLE);
+  delete failed.outputPreview;
+  failed.error = `Bash node '${CYCLE}' failed [exit 1]: something else`;
+  assert.equal(outcomeOf(otherFailure), null);
 });
 
 test('every gap between the run\'s record and its round files names the gap and refuses the proposal', () => {

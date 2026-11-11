@@ -73,6 +73,8 @@ Teammates install `hb`, clone, and run `hb sync`. It rebuilds the release that m
 
 On one machine, Archon registers one clone per remote, and a run hb starts keeps its worktree entries out of your own Git config: it reads a harness file that includes your files. A second clone needs its own `ARCHON_HOME`. A probe, scratch or test run that starts Archon sets its own `ARCHON_HOME` too, because the project it registers would otherwise show in your Archon Web UI. `hb run` never treats another job's project registration as this run's, and `hb doctor` lists the projects left behind; [Archon projects and probes](docs/guide.md#archon-projects-and-probes) has the details.
 
+For a repository that already has code, its own tests and AI settings, see [Adding it to a project that already has code](docs/guide.md#adding-it-to-a-project-that-already-has-code).
+
 ## Extend it
 
 Your own skills, rules and instructions keep working as they are, so anything in `.claude/`, `.agents/`, `AGENTS.md` or `CLAUDE.md` stays yours. To add something to the harness itself:
@@ -84,6 +86,8 @@ hb component disable read-guard
 hb component remove shunt
 hb component set ponytail source '{"type":"git","repo":"DietrichGebert/ponytail","constraint":"5.3.3"}'
 ```
+
+The optional Claude Code guard is enabled with `hb component enable shell-guard` and switched off with `hb component disable shell-guard`, as the read guard is switched off with `hb component disable read-guard`.
 
 Then build, validate and activate. A component that supplies a skill listed in `archon.workflowSkills` cannot be disabled: `hb component disable` and `hb component set <id> enabled false` refuse it, and [Your own version of a workflow skill](docs/guide.md#your-own-version-of-a-workflow-skill) shows how to keep your project's own copy. In `harness.json` you can also set `checks`, `archon` (provider, model, effort) and project policy lines:
 
@@ -105,6 +109,8 @@ Short rules that every agent and workflow step must receive go in `policy.append
 To build on a shared harness kept in git, name it in `extends` as `git:owner/repo@1.2` (or `git:<URL>@1.2`, or `git:<absolute path>@1.2` for a local repository). `@1.2` is the newest stable 1.2.x tag, as git components read a version; with no version it is the newest stable tag, or HEAD when there is none. A `//<folder>` after the version reads that folder's harness.json, as in `git:owner/repo@0.12//profiles/default`. Each pin is written under `bases` in `harness.lock.json` at its exact commit, so every machine gets the same version. A relative path, a range such as `^1.2`, and a URL with a token, password, query string or fragment are refused; sign in through git's credential helper or an SSH key. See [Making it yours](docs/guide.md#making-it-yours).
 
 Projects can opt into quick and full checks with `checkTiers`; see [check tiers](docs/guide.md#check-tiers) for the result format and failure evidence. Without it, `checks` retains its existing behavior.
+
+Host integration checks retain each execution under `.harness/integration/host-checks/<run-id>/`: a JSON record identifies the candidate, check, output location and SHA-256, and the matching `.log` contains the raw output bytes, including failures and retries.
 
 Full checks from several projects on one machine share a bounded number of slots: set `"heavyChecks": <positive integer>` in `<hb home>/.dev-harness/machine.json` (2 by default), or override it with `HB_HEAVY_CHECKS` (0 disables). The limit covers every full-tier gate check, the baseline checks and the `harness-integrate` host re-run; quick checks are not limited. A waiter names the projects and runs holding the slots, reports its wait when admitted, and after 30 minutes runs without a slot, with the wait outside the check's time limit. A slot is reclaimed only after its holder, supervisor and process tree are confirmed gone; incomplete or unverifiable locks are left in place. Each executed full check records its duration and the one-minute machine load average. Older builders do not take part, and the scope is one machine user.
 
@@ -227,6 +233,8 @@ Agents may list candidates but leave removal of others' worktrees and branches t
 
 ## Backlog
 
+Set a project default for new task roles with `hb task role-default po human:ann --as human:ann` (roles: `po`, `owner`, `coordinator`, `implementer`); remove one with `hb task role-default po --clear --as human:ann`. Explicit `hb task new` role flags override defaults; unset roles remain empty.
+
 The backlog lives on its own branch, `hb/backlog`, shared through the project's remote, and is checked out at `backlog/` (excluded from your code branches). Each task is one Markdown file in the Backlog.md format, so you can also view it on a Backlog.md board. Every change is one pushed commit, so several agents can work at once without overwriting each other.
 
 To view the backlog in a browser, serve Backlog.md 1.55.3 from a disposable copy of the ledger's `tasks/` and `config.yml`; the `hb-delivery` skill's board reference has the Linux and Windows Git Bash steps: `git fetch` and `git archive origin/hb/backlog tasks config.yml` into a temporary folder, then `npx -y -p backlog.md@1.55.3 backlog browser --port 6420 --no-open` and open <http://127.0.0.1:6420>. Nothing is installed in the project or globally. The board is for viewing, search (`backlog search --plain`) and export (`backlog board export`); it shows a snapshot, so replace the copy to refresh it, read a task's stage with `hb task status`, and read Scope, Excluded, Open Questions and the roles with `hb task show`. Task edits always go through `hb task save`; the board never writes the ledger. Stop the server with Ctrl+C.
@@ -256,6 +264,8 @@ hb task backfill-acceptance --as claude:me
 Create several tasks in one ledger commit with `hb task new --batch tasks.json --as claude:me --json`. The file is a nonempty JSON array of objects with a nonblank string `title` and optional string `description`; the returned `ids` array follows input order. Other creation flags cannot be combined with `--batch`. Invalid input writes nothing. Ledger writes retry confirmed contention a bounded number of times; integration retries a confirmed ledger-only atomic push race after rechecking its gates and target, while other failures are reported.
 
 `hb task new` writes the full form: every section from Description to Implementation Notes, each with a one-line hint under its heading and the marker lines to type the text between. The hint lines are not read. `--description "<text>"` fills the Description section instead. Trailing spaces and blank lines at its ends are dropped, as in every section. `hb task save` names each section whose heading lacks a marker line, or has only one of its two, and prints no such note for a complete file. The meaning of each field is in [docs/guide.md](docs/guide.md#the-fields-of-a-task).
+
+For bound acceptance, `--expect-verify` takes the current verify receipt path or its full integrated commit. If the commit identifies multiple valid receipts, use the receipt path after reviewing the current evidence.
 
 For a claimed task whose claimant is also its coordinator or PO, `hb deliver APP-1 --as codex:worker-1` runs the existing task workflow and waits for host integration. It stops on a pause, open findings, an unfinished journal it cannot identify or missing authority. Running it again after such a stop resumes the one identified source run or integration from its journals and run records instead of launching a duplicate, and an ambiguous identity is reported with the exact `hb run --check` or `hb run --recover-launch` action. A successful return is `acceptance-required`, with a packet naming the task and version, release, reviewed and integrated heads, verify receipt and checks, reviews, open findings, criteria, owner and any current delegation: the owner or an existing authorized delegate assesses the integrated result and records their own bound decision with `--expect-version`, `--expect-verify` and `--expect-integrated`, which refuses without writing if the task, verify, head or current authority moved. The driver does not adjudicate findings, handle multiple actors, or accept on their behalf. The claimant must also satisfy implementer and integration authority. The candidate is remote: verify its exact revision, then before local operator or release work fetch and fast-forward only a clean checkout on the correct branch whose HEAD is an ancestor; preserve dirty or diverged work. Run operator checks against that revision. A different claimant uses the fallback route for a blocked workflow, using hb and the installed workflows; never relaunch an unchanged coordinator-blocked task.
 
@@ -308,6 +318,8 @@ A run check can record receipts, deliver a passing claimed task branch, file sug
 The ledger's integration default is `main` when absent; set it with `hb task set integration '"hb/task/DH-2"' --as human:<name>`. New tasks and standalone improvement ideas use it for baseline and integration. Run filings can copy both fields independently from `--source-task`; run IDs are evidence only. Claim, next, brief and doctor warn about differences without blocking an approved alternative. The approved task target remains binding: if wrong, the PO or delegate uses `hb task scope-change <id> --reason <reason> --regrill`, changes and saves the task, then runs grooming and obtains READY approval again. Notes cannot authorize a target change, and existing tasks are not migrated.
 
 ## Run workflows
+
+Set `"taskRunLimit": { "limit": 3, "mode": "warn" }` in `harness.json` and rebuild and activate the release to check concurrent project `harness-task` runs at launch. Use `"refuse"` to stop at the limit or when the inventory is unavailable; `"warn"` proceeds with a diagnostic. With no setting the default is nonblocking. This is a snapshot, so simultaneous launches can both pass; policy text and `parallel.max` do not enforce this run limit.
 
 `hb run`, `hb deliver`, `hb run --check` and `hb run --wait` use the verified host recorded for the workflow release. Development source may advance independently. The host is retained under `$HB_HOME/.dev-harness/hosts` (or `~/.dev-harness/hosts`); keep it while any run may need it. For local bootstrap and recovery, use `hb host import --path <local-builder-source>`; for an older run use `hb host import --check <run-id> --path <local-builder-repository>`. See [host snapshots and recovery](docs/guide.md#host-snapshots-and-recovery).
 

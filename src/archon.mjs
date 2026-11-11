@@ -774,7 +774,7 @@ const taskContentDigest = (show) => createHash('sha256').update(JSON.stringify(t
 // integration branch for a task run, which the run's gate checks against, and warnings to print before the run starts.
 // Every harness-task run with a task refreshes its integration branch; a worktree run also checks the task branch.
 function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch } = {}) {
-  if (task && workflow !== ADJUDICATE && !/^[a-z]+:\S+$/.test(actor ?? '')) {
+  if (task && workflow !== ADJUDICATE && workflow !== RECHECK && !/^[a-z]+:\S+$/.test(actor ?? '')) {
     throw refused('name who runs this with --as <host>:<name> (or set HB_ACTOR); a --task run records its receipts as that actor', 'actor-missing');
   }
   // recordRun delivers the task a run's message names, so only a --task run may carry that prefix.
@@ -837,7 +837,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     if (missing.length) throw refused(`${task} has no ${missing.join(' or ')}; a groom proposal must keep them. Set po, owner, coordinator and implementer in the task's front matter under backlog/tasks/, run hb task save ${task} --as <you>, then run again`, 'roles-missing');
     message = `${task}\nRun input: ${Buffer.from(JSON.stringify([originalMessage].filter(Boolean))).toString('base64')}`;
   }
-  else if (task && workflow !== ADJUDICATE) message = `${task} ${message ?? ''}`.trim();
+  else if (task && workflow !== ADJUDICATE && workflow !== RECHECK) message = `${task} ${message ?? ''}`.trim();
   // The message is one command-line argument; Windows caps a command line near 32K characters.
   const length = (message ?? '').length;
   if (length > 24000) throw refused(`the run message is ${length} characters, over the 24000-character command-line limit; keep the task within its size budget (maxRunChars in the ledger's hb.json, 20000 by default) by tightening or splitting it`, 'message-too-long');
@@ -995,8 +995,43 @@ export function runChildEnv(env, origin, integration) {
 // launches in one millisecond from different processes still differ.
 export const branchName = (workflow, now = Date.now(), pid = process.pid) => `hb/${workflow}-${now}${pid}`;
 
-export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, queryTimeout = 60000 } = {}) {
-  if (subject !== undefined && workflow !== ADJUDICATE) throw new Error(`--subject is only for ${ADJUDICATE}`);
+export function taskRunLimitCheck(config, list) {
+  if (config === undefined) return null;
+  if (!config || typeof config !== 'object' || Array.isArray(config) || !Number.isSafeInteger(config.limit) || config.limit <= 0 || !['warn', 'refuse'].includes(config.mode) || Object.keys(config).some((k) => !['limit', 'mode'].includes(k)))
+    throw new Error('harness.json: taskRunLimit requires a positive integer limit and mode warn or refuse');
+  let count;
+  try {
+    for (let limit = 1000; limit <= 100000; limit *= 10) {
+      const res = list(limit);
+      if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length) throw new Error('incomplete inventory');
+      if (res.runs.length === res.total) {
+        if (res.runs.some((r) => typeof r?.workflow_name !== 'string' || ![...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'].includes(r.status))) throw new Error('invalid inventory');
+        count = res.runs.filter((r) => r.workflow_name === 'harness-task' && ACTIVE.includes(r.status)).length;
+        break;
+      }
+      if (res.runs.length < limit) break;
+    }
+  } catch { /* unavailable inventory */ }
+  const diagnostic = count === undefined ? `task-run limit ${config.limit}: active count unknown (incomplete or unavailable Archon project inventory)` : count >= config.limit ? `task-run limit ${config.limit} reached: active count ${count}` : null;
+  if (diagnostic && config.mode === 'refuse') throw new Error(`hb: ${diagnostic}; nothing launched`);
+  return diagnostic && `hb: warning: ${diagnostic}`;
+}
+
+export function prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, queryTimeout = 60000 } = {}) {
+  if (subject !== undefined && workflow !== ADJUDICATE && workflow !== RECHECK) throw new Error(`--subject is only for ${ADJUDICATE} or ${RECHECK}`);
+  if (head !== undefined && workflow !== RECHECK) throw new Error(`--head is only for ${RECHECK}`);
+  if (workflow === RECHECK) {
+    if (!task) throw new Error(`${RECHECK} needs --task`);
+    if (!['task', 'code'].includes(subject ?? '')) throw new Error(`${RECHECK} needs --subject task or code`);
+    if (subject === 'task' && head !== undefined) throw new Error('--head is only for --subject code');
+    // Capture the task version or the task branch head at launch: fetch both before the selection reads them.
+    const fetched = git(project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
+    if (!fetched.ok) throw new Error(`cannot fetch the ledger and task branches before the recheck: ${fetched.stderr.trim() || `git exited ${fetched.status}`}`);
+    const sel = taskScript(project, ['recheck-target', task, '--subject', subject, ...(head !== undefined ? ['--head', head] : []), '--no-fetch', '--json']);
+    if (sel.condition === 'PAUSED') throw new Error(`${task} is paused; nothing to recheck`);
+    if (!sel.work) return { noWork: { status: 'no-work', verdict: 'no-work', problems: [], recorded: null, message: `${task} has no selected ${sel.subject} finding and no uncovered ${sel.subject} target; nothing to recheck (${sel.reason})` } };
+    message = `${task} ${sel.subject} ${sel.target}`;
+  }
   if (workflow === ADJUDICATE) {
     if (!task) throw new Error(`${ADJUDICATE} needs --task`);
     const sel = taskScript(project, ['findings', task, ...(subject !== undefined ? ['--subject', subject] : []), '--json']);
@@ -1026,6 +1061,11 @@ export function prepareRun(project, workflow, message, { branch, noWorktree, tas
   const bin = archonBin(project);
   for (const s of staleRuns(project, { timeout: queryTimeout, env: plain })) {
     console.error(`hb: run ${s.id} (${s.workflow}) is marked running but its owner, process ${s.pid} on this machine, has gone; release it with: "${bin}" workflow abandon ${s.id}`);
+  }
+  if (workflow === 'harness-task') {
+    const file = path.join(releasePath(project, activeRelease(project).id), 'task-run-limit.json');
+    const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => archonJson(project, ['workflow', 'runs', '--limit', String(limit)]));
+    if (warning) console.error(warning);
   }
   const listing = archonJson(project, ['workflow', 'runs', '--limit', '1000']);
   const before = new Set(listing.runs.map((r) => r.id));
@@ -1075,8 +1115,8 @@ export function settleFailedLaunch(project, launch, workflow, error) {
   } catch { /* preserve the original error */ }
 }
 
-export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, signals = process, queryTimeout = 60000, pollMs = 15000, lock } = {}) {
-  const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, queryTimeout });
+export async function runWorkflow(project, workflow, message, { branch, noWorktree, task, actor, subject, head, signals = process, queryTimeout = 60000, pollMs = 15000, lock } = {}) {
+  const prep = prepareRun(project, workflow, message, { branch, noWorktree, task, actor, subject, head, queryTimeout });
   if (prep.noWork) return prep.noWork;
   const { bin, plain, env, gitConfig, limits, dayBefore, where, before, ledgerBefore, launch } = prep;
   message = prep.message;
@@ -1431,9 +1471,10 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
   // Suggestions share the record lock so concurrent checks cannot file or note the same item twice.
   return withRecordLock(project, runId, () => {
     const record = verifyRun(project, runId, workflow, { actor });
-    if (workflow === ADJUDICATE) {
+    if (workflow === ADJUDICATE || workflow === RECHECK) {
       if (digest === undefined) return { result: { ...record, recorded: null, proposal: inspectProposal(record) }, record, retro: false };
-      const recorded = confirmAdjudication(project, record, archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS), actor, digest);
+      const detail = archonJson(project, ['workflow', 'get', runId], STATUS_READ_MS);
+      const recorded = workflow === ADJUDICATE ? confirmAdjudication(project, record, detail, actor, digest) : confirmRecheck(project, record, detail, actor, digest);
       return { result: { ...record, recorded }, record, retro: true, stepsError: stepRows(project, record),
         suggestions: finalRun(record) ? fileSuggestions(project, record, { runTask: filer(project, filingExec) }) : null };
     }
@@ -1481,9 +1522,9 @@ export async function checkRun(project, runId, actor, { digest, reconcile, close
     if (reconcile && detail.workflow_name !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
     if (close && detail.workflow_name !== INTEGRATE) throw new Error(`--close applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
     if (close && reconcile) throw new Error('--close and --reconcile are different recoveries; give one');
-    if (digest !== undefined && detail.workflow_name !== ADJUDICATE) {
-      if (detail.workflow_name === INTEGRATE) throw new Refusal('digest-refused', `--digest confirms only ${ADJUDICATE} runs; ${runId} is ${INTEGRATE}; nothing finished`);
-      throw new Error(`--digest confirms only ${ADJUDICATE} runs; ${runId} is ${detail.workflow_name}`);
+    if (digest !== undefined && detail.workflow_name !== ADJUDICATE && detail.workflow_name !== RECHECK) {
+      if (detail.workflow_name === INTEGRATE) throw new Refusal('digest-refused', `--digest confirms only ${ADJUDICATE} or ${RECHECK} runs; ${runId} is ${INTEGRATE}; nothing finished`);
+      throw new Error(`--digest confirms only ${ADJUDICATE} or ${RECHECK} runs; ${runId} is ${detail.workflow_name}`);
     }
     if (close) return { result: await closeIntegrate(project, runId, actor) };
     if (ACTIVE.includes(detail.status)) return { result: { run: runId, status: detail.status, workflow: detail.workflow_name, verdict: 'running', problems: [], recorded: null } };
@@ -1793,6 +1834,7 @@ export async function waitRun(project, runId, actor, { signals = process, readMs
 }
 
 const ADJUDICATE = 'harness-adjudicate';
+const RECHECK = 'harness-recheck';
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 
 // The exact bytes the coordinator reads; their digest is what a confirmation must name.
@@ -1828,6 +1870,23 @@ function confirmAdjudication(project, record, detail, actor, digest) {
   git(project, 'fetch', '-q', 'origin');
   const out = taskScript(project, ['adjudicate', m[1], '--run', record.run, '--subject', m[2], '--proposal', file, '--digest', digest, '--artifacts', record.artifacts, '--as', actor, '--json']);
   return { task: m[1], subject: m[2], receipt: out.receipt, unchanged: out.unchanged };
+}
+
+// A recheck records the reviewer node as its actor and the coordinator who confirmed the digest as confirmedBy.
+// The task, subject and captured target come from Archon's record of the run message, not from a file inside it.
+function confirmRecheck(project, record, detail, actor, digest) {
+  if (!actor) throw new Error('name the coordinator with --as');
+  if (record.status !== 'completed' || record.verdict !== 'passed') throw new Error(`run ${record.run} is ${record.status}, verdict ${record.verdict}${record.problems.length ? ` (${record.problems.join('; ')})` : ''}; only a completed passing run can be confirmed; nothing recorded`);
+  if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('--digest must be the 64-character lowercase sha256 shown by inspection; nothing recorded');
+  const m = String(detail.user_message ?? '').trim().match(/^(\S+) (task|code) (\S+)$/);
+  if (!m) throw new Error(`run ${record.run} has no "<task> <subject> <target>" message; nothing recorded`);
+  const file = record.artifacts && path.join(record.artifacts, 'proposal.json');
+  if (!file || !exists(file) || sha256(fs.readFileSync(file)) !== digest) throw new Error(`the proposal of run ${record.run} no longer has sha256 ${digest}; inspect it again; nothing recorded`);
+  git(project, 'fetch', '-q', 'origin', '+refs/heads/hb/*:refs/remotes/origin/hb/*');
+  const node = 'review';
+  const reviewer = nodeActor(record, node);
+  const out = taskScript(project, ['confirm-recheck', m[1], '--run', record.run, '--subject', m[2], '--target', m[3], '--proposal', file, '--digest', digest, '--artifacts', record.artifacts, '--as', actor, '--node', node, '--node-host', reviewer.host, '--node-model', reviewer.model, '--json']);
+  return { task: m[1], subject: m[2], target: m[3], receipt: out.receipt, unchanged: out.unchanged };
 }
 
 // Unrolled rounds name their nodes <node>-r<n>; each node instance is its own session.

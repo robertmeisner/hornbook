@@ -1,6 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
+import { doctor } from '../src/doctor.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { clone, commitOnTaskBranch, fixtures, gate, git, link, makeProject, refine, run, task, tmp, viaProgram, writeJsonFile } from './backlog-helpers.mjs';
@@ -88,6 +89,33 @@ describe('backlog flow', () => {
     assert.ok(task(project, ['verify', '--json'], { anyExit: true }).problems.some((p) => /force-pushed/.test(p)));
   });
 
+
+  test('verify recognises only integration fence shapes and doctor accepts existing fences', () => {
+    const { project } = fixtures.tasks(1);
+    const base = git(project, 'rev-parse', 'origin/hb/backlog');
+    const tree = git(project, 'rev-parse', `${base}^{tree}`);
+    const fence = task(project, ['integration-fence', '--base', base, '--attempt', '0123456789abcdef', '--json']).fence;
+    git(project, 'push', '-q', 'origin', `${fence}:refs/heads/hb/backlog`);
+    assert.equal(task(project, ['verify', '--json']).ok, true);
+    assert.equal(doctor(project).backlog.verify.ok, true);
+    const env = { ...process.env, GIT_AUTHOR_NAME: 'Hornbook', GIT_AUTHOR_EMAIL: 'hornbook@localhost', GIT_COMMITTER_NAME: 'Hornbook', GIT_COMMITTER_EMAIL: 'hornbook@localhost' };
+    const make = (args, extra = {}) => execFileSync('git', ['commit-tree', ...args], { cwd: project, encoding: 'utf8', env: { ...env, ...extra }, windowsHide: true }).trim();
+    const subject = 'Integration fence 0123456789abcdef';
+    const otherTree = git(project, 'rev-parse', 'HEAD^{tree}');
+    const cases = [
+      make([tree, '-p', fence, '-m', subject + 'x']),
+      make([tree, '-p', fence, '-m', subject], { GIT_AUTHOR_NAME: 'Other' }),
+      make([tree, '-p', fence, '-m', subject], { GIT_COMMITTER_EMAIL: 'other@localhost' }),
+      make([tree, '-p', fence, '-p', base, '-m', subject]),
+      make([otherTree, '-p', fence, '-m', subject]),
+      make([tree, '-p', fence, '-m', subject + '\ncontinued']),
+    ];
+    for (const sha of cases) {
+      const result = task(project, ['verify', '--ref', sha, '--json'], { anyExit: true });
+      assert.ok(result.problems.some((p) => p.includes(sha.slice(0, 12)) && /not written by the task script/.test(p)), sha);
+    }
+    assert.ok(task(project, ['verify', '--ref', cases[3], '--json'], { anyExit: true }).problems.includes('ledger has merge commits'));
+  });
 
   test('grooming is deterministic for one ledger commit and --now, and loads project rules', () => {
     const { project } = fixtures.tasks(2);

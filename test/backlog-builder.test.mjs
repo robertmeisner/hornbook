@@ -53,6 +53,7 @@ test('the backlog component installs as owned .harness/bin and rules, and record
   const b = builder({ 'my-rules': { kind: 'backlog-rules', source: { type: 'local', path: rulesDir } } });
   const built = await buildRelease(b, { outDir: path.join(b, 'out') });
   const release = JSON.parse(fs.readFileSync(path.join(built.dir, 'release.json'), 'utf8'));
+  assert.ok(JSON.parse(fs.readFileSync(path.join(built.dir, 'model-guidance.json'), 'utf8')).entries.length);
   assert.match(release.backlog.scriptHash, /^[0-9a-f]{64}$/);
   assert.deepEqual(release.backlog.rules, ['my-rules']);
   const p = gitProject();

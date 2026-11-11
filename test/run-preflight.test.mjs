@@ -8,7 +8,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkTaskBranch, preflightRun, prepareRun, releaseSourceWarnings, runChildEnv, runWorkflow } from '../src/archon.mjs';
+import { checkTaskBranch, taskRunLimitCheck, preflightRun, prepareRun, releaseSourceWarnings, runChildEnv, runWorkflow } from '../src/archon.mjs';
 import { snapshot } from './backlog-helpers.mjs';
 
 // An id no real task uses, because the merge route's temporary folder is named after it. The pid and the random part
@@ -592,4 +592,30 @@ test('matching PO interpretations admit a message-free rerun and are pinned to i
   const invalidated = preflightRun(fx.project, 'harness-task', '', { task: ID, actor: ACTOR });
   const invalidatedContext = JSON.parse(fs.readFileSync(JSON.parse(invalidated.message.match(/Task context: source (".*?") \(SHA-256/)[1]), 'utf8'));
   assert.equal(invalidatedContext.interpretations, undefined);
+});
+
+test('task run limit counts a complete project inventory and handles unknown counts', () => {
+  const runs = ['pending', 'queued', 'running', 'completed'].map((status) => ({ workflow_name: 'harness-task', status }));
+  runs.push({ workflow_name: 'other', status: 'running' });
+  const list = () => ({ runs, total: runs.length });
+  assert.match(taskRunLimitCheck({ limit: 3, mode: 'warn' }, list), /limit 3.*count 3/);
+  assert.throws(() => taskRunLimitCheck({ limit: 3, mode: 'refuse' }, list), /limit 3.*count 3/);
+  assert.equal(taskRunLimitCheck({ limit: 4, mode: 'refuse' }, list), null);
+  for (const bad of [() => ({ runs: [], total: 1 }), () => ({ runs: [], total: 0, scopeFallback: true }), () => { throw Error('offline'); }]) {
+    assert.match(taskRunLimitCheck({ limit: 1, mode: 'warn' }, bad), /count unknown/);
+    assert.throws(() => taskRunLimitCheck({ limit: 1, mode: 'refuse' }, bad), /count unknown/);
+  }
+  assert.throws(() => taskRunLimitCheck({ limit: 0, mode: 'warn' }, list), /positive integer/);
+  assert.equal(taskRunLimitCheck(undefined, () => assert.fail()), null);
+});
+
+
+test('both launch routes refuse an invalid task run limit before starting Archon', async () => {
+  const { project } = setup({ cut: 'b' });
+  fs.writeFileSync(path.join(project, '.harness/releases/rel-B/task-run-limit.json'), JSON.stringify({ limit: 0, mode: 'warn' }));
+  const capture = captureErrors();
+  try {
+    assert.throws(() => prepareRun(project, 'harness-task', '', { noWorktree: true }), /positive integer/);
+    await assert.rejects(runWorkflow(project, 'harness-task', '', { noWorktree: true }), /positive integer/);
+  } finally { capture.restore(); }
 });

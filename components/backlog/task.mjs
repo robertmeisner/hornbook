@@ -8,12 +8,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
+import { CHECKLIST, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, sha256, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, gitPath, isLockRace, lockRetry, readLedger, refs, setGitEnv, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, lastFetch, openCache } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, leaseOf, loadRules, parallelSettings, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, refuse, withId } from './lib/groom.mjs';
 import { STAGE, activeClaim, asker, buildModel, countedReceipts, delegated, deriveTask, guardInput, makeActor, snapshotFile, stageGuard, validateReceipt, versionContinues, versionSnapshot } from './lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject } from './lib/adjudicate.mjs';
+import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, callJev, codeFilesAt, improvementAnswers, improvementRequest, judgeCause, oneLine, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
@@ -55,12 +56,25 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
     const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush'].includes(key)) { opts[key] = true; continue; }
+    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear'].includes(key)) { opts[key] = true; continue; }
     const value = argv[++i];
     if (value === undefined) throw new Error(`${a} needs a value`);
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
   }
   return opts;
+}
+
+const ROLE_DEFAULTS = ['po', 'owner', 'coordinator', 'implementer'];
+function roleDefaults(files) {
+  const text = files.get('config.yml') ?? '';
+  const match = text.match(/^role_defaults:\s*\n((?:[ \t]+[^\n]*\n?)*)/m);
+  if (!match) {
+    if (/^role_defaults:/m.test(text)) throw new Error('invalid role_defaults');
+    return {};
+  }
+  const defaults = parseYaml(match[1].split('\n').filter(Boolean).map((line) => line.replace(/^  /, '')).join('\n'));
+  if (Object.entries(defaults).some(([key, value]) => !ROLE_DEFAULTS.includes(key) || typeof value !== 'string' || !value.trim() || /[\r\n]/.test(value))) throw new Error('invalid role_defaults');
+  return defaults;
 }
 
 // --- model access ---
@@ -232,6 +246,19 @@ function attestCoverage(model, id, fields, actor, earlier = [], type) {
     return { receipt: source.file, finding: c.finding, result: c.result, sourceHead: source.head, head, ...(branch && { branch: true }) };
   });
   return { ...fields, coverage: coverage.filter(Boolean) };
+}
+
+// Explicit repair evidence for a code recheck: each selected finding's result at the captured head, when its source
+// head is a proven ancestor, so a resolved result closes the finding and an unresolved one reopens it (DH-194).
+function recheckCoverage(project, findings, selected, head) {
+  const full = (h) => typeof h === 'string' && /^[0-9a-f]{40,64}$/.test(h) && git(project, ['rev-parse', '--verify', `${h}^{commit}`], { allowFail: true }).out === h;
+  const byKey = new Map(findings.map((f) => [`${f.receipt}#${f.finding}`, f]));
+  return (selected ?? []).flatMap((s) => {
+    const source = byKey.get(`${s?.receipt}#${s?.finding}`);
+    if (!source?.head || !full(source.head) || source.head === head) return [];
+    if (!git(project, ['merge-base', '--is-ancestor', source.head, head], { allowFail: true }).ok) return [];
+    return [{ receipt: source.receipt, finding: source.finding, result: s.unresolved ? 'unresolved' : 'resolved' }];
+  });
 }
 
 // Workflow runs read only; a script that differs from the active release must not write receipts.
@@ -905,13 +932,28 @@ const commands = {
     print(opts, { ledger: tip(call.project), checkout }, `ledger ${tip(call.project)?.slice(0, 12)}; checkout ${checkout}`);
   },
 
+  'role-default'(opts) {
+    const actor = makeActor(opts, call.env);
+    if (actor.kind !== 'human' || !/^human:\S+$/.test(actor.id)) throw new Error('only a human may change role defaults');
+    if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'as', 'clear', 'json'].includes(key)) || opts.stage.length || opts.claim.length || opts.image.length || !ROLE_DEFAULTS.includes(opts._[0]) || (opts.clear ? opts._.length !== 1 : opts._.length !== 2 || !opts._[1].trim() || /[\r\n]/.test(opts._[1]))) throw new Error('usage: role-default <role> <value> | <role> --clear --as human:<name>');
+    const res = write(opts, actor, (model, files) => {
+      const defaults = roleDefaults(files);
+      if (opts.clear) delete defaults[opts._[0]]; else defaults[opts._[0]] = opts._[1];
+      let config = (files.get('config.yml') ?? '').replace(/^role_defaults:\s*\n(?:[ \t]+[^\n]*\n?)*/m, '');
+      if (Object.keys(defaults).length) config = config.replace(/\n?$/, '\n') + 'role_defaults:\n' + stringifyYaml(defaults).split('\n').map((line) => `  ${line}`).join('\n') + '\n';
+      return { message: `Role default ${opts._[0]}`, changes: [['config.yml', config]] };
+    });
+    print(opts, { ledger: res.commit }, `updated role default ${opts._[0]}`);
+  },
+
   new(opts) {
     if (opts.batch !== undefined) {
       if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'batch', 'as', 'json'].includes(key) || (['stage', 'claim', 'image'].includes(key) && opts[key].length)) || opts._.length || typeof opts.batch !== 'string') throw new Error('usage: new --batch FILE --as ACTOR --json');
       const entries = JSON.parse(fs.readFileSync(path.resolve(call.cwd, opts.batch), 'utf8'));
       if (!Array.isArray(entries) || !entries.length || entries.some((entry) => !entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some((key) => !['title', 'description'].includes(key)) || typeof entry.title !== 'string' || !entry.title.trim() || (entry.description !== undefined && typeof entry.description !== 'string'))) throw new Error('batch must be a nonempty array of titles and optional descriptions');
       const actor = makeActor(opts, call.env);
-      const res = write(opts, actor, (model) => {
+      const res = write(opts, actor, (model, files) => {
+        const defaults = roleDefaults(files);
         const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
         const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
         const first = Math.max(0, ...ids) + 1;
@@ -919,7 +961,7 @@ const commands = {
         const prefix = model.config.task_prefix ?? 'TASK';
         const result = entries.map((_, i) => `${prefix}-${first + i}`);
         const changes = entries.map((entry, i) => {
-          const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [], ordinal: ordinal + i, po: '', owner: '', coordinator: '', implementer: '', ...creationBranches(model), environment: '', paths: [], permissions: '' };
+          const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [], ordinal: ordinal + i, po: defaults.po ?? '', owner: defaults.owner ?? '', coordinator: defaults.coordinator ?? '', implementer: defaults.implementer ?? '', ...creationBranches(model), environment: '', paths: [], permissions: '' };
           return [`tasks/${taskFileName(meta.id, meta.title)}`, renderSkeleton(meta, entry.description)];
         });
         return { message: `New ${result.join(', ')}`, result, changes };
@@ -935,14 +977,15 @@ const commands = {
     }
     const description = opts.description === undefined ? undefined : String(opts.description);
     const actor = makeActor(opts, call.env);
-    const res = write(opts, actor, (model) => {
+    const res = write(opts, actor, (model, files) => {
+      const defaults = roleDefaults(files);
       const prefix = model.config.task_prefix ?? 'TASK';
       const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
       const n = Math.max(0, ...ids) + 1;
       const id = `${prefix}-${n}`;
       const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
       const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [],
-        ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: opts.po ?? '', owner: opts.owner ?? '', coordinator: opts.coordinator ?? '', implementer: opts.implementer ?? '', ...creationBranches(model, opts.sourceTask), environment: '', paths: [], permissions: '' };
+        ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: opts.po ?? defaults.po ?? '', owner: opts.owner ?? defaults.owner ?? '', coordinator: opts.coordinator ?? defaults.coordinator ?? '', implementer: opts.implementer ?? defaults.implementer ?? '', ...creationBranches(model, opts.sourceTask), environment: '', paths: [], permissions: '' };
       if (opts.priority !== undefined) meta.priority = opts.priority;
       return { message: `New ${id}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
     });
@@ -1421,6 +1464,85 @@ const commands = {
     print(opts, { id, ledger: res.commit }, `Interpretation recorded for ${id}.`);
   },
 
+  // The selected findings and coverage a harness-recheck run captures (read only).
+  'recheck-target'(opts) {
+    const id = opts._[0];
+    const subject = opts.subject;
+    if (!id) throw new Error('usage: recheck-target <id> --subject task|code [--head SHA] [--expect-version V] [--json]');
+    if (!['task', 'code'].includes(subject)) throw new Error('--subject must be task or code');
+    if (opts.head !== undefined && subject !== 'code') throw new Error('--head is only for --subject code');
+    const model = load(opts);
+    const t = task(model, id);
+    const wanted = recheckTarget(model, t, subject, { head: opts.head, expectVersion: opts.expectVersion, repo: call.project });
+    print(opts, wanted, (x) => [
+      `${x.id} ${x.subject}${x.condition ? ` (${x.condition})` : ''}`,
+      `target ${x.target}`,
+      x.findings.length ? `${x.findings.length} selected finding(s):` : 'no selected findings',
+      ...x.findings.map((f) => `${f.severity.padEnd(8)} ${f.receipt}#${f.finding} ${f.text}`),
+      `${x.uncovered ? 'needs a recheck' : 'covered'}: ${x.reason}`,
+      x.work ? 'work: yes' : 'work: no',
+    ].join('\n'));
+  },
+
+  // Records the coordinator's confirmation of a harness-recheck proposal. Every check runs again on each write attempt.
+  'confirm-recheck'(opts) {
+    const id = opts._[0];
+    const actor = makeActor(opts, call.env);
+    const { run, subject, digest } = opts;
+    const target = opts.target;
+    if (!id || !run || !target || !opts.proposal || !opts.artifacts) {
+      throw new Error('usage: confirm-recheck <id> --run R --subject task|code --target V|SHA --proposal FILE --digest SHA256 --artifacts DIR --as A [--node N --node-host H --node-model M]');
+    }
+    if (!['task', 'code'].includes(subject)) throw new Error('--subject must be task or code');
+    if (!DIGEST.test(digest ?? '')) throw new Error('--digest must be the 64-character lowercase sha256 shown when the proposal was inspected');
+    const bytes = fs.readFileSync(opts.proposal);
+    let loaded;
+    try { loaded = JSON.parse(fs.readFileSync(path.join(opts.artifacts, 'selection.json'), 'utf8')); } catch (e) { throw new Error(`cannot read the run's selection.json: ${e.message}`); }
+    const captured = subject === 'task' ? loaded.taskVersion : loaded.head;
+    if (loaded.id !== id || loaded.subject !== subject || captured !== target) {
+      throw new Error(`the run captured ${loaded.id ?? 'nothing'} ${loaded.subject ?? ''} ${String(captured ?? 'nothing').slice(0, 12)}, not ${id} ${subject} ${target.slice(0, 12)}; nothing recorded`);
+    }
+    if (!Array.isArray(loaded.findings)) throw new Error("the run's selection.json has no findings list; nothing recorded");
+    const boundTo = { run, task: id, subject, ...(subject === 'task' ? { taskVersion: target } : { head: target }), selection: loaded.findings };
+    const first = checkRecheckProposal(bytes, boundTo);
+    if (first.digest !== digest) throw new Error(`the proposal's sha256 is ${first.digest}, not the inspected ${digest}; inspect it again`);
+    if (!first.proposal) throw new Error(first.problems.join('; '));
+    // The reviewer is the workflow node that wrote the proposal; the coordinator is only who confirmed it.
+    const node = opts.node ?? 'review';
+    const reviewer = { kind: 'workflow-node', id: `archon:${run}:${node}`, host: opts.nodeHost ?? 'unknown', model: opts.nodeModel ?? 'unknown', session: `${run}:${node}` };
+    let existing = null;
+    const res = write(opts, actor, (model) => {
+      const t = task(model, id);
+      const globals = model.receipts.get('*') ?? [];
+      const { valid } = countedReceipts(model, id);
+      const prior = valid.find((r) => r.type === 'recheck' && r.run === run);
+      const coverage = subject === 'code' ? recheckCoverage(call.project, loaded.findings, first.proposal.selected, target) : [];
+      const fields = { subject, ...(subject === 'task' ? { taskVersion: target } : { head: target }), findings: receiptFindings(first.proposal), ...(coverage.length ? { coverage } : {}), run, proposalDigest: digest, confirmedBy: actor.id, sources: recheckSources(first.proposal) };
+      if (prior) {
+        const same = prior.actor.id === reviewer.id && ['subject', 'proposalDigest', 'confirmedBy'].every((k) => prior[k] === fields[k])
+          && prior.taskVersion === fields.taskVersion && prior.head === fields.head
+          && JSON.stringify(prior.sources ?? []) === JSON.stringify(fields.sources);
+        if (!same) throw new Error(`run ${run} was already confirmed in ${prior.file} with a different subject, target, digest, reviewer or coordinator`);
+        existing = prior.file;
+        return null;
+      }
+      const d = model.derived(id);
+      if (d.condition === 'PAUSED') throw new Error(`${id} is paused; nothing recorded`);
+      if (actor.id !== t.meta.coordinator && !delegated([...globals, ...valid], 'coordinator', actor, t)) throw new Error(`${actor.id} is not the coordinator (${t.meta.coordinator}) or a delegate`);
+      // A code commit does not change; resolving it again refuses only a commit that is gone.
+      if (subject === 'code') resolveCommit(call.project, target);
+      const current = recheckTarget(model, t, subject, { head: subject === 'code' ? target : undefined, expectVersion: subject === 'task' ? target : undefined, repo: call.project });
+      const stale = freshnessProblems(loaded, current);
+      if (stale.length) throw new Error(`stale recheck, nothing recorded: ${stale.join('; ')}; run harness-recheck again and confirm the new proposal`);
+      const { problems } = checkRecheckProposal(bytes, { ...boundTo, selection: current.findings });
+      if (problems.length) throw new Error(`stale or invalid proposal, nothing recorded: ${problems.join('; ')}`);
+      const receipt = newReceipt('recheck', id, attestCoverage(model, id, fields, reviewer, [], 'recheck'), reviewer, 'reviewer');
+      return { message: `Recheck ${id} (${subject}) from run ${run.slice(0, 8)}`, changes: [receipt], result: receipt[0] };
+    });
+    const receipt = existing ?? res.result;
+    print(opts, { id, run, receipt, ledger: res.commit, unchanged: !!res.unchanged }, existing ? `run ${run} was already recorded in ${existing}` : `recorded ${receipt}`);
+  },
+
   ready(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
@@ -1684,13 +1806,14 @@ const commands = {
       if (bound) {
         if (model.derived(id).condition === 'PAUSED') throw new Error(`${id} is paused; an owner decision counts only after the task is resumed`);
         if (t.version !== expected.version) throw new Error(`${id} is at version ${t.version}, not the expected ${expected.version}; read the current task and decide again`);
-        if (verify.file !== expected.verify) throw new Error(`the verify to accept is ${verify.file}, not the expected ${expected.verify}; read the current evidence and decide again`);
+        const matches = /^[0-9a-f]{40}$/.test(expected.verify) ? valid.filter((r) => r.type === 'verify' && r.integrated === expected.verify) : valid.filter((r) => r.type === 'verify' && r.file === expected.verify);
+        if (matches.length !== 1 || matches[0].file !== verify.file) throw new Error(`the verify to accept is ${verify.file}, not the expected ${expected.verify}; read the current evidence and decide again`);
         if (expected.integrated !== undefined && verify.integrated !== expected.integrated) throw new Error(`the integrated result is ${verify.integrated}, not the expected ${expected.integrated}; read the current evidence and decide again`);
         if (actor.id !== t.meta.owner && !delegated([...globals, ...valid], 'owner', actor, t)) throw new Error(`${actor.id} may not decide ${id}; only the owner (${t.meta.owner}) or a delegate it recorded may`);
         const scope = opts.scope ?? 'as reviewed';
         const residuals = opts.residuals ?? 'none';
         // A retry of the same decision after its own write finds it and writes nothing twice.
-        if (valid.some((r) => r.type === 'owner-decision' && r.outcome === 'accept' && r.actor.id === actor.id && r.verify === expected.verify
+        if (valid.some((r) => r.type === 'owner-decision' && r.outcome === 'accept' && r.actor.id === actor.id && r.verify === verify.file
           && r.taskVersion === expected.version && r.channel === opts.channel && (r.scope ?? 'as reviewed') === scope && (r.residuals ?? 'none') === residuals)) return null;
       }
       return { message: `Owner accepts ${id}`, changes: [newReceipt('owner-decision', id, { outcome: 'accept', verify: verify.file, taskVersion: t.version, channel: opts.channel, scope: opts.scope ?? 'as reviewed', residuals: opts.residuals ?? 'none' }, actor, 'owner')] };
@@ -2044,8 +2167,15 @@ const commands = {
       dates.set(sha, date);
       const script = body.match(/^Hb-Script: (\S+)/m)?.[1];
       const release = body.match(/^Hb-Release: (\S+)/m)?.[1];
-      if (!script) problems.push(`${sha.slice(0, 12)}: not written by the task script`);
-      else if (known.scripts.size && !known.scripts.has(script)) {
+      let fence = false;
+      if (!script && /^Integration fence [0-9a-f]{16}$/.test(body.split('\n')[0])) {
+        const [author, email, committer, committerEmail, parents, tree, subject] = git(call.project, ['show', '-s', '--format=%an%x01%ae%x01%cn%x01%ce%x01%P%x01%T%x01%s', sha]).out.split('\x01');
+        if (/^Integration fence [0-9a-f]{16}$/.test(subject) && author === 'Hornbook' && email === 'hornbook@localhost' && committer === 'Hornbook' && committerEmail === 'hornbook@localhost' && /^[0-9a-f]+$/.test(parents)) {
+          fence = tree === git(call.project, ['rev-parse', `${parents}^{tree}`]).out;
+        }
+      }
+      if (!script && !fence) problems.push(`${sha.slice(0, 12)}: not written by the task script`);
+      else if (script && known.scripts.size && !known.scripts.has(script)) {
         if (newerRelease(release, known.newest)) warnings.push(`${sha.slice(0, 12)}: written by ${release}, newer than this checkout's ${known.newest}`);
         else problems.push(`${sha.slice(0, 12)}: script ${script.slice(0, 12)} is not in any recorded release`);
       }
@@ -2299,7 +2429,8 @@ const HELP = `usage: task.mjs <command> [args]
   init [--prefix DH] [--adopt]         create or adopt the ledger and the backlog/ checkout
   new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?}
   new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
-                                       add a task, its roles set by those flags or left empty; commit your edit of backlog/tasks/<file>
+                                       add a task, its roles set by flags or project defaults; commit your edit of backlog/tasks/<file>
+  role-default <role> <value> | <role> --clear  set or clear a default as a human
   lesson <text> [--task ID] [--source-task ID] add a dated line to a task's Implementation Notes (version and stage stay),
                                        or, without --task, create an IDEA labelled improvement
   improvement --title T --body FILE --cause C [--run IDS] [--source-task ID] [--judge]
@@ -2325,6 +2456,10 @@ const HELP = `usage: task.mjs <command> [args]
                                        ask Jev for a second opinion; writes nothing (read only)
   adjudicate <id> --run R --subject S --proposal F --digest D --artifacts DIR
                                        record a confirmed harness-adjudicate proposal (coordinator)
+  recheck-target <id> --subject task|code [--head SHA] [--expect-version V]
+                                       the selected findings and coverage a harness-recheck run captures (read only)
+  confirm-recheck <id> --run R --subject task|code --target V|SHA --proposal F --digest D --artifacts DIR
+                                       record a confirmed harness-recheck proposal (coordinator)
   ready <id> --channel "<PO words>" [--decline]
   claim <id> | next | heartbeat <id> | release <id> --reason R
   refresh <id> [--no-push]             merge origin's task integration target into a stale task branch after a release;
@@ -2336,7 +2471,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        inspect the reviewed diff, then attest its eligible contents and exact digest
   set parallel.max|parallel.exclusive|integration|fastLane <value>
                                        backlog-wide settings including integration in the ledger's hb.json (a person only)
-  accept <id> --channel C [--expect-version V --expect-verify FILE [--expect-integrated SHA]]
+  accept <id> --channel C [--expect-version V --expect-verify FILE|SHA [--expect-integrated SHA]]
+    --expect-verify takes the current receipt path or its full integrated commit; use the path if the commit is ambiguous.
                                        accept; the bound form refuses if the task, verify or integrated result moved
   reject <id> --to STAGE --reason R --channel C
   backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit

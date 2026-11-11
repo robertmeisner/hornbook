@@ -31,6 +31,7 @@ async function externalCandidate(inputs, { checks } = {}) {
   // A dirty builder has no revision in its identity; reproduce the running source in the clone.
   await fs.cp(path.resolve('src'), path.join(source, 'src'), { recursive: true });
   await offlineProject(source, { checks });
+  await fs.rm(path.join(source, 'workflow-models.yaml'), { force: true });
   const script = "import { buildRelease } from './src/build.mjs'; await buildRelease(process.cwd())";
   execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: source, env: process.env, stdio: 'pipe', windowsHide: true });
   const candidate = path.join(inputs, 'external-release');

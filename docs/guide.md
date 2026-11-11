@@ -409,6 +409,8 @@ It keeps `harness.json`, `harness.lock.json`, `AGENTS.md`, `CLAUDE.md`, your own
 
 ## Everyday use
 
+Set a project default for new task roles with `hb task role-default po human:ann --as human:ann` (roles: `po`, `owner`, `coordinator`, `implementer`); remove one with `hb task role-default po --clear --as human:ann`. Explicit `hb task new` role flags override defaults; unset roles remain empty.
+
 If a task file cannot be parsed, backlog reads and claims fail with its ledger-relative path and, when available, the offending line. `hb doctor` reports the same problem. Repair the named file in `backlog/tasks/`, save it with `hb task save <id> --as <actor>`, and retry; `hb task verify --json` also lists the diagnostic among its problems.
 
 Every command that changes the backlog names who is making the change, with `--as`. A person uses `human:<name>`, and an agent uses `<tool>:<name>`, such as `claude:me` or `codex:worker-1`.

@@ -196,6 +196,7 @@ test('the mix set maps half of the AI nodes to Codex', () => {
     'harness-adjudicate': { propose: sol('high') },
     'harness-groom': { draft: opus, 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: opus },
     'harness-integrate': {},
+    'harness-recheck': { review: sol('high') },
     'harness-selftest': {},
     'harness-task': { implement: opus, review: sol('high'), fix: opus },
   });

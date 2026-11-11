@@ -1,6 +1,6 @@
 # Workflows explained
 
-The harness ships five workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
+The harness ships six workflows. A workflow is a fixed series of steps that a tool called Archon runs for you, some done by an AI model and some by plain scripts. This page explains each workflow without its configuration or source code. For each one it says what the workflow is for, what happens step by step, every way it can end, and what to do next. It describes the workflows as they behave after DH-33.
 
 Words used on this page:
 
@@ -33,12 +33,14 @@ flowchart TD
   release2["10b. Harness release: build and activate a release that contains the change<br/>Who: coordinator, only in a repository that uses the harness on itself"]
   repairT["Repair the task<br/>Who: coordinator"]
   repairC["Repair the code<br/>Who: implementer"]
+  recheckT["harness-recheck --subject task<br/>Who: workflow proposes, coordinator confirms"]
+  recheckC["harness-recheck --subject code<br/>Who: workflow proposes, coordinator confirms"]
   rerun["Fix the cause and run again<br/>Who: whoever started the run"]
   back["Back to the stage the owner names<br/>hb task reject"]
 
   write --> groom --> adjT --> ready --> claim --> task --> adjC --> verify --> accept --> release1 --> release2
-  adjT -.->|"accepted findings"| repairT -.-> groom
-  adjC -.->|"accepted findings"| repairC -.-> task
+  adjT -.->|"accepted findings"| repairT -.-> recheckT -.-> groom
+  adjC -.->|"accepted findings"| repairC -.-> recheckC -.-> task
   groom -.->|"blocked"| rerun
   task -.->|"blocked"| rerun
   rerun -.-> groom
@@ -228,6 +230,7 @@ Some steps use a full AI agent only to pick one answer from a few, such as wheth
 | `harness-task.implement` | code and commits | agent | prose and code |
 | `harness-task.review` | prose findings that the fixer repairs from | agent | prose |
 | `harness-task.fix` | code and commits | agent | prose and code |
+| `harness-recheck.review` | the recheck proposal the coordinator reads and confirms | agent | prose |
 | `harness-adjudicate.propose` | one disposition and one evidence reference per finding | Jev | choices over handed evidence |
 | `coordinator.adjudication` | a disposition per open finding | Jev | choices over handed evidence |
 | `coordinator.acceptance` | met or not met per acceptance criterion | Jev | yes or no over the receipts |
@@ -442,6 +445,97 @@ In the run's artifacts folder: `provenance.json`, `selection.json` (the findings
 ### Time and tokens
 
 Estimates from the 6 adjudicate runs in [docs/costs.md](costs.md), collected on 2026-11-04: about 1 minute, 0.14M to 0.20M input tokens and 2k to 4k output tokens, and $0.17 to $0.37 each.
+
+## `harness-recheck`: Recheck a repaired task version or a code head
+
+### What it is for
+
+A repaired task version or code commit needs an independent recheck before the task can move on. This workflow runs that recheck as one fresh, read-only reviewer, so its provider, model and effort come from the same model file or model set as every other step. The reviewer reads the whole captured target and each finding that is still open, and proposes one recheck: for each selected finding, whether it remains unresolved, plus any new blocker or should finding with an id and severity. The proposal is not recorded until the coordinator inspects it and confirms its sha256. Run it after a coordinator repair of the task (subject `task`), after a code repair or a conflict resolution (subject `code`), and for the integration recheck the VERIFY gate asks for. It never edits the task, the code or the ledger.
+
+A recheck inside `harness-groom` or `harness-task` is part of those workflows' own rounds and does not need this one. Use `harness-recheck` for a recheck that is not inside a workflow run.
+
+### Commands
+
+```bash
+hb run harness-recheck --task APP-1 --subject task --as claude:me
+hb run harness-recheck --task APP-1 --subject code --as claude:me
+hb run harness-recheck --task APP-1 --subject code --head <sha> --as claude:me
+hb run --check <run-id> --as claude:me
+hb run --check <run-id> --as claude:me --digest <sha256>
+```
+
+- `--task <ID>` is required.
+- `--subject task` captures the task's current version and rechecks its text. `--subject code` captures the task branch head `hb/task/<ID>` as a full commit.
+- `--head <sha>` goes only with `--subject code`; it names another full commit id, for example the integrated head or a merge commit. It is not available with `--check`: a check uses the head the run captured.
+- `--as` is not needed to start the run, because the run records nothing. It is needed to confirm.
+- `--digest <sha256>` goes only with `--check`, and confirms the proposal.
+- `--branch` and `--no-worktree` work as for the other workflows.
+
+### Checks before it starts
+
+- `harness-recheck needs --task`, and `--subject` must be `task` or `code`.
+- `--head` is refused with `--subject task`, and must be a full commit id of 40 to 64 hexadecimal characters in this repository.
+- The launch fetches the ledger and task branches, then captures the target before Archon starts: the task version, or the task branch head. A task with no task branch is refused with `<ID> has no task branch hb/task/<ID>; claim it and push the branch first`.
+- A paused task is refused: `<ID> is paused; nothing to recheck`.
+- A target with no selected finding and no uncovered target starts no run. `hb run` prints `<ID> has no selected <subject> finding and no uncovered <subject> target; nothing to recheck (<reason>)`, with no summary, and exits 0. The reason says, for example, that the version is the grilled version, that the branch commit is covered by an independent review, or that no independent grill names a version.
+
+### Diagram
+
+```mermaid
+flowchart TD
+  provenance["provenance<br/>gate"] --> load["load"]
+  load --> review["review<br/>model, fresh, read-only"]
+  review --> save["save-proposal"]
+  save -->|"runs even after a failure"| final["final-gate<br/>gate"]
+```
+
+### Nodes
+
+| Node | Kind | What it does |
+|---|---|---|
+| `provenance` | gate | Checks the harness files and writes `provenance.json`, as in `harness-groom`. |
+| `load` | script | Fetches the ledger and task branches, or reuses a fetch made in the last 30 seconds, captures the target and the selected findings in `selection.json`, copies each source receipt to `evidence/<receipt>`, checking its hash, the task to `evidence/task.json` and the task file itself, byte for byte from the ledger commit, to `evidence/<task file path>`. It fails rather than proceed when the target is paused or has nothing to recheck. |
+| `review` | model | One fresh, read-only reviewer with no earlier session and no Jev path. It reads the whole target — the task's outcome, scope, exclusions, acceptance criteria, definition of done and plan, or the diff `git diff <head>^ <head>` and `git show <head>` — not only the selected findings. For each selected finding it answers `unresolved: true` or `false`, with an optional note, and adds any new blocker or should finding with a new id, its severity and text. It edits nothing. |
+| `save-proposal` | script | Turns the reviewer's output into `proposal.json`, but only if every check passes: each selected finding exactly once, its receipt, id, severity and text unchanged, a boolean for each, a non-empty note when present, and new findings with unique ids, blocker or should severity, non-empty text, and no id equal to an unresolved selected finding. Otherwise it fails with `proposal refused: …` and writes nothing. It prints `proposal sha256 <digest>`. |
+| `final-gate` | gate | Runs even when an earlier node failed. Checks the harness files, that `backlog/` is unchanged, that `proposal.json` exists and still passes the same checks, and that the worktree is clean. It also fetches the ledger again and captures the target again: a changed task version, a changed latest disposition or a changed selected finding fails the run and names what changed; a code commit never changes, so a moved task branch does not fail it. A paused task fails it. |
+
+### What it reads
+
+The captured task version or code commit, the task file, and the source receipts of the selected findings. For `--subject task` the source receipts are the task's Grills and task rechecks; for `--subject code` they are reviews and code rechecks. A finding is selected when its severity is blocker or should, its latest adjudication is `accepted`, and that adjudication is newer than the latest recheck of the subject. The same finding id in two receipts counts as two findings.
+
+### What it records, and when
+
+It never records anything by itself, not even at the end of `hb run --task`.
+
+- The end of the run, and `hb run --check <run-id> --as <coordinator>`, print the exact proposal bytes on stdout and their sha256 on stderr, followed by `nothing recorded; to confirm: hb run --check <run> --as <coordinator> --digest <sha256>`.
+- `hb run --check <run-id> --as <coordinator> --digest <sha256>` records one recheck receipt. The host hashes `proposal.json` again and refuses a missing, malformed or different digest.
+- Only a completed passing run can be confirmed, and only by the task's coordinator or a coordinator delegate named by a human coordinator.
+- The receipt names the reviewer node as its actor (`archon:<run>:review`, with the provider and requested model from the run's bindings) and the coordinator as `confirmedBy`. It holds the subject, the captured task version or head, the proposal digest, the source receipt hashes and the findings: each selected finding the reviewer still finds unresolved, with its source receipt and finding id, then each new finding. A code recheck also records each selected finding as `resolved` or `unresolved` coverage at the captured head, and whether the head was on the task branch when it was confirmed.
+- On every write attempt, the task script checks again that the task is not paused, that the actor holds the role, and that the target and the selected findings are unchanged.
+- Repeating the same confirmation returns the receipt already recorded. The same run with another actor or digest is refused.
+- An accepted finding the reviewer still finds unresolved stays open, a resolved one is repair evidence at the captured head, and a new blocker or should finding needs its own adjudication.
+
+### How it can end
+
+| Outcome | What you see | Next action |
+|---|---|---|
+| No work | No Archon run. `hb run` prints `<ID> has no selected <subject> finding and no uncovered <subject> target; nothing to recheck (<reason>)`. | Nothing to recheck. Go on to the next stage. |
+| Refused: task paused, no branch or bad head | No Archon run. `hb run` fails with `<ID> is paused; nothing to recheck`, `<ID> has no task branch hb/task/<ID>; claim it and push the branch first`, or a `--head` refusal. | Resume the task, push the branch, or name a full commit, then run again. |
+| Passed | All five nodes completed. Verdict `passed`. The proposal is printed with its sha256 and `nothing recorded; to confirm: …`. | Read the proposal. If you agree, confirm it with `hb run --check <run-id> --as <coordinator> --digest <sha256>`. Then weigh any new finding with `harness-adjudicate`. If you disagree, do not confirm; nothing is recorded. |
+| Blocked: proposal refused | `save-proposal` failed with `GATE FAILED: proposal refused: <problems>`, for a missing, duplicate or extra finding, a changed bound field, or an empty note. `final-gate` failed with `GATE FAILED: no proposal.json`. Status `failed`, problems `gate final-gate is failed`. | Nothing was recorded. Run it again. |
+| Blocked: target changed | `final-gate` failed with `GATE FAILED: <ID> changed since the run loaded it: task version … is now …`, a changed finding or source disposition, or `<ID> is paused`. Status `failed`, problems `gate final-gate is failed`. | Nothing was recorded. Run `hb run harness-recheck` again and confirm the new proposal; resume a paused task first. A change after this gate is refused at confirmation as stale. |
+| Blocked: `load` failed | `load` failed, for example with `GATE FAILED: source receipt <file> does not match its hash`, or because there is nothing to recheck after all. `review` and `save-proposal` are skipped, and `final-gate` fails. | Check the ledger with `hb doctor`, then run again. |
+| Confirmation refused | `hb run --check … --digest` fails and says `nothing recorded`. Causes: the digest is not the 64-character sha256 shown; `the proposal of run <run> no longer has sha256 <digest>; inspect it again`; the run did not complete and pass; the actor is not the coordinator or a delegate; or the confirmation is stale because the task or its findings changed after the run. | Inspect again with `hb run --check <run-id>` and confirm with the digest it shows. If the confirmation is stale, run the workflow again. |
+| Failed Archon run | Status `failed` for a reason outside the checks, such as a provider error. Problems list the gates that did not complete. | Read the failed node's log in hb ui, fix the cause, and run again. If the recheck workflow itself is broken, record that in the task and fix the workflow through a task; do not replace it with a host subagent or another provider. |
+| Paused | Verdict `paused`. | Resume or cancel it in hb ui, then inspect it with `hb run --check <run-id> --as <you>`. |
+
+### Artifacts and hb ui
+
+In the run's artifacts folder: `provenance.json`, `selection.json` (the captured target and selected findings), `evidence/<receipt>`, `evidence/task.json` and `evidence/<task file>` (the copied evidence), `proposal.json` (the proposal whose sha256 is confirmed), and `run-record.json`. In hb ui, the run is listed as `harness-recheck`, with five nodes.
+
+### Time and tokens
+
+Not yet measured: no `harness-recheck` run has been recorded in a release that contains it.
 
 ## `harness-task`: Implement and review a task
 

@@ -249,6 +249,47 @@ export function runArtifacts(detail, runId) {
   return path.join(path.dirname(logs), 'artifacts', 'runs', runId);
 }
 
+// Check output is captured by the gate, while its original environment is available. Never reopen raw logs here.
+export function failedCheckDetails(workflow, nodes, artifacts) {
+  if (!['harness-selftest', 'harness-task'].includes(workflow)) return [];
+  const byId = Object.fromEntries(nodes.map((n) => [n.nodeId, n]));
+  const failed = (id) => byId[id]?.state === 'failed';
+  let source;
+  try { source = readJson(path.join(artifacts, 'failure-source.json')); } catch { /* older or unreadable artifacts */ }
+  const step = source?.step;
+  const root = source?.file === 'checks.json' && ((workflow === 'harness-selftest' && step === 'required-check' && failed('required-check')) ||
+    (workflow === 'harness-task' && ['verify', 'final-gate'].includes(step) && failed(step)));
+  const post = workflow === 'harness-task' && step === 'post-fix' && failed('final-gate') &&
+    typeof source?.file === 'string' && /^post-fix\/[1-9]\d*\/checks\.json$/.test(source.file) &&
+    byId[`fix-check-r${source.file.split('/')[1]}`]?.state === 'completed' &&
+    !nodes.some((n) => /^fix-check-r[1-9]\d*$/.test(n.nodeId) && Number(n.nodeId.slice(11)) > Number(source.file.split('/')[1]) && n.state === 'completed');
+  if (!root && !post) {
+    const gate = workflow === 'harness-selftest' ? ['required-check'] : ['verify', 'final-gate'];
+    if (gate.some((id) => failed(id) && /^checks key /m.test(String(byId[id]?.outputPreview ?? '')))) return ['failed check evidence unavailable'];
+    if (workflow === 'harness-task' && failed('review-cycle') && failed('final-gate')) {
+      const fixes = nodes.filter((n) => /^fix-check-r[1-9]\d*$/.test(n.nodeId)).sort((a, b) => Number(b.nodeId.slice(11)) - Number(a.nodeId.slice(11)));
+      const last = fixes[0], round = Number(last?.nodeId.slice(11));
+      const laterFailure = nodes.some((n) => n.state === 'failed' && /^(?:review|review-head|save-review|fix)-r[1-9]\d*$/.test(n.nodeId) && Number(n.nodeId.match(/\d+$/)[0]) > round);
+      if ((last?.state === 'completed' || (last?.state === 'failed' && /^checks key /m.test(String(last.outputPreview ?? '')))) && !laterFailure) {
+        let entries;
+        try { entries = readJson(path.join(artifacts, 'post-fix', String(round), 'checks.json')); } catch { /* unavailable */ }
+        if (!Array.isArray(entries) || !entries.length || entries.some((r) => !r || typeof r.name !== 'string' || typeof r.log !== 'string' || !(r.exitCode === null || Number.isInteger(r.exitCode))) || entries.some((r) => r.exitCode !== 0)) return ['post-fix check evidence unavailable'];
+      }
+    }
+    return [];
+  }
+  let entries;
+  try { entries = readJson(path.join(artifacts, source.file)); } catch { return ['failed check evidence unavailable']; }
+  if (!Array.isArray(entries) || !entries.length || entries.some((r) => !r || typeof r.name !== 'string' || typeof r.log !== 'string' ||
+    !(r.exitCode === null || Number.isInteger(r.exitCode)))) return ['failed check evidence unavailable'];
+  const failures = entries.filter((r) => r.exitCode !== 0);
+  if (!failures.length) return ['failed check evidence unavailable'];
+  const line = (s, limit) => s.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, limit);
+  return failures.map((r) => `check ${line(r.name, 100)} failed (log: ${line(r.log, 500)}): ${
+    typeof r.failureDetail === 'string' && /^failing test: [^\r\n]{1,160}$/.test(r.failureDetail)
+      ? line(r.failureDetail, 174) : r.exitCode === null ? 'no exit status; output unavailable' : `exit code ${r.exitCode}; output unavailable`}`);
+}
+
 export function verifyRun(project, runId, workflow, { surfaces = true, actor } = {}) {
   const detail = archonJson(project, ['workflow', 'get', runId, '--verbose'], STATUS_READ_MS);
   const artifacts = runArtifacts(detail, runId);
@@ -407,7 +448,7 @@ export function verifyRun(project, runId, workflow, { surfaces = true, actor } =
     verdict: stopped || start.length ? 'blocked' : detail.status === 'paused' ? 'paused' : problems.length || detail.status !== 'completed' ? 'blocked' : 'passed',
     ...(outcome && { outcome, limit }),
     artifacts: exists(artifacts) ? artifacts : null,
-    problems, gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
+    problems, failedChecks: failedCheckDetails(workflow, detail.nodes ?? [], artifacts), gates: Object.fromEntries(required.map((g) => [g, states[g] ?? 'absent'])), nodes: states,
     outputs: Object.fromEntries((detail.nodes ?? []).map((n) => [n.nodeId, n.outputPreview ?? null])),
     ...(bindings && { bindings }),
     steps: stepRecords(detail.nodes ?? [], release?.sessions?.[workflow] ?? {}),

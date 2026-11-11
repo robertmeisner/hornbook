@@ -158,7 +158,11 @@ const checkRun = ({ p, detail }, extra = {}) => spawnSync(process.execPath, [HB,
 
 test('a blocked run from the CLI keeps its blocked verdict and exit status when the task script exits 1, and the failure is printed', () => {
   const failing = checkRun(stage({ improvement: { retrospective: 'always', file_to: 'project' }, stub: { improvement: 'exit1' }, gate: 'failed' }));
-  const working = checkRun(stage({ improvement: { retrospective: 'always', file_to: 'project' }, gate: 'failed' }));
+  const fixture = stage({ improvement: { retrospective: 'always', file_to: 'project' }, gate: 'failed', taskGates: ['verify', 'final-gate'], extraNodes: [node('verify', 'failed', 1, 0)] });
+  writeJson(path.join(fixture.artifacts, 'failure-source.json'), { step: 'verify', file: 'checks.json' });
+  writeJson(path.join(fixture.artifacts, 'checks.json'), [{ name: 'test', exitCode: 1, log: '/saved/check.log', failureDetail: 'failing test: a late failure' }]);
+  const working = checkRun(fixture, { CHANGED_CREDENTIAL: 'new environment' });
+  assert.deepEqual(JSON.parse(working.stdout).failedChecks, ['check test failed (log: /saved/check.log): failing test: a late failure']);
   assert.equal(JSON.parse(failing.stdout).verdict, 'blocked', failing.stderr);
   assert.equal(failing.status, working.status, failing.stderr);
   assert.ok(failing.status !== 0);
@@ -413,12 +417,15 @@ test('a refused detached start is recorded as a refusal and starts no run', asyn
 });
 
 test('hb run --wait prints the retrospective line, matching the summary field, after the run is checked', () => {
-  const s = stage({ improvement: { retrospective: 'always', file_to: 'project' } });
+  const s = stage({ improvement: { retrospective: 'always', file_to: 'project' }, gate: 'skipped', taskGates: ['verify', 'final-gate'], extraNodes: [node('verify', 'failed', 1, 0)] });
+  writeJson(path.join(s.artifacts, 'failure-source.json'), { step: 'verify', file: 'checks.json' });
+  writeJson(path.join(s.artifacts, 'checks.json'), [{ name: 'test', exitCode: 1, log: '/saved/check.log', failureDetail: 'failing test: a late failure' }]);
   const res = spawnSync(process.execPath, [HB, 'run', '--wait', RUN, '--as', 'claude:tester', '--project', s.p], {
     cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
   });
   const summary = JSON.parse(res.stdout);
   assert.match(summary.retrospective.line, /^retrospective: 1 finding\(s\): slow-step:harness-task:implement; filed DH-9/);
+  assert.deepEqual(summary.failedChecks, ['check test failed (log: /saved/check.log): failing test: a late failure']);
   // Waiting may print other lines first, so the check is for a line of its own that matches the summary.
   const lines = res.stderr.split('\n').filter((l) => l.startsWith('retrospective:'));
   assert.deepEqual(lines, [summary.retrospective.line], res.stderr);
@@ -728,6 +735,20 @@ test('task message controls lookup and mismatched provenance records only a refu
   }
 });
 
+test('check and wait show unavailable post-fix evidence when its source marker is missing', () => {
+  const s = stage({ improvement: { retrospective: 'off' }, taskGates: ['verify', 'final-gate'], gate: 'failed',
+    extraNodes: [node('verify', 'completed', 1, 0), node('fix-check-r2', 'completed', 1, 0), node('review-cycle', 'failed', 1, 0, 'review-cycle reached its limit of 3 rounds without settling')] });
+  writeJson(path.join(s.artifacts, 'post-fix/2/checks.json'), [{ name: 'test', exitCode: 1, log: '/saved/check.log' }]);
+  for (const command of ['--check', '--wait']) {
+    const res = spawnSync(process.execPath, [HB, 'run', command, RUN, '--as', 'claude:tester', '--project', s.p], {
+      cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
+    });
+    const summary = JSON.parse(res.stdout);
+    assert.equal(summary.verdict, 'blocked');
+    assert.deepEqual(summary.failedChecks, ['post-fix check evidence unavailable']);
+    assert.ok(summary.problems.includes('gate final-gate is failed'));
+  }
+});
 
 test('check and wait report only proven unblocked exhaustion and retain gate failures', () => {
   const result = { ok: false, blocked: false, message: 'run: finish work', count: 1, checks: 'not-run' };

@@ -902,6 +902,26 @@ const commands = {
   },
 
   new(opts) {
+    if (opts.batch !== undefined) {
+      if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'batch', 'as', 'json'].includes(key) || (['stage', 'claim', 'image'].includes(key) && opts[key].length)) || opts._.length || typeof opts.batch !== 'string') throw new Error('usage: new --batch FILE --as ACTOR --json');
+      const entries = JSON.parse(fs.readFileSync(path.resolve(call.cwd, opts.batch), 'utf8'));
+      if (!Array.isArray(entries) || !entries.length || entries.some((entry) => !entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some((key) => !['title', 'description'].includes(key)) || typeof entry.title !== 'string' || !entry.title.trim() || (entry.description !== undefined && typeof entry.description !== 'string'))) throw new Error('batch must be a nonempty array of titles and optional descriptions');
+      const actor = makeActor(opts, call.env);
+      const res = write(opts, actor, (model) => {
+        const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
+        const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
+        const first = Math.max(0, ...ids) + 1;
+        const ordinal = Math.max(0, ...ordinals) + 1;
+        const prefix = model.config.task_prefix ?? 'TASK';
+        const result = entries.map((_, i) => `${prefix}-${first + i}`);
+        const changes = entries.map((entry, i) => {
+          const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [], ordinal: ordinal + i, po: '', owner: '', coordinator: '', implementer: '', ...creationBranches(model), environment: '', paths: [], permissions: '' };
+          return [`tasks/${taskFileName(meta.id, meta.title)}`, renderSkeleton(meta, entry.description)];
+        });
+        return { message: `New ${result.join(', ')}`, result, changes };
+      });
+      return print(opts, { ids: res.result }, `created ${res.result.join(', ')}`);
+    }
     const title = opts._.join(' ');
     if (!title) throw new Error('usage: new <title> --as <actor>');
     if (opts.priority !== undefined && !['high', 'medium', 'low'].includes(opts.priority)) throw new Error(`--priority must be high, medium or low, not ${opts.priority}`);
@@ -2269,6 +2289,7 @@ function rewrites() {
 const HELP = `usage: task.mjs <command> [args]
   docs refresh [--commit ref]          refresh the browser documents
   init [--prefix DH] [--adopt]         create or adopt the ledger and the backlog/ checkout
+  new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?}
   new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
                                        add a task, its roles set by those flags or left empty; commit your edit of backlog/tasks/<file>
   lesson <text> [--task ID] [--source-task ID] add a dated line to a task's Implementation Notes (version and stage stay),

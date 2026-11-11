@@ -87,7 +87,10 @@ async function until(check, what, ms = 60000) {
 
 // The stand-in run says hello on PIPE and stays alive until its connection is closed or it is killed.
 const peers = [];
+const sockets = new Set();
 const server = net.createServer((sock) => {
+  sockets.add(sock);
+  sock.on('close', () => sockets.delete(sock));
   let buf = '';
   sock.on('error', () => {});
   sock.on('data', (d) => {
@@ -97,7 +100,7 @@ const server = net.createServer((sock) => {
   });
 });
 await new Promise((r) => server.listen(PIPE, r));
-after(() => server.close());
+after(() => { server.close(); for (const sock of sockets) sock.destroy(); });
 const peer = (role) => until(() => peers.find((x) => x.role === role && !x.taken), `the stand-in ${role}`).then((x) => { x.taken = true; return x; });
 
 // Everything a test starts is ended at its end, so no process or folder is left behind. Each record a started process
@@ -110,7 +113,7 @@ const cleanup = async () => {
       await endRecordedPid(record.pid, record.startTime, { graceMs: 0 });
     } catch { /* not a record, or it ended before its record was read */ }
   }
-  for (const x of peers) x.sock.destroy();
+  for (const sock of sockets) sock.destroy();
   peers.length = 0;
   await sleep(100);
   fs.rmSync(STATE, { recursive: true, force: true });

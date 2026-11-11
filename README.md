@@ -444,7 +444,7 @@ If a backlog task file is malformed, `hb task list`, `status`, and `next` refuse
 
 For a task-less run, `hb run --wait` and `hb run --check` report the run verdict and record applicable run evidence without looking up a backlog task or writing task receipts. Failed or cancelled runs exit nonzero; run gates still apply.
 
-A refused groom round ends the run at the next round's reviewer continuation: the drafter still sees the refusal reason and can repair the proposal, but the refused round saved no reviewer session, so the reviewers' continuation fails, the run reaches its round limit and the gate fails. A fresh groom run is the recovery, and the first valid reviews are recorded as grills.
+A refused or incomplete groom round ends the run at the next round's continuation: after a refusal the drafter still sees the refusal reason and can repair the proposal, but the refused round saved no reviewer session, and a reviewer or synthesis step that did not complete leaves the next continuation no source either, so the run reaches its round limit and the gate fails. A fresh groom run is the recovery, and the first valid reviews are recorded as grills.
 
 To release local source changes using existing external pins, run `hb upgrade --locked --bump patch`. This reuses the matching lock and caches; it does not attest that upstream releases remain unchanged. Run ordinary `hb upgrade` to refresh and verify pins deliberately. Missing or stale locks require an update first.
 

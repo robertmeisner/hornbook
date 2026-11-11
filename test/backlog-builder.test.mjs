@@ -116,7 +116,8 @@ test('built harness-groom and harness-task pass each gate call its round number,
   }
   assert.match(node(groom, 'draft-r1'), /Do not run the scripts in \.archon\/workflows\/harness\/\.shared\//);
   // Sessions: the groom drafter, both reviewers and the synthesis continue their own previous round, and so do the
-  // build's re-reviews; fixes continue the implementer. Round 1 of every loop node starts fresh.
+  // build's re-reviews; fixes continue the implementer, fresh again when the model mapping differs. Round 1 of each
+  // groom loop node starts fresh.
   const context = (yaml, id) => node(yaml, id).match(/^    context: (.*)$/m)?.[1];
   const contexts = (yaml, ids) => Object.fromEntries(ids.map((id) => [id, context(yaml, id)]));
   const ownPrevious = (id) => ({ [`${id}-r1`]: 'fresh', [`${id}-r2`]: `{ resume: ${id}-r1 }`, [`${id}-r3`]: `{ resume: ${id}-r2 }` });

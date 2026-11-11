@@ -200,7 +200,7 @@ function buildCommit(repo, base, changes, message) {
 
 // Builds a commit on top of the fetched tip without touching any working tree, then pushes it.
 // prepare(tip) returns { changes: Map<path, content|null>, message, extraRefs: [refspec], leases: [lease] } or throws.
-export function casWrite(repo, prepare, { attempts = 3, trailers = {}, cache } = {}) {
+export function casWrite(repo, prepare, { attempts = 5, trailers = {}, cache } = {}) {
   let lastErr = '';
   for (let i = 0; i < attempts; i++) {
     const base = fetchLedger(repo);

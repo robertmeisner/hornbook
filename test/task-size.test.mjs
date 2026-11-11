@@ -8,7 +8,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { BRIEF_POINTER, preflightRun } from '../src/archon.mjs';
 import { openQuestions, runMessage, taskSize } from '../components/backlog/lib/format.mjs';
-import { advance, commitOnTaskBranch, fixtures, git, link, makeProject, makeReady, refine, run, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, commitOnTaskBranch, fixtures, git, link, makeProject, makeReady, refine, run, snapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { delivered, idOrder, numstatCounts } from '../components/backlog/task.mjs';
 
 const ACTOR = 'claude:tester';
@@ -263,12 +263,18 @@ test('long permissions trigger ready and groom budget checks', () => {
   assert.ok(task(p.project, ['groom', '--json']).findings.some((f) => f.rule === 'over-budget'));
 });
 
-// The run text at exactly `chars` characters, by padding the Description.
+// The run text at exactly `chars` characters, by padding the Description in the file. A second refine would add another
+// path entry and change the size by more than the Description, so only the Description body changes here.
 function withChars(chars) {
   const p = fixtures.tasks(1);
   refine(p.project, 'DH-1', 'claude:coord', { description: 'x' });
   const pad = chars - sizeOf(p.project).chars + 1;
-  refine(p.project, 'DH-1', 'claude:coord', { description: 'x'.repeat(pad) });
+  const file = taskPath(p.project, 'DH-1');
+  const before = fs.readFileSync(file, 'utf8');
+  const after = before.replace('<!-- SECTION:DESCRIPTION:BEGIN -->\nx\n', `<!-- SECTION:DESCRIPTION:BEGIN -->\n${'x'.repeat(pad)}\n`);
+  assert.notEqual(after, before);
+  fs.writeFileSync(file, after);
+  task(p.project, ['save', 'DH-1', '--json'], { as: 'claude:coord' });
   assert.equal(sizeOf(p.project).chars, chars);
   return p;
 }
